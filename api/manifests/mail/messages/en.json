@@ -1,0 +1,94 @@
+{
+  "mail.attachment.download": {
+    "label": "Download attachments",
+    "description": "Download a message's attachments through kelso's file handling."
+  },
+  "mail.changes.list": {
+    "label": "See new mail",
+    "description": "See which messages arrived in a folder."
+  },
+  "mail.draft.attach.create": {
+    "label": "Write drafts with attachments",
+    "description": "Save and change drafts with files attached, without sending them."
+  },
+  "mail.draft.attach.update": {
+    "label": "Write drafts with attachments",
+    "description": "Save and change drafts with files attached, without sending them."
+  },
+  "mail.draft.create": {
+    "label": "Write drafts",
+    "description": "Save and change drafts without sending them."
+  },
+  "mail.draft.delete": {
+    "label": "Delete drafts",
+    "description": "Delete a draft for good."
+  },
+  "mail.draft.get": {
+    "label": "Read drafts",
+    "description": "Read the mailbox's drafts."
+  },
+  "mail.draft.list": {
+    "label": "Read drafts",
+    "description": "Read the mailbox's drafts."
+  },
+  "mail.draft.raw.get": {
+    "label": "Read drafts",
+    "description": "Read the mailbox's drafts."
+  },
+  "mail.draft.send": {
+    "label": "Send drafts",
+    "description": "Send a draft as it is saved, to the people it names."
+  },
+  "mail.draft.update": {
+    "label": "Write drafts",
+    "description": "Save and change drafts without sending them."
+  },
+  "mail.folder.list": {
+    "label": "See mail folders",
+    "description": "List the mailbox's folders."
+  },
+  "mail.message.attach.send": {
+    "label": "Send mail with attachments",
+    "description": "Send mail with files attached, as one of the connection's addresses."
+  },
+  "mail.message.flags.update": {
+    "label": "Mark mail",
+    "description": "Mark messages read, unread or flagged."
+  },
+  "mail.message.forward": {
+    "label": "Forward mail",
+    "description": "Forward a message whole, with its attachments, as one of the connection's addresses."
+  },
+  "mail.message.get": {
+    "label": "Read mail",
+    "description": "Read messages in the mailbox."
+  },
+  "mail.message.list": {
+    "label": "Read mail",
+    "description": "Read messages in the mailbox."
+  },
+  "mail.message.move": {
+    "label": "Move mail",
+    "description": "Move messages between folders, or to and from the trash."
+  },
+  "mail.message.search": {
+    "label": "Read mail",
+    "description": "Read messages in the mailbox."
+  },
+  "mail.message.send": {
+    "label": "Send mail",
+    "description": "Send mail from your address."
+  },
+  "mail.message.trash": {
+    "label": "Move mail",
+    "description": "Move messages between folders, or to and from the trash."
+  },
+  "mail.message.untrash": {
+    "label": "Move mail",
+    "description": "Move messages between folders, or to and from the trash."
+  },
+  "mail.thread.get": {
+    "label": "Read mail",
+    "description": "Read messages in the mailbox."
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "args": {
+    "calendar": "team.kelso@group.calendar.google.com",
+    "end": "2026-02-02T10:30:00+01:00",
+    "event": "evseries06",
+    "start": "2026-02-02T10:00:00+01:00",
+    "time_zone": "Europe/Berlin"
+  },
+  "input": {
+    "calendar": "team.kelso@group.calendar.google.com",
+    "end": "2026-02-02T10:30:00+01:00",
+    "event": "evseries06",
+    "start": "2026-02-02T10:00:00+01:00",
+    "time_zone": "Europe/Berlin"
+  },
+  "op": "google.calendar.event.update@1",
+  "outputs": [
+    {
+      "created": "2026-01-13T09:30:00Z",
+      "end": {
+        "date_time": "2026-02-02T10:30:00+01:00",
+        "time_zone": "Europe/Berlin"
+      },
+      "etag": "\"3180000000000013\"",
+      "id": "evseries06",
+      "link": "https://www.google.com/calendar/event?eid=evseries06",
+      "organizer": {
+        "email": "team.kelso@group.calendar.google.com",
+        "name": "Team"
+      },
+      "recurrence": [
+        "RRULE:FREQ=WEEKLY;BYDAY=MO"
+      ],
+      "start": {
+        "date_time": "2026-02-02T10:00:00+01:00",
+        "time_zone": "Europe/Berlin"
+      },
+      "status": "confirmed",
+      "summary": "Weekly planning",
+      "updated": "2026-01-15T09:30:00Z"
+    }
+  ],
+  "preview": {
+    "after": "Title: Weekly planning\nWhen: 2026-02-02T10:00:00+01:00 to 2026-02-02T10:30:00+01:00\nRepeats: RRULE:FREQ=WEEKLY;BYDAY=MO\n",
+    "before": "Title: Weekly planning\nWhen: 2026-02-02T09:00:00+01:00 to 2026-02-02T09:30:00+01:00\nRepeats: RRULE:FREQ=WEEKLY;BYDAY=MO\n",
+    "risk_notes": [
+      "Changes this account's calendar only; nobody is invited.",
+      "Changes every occurrence of the series, past and future."
+    ]
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/team.kelso@group.calendar.google.com/events/evseries06"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/team.kelso@group.calendar.google.com/events/evseries06"
+    },
+    {
+      "body": {
+        "end": {
+          "dateTime": "2026-02-02T10:30:00+01:00",
+          "timeZone": "Europe/Berlin"
+        },
+        "start": {
+          "dateTime": "2026-02-02T10:00:00+01:00",
+          "timeZone": "Europe/Berlin"
+        }
+      },
+      "header": {
+        "Content-Type": "application/json",
+        "If-Match": "\"3180000000000006\""
+      },
+      "method": "PATCH",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/team.kelso@group.calendar.google.com/events/evseries06?sendUpdates=all"
+    }
+  ],
+  "summary": "Change event evseries06 of calendar team.kelso@group.calendar.google.com in work: \"–\" 2026-02-02T10:00:00+01:00 2026-02-02T10:30:00+01:00 attendees – removing –",
+  "targets": {
+    "calendar": [
+      "team.kelso@group.calendar.google.com"
+    ]
+  }
+}

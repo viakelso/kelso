@@ -1,0 +1,522 @@
+# Notion connector manifest, major 1 (09 Manifest). The Go side is
+# connectors/notion. Schema: api/manifests/manifest.schema.json; Go types: pkg/manifest. `make generate` writes
+# v1.json, which is what the gateway and the broker load.
+#
+# Notion's public REST API at https://api.notion.com/v1/, version 2022-06-28. Notion refuses every request without a
+# Notion-Version header, so the version is a fixed header (headers.fixed): the broker sets it on every request it
+# sends for this connector, the account probe and polls included, and replaces any value the gateway sent. Op code
+# never sets it.
+#
+# Auth: an internal integration's secret (ntn_…), sent as a bearer token. The integration reaches only the pages and
+# databases a workspace member shared with it, and only with the capabilities it was given (read content, update
+# content, insert content, read comments, insert comments). Public integrations (OAuth) are left for later: Notion's
+# token exchange takes a JSON body, which the broker's OAuth client doesn't send.
+#
+# Targets are ids: a page (targets.page), a database (targets.database), a block within a page (targets.block) and a
+# discussion (targets.discussion), all UUIDs in Notion's canonical spelling, lower case with hyphens. The inputs take
+# only that spelling; the canonicalisers also accept the 32-digit form of Notion's URLs, any case, so a rule written
+# with either matches. Every op that addresses a page reads it first (GET /pages/{page}): an id that isn't a page
+# (a block, a database) is not_found, and when the caller names a database, a page whose parent isn't that database
+# is not_found too, before anything is returned or written. A page op that names no database has no database target,
+# which the policy's targets matcher (07) counts as every database: a deny or ask on a database also refuses (or
+# asks for) every page op that names none, so pages outside any database (workspace pages, subpages) are
+# unreachable for the ops such a rule covers; naming a database lets a page op through only for that database's
+# pages; and an allow list of databases refuses page ops that name none.
+#
+# File downloads (notion.file.download) carry the same targets, page required: their metadata read runs
+# notion.block.get or notion.page.get with the download's page, database and block, so a rule scoped to pages or
+# databases decides the download and its read alike, and allowing downloads in some pages allows notion.block.get
+# only in those pages (a block read that names no page has no page target). Until the gateway decides a download's
+# declared reads under the download's own decision, a policy that allows notion.file.download must also allow
+# the read op it reads through, on the same targets.
+#
+# Field maps: page titles, text property values, select and status option names, block text, comment text and
+# database titles and descriptions are free text, written by anyone who can edit the page or the database. People
+# property names are pii, as are e-mail and phone values. Scope partitions: database, the database a page is a row of
+# (a page's `database`, empty outside any database; block, comment and write results carry the page's) or a
+# database's own id, so data rules and modes can be scoped to one database for everything an op returns.
+#
+# Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
+# slots and fence entries with `kelso connections refresh`)
+#   1.11.0 Item versions (23 Item versions): item.version_order on every watch kind, identity.version on the item reads.
+#   1.10.0 Field updates (09 Field updates): notion.page.update and notion.user.get. Past the preview's read budget Notion
+#          leaves a related page of another database out without an error; the result then reports it in not_applied.
+#   1.9.0  Cut lists say so (09 Catalog conventions): notion.discussion.get pages. Notion's page object carries only the
+#          first 25 references of a property, which truncated says.
+#   1.8.0  Connection settings (09 Connection settings): max_items.
+#   1.7.0  The mcp slot can be filled by signing in to Notion's MCP server, on any Notion plan.
+#   1.6.0  Tier 2r: Notion's hosted MCP server. It doesn't take the integration secret, so its token has its own slot, mcp,
+#          and acts as the workspace (mcp.account org: no identity probe runs with it).
+#   1.5.0  Raw tier (31 Classify).
+#   1.4.0  Uploads: notion.file.upload. Needs the insert content capability, as notion.block.append.
+id: notion
+version: 1.11.0
+contract: 1
+title: Notion
+
+auth:
+  variants:
+    # An internal integration secret, entered sealed.
+    - id: integration_token
+      kind: bearer
+      header: { name: Authorization, scheme: Bearer }
+
+# Identity probe (06 Identity probe): the integration's bot user. Its id is per integration and workspace, so a
+# second connection with the same secret is the same account; the label is the workspace's name.
+account:
+  probe: { method: GET, path: /users/me }
+  ok: { pointer: /type, equals: "bot" }
+  id: /id
+  label: /bot/workspace_name
+
+fence:
+  default: ["https://api.notion.com/v1/"]
+  mcp: ["https://mcp.notion.com/mcp", "https://mcp.notion.com/token", "https://mcp.notion.com/register"]
+
+# Notion documents an average of three requests per second per integration, with bursts beyond it answered 429 with
+# Retry-After.
+rate_groups:
+  api:
+    rps: 3
+    assumption: "Notion's documented limit for an integration: an average of three requests per second, bursts beyond it answered 429 with Retry-After"
+    poll_share: 0.5
+    sources_at_cap: 600
+
+headers:
+  fixed:
+    Notion-Version: "2022-06-28"
+  response:
+    - Retry-After
+
+# Raw tier (1.5.0; 31 Classify). Raw requests reach the API's resources below, with the integration secret
+# injected as for every op (Authorization: Bearer) and the fixed Notion-Version (headers.fixed: a raw request can't
+# pick another version, so the 2025 data source endpoints are not reached). GET is a read; Notion's search and
+# database query are POSTs that read, which their ops' routes classify (read_post); every other POST, PATCH and
+# DELETE an op doesn't classify is an unknown write unless a pattern below names it. Notion answers only what the
+# integration was shared.
+raw:
+  base: https://api.notion.com/v1
+  prefixes: ["/pages", "/databases", "/blocks", "/users", "/search", "/comments", "/file_uploads"]
+patterns:
+  - { id: notion.write.page_create, match: { http: { methods: [POST], path: /pages } }, as: write }
+  - { id: notion.write.block_update, match: { http: { methods: [PATCH], path: /blocks/* } }, as: write }
+  - { id: notion.write.block_delete, match: { http: { methods: [DELETE], path: /blocks/* } },
+      as: { kind: write, risk: 3, effects: [destructive] } }
+  - { id: notion.write.database_create, match: { http: { methods: [POST], path: /databases } }, as: write }
+  # Tier 2r: tools of Notion's remote MCP server, by name.
+  - { id: notion.mcp.comment, match: { mcp: { tool: ["notion-create-comment"] } },
+      as: { kind: write, risk: 3, effects: [outward] } }
+  - { id: notion.mcp.read, match: { mcp: { tool: ["notion-search", "notion-fetch", "notion-get-*"] } }, as: read }
+  - { id: notion.mcp.write, match: { mcp: { tool: ["notion-create-*", "notion-update-*", "notion-move-*",
+      "notion-duplicate-*"] } }, as: write }
+
+# Tier 2r (31 Custom MCP servers): Notion's remote MCP server, on a workspace MCP token in its own slot.
+mcp:
+  url: https://mcp.notion.com/mcp
+  slot: mcp
+  header: { name: Authorization, scheme: Bearer }
+  account: org
+
+# Sizing setting (09 Connection settings): a count from 1 up with a plain default and no upper bound; a change is
+# a widening (config no fence template uses).
+config:
+  - name: max_items
+    description: "The most blocks one append sends, from 1 up. Notion itself takes at most 100 in one request."
+    pattern: "^[1-9][0-9]*$"
+    default: "50"
+
+limits:
+  max_request_bytes: 262144
+  max_response_bytes: 4194304
+
+# Files (25 Files, Per connector). Notion serves the files people upload to a page (file, image, pdf, video and
+# audio blocks, and files properties) from its signed storage host: every read of the block or page answers a fresh
+# signed URL, valid for one hour, which needs no credential (Notion's file object: url, expiry_time). The URL is a
+# bearer link, a file secret: it never reaches an agent through a read (the projections carry a file reference, a
+# notion.file.download call, instead; connectors/notion/project_files.go) and only notion.file.download's file step
+# sends it, as its first hop, to notion-files without the credential (cred: none). External files (type external)
+# are links to anywhere and are refused as file_external. The storage host was checked in 2026-12 (setup notes);
+# a URL on any other host is file_external (so are Notion's legacy s3.us-west-2.amazonaws.com/secure.notion-static.com
+# and file.notion.so forms). Signed S3 URLs answer directly, so no redirect is followed. The file step re-escapes the
+# name with Go's rules; S3 checks a presigned URL against the decoded key, so that holds unless the name has ";" or
+# a literal "%XX", which no path segment may hold: those files are refused as upstream_error (residual).
+files:
+  hosts:
+    - { id: notion-files, host: prod-files-secure.s3.us-west-2.amazonaws.com, cred: none,
+        note: "Notion's signed storage host for files uploaded to pages; the signed query authorises the read, no credential is sent" }
+  max_hops: 0
+  max_upload_bytes: 20971520 # uploads (1.4.0): Notion's single-part limit on paid plans (5 MiB on the free plan)
+
+ops:
+  # --- search ---
+  - id: notion.page.search
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: POST, path: /search, read_post: true }]
+    identity: { type: notion.page, list: /items, id: /id }
+    content: &page_list_content
+      free_text:
+        - "items[*].title"
+        - "items[*].properties[*].name"
+        - "items[*].properties[*].text"
+        - "items[*].properties[*].options[*]"
+        - "items[*].properties[*].people[*].name"
+        - "items[*].properties[*].url"
+        - "items[*].properties[*].files[*].name"
+      authors: { "items[*].title": "items[*].created_by" }
+      pii:
+        "items[*].properties[*].people[*].name": person
+        "items[*].properties[*].email": email
+        "items[*].properties[*].phone": phone
+      scope: { database: "items[*].database" }
+
+  - id: notion.database.search
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: POST, path: /search, read_post: true }]
+    identity: { type: notion.database, list: /items, id: /id }
+    content:
+      free_text:
+        - "items[*].title"
+        - "items[*].description"
+        - "items[*].properties[*].name"
+        - "items[*].properties[*].options[*]"
+      scope: { database: "items[*].id" }
+
+  # --- pages and databases ---
+  - id: notion.page.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/pages/{page}" }]
+    identity: { type: notion.page, id: /id, version: /last_edited_time, version_order: time }
+    content:
+      free_text:
+        - title
+        - "properties[*].name"
+        - "properties[*].text"
+        - "properties[*].options[*]"
+        - "properties[*].people[*].name"
+        - "properties[*].url"
+        - "properties[*].files[*].name"
+      authors: { title: created_by }
+      pii:
+        "properties[*].people[*].name": person
+        "properties[*].email": email
+        "properties[*].phone": phone
+      scope: { database: database }
+
+  - id: notion.database.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/databases/{database}" }]
+    identity: { type: notion.database, id: /id, version: /last_edited_time, version_order: time }
+    content:
+      free_text: [title, description, "properties[*].name", "properties[*].options[*]"]
+      scope: { database: id }
+
+  - id: notion.database.query
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    routes:
+      - { method: GET, path: "/databases/{database}" } # the status property's id, when filtering by status
+      - { method: POST, path: "/databases/{database}/query", read_post: true }
+    identity: { type: notion.page, list: /items, id: /id }
+    content: *page_list_content
+
+  # A user of the workspace by id, its name and type (person or bot), not its e-mail address: notion.page.update's
+  # approval statement names the people it sets (1.10.0).
+  - id: notion.user.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    routes: [{ method: GET, path: "/users/{user}" }]
+    identity: { type: notion.user, id: /id }
+    content:
+      pii: { name: person }
+
+  # --- content ---
+  - id: notion.block.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    routes:
+      - { method: GET, path: "/pages/{page}" } # the page check
+      - { method: GET, path: "/blocks/{block}" } # a nested block's ancestry
+      - { method: GET, path: "/blocks/{block}/children" }
+    identity: { type: notion.block, list: /items, id: /id }
+    content:
+      free_text: ["items[*].text"]
+      authors: { "items[*].text": "items[*].last_edited_by" }
+      scope: { database: database }
+
+  - id: notion.comment.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    routes:
+      - { method: GET, path: "/pages/{page}" } # the page check
+      - { method: GET, path: /comments }
+    identity: { type: notion.comment, list: /items, id: /id }
+    content:
+      free_text: ["items[*].text"]
+      authors: { "items[*].text": "items[*].author" }
+      scope: { database: database }
+
+  # One discussion of a page, by a discussion id from notion.comment.list, after the page check: its open comments,
+  # oldest first; a discussion not on the page is not_found. It pages through the page's comments itself (at most 7
+  # pages), so it returns no cursor: a reply's check reads it as notion.comment.create's declared read (1.3.0).
+  - id: notion.discussion.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    routes:
+      - { method: GET, path: "/pages/{page}" } # the page check
+      - { method: GET, path: /comments }
+    identity: { type: notion.comment, list: /items, id: /id }
+    content:
+      free_text: ["items[*].text"]
+      authors: { "items[*].text": "items[*].author" }
+      scope: { database: database }
+
+  # --- files ---
+  # One block, by id. With page it also walks the block's parents up to the page and refuses a block outside it, as
+  # notion.block.list does, and with database checks the page's database. notion.file.download's metadata step runs
+  # it with the download's block, page and database (kit.ReadOp, decided by policy on those targets), then reads GET
+  # /blocks/{block} once more as a bound read of this op (decided on the block alone) for the signed URL.
+  - id: notion.block.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    routes:
+      - { method: GET, path: "/blocks/{block}" } # the block, then its parents
+      - { method: GET, path: "/pages/{page}" } # the database check
+    identity: { type: notion.block, id: /id, version: /last_edited_time, version_order: time }
+    content:
+      free_text: [text]
+      authors: { text: last_edited_by }
+      scope: { database: database }
+
+  # A file of a page: a file, image, pdf, video or audio block within the page, or one file of a files property of
+  # the page. Metadata step (declared reads): notion.block.get with the block, page and database, or notion.page.get
+  # with the page and database, run as ops (kit.ReadOp: decided by policy on those targets, their errors stop the
+  # download); the block's chain must reach the page, and the page the database (binding metadata,
+  # file_not_in_target otherwise). Then the same block or page once more as a bound read for its signed URL; a block
+  # more than five parents deep exceeds the eight declared reads and is refused. The step answers a
+  # fresh signed URL each time, so a handle fetched near the end of its life still gets a valid one. Notion gives no
+  # size and no type: the size is checked against the bytes only by the broker's cap, and the type is decided by the
+  # sniff (unknown counts as binary). The version is the file's storage path without the name.
+  - id: notion.file.download
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    transfer: download
+    reads: [notion.block.get, notion.page.get]
+    routes:
+      - { method: GET, path: "/{space}/{file}/{name}", host: notion-files, file: true, query: signed }
+    bind: [space, file, name]
+    # The scope partition is the call's database target (kit.FileResult.target, filled by the gateway from the
+    # descriptor): the metadata step refuses a page in a database unless the input names that database, so a
+    # database-scoped data rule always reaches a row's files.
+    content:
+      free_text: [file.name, file.author, content.text]
+      authors: { file.name: file.author, content.text: file.author }
+      scope: { database: target.database }
+    file:
+      binding: metadata
+
+  # --- writes ---
+  - id: notion.comment.create
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    # A comment is readable by everyone who can see the page, and a page can be published to the web: an outward
+    # sink, so the taint gate (07) asks before a comment in a session that read untrusted content.
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    # The page check (or a reply's discussion, with its own page check) is a declared read (1.3.0; before, they were the write's own routes and
+    # used an approval's grant). The page, database, discussion and body are bound by the held input the gateway runs,
+    # not the statement: the comment request carries the page only nested in its body, and Notion's routes have
+    # nowhere to carry the rest (it refuses unknown body members).
+    bind: [page]
+    reads: [notion.page.get, notion.discussion.get]
+    routes:
+      - { method: POST, path: /comments }
+    content:
+      free_text: [text]
+      authors: { text: author }
+      scope: { database: database }
+
+  - id: notion.page.status.update
+    version: 1
+    kind: write
+    risk: 2
+    # Moving a page to a done status closes it for its readers: a write with its risk tier, never a read.
+    effects: [outward]
+    wire: multi
+    idempotency: natural
+    # Bound: the page, a route parameter of the write. The page check, its current value and the property's options are
+    # declared reads (1.3.0). database, property and status are bound by the held input the gateway runs, not the
+    # statement: Notion's routes have nowhere to carry them (it refuses unknown body members).
+    bind: [page]
+    reads: [notion.page.get, notion.database.get]
+    routes:
+      - { method: PATCH, path: "/pages/{page}" } # only properties.<property> is ever sent
+    content:
+      # Option and property names are written by anyone who can edit the database.
+      free_text: [property, from, status]
+      scope: { database: database }
+
+  # The field update (1.10.0): reads the page (and its database for options) in the preview and again in Run, and
+  # sends one PATCH of only the properties that differ, keyed by property id. Risk 3, as a comment: titles and text
+  # are free text everyone who can see the page reads. The PATCH's members differ per call; the descriptor binds them.
+  - id: notion.page.update
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink, untrusted_content]
+    wire: multi
+    idempotency: natural
+    bind: [page]
+    reads: [notion.page.get, notion.database.get, notion.user.get]
+    routes:
+      - { method: PATCH, path: "/pages/{page}" }
+    content:
+      free_text:
+        - page.title
+        - "page.properties[*].name"
+        - "page.properties[*].text"
+        - "page.properties[*].options[*]"
+        - "page.properties[*].people[*].name"
+        - "page.properties[*].url"
+        - "page.properties[*].files[*].name"
+        - "changed[*]"
+      authors: { page.title: page.created_by }
+      pii:
+        "page.properties[*].people[*].name": person
+        "page.properties[*].email": email
+        "page.properties[*].phone": phone
+      scope: { database: page.database }
+
+  - id: notion.block.append
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    # The page check is a declared read (1.3.0). The page, database, type and blocks are bound by the held input the
+    # gateway runs, not the statement: the append's route names the page as its block, and Notion's routes have
+    # nowhere to carry the rest (it refuses unknown body members).
+    bind: [page]
+    reads: [notion.page.get]
+    routes:
+      - { method: PATCH, path: "/blocks/{block}/children" }
+    content:
+      free_text: ["blocks[*].text"]
+      scope: { database: database }
+
+  # A staged file added to the end of a page (1.4.0; docs/design/25-files.md, Uploads). The page check is
+  # a declared read; then Notion's single-part upload: create the file upload (name and type), send the bytes as the
+  # multipart part file, and append a file, image or pdf block naming it, with an optional caption. The page is the
+  # append's route parameter (block), so, as for notion.block.append, it is bound by the held input the gateway runs.
+  - id: notion.file.upload
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    bind: [page]
+    reads: [notion.page.get]
+    routes:
+      - { method: POST, path: /file_uploads }
+      - { method: POST, path: "/file_uploads/{file_upload}/send", upload: true }
+      - { method: PATCH, path: "/blocks/{block}/children" }
+    content:
+      free_text: ["blocks[*].text"]
+      scope: { database: database }
+
+# Watch kinds (09 Watch specs, 23 Per connector). notion.page.changed polls Notion's search for pages, newest edit
+# first, as a descending since listing (cursor.order descending): the search has no time filter, only that sort. The
+# poll reads pages until an item older than the cursor, following next_cursor into start_cursor ({cursor.page}, left
+# out of the body when there is no token: Notion refuses a null start_cursor); a poll that reaches pages.max first is
+# a gap. A new source starts at now less start_s and never replays what was shared before. Polls send through the
+# broker's outbound client, which sets headers.fixed (Notion-Version).
+#
+# Budget: one request per idle poll (the first page reaches past the cursor), two when busy, which requests_per_poll
+# counts. The cap is the document class's 900 s, so sources_at_cap 600 needs 600 × 2 / 900 ≈ 1.33 requests per
+# second, within the poll share of the api group (0.5 × 3).
+#
+# Notion keeps edit times to the minute: overlap_s 60 re-reads the last minute, the seen-set (id and last edit time)
+# absorbs it, and an edit within the minute of the page's previous event is not a new version (coarse, page-level
+# changes; 23 Per connector). Search lists no page in the trash, so deletions are not reported. Comments don't move
+# a page's edit time and Notion has no workspace-wide comment listing, so there is no comment kind.
+watches:
+  notion.page.changed:
+    op: notion.page.search@1
+    subject:
+      id: "the Notion page id (id), a UUID in Notion's canonical spelling: lower case with hyphens"
+      args: { page: /id }
+      ops:
+        - notion.page.get
+        - notion.block.list
+        - notion.comment.list
+        - notion.comment.create
+        - notion.page.status.update
+        - notion.page.update
+        - notion.block.append
+    request:
+      method: POST
+      path: /search
+      body:
+        filter: { property: object, value: page }
+        sort: { direction: descending, timestamp: last_edited_time }
+        page_size: 100
+        start_cursor: "{cursor.page}"
+    cursor: { kind: since, from: "/results/*/last_edited_time", overlap_s: 60, order: descending, start_s: 60 }
+    item: { list: /results, id: /id, version: /last_edited_time, version_order: time }
+    pages: { style: cursor, next: /next_cursor, max: 5 }
+    cadence: { min_s: 60, default_s: 300, max_s: 840 }
+    events:
+      page.created: document
+      page.updated: document
+    requests_per_poll: 2
+    rate_group: api

@@ -1,0 +1,25 @@
+{
+  "args": {
+    "file_id": "BQACAgIAAxkBAAIBY2fakeDocument01"
+  },
+  "input": {
+    "file_id": "BQACAgIAAxkBAAIBY2fakeDocument01"
+  },
+  "op": "telegram.file.get@1",
+  "outputs": [
+    {
+      "file_id": "BQACAgIAAxkBAAIBY2fakeDocument01",
+      "file_path": "documents/file_7.txt",
+      "file_size": 47,
+      "file_unique_id": "AgADfakeDoc01"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.telegram.org/getFile?file_id=BQACAgIAAxkBAAIBY2fakeDocument01"
+    }
+  ],
+  "summary": "Read Telegram file BQACAgIAAxkBAAIBY2fakeDocument01"
+}

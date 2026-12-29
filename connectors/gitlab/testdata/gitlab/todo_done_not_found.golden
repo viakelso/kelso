@@ -1,0 +1,34 @@
+{
+  "args": {
+    "todo": 9999
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "404 To do Not Found",
+    "status": 404
+  },
+  "input": {
+    "todo": 9999
+  },
+  "op": "gitlab.todo.done@1",
+  "preview": {
+    "risk_notes": [
+      "Changes only the account's own to-do list; nobody is notified."
+    ],
+    "text": "Mark the account's to-do 9999 as done"
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "status": 404,
+      "url": "https://gitlab.com/api/v4/todos/9999/mark_as_done"
+    }
+  ],
+  "summary": "Mark the GitLab account's to-do 9999 as done",
+  "targets": {
+    "todo": [
+      "9999"
+    ]
+  }
+}

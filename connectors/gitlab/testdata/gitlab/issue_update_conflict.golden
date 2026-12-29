@@ -1,0 +1,53 @@
+{
+  "args": {
+    "fields": {
+      "title": "x"
+    },
+    "if_updated_at": "2020-01-01T00:00:00Z",
+    "iid": 3,
+    "project": 42
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "service",
+    "message": "the item changed since if_updated_at; read it again"
+  },
+  "input": {
+    "fields": {
+      "title": "x"
+    },
+    "if_updated_at": "2020-01-01T00:00:00Z",
+    "iid": 3,
+    "project": 42
+  },
+  "op": "gitlab.issue.update@1",
+  "preview": {
+    "after": "title: \"x\"",
+    "before": "title: \"Retry uploads with backoff\"",
+    "risk_notes": [
+      "GitLab notifies the issue's participants and new assignees."
+    ],
+    "text": "Update issue #3 of project 42 \"Retry uploads with backoff\", as read at its update 2026-01-15T09:30:00.000Z; it changed since the caller read it (if_updated_at 2020-01-01T00:00:00Z), so the update will be refused unless every field already has its value"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/3"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/3"
+    }
+  ],
+  "summary": "Update fields of issue #3 of GitLab project 42 (if unchanged since 2020-01-01T00:00:00Z)",
+  "targets": {
+    "iid": [
+      "3"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "args": {
+    "calendar": "primary",
+    "event": "nosuchevent"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Not Found",
+    "status": 404
+  },
+  "input": {
+    "calendar": "primary",
+    "event": "nosuchevent"
+  },
+  "op": "google.calendar.event.delete@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/nosuchevent"
+    }
+  ],
+  "summary": "Delete event nosuchevent of calendar primary in work (cancellation mail: –, to –)",
+  "targets": {
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

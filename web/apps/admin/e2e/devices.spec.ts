@@ -1,0 +1,103 @@
+// Devices and Connect a CLI or agent (22 Screens): the signed-in CLIs and agents with revoke, the code entry, the
+// login command with the gateway identity, the CLI downloads with checksums, and an agent login shown once.
+import { axe, confirmStepUp, expect, go, origin, test } from "./fixtures";
+
+test("devices lists CLIs and agents; signing out a CLI removes its agents", async ({ signedIn: page }) => {
+  await go(page, "/devices");
+  const items = page.getByTestId("signed-in");
+  await expect(items).toHaveCount(2);
+  const laptop = page.locator("[data-id=dev_laptoplaptoplaptoplaptop]");
+  await expect(laptop).toContainText("203.0.113.7");
+  await expect(laptop).toContainText("Read through connections");
+  await expect(items.filter({ hasText: "triage" })).toContainText("github");
+  await axe(page, "devices");
+  await laptop.getByRole("button", { name: "Sign out laptop" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("1 agent(s) are removed with it");
+  await dialog.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByText("Nothing is signed in as you.")).toBeVisible();
+});
+
+// Where an agent was registered follows from its parent: a CLI by its name, or by its id when it has none
+// (never as the web), and the person's own id is the web admin.
+test("devices says under which CLI an agent was registered, and which came from the web", async ({ signedIn: page }) => {
+  const now = new Date().toISOString();
+  const later = new Date(Date.now() + 3600e3).toISOString();
+  const base = { created_at: now, last_used_at: now, level: "standard", scopes: ["ops:read"], expires_at: later, families: 1 };
+  const r = await page.request.post(`${origin()}/__mock/signed-in`, {
+    data: {
+      items: [
+        { ...base, id: "dev_namelessnamelessnameless", kind: "device", name: "" },
+        { ...base, id: "agt_fromclifromclifromclifro", kind: "agent", name: "nightly", parent: "dev_namelessnamelessnameless" },
+        { ...base, id: "agt_fromwebfromwebfromwebfro", kind: "agent", name: "reviewer", parent: "me" },
+      ],
+    },
+  });
+  expect(r.ok()).toBe(true);
+  await go(page, "/devices");
+  await expect(page.locator("[data-id=agt_triagetriagetriagetriage]")).toContainText("under laptop");
+  const nightly = page.locator("[data-id=agt_fromclifromclifromclifro]");
+  await expect(nightly).toContainText("under dev_namelessnamelessnameless");
+  await expect(nightly).not.toContainText("registered from the web");
+  await expect(page.locator("[data-id=agt_fromwebfromwebfromwebfro]")).toContainText("registered from the web");
+  await axe(page, "devices with agents from the CLI and the web");
+});
+
+test("the code entry on devices opens the confirm page", async ({ signedIn: page }) => {
+  await go(page, "/devices");
+  await page.getByLabel("Code").fill("wdjb-mjht");
+  await page.getByRole("button", { name: "Look up" }).click();
+  await expect(page).toHaveURL(/\/device\?user_code=WDJB-MJHT$/);
+  await expect(page.getByLabel("Code")).toHaveValue("WDJB-MJHT");
+});
+
+test("connect shows the login command with the gateway identity and the downloads", async ({ signedIn: page }) => {
+  await go(page, "/connect");
+  const cmd = page.locator("[data-command]").first();
+  await expect(cmd).toContainText(/^kelso login --gateway https?:\/\/\S+ --gateway-identity kelso-gw:[a-z2-7]{52}$/);
+  const dl = page.getByRole("link", { name: /Download/ }).first();
+  await expect(dl).toHaveAttribute("href", /^\/downloads\/cli\/(linux|darwin)_(amd64|arm64)\/kelso$/);
+  await expect(page.getByText(/[0-9a-f]{64}/).first()).toBeVisible();
+  await expect(page.getByTestId("licences").getByRole("link", { name: "THIRD_PARTY_NOTICES.txt" })).toHaveAttribute("href", "/downloads/cli/licenses/THIRD_PARTY_NOTICES.txt");
+  await expect(page.getByTestId("checksum-scope")).toContainText("they catch a broken download, not a gateway that serves something else");
+  await axe(page, "connect");
+});
+
+test("devices shows when this browser's session ends and what a copied profile could do until then", async ({ signedIn: page }) => {
+  await go(page, "/devices");
+  const card = page.getByTestId("this-browser");
+  await expect(card).toContainText(/Ends.*active or not/);
+  await expect(card).toContainText("Idle limit");
+  await expect(card).toContainText("signs out after 2 h without activity");
+  await expect(card).toContainText("ask for your passkey");
+  await expect(card.getByRole("button", { name: "Sign out everywhere" })).toBeVisible();
+});
+
+test("an agent login is made with a passkey and shown once, as a file to import", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/connect");
+  await page.getByLabel("Agent name").fill("Review bot");
+  await page.getByRole("radio", { name: /All connections you can use/ }).check();
+  await page.getByLabel("Login ends after").selectOption("24h");
+  await page.getByRole("button", { name: "Create login with passkey" }).click();
+  await confirmStepUp(page, "Give an agent a login");
+  const issued = page.getByTestId("agent-login");
+  await expect(issued).toContainText("This is shown once");
+  await expect(issued.locator("[data-command]").first()).toHaveText("kelso agent import kelso-agent-review-bot.json --out ~/.config/kelso-agent-review-bot");
+  const download = page.waitForEvent("download");
+  await issued.getByRole("button", { name: /Download kelso-agent-review-bot.json/ }).click();
+  const file = await download;
+  const text = await (await file.createReadStream()).toArray();
+  const login = JSON.parse(Buffer.concat(text).toString()) as { format: string; key: string; refresh_tokens: Record<string, string>; gateway_identity: string };
+  expect(login.format).toBe("kelso-agent-login/1");
+  expect(login.gateway_identity).toMatch(/^kelso-gw:/);
+  expect(Object.keys(login.refresh_tokens).sort()).toEqual(["/mcp", "/v1"]);
+  expect(login.key.length).toBeGreaterThan(100);
+  // The page kept nothing: no key or token in browser storage.
+  const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
+  expect(stored).not.toContain("kelso_rt_");
+  const { stepUps } = await mockLog();
+  expect(stepUps.at(-1)?.summary).toContain("Connections: all you can use");
+  await issued.getByRole("button", { name: "Done" }).click();
+  await go(page, "/devices");
+  await expect(page.getByTestId("signed-in").filter({ hasText: "Review bot" })).toBeVisible();
+});

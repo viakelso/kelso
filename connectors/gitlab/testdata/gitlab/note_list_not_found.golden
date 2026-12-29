@@ -1,0 +1,28 @@
+{
+  "args": {
+    "project": 43
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "404 Project Not Found",
+    "status": 404
+  },
+  "input": {
+    "project": 43
+  },
+  "op": "gitlab.note.list@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://gitlab.com/api/v4/projects/43/events?action=commented&per_page=20&sort=desc&target_type=note"
+    }
+  ],
+  "summary": "List recent notes in GitLab project 43",
+  "targets": {
+    "project": [
+      "43"
+    ]
+  }
+}

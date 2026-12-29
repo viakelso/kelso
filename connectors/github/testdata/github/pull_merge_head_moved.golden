@@ -1,0 +1,82 @@
+{
+  "args": {
+    "base": "main",
+    "name": "widgets",
+    "number": 3,
+    "owner": "kelso-test",
+    "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "service",
+    "message": "the pull request's head is no longer the pinned sha"
+  },
+  "input": {
+    "base": "main",
+    "name": "widgets",
+    "number": 3,
+    "owner": "kelso-test",
+    "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "op": "github.pull.merge@1",
+  "preview": {
+    "risk_notes": [
+      "Irreversible: a merge can only be reverted by a new commit.",
+      "Will be refused: the pull request's head is no longer the pinned sha (now: head 111111111111, base \"main\")."
+    ],
+    "text": "Merge kelso-test/widgets#3 into \"main\" by merge at head bbbbbbbbbbbb\nTitle (the author's text): \"Add retry to the uploader\"\nFrom: branch \"retry\"\nAuthor: kelso-octo\nSize: 0 commits, 0 files changed, +0 −0"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/pulls/3"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/pulls/3"
+    }
+  ],
+  "summary": "Merge pull request kelso-test/widgets#3 into main at bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "targets": {
+    "base": [
+      "main"
+    ],
+    "name": [
+      "widgets"
+    ],
+    "number": [
+      "3"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ],
+    "repo_id": [
+      "7710001"
+    ],
+    "sha": [
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ]
+  }
+}

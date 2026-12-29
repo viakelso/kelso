@@ -1,0 +1,71 @@
+{
+  "args": {
+    "channel": "C0KELSOFIN",
+    "comment": "Budget draft attached.",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "input": {
+    "channel": "C0KELSOFIN",
+    "comment": "Budget draft attached.",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "op": "slack.file.upload@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOFIN",
+      "file_id": "F0UPLOAD0001",
+      "title": "report.txt"
+    }
+  ],
+  "preview": {
+    "after": "Budget draft attached.",
+    "risk_notes": [
+      "Every member of the conversation can download the file, and Slack notifies those the comment mentions."
+    ],
+    "text": "Share a file in Slack channel C0KELSOFIN: \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/files.getUploadURLExternal?filename=report.txt&length=26"
+    },
+    {
+      "body": "nightly report: all green\n",
+      "header": {
+        "Content-Type": "text/plain"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://files.slack.com/upload/v1/CwABAAAAXAoAAZ0001-kelso-signed-canary-7f3a"
+    },
+    {
+      "body": {
+        "channel_id": "C0KELSOFIN",
+        "files": [
+          {
+            "id": "F0UPLOAD0001",
+            "title": "report.txt"
+          }
+        ],
+        "initial_comment": "Budget draft attached."
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/files.completeUploadExternal"
+    }
+  ],
+  "summary": "Share a file in Slack channel C0KELSOFIN",
+  "targets": {
+    "channel": [
+      "C0KELSOFIN"
+    ]
+  }
+}

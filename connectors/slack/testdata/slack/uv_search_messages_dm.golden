@@ -1,0 +1,40 @@
+{
+  "args": {
+    "channel": "D0KELSODM1",
+    "text": "review"
+  },
+  "input": {
+    "channel": "D0KELSODM1",
+    "text": "review"
+  },
+  "op": "slack.search.messages@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "channel": "D0KELSODM1",
+          "permalink": "https://kelso-test.slack.com/archives/D0KELSODM1/p1768469700000600",
+          "text": "hey, can you review the budget draft today?",
+          "time": "2026-01-15T09:35:00Z",
+          "ts": "1768469700.000600",
+          "user": "U0OUTSIDER"
+        }
+      ],
+      "total": 1
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/search.messages?count=20&cursor=%2A&highlight=false&query=review+in%3A%3C%23D0KELSODM1%3E&sort=timestamp&sort_dir=desc"
+    }
+  ],
+  "summary": "Search Slack messages for \"review\"",
+  "targets": {
+    "channel": [
+      "D0KELSODM1"
+    ]
+  }
+}

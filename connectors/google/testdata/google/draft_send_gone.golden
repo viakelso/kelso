@@ -1,0 +1,62 @@
+{
+  "args": {
+    "bcc": [
+      "zoe@example.com"
+    ],
+    "cc": [
+      "bob@example.com"
+    ],
+    "id": "r5001notes",
+    "to": [
+      "ann@example.com"
+    ],
+    "version": "md5001"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Requested entity was not found.",
+    "status": 404
+  },
+  "input": {
+    "bcc": [
+      "zoe@example.com"
+    ],
+    "cc": [
+      "bob@example.com"
+    ],
+    "id": "r5001notes",
+    "to": [
+      "ann@example.com"
+    ],
+    "version": "md5001"
+  },
+  "op": "google.draft.send@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5001notes?format=raw"
+    }
+  ],
+  "summary": "Send mail draft r5001notes (version md5001) from work to ann@example.com cc bob@example.com bcc zoe@example.com",
+  "targets": {
+    "bcc": [
+      "zoe@example.com"
+    ],
+    "cc": [
+      "bob@example.com"
+    ],
+    "id": [
+      "r5001notes"
+    ],
+    "recipient": [
+      "ann@example.com",
+      "bob@example.com",
+      "zoe@example.com"
+    ],
+    "to": [
+      "ann@example.com"
+    ]
+  }
+}

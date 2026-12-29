@@ -1,0 +1,443 @@
+package tunnelhub
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/passkey"
+	"viakelso.com/kelso/pkg/tunnelwire"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+)
+
+// session is one live Connect stream.
+type session struct {
+	h     *Hub
+	wsp   core.WorkspaceID
+	brk   core.BrokerID
+	group string
+	hello *brokerv1.Hello
+	// manifests are the connector manifest versions the broker announced in its Hello (id → version).
+	manifests map[string]string
+
+	send chan *brokerv1.GatewayFrame
+	done chan struct{}
+	once sync.Once
+
+	mu    sync.Mutex
+	execs map[string]*pending
+	// assembling is the announced size of the response bodies being assembled (pending.held): at most
+	// tunnelwire.Window of the hub's MaxResponse, so a session's memory stays within what is in flight.
+	assembling uint64
+	changes    map[string]chan *brokerv1.ChangeOutcome
+	streams    streamTable              // streamed executions (stream.go)
+	uploads    map[string]*uploadCredit // the request-side credit of each upload in flight (upload.go)
+	// approverCreds are the credential ids the broker reported pinned in its last StateReport (26 Pinned
+	// approvers); nil until one arrives.
+	approverCreds [][]byte
+	// management is what the broker reported of its management mode and locks (27); zero until one arrives.
+	management Management
+}
+
+// pending is an execution waiting for its result and response body.
+type pending struct {
+	result *brokerv1.ExecResult
+	body   []byte
+	seq    uint32
+	out    chan core.ExecResult // buffered 1
+	failed bool                 // the response body broke the protocol
+	held   uint64               // the body size counted in session.assembling until the body is done
+}
+
+func newSession(h *Hub, wsp core.WorkspaceID, brk core.BrokerID, group string, hello *brokerv1.Hello) *session {
+	manifests := map[string]string{}
+	for _, m := range manifestRefs(hello.GetManifests()) {
+		if m.ID != "" {
+			manifests[m.ID] = m.Version
+		}
+	}
+	return &session{h: h, wsp: wsp, brk: brk, group: group, hello: hello, manifests: manifests,
+		send: make(chan *brokerv1.GatewayFrame, sendBuffer), done: make(chan struct{}),
+		execs: map[string]*pending{}, changes: map[string]chan *brokerv1.ChangeOutcome{}}
+}
+
+func (s *session) close() { s.once.Do(func() { close(s.done) }) }
+
+func (s *session) inflight() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.execs)
+}
+
+var errClosed = errors.New("tunnelhub: session ended")
+
+// enqueue queues a frame for the stream; it fails when the session ended or ctx is done.
+func (s *session) enqueue(ctx context.Context, f *brokerv1.GatewayFrame) error {
+	select {
+	case <-s.done:
+		return errClosed
+	default:
+	}
+	select {
+	case s.send <- f:
+		return nil
+	case <-s.done:
+		return errClosed
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func unknownOutcome(id string) core.ExecResult {
+	return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: id, Status: brokerv1.ExecResult_UNKNOWN_OUTCOME,
+		Refusal: "tunnel_dropped"}}
+}
+
+func (s *session) execute(ctx context.Context, req core.ExecRequest) (core.ExecResult, error) {
+	id := req.Exec.GetExecId()
+	p := &pending{out: make(chan core.ExecResult, 1)}
+	s.mu.Lock()
+	if _, dup := s.execs[id]; dup {
+		s.mu.Unlock()
+		return core.ExecResult{}, kelso.New(problem.Internal, "")
+	}
+	if n := s.hello.GetMaxInflight(); n > 0 && len(s.execs) >= int(min(n, maxInflightCap)) {
+		s.mu.Unlock()
+		return core.ExecResult{}, inflightLimited()
+	}
+	s.execs[id] = p
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.execs, id)
+		s.release(p)
+		s.mu.Unlock()
+	}()
+	if err := s.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Exec{Exec: req.Exec}}); err != nil {
+		if errors.Is(err, errClosed) {
+			return core.ExecResult{}, kelso.New(problem.BrokerUnavailable, "the broker disconnected")
+		}
+		return core.ExecResult{}, err
+	}
+	// From here the broker may act on the request: a drop is an unknown outcome.
+	body := req.Body
+	for seq := uint32(0); len(body) > 0; seq++ {
+		n := min(len(body), ChunkSize)
+		f := &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Body{Body: &brokerv1.ExecBody{ExecId: id, Seq: seq,
+			Data: body[:n], Last: n == len(body)}}}
+		if err := s.enqueue(ctx, f); err != nil {
+			if errors.Is(err, errClosed) {
+				return unknownOutcome(id), nil
+			}
+			return core.ExecResult{}, err
+		}
+		body = body[n:]
+	}
+	select {
+	case r := <-p.out:
+		return r, nil
+	case <-s.done:
+		select {
+		case r := <-p.out:
+			return r, nil
+		default:
+		}
+		return unknownOutcome(id), nil
+	case <-ctx.Done():
+		// Best effort: the broker drops the request if its body is still arriving, otherwise it runs to the end.
+		cctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		cancel()
+		_ = s.enqueue(cctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Cancel{Cancel: &brokerv1.Cancel{ExecId: id}}})
+		return core.ExecResult{}, ctx.Err()
+	}
+}
+
+func (s *session) propose(ctx context.Context, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error) {
+	ch := make(chan *brokerv1.ChangeOutcome, 1)
+	s.mu.Lock()
+	if _, dup := s.changes[p.GetChangeId()]; dup {
+		s.mu.Unlock()
+		return nil, kelso.New(problem.Conflict, "change proposal in flight")
+	}
+	s.changes[p.GetChangeId()] = ch
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.changes, p.GetChangeId())
+		s.mu.Unlock()
+	}()
+	if err := s.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Change{Change: p}}); err != nil {
+		if errors.Is(err, errClosed) {
+			return nil, kelso.New(problem.BrokerUnavailable, "the broker disconnected")
+		}
+		return nil, err
+	}
+	select {
+	case o := <-ch:
+		return o, nil
+	case <-s.done:
+		return nil, kelso.New(problem.UnknownOutcome, "the broker disconnected before answering the change")
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// onResult records an execution result; without a response body it completes the execution.
+func (s *session) onResult(r *brokerv1.ExecResult) error {
+	if st := s.streams.get(r.GetExecId()); st != nil { // stream.go
+		return st.onResult(r)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.execs[r.GetExecId()]
+	if p == nil || p.result != nil {
+		return nil // a late or cancelled execution: nobody waits for it
+	}
+	p.result = r
+	maxr := s.h.cfg.MaxResponse
+	size := bodySize(r, maxr)
+	if size > maxr || s.assembling+tunnelwire.Counted(size) > tunnelwire.Window(maxr) {
+		// Too large to assemble, or beyond the session's window of bodies in transit (a broker that keeps to
+		// Welcome.max_response_body never sends one past it): this execution alone fails, with response_too_large;
+		// its chunks are dropped as they come (p.failed) and the session, with every other execution on it, goes on.
+		// The broker ran the call (its receipt says so), so an OK answer lost here is UNKNOWN_OUTCOME: a write may
+		// have changed something, and the audit's reconciliation settles it from the receipt instead of reading
+		// REFUSED beside an ok receipt.
+		if size <= maxr {
+			s.h.cfg.Log.Warn("tunnel: a response body beyond the session's window of bodies in transit",
+				"broker", s.brk, "size", size, "assembling", s.assembling)
+		}
+		p.failed = true
+		st, code := r.GetStatus(), r.GetRefusal()
+		if st == brokerv1.ExecResult_OK {
+			st, code = brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalResponseTooLarge
+		}
+		deliver(p, core.ExecResult{Result: &brokerv1.ExecResult{ExecId: r.GetExecId(), Status: st, Refusal: code,
+			Receipt: r.GetReceipt()}})
+		return nil
+	}
+	if size == 0 {
+		deliver(p, core.ExecResult{Result: r})
+		return nil
+	}
+	p.held = tunnelwire.Counted(size)
+	s.assembling += p.held
+	return nil
+}
+
+// release returns an execution's share of the session's window (with s.mu held): its body is done, failed or no
+// longer awaited.
+func (s *session) release(p *pending) {
+	s.assembling -= p.held
+	p.held = 0
+}
+
+// onBody appends a response body chunk; chunks must arrive in order and add up to the announced size.
+func (s *session) onBody(b *brokerv1.ExecBody) error {
+	if st := s.streams.get(b.GetExecId()); st != nil { // stream.go
+		return st.onBody(b)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.execs[b.GetExecId()]
+	if p == nil || p.failed {
+		return nil
+	}
+	if p.result == nil || b.GetSeq() != p.seq || len(b.GetData()) > ChunkSize {
+		p.failed = true
+		s.release(p)
+		deliver(p, unknownOutcome(b.GetExecId()))
+		return errors.New("tunnelhub: response body out of order")
+	}
+	size := bodySize(p.result, s.h.cfg.MaxResponse)
+	if uint64(len(p.body))+uint64(len(b.GetData())) > size {
+		p.failed = true
+		s.release(p)
+		deliver(p, unknownOutcome(b.GetExecId()))
+		return errors.New("tunnelhub: response body larger than announced")
+	}
+	p.seq++
+	p.body = append(p.body, b.GetData()...)
+	if b.GetLast() {
+		s.release(p)
+		if uint64(len(p.body)) != size {
+			p.failed = true
+			deliver(p, unknownOutcome(b.GetExecId()))
+			return errors.New("tunnelhub: response body shorter than announced")
+		}
+		if m := p.result.GetMcp(); m.GetResultSize() > 0 {
+			// An MCP answer that followed in chunks: it is the result's again, as if it had come inline.
+			p.result.Mcp = &brokerv1.McpResult{Result: p.body}
+			deliver(p, core.ExecResult{Result: p.result})
+			return nil
+		}
+		deliver(p, core.ExecResult{Result: p.result, Body: p.body})
+	}
+	return nil
+}
+
+// bodySize is the size of the body that follows a result in ExecBody frames: the HTTP response's, a mail verb's
+// result (MailResponse.body_size), or an MCP answer's (McpResult.result_size). A result never announces two: one
+// that does reads as larger than maxr.
+func bodySize(r *brokerv1.ExecResult, maxr uint64) uint64 {
+	if n := r.GetMcp().GetResultSize(); n > 0 {
+		if r.GetHttp().GetBodySize() > 0 {
+			return maxr + 1 // contradictory: refused alone, like an oversized one
+		}
+		return n
+	}
+	if n := r.GetMail().GetBodySize(); n > 0 { // a mail verb's result JSON (ADR-0060)
+		if r.GetHttp().GetBodySize() > 0 {
+			return maxr + 1
+		}
+		return n
+	}
+	return r.GetHttp().GetBodySize()
+}
+
+func deliver(p *pending, r core.ExecResult) {
+	select {
+	case p.out <- r:
+	default:
+	}
+}
+
+// onChanges hands change outcomes to the proposals waiting for them.
+func (s *session) onChanges(cs []*brokerv1.ChangeOutcome) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range cs {
+		if ch := s.changes[c.GetChangeId()]; ch != nil && c.GetChangeId() != "" {
+			select {
+			case ch <- c:
+			default:
+			}
+		}
+	}
+}
+
+// setApproverCreds records the pinned credential ids a StateReport carried (26 Pinned approvers). An older broker
+// sends none and stays "unknown"; at most brokerlocal.MaxApprovers well-formed ids are kept.
+func (s *session) setApproverCreds(creds [][]byte) {
+	out := make([][]byte, 0, len(creds))
+	for _, c := range creds {
+		if len(out) == brokerlocal.MaxApprovers {
+			break
+		}
+		if len(c) > 0 && len(c) <= passkey.MaxCredentialID {
+			out = append(out, slices.Clone(c))
+		}
+	}
+	s.mu.Lock()
+	s.approverCreds = out
+	s.mu.Unlock()
+}
+
+// Management is what a broker reports of its management (27 Broker management modes and locks, ADR-0039): the mode
+// and the locks. The gateway uses it to choose a broker and explain refusals; the broker enforces it regardless.
+type Management struct {
+	Mode  string          // remote, confirmed or local; remote for a broker before 27, local for one it doesn't know
+	Locks map[string]Lock // by connection id
+	// Credentials is what fills each connection's credential slots, by connection id, as the broker last reported
+	// (metadata only); nil from a broker that reports none.
+	Credentials map[string][]CredentialSlot
+}
+
+// CredentialSlot is a slot's stored credential as the broker reported it: its kind ("token", "oauth2", "app"), when
+// its access token expires (zero: never) and when it was stored (a put, a sign-in or a renewal).
+type CredentialSlot struct {
+	Slot      string
+	Kind      string
+	ExpiresAt time.Time
+	StoredAt  time.Time
+}
+
+// maxReportedSlots bounds the credential slots kept per broker.
+const maxReportedSlots = 4 * brokerlocal.MaxLocks
+
+// Lock is a connection's lock as the broker reported it: a ceiling-shaped maximum, and whether it is full (the
+// gateway may then only narrow or disable). A maximum the gateway can't decode reads as a full lock with no Max.
+type Lock struct {
+	Max  *brokerlocal.Ceiling
+	Full bool
+}
+
+// Lock returns the lock on connection con.
+func (m Management) Lock(con string) (Lock, bool) {
+	l, ok := m.Locks[con]
+	return l, ok
+}
+
+// managementOf reads the mode and locks of a StateReport. An empty mode is remote (a broker before 27 enforces
+// none); a mode this gateway doesn't know is shown as the strictest, local. Malformed ids are dropped, at most
+// brokerlocal.MaxLocks locks are kept, and a maximum that doesn't decode is a full lock.
+func managementOf(mode string, locks []*brokerv1.ConnectionLock) Management {
+	switch {
+	case mode == "":
+		mode = brokerlocal.ModeRemote
+	case !brokerlocal.ValidMode(mode):
+		mode = brokerlocal.ModeLocal
+	}
+	out := Management{Mode: mode, Locks: make(map[string]Lock, min(len(locks), brokerlocal.MaxLocks))}
+	for _, l := range locks {
+		if len(out.Locks) == brokerlocal.MaxLocks {
+			break
+		}
+		id := l.GetConnectionId()
+		if !strings.HasPrefix(id, "con_") || len(id) > 132 {
+			continue
+		}
+		lk := Lock{Full: l.GetFull()}
+		if c, err := brokerlocal.DecodeCeiling(l.GetMax()); err == nil {
+			lk.Max = &c
+		} else {
+			lk.Full = true
+		}
+		out.Locks[id] = lk
+	}
+	return out
+}
+
+// setManagement records the mode and locks a StateReport carried.
+func (s *session) setManagement(mode string, locks []*brokerv1.ConnectionLock, creds []*brokerv1.CredentialSlotState) {
+	m := managementOf(mode, locks)
+	m.Credentials = credentialSlotsOf(creds)
+	s.mu.Lock()
+	s.management = m
+	s.mu.Unlock()
+}
+
+// credentialSlotsOf keeps the well-formed slot states of a report, at most maxReportedSlots.
+func credentialSlotsOf(cs []*brokerv1.CredentialSlotState) map[string][]CredentialSlot {
+	if len(cs) == 0 {
+		return nil
+	}
+	out := map[string][]CredentialSlot{}
+	n := 0
+	for _, c := range cs {
+		id, slot, kind := c.GetConnectionId(), c.GetSlot(), c.GetKind()
+		if n == maxReportedSlots || !strings.HasPrefix(id, "con_") || len(id) > 132 || slot == "" || len(slot) > 63 ||
+			len(kind) > 16 {
+			continue
+		}
+		cs := CredentialSlot{Slot: slot, Kind: kind}
+		if t := c.GetExpiresAtUnix(); t > 0 {
+			cs.ExpiresAt = time.Unix(t, 0).UTC()
+		}
+		if t := c.GetStoredAtUnix(); t > 0 {
+			cs.StoredAt = time.Unix(t, 0).UTC()
+		}
+		out[id] = append(out[id], cs)
+		n++
+	}
+	return out
+}

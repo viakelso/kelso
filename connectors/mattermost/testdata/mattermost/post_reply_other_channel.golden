@@ -1,0 +1,51 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000002",
+    "message": "x",
+    "root_id": "kelsopost00000000000000001"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "service",
+    "message": "Invalid RootId parameter.",
+    "status": 400
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000002",
+    "message": "x",
+    "root_id": "kelsopost00000000000000001"
+  },
+  "op": "mattermost.post.reply@1",
+  "preview": {
+    "after": "x",
+    "risk_notes": [
+      "Visible to every member of the channel; Mattermost notifies the people it mentions.",
+      "Mattermost also notifies the thread's followers."
+    ],
+    "text": "Reply in the thread of post kelsopost00000000000000001 in channel kelsochan00000000000000002"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel_id": "kelsochan00000000000000002",
+        "message": "x",
+        "root_id": "kelsopost00000000000000001"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 400,
+      "url": "https://chat.mattermost.test/api/v4/posts"
+    }
+  ],
+  "summary": "Reply to post kelsopost00000000000000001 in Mattermost channel kelsochan00000000000000002: \"x\"",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000002"
+    ],
+    "root_id": [
+      "kelsopost00000000000000001"
+    ]
+  }
+}

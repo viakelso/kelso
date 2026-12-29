@@ -1,0 +1,127 @@
+[
+  {
+    "Actor": {
+      "ID": "583299",
+      "Name": "drive-by-contributor"
+    },
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "author": "drive-by-contributor",
+      "base_ref": "main",
+      "draft": true,
+      "head_ref": "feat",
+      "head_sha": "6666666666666666666666666666666666666666",
+      "id": 8820006,
+      "number": 6,
+      "repo": "kelso-test/widgets",
+      "state": "open",
+      "title": "Opened",
+      "updated_at": "2026-01-15T10:02:00Z",
+      "url": "https://github.com/kelso-test/widgets/pull/6"
+    },
+    "Subject": {
+      "ID": "8820006",
+      "Title": "Opened",
+      "Type": "github.pull",
+      "URL": "https://github.com/kelso-test/widgets/pull/6"
+    },
+    "Time": "2026-01-15T10:02:00Z",
+    "Type": "pull.created",
+    "Variant": "",
+    "Version": "2026-01-15T10:02:00Z"
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "author": "kelso-octo",
+      "base_ref": "main",
+      "draft": false,
+      "head_ref": "retry",
+      "head_sha": "1111111111111111111111111111111111111111",
+      "id": 8820003,
+      "number": 3,
+      "repo": "kelso-test/widgets",
+      "state": "open",
+      "title": "Reviewed",
+      "updated_at": "2026-01-15T10:03:00Z",
+      "url": "https://github.com/kelso-test/widgets/pull/3"
+    },
+    "Subject": {
+      "ID": "8820003",
+      "Title": "Reviewed",
+      "Type": "github.pull",
+      "URL": "https://github.com/kelso-test/widgets/pull/3"
+    },
+    "Time": "2026-01-15T10:03:00Z",
+    "Type": "pull.updated",
+    "Variant": "",
+    "Version": "2026-01-15T10:03:00Z"
+  },
+  {
+    "Actor": null,
+    "Changes": [
+      "state"
+    ],
+    "Deleted": false,
+    "Item": {
+      "author": "kelso-other",
+      "base_ref": "main",
+      "draft": false,
+      "head_ref": "try",
+      "head_sha": "5555555555555555555555555555555555555555",
+      "id": 8820005,
+      "number": 5,
+      "repo": "kelso-test/widgets",
+      "state": "closed",
+      "title": "Closed without merging",
+      "updated_at": "2026-01-15T10:04:00Z",
+      "url": "https://github.com/kelso-test/widgets/pull/5"
+    },
+    "Subject": {
+      "ID": "8820005",
+      "Title": "Closed without merging",
+      "Type": "github.pull",
+      "URL": "https://github.com/kelso-test/widgets/pull/5"
+    },
+    "Time": "2026-01-15T10:04:00Z",
+    "Type": "pull.closed",
+    "Variant": "",
+    "Version": "2026-01-15T10:04:00Z"
+  },
+  {
+    "Actor": null,
+    "Changes": [
+      "state"
+    ],
+    "Deleted": false,
+    "Item": {
+      "author": "kelso-octo",
+      "base_ref": "main",
+      "body": "Done.",
+      "draft": false,
+      "head_ref": "fix",
+      "head_sha": "4444444444444444444444444444444444444444",
+      "id": 8820004,
+      "merged": true,
+      "number": 4,
+      "repo": "kelso-test/widgets",
+      "state": "closed",
+      "title": "Merged",
+      "updated_at": "2026-01-15T10:05:00Z",
+      "url": "https://github.com/kelso-test/widgets/pull/4"
+    },
+    "Subject": {
+      "ID": "8820004",
+      "Title": "Merged",
+      "Type": "github.pull",
+      "URL": "https://github.com/kelso-test/widgets/pull/4"
+    },
+    "Time": "2026-01-15T10:05:00Z",
+    "Type": "pull.merged",
+    "Variant": "",
+    "Version": "2026-01-15T10:05:00Z"
+  }
+]

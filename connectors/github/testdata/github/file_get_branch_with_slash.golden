@@ -1,0 +1,77 @@
+{
+  "args": {
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "docs/guide.md",
+    "ref": "release/1.0"
+  },
+  "input": {
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "docs/guide.md",
+    "ref": "release/1.0"
+  },
+  "op": "github.file.get@1",
+  "outputs": [
+    {
+      "commit": "4297875ecee877af944b9edacd5f186677dc5c0f",
+      "mode": "100644",
+      "name": "guide.md",
+      "path": "docs/guide.md",
+      "ref": "release/1.0",
+      "repo": "kelso-test/widgets",
+      "sha": "3f9290957532dfb10ebc198de11df2746dd283a6",
+      "size": 14
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/git/matching-refs/heads/release"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/git/commits/4297875ecee877af944b9edacd5f186677dc5c0f"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/git/trees/797eb3daee2ee4c4c37181bc81485d778908fa22"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/git/trees/ad4dad298967177c1207ce0e03cc503dfe856d63"
+    }
+  ],
+  "summary": "Read file docs/guide.md of kelso-test/widgets",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

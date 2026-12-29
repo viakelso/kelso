@@ -1,0 +1,76 @@
+{
+  "args": {
+    "body": "All attached.",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "stage": "stg_cccccccccccccccccccccccccc"
+      }
+    ],
+    "subject": "Photos and the report",
+    "to": [
+      "Ann <ann@example.com>"
+    ]
+  },
+  "input": {
+    "body": "All attached.",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "stage": "stg_cccccccccccccccccccccccccc"
+      }
+    ],
+    "subject": "Photos and the report",
+    "to": [
+      "Ann <ann@example.com>"
+    ]
+  },
+  "op": "google.message.attach.send@1",
+  "outputs": [
+    {
+      "id": "sent9",
+      "labels": [
+        "SENT"
+      ],
+      "thread_id": "sent9"
+    }
+  ],
+  "preview": {
+    "after": "All attached.",
+    "risk_notes": [
+      "Sends mail as this account to 1 recipient(s); sent mail can't be recalled.",
+      "The recipients get the attached files as they were staged."
+    ],
+    "text": "From: work\nTo: ann@example.com (Ann)\nSubject: Photos and the report\n\nAll attached.\nAttachment: \"report.pdf\" (15 bytes, application/pdf)\nAttachment: \"one.png\" (12 bytes, image/png)\nAttachment: \"two.jpg\" (7 bytes, image/jpeg)"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{}\r\n--kelso-BOUNDARY\r\nContent-Type: message/rfc822\r\n\r\nTo: \"Ann\" <ann@example.com>\r\nSubject: Photos and the report\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"kelso-BOUNDARY\"\r\n\r\n--kelso-BOUNDARY\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\nQWxsIGF0dGFjaGVkLg==\r\n--kelso-BOUNDARY\r\nContent-Type: application/pdf; name=report.pdf\r\nContent-Disposition: attachment; filename=report.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\n<file 1e7313ace78f0fb4 base64_mime>\r\n--kelso-BOUNDARY\r\nContent-Type: image/png; name=one.png\r\nContent-Disposition: attachment; filename=one.png\r\nContent-Transfer-Encoding: base64\r\n\r\n<file eaea66c1bebaf8e6 base64_mime>\r\n--kelso-BOUNDARY\r\nContent-Type: image/jpeg; name=two.jpg\r\nContent-Disposition: attachment; filename=two.jpg\r\nContent-Transfer-Encoding: base64\r\n\r\n<file 2462e883843908f9 base64_mime>\r\n--kelso-BOUNDARY--\r\n\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/related; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart"
+    }
+  ],
+  "summary": "Send mail with attachments from work to Ann <ann@example.com> cc – bcc –: \"Photos and the report\"",
+  "targets": {
+    "recipient": [
+      "ann@example.com"
+    ],
+    "to": [
+      "ann@example.com"
+    ]
+  }
+}

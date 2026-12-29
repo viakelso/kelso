@@ -1,0 +1,174 @@
+{
+  "gitlab.file.download": {
+    "label": "Read repository files",
+    "description": "Read and download files from a repository."
+  },
+  "gitlab.file.get": {
+    "label": "Read repository files",
+    "description": "Read and download files from a repository."
+  },
+  "gitlab.file.put": {
+    "label": "Commit files",
+    "description": "Create or replace a file in a repository with a commit."
+  },
+  "gitlab.issue.assignees.update": {
+    "label": "Assign issues",
+    "description": "Set who is assigned to an issue."
+  },
+  "gitlab.issue.children.list": {
+    "label": "Read sub-issues",
+    "description": "List an issue's child items and their progress, and read its parent."
+  },
+  "gitlab.issue.close": {
+    "label": "Close and reopen issues",
+    "description": "Close or reopen an issue."
+  },
+  "gitlab.issue.create": {
+    "label": "Open issues",
+    "description": "Open a new issue that the project's people see."
+  },
+  "gitlab.issue.get": {
+    "label": "Read issues",
+    "description": "List and read issues."
+  },
+  "gitlab.issue.update": {
+    "label": "Edit issues",
+    "description": "Set an issue's title, description, due date, labels, assignees, state, milestone or confidentiality."
+  },
+  "gitlab.issue.labels.update": {
+    "label": "Label issues",
+    "description": "Change the labels of an issue."
+  },
+  "gitlab.issue.list": {
+    "label": "Read issues",
+    "description": "List and read issues."
+  },
+  "gitlab.issue.note.create": {
+    "label": "Comment on issues",
+    "description": "Post a comment on an issue that others read."
+  },
+  "gitlab.issue.note.list": {
+    "label": "Read comments",
+    "description": "Read the comments on issues and merge requests."
+  },
+  "gitlab.issue.parent.get": {
+    "label": "Read sub-issues",
+    "description": "List an issue's child items and their progress, and read its parent."
+  },
+  "gitlab.issue.react": {
+    "label": "React to issues",
+    "description": "Add an emoji reaction to an issue."
+  },
+  "gitlab.issue.reopen": {
+    "label": "Close and reopen issues",
+    "description": "Close or reopen an issue."
+  },
+  "gitlab.mr.approvals.get": {
+    "label": "Read merge requests",
+    "description": "List and read merge requests and their approvals."
+  },
+  "gitlab.mr.approve": {
+    "label": "Approve merge requests",
+    "description": "Approve a merge request, which may let it be merged."
+  },
+  "gitlab.mr.assignees.update": {
+    "label": "Assign merge requests",
+    "description": "Set who is assigned to a merge request."
+  },
+  "gitlab.mr.close": {
+    "label": "Close and reopen merge requests",
+    "description": "Close or reopen a merge request."
+  },
+  "gitlab.mr.closing_issue.list": {
+    "label": "Read merge request links",
+    "description": "List the issues a merge request closes when it merges."
+  },
+  "gitlab.mr.get": {
+    "label": "Read merge requests",
+    "description": "List and read merge requests and their approvals."
+  },
+  "gitlab.mr.labels.update": {
+    "label": "Label merge requests",
+    "description": "Change the labels of a merge request."
+  },
+  "gitlab.mr.list": {
+    "label": "Read merge requests",
+    "description": "List and read merge requests and their approvals."
+  },
+  "gitlab.mr.merge": {
+    "label": "Merge merge requests",
+    "description": "Merge a merge request into its target branch; it can't be undone."
+  },
+  "gitlab.mr.note.create": {
+    "label": "Comment on merge requests",
+    "description": "Post a comment on a merge request that others read."
+  },
+  "gitlab.mr.note.list": {
+    "label": "Read comments",
+    "description": "Read the comments on issues and merge requests."
+  },
+  "gitlab.mr.pipeline.list": {
+    "label": "Read pipelines",
+    "description": "List the pipelines of a merge request and the jobs of a pipeline."
+  },
+  "gitlab.mr.react": {
+    "label": "React to merge requests",
+    "description": "Add an emoji reaction to a merge request."
+  },
+  "gitlab.mr.reopen": {
+    "label": "Close and reopen merge requests",
+    "description": "Close or reopen a merge request."
+  },
+  "gitlab.mr.unapprove": {
+    "label": "Withdraw approvals",
+    "description": "Withdraw the account's approval of a merge request."
+  },
+  "gitlab.note.list": {
+    "label": "Read comments",
+    "description": "Read the comments on issues and merge requests."
+  },
+  "gitlab.pipeline.job.list": {
+    "label": "Read pipelines",
+    "description": "List the pipelines of a merge request and the jobs of a pipeline."
+  },
+  "gitlab.project.get": {
+    "label": "Read projects",
+    "description": "List and read the projects the account can see."
+  },
+  "gitlab.project.member.list": {
+    "label": "Read project members",
+    "description": "List a project's members, those inherited from its groups included."
+  },
+  "gitlab.milestone.get": {
+    "label": "Read milestones",
+    "description": "Read a project's milestone by its id."
+  },
+  "gitlab.project.list": {
+    "label": "Read projects",
+    "description": "List and read the projects the account can see."
+  },
+  "gitlab.todo.done": {
+    "label": "Mark to-dos done",
+    "description": "Mark one of the account's to-do items as done."
+  },
+  "gitlab.todo.list": {
+    "label": "Read to-dos",
+    "description": "List the account's to-do items."
+  },
+  "gitlab.upload.create": {
+    "label": "Upload files",
+    "description": "Upload files to a project and post them in comments on issues and merge requests."
+  },
+  "gitlab.upload.download": {
+    "label": "Download uploaded files",
+    "description": "Read and download files uploaded to a project."
+  },
+  "gitlab.upload.get": {
+    "label": "Download uploaded files",
+    "description": "Read and download files uploaded to a project."
+  },
+  "gitlab.user.get": {
+    "label": "See the connected account",
+    "description": "Read the GitLab account the connection signs in as."
+  }
+}

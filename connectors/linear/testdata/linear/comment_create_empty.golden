@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.body: does not match the pattern \\S"
+  },
+  "input": {
+    "body": " ",
+    "issue": "ENG-1"
+  },
+  "op": "linear.comment.create@1",
+  "requests": []
+}

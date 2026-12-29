@@ -1,0 +1,107 @@
+{
+  "args": {
+    "fields": "full",
+    "name": "widgets",
+    "number": 3,
+    "owner": "kelso-test"
+  },
+  "input": {
+    "fields": "full",
+    "name": "widgets",
+    "number": 3,
+    "owner": "kelso-test"
+  },
+  "op": "github.pull.checks.get@1",
+  "outputs": [
+    {
+      "check_runs": [
+        {
+          "app": "github-actions",
+          "completed_at": "2026-01-15T09:30:00Z",
+          "conclusion": "success",
+          "id": 8840001,
+          "name": "test",
+          "started_at": "2026-01-15T09:30:00Z",
+          "status": "completed",
+          "url": "https://github.com/kelso-test/widgets/runs/8840001"
+        },
+        {
+          "app": "github-actions",
+          "completed_at": "2026-01-15T09:30:00Z",
+          "conclusion": "failure",
+          "id": 8840002,
+          "name": "lint",
+          "started_at": "2026-01-15T09:30:00Z",
+          "status": "completed",
+          "title": "2 problems",
+          "url": "https://github.com/kelso-test/widgets/runs/8840002"
+        }
+      ],
+      "ci": {
+        "check_runs": 2,
+        "complete": true,
+        "failing": 1,
+        "pending": 0,
+        "state": "failure",
+        "statuses": 1
+      },
+      "head_sha": "1111111111111111111111111111111111111111",
+      "number": 3,
+      "repo": "kelso-test/widgets",
+      "statuses": [
+        {
+          "context": "ci/build",
+          "creator": "ci-bot",
+          "description": "Build passed",
+          "state": "success",
+          "updated_at": "2026-01-15T09:30:00Z",
+          "url": "https://ci.example.test/builds/1"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/pulls/3"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/commits/1111111111111111111111111111111111111111/status?per_page=100"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/commits/1111111111111111111111111111111111111111/check-runs?per_page=100"
+    }
+  ],
+  "summary": "Read the CI state of kelso-test/widgets#3",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "number": [
+      "3"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

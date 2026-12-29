@@ -1,0 +1,28 @@
+{
+  "args": {
+    "chat_id": -1001000000042,
+    "message_id": 11,
+    "text": "/stop"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "the text has a word starting with \"/\", which Telegram makes a tappable bot command; commands are refused: put a character before the slash or leave it out"
+  },
+  "input": {
+    "chat_id": -1001000000042,
+    "message_id": 11,
+    "text": "/stop"
+  },
+  "op": "telegram.message.update@1",
+  "requests": [],
+  "summary": "Edit message 11 in Telegram chat -1001000000042 to \"/stop\"",
+  "targets": {
+    "chat_id": [
+      "-1001000000042"
+    ],
+    "message_id": [
+      "11"
+    ]
+  }
+}

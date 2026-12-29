@@ -1,0 +1,31 @@
+{
+  "args": {
+    "project": "10002"
+  },
+  "input": {
+    "project": "10002"
+  },
+  "op": "atlassian.jira.issue.search@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": []
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/search/jql?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent&jql=project+%3D+10002+ORDER+BY+updated+DESC&maxResults=50"
+    }
+  ],
+  "summary": "Search Jira issues (project 10002, involvement –): \"–\"",
+  "targets": {
+    "project": [
+      "10002"
+    ]
+  }
+}

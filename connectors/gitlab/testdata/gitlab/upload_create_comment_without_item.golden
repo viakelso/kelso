@@ -1,0 +1,29 @@
+{
+  "args": {
+    "comment": "x",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "project": 42
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "on and iid name the issue or merge request together; comment needs them"
+  },
+  "input": {
+    "comment": "x",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "project": 42
+  },
+  "op": "gitlab.upload.create@1",
+  "requests": [],
+  "summary": "Upload a file to GitLab project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "args": {
+    "page": "1002",
+    "space": "98305"
+  },
+  "input": {
+    "page": "1002",
+    "space": "98305"
+  },
+  "op": "atlassian.confluence.attachment.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "author_id": "712020:00000000-0000-4000-8000-000000000002",
+          "created": "2026-01-10T09:00:00.000Z",
+          "id": "att3001",
+          "name": "diagram.png",
+          "size": 20,
+          "type": "image/png",
+          "version": 1
+        },
+        {
+          "author_id": "712020:00000000-0000-4000-8000-000000000001",
+          "comment": "release notes draft",
+          "created": "2026-01-10T09:00:00.000Z",
+          "id": "att3002",
+          "name": "notes.txt",
+          "size": 20,
+          "type": "text/plain",
+          "version": 2
+        }
+      ],
+      "page_id": "1002",
+      "space_id": "98305"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1002"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1002/attachments?limit=25"
+    }
+  ],
+  "summary": "List the attachments of Confluence page 1002 in space 98305",
+  "targets": {
+    "page": [
+      "1002"
+    ],
+    "space": [
+      "98305"
+    ]
+  }
+}

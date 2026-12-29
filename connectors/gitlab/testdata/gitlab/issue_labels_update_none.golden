@@ -1,0 +1,26 @@
+{
+  "args": {
+    "iid": 1,
+    "project": 42
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "name labels to add or remove"
+  },
+  "input": {
+    "iid": 1,
+    "project": 42
+  },
+  "op": "gitlab.issue.labels.update@1",
+  "requests": [],
+  "summary": "Change the labels of issue #1 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

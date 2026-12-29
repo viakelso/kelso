@@ -1,0 +1,66 @@
+{
+  "notion.block.append": {
+    "label": "Add text to pages",
+    "description": "Append text to a page that others read."
+  },
+  "notion.block.get": {
+    "label": "Read pages",
+    "description": "Search and read pages and their content."
+  },
+  "notion.block.list": {
+    "label": "Read pages",
+    "description": "Search and read pages and their content."
+  },
+  "notion.comment.create": {
+    "label": "Comment on pages",
+    "description": "Post a comment on a page that others read."
+  },
+  "notion.comment.list": {
+    "label": "Read comments",
+    "description": "Read the comments and discussions on pages."
+  },
+  "notion.database.get": {
+    "label": "Read databases",
+    "description": "Search, read and query databases."
+  },
+  "notion.database.query": {
+    "label": "Read databases",
+    "description": "Search, read and query databases."
+  },
+  "notion.user.get": {
+    "label": "Read users",
+    "description": "Read a workspace user's name by id."
+  },
+  "notion.database.search": {
+    "label": "Read databases",
+    "description": "Search, read and query databases."
+  },
+  "notion.discussion.get": {
+    "label": "Read comments",
+    "description": "Read the comments and discussions on pages."
+  },
+  "notion.file.download": {
+    "label": "Download files",
+    "description": "Download the files in pages."
+  },
+  "notion.file.upload": {
+    "label": "Add files to pages",
+    "description": "Upload a staged file and add it to a page that others read."
+  },
+  "notion.page.get": {
+    "label": "Read pages",
+    "description": "Search and read pages and their content."
+  },
+  "notion.page.search": {
+    "label": "Read pages",
+    "description": "Search and read pages and their content."
+  },
+  "notion.page.status.update": {
+    "label": "Set page status",
+    "description": "Change the status property of a page."
+  },
+  "notion.page.update": {
+    "label": "Edit page properties",
+    "description": "Set a page's properties: title, text, dates, options, people, relations and others."
+  }
+}

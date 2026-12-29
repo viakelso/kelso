@@ -1,0 +1,38 @@
+github issue create — github.issue.create: Open an issue in {owner}/{name}: "{title|trim:60}"
+write, risk 3, effects outward; op github.issue.create@1; class write·ask
+
+Usage:
+  kelso github[@<account>] issue create owner=<str> name=<str> title=<str> [assignees=<str>...] [body=<str>] [labels=<str>...] [flags]
+  kelso call github.issue.create [field=value…] [--account <ref>] [--input JSON|@file|-]
+
+Accounts: github@github-main·ask
+
+Fields:
+  owner=<str>         (required, min length 1, max length 39, pattern ^[a-z0-9][a-z0-9-]*$) Repository owner: a user or organisation login, in lower case.
+  name=<str>          (required, min length 1, max length 100, pattern ^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$) Repository name without the owner, in lower case.
+  title=<str>         (required, min length 1, max length 256) Issue title.
+  assignees=<str>...  (max items 10) Logins to assign, in lower case; GitHub notifies them.
+  body=<str>          (max length 65536) Issue text (Markdown).
+  labels=<str>...     (max items 20) Labels to set; GitHub ignores labels the caller may not set.
+
+Flags:
+  --account VALUE             the account: an alias, a connection label or id, or me (your own account) or bot, optionally service@ (else the default, else the only one)
+  -c, --connection VALUE      the same as --account
+  --dry-run                   show the decision and the account without executing or creating an approval
+  --wait                      if held for approval, wait for the decision and print the result
+  --timeout VALUE             how long --wait waits (Go duration, default 10m)
+  --idempotency-key VALUE     idempotency key (default: random per call)
+  --envelope                  print the whole call response: data, screening, decision and account
+  --assignees A,B             Logins to assign, in lower case; GitHub notifies them.
+  --body VALUE                Issue text (Markdown).
+  --labels A,B                Labels to set; GitHub ignores labels the caller may not set.
+  --name VALUE                Repository name without the owner, in lower case.
+  --owner VALUE               Repository owner: a user or organisation login, in lower case.
+  --title VALUE               Issue title.
+  --input JSON|-|@file        the whole input as a JSON object; fields and flags override its fields
+
+Output: assignees, author, author_association, body, closed_at, comments, created_at, id, kind, labels, number, repo, state, state_reason, title, updated_at, url (--fields a,b.c keeps some; --envelope adds screening, decision, account)
+
+Examples:
+  kelso github issue create owner=OWNER name=NAME title=TITLE
+  kelso call github.issue.create --input @input.json

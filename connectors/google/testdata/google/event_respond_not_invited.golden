@@ -1,0 +1,54 @@
+{
+  "args": {
+    "calendar": "primary",
+    "event": "evholiday04",
+    "organizer": "Alice.Tester@example.com",
+    "response": "tentative"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "kit",
+    "message": "this account is not an attendee of the event"
+  },
+  "input": {
+    "calendar": "primary",
+    "event": "evholiday04",
+    "organizer": "Alice.Tester@example.com",
+    "response": "tentative"
+  },
+  "op": "google.calendar.event.respond@1",
+  "preview": {
+    "after": "tentative",
+    "before": "no answer",
+    "risk_notes": [
+      "The organizer alice.tester@example.com sees the answer.",
+      "Mails the answer to the organizer alice.tester@example.com as this account.",
+      "The event as read doesn't list this account as an attendee: the answer is refused unless it is."
+    ],
+    "text": "Title: Holiday\nWhen: 2026-01-19 (all day) to 2026-01-21 (all day)\n"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evholiday04"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evholiday04"
+    }
+  ],
+  "summary": "Answer tentative to event evholiday04 of calendar primary in work, organized by Alice.Tester@example.com",
+  "targets": {
+    "attendee": [
+      "alice.tester@example.com"
+    ],
+    "calendar": [
+      "alice.tester@example.com"
+    ],
+    "organizer": [
+      "alice.tester@example.com"
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+# Modules the broker's non-test packages may depend on, besides the standard library and viakelso.com/kelso/{api,pkg,broker}
+# (docs/design/17-engineering-standards.md, Broker dependency budget). Checked by scripts/brokerdeps.sh in `make check`
+# against `go list -deps`. Adding a module needs an ADR note. One module path per line.
+connectrpc.com/connect
+github.com/fxamacker/cbor/v2
+github.com/x448/float16
+google.golang.org/protobuf
+golang.org/x/crypto
+golang.org/x/net
+golang.org/x/sys
+go.etcd.io/bbolt
+github.com/veraison/go-cose
+github.com/emersion/go-imap/v2
+github.com/emersion/go-smtp
+github.com/emersion/go-sasl
+github.com/emersion/go-message

@@ -1,0 +1,62 @@
+{
+  "args": {
+    "issue": "10101",
+    "project": "10001"
+  },
+  "input": {
+    "issue": "10101",
+    "project": "10001"
+  },
+  "op": "atlassian.jira.issue.children.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "id": "10105",
+          "key": "OPS-1",
+          "labels": [],
+          "parent": {
+            "id": "10101",
+            "key": "KEL-1"
+          },
+          "priority": "Medium",
+          "project_id": "10001",
+          "reporter": {
+            "id": "712020:00000000-0000-4000-8000-000000000002",
+            "name": "Bob Other"
+          },
+          "status": "To Do",
+          "status_category": "new",
+          "summary": "Renew the TLS certificates",
+          "type": "Task",
+          "updated": "2026-01-14T14:00:00.000+0000"
+        }
+      ],
+      "progress": {
+        "completed": 0,
+        "percent_completed": 0,
+        "total": 1
+      }
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/search/jql?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent&jql=project+%3D+10001+AND+parent+%3D+10101+ORDER+BY+created+ASC&maxResults=50"
+    }
+  ],
+  "summary": "List child issues of Jira issue 10101 in project 10001",
+  "targets": {
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10001"
+    ]
+  }
+}

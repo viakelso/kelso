@@ -1,0 +1,76 @@
+# The release build, isolated (SLSA v1 Build L3; docs/design/17-engineering-standards.md, Release). release.yml calls
+# it for a pushed v* tag. Its build job runs scripts/release/build-tag.sh and keeps the tree as the run's artifact; its
+# attest job then has GitHub sign the build provenance over every artefact the build's own provenance statement
+# (provenance/kelso-release.intoto.json) names. The signing certificate names this workflow file (at the tag), which
+# the calling workflow can't change, and that is the identity kelso verify checks for the provenance; the bundle is
+# kept as kelso-release.provenance.sigstore.json, which the sign job puts next to the manifest.
+#
+# Actions are pinned by commit (the tag is in the comment); Go, Node and pnpm come from build-toolchain.sh. The build
+# job has no token beyond reading the repository; only the attest job may ask for an OIDC token. The provenance goes
+# to the public transparency log only from a public repository (a private one's attestations have no log entry, which
+# kelso verify refuses).
+name: release-build
+
+on:
+  workflow_call: {}
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain, checked by SHA-256 (scripts/release/build.env)
+        run: scripts/release/build-toolchain.sh "$RUNNER_TEMP/toolchain" >>"$GITHUB_PATH"
+      - name: Build the release
+        env:
+          # The builder is this workflow at the tag: the identity GitHub's attestation names.
+          KELSO_RELEASE_BUILDER: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/release-build.yml@${{ github.ref }}
+        run: scripts/release/build-tag.sh "$GITHUB_REF_NAME" dist/release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/release
+          if-no-files-found: error
+          retention-days: 90
+
+  # GitHub's build provenance over every artefact: the subjects are those of the build's own statement (every file,
+  # archive, OCI layout and SBOM by path, every image by repository), which kelso verify compares with the manifest.
+  attest:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: List the subjects (sha256sum format) from the build's provenance statement
+        run: |
+          set -euo pipefail
+          jq -r '.subject[] | "\(.digest.sha256)  \(.name)"' release/provenance/kelso-release.intoto.json >"$RUNNER_TEMP/subjects.txt"
+          [[ -s $RUNNER_TEMP/subjects.txt ]]
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        id: attest
+        with:
+          subject-checksums: ${{ runner.temp }}/subjects.txt
+      - name: Keep the attestation bundle
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: cp "$BUNDLE" "$RUNNER_TEMP/kelso-release.provenance.sigstore.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-provenance
+          path: ${{ runner.temp }}/kelso-release.provenance.sigstore.json
+          if-no-files-found: error
+          retention-days: 90

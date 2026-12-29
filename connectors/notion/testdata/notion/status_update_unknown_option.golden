@@ -1,0 +1,49 @@
+{
+  "args": {
+    "page": "7a5c0000-0000-4000-8000-000000000001",
+    "property": "Status",
+    "status": "Archived"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "status: not an option of that property"
+  },
+  "input": {
+    "page": "7a5c0000-0000-4000-8000-000000000001",
+    "property": "Status",
+    "status": "Archived"
+  },
+  "op": "notion.page.status.update@1",
+  "preview": {
+    "after": "Archived",
+    "risk_notes": [
+      "A done status may close the page on boards and in automations that watch the database."
+    ],
+    "text": "Set \"Status\" of Notion page 7a5c0000-0000-4000-8000-000000000001 (any parent: the call names no database) to \"Archived\"; the current value is read when it runs, and a page that already has it is left alone"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000001"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/databases/d8000000-0000-4000-8000-000000000001"
+    }
+  ],
+  "summary": "Set \"Status\" of Notion page 7a5c0000-0000-4000-8000-000000000001 to \"Archived\"",
+  "targets": {
+    "page": [
+      "7a5c0000-0000-4000-8000-000000000001"
+    ],
+    "property": [
+      "Status"
+    ],
+    "status": [
+      "Archived"
+    ]
+  }
+}

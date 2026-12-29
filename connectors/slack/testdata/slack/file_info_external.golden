@@ -1,0 +1,37 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "file": "F0KELSOEXT"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "file": "F0KELSOEXT"
+  },
+  "op": "slack.file.info@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "created": "1768469520",
+      "external": true,
+      "id": "F0KELSOEXT",
+      "name": "design.doc",
+      "size": 0,
+      "title": "Design",
+      "type": "application/msword",
+      "user": "U0OUTSIDER"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/files.info?file=F0KELSOEXT"
+    }
+  ],
+  "summary": "Read details of Slack file F0KELSOEXT in channel C0KELSOGEN",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

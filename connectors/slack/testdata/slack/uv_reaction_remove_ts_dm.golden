@@ -1,0 +1,51 @@
+{
+  "args": {
+    "channel": "G0KELSOMPM",
+    "name": "rocket",
+    "timestamp": "1768469800.000800"
+  },
+  "input": {
+    "channel": "G0KELSOMPM",
+    "name": "rocket",
+    "ts": "1768469800.000800"
+  },
+  "op": "slack.reaction.remove@1",
+  "outputs": [
+    {
+      "channel": "G0KELSOMPM",
+      "reaction": "rocket",
+      "timestamp": "1768469800.000800"
+    }
+  ],
+  "preview": {
+    "before": ":rocket:",
+    "risk_notes": [
+      "Every member of the conversation sees the reaction disappear."
+    ],
+    "text": "Remove the reaction :rocket: from message 1768469800.000800 in Slack channel G0KELSOMPM"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "G0KELSOMPM",
+        "name": "rocket",
+        "timestamp": "1768469800.000800"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/reactions.remove"
+    }
+  ],
+  "summary": "Remove :rocket: from message 1768469800.000800 in Slack channel G0KELSOMPM",
+  "targets": {
+    "channel": [
+      "G0KELSOMPM"
+    ],
+    "timestamp": [
+      "1768469800.000800"
+    ]
+  }
+}

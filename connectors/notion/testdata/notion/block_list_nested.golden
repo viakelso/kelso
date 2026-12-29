@@ -1,0 +1,56 @@
+{
+  "args": {
+    "block": "b1000000-0000-4000-8000-000000000004",
+    "fields": "full",
+    "page": "7a5c0000-0000-4000-8000-000000000005"
+  },
+  "input": {
+    "block": "b1000000-0000-4000-8000-000000000004",
+    "fields": "full",
+    "page": "7a5c0000-0000-4000-8000-000000000005"
+  },
+  "op": "notion.block.list@1",
+  "outputs": [
+    {
+      "block_id": "b1000000-0000-4000-8000-000000000004",
+      "complete": true,
+      "items": [
+        {
+          "created_time": "2026-01-13T15:30:00.000Z",
+          "id": "b1000000-0000-4000-8000-000000000005",
+          "last_edited_by": "a11ce000-0000-4000-8000-000000000001",
+          "last_edited_time": "2026-01-13T16:30:00.000Z",
+          "text": "The issue tracker",
+          "type": "bulleted_list_item"
+        }
+      ],
+      "page_id": "7a5c0000-0000-4000-8000-000000000005"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000005"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/blocks/b1000000-0000-4000-8000-000000000004"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/blocks/b1000000-0000-4000-8000-000000000004/children?page_size=50"
+    }
+  ],
+  "summary": "Read the content of Notion page 7a5c0000-0000-4000-8000-000000000005 (block b1000000-0000-4000-8000-000000000004)",
+  "targets": {
+    "block": [
+      "b1000000-0000-4000-8000-000000000004"
+    ],
+    "page": [
+      "7a5c0000-0000-4000-8000-000000000005"
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "args": {
+    "iid": 999,
+    "project": 42
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "404 Merge Request Not Found",
+    "status": 404
+  },
+  "input": {
+    "iid": 999,
+    "project": 42
+  },
+  "op": "gitlab.mr.closing_issue.list@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/999/closes_issues?per_page=20"
+    }
+  ],
+  "summary": "List issues closed by merge request !999 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "999"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

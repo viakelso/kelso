@@ -1,0 +1,74 @@
+{
+  "args": {
+    "involvement": "assignee"
+  },
+  "input": {
+    "involvement": "assignee"
+  },
+  "op": "atlassian.jira.issue.search@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "assignee": {
+            "id": "712020:00000000-0000-4000-8000-000000000001",
+            "name": "Alice Tester"
+          },
+          "due_date": "2026-01-30",
+          "id": "10101",
+          "key": "KEL-1",
+          "labels": [
+            "bug"
+          ],
+          "priority": "High",
+          "project_id": "10000",
+          "reporter": {
+            "id": "712020:00000000-0000-4000-8000-000000000002",
+            "name": "Bob Other"
+          },
+          "status": "In Progress",
+          "status_category": "indeterminate",
+          "summary": "Crash on start when the config is empty",
+          "type": "Bug",
+          "updated": "2026-01-15T09:00:00.000+0000"
+        },
+        {
+          "assignee": {
+            "id": "712020:00000000-0000-4000-8000-000000000001",
+            "name": "Alice Tester"
+          },
+          "id": "10107",
+          "key": "KEL-5",
+          "labels": [],
+          "parent": {
+            "id": "10101",
+            "key": "KEL-1"
+          },
+          "priority": "Medium",
+          "project_id": "10000",
+          "reporter": {
+            "id": "712020:00000000-0000-4000-8000-000000000002",
+            "name": "Bob Other"
+          },
+          "status": "To Do",
+          "status_category": "new",
+          "summary": "Validate the config before start",
+          "type": "Sub-task",
+          "updated": "2026-01-14T10:30:00.000+0000"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/search/jql?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent&jql=assignee+%3D+currentUser%28%29+ORDER+BY+updated+DESC&maxResults=50"
+    }
+  ],
+  "summary": "Search Jira issues (project –, involvement assignee): \"–\""
+}

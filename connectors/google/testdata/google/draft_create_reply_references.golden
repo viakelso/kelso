@@ -1,0 +1,66 @@
+{
+  "args": {
+    "body": "Maybe 13:00?",
+    "in_reply_to": "<lunch-1@example.com>",
+    "references": [
+      "<plans-0@example.com>"
+    ],
+    "subject": "Re: Lunch on Friday?",
+    "thread_id": "tm07plain",
+    "to": [
+      "bob@example.com"
+    ]
+  },
+  "input": {
+    "body": "Maybe 13:00?",
+    "in_reply_to": "<lunch-1@example.com>",
+    "references": [
+      "<plans-0@example.com>"
+    ],
+    "subject": "Re: Lunch on Friday?",
+    "thread_id": "tm07plain",
+    "to": [
+      "bob@example.com"
+    ]
+  },
+  "op": "google.draft.create@1",
+  "outputs": [
+    {
+      "id": "r5105new",
+      "thread_id": "tm07plain",
+      "version": "md5105"
+    }
+  ],
+  "preview": {
+    "after": "From: work\nTo: bob@example.com\nSubject: Re: Lunch on Friday?\nReply in thread tm07plain to <lunch-1@example.com>\nReferences: <plans-0@example.com> <lunch-1@example.com>\n\nMaybe 13:00?",
+    "risk_notes": [
+      "Saves a draft in this mailbox only: nothing is sent, and sending it is google.draft.send, decided on its own."
+    ],
+    "text": "From: work\nTo: bob@example.com\nSubject: Re: Lunch on Friday?\nReply in thread tm07plain to <lunch-1@example.com>\nReferences: <plans-0@example.com> <lunch-1@example.com>\n\nMaybe 13:00?"
+  },
+  "requests": [
+    {
+      "body": {
+        "message": {
+          "raw": "VG86IGJvYkBleGFtcGxlLmNvbQ0KU3ViamVjdDogUmU6IEx1bmNoIG9uIEZyaWRheT8NCkluLVJlcGx5LVRvOiA8bHVuY2gtMUBleGFtcGxlLmNvbT4NClJlZmVyZW5jZXM6IDxwbGFucy0wQGV4YW1wbGUuY29tPg0KIDxsdW5jaC0xQGV4YW1wbGUuY29tPg0KTUlNRS1WZXJzaW9uOiAxLjANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD0iVVRGLTgiDQpDb250ZW50LVRyYW5zZmVyLUVuY29kaW5nOiBiYXNlNjQNCg0KVFdGNVltVWdNVE02TURBLw0K",
+          "threadId": "tm07plain"
+        }
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
+    }
+  ],
+  "summary": "Save a mail draft in work to bob@example.com cc – bcc –: \"Re: Lunch on Friday?\"",
+  "targets": {
+    "recipient": [
+      "bob@example.com"
+    ],
+    "to": [
+      "bob@example.com"
+    ]
+  }
+}

@@ -1,0 +1,40 @@
+# 2026/12/06 20:11:34.566478 [TestLockedScopeNeverPasses] [rapid] draw rules: 1
+# 2026/12/06 20:11:34.566492 [TestLockedScopeNeverPasses] [rapid] draw r0-kind: 1
+# 2026/12/06 20:11:34.566505 [TestLockedScopeNeverPasses] [rapid] draw r0-re: "\\d{6}"
+# 2026/12/06 20:11:34.566514 [TestLockedScopeNeverPasses] [rapid] draw r0-and: 1
+# 2026/12/06 20:11:34.566522 [TestLockedScopeNeverPasses] [rapid] draw r0-action: "withhold"
+# 2026/12/06 20:11:34.566532 [TestLockedScopeNeverPasses] [rapid] draw r0-unit: ""
+# 2026/12/06 20:11:34.566537 [TestLockedScopeNeverPasses] [rapid] draw r0-kindonly: false
+# 2026/12/06 20:11:34.566543 [TestLockedScopeNeverPasses] [rapid] draw r0-sinks: 1
+# 2026/12/06 20:11:34.566551 [TestLockedScopeNeverPasses] [rapid] draw r0-ttl: false
+# 2026/12/06 20:11:34.566557 [TestLockedScopeNeverPasses] [rapid] draw locks: 0
+# 2026/12/06 20:11:34.566564 [TestLockedScopeNeverPasses] [rapid] draw keeps: 0
+# 2026/12/06 20:11:34.568744 [TestLockedScopeNeverPasses] "482913" was withheld inside a locked scope (items[0].snippet)
+# 
+v0.4.8#14361119165424898899
+0x0
+0x0
+0x1
+0x0
+0x0
+0x1
+0x0
+0x1
+0x0
+0x0
+0x1
+0x0
+0x1
+0x0
+0x0
+0x0
+0x0
+0x0
+0x1
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0

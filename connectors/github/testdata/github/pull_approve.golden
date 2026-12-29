@@ -1,0 +1,103 @@
+{
+  "args": {
+    "body": "Looks good.",
+    "commit_id": "4444444444444444444444444444444444444444",
+    "name": "site",
+    "number": 2,
+    "owner": "kelso-test"
+  },
+  "input": {
+    "body": "Looks good.",
+    "commit_id": "4444444444444444444444444444444444444444",
+    "name": "site",
+    "number": 2,
+    "owner": "kelso-test"
+  },
+  "op": "github.pull.approve@1",
+  "outputs": [
+    {
+      "author": "kelso-octo",
+      "body": "Looks good.",
+      "commit_id": "4444444444444444444444444444444444444444",
+      "id": 9000006,
+      "repo": "kelso-test/site",
+      "state": "APPROVED",
+      "submitted_at": "2026-01-15T09:30:00Z",
+      "url": "https://github.com/kelso-test/site/pull/2#pullrequestreview-9000006"
+    }
+  ],
+  "preview": {
+    "after": "Looks good.",
+    "risk_notes": [
+      "Visible to everyone who can read the repository; GitHub notifies the author and the reviewers.",
+      "An approval can satisfy the repository's required reviews and let the pull request be merged.",
+      "Auto-merge is on: approving may merge the pull request now."
+    ],
+    "text": "Approve pull request kelso-test/site#2 at head 444444444444\nTitle (the author's text): \"Speed up the landing page\"\nFrom: branch \"fast-landing\" into \"main\"\nAuthor: kelso-other\nSize: 0 commits, 0 files changed, +0 −0\nAuto-merge: on"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/pulls/2"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/pulls/2"
+    },
+    {
+      "body": {
+        "body": "Looks good.",
+        "commit_id": "4444444444444444444444444444444444444444",
+        "event": "APPROVE"
+      },
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/pulls/2/reviews"
+    }
+  ],
+  "summary": "Approve pull request kelso-test/site#2 at 4444444444444444444444444444444444444444",
+  "targets": {
+    "commit_id": [
+      "4444444444444444444444444444444444444444"
+    ],
+    "name": [
+      "site"
+    ],
+    "number": [
+      "2"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/site"
+    ],
+    "repo_id": [
+      "7710002"
+    ]
+  }
+}

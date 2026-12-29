@@ -1,0 +1,268 @@
+package team_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"slices"
+	"sync"
+	"testing"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/team"
+	"viakelso.com/kelso/pkg/brokerlocal"
+)
+
+// fakeHub is a broker that applies every proposal and records it.
+type fakeHub struct {
+	mu        sync.Mutex
+	proposals []*brokerv1.ChangeProposal
+}
+
+func (h *fakeHub) Propose(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.proposals = append(h.proposals, p)
+	return &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: brokerlocal.OutcomeApplied}, nil
+}
+
+func (h *fakeHub) narrowed() map[string]brokerlocal.ConnectionRecord {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := map[string]brokerlocal.ConnectionRecord{}
+	for _, p := range h.proposals {
+		if p.GetKind() != brokerv1.ChangeProposal_NARROW {
+			continue
+		}
+		if rec, err := brokerlocal.DecodeRecord(p.GetObject()); err == nil {
+			out[p.GetConnectionId()] = rec
+		}
+	}
+	return out
+}
+
+// broker creates a broker group with one active broker and returns their ids.
+func (e *env) broker() (group, brk string) {
+	e.t.Helper()
+	group, brk = ids.New(ids.PrefixBrokerGroup), ids.New(ids.PrefixBroker)
+	e.exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, $2, $3)`, string(e.wsp), group, group)
+	e.exec(`INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
+		VALUES ($1, $2, $3, '\x01', '\x02', '\x03', 'active', 'sas', 'join_x')`, string(e.wsp), brk, group)
+	return group, brk
+}
+
+// connection creates an active connection held by brk, with the broker's record of it; owner is "" for shared.
+func (e *env) connection(group, brk, scope string, owner core.UserID) core.ConnectionID {
+	e.t.Helper()
+	id := ids.New(ids.PrefixConnection)
+	rec := brokerlocal.ConnectionRecord{V: 1, ID: id, Connector: "github", Major: 1, Config: map[string]string{},
+		Fence: map[string][]brokerlocal.FenceEntry{"default": {{Scheme: "https", Host: "api.github.com", PathPrefix: "/"}}}, Slots: []string{"default"}, Scope: scope, Owner: string(owner),
+		Ceiling: brokerlocal.Ceiling{Access: "read_write", Ops: []string{"*"}, Raw: brokerlocal.TierDeny, MCP: brokerlocal.TierDeny}, Status: brokerlocal.StatusActive}
+	obj, err := brokerlocal.Marshal(rec)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	d := sha256.Sum256(obj)
+	var own any
+	if owner != "" {
+		own = string(owner)
+	}
+	e.exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, broker_id, status, origin,
+		scope, owner_user_id, record, record_digest)
+		VALUES ($1, $2, $3, 'github', 1, $4, $5, 'active', 'tunnel', $6, $7, $8, $9)`,
+		string(e.wsp), id, "c-"+id[len(id)-6:], group, brk, scope, own, obj, d[:])
+	return core.ConnectionID(id)
+}
+
+func (e *env) connStatus(id core.ConnectionID) string {
+	return e.scalar(`SELECT status FROM connections WHERE workspace_id = $1 AND id = $2`, string(e.wsp), string(id)).(string)
+}
+
+// After a removal the member's tokens, sessions and devices are revoked, their personal connections are disabled
+// at the gateway and at the broker (a narrowing proposal), the users row is left, the index row has ended, and the
+// account still exists.
+func TestRemoveRunsTheLeaveProcedure(t *testing.T) {
+	e := newEnv(t)
+	ctx := stepped()
+	admin, _ := e.member("ada", "admin")
+	bob, bobAcc := e.member("bob", "member")
+	group, brk := e.broker()
+	personal := e.connection(group, brk, "personal", bob)
+	shared := e.connection(group, brk, "shared", "")
+	w, b := string(e.wsp), string(bob)
+	fam, agent, dev, pat := ids.New(ids.PrefixFamily), ids.New(ids.PrefixAgent), ids.New(ids.PrefixDevice), ids.New(ids.PrefixPAT)
+	e.exec(`INSERT INTO agents (workspace_id, id, parent_id, owner_user_id, name, jkt) VALUES ($1, $2, $3, $3, 'bot', 'jkt')`, w, agent, b)
+	e.exec(`INSERT INTO devices (workspace_id, id, user_id, name) VALUES ($1, $2, $3, 'laptop')`, w, dev, b)
+	e.exec(`INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, expires_at)
+		VALUES ($1, $2, $3, $4, 'standard', now() + interval '1 day')`, w, fam, agent, b)
+	e.exec(`INSERT INTO pats (workspace_id, id, principal_id, secret_hash, expires_at) VALUES ($1, $2, $3, '\x00', now() + interval '1 day')`, w, pat, agent)
+	e.exec(`INSERT INTO connection_members (workspace_id, id, connection_id, principal_id, access) VALUES ($1, $2, $3, $4, 'read')`,
+		w, ids.New(ids.PrefixMember), string(shared), b)
+
+	left, err := e.svc.RemoveUser(ctx, e.as(admin), bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.status(bob) != core.UserLeft {
+		t.Fatalf("status = %s", e.status(bob))
+	}
+	if !slices.Equal(left.Connections, []core.ConnectionID{personal}) || !slices.Equal(left.Told, left.Connections) ||
+		!slices.Equal(left.RevokeAt, []string{"github"}) || left.Families != 1 {
+		t.Fatalf("left = %+v", left)
+	}
+	if e.connStatus(personal) != "disabled" || e.connStatus(shared) != "active" {
+		t.Fatalf("connections = %s, %s", e.connStatus(personal), e.connStatus(shared))
+	}
+	got := e.hub.narrowed()
+	if rec, ok := got[string(personal)]; !ok || rec.Status != brokerlocal.StatusDisabled || len(got) != 1 {
+		t.Fatalf("narrowed at the broker: %+v", got)
+	}
+	checks := map[string]string{
+		"family": `SELECT count(*) FROM token_families WHERE id = '` + fam + `' AND revoked_at IS NULL`,
+		"agent":  `SELECT count(*) FROM agents WHERE id = '` + agent + `' AND status = 'active'`,
+		"device": `SELECT count(*) FROM devices WHERE id = '` + dev + `' AND status = 'active'`,
+		"pat":    `SELECT count(*) FROM pats WHERE id = '` + pat + `' AND revoked_at IS NULL`,
+		"index":  `SELECT count(*) FROM ` + e.db.IdentitySchema + `.memberships WHERE user_id = '` + b + `' AND status = 'active'`,
+	}
+	for what, q := range checks {
+		if n := e.scalar(q).(int64); n != 0 {
+			t.Errorf("%s still live after the removal", what)
+		}
+	}
+	// The shared connection keeps bob's row: a left user's row admits nobody, and the list stays a list.
+	if n := e.scalar(`SELECT count(*) FROM connection_members WHERE principal_id = $1`, b).(int64); n != 1 {
+		t.Fatalf("connection_members rows of the removed user = %d", n)
+	}
+	if n := e.scalar(`SELECT count(*) FROM `+e.db.IdentitySchema+`.accounts WHERE id = $1`, string(bobAcc)).(int64); n != 1 {
+		t.Fatal("the account went with the membership")
+	}
+	if _, err := store.CheckMembership(ctx, e.st, e.idn, string(bobAcc), e.wsp); err == nil {
+		t.Fatal("the left membership still admits")
+	}
+	if ev := e.events("user.left"); len(ev) != 1 || ev[0].Fields["removed"] != true {
+		t.Fatalf("user.left = %+v", ev)
+	}
+	if _, err := e.svc.RemoveUser(ctx, e.as(admin), bob); code(err) != problem.NotFound {
+		t.Fatalf("remove twice: %v", err)
+	}
+}
+
+func TestRemoveRules(t *testing.T) {
+	e := newEnv(t)
+	ctx := stepped()
+	admin, _ := e.member("ada", "admin")
+	if _, err := e.svc.RemoveUser(ctx, e.as(admin), e.owner); code(err) != problem.LevelRequired {
+		t.Fatalf("an admin removes an owner: %v", err)
+	}
+	if _, err := e.svc.RemoveUser(ctx, e.as(admin), admin); code(err) != problem.InvalidInput {
+		t.Fatalf("remove yourself: %v", err)
+	}
+	if _, err := e.svc.LeaveSelf(ctx, e.as(e.owner)); code(err) != problem.LastOwner {
+		t.Fatalf("the last owner leaves: %v", err)
+	}
+	if _, err := e.svc.LeaveSelf(ctx, e.as(admin)); err != nil {
+		t.Fatal(err)
+	}
+	if e.status(admin) != core.UserLeft {
+		t.Fatal("not left")
+	}
+}
+
+// Two owners leaving at once leave one owner.
+func TestConcurrentLeavesKeepAnOwner(t *testing.T) {
+	for range 5 {
+		e := newEnv(t)
+		ctx := stepped()
+		second, _ := e.member("ada", "owner")
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		wg.Go(func() { _, errs[0] = e.svc.LeaveSelf(ctx, e.as(e.owner)) })
+		wg.Go(func() { _, errs[1] = e.svc.LeaveSelf(ctx, e.as(second)) })
+		wg.Wait()
+		if (errs[0] == nil) == (errs[1] == nil) {
+			t.Fatalf("errs = %v, want exactly one last_owner", errs)
+		}
+		active := 0
+		for _, u := range []core.UserID{e.owner, second} {
+			if e.status(u) == core.UserActive {
+				active++
+			}
+		}
+		if active != 1 {
+			t.Fatalf("active owners = %d", active)
+		}
+	}
+}
+
+// A rejoin is a new membership with a new usr_, and the old personal connections stay disabled and out of reach.
+func TestRejoinIsANewMembership(t *testing.T) {
+	e := newEnv(t)
+	ctx := stepped()
+	bob, acc := e.member("bob", "member")
+	group, brk := e.broker()
+	personal := e.connection(group, brk, "personal", bob)
+	if _, err := e.svc.LeaveSelf(ctx, e.as(bob)); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := e.svc.Invite(ctx, e.as(e.owner), "member", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := e.svc.JoinWithAccount(ctx, e.wsp, inv.Token, acc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.ID == bob {
+		t.Fatal("a rejoin revived the old usr_")
+	}
+	if e.connStatus(personal) != "disabled" {
+		t.Fatal("the old personal connection came back")
+	}
+	m := team.NewMembership(e.st)
+	if ok, err := m.Visible(ctx, e.as(u.ID), personal); err != nil || ok {
+		t.Fatalf("the new membership sees the old personal connection: %v %v", ok, err)
+	}
+	if got, err := store.CheckMembership(ctx, e.st, e.idn, string(acc), e.wsp); err != nil || got != u.ID {
+		t.Fatalf("CheckMembership = %s, %v", got, err)
+	}
+}
+
+// fakeReassigner, fakeWatches and fakeSubs record the leave procedure's calls to their blocks.
+type fakeReassigner struct{ users []core.UserID }
+
+func (f *fakeReassigner) ReassignFor(_ context.Context, _ core.WorkspaceID, u core.UserID) error {
+	f.users = append(f.users, u)
+	return nil
+}
+
+type fakeWatches struct{ n int }
+
+func (f *fakeWatches) Enforce(context.Context, core.WorkspaceID) (int, error) { f.n++; return 0, nil }
+
+type fakeSubs struct{ roots []core.PrincipalID }
+
+func (f *fakeSubs) DeleteForChain(_ context.Context, _ core.WorkspaceID, root core.PrincipalID, client string) (int, error) {
+	if client == "" {
+		f.roots = append(f.roots, root)
+	}
+	return 0, nil
+}
+
+func TestLeaveReachesApprovalsWatchesAndSubscriptions(t *testing.T) {
+	r, w, s := &fakeReassigner{}, &fakeWatches{}, &fakeSubs{}
+	e := newEnv(t, func(c *team.Config) { c.Reassigner, c.Watches, c.Subscriptions = r, w, s })
+	bob, _ := e.member("bob", "member", "approver")
+	if _, err := e.svc.LeaveSelf(stepped(), e.as(bob)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.users, []core.UserID{bob}) || w.n != 1 || !slices.Equal(s.roots, []core.PrincipalID{core.PrincipalID(bob)}) {
+		t.Fatalf("reassigned %v, watches enforced %d, subscriptions of %v", r.users, w.n, s.roots)
+	}
+}
+
+// stepped is the context of a request that carries a verified step-up, as the API's member routes pass it (any change
+// to an owner's role asks for one).
+func stepped() context.Context { return core.WithStepUp(context.Background()) }

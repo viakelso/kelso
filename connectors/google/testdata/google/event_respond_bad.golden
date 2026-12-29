@@ -1,0 +1,15 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.response: must be one of accepted, declined, tentative"
+  },
+  "input": {
+    "calendar": "primary",
+    "event": "evreview02",
+    "organizer": "partner@outside.example.net",
+    "response": "maybe"
+  },
+  "op": "google.calendar.event.respond@1",
+  "requests": []
+}

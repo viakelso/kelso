@@ -1,0 +1,32 @@
+{
+  "args": {
+    "fields": "minimal",
+    "user": "U0OUTSIDER"
+  },
+  "input": {
+    "fields": "minimal",
+    "user": "U0OUTSIDER"
+  },
+  "op": "slack.reaction.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "channel": "D0KELSODM1",
+          "text": "hey, can you review the budget draft today?",
+          "ts": "1768469700.000600",
+          "user": "U0OUTSIDER"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/reactions.list?full=true&limit=50&user=U0OUTSIDER"
+    }
+  ],
+  "summary": "List Slack messages work reacted to"
+}

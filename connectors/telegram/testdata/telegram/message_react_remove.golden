@@ -1,0 +1,44 @@
+{
+  "args": {
+    "chat_id": -1001000000042,
+    "message_id": 10
+  },
+  "input": {
+    "chat_id": -1001000000042,
+    "message_id": 10
+  },
+  "op": "telegram.message.react@1",
+  "outputs": [
+    {
+      "chat": -1001000000042,
+      "message_id": 10
+    }
+  ],
+  "preview": {
+    "text": "Remove the bot's reaction from message 10 in Telegram chat -1001000000042"
+  },
+  "requests": [
+    {
+      "body": {
+        "chat_id": -1001000000042,
+        "message_id": 10,
+        "reaction": []
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.telegram.org/setMessageReaction"
+    }
+  ],
+  "summary": "React – to message 10 in Telegram chat -1001000000042",
+  "targets": {
+    "chat_id": [
+      "-1001000000042"
+    ],
+    "message_id": [
+      "10"
+    ]
+  }
+}

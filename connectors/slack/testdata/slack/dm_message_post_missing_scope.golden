@@ -1,0 +1,30 @@
+{
+  "args": {
+    "text": "hi",
+    "user": "U0OUTSIDER"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "missing_scope (needed: im:read)",
+    "status": 200
+  },
+  "input": {
+    "text": "hi",
+    "user": "U0OUTSIDER"
+  },
+  "op": "slack.dm.message.post@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.list?limit=1000&types=im"
+    }
+  ],
+  "summary": "Send a Slack direct message to user U0OUTSIDER: \"hi\"",
+  "targets": {
+    "user": [
+      "U0OUTSIDER"
+    ]
+  }
+}

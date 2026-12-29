@@ -1,0 +1,1840 @@
+{
+  "account": {
+    "id": "/id",
+    "label": "/login",
+    "probe": {
+      "method": "GET",
+      "path": "/user"
+    }
+  },
+  "auth": {
+    "variants": [
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "oauth_app",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_url": "https://github.com/login/oauth/authorize",
+          "client_auth": "post",
+          "pkce": "S256",
+          "scopes": [
+            "repo"
+          ],
+          "token_url": "https://github.com/login/oauth/access_token"
+        }
+      },
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "pat",
+        "kind": "bearer"
+      }
+    ]
+  },
+  "config": [
+    {
+      "default": "20",
+      "description": "The most labels one op names (an issue list's label filter, a new issue's labels, one label add), from 1 up. Assignees stay at GitHub's own 10 per request.",
+      "name": "max_items",
+      "pattern": "^[1-9][0-9]*$"
+    }
+  ],
+  "contract": 1,
+  "fence": {
+    "default": [
+      "https://api.github.com/",
+      "https://api.githubcopilot.com/mcp/"
+    ],
+    "oauth": [
+      "https://github.com/login/oauth/access_token"
+    ]
+  },
+  "files": {
+    "hosts": [
+      {
+        "cred": "none",
+        "host": "release-assets.githubusercontent.com",
+        "id": "release-assets"
+      },
+      {
+        "cred": "none",
+        "host": "objects.githubusercontent.com",
+        "id": "objects"
+      },
+      {
+        "cred": "inject",
+        "host": "uploads.github.com",
+        "id": "github-uploads",
+        "note": "GitHub's release asset upload endpoint, the same service as api.github.com; takes the same token"
+      }
+    ],
+    "max_hops": 1,
+    "max_upload_bytes": 104857600
+  },
+  "graphql": {
+    "path": "/graphql",
+    "queries": [
+      {
+        "document": "sha256:9cfe9cf37d218bb81c6690144fd3f204b301d434faa053ed54e6bb5dd9466365",
+        "id": "github.graphql.viewer"
+      }
+    ],
+    "rate_group": "core",
+    "sensitive_roots": []
+  },
+  "headers": {
+    "request": [
+      "Accept",
+      "X-GitHub-Api-Version",
+      "If-None-Match",
+      "If-Modified-Since"
+    ],
+    "response": [
+      "Link",
+      "ETag",
+      "Last-Modified",
+      "X-Poll-Interval",
+      "Retry-After",
+      "X-RateLimit-Limit",
+      "X-RateLimit-Remaining",
+      "X-RateLimit-Reset",
+      "X-RateLimit-Resource",
+      "X-OAuth-Scopes",
+      "GitHub-Authentication-Token-Expiration",
+      "X-GitHub-Request-Id"
+    ]
+  },
+  "id": "github",
+  "limits": {
+    "max_request_bytes": 1048576,
+    "max_response_bytes": 4194304
+  },
+  "mcp": {
+    "url": "https://api.githubcopilot.com/mcp/"
+  },
+  "ops": [
+    {
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "github.user.get",
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/user"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].description"
+        ],
+        "scope": {
+          "repo": "items[*].full_name"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.repo.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "github.repo"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/user/repos"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "conf": {
+          "from_field": "visibility",
+          "map": {
+            "internal": "org",
+            "private": "private",
+            "public": "public"
+          }
+        },
+        "free_text": [
+          "description"
+        ],
+        "scope": {
+          "repo": "full_name"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.repo.get",
+      "identity": {
+        "id": "/id",
+        "type": "github.repo"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "github.repo.collaborator.permission",
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/collaborators/{username}/permission"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "owner",
+        "name"
+      ],
+      "effects": [
+        "destructive",
+        "irreversible"
+      ],
+      "id": "github.repo.delete",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.repo.get"
+      ],
+      "risk": 4,
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "/repos/{owner}/{name}"
+        }
+      ],
+      "typed_only": true,
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].body": "items[*].author",
+          "items[*].title": "items[*].author"
+        },
+        "free_text": [
+          "items[*].title",
+          "items[*].body",
+          "items[*].labels[*]"
+        ],
+        "scope": {
+          "repo": "items[*].repo"
+        }
+      },
+      "covers": [
+        "github.pull.list"
+      ],
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.issue.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "github.issue"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/issues"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "body": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "body",
+          "labels[*]"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "covers": [
+        "github.pull.get"
+      ],
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.issue.get",
+      "identity": {
+        "id": "/id",
+        "type": "github.issue",
+        "version": "/updated_at",
+        "version_order": "time"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/issues/{number}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].body": "items[*].author",
+          "items[*].title": "items[*].author"
+        },
+        "free_text": [
+          "items[*].title",
+          "items[*].body",
+          "items[*].labels[*]"
+        ],
+        "scope": {
+          "repo": "items[*].repo"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.issue.sub_issue.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "github.issue"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/issues/{number}/sub_issues"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "body": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "body",
+          "labels[*]"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.issue.parent.get",
+      "identity": {
+        "id": "/id",
+        "type": "github.issue",
+        "version": "/updated_at",
+        "version_order": "time"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/issues/{number}/parent"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "owner",
+        "name"
+      ],
+      "content": {
+        "authors": {
+          "body": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "body",
+          "labels[*]"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "github.issue.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.repo.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/repos/{owner}/{name}/issues"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].body": "items[*].author"
+        },
+        "free_text": [
+          "items[*].body"
+        ],
+        "scope": {
+          "repo": "items[*].repo"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.issue.comment.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "github.comment"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/issues/{number}/comments"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "number"
+      ],
+      "content": {
+        "authors": {
+          "body": "author"
+        },
+        "free_text": [
+          "body"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "github.issue.comment.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.repo.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/repos/{owner}/{name}/issues/{number}/comments"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].body": "items[*].author",
+          "items[*].head_ref": "items[*].author",
+          "items[*].title": "items[*].author"
+        },
+        "free_text": [
+          "items[*].title",
+          "items[*].body",
+          "items[*].head_ref",
+          "items[*].base_ref"
+        ],
+        "scope": {
+          "repo": "items[*].repo"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.pull.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "github.pull"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/pulls"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "body": "author",
+          "head.ref": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "body",
+          "head.ref",
+          "base.ref"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.pull.get",
+      "identity": {
+        "id": "/id",
+        "type": "github.pull",
+        "version": "/updated_at",
+        "version_order": "time"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/pulls/{number}"
+        },
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/commits/{ref}/status"
+        },
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/commits/{ref}/check-runs"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].title": "items[*].author"
+        },
+        "free_text": [
+          "items[*].title"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.pull.closing_issue.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "github.issue"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "documents": [
+            "sha256:5e3e81f2e4bf60f9e92f534d8f8cbe088f86f704e0c5701847dec0e521adf343"
+          ],
+          "method": "POST",
+          "path": "/graphql",
+          "read_post": true
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].body": "items[*].author"
+        },
+        "free_text": [
+          "items[*].body"
+        ],
+        "scope": {
+          "repo": "items[*].repo"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.pull.review.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "github.review"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/pulls/{number}/reviews"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].title"
+        ],
+        "scope": {
+          "repo": "items[*].repo"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.notification.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "github.notification"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/notifications"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "title"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.milestone.get",
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/milestones/{number}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "github.assignee.get",
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/assignees/{login}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "number"
+      ],
+      "content": {
+        "authors": {
+          "body": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "body",
+          "labels[*]"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "github.issue.close",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.repo.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/repos/{owner}/{name}/issues/{number}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "number"
+      ],
+      "content": {
+        "authors": {
+          "body": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "body",
+          "labels[*]"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "github.issue.reopen",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.repo.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/repos/{owner}/{name}/issues/{number}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "number"
+      ],
+      "content": {
+        "authors": {
+          "issue.body": "issue.author",
+          "issue.title": "issue.author"
+        },
+        "free_text": [
+          "issue.title",
+          "issue.body",
+          "issue.labels[*]",
+          "issue.milestone.title"
+        ],
+        "scope": {
+          "repo": "issue.repo"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink",
+        "untrusted_content"
+      ],
+      "id": "github.issue.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.repo.get",
+        "github.issue.get",
+        "github.milestone.get",
+        "github.assignee.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/repos/{owner}/{name}/issues/{number}"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "number",
+        "labels"
+      ],
+      "content": {
+        "free_text": [
+          "labels[*]"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "github.issue.label.add",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.repo.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/repos/{owner}/{name}/issues/{number}/labels"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "number",
+        "label"
+      ],
+      "content": {
+        "free_text": [
+          "labels[*]"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [],
+      "id": "github.issue.label.remove",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.repo.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "/repos/{owner}/{name}/issues/{number}/labels/{label}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "number",
+        "assignees"
+      ],
+      "content": {
+        "authors": {
+          "body": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "body",
+          "labels[*]"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "github.issue.assignee.add",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.repo.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/repos/{owner}/{name}/issues/{number}/assignees"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "number",
+        "assignees"
+      ],
+      "content": {
+        "authors": {
+          "body": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "body",
+          "labels[*]"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [],
+      "id": "github.issue.assignee.remove",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.repo.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "delete_body": true,
+          "method": "DELETE",
+          "path": "/repos/{owner}/{name}/issues/{number}/assignees"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "number"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "id": "github.issue.reaction.create",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.repo.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/repos/{owner}/{name}/issues/{number}/reactions"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "comment_id"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "id": "github.issue.comment.reaction.create",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.repo.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/repos/{owner}/{name}/issues/comments/{comment_id}/reactions"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "number",
+        "base",
+        "sha",
+        "merge_method"
+      ],
+      "covers": [
+        "github.pull.get"
+      ],
+      "effects": [
+        "outward",
+        "irreversible"
+      ],
+      "id": "github.pull.merge",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.pull.get",
+        "github.repo.get"
+      ],
+      "risk": 4,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/repos/{owner}/{name}/pulls/{number}/merge"
+        }
+      ],
+      "typed_only": true,
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].body": "items[*].author",
+          "items[*].title": "items[*].author"
+        },
+        "free_text": [
+          "items[*].title",
+          "items[*].body",
+          "items[*].labels[*]"
+        ],
+        "scope": {
+          "repo": "items[*].repo"
+        }
+      },
+      "effects": [],
+      "explicit": true,
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.search.issues",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "github.issue"
+      },
+      "kind": "read",
+      "rate_group": "search",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/search/issues"
+        }
+      ],
+      "typed_only": true,
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "check_runs[*].name": "check_runs[*].app",
+          "check_runs[*].title": "check_runs[*].app",
+          "statuses[*].context": "statuses[*].creator",
+          "statuses[*].description": "statuses[*].creator",
+          "statuses[*].url": "statuses[*].creator"
+        },
+        "free_text": [
+          "statuses[*].context",
+          "statuses[*].description",
+          "statuses[*].url",
+          "check_runs[*].name",
+          "check_runs[*].title"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.pull.checks.get",
+      "identity": {
+        "id": "/id",
+        "list": "/check_runs",
+        "type": "github.check_run"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/pulls/{number}"
+        },
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/commits/{ref}/status"
+        },
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/commits/{ref}/check-runs"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "number",
+        "event",
+        "commit_id"
+      ],
+      "content": {
+        "authors": {
+          "body": "author"
+        },
+        "free_text": [
+          "body"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "github.pull.review.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.pull.get",
+        "github.repo.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/repos/{owner}/{name}/pulls/{number}/reviews"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "number",
+        "commit_id"
+      ],
+      "content": {
+        "authors": {
+          "body": "author"
+        },
+        "free_text": [
+          "body"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [
+        "outward",
+        "security"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "github.pull.approve",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.pull.get",
+        "github.repo.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/repos/{owner}/{name}/pulls/{number}/reviews"
+        }
+      ],
+      "typed_only": true,
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "label": "uploader",
+          "name": "uploader"
+        },
+        "free_text": [
+          "name",
+          "label"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.release.asset.get",
+      "identity": {
+        "id": "/id",
+        "type": "github.release.asset",
+        "version": "/updated_at",
+        "version_order": "time"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/releases/assets/{asset}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "asset"
+      ],
+      "content": {
+        "authors": {
+          "content.text": "file.author",
+          "file.name": "file.author"
+        },
+        "free_text": [
+          "file.name",
+          "file.author",
+          "content.text"
+        ],
+        "scope": {
+          "repo": "target.repo"
+        }
+      },
+      "effects": [],
+      "file": {
+        "binding": "route"
+      },
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.release.asset.download",
+      "kind": "read",
+      "rate_group": "core",
+      "reads": [
+        "github.release.asset.get"
+      ],
+      "risk": 1,
+      "routes": [
+        {
+          "file": true,
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/releases/assets/{asset}"
+        }
+      ],
+      "transfer": "download",
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "path",
+          "name",
+          "ref"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.file.get",
+      "identity": {
+        "id": "/sha",
+        "type": "github.blob"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/commits"
+        },
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/git/matching-refs/heads/{prefix}"
+        },
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/git/matching-refs/tags/{prefix}"
+        },
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/git/tags/{sha}"
+        },
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/git/commits/{sha}"
+        },
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/git/trees/{sha}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "sha"
+      ],
+      "content": {
+        "free_text": [
+          "file.name",
+          "content.text"
+        ],
+        "scope": {
+          "repo": "target.repo"
+        }
+      },
+      "effects": [],
+      "file": {
+        "binding": "route"
+      },
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.file.download",
+      "kind": "read",
+      "rate_group": "core",
+      "reads": [
+        "github.file.get"
+      ],
+      "risk": 1,
+      "routes": [
+        {
+          "file": true,
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/git/blobs/{sha}"
+        }
+      ],
+      "transfer": "download",
+      "version": 1
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "release"
+      ],
+      "content": {
+        "authors": {
+          "label": "uploader",
+          "name": "uploader"
+        },
+        "free_text": [
+          "name",
+          "label"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "github.release.asset.upload",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.repo.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "host": "github-uploads",
+          "method": "POST",
+          "path": "/repos/{owner}/{name}/releases/{release}/assets",
+          "upload": true
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "owner",
+        "name",
+        "path"
+      ],
+      "content": {
+        "free_text": [
+          "path"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "github.file.put",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "core",
+      "reads": [
+        "github.repo.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/repos/{owner}/{name}/contents/{path+}",
+          "upload": true
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    }
+  ],
+  "partitions": {
+    "field": "owner"
+  },
+  "patterns": [
+    {
+      "as": {
+        "effects": [
+          "destructive",
+          "irreversible"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "github.mcp.delete",
+      "match": {
+        "mcp": {
+          "tool": [
+            "delete_*"
+          ]
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "github.mcp.merge",
+      "match": {
+        "mcp": {
+          "tool": [
+            "merge_*"
+          ]
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "github.mcp.mark",
+      "match": {
+        "mcp": {
+          "tool": [
+            "mark_*"
+          ]
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "github.mcp.read",
+      "match": {
+        "mcp": {
+          "tool": [
+            "get_*",
+            "list_*",
+            "search_*",
+            "*_read",
+            "ui_get"
+          ]
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "github.mcp.write",
+      "match": {
+        "mcp": {
+          "tool": [
+            "create_*",
+            "add_*",
+            "update_*",
+            "push_*",
+            "fork_*",
+            "*_write"
+          ]
+        }
+      }
+    }
+  ],
+  "rate_groups": {
+    "core": {
+      "assumption": "GitHub's primary rate limit of 5,000 REST requests per hour for a user's OAuth app token or personal access token",
+      "burst": 300,
+      "poll_share": 0.5,
+      "rps": 1.38,
+      "sources_at_cap": 37
+    },
+    "search": {
+      "assumption": "GitHub's search API limit of 30 requests a minute for an authenticated user",
+      "burst": 30,
+      "rps": 0.5
+    }
+  },
+  "raw": {
+    "base": "https://api.github.com",
+    "prefix_rate_groups": {
+      "/search/": "search"
+    },
+    "prefixes": [
+      "/repos/",
+      "/orgs/",
+      "/user",
+      "/search/"
+    ],
+    "rate_group": "core"
+  },
+  "title": "GitHub",
+  "version": "1.14.0",
+  "watches": {
+    "github.issue.changed": {
+      "cadence": {
+        "default_s": 60,
+        "max_s": 294,
+        "min_s": 30
+      },
+      "cursor": {
+        "from": "/*/updated_at",
+        "kind": "since",
+        "overlap_s": 5,
+        "start_s": 300
+      },
+      "events": {
+        "issue.closed": "activity",
+        "issue.created": "activity",
+        "issue.updated": "comment"
+      },
+      "item": {
+        "id": "/id",
+        "version": "/updated_at",
+        "version_order": "time"
+      },
+      "op": "github.issue.list@1",
+      "pages": {
+        "max": 10,
+        "style": "link-header"
+      },
+      "rate_group": "core",
+      "request": {
+        "method": "GET",
+        "path": "/repos/{args.owner}/{args.name}/issues",
+        "query": {
+          "direction": "asc",
+          "per_page": "100",
+          "since": "{cursor.since}",
+          "sort": "updated",
+          "state": "all"
+        }
+      },
+      "requests_per_poll": 1,
+      "subject": {
+        "args": {
+          "name": "{args.name}",
+          "number": "/number",
+          "owner": "{args.owner}"
+        },
+        "id": "GitHub's global numeric issue id (id), not the issue number",
+        "ops": [
+          "github.issue.get",
+          "github.issue.comment.list",
+          "github.issue.comment.create",
+          "github.issue.update",
+          "github.issue.close",
+          "github.issue.reopen",
+          "github.issue.label.add",
+          "github.issue.label.remove",
+          "github.issue.assignee.add",
+          "github.issue.assignee.remove",
+          "github.issue.reaction.create"
+        ]
+      }
+    },
+    "github.notification.received": {
+      "cadence": {
+        "default_s": 60,
+        "max_s": 294,
+        "min_s": 30
+      },
+      "cursor": {
+        "kind": "etag"
+      },
+      "events": {
+        "notification.mentioned": "comment",
+        "notification.review_requested": "comment",
+        "notification.updated": "activity"
+      },
+      "hints": [
+        "X-Poll-Interval"
+      ],
+      "item": {
+        "id": "/id",
+        "version": "/updated_at",
+        "version_order": "time"
+      },
+      "op": "github.notification.list@1",
+      "pages": {
+        "max": 1,
+        "style": "none"
+      },
+      "rate_group": "core",
+      "request": {
+        "method": "GET",
+        "path": "/notifications",
+        "query": {
+          "per_page": "50"
+        }
+      },
+      "requests_per_poll": 1,
+      "subject": {
+        "id": "GitHub's notification thread id (id); no op takes it"
+      }
+    },
+    "github.pull.changed": {
+      "cadence": {
+        "default_s": 60,
+        "max_s": 294,
+        "min_s": 30
+      },
+      "cursor": {
+        "kind": "etag"
+      },
+      "events": {
+        "pull.closed": "activity",
+        "pull.created": "activity",
+        "pull.merged": "activity",
+        "pull.updated": "comment"
+      },
+      "item": {
+        "id": "/id",
+        "version": "/updated_at",
+        "version_order": "time"
+      },
+      "op": "github.pull.list@1",
+      "pages": {
+        "max": 1,
+        "style": "none"
+      },
+      "rate_group": "core",
+      "request": {
+        "method": "GET",
+        "path": "/repos/{args.owner}/{args.name}/pulls",
+        "query": {
+          "direction": "desc",
+          "per_page": "50",
+          "sort": "updated",
+          "state": "all"
+        }
+      },
+      "requests_per_poll": 1,
+      "subject": {
+        "args": {
+          "name": "{args.name}",
+          "number": "/number",
+          "owner": "{args.owner}"
+        },
+        "id": "GitHub's global numeric pull request id (id), not the pull request number",
+        "ops": [
+          "github.pull.get",
+          "github.pull.review.list",
+          "github.pull.merge",
+          "github.issue.comment.list",
+          "github.issue.comment.create",
+          "github.issue.update",
+          "github.issue.label.add",
+          "github.issue.label.remove",
+          "github.issue.assignee.add",
+          "github.issue.assignee.remove",
+          "github.issue.reaction.create"
+        ]
+      }
+    }
+  },
+  "webhooks": {
+    "scheme": "github-hmac-sha256"
+  }
+}

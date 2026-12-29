@@ -1,0 +1,32 @@
+{
+  "args": {
+    "account": 7001,
+    "involvement": "reviewer",
+    "project": 42
+  },
+  "input": {
+    "account": 7001,
+    "involvement": "reviewer",
+    "project": 42
+  },
+  "op": "gitlab.mr.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": []
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests?per_page=20&reviewer_id=7001&scope=all&sort=desc&state=opened"
+    }
+  ],
+  "summary": "List GitLab merge requests (project 42, involvement reviewer)",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

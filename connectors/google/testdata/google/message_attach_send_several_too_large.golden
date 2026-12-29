@@ -1,0 +1,66 @@
+{
+  "args": {
+    "body": "y",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "subject": "x",
+    "to": [
+      "ann@example.com"
+    ]
+  },
+  "error": {
+    "class": "file_too_large",
+    "kind": "kit",
+    "message": "Gmail refused the message as too large (status 413): it takes up to 35 MB a message, the attachments base64-encoded"
+  },
+  "input": {
+    "body": "y",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "subject": "x",
+    "to": [
+      "ann@example.com"
+    ]
+  },
+  "op": "google.message.attach.send@1",
+  "preview": {
+    "after": "y",
+    "risk_notes": [
+      "Sends mail as this account to 1 recipient(s); sent mail can't be recalled.",
+      "The recipients get the attached files as they were staged."
+    ],
+    "text": "From: work\nTo: ann@example.com\nSubject: x\n\ny\nAttachment: \"a.bin\" (14000000 bytes, application/octet-stream)\nAttachment: \"b.bin\" (13000000 bytes, application/octet-stream)"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{}\r\n--kelso-BOUNDARY\r\nContent-Type: message/rfc822\r\n\r\nTo: ann@example.com\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"kelso-BOUNDARY\"\r\n\r\n--kelso-BOUNDARY\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\neQ==\r\n--kelso-BOUNDARY\r\nContent-Type: application/octet-stream; name=a.bin\r\nContent-Disposition: attachment; filename=a.bin\r\nContent-Transfer-Encoding: base64\r\n\r\n<file 6007602c6c020fda base64_mime>\r\n--kelso-BOUNDARY\r\nContent-Type: application/octet-stream; name=b.bin\r\nContent-Disposition: attachment; filename=b.bin\r\nContent-Transfer-Encoding: base64\r\n\r\n<file 2340ff9adcfb44da base64_mime>\r\n--kelso-BOUNDARY--\r\n\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/related; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 413,
+      "url": "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart"
+    }
+  ],
+  "summary": "Send mail with attachments from work to ann@example.com cc – bcc –: \"x\"",
+  "targets": {
+    "recipient": [
+      "ann@example.com"
+    ],
+    "to": [
+      "ann@example.com"
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.body: shorter than 1 characters"
+  },
+  "input": {
+    "body": "",
+    "number": 1,
+    "owner": "kelso-test",
+    "repo": "widgets"
+  },
+  "op": "example.issue.comment.create@1",
+  "requests": []
+}

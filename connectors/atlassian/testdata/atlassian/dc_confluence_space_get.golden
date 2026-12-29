@@ -1,0 +1,21 @@
+{
+  "args": {
+    "space": "98305"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "Confluence ops need an Atlassian Cloud site (<site>.atlassian.net); Confluence Data Center is not supported"
+  },
+  "input": {
+    "space": "98305"
+  },
+  "op": "atlassian.confluence.space.get@1",
+  "requests": [],
+  "summary": "Read Confluence space 98305",
+  "targets": {
+    "space": [
+      "98305"
+    ]
+  }
+}

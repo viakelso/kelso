@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.ts: does not match the pattern ^[1-9][0-9]*[.][0-9]{6}$"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "text": "x",
+    "ts": "1768470000.101"
+  },
+  "op": "slack.message.update@1",
+  "requests": []
+}

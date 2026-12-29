@@ -1,0 +1,4 @@
+[profile.home]
+gateway = "https://x.example"
+[profile.home.accounts.github]
+work = "github-work"

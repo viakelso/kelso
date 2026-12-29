@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.state: shorter than 36 characters"
+  },
+  "input": {
+    "issue": "ENG-1",
+    "state": "Done"
+  },
+  "op": "linear.issue.state.update@1",
+  "requests": []
+}

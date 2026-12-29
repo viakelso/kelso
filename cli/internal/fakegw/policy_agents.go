@@ -1,0 +1,242 @@
+package fakegw
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"viakelso.com/kelso/cli/internal/fakegw/gen"
+	kelso "viakelso.com/kelso/sdk/go"
+)
+
+// PolicyState is the fake's policy versions and agents. Version 1 is active from the start; a pushed source
+// containing "widen" makes a widening version, which activates only with a step-up bound to the activation and its
+// If-Match.
+type PolicyState struct {
+	Versions    []gen.PolicyVersion
+	Activations []int // versions activated, in order
+	Agents      []gen.Agent
+	Removed     []string
+	// OnTest, when set, runs while a policy test is answered (a file changing between the test and the push).
+	OnTest func()
+	// Check is what a policy check answers (a valid draft without findings when zero); Checked and Drafts record
+	// the check and draft-rule requests. A draft adds a comment naming the rule to the source it was given, or to
+	// the active one.
+	Check           gen.PolicyCheck
+	Checked         []string
+	CheckedFixtures []string // the fixtures sent with a check, in order
+	Drafts          []gen.PolicyRuleDraft
+	// HoldActivations answers a widening activation with 202 and its approval, as the two-person rule does.
+	HoldActivations bool
+}
+
+// CheckPolicy records the source and answers p.Check.
+func (g *Gateway) CheckPolicy(_ context.Context, req gen.CheckPolicyRequestObject) (gen.CheckPolicyResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := g.policyLocked()
+	p.Checked = append(p.Checked, req.Body.Source)
+	if req.Body.Fixtures != nil {
+		p.CheckedFixtures = append(p.CheckedFixtures, *req.Body.Fixtures)
+	}
+	out := p.Check
+	if !out.Valid && out.Error == nil {
+		out.Valid = true
+	}
+	if out.Lint == nil {
+		out.Lint = []gen.PolicyLint{}
+	}
+	return gen.CheckPolicy200JSONResponse(out), nil
+}
+
+// DraftPolicyRule records the draft and adds a comment naming the rule.
+func (g *Gateway) DraftPolicyRule(_ context.Context, req gen.DraftPolicyRuleRequestObject) (gen.DraftPolicyRuleResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := g.policyLocked()
+	d := *req.Body
+	p.Drafts = append(p.Drafts, d)
+	src := ""
+	if d.Source != nil {
+		src = *d.Source
+	} else if a := p.active(); a != nil && a.Source != nil {
+		src = *a.Source
+	}
+	id := string(d.Kind)
+	if d.Op != nil {
+		id += "-" + *d.Op
+	}
+	if d.App != nil {
+		id += "-" + *d.App
+	}
+	return gen.DraftPolicyRule200JSONResponse(gen.PolicyDraft{Source: src + "# rule " + id + " on " + d.Connection + "\n", Rule: id,
+		Path: "connections." + d.Connection + ".rules[0]", Lint: []gen.PolicyLint{}}), nil
+}
+
+func (g *Gateway) policyLocked() *PolicyState {
+	p := &g.Policy
+	if len(p.Versions) == 0 {
+		src := "rules: []\n"
+		p.Versions = []gen.PolicyVersion{{Version: 1, Active: true, Author: "usr_owner", CreatedAt: g.now(), Hash: "h1", Source: &src}}
+	}
+	return p
+}
+
+func (p *PolicyState) active() *gen.PolicyVersion {
+	for i := range p.Versions {
+		if p.Versions[i].Active {
+			return &p.Versions[i]
+		}
+	}
+	return nil
+}
+
+func etagOf(v int) string { return `"v` + strconv.Itoa(v) + `"` }
+
+// ListPolicyVersions lists the versions, newest first.
+func (g *Gateway) ListPolicyVersions(context.Context, gen.ListPolicyVersionsRequestObject) (gen.ListPolicyVersionsResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := g.policyLocked()
+	items := make([]gen.PolicyVersion, 0, len(p.Versions))
+	for i := len(p.Versions) - 1; i >= 0; i-- {
+		items = append(items, p.Versions[i])
+	}
+	return gen.ListPolicyVersions200JSONResponse{Items: items, Complete: true}, nil
+}
+
+// CreatePolicyVersion stores a new inactive version.
+func (g *Gateway) CreatePolicyVersion(_ context.Context, req gen.CreatePolicyVersionRequestObject) (gen.CreatePolicyVersionResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := g.policyLocked()
+	src := req.Body.Source
+	n := len(p.Versions) + 1
+	v := gen.PolicyVersion{Version: n, Author: "usr_owner", CreatedAt: g.now(), Hash: fmt.Sprintf("h%d", n), Source: &src,
+		Widening: strings.Contains(src, "widen")}
+	if v.Widening {
+		v.WideningReasons = &[]string{"rule ask-before-reading (ask) is new or less restrictive"}
+	}
+	p.Versions = append(p.Versions, v)
+	return gen.CreatePolicyVersion201JSONResponse(v), nil
+}
+
+// GetActivePolicy returns the active version with its ETag.
+func (g *Gateway) GetActivePolicy(context.Context, gen.GetActivePolicyRequestObject) (gen.GetActivePolicyResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	a := g.policyLocked().active()
+	tag := etagOf(a.Version)
+	return gen.GetActivePolicy200JSONResponse{Body: *a, Headers: gen.GetActivePolicy200ResponseHeaders{ETag: &tag}}, nil
+}
+
+// GetPolicyVersion returns one version.
+func (g *Gateway) GetPolicyVersion(_ context.Context, req gen.GetPolicyVersionRequestObject) (gen.GetPolicyVersionResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := g.policyLocked()
+	if req.Version < 1 || req.Version > len(p.Versions) {
+		return gen.GetPolicyVersiondefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, ""), StatusCode: 404}, nil
+	}
+	return gen.GetPolicyVersion200JSONResponse(p.Versions[req.Version-1]), nil
+}
+
+// ActivatePolicyVersion activates a version over the If-Match the caller read; a widening one needs a step-up.
+func (g *Gateway) ActivatePolicyVersion(_ context.Context, req gen.ActivatePolicyVersionRequestObject) (gen.ActivatePolicyVersionResponseObject, error) {
+	fail := func(code string, status int) (gen.ActivatePolicyVersionResponseObject, error) {
+		return gen.ActivatePolicyVersiondefaultApplicationProblemPlusJSONResponse{Body: Prob(code, status, ""), StatusCode: status}, nil
+	}
+	ifMatch := deref(req.Params.IfMatch)
+	g.mu.Lock()
+	p := g.policyLocked()
+	if req.Version < 1 || req.Version > len(p.Versions) {
+		g.mu.Unlock()
+		return fail("not_found", http.StatusNotFound)
+	}
+	if ifMatch != etagOf(p.active().Version) {
+		g.mu.Unlock()
+		return fail("precondition_failed", http.StatusPreconditionFailed)
+	}
+	widening := p.Versions[req.Version-1].Widening
+	g.mu.Unlock()
+	if widening && !g.checkStepUp(req.Params.KelsoStepUp, kelso.StepUpRequest{Method: "POST", Route: "/v1/admin/policies/{version}/activate",
+		Params: map[string]string{"version": strconv.Itoa(req.Version)}, ExpectedVersion: ifMatch}) {
+		return fail("step_up_required", http.StatusUnauthorized)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if widening && p.HoldActivations {
+		return gen.ActivatePolicyVersion202JSONResponse(g.heldApproval("kelso.policy.activate@1", "Activate policy version "+strconv.Itoa(req.Version))), nil
+	}
+	for i := range p.Versions {
+		p.Versions[i].Active = p.Versions[i].Version == req.Version
+	}
+	p.Activations = append(p.Activations, req.Version)
+	return gen.ActivatePolicyVersion200JSONResponse(p.Versions[req.Version-1]), nil
+}
+
+// CreateAgent registers an agent under the calling device.
+func (g *Gateway) CreateAgent(_ context.Context, req gen.CreateAgentRequestObject) (gen.CreateAgentResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.n++
+	a := gen.Agent{Id: fmt.Sprintf("agt_%026d", g.n), Name: req.Body.Name, Jkt: req.Body.Jkt, Parent: "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa", CreatedAt: g.now()}
+	g.Policy.Agents = append(g.Policy.Agents, a)
+	return gen.CreateAgent201JSONResponse(a), nil
+}
+
+// ListAgents lists the agents.
+func (g *Gateway) ListAgents(context.Context, gen.ListAgentsRequestObject) (gen.ListAgentsResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return gen.ListAgents200JSONResponse{Items: append([]gen.Agent{}, g.Policy.Agents...), Complete: true}, nil
+}
+
+// DeleteAgent removes an agent.
+func (g *Gateway) DeleteAgent(_ context.Context, req gen.DeleteAgentRequestObject) (gen.DeleteAgentResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for i, a := range g.Policy.Agents {
+		if a.Id == req.Agent {
+			g.Policy.Agents = append(g.Policy.Agents[:i], g.Policy.Agents[i+1:]...)
+			g.Policy.Removed = append(g.Policy.Removed, a.Id)
+			return gen.DeleteAgent204Response{}, nil
+		}
+	}
+	return gen.DeleteAgentdefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, ""), StatusCode: 404}, nil
+}
+
+// ListSignedInDevices lists the user's devices and agents: the top level only, as the gateway.
+func (g *Gateway) ListSignedInDevices(ctx context.Context, _ gen.ListSignedInDevicesRequestObject) (gen.ListSignedInDevicesResponseObject, error) {
+	if top, _ := ctx.Value(topKey{}).(bool); !top {
+		return gen.ListSignedInDevicesdefaultApplicationProblemPlusJSONResponse{Body: Prob("insufficient_scope", 403, ""), StatusCode: 403}, nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return gen.ListSignedInDevices200JSONResponse{Items: append([]gen.SignedInDevice{}, g.SignedIn...)}, nil
+}
+
+// RevokeSignedInDevice signs a device out (with its agents) or removes an agent.
+func (g *Gateway) RevokeSignedInDevice(ctx context.Context, req gen.RevokeSignedInDeviceRequestObject) (gen.RevokeSignedInDeviceResponseObject, error) {
+	if top, _ := ctx.Value(topKey{}).(bool); !top {
+		return gen.RevokeSignedInDevicedefaultApplicationProblemPlusJSONResponse{Body: Prob("insufficient_scope", 403, ""), StatusCode: 403}, nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	kept := g.SignedIn[:0]
+	found := false
+	for _, d := range g.SignedIn {
+		if d.Id == req.Principal || (d.Parent != nil && *d.Parent == req.Principal) {
+			found = true
+			continue
+		}
+		kept = append(kept, d)
+	}
+	g.SignedIn = kept
+	if !found {
+		return gen.RevokeSignedInDevicedefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, ""), StatusCode: 404}, nil
+	}
+	return gen.RevokeSignedInDevice204Response{}, nil
+}

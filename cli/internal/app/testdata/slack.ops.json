@@ -1,0 +1,1918 @@
+[
+  {
+    "id": "slack.auth.get",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Read who {connection} is in Slack",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "bot_id": {
+          "type": "string"
+        },
+        "enterprise_id": {
+          "type": "string"
+        },
+        "team_id": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "team_id",
+        "user_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.channel.get",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Read Slack channel {channel}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "description": "Conversation id: C… or G… (channel, public or private) or D… (direct message)",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[CGD][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "created": {
+          "type": "string"
+        },
+        "creator": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "is_archived": {
+          "type": "boolean"
+        },
+        "is_member": {
+          "type": "boolean"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "members": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "purpose_by": {
+          "type": "string"
+        },
+        "topic": {
+          "type": "string"
+        },
+        "topic_by": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "is_member"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.channel.list",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "List Slack channels of {connection}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "include_archived": {
+          "description": "Also list archived channels",
+          "type": "boolean",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "types": {
+          "description": "Channel kinds to list: public, private (default both)",
+          "items": {
+            "enum": [
+              "public",
+              "private"
+            ],
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 1,
+          "type": "array",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "created": {
+                "type": "string"
+              },
+              "creator": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "is_archived": {
+                "type": "boolean"
+              },
+              "is_member": {
+                "type": "boolean"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "members": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": "string"
+              },
+              "purpose_by": {
+                "type": "string"
+              },
+              "topic": {
+                "type": "string"
+              },
+              "topic_by": {
+                "type": "string"
+              },
+              "user": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "is_member"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.conversation.mark",
+    "version": 1,
+    "kind": "write",
+    "risk": 2,
+    "summary": "Mark Slack channel {channel} read up to message {ts}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "description": "Conversation id: C… or G… (channel, public or private) or D… (direct message)",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[CGD][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "ts": {
+          "description": "The newest message to count as read (its ts)",
+          "maxLength": 19,
+          "minLength": 8,
+          "pattern": "^[1-9][0-9]*[.][0-9]{6}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "channel",
+        "ts"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "ts": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "ts"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.dm.message.list",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Read Slack direct messages of {connection} since {oldest}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "oldest": {
+          "description": "Only messages after this ts",
+          "maxLength": 24,
+          "pattern": "^[0-9]+[.][0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "oldest"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bot_id": {
+                "type": "string"
+              },
+              "channel": {
+                "type": "string"
+              },
+              "edited": {
+                "type": "string"
+              },
+              "files": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "download": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "args": {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        "op": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "op",
+                        "args"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "permalink": {
+                "type": "string"
+              },
+              "reply_count": {
+                "type": "integer"
+              },
+              "subtype": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "thread_ts": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string"
+              },
+              "ts": {
+                "type": "string"
+              },
+              "user": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "channel",
+              "ts",
+              "text"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "partial": {
+          "description": "Conversations of this page with more messages since oldest than the listing can page to (a message without a usable ts to resume after): read them with slack.message.list.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "description": "Conversations Slack listed but whose history it answered channel_not_found for (such as the Slackbot IM of a user who never opened it): Slack gives no history of them, so there is nothing more to read there, and complete doesn't count them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.file.download",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Download Slack file {file} from channel {channel}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "description": "Conversation id the file is shared in: C… or G… (channel) or D… (direct message)",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[CGD][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "deliver": {
+          "description": "How to return the file: metadata (default) answers name, size and type only; inline returns small text files screened; handle returns a short-lived URL to fetch the bytes.",
+          "enum": [
+            "metadata",
+            "inline",
+            "handle"
+          ],
+          "type": "string"
+        },
+        "file": {
+          "description": "Slack file id (F…), from a message's files",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^F[A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "channel",
+        "file"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "type": "string"
+            },
+            "deliver": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "fallback": {
+              "type": "string"
+            },
+            "handle": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "screened": {
+              "type": "boolean"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "deliver"
+          ],
+          "type": "object"
+        },
+        "file": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "item": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "id"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "size": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "target": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "file",
+        "content"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.file.info",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Read details of Slack file {file} in channel {channel}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "description": "Conversation id the file is shared in: C… or G… (channel) or D… (direct message)",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[CGD][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "file": {
+          "description": "Slack file id (F…), from a message's files",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^F[A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "channel",
+        "file"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "created": {
+          "type": "string"
+        },
+        "download": {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "additionalProperties": {},
+              "type": "object"
+            },
+            "op": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "args"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "download_name": {
+          "type": "string"
+        },
+        "external": {
+          "type": "boolean"
+        },
+        "file_ref": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "updated": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "channel",
+        "name",
+        "size"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.message.list",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Read messages in Slack channel {channel}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "description": "Conversation id: C… or G… (channel, public or private) or D… (direct message)",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[CGD][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "latest": {
+          "description": "Only messages before this ts",
+          "maxLength": 24,
+          "pattern": "^[0-9]+[.][0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "oldest": {
+          "description": "Only messages after this ts",
+          "maxLength": 24,
+          "pattern": "^[0-9]+[.][0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "thread_ts": {
+          "description": "Read this thread (the parent message's ts) instead of the channel history",
+          "maxLength": 24,
+          "pattern": "^[0-9]+[.][0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "channel"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bot_id": {
+                "type": "string"
+              },
+              "edited": {
+                "type": "string"
+              },
+              "files": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "download": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "args": {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        "op": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "op",
+                        "args"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "reply_count": {
+                "type": "integer"
+              },
+              "subtype": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "thread_ts": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string"
+              },
+              "ts": {
+                "type": "string"
+              },
+              "user": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ts",
+              "text"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.message.post",
+    "version": 1,
+    "kind": "write",
+    "risk": 3,
+    "effects": [
+      "outward"
+    ],
+    "summary": "Post to Slack channel {channel}: \"{text|trim:60}\"",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "description": "Conversation id to post in: C… or G… (channel, public or private) or D… (direct message)",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[CGD][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "text": {
+          "description": "Message text (Slack mrkdwn; \u003c@U…\u003e mentions a user)",
+          "maxLength": 40000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "thread_ts": {
+          "description": "Reply in the thread of this message (its ts)",
+          "maxLength": 24,
+          "pattern": "^[0-9]+[.][0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "channel",
+        "text"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "thread_ts": {
+          "type": "string"
+        },
+        "ts": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "ts"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.message.update",
+    "version": 1,
+    "kind": "write",
+    "risk": 3,
+    "effects": [
+      "outward"
+    ],
+    "summary": "Edit message {ts} in Slack channel {channel}: \"{text|trim:60}\"",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "description": "Conversation id of the message: C… or G… (channel, public or private) or D… (direct message)",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[CGD][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "text": {
+          "description": "The message's new text (Slack mrkdwn; \u003c@U…\u003e mentions a user)",
+          "maxLength": 40000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "ts": {
+          "description": "The message to edit (its ts); only a message this connection's account posted can be edited",
+          "maxLength": 19,
+          "minLength": 8,
+          "pattern": "^[1-9][0-9]*[.][0-9]{6}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "channel",
+        "ts",
+        "text"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "ts": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "ts"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.reaction.add",
+    "version": 1,
+    "kind": "write",
+    "risk": 2,
+    "effects": [
+      "outward"
+    ],
+    "summary": "React :{name}: to message {timestamp} in Slack channel {channel}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "description": "Conversation id of the message: C… or G… (channel, public or private) or D… (direct message)",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[CGD][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "name": {
+          "description": "Emoji name without colons (thumbsup, white_check_mark, or a custom emoji), optionally with a skin tone (thumbsup::skin-tone-2)",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9_+'-]+(::skin-tone-[2-6])?$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "timestamp": {
+          "description": "The message to react to (its ts). Send this or ts, not both",
+          "maxLength": 19,
+          "minLength": 8,
+          "pattern": "^[1-9][0-9]*[.][0-9]{6}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "ts": {
+          "description": "Another name for timestamp (the message's ts), as the slack events' subject.args name it. Send this or timestamp, not both",
+          "maxLength": 19,
+          "minLength": 8,
+          "pattern": "^[1-9][0-9]*[.][0-9]{6}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "name"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "reaction": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "timestamp",
+        "reaction"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.reaction.list",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "List Slack messages {connection} reacted to",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "user": {
+          "description": "Whose reactions (U… or W…); the account's own when omitted",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[UW][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bot_id": {
+                "type": "string"
+              },
+              "channel": {
+                "type": "string"
+              },
+              "edited": {
+                "type": "string"
+              },
+              "files": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "download": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "args": {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        "op": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "op",
+                        "args"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "reactions": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "count": {
+                      "type": "integer"
+                    },
+                    "emoji": {
+                      "type": "string"
+                    },
+                    "users": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "emoji",
+                    "count"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "reply_count": {
+                "type": "integer"
+              },
+              "subtype": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "thread_ts": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string"
+              },
+              "ts": {
+                "type": "string"
+              },
+              "user": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "channel",
+              "ts",
+              "text"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.reaction.remove",
+    "version": 1,
+    "kind": "write",
+    "risk": 2,
+    "effects": [
+      "outward"
+    ],
+    "summary": "Remove :{name}: from message {timestamp} in Slack channel {channel}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "description": "Conversation id of the message: C… or G… (channel, public or private) or D… (direct message)",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[CGD][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "name": {
+          "description": "Emoji name without colons (thumbsup, white_check_mark, or a custom emoji), optionally with a skin tone (thumbsup::skin-tone-2)",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9_+'-]+(::skin-tone-[2-6])?$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "timestamp": {
+          "description": "The message to react to (its ts). Send this or ts, not both",
+          "maxLength": 19,
+          "minLength": 8,
+          "pattern": "^[1-9][0-9]*[.][0-9]{6}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "ts": {
+          "description": "Another name for timestamp (the message's ts), as the slack events' subject.args name it. Send this or timestamp, not both",
+          "maxLength": 19,
+          "minLength": 8,
+          "pattern": "^[1-9][0-9]*[.][0-9]{6}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "name"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "reaction": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "timestamp",
+        "reaction"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.search.messages",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Search Slack messages for \"{text|trim:60}\"",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "description": "Only in this conversation: C… or G… (channel, public or private) or D… (direct message)",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[CGD][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "from": {
+          "description": "Only messages by this user (U… or W…)",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[UW][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mentions": {
+          "description": "Only messages that mention this user (U… or W…); the account's own user_id (slack.auth.get) finds its mentions",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[UW][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "sort": {
+          "description": "timestamp (newest first, the default) or score (best match first)",
+          "enum": [
+            "timestamp",
+            "score"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "description": "Words to find (all of them), separated by spaces; no search operators. Optional with mentions.",
+          "maxLength": 200,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "filtered": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bot_id": {
+                "type": "string"
+              },
+              "channel": {
+                "type": "string"
+              },
+              "edited": {
+                "type": "string"
+              },
+              "files": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "download": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "args": {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        "op": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "op",
+                        "args"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "permalink": {
+                "type": "string"
+              },
+              "reply_count": {
+                "type": "integer"
+              },
+              "subtype": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "thread_ts": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string"
+              },
+              "ts": {
+                "type": "string"
+              },
+              "user": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "channel",
+              "ts",
+              "text"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "complete"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.thread.get",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Read the thread of message {ts} in Slack channel {channel}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "description": "Conversation id of the thread: C… or G… (channel, public or private) or D… (direct message)",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[CGD][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "oldest": {
+          "description": "Only replies after this ts (the parent is always listed first)",
+          "maxLength": 24,
+          "pattern": "^[0-9]+[.][0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "ts": {
+          "description": "The thread's parent message (its ts)",
+          "maxLength": 19,
+          "minLength": 8,
+          "pattern": "^[1-9][0-9]*[.][0-9]{6}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "channel",
+        "ts"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bot_id": {
+                "type": "string"
+              },
+              "edited": {
+                "type": "string"
+              },
+              "files": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "download": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "args": {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        "op": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "op",
+                        "args"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "reply_count": {
+                "type": "integer"
+              },
+              "subtype": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "thread_ts": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string"
+              },
+              "ts": {
+                "type": "string"
+              },
+              "user": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ts",
+              "text"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "thread_ts": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "thread_ts",
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.user.get",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Read Slack user {user}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "user": {
+          "description": "User id: U… or W… (a user of an organisation-wide workspace)",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[UW][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "user"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "is_admin": {
+          "type": "boolean"
+        },
+        "is_bot": {
+          "type": "boolean"
+        },
+        "is_owner": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "real_name": {
+          "type": "string"
+        },
+        "tz": {
+          "type": "string"
+        },
+        "updated": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "slack.user.list",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "List Slack users of {connection}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "deleted": {
+                "type": "boolean"
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "is_admin": {
+                "type": "boolean"
+              },
+              "is_bot": {
+                "type": "boolean"
+              },
+              "is_owner": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "real_name": {
+                "type": "string"
+              },
+              "tz": {
+                "type": "string"
+              },
+              "updated": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    }
+  }
+]

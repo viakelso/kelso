@@ -1,0 +1,300 @@
+package manifest
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func codes(fs []Finding) []string {
+	out := make([]string, len(fs))
+	for i, f := range fs {
+		out[i] = f.Code
+	}
+	return out
+}
+
+func TestLintClean(t *testing.T) {
+	for _, name := range []string{"github", "jira"} {
+		if fs := Lint(load(t, name)); len(fs) != 0 {
+			t.Errorf("%s: %v", name, fs)
+		}
+	}
+}
+
+// One mutation per lint rule of 09 Manifest; each must produce its code.
+func TestLintRules(t *testing.T) {
+	op := func(m *Manifest, id string) *Op {
+		for i := range m.Ops {
+			if m.Ops[i].ID == id {
+				return &m.Ops[i]
+			}
+		}
+		t.Fatalf("no op %s", id)
+		return nil
+	}
+	cases := []struct {
+		code string
+		mut  func(m *Manifest)
+	}{
+		{"id_invalid", func(m *Manifest) { m.ID = "GitHub" }},
+		{"id_reserved", func(m *Manifest) { m.ID = "kelso" }},
+		{"version_invalid", func(m *Manifest) { m.Version = "1.4" }},
+		{"contract_unsupported", func(m *Manifest) { m.Contract = 2 }},
+		{"op_id_prefix", func(m *Manifest) { op(m, "github.issue.get").ID = "gitlab.issue.get" }},
+		{"op_id_invalid", func(m *Manifest) { op(m, "github.issue.get").ID = "github.get" }},
+		{"op_duplicate", func(m *Manifest) { m.Ops = append(m.Ops, m.Ops[0]) }},
+		{"op_read_risk", func(m *Manifest) { op(m, "github.issue.get").Risk = 2 }},
+		{"op_read_effects", func(m *Manifest) { op(m, "github.issue.get").Effects = []string{EffectOutward} }},
+		{"op_write_risk", func(m *Manifest) { op(m, "github.issue.comment.create").Risk = 1 }},
+		{"op_write_idempotency", func(m *Manifest) { op(m, "github.issue.comment.create").Idempotency = "" }},
+		{"op_verb_kind", func(m *Manifest) { op(m, "github.issue.comment.create").ID = "github.issue.zzz.get" }},
+		{"op_delete_destructive", func(m *Manifest) {
+			o := op(m, "github.repo.delete")
+			o.Effects = []string{EffectIrreversible}
+		}},
+		{"op_risk4_irreversible", func(m *Manifest) { op(m, "github.repo.delete").Effects = []string{EffectDestructive} }},
+		{"op_effects_unknown", func(m *Manifest) { op(m, "github.issue.comment.create").Effects = []string{"loud"} }},
+		{"op_flow_unknown", func(m *Manifest) { op(m, "github.issue.get").Flow = []string{"secret"} }},
+		{"op_risk_range", func(m *Manifest) { op(m, "github.issue.comment.create").Risk = 5 }},
+		{"op_kind", func(m *Manifest) { op(m, "github.issue.get").Kind = "admin" }},
+		{"op_routes_missing", func(m *Manifest) { op(m, "github.issue.get").Routes = nil }},
+		{"route_method", func(m *Manifest) { op(m, "github.issue.comment.create").Routes[0].Method = "TRACE" }},
+		{"route_read_method", func(m *Manifest) { op(m, "github.issue.get").Routes[0].Method = "POST" }},
+		{"route_read_post", func(m *Manifest) { op(m, "github.issue.comment.create").Routes[0].ReadPost = true }},
+		{"route_delete_body", func(m *Manifest) { op(m, "github.issue.comment.create").Routes[0].DeleteBody = true }},
+		{"route_delete_body", func(m *Manifest) {
+			r := &op(m, "github.issue.get").Routes[0]
+			r.Method, r.DeleteBody = "DELETE", true
+		}},
+		{"route_path_invalid", func(m *Manifest) { op(m, "github.issue.get").Routes[0].Path = "/repos/{owner}/../x" }},
+		{"route_outside_fence", func(m *Manifest) { m.Fence["default"] = []string{"https://api.github.com/user"} }},
+		{"slot_unknown", func(m *Manifest) { op(m, "github.issue.get").Routes[0].Slot = "upload" }},
+		{"route_outside_fence", func(m *Manifest) { op(m, "github.issue.get").Routes[0].Slot = "oauth" }},
+		{"route_account", func(m *Manifest) { op(m, "github.repo.get").Routes[0].Account = "owner/id" }},
+		{"op_covers_unknown", func(m *Manifest) { op(m, "github.issue.get").Covers = []string{"github.nothing.get"} }},
+		{"op_replaced_by_unknown", func(m *Manifest) { op(m, "github.issue.get").ReplacedBy = "github.issue.get" }},
+		{"op_cache_ttl", func(m *Manifest) { op(m, "github.issue.list").CacheTTL = 61 }},
+		{"op_cache_ttl", func(m *Manifest) { op(m, "github.issue.comment.create").CacheTTL = 10 }},
+		{"op_bind", func(m *Manifest) { op(m, "github.issue.comment.create").Bind = []string{"owner", "owner"} }},
+		{"op_wire", func(m *Manifest) { op(m, "github.issue.comment.create").Wire = "stream" }},
+		{"op_idempotency", func(m *Manifest) { op(m, "github.issue.comment.create").Idempotency = "maybe" }},
+		{"fence_default_missing", func(m *Manifest) { delete(m.Fence, "default") }},
+		{"fence_template_invalid", func(m *Manifest) { m.Fence["oauth"] = []string{"http://github.com/login/oauth/access_token"} }},
+		{"fence_nested_base", func(m *Manifest) { m.Fence["default"] = append(m.Fence["default"], "https://api.github.com/v3/") }},
+		{"fence_slot_invalid", func(m *Manifest) { m.Fence["app"] = []string{"https://github.com/x"} }},
+		{"auth_missing", func(m *Manifest) { m.Auth.Variants = nil; m.Account = nil }},
+		{"auth_kind_unknown", func(m *Manifest) { m.Auth.Variants[1].Kind = "cookie" }},
+		{"auth_header_missing", func(m *Manifest) { m.Auth.Variants[1].Header = nil }},
+		{"auth_path_invalid", func(m *Manifest) { m.Auth.Variants[1] = AuthVariant{ID: "bot", Kind: AuthPath} }},
+		{"auth_path_invalid", func(m *Manifest) {
+			m.Auth.Variants[1] = AuthVariant{ID: "bot", Kind: AuthPath, Path: &PathAuth{Prefix: "bot/"}}
+		}},
+		{"auth_path_invalid", func(m *Manifest) { m.Auth.Variants[1].Path = &PathAuth{Prefix: "bot"} }},
+		{"auth_path_fence", func(m *Manifest) {
+			m.Auth.Variants[1] = AuthVariant{ID: "bot", Kind: AuthPath, Path: &PathAuth{Prefix: "bot"}}
+			m.Fence["default"] = []string{"https://api.github.com/v3/"}
+		}},
+		{"auth_id_invalid", func(m *Manifest) { m.Auth.Variants[1].ID = "oauth_app" }},
+		{"oauth_pkce", func(m *Manifest) { m.Auth.Variants[0].OAuth.PKCE = "plain" }},
+		{"oauth_client_auth", func(m *Manifest) { m.Auth.Variants[0].OAuth.ClientAuth = "none" }},
+		{"oauth_authorize_params", func(m *Manifest) {
+			m.Auth.Variants[0].OAuth.AuthorizeParams = map[string]string{"redirect_uri": "https://evil.example/"}
+		}},
+		{"oauth_authorize_params", func(m *Manifest) {
+			m.Auth.Variants[0].OAuth.AuthorizeParams = map[string]string{"access_type": "offline", "prompt": "consent none"}
+		}},
+		{"url_outside_fence", func(m *Manifest) {
+			m.Auth.Variants[0].OAuth.TokenURL = "https://github.com/login/oauth/access_token/x"
+		}},
+		{"auth_oauth_unexpected", func(m *Manifest) { m.Auth.Variants[1].OAuth = m.Auth.Variants[0].OAuth }},
+		{"auth_variant_unreachable", func(m *Manifest) {
+			m.Auth.Variants = append(m.Auth.Variants, AuthVariant{ID: "pat2", Kind: AuthBearer, Header: m.Auth.Variants[1].Header})
+		}},
+		{"auth_variant_unreachable", func(m *Manifest) {
+			m.Auth.Variants = append(m.Auth.Variants, AuthVariant{ID: "basic", Kind: AuthBasic})
+		}},
+		{"account_missing", func(m *Manifest) { m.Account = nil }},
+		{"account_kind", func(m *Manifest) { m.Account.Kind = &AccountKind{} }},
+		{"account_kind", func(m *Manifest) { m.Account.Kind = &AccountKind{BotWhen: "/type", Constant: ActorBot} }},
+		{"account_kind", func(m *Manifest) { m.Account.Kind = &AccountKind{Constant: "robot"} }},
+		{"account_kind", func(m *Manifest) { m.Account.Kind = &AccountKind{BotWhen: "type"} }},
+		{"probe_target", func(m *Manifest) { m.Account.Probe.URL = "https://api.github.com/user" }},
+		{"route_path_invalid", func(m *Manifest) { m.Account.Probe.Path = "/user/../x" }},
+		{"probe_id", func(m *Manifest) { m.Account.ID = Pointers{"id"} }},
+		{"probe_predicate", func(m *Manifest) { m.Account.OK = &Predicate{Pointer: "/ok", Equals: json.RawMessage("tru")} }},
+		{"probe_alt_scopes", func(m *Manifest) {
+			m.Account.Alt = &AltProbe{Probe: Probe{Method: "GET", Path: "/user"}, ID: Pointers{"/id"}}
+		}},
+		{"raw_base_not_a_base", func(m *Manifest) { m.Raw.Base = "https://uploads.github.com" }},
+		{"raw_base_not_a_base", func(m *Manifest) { m.Fence["default"] = []string{"https://api.github.com/v3/"} }},
+		{"raw_prefix_invalid", func(m *Manifest) { m.Raw.Prefixes = []string{"/"} }},
+		{"header_request_forbidden", func(m *Manifest) { m.Headers.Request = append(m.Headers.Request, "Cookie") }},
+		{"header_request_forbidden", func(m *Manifest) { m.Headers.Request = append(m.Headers.Request, "Proxy-Foo") }},
+		{"header_response_forbidden", func(m *Manifest) { m.Headers.Response = append(m.Headers.Response, "Set-Cookie") }},
+		{"header_fixed_forbidden", func(m *Manifest) { m.Headers.Fixed = map[string]string{"Authorization": "Bearer x"} }},
+		{"header_fixed_forbidden", func(m *Manifest) { m.Headers.Fixed = map[string]string{"Content-Type": "text/plain"} }},
+		{"header_fixed_forbidden", func(m *Manifest) { m.Headers.Fixed = map[string]string{"Proxy-Foo": "1"} }},
+		{"header_fixed_forbidden", func(m *Manifest) { m.Headers.Fixed = map[string]string{"Transfer-Encoding": "chunked"} }},
+		{"header_fixed_forbidden", func(m *Manifest) { m.Headers.Fixed = map[string]string{"Bad Name": "1"} }},
+		{"header_fixed_forbidden", func(m *Manifest) { m.Headers.Fixed = map[string]string{"X-Version": "1\r\nX-Evil: 1"} }},
+		{"header_fixed_forbidden", func(m *Manifest) { m.Headers.Fixed = map[string]string{"X-Version": ""} }},
+		{"header_fixed_forbidden", func(m *Manifest) { m.Headers.Fixed = map[string]string{"X-Version": " 1"} }},
+		{"header_fixed_forbidden", func(m *Manifest) { m.Headers.Fixed = map[string]string{"X-Version": "ü"} }},
+		{"header_fixed_forbidden", func(m *Manifest) { m.Headers.Fixed = map[string]string{"User-Agent": "x"} }},
+		{"header_fixed_forbidden", func(m *Manifest) { m.Headers.Fixed = map[string]string{"X-Original-URL": "/a"} }},
+		{"header_fixed_forbidden", func(m *Manifest) {
+			m.Headers.Fixed = map[string]string{"X-Version": "1", "x-version": "2"}
+		}},
+		{"header_fixed_forbidden", func(m *Manifest) {
+			m.Headers.Fixed = map[string]string{"X-Version": strings.Repeat("1", MaxFixedHeaderValue+1)}
+		}},
+		{"rate_group_invalid", func(m *Manifest) { m.RateGroups["core"] = RateGroup{RPS: 0} }},
+		{"op_rate_group_unknown", func(m *Manifest) { op(m, "github.issue.get").RateGroup = "graphql" }},
+		{"op_rate_group_unknown", func(m *Manifest) { op(m, "github.issue.get").Routes[0].RateGroup = "graphql" }},
+		{"op_rate_group_unknown", func(m *Manifest) { m.Raw.RateGroup = "graphql" }},
+		{"op_rate_group_unknown", func(m *Manifest) { m.GraphQL.RateGroup = "graphql" }},
+		{"raw_rate_group_missing", func(m *Manifest) { m.Raw.RateGroup = "" }},
+		{"raw_rate_group_missing", func(m *Manifest) { m.GraphQL.RateGroup = "" }},
+		{"raw_rate_group_prefix", func(m *Manifest) { m.Raw.PrefixRateGroups = map[string]string{"/gists/": "core"} }},
+		{"config_pattern_invalid", func(m *Manifest) { m.Config = []ConfigField{{Name: "host", Pattern: "("}} }},
+		{"extensions_unknown", func(m *Manifest) { m.Extensions = map[string]json.RawMessage{"y": json.RawMessage("1")} }},
+	}
+	for _, c := range cases {
+		m := load(t, "github")
+		c.mut(&m)
+		got := codes(Lint(m))
+		if !slices.Contains(got, c.code) {
+			t.Errorf("%s: findings %v", c.code, got)
+		}
+	}
+	if err := Check(load(t, "github")); err != nil {
+		t.Errorf("Check: %v", err)
+	}
+	bad := load(t, "github")
+	bad.Version = "x"
+	if err := Check(bad); !errors.Is(err, ErrLint) {
+		t.Errorf("Check: %v", err)
+	}
+}
+
+// The manifests in this repository: the fakes' test manifests and the first-party manifests (placeholders until the
+// connector blocks replace them) must decode and lint clean. Read from the workspace so pkg needs no module
+// dependency on api or conformance.
+func TestLintRepositoryManifests(t *testing.T) {
+	var files []string
+	for _, pattern := range []string{"../../conformance/fakes/manifests/*.json", "../../api/manifests/*/v*.json"} {
+		m, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, m...)
+	}
+	if len(files) == 0 {
+		t.Skip("repository manifests not found next to this module")
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := Decode(b)
+		if err != nil {
+			t.Errorf("%s: %v", f, err)
+			continue
+		}
+		if fs := Lint(m); len(fs) > 0 {
+			t.Errorf("%s:\n%v", f, fs)
+		}
+		if _, err := NewRouter(m); err != nil {
+			t.Errorf("%s: NewRouter: %v", f, err)
+		}
+	}
+}
+
+func TestDecode(t *testing.T) {
+	for name, in := range map[string]string{
+		"unknown field": `{"id":"x","nope":1}`,
+		"trailing":      `{"id":"x"} {}`,
+		"not json":      `id: x`,
+		"wrong type":    `{"id":1}`,
+		"pointers":      `{"account":{"probe":{"method":"GET","path":"/u"},"id":1}}`,
+	} {
+		if _, err := Decode([]byte(in)); !errors.Is(err, ErrInvalidManifest) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := Decode(make([]byte, MaxManifestBytes+1)); !errors.Is(err, ErrInvalidManifest) {
+		t.Error("oversize accepted")
+	}
+	m, err := Decode([]byte(`{"account":{"probe":{"method":"POST","path":"/api/auth.test"},"id":["/team_id","/user_id"]}}`))
+	if err != nil || !slices.Equal(m.Account.ID, Pointers{"/team_id", "/user_id"}) {
+		t.Errorf("pointer list: %+v %v", m.Account, err)
+	}
+}
+
+func FuzzDecodeLint(f *testing.F) {
+	for _, n := range []string{"github", "jira"} {
+		b, err := os.ReadFile("testdata/" + n + ".json")
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(b)
+	}
+	f.Fuzz(func(t *testing.T, b []byte) {
+		m, err := Decode(b)
+		if err != nil {
+			return
+		}
+		fs := Lint(m)
+		r, err := NewRouter(m)
+		if len(fs) == 0 && err != nil {
+			t.Fatalf("lint-clean manifest refused by NewRouter: %v", err)
+		}
+		if len(fs) == 0 {
+			if _, err := ResolveFence(m, nil); err != nil && !TakesConfig(m) {
+				t.Fatalf("lint-clean manifest without config fails ResolveFence: %v", err)
+			}
+			_ = r
+		}
+		_ = CompatFindings(m, m)
+	})
+}
+
+// TestLintFixedHeaders accepts a service's required version header as a fixed header, also when the request
+// allow-list names it too.
+func TestLintFixedHeaders(t *testing.T) {
+	m := load(t, "github")
+	m.Headers.Fixed = map[string]string{"X-GitHub-Api-Version": "2022-11-28", "Notion-Version": "2022-06-28"}
+	m.Headers.Request = append(m.Headers.Request, "X-GitHub-Api-Version")
+	if fs := Lint(m); len(fs) != 0 {
+		t.Fatalf("findings: %v", fs)
+	}
+}
+
+func TestPathAuthPredicates(t *testing.T) {
+	for _, ok := range []string{"", "bot", "a_b-C9", "abcdefghijklmnop"} {
+		if !ValidPathPrefix(ok) {
+			t.Errorf("prefix %q refused", ok)
+		}
+	}
+	for _, bad := range []string{"../", "bot/", "a?b", "a#", "a%2f", "a.b", "a b", "ä", "abcdefghijklmnopq"} {
+		if ValidPathPrefix(bad) {
+			t.Errorf("prefix %q accepted", bad)
+		}
+	}
+	for _, ok := range []string{"7000000001:AAH-x_y", "a", "-", ":"} {
+		if !PathSecretOK([]byte(ok)) {
+			t.Errorf("secret %q refused", ok)
+		}
+	}
+	for _, bad := range []string{"", "a/b", "a?b", "a#b", "%2e", ".", "..", "a b", "a\n", "ä", "a.b", "a\x00"} {
+		if PathSecretOK([]byte(bad)) {
+			t.Errorf("secret %q accepted", bad)
+		}
+	}
+}

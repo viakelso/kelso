@@ -1,0 +1,56 @@
+package opruntime
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/pkg/grant"
+)
+
+// A rate group's refusal carries the broker's wait (retry_after_ms) as rate_limited's retry delay, rounded by the
+// problem mappers to whole seconds; one without a wait (an older broker) gets DefaultRateRetry; other refusals
+// carry none.
+func TestRefusalOfCarriesTheBrokersWait(t *testing.T) {
+	var ke *kelso.Error
+	err := refusalOf(&brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalRateLimited,
+		RetryAfterMs: 1500})
+	if !errors.As(err, &ke) || ke.Code != problem.RateLimited || ke.RetryAfter != 1500*time.Millisecond {
+		t.Fatalf("rate group refusal: %#v", err)
+	}
+	err = refusalOf(&brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalRateLimited})
+	if !errors.As(err, &ke) || ke.RetryAfter != DefaultRateRetry {
+		t.Fatalf("no wait: %#v (rate_limited always carries one)", err)
+	}
+	err = refusalOf(&brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalCeilingDenied,
+		RetryAfterMs: 1500})
+	if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.RetryAfter != 0 {
+		t.Fatalf("ceiling denied: %#v", err)
+	}
+}
+
+// An empty credential slot is a refusal that says what to do (an admin fills the slot), never a transient error that
+// sends the caller into retries; an MCP call names the connection and its slot.
+func TestEmptySlotSaysWhatToDo(t *testing.T) {
+	err := refusalOf(&brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalCredentialMissing})
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.RetryAfter != 0 ||
+		!strings.Contains(ke.Detail, "kelso connections credential") {
+		t.Fatalf("empty slot: %#v", err)
+	}
+	err = emptySlot(err, "notion", "mcp")
+	if !errors.As(err, &ke) || ke.Refusal != grant.RefusalCredentialMissing ||
+		!strings.Contains(ke.Detail, "the mcp credential slot of connection notion is empty") ||
+		!strings.Contains(ke.Detail, "kelso connections credential notion --slot mcp") ||
+		!strings.Contains(ke.Detail, "kelso connections oauth notion --slot mcp") {
+		t.Fatalf("mcp empty slot: %#v", err)
+	}
+	other := &kelso.Error{Code: problem.Transient}
+	if got := emptySlot(other, "notion", "mcp"); !errors.Is(got, other) || got.Error() != other.Error() {
+		t.Fatal("another error changed")
+	}
+}

@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.name: does not match the pattern ^[a-z0-9_+'-]+(::skin-tone-[2-6])?$"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "name": ":thumbsup:",
+    "timestamp": "1768469400.000100"
+  },
+  "op": "slack.reaction.add@1",
+  "requests": []
+}

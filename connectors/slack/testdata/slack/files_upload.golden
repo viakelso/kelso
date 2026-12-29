@@ -1,0 +1,135 @@
+{
+  "args": {
+    "channel": "C0KELSOFIN",
+    "comment": "Q3 charts.",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "stage": "stg_cccccccccccccccccccccccccc"
+      }
+    ]
+  },
+  "input": {
+    "channel": "C0KELSOFIN",
+    "comment": "Q3 charts.",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "stage": "stg_cccccccccccccccccccccccccc"
+      }
+    ]
+  },
+  "op": "slack.files.upload@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOFIN",
+      "files": [
+        {
+          "file_id": "F0UPLOAD0002",
+          "title": "q3.png"
+        },
+        {
+          "file_id": "F0UPLOAD0003",
+          "title": "q2.png"
+        },
+        {
+          "file_id": "F0UPLOAD0004",
+          "title": "notes.txt"
+        }
+      ]
+    }
+  ],
+  "preview": {
+    "after": "Q3 charts.",
+    "risk_notes": [
+      "Every member of the conversation can download the files, and Slack notifies those the comment mentions."
+    ],
+    "text": "Share 3 files in Slack channel C0KELSOFIN:\n\"q3.png\" (10 bytes, image/png)\n\"q2.png\" (10 bytes, image/png)\n\"notes.txt\" (22 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/files.getUploadURLExternal?filename=q3.png&length=10"
+    },
+    {
+      "body": "<file f776ae8e3fece817>",
+      "header": {
+        "Content-Type": "image/png"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://files.slack.com/upload/v1/CwABAAAAXAoAAZ0002-kelso-signed-canary-7f3a"
+    },
+    {
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/files.getUploadURLExternal?filename=q2.png&length=10"
+    },
+    {
+      "body": "<file 4ce991013f41d8d4>",
+      "header": {
+        "Content-Type": "image/png"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://files.slack.com/upload/v1/CwABAAAAXAoAAZ0003-kelso-signed-canary-7f3a"
+    },
+    {
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/files.getUploadURLExternal?filename=notes.txt&length=22"
+    },
+    {
+      "body": "charts for the review\n",
+      "header": {
+        "Content-Type": "text/plain"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://files.slack.com/upload/v1/CwABAAAAXAoAAZ0004-kelso-signed-canary-7f3a"
+    },
+    {
+      "body": {
+        "channel_id": "C0KELSOFIN",
+        "files": [
+          {
+            "id": "F0UPLOAD0002",
+            "title": "q3.png"
+          },
+          {
+            "id": "F0UPLOAD0003",
+            "title": "q2.png"
+          },
+          {
+            "id": "F0UPLOAD0004",
+            "title": "notes.txt"
+          }
+        ],
+        "initial_comment": "Q3 charts."
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/files.completeUploadExternal"
+    }
+  ],
+  "summary": "Share files in Slack channel C0KELSOFIN",
+  "targets": {
+    "channel": [
+      "C0KELSOFIN"
+    ]
+  }
+}

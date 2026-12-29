@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.limit: above the maximum 100"
+  },
+  "input": {
+    "chat_id": -1001000000042,
+    "limit": 101
+  },
+  "op": "telegram.update.list@1",
+  "requests": []
+}

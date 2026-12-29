@@ -1,0 +1,42 @@
+{
+  "args": {
+    "login": "kelso-octo",
+    "name": "widgets",
+    "owner": "kelso-test"
+  },
+  "input": {
+    "login": "kelso-octo",
+    "name": "widgets",
+    "owner": "kelso-test"
+  },
+  "op": "github.assignee.get@1",
+  "outputs": [
+    {
+      "login": "kelso-octo",
+      "repo": "kelso-test/widgets"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 204,
+      "url": "https://api.github.com/repos/kelso-test/widgets/assignees/kelso-octo"
+    }
+  ],
+  "summary": "Check that kelso-octo can be assigned in repository kelso-test/widgets",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

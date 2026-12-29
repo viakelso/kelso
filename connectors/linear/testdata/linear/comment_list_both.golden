@@ -1,0 +1,26 @@
+{
+  "args": {
+    "issue": "ENG-1",
+    "team": "ENG"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "give exactly one of issue and team"
+  },
+  "input": {
+    "issue": "ENG-1",
+    "team": "ENG"
+  },
+  "op": "linear.comment.list@1",
+  "requests": [],
+  "summary": "List Linear comments (issue ENG-1, team ENG)",
+  "targets": {
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

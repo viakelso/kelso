@@ -1,0 +1,67 @@
+{
+  "args": {
+    "issue": "ENG-1"
+  },
+  "input": {
+    "issue": "ENG-1"
+  },
+  "op": "linear.issue.get@1",
+  "outputs": [
+    {
+      "assignee": {
+        "id": "00000000-0000-4000-8002-000000000001",
+        "name": "Alice Tester"
+      },
+      "creator": {
+        "id": "00000000-0000-4000-8002-000000000002",
+        "name": "Bob Builder"
+      },
+      "description": "Seen with files over 8 MiB.",
+      "id": "00000000-0000-4000-8006-000000000001",
+      "identifier": "ENG-1",
+      "labels": [
+        {
+          "id": "00000000-0000-4000-8005-000000000001",
+          "name": "bug"
+        }
+      ],
+      "priority": 2,
+      "state": {
+        "id": "00000000-0000-4000-8004-000000000002",
+        "name": "Todo",
+        "type": "unstarted"
+      },
+      "team": "ENG",
+      "title": "Uploader drops the last chunk",
+      "updated_at": "2026-01-14T07:30:00Z",
+      "url": "https://linear.app/kelso-test/issue/eng-1"
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "ENG-1"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Read Linear issue ENG-1",
+  "targets": {
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

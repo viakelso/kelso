@@ -1,0 +1,60 @@
+{
+  "args": {
+    "page": "1002",
+    "space": "98305",
+    "title": "Release steps",
+    "version": 7
+  },
+  "input": {
+    "page": "1002",
+    "space": "98305",
+    "title": "Release steps",
+    "version": 7
+  },
+  "op": "atlassian.confluence.page.update@1",
+  "outputs": [
+    {
+      "author_id": "712020:00000000-0000-4000-8000-000000000002",
+      "body": "<h2>Steps</h2><ol><li>Freeze.</li><li>Tag the release.</li></ol>",
+      "created": "2026-01-10T09:00:00.000Z",
+      "id": "1002",
+      "parent_id": "1001",
+      "space_id": "98305",
+      "status": "current",
+      "title": "Release steps",
+      "updated": "2026-01-15T09:30:00.000Z",
+      "updated_by_id": "712020:00000000-0000-4000-8000-000000000001",
+      "version": 7
+    }
+  ],
+  "preview": {
+    "text": "No change to page \"Release steps\" (1002) in space 98305: it already has this title and body, so nothing is written"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1002?body-format=storage"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1002?body-format=storage"
+    }
+  ],
+  "summary": "Edit Confluence page 1002 in space 98305 at version 7",
+  "targets": {
+    "page": [
+      "1002"
+    ],
+    "space": [
+      "98305"
+    ]
+  }
+}

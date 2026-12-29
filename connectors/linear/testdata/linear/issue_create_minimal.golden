@@ -1,0 +1,96 @@
+{
+  "args": {
+    "team": "OPS",
+    "title": "Renew the certificate"
+  },
+  "input": {
+    "team": "OPS",
+    "title": "Renew the certificate"
+  },
+  "op": "linear.issue.create@1",
+  "outputs": [
+    {
+      "created_at": "2026-01-15T09:30:00Z",
+      "creator": {
+        "id": "00000000-0000-4000-8002-000000000001",
+        "name": "Alice Tester"
+      },
+      "id": "00000000-0000-4000-8006-00000000006f",
+      "identifier": "OPS-2",
+      "priority": 0,
+      "state": {
+        "id": "00000000-0000-4000-8004-000000000006",
+        "name": "Todo",
+        "type": "unstarted"
+      },
+      "team": "OPS",
+      "title": "Renew the certificate",
+      "updated_at": "2026-01-15T09:30:00Z",
+      "url": "https://linear.app/kelso-test/issue/ops-2"
+    }
+  ],
+  "preview": {
+    "after": "Renew the certificate",
+    "risk_notes": [
+      "Everyone who can see the team's issues can read it; Linear notifies the assignee and the people it mentions."
+    ],
+    "text": "New issue in Linear team OPS \"Operations\""
+  },
+  "requests": [
+    {
+      "body": {
+        "operationName": "Team",
+        "query": "query Team($team: String!) {\nteams(filter: {key: {eq: $team}}, first: 1) { nodes { id key name description } } }",
+        "variables": {
+          "team": "OPS"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "Team",
+        "query": "query Team($team: String!) {\nteams(filter: {key: {eq: $team}}, first: 1) { nodes { id key name description } } }",
+        "variables": {
+          "team": "OPS"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "IssueCreate",
+        "query": "mutation IssueCreate($team: String!, $title: String!, $description: String, $labels: [String!], $assignee: String) {\nissueCreate(input: {teamId: $team, title: $title, description: $description, labelIds: $labels, assigneeId: $assignee}) {\nsuccess issue { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } } }",
+        "variables": {
+          "team": "00000000-0000-4000-8003-000000000002",
+          "title": "Renew the certificate"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Open an issue in Linear team OPS: \"Renew the certificate\"",
+  "targets": {
+    "team": [
+      "OPS"
+    ]
+  }
+}

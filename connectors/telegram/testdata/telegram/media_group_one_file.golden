@@ -1,0 +1,48 @@
+{
+  "args": {
+    "chat_id": -1001000000042,
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ]
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "service",
+    "message": "Telegram refused the request (status 400); an album takes 2 to 10 files, and documents don't group with photos or videos",
+    "status": 400
+  },
+  "input": {
+    "chat_id": -1001000000042,
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ]
+  },
+  "op": "telegram.media.group.send@1",
+  "preview": {
+    "risk_notes": [
+      "Everyone in the chat can download the files, and Telegram notifies them."
+    ],
+    "text": "Send 1 files to Telegram chat -1001000000042 as an album\nphoto: \"one.png\" (15 bytes, image/png)"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=one.png; name=file0\r\nContent-Type: image/png\r\n\r\n<file 1e325675b803ea08>\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/form-data; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 400,
+      "url": "https://api.telegram.org/sendMediaGroup?chat_id=-1001000000042&media=%5B%7B%22media%22%3A%22attach%3A%2F%2Ffile0%22%2C%22type%22%3A%22photo%22%7D%5D"
+    }
+  ],
+  "summary": "Send files to Telegram chat -1001000000042 as an album",
+  "targets": {
+    "chat_id": [
+      "-1001000000042"
+    ]
+  }
+}

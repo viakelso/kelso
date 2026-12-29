@@ -1,0 +1,901 @@
+# Google connector manifest, major 1 (09 Manifest): Gmail messages (list, search, get, send), and since 1.1.0
+# threads, labels, the mailbox history, Google Calendar (calendars, events, create) and the watch kinds
+# google.mail.message.received and google.calendar.event.changed (23 Per connector). Calendar is a second API root of
+# the same account: its routes name the fence base https://www.googleapis.com/calendar/v3/ (route base). 1.1.0 widens
+# the OAuth scopes and the fence, which a released minor may not do (06 Manifest versions); no release of major 1
+# exists yet, so the change stays in major 1.
+#
+# Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
+# slots and fence entries with `kelso connections refresh`)
+#   1.14.0 Item versions (23 Item versions): item.version_order on every watch kind; identity.version on the event (its etag)
+#          and draft reads. google.message.get names none: its projection has no history id.
+#   1.13.0 Cut lists say so (09 Catalog conventions): google.thread.get pages, newest messages first; truncated on objects,
+#          in place of body_truncated; omitted and incomplete on every page.
+#   1.12.0 Replies take references and write the thread's chain (RFC 5322 3.6.4).
+#   1.11.0 Message summaries carry message_id, in_reply_to and references.
+#   1.10.0 Sizing settings instead of fixed caps: max_items, max_body_chars, max_recipients and max_attendees.
+#   1.9.0  google.draft.get lists attachments as google.message.get does; google.draft.raw.get reads the raw format that
+#          google.draft.send and google.draft.update preview, read and check.
+#   1.8.0  Mail with attachments (25 Files): google.message.attach.send and google.draft.attach.create, over Gmail's media
+#          upload path (a new fence entry).
+#   1.7.1  Raw thread lists are items too: a listed thread's snippet can't be classified without its sender and subject, so
+#          the mailbox lock withholds it (10 Data rules).
+#   1.7.0  Raw tier (31 Classify) over Gmail, Calendar and Drive. Drive brings new scopes and fence entries: an existing
+#          connection is refreshed (09 Connector updates) and signs in again to use it.
+#   1.6.0  Drafts, trash and event delete. An approved or executing google.draft.send locks its draft, so
+#          google.draft.update and google.draft.delete are refused (conflict) meanwhile. The gateway and the broker upgrade
+#          together.
+#   1.5.0  google.mail.message.received takes label SENT, reported as mail.sent; DRAFT stays refused.
+#   1.4.0  Rate groups of calls: every op names the group it draws from. The gateway and the broker upgrade together.
+#   1.3.0  Mail attachments: google.mail.attachment.download (25 Files).
+#   1.2.0  google.message.labels.update, google.calendar.event.update and google.calendar.event.respond, over declared
+#          reads. The calendar writes send If-Match with the etag they checked, so an event changed since is conflict and
+#          nothing is mailed.
+#   1.1.0  Threads, labels, history, Google Calendar and the watch kinds. New scopes and a new fence entry: an existing
+#          connection signs in again.
+#   1.0.0  Gmail: list, search, get and send messages.
+#
+# Schema: api/manifests/manifest.schema.json; Go types: pkg/manifest; Go ops: connectors/google.
+#
+# Every route names the mailbox as users/me, so a credential reaches only its own mailbox, never one delegated to
+# it. The account is the mailbox address, lower-cased (06 Identity probe); a send-only credential (no read scope)
+# is identified through OIDC userinfo, which needs the openid and email scopes.
+id: google
+version: 1.14.0
+contract: 1
+title: "Google (Gmail, Calendar and Drive)"
+auth:
+  variants:
+    - id: oauth_app
+      kind: oauth2
+      oauth:
+        authorize_url: https://accounts.google.com/o/oauth2/v2/auth
+        token_url: https://oauth2.googleapis.com/token
+        userinfo_url: https://openidconnect.googleapis.com/v1/userinfo
+        client_auth: post
+        pkce: S256
+        refresh: true
+        # Google issues a refresh token only for access_type=offline, and again after a repeated consent only with
+        # prompt=consent. It doesn't rotate refresh tokens: a refresh answer has none, and the broker keeps the old.
+        authorize_params: { access_type: offline, prompt: consent }
+        scopes:
+          - https://www.googleapis.com/auth/gmail.readonly
+          - https://www.googleapis.com/auth/gmail.send
+          - https://www.googleapis.com/auth/gmail.modify
+          - https://www.googleapis.com/auth/calendar.events
+          - https://www.googleapis.com/auth/calendar.calendarlist.readonly
+          # 1.7.0: Drive, for the raw tier (no ops). Both are restricted scopes; drive.readonly reads only.
+          - https://www.googleapis.com/auth/drive.readonly
+          - https://www.googleapis.com/auth/drive
+          - openid
+          - email
+      header: { name: Authorization, scheme: Bearer }
+account:
+  probe: { method: GET, path: /users/me/profile }
+  id: /emailAddress
+  label: /emailAddress
+  lower: true
+  alt:
+    probe: { method: GET, url: https://openidconnect.googleapis.com/v1/userinfo }
+    ok: { pointer: /email_verified, equals: true }
+    id: /email
+    label: /email
+    when_scopes_lack:
+      - https://www.googleapis.com/auth/gmail.readonly
+      - https://www.googleapis.com/auth/gmail.modify
+      - https://mail.google.com/
+fence:
+  default:
+    - https://gmail.googleapis.com/gmail/v1/
+    - https://openidconnect.googleapis.com/v1/userinfo
+    - https://www.googleapis.com/calendar/v3/
+    # 1.7.0: Drive, for the raw tier (metadata and content, and uploads).
+    - https://www.googleapis.com/drive/v3/
+    - https://www.googleapis.com/upload/drive/v3/
+    # 1.8.0: Gmail's media upload path, for mail with an attachment.
+    - https://gmail.googleapis.com/upload/gmail/v1/
+  oauth:
+    - https://oauth2.googleapis.com/token
+# If-Match: the calendar writes' PATCH (1.2.0) and DELETE (1.6.0) apply only to the event version they checked.
+headers:
+  request: [If-Match]
+# Raw tier (1.7.0; 31 Classify). Two raw bases, so paths are written as Google documents them and name their
+# API: Gmail on gmail.googleapis.com (/gmail/v1/users/me/...), Calendar and Drive on www.googleapis.com
+# (/calendar/v3/..., /drive/v3/..., /upload/drive/v3/...). The OAuth token is injected as for every op. Gmail is
+# reached for the account's own mailbox only (users/me) and without settings, watch and stop: filters, forwarding
+# addresses, delegates and send-as identities would send the mail elsewhere. Op routes classify the matching raw
+# requests (a Gmail send is google.message.send); GET is a read; the patterns below name Calendar's free/busy query
+# (a POST) a read and classify some writes without an op; every other write is an unknown write. Drive's permission
+# changes (sharing) stay unknown writes, never run without a person. A mail's body, a raw message and an attachment
+# come back base64url-encoded, as the API answers them; the content filter and the injection layer read them decoded
+# (encoded below). A response that leaves out a message's headers (format=minimal, a fields selection) can't name
+# its sender or subject, so it can't be classified: under the mailbox lock it is withheld whole (its ids kept); the
+# typed reads (google.message.get, google.thread.get) always see them, so prefer those for mail an agent reads.
+raw:
+  base: https://gmail.googleapis.com
+  prefixes: ["/gmail/v1/users/me/messages", "/gmail/v1/users/me/threads", "/gmail/v1/users/me/labels",
+    "/gmail/v1/users/me/drafts", "/gmail/v1/users/me/history", "/gmail/v1/users/me/profile"]
+  bases:
+    - base: https://www.googleapis.com
+      prefixes: ["/calendar/v3/", "/drive/v3/", "/upload/drive/v3/"]
+  rate_group: gmail
+  prefix_rate_groups: { "/calendar/v3/": calendar, "/drive/v3/": drive, "/upload/drive/v3/": drive }
+  # Gmail sends a message's parts (data), a raw message (format=raw: raw) and an attachment (data) base64url: the
+  # content filter decodes and screens them, and withholds what isn't text where the mailbox lock applies. Drive's
+  # thumbnails (contentHints.thumbnail.image) are base64 images: withheld under the lock.
+  encoded:
+    - { prefix: /gmail/v1/users/me/, key: data, encoding: base64url }
+    - { prefix: /gmail/v1/users/me/, key: raw, encoding: base64url }
+    - { prefix: /drive/v3/, key: image, encoding: base64url }
+  # A message, a thread's messages and a draft's message are items, so a sign-in mail is dropped whole as the
+  # typed ops drop it (auth_mail), its id, thread id, labels and date kept. An item without its sender or subject
+  # can't be classified and is withheld under the lock.
+  content:
+    - match: { methods: [GET], path: "/gmail/v1/users/me/messages/*" }
+      content:
+        item:
+          path: ""
+          sender: "payload.headers[name=From].value"
+          subject: "payload.headers[name=Subject].value"
+          headers: payload.headers
+          keep: [labelIds, internalDate]
+          fields: { snippet: snippet, payload: payload, raw: raw }
+        scope: { labels: labelIds }
+    - match: { methods: [GET], path: "/gmail/v1/users/me/threads/*" }
+      content:
+        item:
+          path: "messages[*]"
+          sender: "payload.headers[name=From].value"
+          subject: "payload.headers[name=Subject].value"
+          headers: payload.headers
+          keep: [labelIds, internalDate]
+          fields: { snippet: snippet, payload: payload }
+        scope: { labels: labelIds }
+    # A thread list's entries carry a snippet of the newest message but no headers: items the classifier can't
+    # read, so the lock withholds them (only their ids are kept).
+    - match: { methods: [GET], path: /gmail/v1/users/me/threads }
+      content:
+        item:
+          path: "threads[*]"
+          sender: "payload.headers[name=From].value"
+          subject: "payload.headers[name=Subject].value"
+          fields: { snippet: snippet }
+    - match: { methods: [GET], path: "/gmail/v1/users/me/drafts/*" }
+      content:
+        item:
+          path: message
+          sender: "payload.headers[name=From].value"
+          subject: "payload.headers[name=Subject].value"
+          headers: payload.headers
+          keep: [labelIds]
+          fields: { snippet: snippet, payload: payload, raw: raw }
+        scope: { labels: labelIds }
+patterns:
+  - { id: google.read.calendar_freebusy, match: { http: { methods: [POST], path: /calendar/v3/freeBusy } }, as: read }
+  # Gmail: a permanent delete skips the trash.
+  - { id: google.write.mail_delete, match: { http: { methods: [DELETE], path: "/gmail/v1/users/me/messages/*" } },
+      as: { kind: write, risk: 4, effects: [destructive, irreversible] } }
+  - { id: google.write.mail_batch_delete, match: { http: { methods: [POST], path: /gmail/v1/users/me/messages/batchDelete } },
+      as: { kind: write, risk: 4, effects: [destructive, irreversible] } }
+  - { id: google.write.thread_delete, match: { http: { methods: [DELETE], path: "/gmail/v1/users/me/threads/*" } },
+      as: { kind: write, risk: 4, effects: [destructive, irreversible] } }
+  - { id: google.write.mail_batch_modify, match: { http: { methods: [POST], path: /gmail/v1/users/me/messages/batchModify } },
+      as: { kind: write, risk: 3 } }
+  - { id: google.write.thread_modify, match: { http: { methods: [POST], path: "/gmail/v1/users/me/threads/*/modify" } },
+      as: { kind: write, risk: 3 } }
+  - { id: google.write.thread_trash, match: { http: { methods: [POST], path: "/gmail/v1/users/me/threads/*/trash" } },
+      as: { kind: write, risk: 3 } }
+  - { id: google.write.label_create, match: { http: { methods: [POST], path: /gmail/v1/users/me/labels } }, as: write }
+  # Drive: a delete skips the trash; a copy or an upload stays in the account.
+  - { id: google.write.drive_delete, match: { http: { methods: [DELETE], path: "/drive/v3/files/*" } },
+      as: { kind: write, risk: 4, effects: [destructive, irreversible] } }
+  - { id: google.write.drive_create, match: { http: { methods: [POST], path: /drive/v3/files } }, as: write }
+  - { id: google.write.drive_update, match: { http: { methods: [PATCH], path: "/drive/v3/files/*" } }, as: write }
+  - { id: google.write.drive_copy, match: { http: { methods: [POST], path: "/drive/v3/files/*/copy" } }, as: write }
+  - { id: google.write.drive_upload, match: { http: { methods: [POST], path: /upload/drive/v3/files } }, as: write }
+  - { id: google.write.drive_upload_update, match: { http: { methods: [PATCH], path: "/upload/drive/v3/files/*" } }, as: write }
+  # Calendar: quick add and import create events on the calendar (no invitations unless sendUpdates says so).
+  - { id: google.write.event_quick_add, match: { http: { methods: [POST], path: "/calendar/v3/calendars/*/events/quickAdd" } },
+      as: outward }
+  - { id: google.write.event_import, match: { http: { methods: [POST], path: "/calendar/v3/calendars/*/events/import" } },
+      as: write }
+# Sizing settings (1.10.0): how much one op returns or sends, per connection. Each is a count from 1 up with no upper
+# bound: the owner chooses. The defaults are the old read caps; the write bounds on a mail body (100000) and on event
+# texts (1024 and 8192), and the event description read (8192), rise to max_body_chars' 200000. Changing one is a widening, whichever way the
+# number moves (config no fence template uses). What stays fixed, and why, is listed in 09 Connection settings
+# (Google: settings and fixed bounds); the gateway's response size bounds an answer whatever the counts say.
+config:
+  - name: max_items
+    description: "The most messages one list, search or draft list page, thread or history record returns, the message ids a message summary's references lists, and the references a reply names, from 1 up. A list page also stays within one op run's request cap (49 messages)."
+    pattern: "^[1-9][0-9]*$"
+    default: "100"
+  - name: max_body_chars
+    description: "The longest body one read returns and the longest text one write sends (a mail body; an event's title, description and location), in characters, from 1 up. A mail read asks for less (20000 by default), never more."
+    pattern: "^[1-9][0-9]*$"
+    default: "200000"
+  - name: max_recipients
+    description: "The most recipients one message may have, in to, cc and bcc together, and the addresses a read lists per header, from 1 up."
+    pattern: "^[1-9][0-9]*$"
+    default: "100"
+  - name: max_attendees
+    description: "The most attendees one event write may name and one event read lists, from 1 up."
+    pattern: "^[1-9][0-9]*$"
+    default: "200"
+limits:
+  max_request_bytes: 1048576
+  max_response_bytes: 5242880
+# File downloads (25 Files): mail attachments only. users.messages.attachments.get answers on the API
+# host with the bytes base64url-encoded in JSON (transfer json_base64); it never redirects, and no file host is
+# declared. The cap is the decoded size (25 MiB, Gmail's own attachment limit); the broker derives the encoded cap.
+# Defaults for a new connection (pkg/manifest/defaults.go): written into the workspace's policy when the connection is
+# added, as an ordinary masking lock the owner sees and may remove (a loosening, confirmed as one). Sign-in codes,
+# auth links and sign-in mail never pass, in every mailbox, whatever rule would keep them.
+defaults:
+  locks:
+    - { scope: { mailbox: "*" }, never_pass: [otp, auth_link, auth_mail] }
+files:
+  max_hops: 0
+  max_bytes: 26214400
+  # 1.8.0: Gmail's media upload path takes a request of up to 35 MB (the message with its attachment base64-encoded);
+  # a larger message is Gmail's to refuse (413), which the attachment ops answer as file_too_large.
+  max_upload_bytes: 36700160
+# Rate groups (23 Cadence, budgets and backoff). Polls may use half of each group; calls come first. Every op names
+# its group (rate_group): mail ops draw from gmail, calendar ops from calendar.
+rate_groups:
+  gmail:
+    rps: 10
+    assumption: "Gmail API per-user limit of 250 quota units per second for any registered app; users.history.list costs 2 units and messages.get 5, so 10 requests per second stays inside it"
+    poll_share: 0.5
+    sources_at_cap: 50
+  calendar:
+    rps: 5
+    assumption: "Google Calendar API default limit of 600 queries per minute per user for any registered app (10 per second); kelso assumes half of it"
+    poll_share: 0.5
+    sources_at_cap: 50
+  # 1.7.0: raw requests to Drive (no ops, no polls).
+  drive:
+    rps: 5
+    assumption: "Google Drive API default limit of 12,000 queries per minute per user (200 per second); kelso assumes 5 per second, as for Calendar"
+ops:
+  # Field maps (10 Field maps). Every text the sender wrote is free text: subject, snippet, body, hidden text and
+  # links, display names, signal header values and the Message-ID. Addresses are structured (pii: email) and come
+  # from a strict parse, so from.address is the only author and auth-mail sender, and the only pii value an
+  # auth-mail item keeps. date is Gmail's receipt time, not the sender's Date header.
+  - id: google.message.list
+    version: 1
+    rate_group: gmail
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    covers: [google.message.get]
+    routes:
+      - { method: GET, path: /users/me/messages }
+      - { method: GET, path: "/users/me/messages/{id}" }
+    identity: { type: google.mail.message, list: /items, id: /id }
+    content: &list_content
+      free_text:
+        - "items[*].subject"
+        - "items[*].snippet"
+        - "items[*].from.name"
+        - "items[*].to[*].name"
+        - "items[*].cc[*].name"
+        - "items[*].reply_to[*].name"
+        - "items[*].headers[*].value"
+        - "items[*].message_id"
+        - "items[*].in_reply_to"
+        - "items[*].references[*]"
+      authors:
+        "items[*].subject": "items[*].from.address"
+        "items[*].snippet": "items[*].from.address"
+        "items[*].from.name": "items[*].from.address"
+        "items[*].to[*].name": "items[*].from.address"
+        "items[*].cc[*].name": "items[*].from.address"
+        "items[*].reply_to[*].name": "items[*].from.address"
+        "items[*].headers[*].value": "items[*].from.address"
+        "items[*].message_id": "items[*].from.address"
+        "items[*].in_reply_to": "items[*].from.address"
+        "items[*].references[*]": "items[*].from.address"
+      pii:
+        "items[*].from.address": email
+        "items[*].to[*].address": email
+        "items[*].cc[*].address": email
+        "items[*].reply_to[*].address": email
+      scope: { labels: labels }
+      item:
+        path: "items[*]"
+        sender: from.address
+        subject: subject
+        headers: headers
+        keep: [from.address, date, labels]
+        fields: { snippet: snippet, from_name: from.name }
+  - id: google.message.search
+    version: 1
+    rate_group: gmail
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    covers: [google.message.get]
+    routes:
+      - { method: GET, path: /users/me/messages }
+      - { method: GET, path: "/users/me/messages/{id}" }
+    identity: { type: google.mail.message, list: /items, id: /id }
+    content: *list_content
+  - id: google.message.get
+    version: 1
+    rate_group: gmail
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: single
+    routes:
+      - { method: GET, path: "/users/me/messages/{id}" }
+    identity: { type: google.mail.message, id: /id }
+    content:
+      free_text:
+        - subject
+        - snippet
+        - body
+        - hidden_text
+        - "links[*]"
+        - from.name
+        - "to[*].name"
+        - "cc[*].name"
+        - "reply_to[*].name"
+        - "headers[*].value"
+        - message_id
+        - in_reply_to
+        - "references[*]"
+        - "attachments[*].name"
+      authors:
+        "attachments[*].name": from.address
+        subject: from.address
+        snippet: from.address
+        body: from.address
+        hidden_text: from.address
+        "links[*]": from.address
+        from.name: from.address
+        "to[*].name": from.address
+        "cc[*].name": from.address
+        "reply_to[*].name": from.address
+        "headers[*].value": from.address
+        message_id: from.address
+        in_reply_to: from.address
+        "references[*]": from.address
+      pii:
+        from.address: email
+        "to[*].address": email
+        "cc[*].address": email
+        "reply_to[*].address": email
+      scope: { labels: labels }
+      item:
+        path: ""
+        sender: from.address
+        subject: subject
+        headers: headers
+        keep: [from.address, date, labels]
+        fields: { snippet: snippet, body: body, hidden_text: hidden_text, links: links, from_name: from.name }
+  # Downloads one attachment of a message (25 Per connector). Metadata step: google.message.get (fields full), a
+  # declared read the gateway screens with that op's field and item maps, so an auth_mail message's
+  # attachments are withheld_by_filter before the file step. File step: users.messages.attachments.get on the API
+  # host, JSON with the bytes at /data. Binding is route: Gmail answers the attachment of that message in the
+  # connection's own mailbox (users/me) only. The part's body.size is the decoded byte count, so the size is exact.
+  # Approvals bind the message and the part id; Gmail may hand out a new attachment id on each read, so attachment_id
+  # is resolved from the bound part id on every run (resolve), never signed.
+  - id: google.mail.attachment.download
+    version: 1
+    rate_group: gmail
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    transfer: { download: json_base64, pointer: /data }
+    reads: [google.message.get]
+    routes:
+      - { method: GET, path: "/users/me/messages/{message}/attachments/{attachment_id}", file: true }
+    bind: [message, part_id]
+    resolve: [attachment_id]
+    # No file pointers: the name, type and exact decoded size sit in the requested MIME part, at a depth no fixed
+    # JSON pointer names; the op states them in kit.FileMeta, which the runtime uses.
+    file:
+      binding: route
+    identity: { type: google.mail.message, id: /file/item/id }
+    content:
+      free_text: [file.name, file.author, content.text]
+      authors: { file.name: file.author, content.text: file.author }
+      pii: { file.author: email }
+      # No scope: the download's targets hold only the part id; data rules reach it through the connection's
+      # mailbox partition, as they reach google.message.get.
+  - id: google.message.send
+    version: 1
+    rate_group: gmail
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    bind: [to, cc, bcc]
+    routes:
+      - { method: POST, path: /users/me/messages/send }
+  # --- mail: threads, labels, history, drafts ---
+  - id: google.thread.get
+    version: 1
+    rate_group: gmail
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: single
+    routes:
+      - { method: GET, path: "/users/me/threads/{id}" }
+    identity: { type: google.mail.message, list: /items, id: /id }
+    content:
+      free_text:
+        - "items[*].subject"
+        - "items[*].snippet"
+        - "items[*].from.name"
+        - "items[*].to[*].name"
+        - "items[*].cc[*].name"
+        - "items[*].reply_to[*].name"
+        - "items[*].headers[*].value"
+        - "items[*].message_id"
+        - "items[*].in_reply_to"
+        - "items[*].references[*]"
+      authors:
+        "items[*].subject": "items[*].from.address"
+        "items[*].snippet": "items[*].from.address"
+        "items[*].from.name": "items[*].from.address"
+        "items[*].to[*].name": "items[*].from.address"
+        "items[*].cc[*].name": "items[*].from.address"
+        "items[*].reply_to[*].name": "items[*].from.address"
+        "items[*].headers[*].value": "items[*].from.address"
+        "items[*].message_id": "items[*].from.address"
+        "items[*].in_reply_to": "items[*].from.address"
+        "items[*].references[*]": "items[*].from.address"
+      pii:
+        "items[*].from.address": email
+        "items[*].to[*].address": email
+        "items[*].cc[*].address": email
+        "items[*].reply_to[*].address": email
+      scope: { labels: labels }
+      item:
+        path: "items[*]"
+        sender: from.address
+        subject: subject
+        headers: headers
+        keep: [from.address, date, labels]
+        fields: { snippet: snippet, from_name: from.name }
+  - id: google.label.list
+    version: 1
+    rate_group: gmail
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data] # label names can be set by filters and other apps
+    wire: single
+    routes:
+      - { method: GET, path: /users/me/labels }
+    identity: { type: google.mail.label, list: /items, id: /id }
+    content:
+      free_text: ["items[*].name"]
+  # Labels move a message in and out of label-scoped data rules, so the change is risk 3 and covers
+  # google.message.get (a policy that denies reading mail closes it). The preview reads the message (sender, subject,
+  # labels) as google.message.get itself, a declared read (reads): the gateway screens it as that op's output, label
+  # content scope included. The modify request is the op's only route, so it is the plan an approver signs.
+  - id: google.message.labels.update
+    version: 1
+    rate_group: gmail
+    kind: write
+    risk: 3
+    effects: []
+    flow: []
+    wire: single
+    idempotency: natural
+    bind: [id]
+    covers: [google.message.get]
+    reads: [google.message.get]
+    routes:
+      - { method: POST, path: "/users/me/messages/{id}/modify" }
+  # The mailbox history: ids and labels of added messages, no content. The profile route gives the current history
+  # id to start from (the op with no start_history_id, and the mail watch's cursor start).
+  - id: google.history.list
+    version: 1
+    rate_group: gmail
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    wire: single
+    routes:
+      - { method: GET, path: /users/me/history }
+      - { method: GET, path: /users/me/profile }
+    identity: { type: google.mail.message, list: /items, id: /messages/0/id }
+  # --- calendar (routes relative to the calendar base) ---
+  # Field maps: titles, descriptions, locations and display names are free text written by the organizer; every
+  # address is PII.
+  - id: google.calendar.list
+    version: 1
+    rate_group: calendar
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: single
+    routes:
+      - { method: GET, path: /users/me/calendarList, base: "https://www.googleapis.com/calendar/v3/" }
+    identity: { type: google.calendar, list: /items, id: /id }
+    content:
+      free_text: ["items[*].summary"]
+  - id: google.calendar.event.list
+    version: 1
+    rate_group: calendar
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: single
+    routes:
+      - { method: GET, path: "/calendars/{calendar}/events", base: "https://www.googleapis.com/calendar/v3/" }
+    identity: { type: google.calendar.event, list: /items, id: /id }
+    content:
+      free_text:
+        - "items[*].summary"
+        - "items[*].description"
+        - "items[*].location"
+        - "items[*].organizer.name"
+        - "items[*].attendees[*].name"
+      authors:
+        "items[*].summary": "items[*].organizer.email"
+        "items[*].description": "items[*].organizer.email"
+        "items[*].location": "items[*].organizer.email"
+        "items[*].attendees[*].name": "items[*].organizer.email"
+        "items[*].organizer.name": "items[*].organizer.email"
+      pii:
+        "items[*].organizer.email": email
+        "items[*].attendees[*].email": email
+  - id: google.calendar.event.get
+    version: 1
+    rate_group: calendar
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: single
+    routes:
+      - { method: GET, path: "/calendars/{calendar}/events/{event}", base: "https://www.googleapis.com/calendar/v3/" }
+    identity: { type: google.calendar.event, id: /id, version: /etag, version_order: equality }
+    content:
+      free_text: [summary, description, location, organizer.name, "attendees[*].name"]
+      authors:
+        summary: organizer.email
+        description: organizer.email
+        location: organizer.email
+        organizer.name: organizer.email
+        "attendees[*].name": organizer.email
+      pii:
+        organizer.email: email
+        "attendees[*].email": email
+  # Writes that reach attendees mail them as the account: outward, with attendees as the rule field "attendee".
+  - id: google.calendar.event.create
+    version: 1
+    rate_group: calendar
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    bind: [calendar, attendees]
+    routes:
+      - { method: POST, path: "/calendars/{calendar}/events", base: "https://www.googleapis.com/calendar/v3/" }
+  # Update and answer read the event first through google.calendar.event.get (reads, declared reads): the preview as
+  # that op, screened, for the Before view; Run for its checks (who the change mails, that the account is invited
+  # and the organizer is the one the input names). The PATCH is each op's only route, so it is the plan an approver
+  # signs. The broker can't tell an answer's PATCH from an update's (same route; bodies aren't checked), so both
+  # are risk 3.
+  - id: google.calendar.event.update
+    version: 1
+    rate_group: calendar
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: natural
+    bind: [calendar, attendees]
+    covers: [google.calendar.event.get]
+    reads: [google.calendar.event.get]
+    routes:
+      - { method: PATCH, path: "/calendars/{calendar}/events/{event}", base: "https://www.googleapis.com/calendar/v3/" }
+  - id: google.calendar.event.respond
+    version: 1
+    rate_group: calendar
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: natural
+    bind: [calendar]
+    covers: [google.calendar.event.get]
+    reads: [google.calendar.event.get]
+    routes:
+      - { method: PATCH, path: "/calendars/{calendar}/events/{event}", base: "https://www.googleapis.com/calendar/v3/" }
+  # --- 1.6.0: trash, drafts, event delete ---
+  # Trash and untrash move a message under other label-scoped data rules (TRASH), as a label change does (whose op
+  # refuses TRASH): risk 3, covering google.message.get, the preview read as that op (reads). Gmail keeps trashed
+  # mail 30 days; there is no permanent delete op.
+  - id: google.message.trash
+    version: 1
+    rate_group: gmail
+    kind: write
+    risk: 3
+    effects: []
+    flow: []
+    wire: single
+    idempotency: natural
+    bind: [id]
+    covers: [google.message.get]
+    reads: [google.message.get]
+    routes:
+      - { method: POST, path: "/users/me/messages/{id}/trash" }
+  - id: google.message.untrash
+    version: 1
+    rate_group: gmail
+    kind: write
+    risk: 3
+    effects: []
+    flow: []
+    wire: single
+    idempotency: natural
+    bind: [id]
+    covers: [google.message.get]
+    reads: [google.message.get]
+    routes:
+      - { method: POST, path: "/users/me/messages/{id}/untrash" }
+  # Drafts (users.drafts). A draft's texts are free text (written by the owner or an agent, and a reply quotes the
+  # mail it answers); its addresses are pii. No item class and no label scope: a draft is not received mail. The
+  # draft writes that change an existing draft cover and read google.draft.get (delete's preview), and update and
+  # send google.draft.raw.get (their preview, and Run's check of the version, the recipients and, for send, the
+  # bytes sent: the preview shows those bytes). Create and update save without sending (risk 2, not
+  # outward); send is outward at google.message.send's risk, with the same recipient targets and bind.
+  - id: google.draft.list
+    version: 1
+    rate_group: gmail
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    covers: [google.draft.get]
+    routes:
+      - { method: GET, path: /users/me/drafts }
+      - { method: GET, path: "/users/me/drafts/{id}" }
+    identity: { type: google.mail.draft, list: /items, id: /id }
+    content:
+      free_text:
+        - "items[*].subject"
+        - "items[*].snippet"
+        - "items[*].to[*].name"
+        - "items[*].cc[*].name"
+        - "items[*].bcc[*].name"
+      pii:
+        "items[*].to[*].address": email
+        "items[*].cc[*].address": email
+        "items[*].bcc[*].address": email
+  - id: google.draft.get
+    version: 1
+    rate_group: gmail
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: single
+    routes:
+      - { method: GET, path: "/users/me/drafts/{id}" }
+    identity: { type: google.mail.draft, id: /id, version: /version, version_order: equality }
+    content:
+      free_text:
+        - subject
+        - snippet
+        - body
+        - in_reply_to
+        - "to[*].name"
+        - "cc[*].name"
+        - "bcc[*].name"
+        - "attachments[*].name"
+      pii:
+        "to[*].address": email
+        "cc[*].address": email
+        "bcc[*].address": email
+  # 1.9.0: the draft in Gmail's raw format, which google.draft.send sends and checks first; output as
+  # google.draft.get's, the attachments without download handles.
+  - id: google.draft.raw.get
+    version: 1
+    rate_group: gmail
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: single
+    routes:
+      - { method: GET, path: "/users/me/drafts/{id}" }
+    identity: { type: google.mail.draft, id: /id, version: /version, version_order: equality }
+    content:
+      free_text:
+        - subject
+        - snippet
+        - body
+        - in_reply_to
+        - "to[*].name"
+        - "cc[*].name"
+        - "bcc[*].name"
+        - "attachments[*].name"
+      pii:
+        "to[*].address": email
+        "cc[*].address": email
+        "bcc[*].address": email
+  - id: google.draft.create
+    version: 1
+    rate_group: gmail
+    kind: write
+    risk: 2
+    effects: []
+    flow: []
+    wire: single
+    idempotency: at_most_once
+    bind: [to, cc, bcc]
+    routes:
+      - { method: POST, path: /users/me/drafts }
+  # 1.8.0: mail with staged files attached, on Gmail's media upload path (multipart/related: the thread or
+  # draft metadata, then the RFC 5322 message whose attachment parts the broker base64-encodes as it streams).
+  - id: google.message.attach.send
+    version: 1
+    rate_group: gmail
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    bind: [to, cc, bcc]
+    routes:
+      - { method: POST, path: /users/me/messages/send, base: "https://gmail.googleapis.com/upload/gmail/v1/", upload: true }
+  - id: google.draft.attach.create
+    version: 1
+    rate_group: gmail
+    kind: write
+    risk: 2
+    effects: [outward]
+    flow: []
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    bind: [to, cc, bcc]
+    routes:
+      - { method: POST, path: /users/me/drafts, base: "https://gmail.googleapis.com/upload/gmail/v1/", upload: true }
+  - id: google.draft.update
+    version: 1
+    rate_group: gmail
+    kind: write
+    risk: 2
+    effects: []
+    flow: []
+    wire: single
+    idempotency: natural
+    bind: [id, to, cc, bcc]
+    covers: [google.draft.get, google.draft.raw.get]
+    reads: [google.draft.get, google.draft.raw.get]
+    locks: [{ name: google.mail.draft, field: id }]
+    routes:
+      - { method: PUT, path: "/users/me/drafts/{id}" }
+  - id: google.draft.delete
+    version: 1
+    rate_group: gmail
+    kind: write
+    risk: 3
+    effects: [destructive, irreversible]
+    flow: []
+    wire: single
+    idempotency: natural
+    bind: [id]
+    covers: [google.draft.get]
+    reads: [google.draft.get]
+    locks: [{ name: google.mail.draft, field: id }]
+    routes:
+      - { method: DELETE, path: "/users/me/drafts/{id}" }
+  - id: google.draft.send
+    version: 1
+    rate_group: gmail
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    bind: [id, to, cc, bcc]
+    covers: [google.draft.get, google.draft.raw.get]
+    reads: [google.draft.get, google.draft.raw.get]
+    locks: [{ name: google.mail.draft, field: id, hold: true }]
+    routes:
+      - { method: POST, path: /users/me/drafts/send }
+  # Deleting an event is destructive (a floor op) and outward when it mails a cancellation (send_updates all or
+  # external_only; the default is none), then to the attendees the input names (rule field attendee), checked
+  # against the event in Run; the DELETE carries the checked version as If-Match.
+  - id: google.calendar.event.delete
+    version: 1
+    rate_group: calendar
+    kind: write
+    risk: 3
+    effects: [outward, destructive]
+    flow: [public_sink]
+    wire: single
+    idempotency: natural
+    bind: [calendar, attendees]
+    covers: [google.calendar.event.get]
+    reads: [google.calendar.event.get]
+    routes:
+      - { method: DELETE, path: "/calendars/{calendar}/events/{event}", base: "https://www.googleapis.com/calendar/v3/" }
+# Watch kinds (23 Per connector). Neither service offers a stream to a self-hosted client without a cloud push topic,
+# so both are polled within their caps.
+watches:
+  # New mail: the history id is the token; a source without one reads it from the profile, and a history id Gmail
+  # no longer keeps (404) starts again from the profile with a gap. Items are history records; a record's first
+  # message is its item id (one message per messageAdded record in practice; the normaliser reads them all). A watch
+  # of SENT gives mail.sent, any other label mail.received.
+  google.mail.message.received:
+    op: google.history.list@1
+    subject:
+      id: "the Gmail message id"
+      args: { id: /messages/0/id }
+      ops:
+        - google.message.get
+    request:
+      method: GET
+      path: /users/me/history
+      query: { startHistoryId: "{cursor.token}", historyTypes: messageAdded, labelId: "{args.label}", maxResults: "500" }
+    cursor:
+      kind: token
+      from: /historyId
+      expired: [404]
+      start: { request: { method: GET, path: /users/me/profile }, from: /historyId }
+    item: { list: /history, id: /messages/0/id, version: /id, version_order: number }
+    pages: { style: cursor, max: 10, next: /nextPageToken, param: pageToken }
+    cadence: { min_s: 30, default_s: 30, max_s: 50 }
+    events:
+      mail.received: mail
+      mail.sent: mail
+    requests_per_poll: 1
+    rate_group: gmail
+  # Calendar changes: a missing sync token is the full listing, which also yields the first token (a new source
+  # primes on it and delivers none of it, doc 23); an expired one (410) restarts with a full listing and a gap.
+  # Deleted events come back as cancelled.
+  google.calendar.event.changed:
+    op: google.calendar.event.list@1
+    subject:
+      id: "the Google Calendar event id (id) within the watched calendar"
+      args: { calendar: "{args.calendar}", event: /id }
+      ops:
+        - google.calendar.event.get
+    request:
+      method: GET
+      base: "https://www.googleapis.com/calendar/v3/"
+      path: "/calendars/{args.calendar}/events"
+      query: { syncToken: "{cursor.token}", maxResults: "250" }
+    cursor: { kind: token, from: /nextSyncToken, expired: [410] }
+    item: { list: /items, id: /id, version: /etag, version_order: equality }
+    pages: { style: cursor, max: 10, next: /nextPageToken, param: pageToken }
+    cadence: { min_s: 60, default_s: 120, max_s: 240 }
+    events:
+      calendar.event.created: activity
+      calendar.event.updated: activity
+      calendar.event.cancelled: activity
+    deletions: true
+    requests_per_poll: 1
+    rate_group: calendar

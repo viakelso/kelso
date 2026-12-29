@@ -1,0 +1,55 @@
+{
+  "args": {
+    "body": "Thanks, reproduced on main.\nWorking on a fix.",
+    "number": 1,
+    "owner": "kelso-test",
+    "repo": "widgets"
+  },
+  "input": {
+    "body": "Thanks, reproduced on main.\nWorking on a fix.",
+    "number": 1,
+    "owner": "kelso-test",
+    "repo": "widgets"
+  },
+  "op": "example.issue.comment.create@1",
+  "outputs": [
+    {
+      "author": "kelso-octo",
+      "body": "Thanks, reproduced on main.\nWorking on a fix.",
+      "id": 9000001,
+      "url": "https://github.com/kelso-test/widgets/issues/1#issuecomment-9000001"
+    }
+  ],
+  "preview": {
+    "after": "Thanks, reproduced on main.\nWorking on a fix.",
+    "risk_notes": [
+      "Visible to everyone who can read the repository."
+    ],
+    "text": "+ Thanks, reproduced on main.\n+ Working on a fix."
+  },
+  "requests": [
+    {
+      "body": {
+        "body": "Thanks, reproduced on main.\nWorking on a fix."
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues/1/comments"
+    }
+  ],
+  "summary": "Comment on kelso-test/widgets#1: \"Thanks, reproduced on main. Working on a fix.\"",
+  "targets": {
+    "number": [
+      "1"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "widgets"
+    ]
+  }
+}

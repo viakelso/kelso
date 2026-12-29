@@ -1,0 +1,27 @@
+{
+  "input": {},
+  "op": "slack.draft.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "channel": "D0KELSODM1",
+          "created": "2026-01-15T09:30:00Z",
+          "draft": true,
+          "id": "Q0KELSO0001",
+          "posts_at": "2026-05-14T09:19:12Z",
+          "text": "Draft reply: looks good to me"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduledMessages.list?limit=100"
+    }
+  ],
+  "summary": "List Slack drafts and scheduled messages of work"
+}

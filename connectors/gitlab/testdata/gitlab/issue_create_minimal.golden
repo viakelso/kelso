@@ -1,0 +1,58 @@
+{
+  "args": {
+    "project": 45,
+    "title": "Document the retry header"
+  },
+  "input": {
+    "project": 45,
+    "title": "Document the retry header"
+  },
+  "op": "gitlab.issue.create@1",
+  "outputs": [
+    {
+      "assignees": [],
+      "author": "kelso-gl",
+      "created_at": "2026-01-15T09:30:00.000Z",
+      "id": 9100019,
+      "iid": 2,
+      "labels": [],
+      "notes": 0,
+      "project_id": 45,
+      "state": "opened",
+      "title": "Document the retry header",
+      "updated_at": "2026-01-15T09:30:00.000Z",
+      "url": "https://gitlab.com/kelso-test/api/-/issues/2"
+    }
+  ],
+  "preview": {
+    "after": "Document the retry header",
+    "risk_notes": [
+      "Visible to everyone who can see the project's issues; GitLab notifies its watchers and the assignees."
+    ],
+    "text": "New issue in project 45 \"kelso-test/api\""
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/45"
+    },
+    {
+      "body": {
+        "title": "Document the retry header"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://gitlab.com/api/v4/projects/45/issues"
+    }
+  ],
+  "summary": "Open an issue in GitLab project 45: \"Document the retry header\"",
+  "targets": {
+    "project": [
+      "45"
+    ]
+  }
+}

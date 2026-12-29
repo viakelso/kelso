@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.file: is required"
+  },
+  "input": {
+    "channel": "C0KELSOGEN"
+  },
+  "op": "slack.file.upload@1",
+  "requests": []
+}

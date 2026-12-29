@@ -1,0 +1,397 @@
+# 07. Policy model
+
+kelso has its own rule model. Structured matchers carry most rules, **CEL** expressions handle conditions, and there
+are four outcomes ([ADR-0009](../adr/0009-policy-rules-with-cel.md)). One decision function serves every tier:
+typed ops, tier-2 MCP tools, raw HTTP and GraphQL.
+
+## Request descriptor
+
+Every call is first normalised into a descriptor. Rules match descriptors, never raw requests.
+
+```ts
+RequestDescriptor = {
+  workspace: string,
+  connection: { id, label, connector, env?: string, scope: "shared" | "personal", owner?: string,
+                broker: { group, labels: map<string,string>, assurance } },
+  tier: "op" | "mcp" | "http" | "graphql",
+  action: "call" | "detokenize" | "release",
+  op?: { id, version, kind: "read" | "write", risk: 1|2|3|4, effects: Effect[],
+         flow: FlowRole[], resource, wire: "single" | "multi" },
+  http?: { method, path_template, path },            // raw tier, and ops' route
+  graphql?: { type: "query" | "mutation", roots: string[], operationName?: string },
+  mcp?: { server, tool, definition_hash, class },
+  args: map<string, any>,                            // validated input; targets canonicalised by the connector
+  targets: map<string, string[]>,                    // canonical target fields incl. implied ones (e.g. a page's space)
+  principal: { id, kind, level: "standard" | "reviewer" | "top", roles: string[],
+               chain: string[], root: string, client_id?, dpop: bool, app?: string },
+  session: { id, taint: "none" | "base" | "high", conf_max: ConfLabel, read_sources: string[] },
+  now: timestamp
+}
+Effect   = "outward" | "money" | "cost" | "destructive" | "security" | "irreversible"
+FlowRole = "untrusted_content" | "private_data" | "public_sink"
+ConfLabel = "public" < "org" < "private" < "restricted"
+```
+
+- `risk`, `effects` and `flow` come from the op definition ([09](09-connectors.md#operation-definition)). For raw
+  requests they come from matching the request to an op's route. Unmatched raw writes get `kind: write`, `risk: 4`,
+  `effects: [destructive]` (the worst case), so the floor applies.
+- **Targets** are canonicalised by the connector before matching (a Jira key and its numeric id, a Slack user id
+  and their DM channel). Where an alias can't be resolved offline, the connector accepts only the stable form: GitLab
+  projects are named by numeric id, and a project path is unresolved (a path changes on rename or transfer, so a rule
+  written for it could match another project). Unresolvable targets refuse the call (`target_unresolved`), and the
+  policy compiler refuses a rule value no canonicaliser accepts. This closes "name it differently" bypasses.
+  A canonicaliser that needs the service to resolve an alias does it with a declared read before the decision
+  ([09](09-connectors.md#declared-reads)): a read of a read op the op declares, audited, within the
+  connection's ceiling and the caller's scopes, and itself decided by policy as the caller's call of that read op
+  (allow only: a lookup is never held). A failed or refused lookup refuses the call with `target_unresolved`, never
+  matches the alias as written; its detail names the lookup's read op and the layer that refused it, never a rule
+  ([09](09-connectors.md#declared-reads)). An approved call is described again before it runs and refused
+  (`conflict`) if a target now resolves differently.
+- **GitHub `repo_id`** (github 1.2.0). Every GitHub write that takes a repository has the target `repo_id` next to
+  `repo`, `owner` and `name`: the repository's numeric id, looked up with `github.repo.get` before the decision, so a
+  rule on `repo_id` holds under any name the repository has had, while a rule on `repo` still matches the name as
+  before. Rule values are ids (`repo_id: ["1296269"]`); a name is refused at save. **Scope a `repo_id` rule to
+  writes:** `{match: {op: {kind: write}, targets: {repo_id: ["42"]}}, outcome: deny}`. GitHub reads have no
+  `repo_id` (a read op can't look it up), and a missing target counts as every value, so an unscoped `repo_id` deny
+  denies every GitHub read of the connection, `github.repo.get` included, and with it the lookup of every GitHub
+  write. The same goes for a deny or ask of `github.repo.get` itself: it refuses the GitHub writes it covers, since
+  a lookup is allow only.
+
+## Rules
+
+There is **one policy document per workspace**, versioned as a whole (`policy_versions` in
+[11](11-data-model-and-keys.md#tables)). It has workspace-wide `rules`, a `connections` section and an optional
+`audit` section for witnesses ([12](12-audit-log.md#structure)). Each connection gets its own entry when it is
+created, with a preset and optional rules that implicitly match only that connection. "No connection without a
+policy" means that this entry always exists. All rules, workspace-wide and connection-scoped, are collected and
+evaluated together, as described below.
+
+```yaml
+# policy document, version-controlled per workspace; also editable in the UI
+version: 1
+defaults:
+  unmatched: deny                        # deny | ask
+connections:
+  github-org:
+    shortcut: approve-writes             # this connection's permission settings (30 Policy shape)
+    rules:
+      - { id: members-read, match: { op: { kind: read } }, outcome: allow }
+rules:
+  - id: reads
+    match: { op: { kind: read } }
+    outcome: allow
+
+  - id: comments-in-own-repos
+    match:
+      connection: [github-org]
+      op: { id: ["github.issue.comment.create", "github.pull.comment.create"] }
+      targets: { repo: ["acme/api", "acme/web"] }
+    outcome: allow
+
+  - id: other-writes-ask
+    match: { op: { kind: write } }
+    outcome: ask
+    approvers: { roles: [approver], reviewers: true }   # reviewer-level agents may decide
+
+  - id: small-refunds-ask-judge
+    match: { connection: [billing-api], op: { id: [api.billing.refund.create] } }
+    when: 'args.amount_micros <= 50000000 && now.getHours("Europe/Berlin") in [8, 9, 10, 11, 12, 13, 14, 15, 16, 17]'
+    outcome: ask_judge
+
+  - id: bots-never-write
+    match: { principal: { app: [app_7k2m...] }, op: { kind: write } }   # an app's id, never its name
+    outcome: deny
+
+  - id: raw-reads-only
+    match: { tier: [http], http: { methods: [GET, HEAD] } }
+    outcome: allow
+
+  - id: require-dpop-for-writes
+    match: { op: { kind: write } }
+    when: '!principal.dpop'
+    outcome: deny
+    reason: "writes need a sender-constrained token"
+
+masking:
+  profiles: { agents: [...] }            # see 10-content-pipeline.md
+  assign: [ { match: { principal: { kind: [agent] } }, profile: agents } ]
+```
+
+### Matchers
+
+Structured matchers cover the common cases and stay editable in a form-based UI:
+
+| Field | Semantics |
+|---|---|
+| `connection`, `tier`, `op.id`, `op.kind`, `op.risk`, `op.effects`, `op.flow`, `http.methods`, `http.path`, `graphql.type`, `graphql.roots`, `mcp.server`, `mcp.tool`, `principal.kind`, `principal.level`, `principal.roles`, `principal.app`, `connection.scope`, `connection.env` | lists mean "one of"; fields AND together; globs (`github.issue.*`) on ids and paths |
+| `targets.<field>` | list membership on canonical targets. On a **list** argument (several recipients), an `allow` holds only if **every** element is listed; a `deny`/`ask` holds if **any** is. A missing or empty target field counts as "all values": a deny holds, an allow does not |
+| `args.<field>` | comparisons `{eq, ne, lt, lte, gt, gte, in, not_in, glob}`, type-checked against the op's input schema at save |
+
+A target rule holds for the ops its `op` scope names, and only for them. Ops that act alike are still separate ops:
+a recipient rule scoped to `google.message.send` doesn't hold for `google.draft.send`. Where several ops name the same
+rule field (Google's `recipient` on mail and draft writes), scope one rule to all of them; keep the scope, since an
+op without the field counts as "all values" ([setup/google.md](../setup/google.md)).
+
+### CEL conditions
+
+`when` is a CEL expression (via `cel-go`) over the descriptor. Rules:
+
+- Type-checked at save against a CEL environment built from the descriptor schema plus the op's input JSON Schema,
+  for rules scoped to specific ops. An expression on `args.x` of an unscoped rule is allowed only through
+  `has(args.x)` guards.
+- Cost-limited (CEL runtime cost limit, default 10 000 units per expression; total per decision 100 000). An
+  over-budget expression **fails closed**: the rule is treated as matched if its outcome is `deny` or `ask`, and
+  not matched if `allow`.
+- Functions: standard CEL, string extensions, `time` helpers with an explicit zone, `net.ip` checks, `glob()`,
+  `matchesTarget(field, list)`. No functions that read the network, the database or response bodies. Literal
+  `matchesTarget` values are compared as written, so a value not in the connector's canonical form (`Acme/API` for
+  the GitHub repo `acme/api`) is refused when the policy is saved, with the form to write. In any rule,
+  the list for a field a connector canonicalises must hold string literals only: a variable or an expression can't
+  be checked, and a value that never matches fails open in a `deny` and in a negated call in an `allow`. These
+  checks run at save and on activation (a rollback included). The active version that no longer passes them (a
+  canonicaliser changed in an upgrade) still loads, so the gateway doesn't deny everything. The gateway logs a
+  warning naming the rule, and the version lists it under `warnings` (`kelso policy show`).
+- Kubernetes ValidatingAdmissionPolicy, Envoy RBAC and agentgateway use CEL for the same reasons: non-Turing-complete,
+  terminates, typed, sandboxed.
+
+### Lint
+
+A rule can save and still never match. The gateway lints every document it checks, stores, tests or returns
+(`kelso policy check`, `push` and `test` print the findings, a stored version carries them in `lint`, and the web
+admin's editor shows them as the draft is typed) and reports each finding with its path, source line and column;
+nothing is refused for a lint finding, because a rule written ahead of an app or a connection is legitimate.
+`kelso policy check --strict` fails on findings, for CI. The source is parsed once per lint, and at most 100 findings
+are listed; the rest are counted (`lint_omitted`), so a pathological draft costs one pass. The editor's fix replaces
+the token at the finding's line and column only, never a matching substring elsewhere (a rule id, a comment).
+
+| Code | When | Fix offered |
+|---|---|---|
+| `never_matches` | `principal.kind` lists no kind a caller can have, or none an app's calls can have where the rule also names `principal.app` | |
+| `principal_kind_app` | `principal.kind` lists `app`. No caller's leaf is an app: a consented app calls as its user (kind `user`), and agents an app mints are kind `agent`, both with `principal.app` set to the app's id. Match `principal.app` instead | |
+| `principal_app_name` | a `principal.app` value isn't an app id (`app_…`) | the app's id, when exactly one app of the workspace has that name |
+| `principal_app_unknown` | a well-formed id no app of the workspace has (removed, or a typo) | |
+| `trust_collaborators_without_orgs` | a trust spec sets `collaborators: true` and lists no `orgs`. A repository association counts only on a repository whose owner `orgs` lists ([10 Source trust](10-content-pipeline.md#source-trust)), so it trusts nobody by association | |
+
+`principal.app` matches **ids only**, and names are not accepted, also not as an alias resolved at save. An app's
+name is a display label: an admin may rename it, and nothing makes it unique, so a rule by name would change meaning
+when an app is renamed or another app takes the name (the same reason connection rules match a repository by id, not
+by path). The lint, the editor's fix and `kelso policy add-rule --app NAME` turn a name into the id once, visibly, when
+exactly one app has it; with several, they name none and ask for the id.
+
+The web admin's rule form (and `kelso policy add-rule`) writes the common rules through the gateway
+(`POST /v1/admin/policies/draft-rule`), which keeps the draft's comments and key order: allow one exact explicit op
+on a connection (`tier: [op]`, `op.id: [<op>]`), read-only (deny writes), ask for writes, each optionally only for
+the calls through one app. A connection entry or rules list that uses YAML anchors, aliases or merge keys (`<<`) is
+refused (`invalid`, "add the rule in the editor"): a rule added there would also land in every connection sharing
+the node, or a merged-in list would be dropped, and the gateway checks after the edit that only the target changed.
+A connection's page lists its connector's explicit ops that no rule names yet, each with an "Add rule" that drafts
+the narrow allow for that op on that connection.
+
+## Outcomes and evaluation
+
+```mermaid
+flowchart TD
+  D[Descriptor] --> M[Collect matching rules<br/>structured match AND when]
+  M --> W{Any match?}
+  W -- no --> U[defaults.unmatched]
+  W -- yes --> R[Most restrictive outcome wins<br/>deny > ask > ask_judge > allow]
+  U --> F
+  R --> F[Apply floor]
+  F --> T[Apply taint gate]
+  F2[Apply hard invariants:<br/>personal root binding, access=read,<br/>level ceilings] --> O
+  T --> F2
+  O[Outcome + deciding rule ids + reasons]
+```
+
+1. Collect every rule whose matchers and `when` hold.
+2. The most restrictive outcome wins: `deny` > `ask` > `ask_judge` > `allow`. Approver sets of all matching `ask`
+   rules are intersected: the approval must satisfy every rule that asked. Whether approvals may be approved
+   together is not a rule's business: the inbox groups them, and only a risky ask under `high_risk_touch: each` is
+   kept to one touch (`one_touch`, [30 Approving in bulk](30-agent-permissions.md#approving-in-bulk)). Two approver
+   fields concern client approvals ([35](35-client-approvals.md#policy)): `kelso_page_only: true` keeps the approval
+   on kelso's own page (any asking rule that sets it wins), and `client_step_up: [passkey, totp, password]` names
+   the step-up methods a client app's approve must report (the lists of several rules intersect; an empty
+   intersection leaves only kelso's page). Dropping either, or adding a method, is a widening.
+3. No match → `defaults.unmatched` (`deny` unless set to `ask`).
+4. **Floor** (below) may raise the outcome.
+5. **Taint gate** (below) may raise the outcome.
+6. **Hard invariants**, in code, may only lower to `deny`: connection `access: read` refuses writes; personal
+   connections refuse chains rooted elsewhere; the token's level and constraints.
+7. The result carries the deciding rule ids, the policy version hash and human-readable reasons. These go into the
+   audit entry and the grant (`dec`).
+
+### `ask_judge`
+
+`ask_judge` sends the decision to a `Judge` plugin ([10](10-content-pipeline.md#model-plugins)). The judge may return:
+
+- `allow`: the call proceeds; the audit entry records the judge, model version and rationale.
+- `escalate`: the outcome becomes `ask` (human).
+- `deny`: refused, with the judge's reason.
+
+The judge never sees a call whose outcome is `deny`, `ask` from another rule, or floor-raised. If no judge is
+configured, or it times out (default 5 s) or fails, `ask_judge` becomes `ask`. The open build ships the interface
+and a rule-based judge (deterministic allow lists); a judge backed by a model is a plugin.
+
+## Floor
+
+Actions with critical effects have no fixed minimum: they form the **Risky actions** category (`high_risk`) of the agent
+permissions, `ask` by default and decided by a person, which a person may set to `allow` for the workspace, a service or
+one op, with a fresh touch ([30](30-agent-permissions.md#permission-settings)). What never relaxes is changes of kelso
+itself ([30](30-agent-permissions.md#what-never-relaxes-changes-to-kelso)).
+
+When an action of this category (op effects `money`, `destructive`, `security` or `irreversible`, `cls.crit`) does
+ask, whatever rule or gate asks, a **human** decides it, with a passkey or, where the workspace confirms at its
+identity provider, a fresh sign-in there ([05](05-identity-and-tokens.md#confirmations)): never a reviewer agent,
+the judge or the requester.
+
+Built-in minimums in code, not in policy:
+
+| Condition | Minimum outcome | Also requires |
+|---|---|---|
+| a raw write kelso doesn't recognise (no op route, no pattern) | `ask` | a rule or setting that allows it; otherwise `deny` |
+| a vendor MCP tool (tier 2r) whose definition changed since the owner pinned it | refused (`definition_changed`), at the broker too | the owner pins it again ([31](31-rules-and-reach.md#custom-mcp-servers)) |
+| detokenising a pseudonym into a target other than its origin | `ask` | — |
+| releasing withheld content to an agent | `ask` | — |
+
+The floor constrains the **decider**, not the requester. An agent with a `standard` token can request a merge or a
+delete. Under the default permission that is an `ask`, and a human approves it. This is the job "ask
+me before anything is merged or deleted" ([01](01-vision-and-scope.md)).
+
+One relaxation exists while the permission is `ask`. An admin may let `top` tokens call a high-risk op directly, as
+`allow`, per connection and op, with step-up. A `top` session starts only with a fresh passkey assertion by a
+person, never for an agent, and the person chooses its length on the consent page: 15 minutes unless they pick
+longer, up to the operator's cap ([05](05-identity-and-tokens.md#authorization-server)). Its access tokens live at
+most 15 minutes and are refreshed, without a new assertion, only with the same DPoP key. So the person who opened
+the session *is* the decider until it ends, for every relaxed op called with that key: a longer session keeps the
+direct path open longer, to anything on the machine that can use the key. The relaxation is an audit entry and is
+shown on the connection page. `standard` and `reviewer` tokens have no such path.
+
+The floor is enforced by the gateway. In v1, brokers don't check approvals. Later, for the hybrid placement, a broker
+setting (`require_evidence: none | critical | writes`) lets brokers require human evidence for the same critical
+effects, read from their own copy of the manifest
+([06](06-broker-protocol-and-grants.md#later-broker-verified-approvals-hybrid-placement)). Policy stays in the
+gateway either way.
+
+## Taint gate
+
+The gate is a setting, *Protection against steering agents through other people's text* (`permissions.steering`): off
+(the default; taint is still computed and shown), ask, or per service. This section says what it does when it is ask
+([30](30-agent-permissions.md#protection-against-steering)).
+
+Integrity and confidentiality labels in the spirit of FIDES and the Agents Rule of Two, enforced at the gateway
+without agent cooperation ([10](10-content-pipeline.md#taint)):
+
+| Session state | Op flow includes `public_sink` | Op is a write without `public_sink` | Reads |
+|---|---|---|---|
+| `taint: none` | as policy says | as policy says | as policy says |
+| `taint: base` (read any field from an untrusted author) | at least `ask` | as policy says | as policy says |
+| `taint: high` (a detector or rule hit, hidden text, marker forgery) | at least `ask`, one approval per call (no batching) | at least `ask` | as policy says |
+| any taint, tier `http`/`mcp` write | `deny` (an opaque write after untrusted input is not approvable in a meaningful way) | `deny` | as policy says |
+
+An admin can mark sources or authors as trusted, which keeps reads from them from tainting
+([10](10-content-pipeline.md#source-trust)). Classifier scores can raise taint, never lower it.
+
+## Policy lifecycle
+
+- **Versions:** every change creates an immutable version with a hash. The active version is a pointer, and a
+  rollback is a pointer change. Both are audit entries.
+- **Widening vs narrowing:** the gateway computes whether a new version can allow something the old one could not
+  (structured diff + replay, below). Widening needs passkey step-up. Teams may require a second admin (the
+  two-person rule).
+- **Dry run:** `kelso policy test --since 7d` replays recent audit entries' descriptors against the draft and lists
+  every decision that would change. Audit entries keep no argument values except fields the op marks `summary_safe`,
+  and query text only where the op marks it safe ([12](12-audit-log.md#entry-shape)). Replay uses targets,
+  classification and those fields. Today it replays the decisions an entry holds whole: raw requests, whose entry
+  carries the full class (kind, risk, effects, flow, the op, pattern or candidate ops), the method and path or
+  GraphQL type and roots, the connection, the chain and the session's taint, and which have no targets or arguments.
+  Each call counts once, and the active policy and the draft are compared on the same descriptor. A typed op call's
+  entry doesn't keep its targets yet, so typed calls are not replayed (`policy apply` reports `replayed 0` for
+  them).
+- **Connection rename:** renaming a connection (admin or `kelso connections rename`, step-up) creates and activates
+  a version in which the connection's entry and every rule's `connection` label naming it exactly use the new label,
+  in the same database transaction as the connection's new label: the connection never runs under a label its policy
+  doesn't know. CEL conditions are not rewritten: while any rule's `when` may read `connection.label` (it selects
+  the field, or uses `connection` other than to select another field), a rename is refused (conflict, naming the
+  rule) until the rule uses `connection.id`, which a rename keeps. A rule whose `connection` matcher already names
+  the new label (left from a connection that is gone, or written ahead) would start applying to the renamed
+  connection and could widen it, so that rename is refused too (conflict, naming the rule) until the policy is
+  changed as a reviewed version. A call that pairs the connection's new label with the policy before the rename, or
+  its old label with the policy after it (the connection and the policy are read apart, and another gateway process
+  may use its cached policy for up to 5 seconds), finds no entry and is denied (`hard.no_connection_policy`); within
+  one gateway no cached policy is served while an activation commits. A rename names the same connection, so the
+  version is stored and activated as not widening. The old label stays reserved to the connection (it may take it
+  back), like a removed connection's: token constraints and agent configurations that name it stop matching (fail
+  closed) and no other connection can take it.
+- **Explain:** `kelso policy explain --as agt_… --conn github-org github.issue.delete '{…}'` prints the matched
+  rules, floor and taint effects and the final outcome. Explain and dry runs describe the call through the live
+  runtime, so an op whose canonicaliser looks a target up sends that declared read: explaining a GitHub write sends an
+  audited `github.repo.get` through the broker, and fails `target_unresolved` while the broker is offline, holds no
+  credential, or the repository is unknown. Such a rule can't be explained offline.
+- **Explain as another caller (what-if):** with `admin:policy`, `--as-kind`, `--as-level` and `--as-app` (an app's name
+  resolves to its id) explain the call as if a caller with those attributes made it: each replaces the caller's own
+  `principal.kind`, `.level`, `.app` or `.roles` in the descriptor, and the rest (id, chain, session) and the call's
+  description stay the admin's. A consented app's calls are kind `user` with `principal.app` set, an app's agents kind
+  `agent`. The web admin's Policy page asks the same endpoint (`POST /v1/policy/explain` with `principal`), against
+  the active version or the draft (`source`).
+- **Coverage:** `POST /v1/admin/policies/coverage` answers, per op of a connection (its explicit ops, or every op with
+  `all`), which rules can match it, by the engine's own call matchers (connection, tier, action, op id with globs,
+  kind, risk, effects), against the active version or a draft. A rule's caller, session, target, input and `when`
+  matchers can't be known without a call, so they are listed as its conditions. It follows Evaluate's order: a
+  connection without an entry, and a write on a connection whose ceiling is `access: read`, are `refused` with a
+  `reason`. Otherwise the outcome of a call no conditional rule matches is the most restrictive unconditional rule's,
+  or `defaults.unmatched` (listed as that rule) when none matches. A deny there is `refused` (a deny rule) or
+  `needs_rule` (`defaults.unmatched`), unless a conditional allow or ask can match (`conditional`). An allow or ask is
+  `covered`, unless a conditional deny can match, or a conditional asking rule can make the approver sets intersect
+  to nobody (`conditional`); unconditional asking rules whose approvers already intersect to nobody are `refused`.
+  The floor only raises allow to ask, so it doesn't change the status; checks that depend on the caller alone (its
+  level, a personal connection's owner, the taint gate) are not part of it. A property test generates policies and
+  checks the status against Evaluate for callers the conditions tell apart. A connection's page uses it for "needs a
+  rule", so a workspace rule by kind (`op: { kind: [read] }`) or by glob counts as it does in a decision.
+- **Signed bundles** (planned): policies authored in another system can reach a gateway as signed config bundles
+  ([15](15-open-vs-cloud.md#signed-config)).
+- **Export to Cedar** (later, optional): structured rules map onto Cedar `permit`/`forbid` with `@outcome`
+  annotations, so Cedar's analyser can prove "version B allows nothing version A did not". This is an offline
+  check, not the runtime engine.
+
+## Presets
+
+The presets are **shortcuts** that set the four permissions of [30](30-agent-permissions.md#shortcuts) (read, write,
+outward, risky actions); `full-access` allows all four. The table shows the same shortcuts by risk.
+
+Chosen when a connection is created (no connection exists without a policy):
+
+| Preset | Reads | Writes risk 2 | Risk 3 (outward) | Risk 4 / floor |
+|---|---|---|---|---|
+| `read-only` | allow | deny | deny | deny |
+| `approve-writes` | allow | ask | ask | ask (human) |
+| `trusted-writes` (default; *Balanced* on the settings page) | allow | allow | ask | ask (human) |
+| `reviewer-assisted` | allow | ask (reviewer may decide) | ask (reviewer may decide) | ask (human) |
+
+An ask without an approver spec goes to the workspace owner ([08](08-approvals.md#who-may-decide)). Asks may be
+approved in a group from the inbox, except the ones [08](08-approvals.md#approval-fatigue) keeps to one touch each.
+Ops under the floor count as risk 4 whatever their risk. The new-connection form explains the chosen preset with the
+connector's own ops per column, from each op's `kind`, `risk` and floor effects in the connector list
+(`GET /v1/catalog/connectors`).
+
+**Explicit ops** ([09](09-connectors.md#operation-definition), manifest `explicit`) are in no column: no preset
+allows one. A preset's allow rules skip it, so an explicit read is refused (`defaults.unmatched`) until a rule
+allows it, and the preset's deny and ask rules still match, so the preset never becomes less strict for it: under
+`read-only` an explicit write stays denied even with an admin `allow github.*`. Any rule the admin writes that matches
+the op allows it, not only one naming it: a glob such as `github.*` or `*`, or a kind-only rule (`op: {kind: [read]}`)
+reaches it too. The new-connection form shows explicit ops in their own row ("Needs a rule"), and a denial says why.
+
+## Performance
+
+A decision is in-memory: compiled matchers indexed by connection and op prefix, and pre-compiled CEL programs. The
+target is p99 < 1 ms for 1 000 rules per workspace. Policies are cached per process: an activation drops the cache
+in its own process at once, and any process asks the database again after at most 5 seconds.
+
+## Why not Rego or Cedar at the core
+
+- **Rego/OPA** can return any outcome, but users can't write it and UI-generated Rego is opaque. That's a poor fit
+  for "read the policy you are trusting".
+- **Cedar** has the best analysis story, but only permit/forbid. `ask` and `ask_judge` would need encoding, and
+  `cedar-go` lagged the Rust core in validation and partial evaluation.
+- **CEL alone** is an expression language, not a policy model.
+- Own structured rules + CEL conditions keep the common case readable, the rare case expressible, and the third and
+  fourth outcomes first-class.

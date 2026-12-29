@@ -1,0 +1,80 @@
+{
+  "args": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "issue": "10101",
+    "project": "10000"
+  },
+  "input": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.attachment.upload@1",
+  "outputs": [
+    {
+      "attachments": [
+        {
+          "author": {
+            "id": "712020:00000000-0000-4000-8000-000000000001",
+            "name": "Alice Tester"
+          },
+          "created": "2026-01-15T09:30:00.000+0000",
+          "id": "30005",
+          "name": "report.txt",
+          "size": 26,
+          "type": "text/plain"
+        }
+      ],
+      "issue_id": "10101",
+      "project_id": "10000"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Visible to everyone who can browse the issue (on a service desk project, customers too)."
+    ],
+    "text": "Attach a file to KEL-1 \"Crash on start when the config is empty\" (issue 10101 in project KEL, 10000): \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent"
+    },
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=report.txt; name=file\r\nContent-Type: text/plain\r\n\r\nnightly report: all green\n\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "multipart/form-data; boundary=kelso-BOUNDARY",
+        "X-Atlassian-Token": "no-check"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101/attachments"
+    }
+  ],
+  "summary": "Attach a file to Jira issue 10101 in project 10000",
+  "targets": {
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

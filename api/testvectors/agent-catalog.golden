@@ -1,0 +1,9 @@
+# profile home (folder ~/src/api) · accounts: atlassian@jira-main · github@oss (default), github@work · slack@slack-main
+atlassian jira issue search  jql=<str> [fields:=<json>] [max=<int>]  read
+atlassian jira issue transition  key=<str> to=<str>  write
+github issue comment create  owner=<str> name=<str> number=<int> body=<str>  write·ask
+github issue create  owner=<str> name=<str> title=<str> [body=<str>] [draft=<bool>] [labels=<str>...] [milestone=<int>]  write·deny
+github issue get  owner=<str> name=<str> number=<int> [fields=minimal|standard|full]  read
+github pull merge  owner=<str> name=<str> number=<int> sha=<str> [method=merge|squash|rebase]  write·critical
+slack chat post  channel=<str> text=<str> [blocks:=<json>]  write·ask
+slack conversations list  -  read

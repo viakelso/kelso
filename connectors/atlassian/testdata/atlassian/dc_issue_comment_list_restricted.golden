@@ -1,0 +1,57 @@
+{
+  "args": {
+    "issue": "10104",
+    "project": "10000"
+  },
+  "input": {
+    "issue": "10104",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.comment.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "issue_id": "10104",
+      "items": [
+        {
+          "author": {
+            "id": "bob",
+            "name": "Bob Other"
+          },
+          "body": "Rotation is scheduled for Friday.",
+          "created": "2026-01-14T15:00:00.000+0000",
+          "id": "30003",
+          "restricted": "Developers"
+        }
+      ],
+      "project_id": "10000"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/issue/10104?fields=project%2Cstatus%2Cassignee%2Clabels%2Csummary"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/issue/10104/comment?maxResults=50&orderBy=created&startAt=0"
+    }
+  ],
+  "summary": "List comments on Jira issue 10104 in project 10000",
+  "targets": {
+    "issue": [
+      "10104"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

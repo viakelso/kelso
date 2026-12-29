@@ -1,0 +1,407 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+)
+
+// This file adds the token service's REST-facing ports: AuthorizationServer and TokenAdmin, both implemented by
+// gateway/internal/tokens. It is an addition to the ports of ports.go and follows the same rules; the HTTP handlers
+// stay thin and delegate here.
+
+// ---------------------------------------------------------------------------------------------------------------
+// OAuth authorization server (05 Authorization server)
+// ---------------------------------------------------------------------------------------------------------------
+
+// AuthorizationServer is the gateway's OAuth 2.x authorization server: RFC 8414 and RFC 9728 metadata, device
+// authorization (RFC 8628) with the confirm page's lookup and decision, the token endpoint (device code, token
+// exchange, refresh, authorization code), the authorization endpoint (code + PKCE S256), revocation (RFC 7009) and
+// the token-signing JWKS.
+//
+// Errors: the /oauth2/* methods (DeviceAuthorization, Token, Authorize, Revoke) return *OAuthError, which the HTTP
+// layer renders as an RFC 6749 error body with OAuthError.Status (and the DPoP-Nonce header when set). The /v1 methods
+// return *kelso.Error like every other port.
+type AuthorizationServer interface {
+	// Metadata is the RFC 8414 document for /.well-known/oauth-authorization-server.
+	Metadata(ctx context.Context, wsp WorkspaceID) (map[string]any, error)
+	// ProtectedResourceMetadata is the RFC 9728 document for resource "v1" or "mcp".
+	ProtectedResourceMetadata(ctx context.Context, wsp WorkspaceID, resource string) (map[string]any, error)
+	// JWKS is the token-signing key set: the staged, active and still-verifying retiring keys.
+	JWKS(ctx context.Context, wsp WorkspaceID) (json.RawMessage, error)
+	// DPoPNonce is the current server nonce (RFC 9449 §8, §9). The HTTP layer sends it as DPoP-Nonce on every response
+	// that refuses a proof with use_dpop_nonce (TokenService.VerifyAccess returns invalid_dpop, detail
+	// "use_dpop_nonce").
+	DPoPNonce(ctx context.Context, wsp WorkspaceID) (string, error)
+	// DeviceAuthorization starts RFC 8628 device authorization (POST /oauth2/device_authorization).
+	DeviceAuthorization(ctx context.Context, wsp WorkspaceID, req DeviceAuthorizationRequest) (DeviceAuthorizationGrant, error)
+	// Token is the token endpoint (POST /oauth2/token).
+	Token(ctx context.Context, wsp WorkspaceID, req TokenRequest) (TokenResult, error)
+	// Authorize handles GET /oauth2/authorize. p is the caller's web session principal, nil when there is none.
+	// It sends errors back to the client, or asks for the consent page (an Interaction).
+	Authorize(ctx context.Context, wsp WorkspaceID, p *Principal, req AuthorizeRequest) (AuthorizeResult, error)
+	// DescribeAuthorization is what the consent page shows of an authorization request. p must be a user with a
+	// web session.
+	DescribeAuthorization(ctx context.Context, p Principal, req AuthorizeRequest) (AuthorizationConsent, error)
+	// DecideAuthorization is the consent page's answer: allowing (after a passkey step-up the caller checked)
+	// issues a code; denying sends access_denied. Either way the result is the redirect back to the client.
+	DecideAuthorization(ctx context.Context, p Principal, req AuthorizeRequest, d AuthorizationDecision) (AuthorizeResult, error)
+	// StartRemoteSignIn is a CLI device announcing a copy-the-code sign-in (`kelso login --admin --remote`) for the
+	// PKCE challenge it will send: the ticket it returns goes into the authorization request as kelso_ticket, and the
+	// copy-the-code redirect needs one, from the device the code is bound to, at most 10 minutes old. p must be a
+	// device; clientAddr is where it called from (shown on the consent page).
+	StartRemoteSignIn(ctx context.Context, p Principal, codeChallenge, clientAddr string) (RemoteSignInTicket, error)
+	// Revoke is RFC 7009 revocation: a refresh or access token revokes its family. Unknown tokens succeed.
+	Revoke(ctx context.Context, wsp WorkspaceID, token, hint string) error
+	// GetDeviceAuthorization looks up a pending device authorization by user code for the confirm page. p must be a
+	// user with a web session.
+	GetDeviceAuthorization(ctx context.Context, p Principal, userCode string) (DeviceAuthorization, error)
+	// DecideDeviceAuthorization approves (with a passkey step-up, checked through the Authenticator) or denies a
+	// device authorization. p must be a user with a web session. Only the first decision of a code counts; later or
+	// concurrent ones get approval_closed.
+	DecideDeviceAuthorization(ctx context.Context, p Principal, userCode string, d DeviceDecision) (DeviceAuthorization, error)
+}
+
+// OAuthError is an RFC 6749 §5.2 error (also RFC 8628 §3.5 and RFC 9449 codes). Description is safe to show: it
+// never contains a token, code or secret.
+type OAuthError struct {
+	Code        string // e.g. invalid_request, invalid_grant, authorization_pending, use_dpop_nonce
+	Description string
+	Status      int    // HTTP status: 400 (use_dpop_nonce too, RFC 9449 §8), or 401 for invalid_client and invalid_dpop_proof
+	DPoPNonce   string // a fresh nonce to send as DPoP-Nonce, when the error asks for one
+	Err         error  // internal cause; logged, never sent
+}
+
+// Error renders the code and description only.
+func (e *OAuthError) Error() string {
+	if e.Description == "" {
+		return "oauth: " + e.Code
+	}
+	return "oauth: " + e.Code + ": " + e.Description
+}
+
+// Unwrap returns the internal cause.
+func (e *OAuthError) Unwrap() error { return e.Err }
+
+// DeviceAuthorizationRequest is the RFC 8628 §3.1 request.
+type DeviceAuthorizationRequest struct {
+	ClientID string
+	Scope    string
+	// DPoP is the optional DPoP header; when present its key is bound to the request and the token request must
+	// prove the same key. Method and URL are the request's, for the proof's htm and htu.
+	DPoP   string
+	Method string
+	URL    string
+	// ClientAddr is the address the request came from (the peer, or the trusted proxy's forwarded client), shown on
+	// the confirm page. Empty when unknown.
+	ClientAddr string
+}
+
+// DeviceAuthorizationGrant is the RFC 8628 §3.2 response. DeviceCode is a secret: it is shown once.
+type DeviceAuthorizationGrant struct {
+	DeviceCode      string
+	UserCode        string // XXXX-XXXX
+	VerificationURI string
+	// VerificationURIComplete stays empty: a link with the code in it skips the user's comparison of the code on the
+	// device with the code on the confirm page (RFC 8628 §5.4), so the user types the code.
+	VerificationURIComplete string
+	ExpiresIn               int // seconds
+	Interval                int // seconds
+}
+
+// TokenRequest is a token endpoint request: the TokenForm fields of the OpenAPI spec, the DPoP header, and the
+// method and URL the proof must name.
+type TokenRequest struct {
+	GrantType           string
+	DeviceCode          string
+	ClientID            string
+	RefreshToken        string
+	Code                string
+	CodeVerifier        string
+	RedirectURI         string
+	SubjectToken        string
+	SubjectTokenType    string
+	ActorToken          string
+	ActorTokenType      string
+	Resource            string
+	Scope               string
+	ClientAssertion     string
+	ClientAssertionType string
+	KelsoConstraints    string // JSON: {"connections":[…],"ops":[…],"ttl":"1h","ip_allow":[…]}
+	KelsoSession        string // "new", a ws_ id to join, or empty to inherit
+	KelsoSessionTaint   string // "", "none", "base" or "high"
+	KelsoTaintFrom      string // with KelsoSession "child": space-separated evt_ and itm_ references
+
+	DPoP   string // the DPoP header, empty if none
+	Method string // "POST"
+	URL    string // the request URL (htu)
+	// ClientAddr is the address the request came from, as for DeviceAuthorizationRequest; it is recorded as a
+	// device's or agent's last use. Empty when unknown.
+	ClientAddr string
+}
+
+// TokenResult is the RFC 6749 §5.1 response plus the kelso fields. The HTTP layer sends DPoPNonce as the DPoP-Nonce
+// header.
+type TokenResult struct {
+	AccessToken     string
+	TokenType       string // "DPoP" or "Bearer"
+	ExpiresIn       int    // seconds
+	RefreshToken    string // empty when the family isn't refreshable
+	Scope           string
+	IssuedTokenType string // token exchange only
+	Session         SessionID
+	DPoPNonce       string
+}
+
+// AuthorizeRequest is the authorization request (GET /oauth2/authorize).
+type AuthorizeRequest struct {
+	ResponseType        string
+	ClientID            string
+	RedirectURI         string
+	CodeChallenge       string
+	CodeChallengeMethod string
+	State               string
+	Scope               string
+	Resource            string
+	Level               Level  // "" means standard
+	DPoPJKT             string // dpop_jkt (RFC 9449 §10): the key that must redeem the code
+	Ticket              string // kelso_ticket: StartRemoteSignIn's ticket, required for the copy-the-code redirect
+	// TTL is kelso_ttl, the length of the admin session (level top only; 05 Access levels): the top family ends this
+	// long after the code is redeemed. 0 is the default (the top access token's lifetime, 15 minutes); at most the
+	// operator's cap (TopSession.Max).
+	TTL time.Duration
+}
+
+// TopSession is what the consent page offers for the length of an admin session (level top): the default, the
+// operator's cap, and the length the request asked for (kelso_ttl; 0 when it asked for none).
+type TopSession struct {
+	Default   time.Duration
+	Max       time.Duration
+	Requested time.Duration
+}
+
+// RemoteSignInTicket is StartRemoteSignIn's answer. Check is the short value the terminal and the consent page
+// both show, derived from the PKCE challenge.
+type RemoteSignInTicket struct {
+	Ticket    string
+	Check     string
+	ExpiresAt time.Time
+}
+
+// RemoteSignIn is what the consent page shows of a copy-the-code request: the device that started it, from where
+// and when, and the check value its terminal shows.
+type RemoteSignIn struct {
+	AskedFrom        string
+	AskedAt          time.Time
+	DeviceSignedInAt time.Time
+	Check            string
+}
+
+// Interactions Authorize may ask for before it can issue a code.
+const (
+	// InteractionSignIn: there is no web session; sign in and repeat the request.
+	InteractionSignIn = "sign_in"
+	// InteractionConsent: a signed-in user confirms the request on the consent page with a passkey step-up.
+	InteractionConsent = "consent"
+)
+
+// AuthorizationConsent is an authorization request as the consent page shows it. Error is set (and Resource, Level
+// and Scopes are not) when the request is refused with an error the client is sent back with.
+type AuthorizationConsent struct {
+	ClientID    string
+	ClientName  string
+	RedirectURI string
+	Resource    string
+	Level       Level
+	Scopes      []string
+	Device      string // the name of the user's signed-in device the code is bound to (dpop_jkt), if any
+	// Remote is set for the copy-the-code redirect (the browser on another machine than the CLI).
+	Remote *RemoteSignIn
+	Error  string
+	// Connections are the connections a registered app may use, for the user to untick; empty for kelso's own clients.
+	Connections []ConsentConnection
+	// Rules are the grant rules the user's consent to the app holds now (connector ids); empty for a first consent.
+	Rules []string
+	// TopSession is set for the top level: the session lengths the user may choose from.
+	TopSession *TopSession
+}
+
+// ConsentConnection is a connection on the consent page.
+type ConsentConnection struct {
+	ID       ConnectionID
+	Service  string
+	Label    string
+	Selected bool
+}
+
+// AuthorizationDecision is the consent page's answer. PasskeyAt is when the passkey step-up bound to an allow was
+// made (zero for a deny).
+type AuthorizationDecision struct {
+	Allow     bool
+	PasskeyAt time.Time
+	// Connections are the connections the user left ticked for a registered app; nil when none were shown. The consent
+	// records them (AppRegistry.Consent).
+	Connections []ConnectionID
+	// Rules are the connectors whose connections the user adds later join the app's grant; nil keeps the rules of
+	// the consent before.
+	Rules []string
+}
+
+// AuthorizeResult is either a redirect back to the client (RedirectURI, carrying code or error, state and iss) or an
+// interaction the user must complete in the web UI first (Interaction, RedirectURI empty).
+type AuthorizeResult struct {
+	RedirectURI string
+	Interaction string
+}
+
+// DeviceAuthorization is a device authorization as the confirm page sees it (never the device code).
+type DeviceAuthorization struct {
+	UserCode   string    `json:"user_code"`
+	ClientID   string    `json:"client_id"`
+	ClientName string    `json:"client_name"` // the registered client's display name
+	Scopes     []string  `json:"scopes"`
+	Status     string    `json:"status"`     // pending | approved | denied | consumed | expired
+	CreatedAt  time.Time `json:"created_at"` // when the device asked: the page shows "was this you, just now?"
+	ExpiresAt  time.Time `json:"expires_at"`
+	// ClientAddress is the address the device request came from, raw; empty when unknown.
+	ClientAddress string `json:"client_address,omitempty"`
+}
+
+// DeviceDecision is the confirm page's decision. Approve needs StepUp, a passkey assertion bound to the request
+// hash the token service computes itself from the user code, verdict and device name (tokens.DeviceDecisionHash
+// documents the exact request the page asks its challenge for); deny needs only the session.
+type DeviceDecision struct {
+	Verdict    string // "approve" | "deny"
+	DeviceName string
+	// Scopes narrows an approval to these scopes (a non-empty subset of the request's within the approver's
+	// roles); nil grants them all.
+	Scopes []string
+	StepUp *StepUpAssertion
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Token administration (05 Act chains, Work sessions)
+// ---------------------------------------------------------------------------------------------------------------
+
+// TokenAdmin manages the caller's token families, agents and work sessions (/v1/tokens, /v1/agents,
+// /v1/sessions). Every method sees only what p may: families, agents and sessions in p's own lineage (rooted at p
+// for a user's web session; p's family and its descendants for a token). Anything else is not_found.
+type TokenAdmin interface {
+	// ListFamilies lists the families p can see.
+	ListFamilies(ctx context.Context, p Principal, page TokenPage) ([]TokenFamily, string, error)
+	// RevokeFamilyAs revokes a family p can see and its subtree (narrowing: a session suffices).
+	RevokeFamilyAs(ctx context.Context, p Principal, fam FamilyID) error
+	// ListAgents lists the active agents registered under p.
+	ListAgents(ctx context.Context, p Principal, page TokenPage) ([]AgentRecord, string, error)
+	// CreateAgent registers an agent principal under p with the RFC 7638 thumbprint of its DPoP key (05 Agent identity,
+	// step 2). p is a user's web session, a device or an agent token, never an app.
+	CreateAgent(ctx context.Context, p Principal, name, jkt string) (AgentRecord, error)
+	// DeleteAgent revokes an agent p registered (or one in p's tree) and every family it holds.
+	DeleteAgent(ctx context.Context, p Principal, agent AgentID) error
+	// CreateSession creates a work session (users and devices only; agents get session_inherit_required).
+	CreateSession(ctx context.Context, p Principal, req SessionRequest) (WorkSession, error)
+	// GetSession returns a work session in p's lineage.
+	GetSession(ctx context.Context, p Principal, id SessionID) (WorkSession, error)
+	// CloseSession closes a work session in p's lineage.
+	CloseSession(ctx context.Context, p Principal, id SessionID) error
+}
+
+// TokenPage is a page request: Limit 0 means the default (50), at most 200; Cursor is the previous page's cursor.
+type TokenPage struct {
+	Limit  int
+	Cursor string
+}
+
+// TokenFamily is the API view of a token family (never a secret).
+type TokenFamily struct {
+	ID          FamilyID    `json:"id"`
+	Principal   PrincipalID `json:"principal"`
+	Parent      FamilyID    `json:"parent,omitempty"`
+	Level       Level       `json:"level"`
+	Scopes      []string    `json:"scopes"`
+	Constraints Constraints `json:"constraints"`
+	Session     SessionID   `json:"session,omitempty"`
+	ClientID    string      `json:"client_id,omitempty"`
+	DPoP        bool        `json:"dpop"`
+	CreatedAt   time.Time   `json:"created_at"`
+	ExpiresAt   time.Time   `json:"expires_at"`
+	RevokedAt   *time.Time  `json:"revoked_at,omitempty"`
+}
+
+// AgentRecord is the API view of an agent principal.
+type AgentRecord struct {
+	ID        AgentID     `json:"id"`
+	Name      string      `json:"name"`
+	Parent    PrincipalID `json:"parent"`
+	JKT       string      `json:"jkt"`
+	CreatedAt time.Time   `json:"created_at"`
+}
+
+// SessionRequest creates a work session: an optional starting taint and TTL (default 24 h, at most 7 days).
+type SessionRequest struct {
+	Taint Taint
+	TTL   time.Duration
+}
+
+// WorkSession is the API view of a work session.
+type WorkSession struct {
+	ID        SessionID  `json:"id"`
+	Taint     Taint      `json:"taint"`
+	ConfMax   string     `json:"conf_max"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	ClosedAt  *time.Time `json:"closed_at,omitempty"`
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Signed-in devices and agents (22 Screens: Account; /v1/me/devices, /v1/agents/{agent}/login)
+// ---------------------------------------------------------------------------------------------------------------
+
+// DeviceAdmin shows a user, in the web admin, what is signed in on their behalf, and lets them sign it out or
+// issue an agent a login. Every method takes a user's web session.
+type DeviceAdmin interface {
+	// ListSignedIn lists the user's active devices and agents that hold a live token family.
+	ListSignedIn(ctx context.Context, p Principal) ([]SignedInDevice, error)
+	// RevokeSignedIn signs out a device (and removes its agents) or removes an agent, revoking every family each
+	// holds with their subtrees.
+	RevokeSignedIn(ctx context.Context, p Principal, id PrincipalID) error
+	// CreateAgentLogin mints login families for an agent the user registered from the web session.
+	CreateAgentLogin(ctx context.Context, p Principal, agent AgentID, req AgentLoginRequest) (AgentLogin, error)
+}
+
+// SignedInDevice is a device or an agent with what its live families allow.
+type SignedInDevice struct {
+	ID          PrincipalID
+	Kind        string // "device" | "agent"
+	Name        string
+	Parent      PrincipalID // agents
+	ClientID    string
+	ClientName  string
+	CreatedAt   time.Time
+	LastUsedAt  *time.Time
+	LastAddress string
+	Level       Level
+	Scopes      []string
+	Connections []string // nil: not limited
+	ExpiresAt   *time.Time
+	Families    int
+}
+
+// AgentLoginRequest is what a web user asks for an agent's login.
+type AgentLoginRequest struct {
+	Connections []string // nil: every connection the user can use
+	TTL         time.Duration
+	Scopes      []string // nil: the default agent scopes within the user's roles
+	Resources   []string // "api", "mcp"; nil: both
+	StepUp      *StepUpAssertion
+}
+
+// AgentLogin is an issued agent login: the refresh token of each family, by resource path ("/v1", "/mcp").
+type AgentLogin struct {
+	Agent         AgentRecord
+	Scopes        []string
+	Connections   []string
+	Session       SessionID
+	ExpiresAt     time.Time
+	RefreshTokens map[string]string
+}

@@ -1,0 +1,474 @@
+package app
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"viakelso.com/kelso/cli/internal/argv"
+	"viakelso.com/kelso/cli/internal/clierr"
+	"viakelso.com/kelso/cli/internal/config"
+	"viakelso.com/kelso/cli/internal/output"
+	"viakelso.com/kelso/pkg/gatewayid"
+	kelso "viakelso.com/kelso/sdk/go"
+	"viakelso.com/kelso/sdk/go/api"
+	"viakelso.com/kelso/sdk/go/dpop"
+)
+
+// Agents from the terminal (05 Delegation): `kelso agent token` registers an agent under this CLI's device, gives
+// it its own DPoP key and exchanges this login for a narrowed token family bound to that key, written as a separate
+// kelso config directory. The agent runs `kelso mcp` or `kelso call` with KELSO_CONFIG_DIR set to it. The directory
+// holds only the agent's own key and tokens; keeping this login's tokens and key away from the agent is up to where
+// it runs: an agent running as the same OS user can read this CLI's config directory too, so run it as another user
+// or in a sandbox when that matters.
+//
+// The defaults are narrow on purpose: --connections is required (`all` only when asked for by name) and the family
+// ends after agentTTL unless --ttl says otherwise.
+
+// agentScope is what an agent gets unless --scope narrows it: ops, the catalog and waiting on its approvals.
+const agentScope = "ops:read ops:write catalog:read approvals:wait"
+
+// agentTTL is how long an agent's token family lives without --ttl: the gateway ends it then, whatever its use.
+const agentTTL = 8 * time.Hour
+
+var agentColumns = []output.Column{
+	{Header: "ID", Path: "id"}, {Header: "NAME", Path: "name"}, {Header: "PARENT", Path: "parent"}, {Header: "CREATED", Path: "created_at"},
+}
+
+func init() {
+	register(&command{
+		name:    "agent token",
+		summary: "Register an agent with its own key and write a narrowed, expiring login for it to a config directory",
+		examples: []string{
+			"kelso agent token my-agent --connections github --ttl 1h --out ~/.config/kelso-agent",
+			"KELSO_CONFIG_DIR=~/.config/kelso-agent kelso mcp",
+			"kelso agent token triage --connections github,gmail --ops github.issue.list,google.message.list --ttl 8h --out ./agent",
+		},
+		spec: argv.Spec{Args: []argv.Arg{{Name: "name", Required: true}}, Flags: []argv.Flag{
+			{Name: "out", Kind: argv.String, Required: true, Help: "the agent's new config directory (created 0700; must not hold a login)"},
+			{Name: "connections", Kind: argv.String, Required: true, Help: "comma-separated connection labels the agent may use, or `all` for every connection you can use"},
+			{Name: "ops", Kind: argv.String, Help: "comma-separated op ids the agent may call (default: all); ops that look up state read through other ops, which must be listed too (GitHub writes need github.repo.get)"},
+			{Name: "ttl", Kind: argv.String, Help: "how long the agent's token family lives, a Go duration (default 8h; at most 168h and your own login's); " +
+				"its work session also ends after 24h without use (the gateway's default idle limit), and the agent's tokens with it"},
+			{Name: "scope", Kind: argv.String, Help: `space-separated scopes (default "` + agentScope + `")`},
+			{Name: "resource", Kind: argv.String, Values: []string{"both", "api", "mcp"}, Help: `families to issue: /v1 for kelso call, /mcp for kelso mcp (default "both")`},
+		}},
+		run: runAgentToken,
+	})
+	register(&command{
+		name:     "agent list",
+		summary:  "List the agents registered under your devices",
+		examples: []string{"kelso agent list", "kelso agent list --json"},
+		run:      runAgentList,
+	})
+	register(&command{
+		name:     "agent remove",
+		summary:  "Remove an agent and revoke its tokens",
+		examples: []string{"kelso agent remove triage", "kelso agent remove agt_… --json"},
+		spec:     argv.Spec{Args: []argv.Arg{{Name: "agent", Required: true}}},
+		run: func(ctx context.Context, inv *invocation) error {
+			s, err := inv.open()
+			if err != nil {
+				return err
+			}
+			ref := inv.str("agent")
+			id, err := idByName(ctx, ref, agentsNamed(s))
+			if err != nil {
+				return err
+			}
+			r, err := s.api().DeleteAgentWithResponse(ctx, id)
+			if err := check(r, err, http.StatusNoContent); err != nil {
+				return err
+			}
+			if id != ref {
+				inv.note("Removed %s (%s); its tokens are revoked.", output.Clean(ref), id)
+			} else {
+				inv.note("Removed %s; its tokens are revoked.", id)
+			}
+			return nil
+		},
+	})
+}
+
+// splitList splits a comma-separated flag, dropping empty items.
+func splitList(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// maxAgentTTL is the longest --ttl: the agent works in a work session of the same lifetime, and POST /v1/sessions
+// creates none longer than 7 days (the gateway's SessionMax default).
+const maxAgentTTL = 168 * time.Hour
+
+// agentConstraints is the kelso_constraints JSON of the flags and the family's lifetime.
+func agentConstraints(inv *invocation) (json.RawMessage, time.Duration, error) {
+	c := map[string]any{}
+	conns := splitList(inv.str("connections"))
+	switch {
+	case len(conns) == 0:
+		return nil, 0, clierr.Usage("--connections names the connections the agent may use (or `all`)")
+	case len(conns) == 1 && conns[0] == "all":
+		// every connection the login can use: no connection constraint
+	case slices.Contains(conns, "all"):
+		return nil, 0, clierr.Usage("--connections all stands alone")
+	default:
+		c["connections"] = conns
+	}
+	if v := splitList(inv.str("ops")); len(v) > 0 {
+		c["ops"] = v
+	}
+	ttl, v := agentTTL, "8h"
+	if f := inv.str("ttl"); f != "" {
+		d, err := time.ParseDuration(f)
+		if err != nil || d <= 0 {
+			return nil, 0, clierr.Usage("--ttl takes a duration like 1h")
+		}
+		if d > maxAgentTTL {
+			return nil, 0, clierr.Usage("--ttl is at most 168h: the agent's work session, which its tokens need, lasts at most 7 days")
+		}
+		ttl, v = d, f
+	}
+	c["ttl"] = v
+	b, err := json.Marshal(c)
+	return b, ttl, err
+}
+
+func runAgentToken(ctx context.Context, inv *invocation) error {
+	cons, ttl, err := agentConstraints(inv)
+	if err != nil {
+		return err
+	}
+	scope := agentScope
+	if v := strings.Join(strings.Fields(inv.str("scope")), " "); v != "" {
+		scope = v
+	}
+	var resources []string
+	switch inv.str("resource") {
+	case "api":
+		resources = []string{kelso.ResourceAPI}
+	case "mcp":
+		resources = []string{kelso.ResourceMCP}
+	default:
+		resources = []string{kelso.ResourceAPI, kelso.ResourceMCP}
+	}
+	dir, err := filepath.Abs(inv.str("out"))
+	if err != nil {
+		return clierr.Usage("--out: " + err.Error())
+	}
+	s, err := inv.open()
+	if err != nil {
+		return err
+	}
+	if same, _ := filepath.Abs(s.store.Dir); same == dir {
+		return clierr.Usage("--out is this CLI's own config directory; give the agent a directory of its own")
+	}
+	if err := inv.outsideUserConfig(dir); err != nil {
+		return err
+	}
+	out := config.Store{Dir: dir}
+	if _, err := out.Tokens().Load(ctx); !errors.Is(err, kelso.ErrSignedOut) {
+		if err == nil {
+			return clierr.New("conflict", clierr.ExitOther, output.Clean(dir)+" already holds a login",
+				"choose another --out, or remove the agent's old directory first")
+		}
+		return configError(err)
+	}
+	// The agent always gets a fresh key. A dpop-key.pem left in the directory by an earlier attempt makes
+	// ChooseKeystore pick the file keystore, and the new key replaces that file.
+	ks := config.ChooseKeystore(out, inv.env.Getenv)
+	key, err := dpop.Generate()
+	if err != nil {
+		return err
+	}
+
+	ar, err := s.api().CreateAgentWithResponse(ctx, &api.CreateAgentParams{}, api.CreateAgentJSONRequestBody{Name: inv.str("name"), Jkt: key.Thumbprint()})
+	if err := check(ar, err, http.StatusCreated); err != nil {
+		return err
+	}
+	agent := ar.JSON201
+	start := inv.env.Now()
+	// Anything failing from here leaves a registered agent: remove it (revoking any family already issued), and say
+	// how if that fails too.
+	fail := func(e error) error {
+		dr, derr := s.api().DeleteAgentWithResponse(ctx, agent.Id)
+		if derr = check(dr, derr, http.StatusNoContent); derr != nil {
+			inv.note("Agent %s was registered but not set up; remove it with `kelso agent remove %s` (%v).", agent.Id, agent.Id, derr)
+		} else {
+			inv.note("Agent %s was registered but not set up; it is removed again.", agent.Id)
+		}
+		return e
+	}
+
+	// The agent's families work in one new work session (05 Work sessions: only a user or device starts one). The
+	// device creates it, so both families (one per resource) are in its lineage and may join it. Without a session
+	// the agent's reads raise no taint, and reading a subscription's events is refused (insufficient_scope session).
+	// The agent gets a session of its own, never the device's (a device login has none to share anyway).
+	sttl := ttl.String()
+	sr, err := s.api().CreateSessionWithResponse(ctx, &api.CreateSessionParams{}, api.CreateSessionJSONRequestBody{Ttl: &sttl})
+	if err := check(sr, err, http.StatusCreated); err != nil {
+		return fail(err)
+	}
+	session, sessionEnd := sr.JSON201.Id, sr.JSON201.ExpiresAt
+	// From here a failure also closes the new session, so nothing is left open for a family that never came.
+	failRegistered := fail
+	fail = func(e error) error {
+		cr, cerr := s.api().CloseSessionWithResponse(ctx, session)
+		if cerr = check(cr, cerr, http.StatusNoContent); cerr != nil {
+			inv.note("The agent's work session %s is still open; it ends by itself at %s (%v).", session,
+				sessionEnd.UTC().Format(time.RFC3339), cerr)
+		}
+		return failRegistered(e)
+	}
+	toks := &kelso.Tokens{Access: map[string]kelso.AccessToken{}}
+	for i, res := range resources {
+		t, err := s.client.ExchangeForAgent(ctx, kelso.AgentExchange{Agent: agent.Id, AgentKey: key, Resource: res, Scope: scope,
+			Constraints: cons, Session: session})
+		if err != nil {
+			return fail(clierr.New("exchange_failed", clierr.ExitOther, "the token exchange for the agent failed: "+output.Clean(err.Error()),
+				"check --connections, --ops, --scope and --ttl against your own login"))
+		}
+		toks.Access[res] = t.Access[res]
+		if i == 0 {
+			toks.Refresh, toks.Session = t.Refresh, t.Session
+		} else {
+			// The second family is kept as an exchanged one; the SDK refreshes it on its own (05 Resource exchange).
+			toks.Exchanged = map[string]string{res: t.Refresh}
+		}
+	}
+
+	cfg := &config.Config{Gateway: s.cfg.Gateway, GatewayIdentity: s.cfg.GatewayIdentity, TLSBindingOnly: s.cfg.TLSBindingOnly,
+		ClientID: s.cfg.ClientID, Pins: s.cfg.Pins, AuditOrigin: s.cfg.AuditOrigin, AuditKeys: s.cfg.AuditKeys}
+	if err := out.Save(cfg); err != nil {
+		return fail(configError(err))
+	}
+	if err := ks.Save(key); err != nil {
+		return fail(clierr.New("config", clierr.ExitOther, "cannot store the agent's key: "+output.Clean(err.Error()), ""))
+	}
+	if err := out.Tokens().Update(ctx, func(*kelso.Tokens) (*kelso.Tokens, error) { return toks, nil }); err != nil {
+		if errors.Is(err, fs.ErrPermission) || errors.Is(err, config.ErrPermissions) {
+			return fail(configError(err))
+		}
+		return fail(err)
+	}
+
+	// The family's ceiling: the gateway ends it ttl after the exchange (or earlier, with the parent login), and the
+	// tokens stop working when the work session ends, whichever comes first.
+	expires := start.Add(ttl)
+	if sessionEnd.Before(expires) {
+		expires = sessionEnd
+	}
+	expires = expires.UTC().Truncate(time.Second)
+	inv.note("Agent %s (%s) can sign in from %s; its tokens are bound to its own key (%s).", agent.Id, output.Clean(agent.Name), output.Clean(dir), ks.Name())
+	inv.note("Its tokens end at %s at the latest, or after 24h without use (its work session's idle limit, the gateway's default). Run it with KELSO_CONFIG_DIR=%s, e.g. `kelso mcp` or `kelso call …`; remove it with `kelso agent remove %s`.",
+		expires.Format(time.RFC3339), output.Clean(dir), agent.Id)
+	return inv.print(map[string]any{"agent": agent, "config_dir": dir, "scope": scope, "constraints": cons,
+		"resources": resources, "expires_at": expires, "session": session}, nil)
+}
+
+// agentsNamed lists the agents registered under the caller for idByName.
+func agentsNamed(s *session) named[api.Agent] {
+	return named[api.Agent]{what: "agent", prefix: "agt_", list: "kelso agent list",
+		page: func(ctx context.Context, cursor *string) ([]api.Agent, *string, bool, error) {
+			r, err := s.api().ListAgentsWithResponse(ctx, &api.ListAgentsParams{Cursor: cursor})
+			if err := check(r, err, http.StatusOK); err != nil {
+				return nil, nil, false, err
+			}
+			return r.JSON200.Items, r.JSON200.Next, r.JSON200.Complete, nil
+		},
+		ref: func(a api.Agent) (string, string) { return a.Id, a.Name },
+	}
+}
+
+func runAgentList(ctx context.Context, inv *invocation) error {
+	s, err := inv.open()
+	if err != nil {
+		return err
+	}
+	n := agentsNamed(s)
+	all := []api.Agent{}
+	var cursor *string
+	for {
+		items, next, complete, err := n.page(ctx, cursor)
+		if err != nil {
+			return err
+		}
+		all = append(all, items...)
+		if complete || next == nil || len(all) > 10000 {
+			break
+		}
+		cursor = next
+	}
+	return inv.print(all, agentColumns)
+}
+
+// agentLoginFormat is the login file the web admin hands out for an agent (web/apps/admin/src/lib/agent-login.ts).
+const agentLoginFormat = "kelso-agent-login/1"
+
+// maxLoginFile bounds the login file read.
+const maxLoginFile = 64 << 10
+
+// agentLoginFile is the web admin's agent login: the agent's key and its refresh tokens, once.
+type agentLoginFile struct {
+	Format          string                    `json:"format"`
+	Gateway         string                    `json:"gateway"`
+	GatewayIdentity string                    `json:"gateway_identity"`
+	Agent           struct{ ID, Name string } `json:"agent"`
+	Key             string                    `json:"key"`
+	RefreshTokens   map[string]string         `json:"refresh_tokens"`
+	Session         string                    `json:"session"`
+	Scopes          []string                  `json:"scopes"`
+	Connections     []string                  `json:"connections"`
+	ExpiresAt       time.Time                 `json:"expires_at"`
+}
+
+func init() {
+	register(&command{
+		name:    "agent import",
+		summary: "Set up an agent's config directory from a login file made in the web admin (Connect a CLI or agent)",
+		examples: []string{
+			"kelso agent import kelso-agent-triage.json --out ~/.config/kelso-agent-triage",
+			"KELSO_CONFIG_DIR=~/.config/kelso-agent-triage kelso mcp",
+		},
+		spec: argv.Spec{Args: []argv.Arg{{Name: "file", Required: true}}, Flags: []argv.Flag{
+			{Name: "out", Kind: argv.String, Required: true, Help: "the agent's new config directory (created 0700; must not hold a login)"},
+			{Name: "gateway-identity", Kind: argv.String, Help: "the gateway identity (kelso-gw:…) to pin, when the file names none or to confirm it"},
+		}},
+		run: runAgentImport,
+	})
+}
+
+func runAgentImport(ctx context.Context, inv *invocation) error {
+	b, err := readFileLimit(inv.str("file"), maxLoginFile)
+	if err != nil {
+		return err
+	}
+	var f agentLoginFile
+	if err := json.Unmarshal(b, &f); err != nil || f.Format != agentLoginFormat {
+		return clierr.Usage("not a kelso agent login file (" + agentLoginFormat + ")")
+	}
+	// A browser saves the file with the user's default mode, so this warns rather than refuses.
+	if st, err := os.Stat(inv.str("file")); err == nil && runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
+		inv.note("Warning: other users of this host may be able to read %s, which holds the agent's key and tokens. "+
+			"If one could have, revoke the agent and make a new login.", output.Clean(inv.str("file")))
+	}
+	gw := trimBase(f.Gateway)
+	if gw == "" || validGatewayURL(gw) != nil {
+		return clierr.Usage("the login file names an invalid gateway")
+	}
+	gw = canonicalGateway(gw)
+	der, err := base64.RawURLEncoding.DecodeString(f.Key)
+	if err != nil {
+		return clierr.Usage("the login file's key is malformed")
+	}
+	key, err := dpop.ParsePKCS8(der)
+	if err != nil {
+		return clierr.Usage("the login file's key is not a P-256 key")
+	}
+	toks := &kelso.Tokens{Session: f.Session}
+	switch {
+	case f.RefreshTokens[kelso.ResourceAPI] != "":
+		toks.Refresh = f.RefreshTokens[kelso.ResourceAPI]
+		if rt := f.RefreshTokens[kelso.ResourceMCP]; rt != "" {
+			toks.Exchanged = map[string]string{kelso.ResourceMCP: rt}
+		}
+	case f.RefreshTokens[kelso.ResourceMCP] != "":
+		toks.Refresh = f.RefreshTokens[kelso.ResourceMCP]
+	default:
+		return clierr.Usage("the login file holds no refresh token")
+	}
+	if !f.ExpiresAt.IsZero() && !inv.env.Now().Before(f.ExpiresAt) {
+		return clierr.New("expired", clierr.ExitOther, "this agent login ended at "+f.ExpiresAt.UTC().Format(time.RFC3339), "make a new one in the web admin")
+	}
+
+	// The identity to pin: the flag, else this CLI's own pin for the same gateway, else the file's. Two that
+	// disagree stop the import: one of them is not this gateway.
+	var ids []string
+	if v := inv.str("gateway_identity"); v != "" {
+		ids = append(ids, v)
+	}
+	st, err := inv.configStore()
+	if err != nil {
+		return err
+	}
+	own, err := st.Load()
+	if err != nil {
+		return configError(err)
+	}
+	same := own.Gateway != "" && canonicalGateway(own.Gateway) == gw
+	if same && own.GatewayIdentity != "" {
+		ids = append(ids, own.GatewayIdentity)
+	}
+	if f.GatewayIdentity != "" {
+		ids = append(ids, f.GatewayIdentity)
+	}
+	var gid []byte
+	for _, v := range ids {
+		g, err := gatewayid.ParseFingerprint(v)
+		if err != nil {
+			return clierr.Usage("invalid gateway identity " + output.Clean(v))
+		}
+		if gid != nil && !gatewayid.EqualGID(gid, g) {
+			return clierr.New("gateway_mismatch", clierr.ExitDenied, "the login file's gateway identity differs from the one you pinned or gave",
+				"don't use this file; make a new login in the web admin of your gateway")
+		}
+		gid = g
+	}
+	if gid == nil && isHTTPS(gw) {
+		return clierr.Usage("the login file names no gateway identity; pass --gateway-identity kelso-gw:… from the gateway operator")
+	}
+
+	dir, err := filepath.Abs(inv.str("out"))
+	if err != nil {
+		return clierr.Usage("--out: " + err.Error())
+	}
+	if same, _ := filepath.Abs(st.Dir); same == dir {
+		return clierr.Usage("--out is this CLI's own config directory; give the agent a directory of its own")
+	}
+	if err := inv.outsideUserConfig(dir); err != nil {
+		return err
+	}
+	out := config.Store{Dir: dir}
+	if _, err := out.Tokens().Load(ctx); !errors.Is(err, kelso.ErrSignedOut) {
+		if err == nil {
+			return clierr.New("conflict", clierr.ExitOther, output.Clean(dir)+" already holds a login",
+				"choose another --out, or remove the agent's old directory first")
+		}
+		return configError(err)
+	}
+	cfg := &config.Config{Gateway: gw}
+	if gid != nil {
+		cfg.GatewayIdentity = gatewayid.Fingerprint(gid)
+	}
+	if same {
+		cfg.ClientID, cfg.TLSBindingOnly, cfg.Pins, cfg.AuditOrigin, cfg.AuditKeys = own.ClientID, own.TLSBindingOnly, own.Pins, own.AuditOrigin, own.AuditKeys
+	}
+	if err := out.Save(cfg); err != nil {
+		return configError(err)
+	}
+	ks := config.ChooseKeystore(out, inv.env.Getenv)
+	if err := ks.Save(key); err != nil {
+		return clierr.New("config", clierr.ExitOther, "cannot store the agent's key: "+output.Clean(err.Error()), "")
+	}
+	if err := out.Tokens().Update(ctx, func(*kelso.Tokens) (*kelso.Tokens, error) { return toks, nil }); err != nil {
+		return configError(err)
+	}
+	inv.note("Agent %s (%s) can sign in from %s; its key is in %s.", output.Clean(f.Agent.ID), output.Clean(f.Agent.Name), output.Clean(dir), ks.Name())
+	inv.note("Its login ends at %s. Delete %s now: it holds the same key and tokens.", f.ExpiresAt.UTC().Format(time.RFC3339), output.Clean(inv.str("file")))
+	inv.note("Run it with KELSO_CONFIG_DIR=%s, e.g. `kelso mcp`; check it with `KELSO_CONFIG_DIR=%s kelso whoami`.", output.Clean(dir), output.Clean(dir))
+	return inv.print(map[string]any{"agent": map[string]string{"id": f.Agent.ID, "name": f.Agent.Name}, "config_dir": dir,
+		"scopes": f.Scopes, "connections": f.Connections, "expires_at": f.ExpiresAt, "gateway": gw, "gateway_identity": cfg.GatewayIdentity}, nil)
+}

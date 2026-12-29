@@ -1,0 +1,132 @@
+// Package storetest holds test-only inspection and seeding for packages outside the store, for rows no production
+// query reads or writes. It never ships: only _test.go files import it.
+//
+// It opens its own pool from a DSN (conformance/testkit's AppDSN, the gateway's role) and runs each statement in a
+// transaction with kelso.workspace set, under row-level security like store.WithWorkspace. Every statement lives here,
+// inside gateway/internal/store, so tests elsewhere hold no SQL.
+package storetest
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"viakelso.com/kelso/gateway/internal/core/ids"
+)
+
+// DB is a test's own pool on the gateway's role.
+type DB struct {
+	t    testing.TB
+	pool *pgxpool.Pool
+}
+
+// Open opens a pool of at most two connections on dsn, closed when the test ends.
+func Open(t testing.TB, dsn string) *DB {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 2
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return &DB{t: t, pool: pool}
+}
+
+// workspace runs fn in a transaction of ten.
+func (d *DB) workspace(wsp ids.WorkspaceID, fn func(tx pgx.Tx) error) {
+	d.t.Helper()
+	ctx := context.Background()
+	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT set_config('kelso.workspace', $1, true)`, string(wsp)); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func (d *DB) count(wsp ids.WorkspaceID, sql string, args ...any) int {
+	d.t.Helper()
+	var n int
+	d.workspace(wsp, func(tx pgx.Tx) error { return tx.QueryRow(context.Background(), sql, args...).Scan(&n) })
+	return n
+}
+
+// Backends counts the connections of this DSN's role and application_name other than the asking one: the event
+// queue's listener (LISTEN kelso_events), the busy ones (active, not LISTEN), and all of them. A test gives its
+// pools their own application_name so that other tests sharing the server don't count.
+func (d *DB) Backends() (listeners, busy, total int) {
+	d.t.Helper()
+	err := d.pool.QueryRow(context.Background(), `
+		SELECT count(*) FILTER (WHERE query LIKE 'LISTEN %kelso_events%'),
+		       count(*) FILTER (WHERE state = 'active' AND query NOT LIKE 'LISTEN%'),
+		       count(*)
+		FROM pg_stat_activity
+		WHERE usename = current_user AND application_name = current_setting('application_name')
+		  AND pid <> pg_backend_pid()`).Scan(&listeners, &busy, &total)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return listeners, busy, total
+}
+
+// QueuedEvents counts the workspace's queued events of the subscriptions subs plus those with the ids events.
+func (d *DB) QueuedEvents(wsp ids.WorkspaceID, subs, events []string) int {
+	d.t.Helper()
+	return d.count(wsp, `SELECT count(*) FROM event_queue
+		WHERE workspace_id = $1 AND (subscription_id = ANY($2::text[]) OR event_id = ANY($3::text[]))`,
+		string(wsp), subs, events)
+}
+
+// Subscriptions counts the workspace's subscriptions among ids.
+func (d *DB) Subscriptions(wsp ids.WorkspaceID, subIDs []string) int {
+	d.t.Helper()
+	return d.count(wsp, `SELECT count(*) FROM subscriptions WHERE workspace_id = $1 AND id = ANY($2::text[])`,
+		string(wsp), subIDs)
+}
+
+// EventBodies returns every queued ciphertext of the workspace.
+func (d *DB) EventBodies(wsp ids.WorkspaceID) [][]byte {
+	d.t.Helper()
+	var out [][]byte
+	d.workspace(wsp, func(tx pgx.Tx) error {
+		rows, err := tx.Query(context.Background(), `SELECT body_enc FROM event_queue WHERE workspace_id = $1`, string(wsp))
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, pgx.RowTo[[]byte])
+		return err
+	})
+	return out
+}
+
+// SubscriptionRows returns every subscription row of the workspace as text, wrapped keys included.
+func (d *DB) SubscriptionRows(wsp ids.WorkspaceID) string {
+	d.t.Helper()
+	var s string
+	d.workspace(wsp, func(tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(),
+			`SELECT coalesce(string_agg(s::text, ','), '') FROM subscriptions s WHERE s.workspace_id = $1`, string(wsp)).Scan(&s)
+	})
+	return s
+}
+
+// SeedSource inserts a minimal source row on an existing connection (sources proper belong to the watches).
+func (d *DB) SeedSource(wsp ids.WorkspaceID, id, connection, kind, root string, exp time.Time) {
+	d.t.Helper()
+	d.workspace(wsp, func(tx pgx.Tx) error {
+		_, err := tx.Exec(context.Background(), `INSERT INTO sources (workspace_id, id, connection_id, kind, args, args_hash,
+			root_principal_id, cap_s, min_s, max_s, exp) VALUES ($1, $2, $3, $4, '\x01', '\x01', $5, 60, 30, 60, $6)`,
+			string(wsp), id, connection, kind, root, exp)
+		return err
+	})
+}

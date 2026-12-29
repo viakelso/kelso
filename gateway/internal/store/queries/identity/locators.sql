@@ -1,0 +1,16 @@
+-- Credential locators (29 How a request names its workspace): the workspace of an opaque credential by its public id,
+-- never a secret or its hash. Written in the same request as the credential, after the workspace side; looked up before
+-- the secret is checked, inside the located workspace only.
+
+-- name: InsertCredentialLocator :exec
+INSERT INTO credential_locators (kind, public_id, workspace_id, expires_at)
+VALUES (@kind, @public_id, @workspace_id, sqlc.narg('expires_at')::timestamptz);
+
+-- name: GetCredentialLocator :one
+SELECT * FROM credential_locators WHERE kind = @kind AND public_id = @public_id;
+
+-- name: DeleteCredentialLocator :execrows
+DELETE FROM credential_locators WHERE kind = @kind AND public_id = @public_id;
+
+-- name: SweepCredentialLocators :execrows
+DELETE FROM credential_locators WHERE expires_at IS NOT NULL AND expires_at < @before::timestamptz;

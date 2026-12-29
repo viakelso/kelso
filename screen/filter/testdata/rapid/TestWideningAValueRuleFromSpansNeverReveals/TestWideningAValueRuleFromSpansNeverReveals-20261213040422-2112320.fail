@@ -1,0 +1,108 @@
+# 2026/12/13 04:04:22.284087 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw items: 2
+# 2026/12/13 04:04:22.284099 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw words: []string{}
+# 2026/12/13 04:04:22.284104 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw subject: []string{}
+# 2026/12/13 04:04:22.284107 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw from: "alice@corp.example"
+# 2026/12/13 04:04:22.284112 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw label: "inbox"
+# 2026/12/13 04:04:22.284116 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw words: []string{}
+# 2026/12/13 04:04:22.284118 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw subject: []string{"482913"}
+# 2026/12/13 04:04:22.284123 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw from: "noreply@accounts.example"
+# 2026/12/13 04:04:22.284126 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw label: "inbox"
+# 2026/12/13 04:04:22.284134 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw r: 0
+# 2026/12/13 04:04:22.284135 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw keeps: 2
+# 2026/12/13 04:04:22.284137 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k0-kind: 1
+# 2026/12/13 04:04:22.284138 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k0-re-glob: false
+# 2026/12/13 04:04:22.284139 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k0-re: "plainword\\w+"
+# 2026/12/13 04:04:22.284141 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k0-and-from: false
+# 2026/12/13 04:04:22.284141 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k0-action: "keep"
+# 2026/12/13 04:04:22.284144 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k0-unit: ""
+# 2026/12/13 04:04:22.284146 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k0-sinks: 1
+# 2026/12/13 04:04:22.284148 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k0-kindonly: false
+# 2026/12/13 04:04:22.284150 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k1-kind: 2
+# 2026/12/13 04:04:22.284151 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k1-from: "noreply@*"
+# 2026/12/13 04:04:22.284152 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k1-and-value: 1
+# 2026/12/13 04:04:22.284153 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k1-and-from: false
+# 2026/12/13 04:04:22.284154 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k1-action: "keep"
+# 2026/12/13 04:04:22.284155 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k1-unit: ""
+# 2026/12/13 04:04:22.284156 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k1-sinks: 1
+# 2026/12/13 04:04:22.284157 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k1-kindonly: false
+# 2026/12/13 04:04:22.284158 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k1-value-glob: false
+# 2026/12/13 04:04:22.284159 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw k1-value: "\\d{6}"
+# 2026/12/13 04:04:22.284161 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw v-re: "\\d{6}"
+# 2026/12/13 04:04:22.284162 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw v-action: "drop"
+# 2026/12/13 04:04:22.284163 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw v-from: false
+# 2026/12/13 04:04:22.284164 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw at: 0
+# 2026/12/13 04:04:22.284166 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw lock: false
+# 2026/12/13 04:04:22.284168 [TestWideningAValueRuleFromSpansNeverReveals] [rapid] draw unit: "field"
+# 2026/12/13 04:04:22.284669 [TestWideningAValueRuleFromSpansNeverReveals] the narrower configuration shows "482913", which the old one hid
+# 
+v0.4.8#3916088850205912427
+0x0
+0x0
+0x1
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0xccccccccccccd
+0x6b74f03291620
+0x5
+0x0
+0x0
+0x1
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x38e38e38e38e4
+0x2
+0x0
+0x0
+0x1
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x1
+0x0
+0x0
+0x38e38e38e38e4
+0x2
+0x0
+0x1
+0x0
+0x0
+0x1
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x1
+0x0
+0x0
+0x0
+0x1
+0x0
+0x1
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0

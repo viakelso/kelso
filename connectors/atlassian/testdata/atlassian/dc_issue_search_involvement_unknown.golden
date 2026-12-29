@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.involvement: must be one of assignee, reporter, watcher, mentioned"
+  },
+  "input": {
+    "involvement": "commenter"
+  },
+  "op": "atlassian.jira.issue.search@1",
+  "requests": []
+}

@@ -1,0 +1,49 @@
+{
+  "args": {
+    "iid": 1,
+    "name": "tada",
+    "project": 42
+  },
+  "input": {
+    "iid": 1,
+    "name": "tada",
+    "project": 42
+  },
+  "op": "gitlab.mr.react@1",
+  "outputs": [
+    {
+      "created_at": "2026-01-15T09:30:00.000Z",
+      "id": 9100013,
+      "name": "tada",
+      "user": "kelso-gl"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Visible to everyone who can see the merge request."
+    ],
+    "text": "React :tada: to merge request !1 of project 42"
+  },
+  "requests": [
+    {
+      "body": {
+        "name": "tada"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1/award_emoji"
+    }
+  ],
+  "summary": "React :tada: to merge request !1 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

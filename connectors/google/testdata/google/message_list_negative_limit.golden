@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.limit: below the minimum 0"
+  },
+  "input": {
+    "limit": -1
+  },
+  "op": "google.message.list@1",
+  "requests": []
+}

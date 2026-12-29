@@ -1,0 +1,61 @@
+{
+  "args": {
+    "page": "1002",
+    "space": "98305"
+  },
+  "input": {
+    "page": "1002",
+    "space": "98305"
+  },
+  "op": "atlassian.confluence.page.comment.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "author_id": "712020:00000000-0000-4000-8000-000000000002",
+          "body": "<p>Do we tag before or after the freeze?</p>",
+          "created": "2026-01-13T12:00:00.000Z",
+          "id": "2001",
+          "version": 1
+        },
+        {
+          "author_id": "712020:00000000-0000-4000-8000-000000000001",
+          "body": "<p>After the freeze.</p>",
+          "created": "2026-01-13T12:30:00.000Z",
+          "id": "2002",
+          "version": 1
+        }
+      ],
+      "page_id": "1002",
+      "space_id": "98305"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1002"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1002/footer-comments?body-format=storage&limit=25"
+    }
+  ],
+  "summary": "List comments on Confluence page 1002 in space 98305",
+  "targets": {
+    "page": [
+      "1002"
+    ],
+    "space": [
+      "98305"
+    ]
+  }
+}

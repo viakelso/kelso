@@ -1,0 +1,16 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.commit_id: is required"
+  },
+  "input": {
+    "body": "x",
+    "event": "COMMENT",
+    "name": "site",
+    "number": 2,
+    "owner": "kelso-test"
+  },
+  "op": "github.pull.review.create@1",
+  "requests": []
+}

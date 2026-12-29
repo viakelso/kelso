@@ -1,0 +1,28 @@
+{
+  "args": {
+    "page": "b1000000-0000-4000-8000-000000000004"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "not found, or not shared with the integration",
+    "status": 404
+  },
+  "input": {
+    "page": "b1000000-0000-4000-8000-000000000004"
+  },
+  "op": "notion.block.list@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://api.notion.com/v1/pages/b1000000-0000-4000-8000-000000000004"
+    }
+  ],
+  "summary": "Read the content of Notion page b1000000-0000-4000-8000-000000000004 (block –)",
+  "targets": {
+    "page": [
+      "b1000000-0000-4000-8000-000000000004"
+    ]
+  }
+}

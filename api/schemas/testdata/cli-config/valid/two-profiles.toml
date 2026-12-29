@@ -1,0 +1,30 @@
+# 24 Examples: two profiles for one folder, plus every optional key.
+skills_dir = "~/.agents/skills"
+
+[profile.acme]
+gateway = "https://kelso.acme.example"
+workspace = "acme"
+note = "The full profile."
+pin = ["github.issue.get", "atlassian.jira.issue.comment.create"]
+budget = 8000
+focus = { services = ["atlassian", "github"], ops = ["*"] }
+
+[profile.acme.accounts.github]
+default = "github-acme"
+
+[profile.acme-ro]
+kind = "child"
+parent = "acme"
+connections = ["jira-acme", "github-acme"]
+ops = ["*.get", "*.list", "*.search"]
+ttl = "8h"
+
+[[folder]]
+path = "~/work/acme/"
+profiles = ["acme-ro", "acme"]
+default = "acme-ro"
+note = "ACME client work. Read freely; writes go through the person, with --profile acme."
+read_roots = ["~/shared/specs"]
+pin = ["atlassian.jira.issue.get"]
+budget = 3000
+focus = { accounts = ["github@github-acme"], ops = ["github.issue.*", "atlassian.jira.*"] }

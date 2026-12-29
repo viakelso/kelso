@@ -1,0 +1,28 @@
+{
+  "args": {
+    "user": "U0OUTSIDER"
+  },
+  "input": {
+    "user": "U0OUTSIDER"
+  },
+  "op": "slack.dm.get@1",
+  "outputs": [
+    {
+      "channel": "D0KELSODM1",
+      "user": "U0OUTSIDER"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.list?limit=1000&types=im"
+    }
+  ],
+  "summary": "Find the Slack direct conversation with user U0OUTSIDER",
+  "targets": {
+    "user": [
+      "U0OUTSIDER"
+    ]
+  }
+}

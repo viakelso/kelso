@@ -1,0 +1,20 @@
+# Setup guide for the mail connector: what the admin's connection page (Credential) shows for its auth variant of
+# v1.yaml. Display only: it is not part of the manifest the broker enforces. See api/manifests/setup.go.
+connector: mail
+variants:
+  - variant: password
+    title: Connect a mailbox with its IMAP password
+    secret:
+      asks: "the mailbox's password for IMAP and SMTP: an app password where the provider has them, or the Proton Mail Bridge password"
+      where: "your mail provider's account security page (app passwords), or the Bridge app's mailbox settings"
+      link: { label: "RFC 9051 (IMAP)", url: "https://www.rfc-editor.org/rfc/rfc9051" }
+    steps:
+      - text: "Fill in the connection's settings: imap_host (and imap_port and imap_tls when they are not 993 and implicit TLS), login, and smtp_host (with smtp_port and smtp_tls when not 465 and implicit TLS) if kelso should send mail. Your provider's help names them; kelso keeps no list of providers, and the owner confirms every mail host."
+      - text: "Use an app password where the provider offers one (Gmail and Fastmail need two-step verification first, iCloud calls it an app-specific password): it reaches mail only and can be revoked on its own. An account password works where the provider allows IMAP with it."
+        link: { label: "Gmail app passwords", url: "https://support.google.com/accounts/answer/185833" }
+      - text: "Proton Mail: run Proton Mail Bridge on the broker's machine and connect to 127.0.0.1 with the ports, the login and the password Bridge shows for the mailbox (imap_tls and smtp_tls starttls). Bridge uses its own certificate: export it from Bridge's settings and set tls_pin to its SPKI hash: sha256/ followed by the output of openssl x509 -in cert.pem -noout -pubkey | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64. The broker connects to the loopback address only when its local operator allows the host. Mail through Bridge follows the same rules as every other server."
+        link: { label: "Proton Mail Bridge", url: "https://proton.me/mail/bridge" }
+      - text: "To give kelso only the mail you choose, connect a mailbox you made for it alone as an intake connection: forward the chosen mail to it with your main mailbox's filters, set trusted_authserv_id (the receiving server's name in its Authentication-Results headers) and forwarders (the address of the mailbox that forwards, such as you@gmail.com; a domain only when every server of it is yours) and forwarder_sealers (the domain that seals your provider's forwards, such as google.com, for the original sender's authentication), give the connection read access, set folders to INBOX and leave smtp_host empty. Mail that didn't come through a forwarder is held by default (unverified)."
+      - text: Paste the password below, or set it on the broker host with this command (the password on standard input), which is safer.
+        show: token_command
+    after: "The broker signs in to the IMAP server (and the submission server, when set) with the password and pins the account as the login at the IMAP host. Reading never marks mail as read. Message ids are refs (folder/uidvalidity/uid) that never name another message; when a server rebuilds a folder, its old refs read as not found."

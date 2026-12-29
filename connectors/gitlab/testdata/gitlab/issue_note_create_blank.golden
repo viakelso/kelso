@@ -1,0 +1,48 @@
+{
+  "args": {
+    "body": "   ",
+    "iid": 1,
+    "project": 42
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "service",
+    "message": "note: can't be blank",
+    "status": 400
+  },
+  "input": {
+    "body": "   ",
+    "iid": 1,
+    "project": 42
+  },
+  "op": "gitlab.issue.note.create@1",
+  "preview": {
+    "after": "   ",
+    "risk_notes": [
+      "Visible to everyone who can see the issue; GitLab notifies its participants."
+    ],
+    "text": "Comment on issue #1 of project 42"
+  },
+  "requests": [
+    {
+      "body": {
+        "body": "   "
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 400,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/1/notes"
+    }
+  ],
+  "summary": "Comment on issue #1 of GitLab project 42: \"–\"",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

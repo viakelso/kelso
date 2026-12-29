@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.issue: longer than 26 characters"
+  },
+  "input": {
+    "issue": "00000000-0000-4000-8006-000000000001"
+  },
+  "op": "linear.issue.get@1",
+  "requests": []
+}

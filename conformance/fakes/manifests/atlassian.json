@@ -1,0 +1,1950 @@
+{
+  "account": {
+    "id": "/self",
+    "label": "/displayName",
+    "probe": {
+      "method": "GET",
+      "path": "/myself"
+    }
+  },
+  "auth": {
+    "variants": [
+      {
+        "id": "cloud_token",
+        "kind": "basic"
+      },
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "server_pat",
+        "kind": "bearer"
+      }
+    ]
+  },
+  "contract": 1,
+  "fence": {
+    "default": [
+      "https://kelso-test.atlassian.net/rest/api/2/",
+      "https://kelso-test.atlassian.net/rest/api/3/",
+      "https://kelso-test.atlassian.net/rest/agile/1.0/",
+      "https://kelso-test.atlassian.net/wiki/rest/api/",
+      "https://kelso-test.atlassian.net/wiki/api/v2/",
+      "https://mcp.atlassian.com/v2/mcp",
+      "https://kelso-test.atlassian.net/wiki/download/attachments/"
+    ],
+    "mcp": [
+      "https://mcp.atlassian.com/v2/mcp",
+      "https://auth.atlassian.com/oauth/token",
+      "https://auth.atlassian.com/VCeDsk8ZHncYF1g234fKtc4lNipbBhu3/dcr/register"
+    ]
+  },
+  "files": {
+    "hosts": [
+      {
+        "cred": "none",
+        "host": "api.media.atlassian.com",
+        "id": "atlassian-media"
+      }
+    ],
+    "max_hops": 2,
+    "max_upload_bytes": 104857600
+  },
+  "headers": {
+    "request": [
+      "Accept",
+      "X-Atlassian-Token"
+    ],
+    "response": [
+      "Retry-After",
+      "X-RateLimit-Limit",
+      "X-RateLimit-Remaining",
+      "X-RateLimit-Reset",
+      "X-Seraph-LoginReason"
+    ]
+  },
+  "id": "atlassian",
+  "limits": {
+    "max_request_bytes": 262144,
+    "max_response_bytes": 4194304
+  },
+  "mcp": {
+    "url": "https://mcp.atlassian.com/v2/mcp",
+    "variants": [
+      "cloud_token"
+    ]
+  },
+  "ops": [
+    {
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "atlassian.jira.user.get",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/myself"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "pii": {
+          "name": "person"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "atlassian.jira.user.lookup",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/user"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].name"
+        ],
+        "scope": {
+          "project": "items[*].id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.jira.project.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "atlassian.jira.project"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/project/search"
+        },
+        {
+          "method": "GET",
+          "path": "/project"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "name",
+          "description",
+          "issue_types[*].name"
+        ],
+        "scope": {
+          "project": "id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.jira.project.get",
+      "identity": {
+        "id": "/id",
+        "type": "atlassian.jira.project"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/project/{project}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].description": "items[*].reporter.id",
+          "items[*].mentions[*]": "items[*].reporter.id",
+          "items[*].summary": "items[*].reporter.id"
+        },
+        "free_text": [
+          "items[*].summary",
+          "items[*].description",
+          "items[*].labels[*]",
+          "items[*].assignee.name",
+          "items[*].reporter.name",
+          "items[*].subtasks[*].summary",
+          "items[*].mentions[*]"
+        ],
+        "pii": {
+          "items[*].assignee.name": "person",
+          "items[*].mentions[*]": "person",
+          "items[*].reporter.name": "person"
+        },
+        "scope": {
+          "project": "items[*].project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.jira.issue.search",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "atlassian.jira.issue"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/search/jql"
+        },
+        {
+          "method": "GET",
+          "path": "/search"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "description": "reporter.id",
+          "mentions[*]": "reporter.id",
+          "summary": "reporter.id"
+        },
+        "free_text": [
+          "summary",
+          "description",
+          "labels[*]",
+          "assignee.name",
+          "reporter.name",
+          "subtasks[*].summary",
+          "mentions[*]"
+        ],
+        "pii": {
+          "assignee.name": "person",
+          "mentions[*]": "person",
+          "reporter.name": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.jira.issue.get",
+      "identity": {
+        "id": "/id",
+        "type": "atlassian.jira.issue",
+        "version": "/updated",
+        "version_order": "time"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/issue/{issue}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].description": "items[*].reporter.id",
+          "items[*].mentions[*]": "items[*].reporter.id",
+          "items[*].summary": "items[*].reporter.id"
+        },
+        "free_text": [
+          "items[*].summary",
+          "items[*].description",
+          "items[*].labels[*]",
+          "items[*].assignee.name",
+          "items[*].reporter.name",
+          "items[*].subtasks[*].summary",
+          "items[*].mentions[*]"
+        ],
+        "pii": {
+          "items[*].assignee.name": "person",
+          "items[*].mentions[*]": "person",
+          "items[*].reporter.name": "person"
+        },
+        "scope": {
+          "project": "items[*].project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.jira.issue.children.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "atlassian.jira.issue"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/search/jql"
+        },
+        {
+          "method": "GET",
+          "path": "/search"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].url",
+          "items[*].title",
+          "items[*].summary",
+          "items[*].relationship",
+          "items[*].global_id",
+          "items[*].application_type",
+          "items[*].application_name"
+        ],
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.jira.issue.remote_link.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "atlassian.jira.remote_link"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/issue/{issue}"
+        },
+        {
+          "method": "GET",
+          "path": "/issue/{issue}/remotelink"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].body": "items[*].author.id"
+        },
+        "free_text": [
+          "items[*].body",
+          "items[*].author.name"
+        ],
+        "pii": {
+          "items[*].author.name": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.jira.issue.comment.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "atlassian.jira.comment"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/issue/{issue}"
+        },
+        {
+          "method": "GET",
+          "path": "/issue/{issue}/comment"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "atlassian.jira.issue.transition.list",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/issue/{issue}"
+        },
+        {
+          "method": "GET",
+          "path": "/issue/{issue}/transitions"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "free_text": [
+          "summary",
+          "fields[*].value",
+          "fields[*].allowed[*].name"
+        ],
+        "pii": {
+          "fields[*].value": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.jira.issue.field.list",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/issue/{issue}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].name": "items[*].author.id"
+        },
+        "free_text": [
+          "items[*].name",
+          "items[*].author.name"
+        ],
+        "pii": {
+          "items[*].author.name": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.jira.attachment.list",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/issue/{issue}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "attachment"
+      ],
+      "content": {
+        "authors": {
+          "content.text": "file.author",
+          "file.name": "file.author"
+        },
+        "free_text": [
+          "file.name",
+          "file.author",
+          "content.text"
+        ],
+        "scope": {
+          "project": "target.project"
+        }
+      },
+      "effects": [],
+      "file": {
+        "binding": "metadata"
+      },
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.jira.attachment.download",
+      "kind": "read",
+      "reads": [
+        "atlassian.jira.attachment.list"
+      ],
+      "risk": 1,
+      "routes": [
+        {
+          "file": true,
+          "method": "GET",
+          "path": "/attachment/content/{attachment}"
+        }
+      ],
+      "transfer": "download",
+      "version": 1
+    },
+    {
+      "bind": [
+        "project",
+        "issue"
+      ],
+      "content": {
+        "authors": {
+          "attachments[*].name": "attachments[*].author.id"
+        },
+        "free_text": [
+          "attachments[*].name",
+          "attachments[*].author.name"
+        ],
+        "pii": {
+          "attachments[*].author.name": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "atlassian.jira.attachment.upload",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "reads": [
+        "atlassian.jira.issue.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/issue/{issue}/attachments",
+          "upload": true
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "project",
+        "issue_type",
+        "assignee"
+      ],
+      "content": {
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "atlassian.jira.issue.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "reads": [
+        "atlassian.jira.project.get",
+        "atlassian.jira.user.lookup"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/issue"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "project",
+        "issue"
+      ],
+      "content": {
+        "authors": {
+          "body": "author.id"
+        },
+        "free_text": [
+          "body",
+          "author.name"
+        ],
+        "pii": {
+          "author.name": "person"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "atlassian.jira.issue.comment.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "reads": [
+        "atlassian.jira.issue.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/issue/{issue}/comment"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "project",
+        "issue",
+        "transition",
+        "to"
+      ],
+      "content": {
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "atlassian.jira.issue.transition",
+      "idempotency": "natural",
+      "kind": "write",
+      "reads": [
+        "atlassian.jira.issue.get",
+        "atlassian.jira.issue.transition.list"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/issue/{issue}/transitions"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "project",
+        "issue",
+        "assignee",
+        "unassign"
+      ],
+      "content": {
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "atlassian.jira.issue.assign",
+      "idempotency": "natural",
+      "kind": "write",
+      "reads": [
+        "atlassian.jira.issue.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/issue/{issue}/assignee"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "project",
+        "issue",
+        "add",
+        "remove"
+      ],
+      "content": {
+        "free_text": [
+          "labels[*]"
+        ],
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink",
+        "untrusted_content"
+      ],
+      "id": "atlassian.jira.issue.labels.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "reads": [
+        "atlassian.jira.issue.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/issue/{issue}"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "project",
+        "issue"
+      ],
+      "content": {
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink",
+        "untrusted_content"
+      ],
+      "id": "atlassian.jira.issue.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "reads": [
+        "atlassian.jira.issue.field.list",
+        "atlassian.jira.user.lookup"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/issue/{issue}"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].name",
+          "items[*].description"
+        ],
+        "scope": {
+          "space": "items[*].id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.confluence.space.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "atlassian.confluence.space"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/api/v2/",
+          "method": "GET",
+          "path": "/spaces"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "name",
+          "description"
+        ],
+        "scope": {
+          "space": "id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.confluence.space.get",
+      "identity": {
+        "id": "/id",
+        "type": "atlassian.confluence.space"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/api/v2/",
+          "method": "GET",
+          "path": "/spaces/{space}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "body": "updated_by_id"
+        },
+        "free_text": [
+          "title",
+          "body",
+          "labels[*]"
+        ],
+        "scope": {
+          "space": "space_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.confluence.page.get",
+      "identity": {
+        "id": "/id",
+        "type": "atlassian.confluence.page",
+        "version": "/version",
+        "version_order": "number"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/api/v2/",
+          "method": "GET",
+          "path": "/pages/{page}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].title",
+          "items[*].author.name",
+          "items[*].updated_by.name"
+        ],
+        "pii": {
+          "items[*].author.name": "person",
+          "items[*].updated_by.name": "person"
+        },
+        "scope": {
+          "space": "items[*].space_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.confluence.page.search",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "atlassian.confluence.page"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/rest/api/",
+          "method": "GET",
+          "path": "/user/current"
+        },
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/rest/api/",
+          "method": "GET",
+          "path": "/content/search"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].title"
+        ],
+        "scope": {
+          "space": "space_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.confluence.page.children.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "atlassian.confluence.page"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/api/v2/",
+          "method": "GET",
+          "path": "/pages/{page}"
+        },
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/api/v2/",
+          "method": "GET",
+          "path": "/pages/{page}/children"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].body": "items[*].author_id"
+        },
+        "free_text": [
+          "items[*].body"
+        ],
+        "scope": {
+          "space": "space_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.confluence.page.comment.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "atlassian.confluence.comment"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/api/v2/",
+          "method": "GET",
+          "path": "/pages/{page}"
+        },
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/api/v2/",
+          "method": "GET",
+          "path": "/pages/{page}/footer-comments"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].comment": "items[*].author_id",
+          "items[*].name": "items[*].author_id"
+        },
+        "free_text": [
+          "items[*].name",
+          "items[*].comment"
+        ],
+        "scope": {
+          "space": "space_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.confluence.attachment.list",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/api/v2/",
+          "method": "GET",
+          "path": "/pages/{page}"
+        },
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/api/v2/",
+          "method": "GET",
+          "path": "/pages/{page}/attachments"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "comment": "author_id",
+          "name": "author_id"
+        },
+        "free_text": [
+          "name",
+          "comment"
+        ],
+        "scope": {
+          "space": "space_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.confluence.attachment.get",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/api/v2/",
+          "method": "GET",
+          "path": "/pages/{page}"
+        },
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/api/v2/",
+          "method": "GET",
+          "path": "/attachments/{attachment}"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "page",
+        "attachment"
+      ],
+      "content": {
+        "authors": {
+          "content.text": "file.author",
+          "file.name": "file.author"
+        },
+        "free_text": [
+          "file.name",
+          "file.author",
+          "content.text"
+        ],
+        "scope": {
+          "space": "target.space"
+        }
+      },
+      "effects": [],
+      "file": {
+        "binding": "metadata"
+      },
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "atlassian.confluence.attachment.download",
+      "kind": "read",
+      "reads": [
+        "atlassian.confluence.attachment.get"
+      ],
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/rest/api/",
+          "file": true,
+          "method": "GET",
+          "path": "/content/{page}/child/attachment/{attachment}/download"
+        }
+      ],
+      "transfer": "download",
+      "version": 1
+    },
+    {
+      "bind": [
+        "spaceId",
+        "parentId"
+      ],
+      "content": {
+        "authors": {
+          "body": "updated_by_id"
+        },
+        "free_text": [
+          "title",
+          "body"
+        ],
+        "scope": {
+          "space": "space_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "atlassian.confluence.page.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "reads": [
+        "atlassian.confluence.space.get",
+        "atlassian.confluence.page.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/api/v2/",
+          "method": "POST",
+          "path": "/pages"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "page"
+      ],
+      "content": {
+        "authors": {
+          "body": "updated_by_id"
+        },
+        "free_text": [
+          "title",
+          "body"
+        ],
+        "scope": {
+          "space": "space_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "atlassian.confluence.page.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "reads": [
+        "atlassian.confluence.page.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/api/v2/",
+          "method": "PUT",
+          "path": "/pages/{page}"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "pageId"
+      ],
+      "content": {
+        "authors": {
+          "body": "author_id"
+        },
+        "free_text": [
+          "body"
+        ]
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "atlassian.confluence.page.comment.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "reads": [
+        "atlassian.confluence.page.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/api/v2/",
+          "method": "POST",
+          "path": "/footer-comments"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "page"
+      ],
+      "content": {
+        "authors": {
+          "attachments[*].name": "attachments[*].author_id"
+        },
+        "free_text": [
+          "attachments[*].name"
+        ]
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "atlassian.confluence.attachment.upload",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "reads": [
+        "atlassian.confluence.page.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "base": "https://kelso-test.atlassian.net/wiki/rest/api/",
+          "method": "POST",
+          "path": "/content/{page}/child/attachment",
+          "upload": true
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    }
+  ],
+  "partitions": {
+    "field": "project"
+  },
+  "patterns": [
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "atlassian.mcp.comment",
+      "match": {
+        "mcp": {
+          "tool": [
+            "addCommentTo*",
+            "createConfluence*Comment"
+          ]
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "atlassian.mcp.read",
+      "match": {
+        "mcp": {
+          "tool": [
+            "get*",
+            "list*",
+            "search*",
+            "lookup*",
+            "atlassianUserInfo",
+            "fetch"
+          ]
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "atlassian.mcp.write",
+      "match": {
+        "mcp": {
+          "tool": [
+            "create*",
+            "edit*",
+            "update*",
+            "transition*",
+            "add*"
+          ]
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "atlassian.jira.read.v2_search",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/rest/api/2/search"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "atlassian.jira.read.v2_search_jql",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/rest/api/2/search/jql"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "atlassian.jira.read.v2_search_count",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/rest/api/2/search/approximate-count"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "atlassian.jira.read.v2_issue_bulkfetch",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/rest/api/2/issue/bulkfetch"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "atlassian.jira.read.v2_expression_eval",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/rest/api/2/expression/eval"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "atlassian.jira.read.v3_search",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/rest/api/3/search"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "atlassian.jira.read.v3_search_jql",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/rest/api/3/search/jql"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "atlassian.jira.read.v3_search_count",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/rest/api/3/search/approximate-count"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "atlassian.jira.read.v3_issue_bulkfetch",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/rest/api/3/issue/bulkfetch"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "atlassian.jira.read.v3_expression_eval",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/rest/api/3/expression/eval"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "atlassian.jira.write.v3_issue_create",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/rest/api/3/issue"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "atlassian.jira.write.v3_comment",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/rest/api/3/issue/*/comment"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "atlassian.jira.write.v3_transition",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/rest/api/3/issue/*/transitions"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 2
+      },
+      "id": "atlassian.jira.write.v3_assign",
+      "match": {
+        "http": {
+          "methods": [
+            "PUT"
+          ],
+          "path": "/rest/api/3/issue/*/assignee"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "atlassian.jira.write.v3_attachment",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/rest/api/3/issue/*/attachments"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive",
+          "irreversible"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "atlassian.jira.write.v2_issue_delete",
+      "match": {
+        "http": {
+          "methods": [
+            "DELETE"
+          ],
+          "path": "/rest/api/2/issue/*"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 2
+      },
+      "id": "atlassian.jira.write.v3_issue_edit",
+      "match": {
+        "http": {
+          "methods": [
+            "PUT"
+          ],
+          "path": "/rest/api/3/issue/*"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive",
+          "irreversible"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "atlassian.jira.write.v3_issue_delete",
+      "match": {
+        "http": {
+          "methods": [
+            "DELETE"
+          ],
+          "path": "/rest/api/3/issue/*"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "atlassian.confluence.write.page_delete",
+      "match": {
+        "http": {
+          "methods": [
+            "DELETE"
+          ],
+          "path": "/wiki/api/v2/pages/*"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "atlassian.confluence.write.v1_content_create",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/wiki/rest/api/content"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "atlassian.confluence.write.v1_content_update",
+      "match": {
+        "http": {
+          "methods": [
+            "PUT"
+          ],
+          "path": "/wiki/rest/api/content/*"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "atlassian.confluence.write.v1_content_delete",
+      "match": {
+        "http": {
+          "methods": [
+            "DELETE"
+          ],
+          "path": "/wiki/rest/api/content/*"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "atlassian.confluence.write.v1_attachment_replace",
+      "match": {
+        "http": {
+          "methods": [
+            "PUT"
+          ],
+          "path": "/wiki/rest/api/content/*/child/attachment"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "atlassian.confluence.write.v1_attachment_data",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/wiki/rest/api/content/*/child/attachment/*/data"
+        }
+      }
+    }
+  ],
+  "rate_groups": {
+    "rest": {
+      "assumption": "Jira Cloud's cost-based limits for a user's API token, taken as 5 requests per second (no fixed rate is documented; 429 with Retry-After beyond it); Data Center administrators set their own, off by default",
+      "poll_share": 0.5,
+      "rps": 5,
+      "sources_at_cap": 100
+    }
+  },
+  "raw": {
+    "base": "https://kelso-test.atlassian.net",
+    "prefixes": [
+      "/rest/api/2/",
+      "/rest/api/3/",
+      "/rest/agile/1.0/",
+      "/wiki/rest/api/",
+      "/wiki/api/v2/"
+    ]
+  },
+  "surfaces": [
+    {
+      "bases": [
+        "https://kelso-test.atlassian.net/rest/api/2/",
+        "https://kelso-test.atlassian.net/rest/api/3/",
+        "https://kelso-test.atlassian.net/rest/agile/1.0/"
+      ],
+      "id": "jira",
+      "title": "Jira"
+    },
+    {
+      "bases": [
+        "https://kelso-test.atlassian.net/wiki/api/v2/",
+        "https://kelso-test.atlassian.net/wiki/rest/api/"
+      ],
+      "id": "confluence",
+      "title": "Confluence"
+    },
+    {
+      "bases": [
+        "https://mcp.atlassian.com/v2/mcp"
+      ],
+      "id": "mcp",
+      "title": "Atlassian MCP server"
+    }
+  ],
+  "title": "Atlassian (test manifest for conformance/fakes)",
+  "version": "1.4.0",
+  "watches": {
+    "atlassian.jira.issue.changed": {
+      "cadence": {
+        "default_s": 60,
+        "max_s": 294,
+        "min_s": 30
+      },
+      "cursor": {
+        "from": "/issues/*/fields/updated",
+        "kind": "since",
+        "overlap_s": 60,
+        "render": "relative_minutes",
+        "start_s": 120
+      },
+      "events": {
+        "issue.closed": "activity",
+        "issue.commented": "comment",
+        "issue.created": "activity",
+        "issue.reopened": "activity",
+        "issue.updated": "activity"
+      },
+      "item": {
+        "id": "/id",
+        "list": "/issues",
+        "version": "/fields/updated",
+        "version_order": "time"
+      },
+      "op": "atlassian.jira.issue.search@1",
+      "pages": {
+        "max": 10,
+        "next": "/nextPageToken",
+        "param": "nextPageToken",
+        "style": "cursor"
+      },
+      "rate_group": "rest",
+      "request": {
+        "method": "GET",
+        "path": "/search/jql",
+        "query": {
+          "expand": "changelog",
+          "fields": "summary,description,status,issuetype,priority,labels,assignee,reporter,project,created,updated,resolution,resolutiondate,comment,duedate,subtasks,parent",
+          "jql": "project = {args.project} AND updated >= \"{cursor.since}\" ORDER BY updated ASC",
+          "maxResults": "50"
+        }
+      },
+      "requests_per_poll": 1,
+      "subject": {
+        "args": {
+          "issue": "/id",
+          "project": "/project_id"
+        },
+        "id": "Jira's numeric issue id (id), not the issue key",
+        "ops": [
+          "atlassian.jira.issue.get",
+          "atlassian.jira.issue.comment.list",
+          "atlassian.jira.issue.comment.create",
+          "atlassian.jira.issue.transition.list",
+          "atlassian.jira.issue.field.list",
+          "atlassian.jira.issue.transition",
+          "atlassian.jira.issue.assign",
+          "atlassian.jira.issue.labels.update",
+          "atlassian.jira.issue.update"
+        ]
+      },
+      "variants": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/search/jql",
+            "query": {
+              "expand": "changelog",
+              "fields": "summary,description,status,issuetype,priority,labels,assignee,reporter,project,created,updated,resolution,resolutiondate,comment,duedate,subtasks,parent",
+              "jql": "(assignee = currentUser() OR assignee CHANGED FROM currentUser() AFTER \"{cursor.since}\") AND updated >= \"{cursor.since}\" ORDER BY updated ASC",
+              "maxResults": "50"
+            }
+          },
+          "when": {
+            "involvement": "assignee"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/search/jql",
+            "query": {
+              "expand": "changelog",
+              "fields": "summary,description,status,issuetype,priority,labels,assignee,reporter,project,created,updated,resolution,resolutiondate,comment,duedate,subtasks,parent",
+              "jql": "(reporter = currentUser() OR reporter CHANGED FROM currentUser() AFTER \"{cursor.since}\") AND updated >= \"{cursor.since}\" ORDER BY updated ASC",
+              "maxResults": "50"
+            }
+          },
+          "when": {
+            "involvement": "reporter"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/search/jql",
+            "query": {
+              "expand": "changelog",
+              "fields": "summary,description,status,issuetype,priority,labels,assignee,reporter,project,created,updated,resolution,resolutiondate,comment,duedate,subtasks,parent",
+              "jql": "watcher = currentUser() AND updated >= \"{cursor.since}\" ORDER BY updated ASC",
+              "maxResults": "50"
+            }
+          },
+          "when": {
+            "involvement": "watcher"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/search/jql",
+            "query": {
+              "expand": "changelog",
+              "fields": "summary,description,status,issuetype,priority,labels,assignee,reporter,project,created,updated,resolution,resolutiondate,comment,duedate,subtasks,parent",
+              "jql": "updated >= \"{cursor.since}\" ORDER BY updated ASC",
+              "maxResults": "50"
+            }
+          },
+          "when": {
+            "involvement": "mentioned"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/search/jql",
+            "query": {
+              "expand": "changelog",
+              "fields": "summary,description,status,issuetype,priority,labels,assignee,reporter,project,created,updated,resolution,resolutiondate,comment,duedate,subtasks,parent",
+              "jql": "project = {args.project} AND (assignee = currentUser() OR assignee CHANGED FROM currentUser() AFTER \"{cursor.since}\") AND updated >= \"{cursor.since}\" ORDER BY updated ASC",
+              "maxResults": "50"
+            }
+          },
+          "when": {
+            "involvement": "assignee",
+            "project": "*"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/search/jql",
+            "query": {
+              "expand": "changelog",
+              "fields": "summary,description,status,issuetype,priority,labels,assignee,reporter,project,created,updated,resolution,resolutiondate,comment,duedate,subtasks,parent",
+              "jql": "project = {args.project} AND (reporter = currentUser() OR reporter CHANGED FROM currentUser() AFTER \"{cursor.since}\") AND updated >= \"{cursor.since}\" ORDER BY updated ASC",
+              "maxResults": "50"
+            }
+          },
+          "when": {
+            "involvement": "reporter",
+            "project": "*"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/search/jql",
+            "query": {
+              "expand": "changelog",
+              "fields": "summary,description,status,issuetype,priority,labels,assignee,reporter,project,created,updated,resolution,resolutiondate,comment,duedate,subtasks,parent",
+              "jql": "project = {args.project} AND watcher = currentUser() AND updated >= \"{cursor.since}\" ORDER BY updated ASC",
+              "maxResults": "50"
+            }
+          },
+          "when": {
+            "involvement": "watcher",
+            "project": "*"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/search/jql",
+            "query": {
+              "expand": "changelog",
+              "fields": "summary,description,status,issuetype,priority,labels,assignee,reporter,project,created,updated,resolution,resolutiondate,comment,duedate,subtasks,parent",
+              "jql": "project = {args.project} AND updated >= \"{cursor.since}\" ORDER BY updated ASC",
+              "maxResults": "50"
+            }
+          },
+          "when": {
+            "involvement": "mentioned",
+            "project": "*"
+          }
+        }
+      ]
+    }
+  }
+}

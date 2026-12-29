@@ -1,0 +1,104 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/admin"
+	"viakelso.com/kelso/gateway/internal/changeset"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+)
+
+// A connection's create, adoption and refresh get their step-up details from the admin service; the admin service is
+// read when the step-up is asked for, not when authn is made.
+func TestPolicyStepUpDetailsRefresh(t *testing.T) {
+	asked := false
+	details := policyStepUpDetails(nil, nil, nil, func() *admin.Admin { asked = true; return nil })
+	p := core.Principal{Workspace: "wsp_test", ID: "usr_test"}
+	for _, route := range []string{"/v1/admin/connections", "/v1/admin/connections/{connection}/adopt",
+		"/v1/admin/connections/{connection}/refresh"} {
+		asked = false
+		_, err := details(context.Background(), p, core.StepUpRequest{Method: "POST", Route: route,
+			Params: map[string]string{"connection": "con_x"}, Body: []byte(`{"plan":"x"}`)})
+		if !asked || kelso.CodeOf(err) != problem.Internal {
+			t.Fatalf("%s: the details didn't go to the admin service: asked %v, %v", route, asked, err)
+		}
+	}
+	asked = false
+	if _, err := details(context.Background(), p, core.StepUpRequest{Method: "POST",
+		Route: "/v1/admin/connections/{connection}/remove", Params: map[string]string{"connection": "con_x"}}); err != nil || asked {
+		t.Fatalf("another route: asked %v, %v", asked, err)
+	}
+}
+
+// An app's change gets its step-up details (what it widens) from the registry, read from the body as the route reads
+// it: a body that isn't an app's patch is refused before the registry is asked.
+func TestPolicyStepUpDetailsAppChange(t *testing.T) {
+	details := policyStepUpDetails(nil, nil, nil, func() *admin.Admin { return nil })
+	p := core.Principal{Workspace: "wsp_test", ID: "usr_test"}
+	_, err := details(context.Background(), p, core.StepUpRequest{Method: "PATCH", Route: "/v1/admin/apps/{app}",
+		Params: map[string]string{"app": "app_x"}, Body: []byte(`{"scopes":"not a list"}`)})
+	if kelso.CodeOf(err) != problem.InvalidInput {
+		t.Fatalf("the app change's details weren't read: %v", err)
+	}
+}
+
+// The touch over a change set signs each item whole, not its summary alone: the item's request,
+// every field of its body, and for a new or adopted connection what the gateway derives for it (its fence).
+func TestChangeSetStepUpLines(t *testing.T) {
+	v := changeset.View{Summary: "Widens what agents may do: 2 changes", ProposedBy: changeset.Actor{Name: "setup-agent"},
+		Items: []changeset.Item{
+			{Method: "POST", Path: "/v1/admin/connections", Route: "POST /v1/admin/connections",
+				Body: json.RawMessage(`{"ceiling":{"write":"allow"},"connector":"github","label":"gh"}`),
+				Diff: changeset.Diff{Summary: "Create connection gh"}},
+			{Method: "POST", Path: "/v1/admin/connections/con_a/adopt", Route: "POST /v1/admin/connections/{connection}/adopt",
+				Body: json.RawMessage(`{"shortcut":"read"}`), Diff: changeset.Diff{Summary: "Adopt connection con_a"}},
+			{Method: "POST", Path: "/v1/admin/policies", Route: "POST /v1/admin/policies", Kind: changeset.KindPolicy,
+				Body: json.RawMessage(`{"source":"` + strings.Repeat("# unchanged\n", 8000) + `rules: [allow]"}`),
+				Diff: changeset.Diff{Summary: "Store a policy", Reasons: []string{"allows writes"},
+					Lines:  []changeset.Line{{Op: " ", Text: "# unchanged"}, {Op: "-", Text: "rules: []"}, {Op: "+", Text: "rules: [allow]"}},
+					Fields: []changeset.Field{{Name: "Writes", Value: "allow"}}}},
+			{Method: "PUT", Path: "/v1/admin/permissions", Route: "PUT /v1/admin/permissions", Kind: changeset.KindPermissions,
+				Body: json.RawMessage(`{"write":"allow"}`), Diff: changeset.Diff{Summary: "Writes: allow",
+					Fields: []changeset.Field{{Name: "Writes", Value: "allow"}}, Reasons: []string{"allows writes"}}},
+			{Method: "POST", Path: "/v1/admin/policies/3/activate", Route: "POST /v1/admin/policies/{version}/activate",
+				Kind: changeset.KindPolicyActivate, Diff: changeset.Diff{Summary: "Activate policy version 3",
+					Lines: []changeset.Line{{Op: "+", Text: "more: true"}}}},
+		}}
+	var asked []core.StepUpRequest
+	derive := func(_ context.Context, _ core.Principal, r core.StepUpRequest) ([]string, error) {
+		asked = append(asked, r)
+		if !strings.HasPrefix(r.Route, "/v1/admin/connections") {
+			return nil, nil
+		}
+		return []string{"fence of " + r.Route}, nil
+	}
+	lines, err := changeSetStepUpLines(context.Background(), core.Principal{Workspace: "wsp_test"}, v, derive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"Proposed by setup-agent: Widens what agents may do: 2 changes",
+		"- Create connection gh", "  POST /v1/admin/connections", `  ceiling: {"write":"allow"}`, "  connector: github",
+		"  label: gh", "  fence of /v1/admin/connections",
+		"- Adopt connection con_a", "  POST /v1/admin/connections/con_a/adopt", "  shortcut: read",
+		"  fence of /v1/admin/connections/{connection}/adopt",
+		// A policy, an activation or the permission settings is signed by what it changes, as the gateway's diff states
+		// it: the changed lines with their line numbers, the settings and why it widens, not the document whole.
+		"- Store a policy", "  POST /v1/admin/policies", "  - line 2: rules: []", "  + line 2: rules: [allow]", "  Writes: allow",
+		"  widens: allows writes",
+		"- Writes: allow", "  PUT /v1/admin/permissions", "  Writes: allow", "  widens: allows writes",
+		"- Activate policy version 3", "  POST /v1/admin/policies/3/activate", "  + line 1: more: true",
+	}
+	if !slices.Equal(lines, want) {
+		t.Fatalf("lines\n%q\nwant\n%q", lines, want)
+	}
+	if len(asked) != 2 || asked[1].Params["connection"] != "con_a" || asked[0].Method != "POST" {
+		t.Fatalf("derived for %+v", asked)
+	}
+}

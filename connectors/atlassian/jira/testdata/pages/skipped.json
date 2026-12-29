@@ -1,0 +1,11 @@
+{
+  "issues": [
+    {"key": "KEL-20", "fields": {"summary": "no id", "project": {"id": "10000"}, "updated": "2026-01-15T10:00:00.000+0000"}},
+    {"id": "KEL-21", "fields": {"summary": "a key, not an id", "project": {"id": "10000"}, "updated": "2026-01-15T10:00:00.000+0000"}},
+    {"id": "10222", "fields": {"summary": "no project", "updated": "2026-01-15T10:00:00.000+0000"}},
+    {"id": "10223", "fields": {"summary": "bad time", "project": {"id": "10000"}, "updated": "yesterday"}},
+    "not an object",
+    {"id": 10224, "fields": {"summary": "numeric id", "project": {"id": "10000"}, "updated": "2026-01-15T10:00:00.000+0000"}},
+    {"id": "10225", "fields": {"summary": "kept", "project": {"id": "10000"}, "status": {"name": "To Do", "statusCategory": {"key": "new"}}, "created": "2026-01-14T10:00:00.000+0000", "updated": "2026-01-15T10:00:00.000+0000"}}
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "connector": "gitlab",
+  "variants": [
+    {
+      "after": "The broker checks the token with GitLab's /user and the connection shows the token's username as its account. A call outside the token's scope or role answers 403 or 404 from GitLab. Policies and watches name projects by their numeric id, shown on the project's overview page. Upload downloads need GitLab 17.4 or later.",
+      "secret": {
+        "asks": "a GitLab personal, project or group access token (glpat-…) with the api or read_api scope",
+        "link": {
+          "label": "gitlab.com/-/user_settings/personal_access_tokens",
+          "url": "https://gitlab.com/-/user_settings/personal_access_tokens"
+        },
+        "where": "GitLab user settings > Access tokens (or a project's or group's Settings > Access tokens)"
+      },
+      "steps": [
+        {
+          "text": "The connection names its GitLab host: gitlab.com, or your instance's host name as its TLS certificate names it. Enter it in the admin's New connection form, which shows where the token will be sent. gitlab.com is created with your usual passkey check; for your own instance an owner confirms that exact host with a passkey, which the broker checks against the owner passkeys it pinned (or create it on the broker host with kelso-broker connection add). The host can't change later: another host is a new connection. The API is reached over HTTPS on port 443 only: an instance on another port needs a TLS proxy on 443 in front of it."
+        },
+        {
+          "link": {
+            "label": "gitlab.com/-/user_settings/personal_access_tokens",
+            "url": "https://gitlab.com/-/user_settings/personal_access_tokens"
+          },
+          "text": "Create a personal access token in your GitLab user settings, or a project or group access token in the project's or group's settings (it acts as a bot user of that project or group). Give it an expiry."
+        },
+        {
+          "text": "Select the api scope, which reads and writes issues, merge requests and notes; read_api is enough for a read-only connection. A project or group access token needs at least the Reporter role to read and Developer to close, label and assign. Then create the token and copy it (glpat-…)."
+        },
+        {
+          "show": "token_command",
+          "text": "Paste the token below, or set it on the broker host with this command (the token on standard input), which is safer."
+        }
+      ],
+      "title": "Paste a GitLab access token",
+      "variant": "token"
+    }
+  ]
+}

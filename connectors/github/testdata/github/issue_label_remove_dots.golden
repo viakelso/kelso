@@ -1,0 +1,15 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.label: does not match the pattern ^[^\\x00-\\x1f\\x7f/\\\\;%]*[^\\x00-\\x1f\\x7f/\\\\;%.][^\\x00-\\x1f\\x7f/\\\\;%]*$"
+  },
+  "input": {
+    "label": "..",
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.label.remove@1",
+  "requests": []
+}

@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input: has an unknown field"
+  },
+  "input": {
+    "chat_id": 501,
+    "x": 1
+  },
+  "op": "telegram.chat.get@1",
+  "requests": []
+}

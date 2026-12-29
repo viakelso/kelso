@@ -1,0 +1,88 @@
+{
+  "args": {
+    "limit": 2,
+    "owner": "kelso-test",
+    "repo": "widgets"
+  },
+  "input": {
+    "limit": 2,
+    "owner": "kelso-test",
+    "repo": "widgets"
+  },
+  "op": "example.issue.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "author": "kelso-octo",
+          "number": 1,
+          "state": "open",
+          "title": "Crash on start when config is empty"
+        },
+        {
+          "author": "drive-by-contributor",
+          "number": 2,
+          "state": "open",
+          "title": "Docs typo"
+        }
+      ],
+      "next": "kc1.ATImqsY9i9E2PcTgh9qaQsMuGKCR2GNS_AiqIf2oZAlZNw"
+    },
+    {
+      "complete": false,
+      "items": [
+        {
+          "author": "kelso-octo",
+          "number": 3,
+          "state": "open",
+          "title": "Add retry to the uploader"
+        },
+        {
+          "author": "drive-by-contributor",
+          "number": 4,
+          "state": "open",
+          "title": "CI fails after token rotation"
+        }
+      ],
+      "next": "kc1.ATOHoI4Tlw-bLO5Cpkc_uiKNKLeQXiY0PZY3f6q7yvKkFg"
+    },
+    {
+      "complete": true,
+      "items": [
+        {
+          "author": "drive-by-contributor",
+          "number": 5,
+          "state": "open",
+          "title": "Odd output"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues?per_page=2"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues?page=2&per_page=2"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues?page=3&per_page=2"
+    }
+  ],
+  "summary": "List – issues of kelso-test/widgets",
+  "targets": {
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "widgets"
+    ]
+  }
+}

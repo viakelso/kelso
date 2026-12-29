@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.user: shorter than 7 characters"
+  },
+  "input": {
+    "user": "@alice"
+  },
+  "op": "slack.dm.get@1",
+  "requests": []
+}

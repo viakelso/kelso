@@ -1,0 +1,20 @@
+{
+  "input": {},
+  "op": "gitlab.user.get@1",
+  "outputs": [
+    {
+      "id": 7001,
+      "name": "GitLab Tester",
+      "state": "active",
+      "username": "kelso-gl"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/user"
+    }
+  ],
+  "summary": "Read the GitLab account of work"
+}

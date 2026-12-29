@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input: has an unknown field"
+  },
+  "input": {
+    "unread": true
+  },
+  "op": "linear.notification.list@1",
+  "requests": []
+}

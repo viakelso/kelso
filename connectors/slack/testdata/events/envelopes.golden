@@ -1,0 +1,73 @@
+[
+  {
+    "actor": {
+      "ID": "U0KELSOUSR",
+      "Name": ""
+    },
+    "id": "evt_dcs42bvpfbnkturnznj3wwi6ai",
+    "item": {
+      "channel": "C0KELSOGEN",
+      "text": "Standup moved to 10:15",
+      "time": "2026-01-15T09:42:00Z",
+      "ts": "1768470120.000100",
+      "user": "U0KELSOUSR"
+    },
+    "subject": {
+      "ID": "C0KELSOGEN:1768470120.000100",
+      "Title": "Standup moved to 10:15",
+      "Type": "slack.message",
+      "URL": ""
+    },
+    "time": "2026-01-15T09:42:00.0001Z",
+    "type": "message.created",
+    "version": "1768470120.000100"
+  },
+  {
+    "actor": {
+      "ID": "U0OUTSIDER",
+      "Name": ""
+    },
+    "id": "evt_rnvlpzngyrterw2v66zyfcp4em",
+    "item": {
+      "channel": "C0KELSOGEN",
+      "text": "replying in the thread",
+      "thread_ts": "1768469400.000100",
+      "time": "2026-01-15T09:42:10Z",
+      "ts": "1768470130.000200",
+      "user": "U0OUTSIDER"
+    },
+    "subject": {
+      "ID": "C0KELSOGEN:1768470130.000200",
+      "Title": "replying in the thread",
+      "Type": "slack.message",
+      "URL": ""
+    },
+    "time": "2026-01-15T09:42:10.0002Z",
+    "type": "message.created",
+    "version": "1768470130.000200"
+  },
+  {
+    "actor": {
+      "ID": "B0CIBOT001",
+      "Name": ""
+    },
+    "id": "evt_mbzkuzzli3p3li7rlqlla4ebn4",
+    "item": {
+      "bot_id": "B0CIBOT001",
+      "channel": "C0KELSOGEN",
+      "subtype": "bot_message",
+      "text": "Deploy finished",
+      "time": "2026-01-15T09:43:00Z",
+      "ts": "1768470180.000700"
+    },
+    "subject": {
+      "ID": "C0KELSOGEN:1768470180.000700",
+      "Title": "Deploy finished",
+      "Type": "slack.message",
+      "URL": ""
+    },
+    "time": "2026-01-15T09:43:00.0007Z",
+    "type": "message.created",
+    "version": "1768470180.000700"
+  }
+]

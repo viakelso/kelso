@@ -1,0 +1,108 @@
+{
+  "args": {
+    "chat_id": -1001000000042,
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "stage": "stg_cccccccccccccccccccccccccc"
+      },
+      {
+        "stage": "stg_dddddddddddddddddddddddddd"
+      },
+      {
+        "stage": "stg_eeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+        "stage": "stg_ffffffffffffffffffffffffff"
+      },
+      {
+        "stage": "stg_gggggggggggggggggggggggggg"
+      },
+      {
+        "stage": "stg_hhhhhhhhhhhhhhhhhhhhhhhhhh"
+      },
+      {
+        "stage": "stg_iiiiiiiiiiiiiiiiiiiiiiiiii"
+      },
+      {
+        "stage": "stg_jjjjjjjjjjjjjjjjjjjjjjjjjj"
+      },
+      {
+        "stage": "stg_kkkkkkkkkkkkkkkkkkkkkkkkkk"
+      }
+    ]
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "service",
+    "message": "Telegram refused the request (status 400); an album takes 2 to 10 files, and documents don't group with photos or videos",
+    "status": 400
+  },
+  "input": {
+    "chat_id": -1001000000042,
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "stage": "stg_cccccccccccccccccccccccccc"
+      },
+      {
+        "stage": "stg_dddddddddddddddddddddddddd"
+      },
+      {
+        "stage": "stg_eeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+        "stage": "stg_ffffffffffffffffffffffffff"
+      },
+      {
+        "stage": "stg_gggggggggggggggggggggggggg"
+      },
+      {
+        "stage": "stg_hhhhhhhhhhhhhhhhhhhhhhhhhh"
+      },
+      {
+        "stage": "stg_iiiiiiiiiiiiiiiiiiiiiiiiii"
+      },
+      {
+        "stage": "stg_jjjjjjjjjjjjjjjjjjjjjjjjjj"
+      },
+      {
+        "stage": "stg_kkkkkkkkkkkkkkkkkkkkkkkkkk"
+      }
+    ]
+  },
+  "op": "telegram.media.group.send@1",
+  "preview": {
+    "risk_notes": [
+      "Everyone in the chat can download the files, and Telegram notifies them."
+    ],
+    "text": "Send 11 files to Telegram chat -1001000000042 as an album\nphoto: \"p0.png\" (14 bytes, image/png)\nphoto: \"p1.png\" (14 bytes, image/png)\nphoto: \"p2.png\" (14 bytes, image/png)\nphoto: \"p3.png\" (14 bytes, image/png)\nphoto: \"p4.png\" (14 bytes, image/png)\nphoto: \"p5.png\" (14 bytes, image/png)\nphoto: \"p6.png\" (14 bytes, image/png)\nphoto: \"p7.png\" (14 bytes, image/png)\nphoto: \"p8.png\" (14 bytes, image/png)\nphoto: \"p9.png\" (14 bytes, image/png)\nphoto: \"p10.png\" (15 bytes, image/png)"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=p0.png; name=file0\r\nContent-Type: image/png\r\n\r\n<file d423057953ee7094>\r\n--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=p1.png; name=file1\r\nContent-Type: image/png\r\n\r\n<file 62994f002442c8d7>\r\n--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=p2.png; name=file2\r\nContent-Type: image/png\r\n\r\n<file 97c11548c79a2cdc>\r\n--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=p3.png; name=file3\r\nContent-Type: image/png\r\n\r\n<file 998cd8d453243d4c>\r\n--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=p4.png; name=file4\r\nContent-Type: image/png\r\n\r\n<file 8fa2e2683af9bd05>\r\n--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=p5.png; name=file5\r\nContent-Type: image/png\r\n\r\n<file 2879c797d532bf66>\r\n--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=p6.png; name=file6\r\nContent-Type: image/png\r\n\r\n<file 8d83dbd58d3440b9>\r\n--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=p7.png; name=file7\r\nContent-Type: image/png\r\n\r\n<file 4e950ccd6e463bd2>\r\n--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=p8.png; name=file8\r\nContent-Type: image/png\r\n\r\n<file 267fcdfb1a97ff9d>\r\n--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=p9.png; name=file9\r\nContent-Type: image/png\r\n\r\n<file aac36d58436570e0>\r\n--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=p10.png; name=file10\r\nContent-Type: image/png\r\n\r\n<file f3e6302d14e875e3>\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/form-data; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 400,
+      "url": "https://api.telegram.org/sendMediaGroup?chat_id=-1001000000042&media=%5B%7B%22media%22%3A%22attach%3A%2F%2Ffile0%22%2C%22type%22%3A%22photo%22%7D%2C%7B%22media%22%3A%22attach%3A%2F%2Ffile1%22%2C%22type%22%3A%22photo%22%7D%2C%7B%22media%22%3A%22attach%3A%2F%2Ffile2%22%2C%22type%22%3A%22photo%22%7D%2C%7B%22media%22%3A%22attach%3A%2F%2Ffile3%22%2C%22type%22%3A%22photo%22%7D%2C%7B%22media%22%3A%22attach%3A%2F%2Ffile4%22%2C%22type%22%3A%22photo%22%7D%2C%7B%22media%22%3A%22attach%3A%2F%2Ffile5%22%2C%22type%22%3A%22photo%22%7D%2C%7B%22media%22%3A%22attach%3A%2F%2Ffile6%22%2C%22type%22%3A%22photo%22%7D%2C%7B%22media%22%3A%22attach%3A%2F%2Ffile7%22%2C%22type%22%3A%22photo%22%7D%2C%7B%22media%22%3A%22attach%3A%2F%2Ffile8%22%2C%22type%22%3A%22photo%22%7D%2C%7B%22media%22%3A%22attach%3A%2F%2Ffile9%22%2C%22type%22%3A%22photo%22%7D%2C%7B%22media%22%3A%22attach%3A%2F%2Ffile10%22%2C%22type%22%3A%22photo%22%7D%5D"
+    }
+  ],
+  "summary": "Send files to Telegram chat -1001000000042 as an album",
+  "targets": {
+    "chat_id": [
+      "-1001000000042"
+    ]
+  }
+}

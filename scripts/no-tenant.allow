@@ -1,0 +1,24 @@
+# Where "tenant" may stay after the rename to workspace (docs/design/29, Risks: missed occurrences). Read by
+# scripts/no-tenant.sh. One entry per line: an ERE the file's path matches, optionally followed by " :: " and an ERE
+# the line must match too. Keep entries narrow: a new "tenant" should be a deliberate line here, not a whole file.
+
+# History: ADRs and design notes until they are next edited, signed test vectors, and the rename's own script.
+^docs/(adr|design)/
+^api/testvectors/
+^web/packages/sdk-ts/test/vectors/
+^scripts/(workspace-rename|no-tenant)
+# The lines that name this check.
+^(Makefile|CONTRIBUTING\.md)$ :: no-tenant|notenant
+
+# The broker state file's pre-rename meta key, which Open refuses (broker/internal/store).
+^broker/internal/store/store(_test)?\.go$ :: "tenant"
+# The audit entry member "tenant" (12 Entry shape): hashed into every entry, so it changes only with the entry's version.
+^(gateway/internal/audit/|gateway/internal/core/fakes/|cli/cmd/audit/audittest/|pkg/tlog/) :: "tenant"
+^web/apps/admin/src/screens/(audit\.tsx|screens\.test\.ts)$ :: tenant
+# Test vector fields (the vectors above keep their keys).
+^web/packages/sdk-ts/test/(connstatement\.test|hpke\.test|helpers)\.ts$ :: tenant
+^pkg/(brokerlocal/confirm_vectors|grant/vectors)_test\.go$ :: json:"tenant"
+# Workspace ids in the old "ten_" form that signed vectors and their fixtures pin (a new id should be "wsp_").
+^pkg/brokerlocal/confirm_vectors_test\.go$ :: "ten_vector"
+^pkg/(grant/(fixture|grant|vectors)|evidence/evidence)_test\.go$ :: "ten_01"
+^cli/cmd/audit/vectors_test\.go$ :: /ten_vectorvectorvectorvectorv"

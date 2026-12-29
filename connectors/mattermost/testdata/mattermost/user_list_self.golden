@@ -1,0 +1,39 @@
+{
+  "args": {
+    "ids": [
+      "kelsouser00000000000000001"
+    ]
+  },
+  "input": {
+    "ids": [
+      "kelsouser00000000000000001"
+    ]
+  },
+  "op": "mattermost.user.list@1",
+  "outputs": [
+    {
+      "items": [
+        {
+          "first_name": "Kelso",
+          "id": "kelsouser00000000000000001",
+          "last_name": "Tester",
+          "username": "kelso-mm"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "body": [
+        "kelsouser00000000000000001"
+      ],
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/users/ids"
+    }
+  ],
+  "summary": "Read Mattermost users kelsouser00000000000000001"
+}

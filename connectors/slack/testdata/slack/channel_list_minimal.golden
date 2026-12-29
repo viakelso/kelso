@@ -1,0 +1,36 @@
+{
+  "args": {
+    "fields": "minimal",
+    "types": [
+      "private"
+    ]
+  },
+  "input": {
+    "fields": "minimal",
+    "types": [
+      "private"
+    ]
+  },
+  "op": "slack.channel.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "id": "C0KELSOFIN",
+          "is_member": true,
+          "kind": "private",
+          "name": "finance"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.list?exclude_archived=true&limit=100&types=private_channel"
+    }
+  ],
+  "summary": "List Slack channels of work"
+}

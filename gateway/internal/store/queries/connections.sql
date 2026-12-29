@@ -1,0 +1,165 @@
+-- Connections (gateway/internal/{catalog,routing,admin}; docs/design/06-broker-protocol-and-grants.md Broker-local
+-- state, 11 Tables). Every query runs inside store.WithWorkspace and also filters by @workspace_id. Lookups that may
+-- find nothing are :many (zero or one row).
+
+-- name: ConnectionList :many
+-- Every connection that isn't removed, by label (a workspace has a bounded number of connections).
+SELECT * FROM connections WHERE workspace_id = @workspace_id AND status <> 'removed' ORDER BY label, id LIMIT 5000;
+
+-- name: ConnectionListWithRemoved :many
+-- Every connection, removed ones too, by label (GET /v1/connections?include_removed, the state sweep).
+SELECT * FROM connections WHERE workspace_id = @workspace_id ORDER BY label, id LIMIT 5000;
+
+-- name: ConnectionSetAppState :execrows
+-- Records the state announced to client apps, only when it is still prev (NULL included): the instance whose update
+-- lands announces the change; another that read the same prev changes nothing.
+UPDATE connections SET app_state = @state::text
+WHERE workspace_id = @workspace_id AND id = @id AND app_state IS NOT DISTINCT FROM sqlc.narg(prev)::text;
+
+-- name: ConnectionGet :many
+-- A connection by id or label.
+SELECT * FROM connections WHERE workspace_id = @workspace_id AND (id = @ref OR label = @ref);
+
+-- name: ConnectionGetForUpdate :many
+SELECT * FROM connections WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
+
+-- name: ConnectionInsert :one
+INSERT INTO connections (workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id,
+                         broker_group_id, broker_id, config, env, status, health, origin, requested_ceiling,
+                         account_id, account_label, app_client_id, preset_hint, created_at, updated_at)
+VALUES (@workspace_id, @id, @label, @connector, @connector_major, @connector_version, @scope, sqlc.narg(owner_user_id),
+        @broker_group_id, sqlc.narg(broker_id), @config, sqlc.narg(env), @status, @health, @origin,
+        sqlc.narg(requested_ceiling), sqlc.narg(account_id), sqlc.narg(account_label), sqlc.narg(app_client_id),
+        sqlc.narg(preset_hint), @now, @now)
+RETURNING *;
+
+-- name: ConnectionSetStatus :exec
+UPDATE connections SET status = @status, updated_at = @now WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: ConnectionSetConnectorVersion :exec
+-- A refresh (admin.RefreshConnection) moved the connection to its connector's current version's fence and slots.
+UPDATE connections SET connector_version = @connector_version, updated_at = @now
+WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: ConnectionHasForeignMembers :one
+-- Whether a connection has a member other than owner (any role member counts): such a connection can't be made
+-- personal for owner (the trigger function kelso_connection_scope_fixed refuses it).
+SELECT EXISTS (SELECT 1 FROM connection_members
+  WHERE workspace_id = @workspace_id AND connection_id = @connection_id
+    AND (role_id IS NOT NULL OR principal_id IS DISTINCT FROM @owner::text))::bool;
+
+-- name: ConnectionAdopt :exec
+-- An applied_locally connection becomes active under the label, scope and owner the admin chose.
+UPDATE connections SET status = 'active', label = @label, scope = @scope, owner_user_id = sqlc.narg(owner_user_id),
+                       adopted_by = @adopted_by::text, adopted_at = @now::timestamptz, updated_at = @now
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending';
+
+-- name: ConnectionReported :exec
+-- A record a broker reported in a change outcome, or one it applied: who holds it, the record and its digest, its
+-- config when given (a setting the local operator changed reaches op code), the stored ceiling and the pinned account (a changed
+-- account drops the stored account label). The connection is bound to its broker's group (03 Broker groups and
+-- binding), so the group follows the broker's, which also repairs a creation that raced a move. Only a broker that
+-- already held the connection moves it: a broker claiming an unheld (legacy) row takes the broker_id, never the group.
+UPDATE connections SET broker_id = @broker_id::text, record = @record::bytea, record_digest = @record_digest::bytea,
+                       config = COALESCE(sqlc.narg(config)::jsonb, connections.config),
+                       stored_ceiling = sqlc.narg(stored_ceiling), account_id = sqlc.narg(account_id), updated_at = @now,
+                       -- A label describes the account it came with: another account drops it until its own arrives.
+                       account_label = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id)
+                         THEN connections.account_label END,
+                       account_kind = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id)
+                         THEN connections.account_kind END,
+                       account_context = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id)
+                         THEN connections.account_context END,
+                       account_admin = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id)
+                         THEN connections.account_admin ELSE false END,
+                       broker_group_id = CASE WHEN connections.broker_id = @broker_id::text
+                         THEN COALESCE((SELECT b.group_id FROM brokers b WHERE b.workspace_id = @workspace_id AND b.id = @broker_id::text), connections.broker_group_id)
+                         ELSE connections.broker_group_id END
+WHERE connections.workspace_id = @workspace_id AND connections.id = @id;
+
+-- name: ConnectionSetAccountLabel :exec
+-- The display label of the account a broker-local credential change pinned, from the broker's change outcome
+-- (cleaned by the caller): stored only while the connection still holds that account, so a label never describes
+-- another account. Display only: never matched or authorized on. The probe's kind and context come with it: a label,
+-- kind or context the outcome doesn't carry keeps the stored one. A report never turns a person into a bot (a bot skips
+-- "Send as you"): the same account changing kind should never happen, so the stricter kind stays until an admin's
+-- credential action (Check now: ConnectionSetAccount) records the new one. The admin mark is the probe's answer as it
+-- is now (a warning only).
+UPDATE connections SET account_label = coalesce(sqlc.narg(account_label), account_label),
+                       account_kind = CASE WHEN account_kind = 'person' THEN 'person'
+                         ELSE coalesce(sqlc.narg(account_kind), account_kind) END,
+                       account_context = coalesce(sqlc.narg(account_context), account_context),
+                       account_admin = @account_admin::boolean, updated_at = @now
+WHERE workspace_id = @workspace_id AND id = @id AND account_id = @account_id::text;
+
+-- name: ConnectionSetAccount :exec
+-- The account a credential action pinned (put, rotate, oauth.complete, check), as the broker returned it, until its
+-- next report carries the record. A label the broker didn't return keeps the stored one. The broker probed the
+-- account to get it, so the connection's health is ok as of now.
+-- A kind or context the broker didn't return keeps the stored one only for the same account: a kind describes the
+-- account it came with, and a stale bot kind would skip the person's stricter defaults.
+UPDATE connections SET account_label = coalesce(sqlc.narg(account_label), account_label),
+                       account_kind = CASE WHEN account_id IS NOT DISTINCT FROM @account_id::text
+                         THEN coalesce(sqlc.narg(account_kind), account_kind) ELSE sqlc.narg(account_kind) END,
+                       account_context = CASE WHEN account_id IS NOT DISTINCT FROM @account_id::text
+                         THEN coalesce(sqlc.narg(account_context), account_context) ELSE sqlc.narg(account_context) END,
+                       account_admin = @account_admin::boolean,
+                       account_id = @account_id::text,
+                       health = 'ok', health_checked_at = @now::timestamptz, health_code = '', updated_at = @now
+WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: ConnectionSetAppClient :exec
+-- The OAuth app client id a credential put for slot app stored, as the broker returned it (not secret).
+UPDATE connections SET app_client_id = @app_client_id::text, updated_at = @now WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: ConnectionSetHealth :exec
+-- The outcome of a probe that did not return an account: failing (the broker's refusal code) or offline (the
+-- broker could not be reached).
+UPDATE connections SET health = @health, health_checked_at = @now::timestamptz, health_code = @code::text, updated_at = @now
+WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: ConnectionsOfBroker :many
+SELECT * FROM connections WHERE workspace_id = @workspace_id AND broker_id = @broker_id::text AND status <> 'removed' ORDER BY id;
+
+-- name: ConnectionLabelRetired :many
+-- The connection that held a label before a rename (zero or one row).
+SELECT * FROM connections WHERE workspace_id = @workspace_id AND @label::text = ANY(former_labels) LIMIT 1;
+
+-- name: ConnectionRename :execrows
+-- A connection's new label; the old one is kept in former_labels, reserved to it (a label it takes back leaves the
+-- list).
+UPDATE connections SET label = @label::text,
+                       former_labels = array_append(array_remove(former_labels, @label::text), @old_label::text), updated_at = @now
+WHERE workspace_id = @workspace_id AND id = @id AND label = @old_label::text;
+
+-- name: ConnectionAccountHolders :many
+-- The connections of a broker and connector that hold an account, removed ones too: what an account_pinned_elsewhere
+-- refusal names (a connection removed while the broker was offline may still hold its account there).
+SELECT * FROM connections WHERE workspace_id = @workspace_id AND broker_id = @broker_id::text AND connector = @connector
+  AND account_id IS NOT NULL ORDER BY label, id LIMIT 100;
+
+-- name: ConnectionRecordDigest :exec
+-- A StateReport's digest of a record the broker holds (no record body); the group follows the broker's when that
+-- broker already held the connection (as ConnectionReported).
+UPDATE connections SET broker_id = @broker_id::text, record_digest = @record_digest::bytea, updated_at = @now,
+                       broker_group_id = CASE WHEN connections.broker_id = @broker_id::text
+                         THEN COALESCE((SELECT b.group_id FROM brokers b WHERE b.workspace_id = @workspace_id AND b.id = @broker_id::text), connections.broker_group_id)
+                         ELSE connections.broker_group_id END
+WHERE connections.workspace_id = @workspace_id AND connections.id = @id;
+
+-- name: ConnectionRemove :exec
+-- A removed connection keeps its label for good: policy entries and token constraints name connections by label, so
+-- a new connection under the same label would inherit them.
+UPDATE connections SET status = 'removed', updated_at = @now WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: ConnectionAbandon :exec
+-- A creation the broker refused: the pending row never became a connection (no policy entry, never callable), so
+-- its label is free again.
+UPDATE connections SET status = 'removed', label = id, updated_at = @now
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending';
+
+-- name: ConnectionMoveWithBroker :many
+-- A moved broker's connections go with it (brokers move): every connection it holds is bound to its new group.
+UPDATE connections SET broker_group_id = @broker_group_id, updated_at = @now::timestamptz
+WHERE workspace_id = @workspace_id AND broker_id = @broker_id::text AND status <> 'removed'
+RETURNING id;

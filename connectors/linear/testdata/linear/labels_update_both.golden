@@ -1,0 +1,36 @@
+{
+  "args": {
+    "add": [
+      "00000000-0000-4000-8005-000000000001"
+    ],
+    "issue": "ENG-1",
+    "remove": [
+      "00000000-0000-4000-8005-000000000001"
+    ]
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "a label is both added and removed"
+  },
+  "input": {
+    "add": [
+      "00000000-0000-4000-8005-000000000001"
+    ],
+    "issue": "ENG-1",
+    "remove": [
+      "00000000-0000-4000-8005-000000000001"
+    ]
+  },
+  "op": "linear.issue.labels.update@1",
+  "requests": [],
+  "summary": "Change labels of Linear issue ENG-1: add 00000000-0000-4000-8005-000000000001, remove 00000000-0000-4000-8005-000000000001",
+  "targets": {
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

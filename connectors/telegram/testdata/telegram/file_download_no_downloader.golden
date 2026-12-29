@@ -1,0 +1,24 @@
+{
+  "args": {
+    "deliver": "handle",
+    "file_id": "AgACAgIAAxkBAAIBZGfakePhoto00001"
+  },
+  "error": {
+    "class": "internal",
+    "kind": "kit",
+    "message": "this runtime runs no file downloads"
+  },
+  "input": {
+    "deliver": "handle",
+    "file_id": "AgACAgIAAxkBAAIBZGfakePhoto00001"
+  },
+  "op": "telegram.file.download@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.telegram.org/getFile?file_id=AgACAgIAAxkBAAIBZGfakePhoto00001"
+    }
+  ],
+  "summary": "Download Telegram file AgACAgIAAxkBAAIBZGfakePhoto00001"
+}

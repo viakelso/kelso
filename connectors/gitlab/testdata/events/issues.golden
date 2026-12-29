@@ -1,0 +1,170 @@
+[
+  {
+    "actor": {
+      "id": "7003",
+      "name": "alice-dev"
+    },
+    "item": {
+      "assignees": [],
+      "author": "alice-dev",
+      "id": 5101,
+      "iid": 11,
+      "labels": [
+        "bug"
+      ],
+      "notes": 0,
+      "project_id": 42,
+      "state": "opened",
+      "title": "New: uploads stall at 99%",
+      "updated_at": "2026-01-15T09:31:00.000Z"
+    },
+    "subject": {
+      "id": "5101",
+      "title": "New: uploads stall at 99%",
+      "type": "gitlab.issue",
+      "url": "https://gitlab.com/kelso-test/widgets/-/issues/11"
+    },
+    "time": "2026-01-15T09:31:00Z",
+    "type": "issue.created",
+    "version": "2026-01-15T09:31:00.000Z"
+  },
+  {
+    "item": {
+      "assignees": [
+        {
+          "id": 7003,
+          "username": "alice-dev"
+        }
+      ],
+      "author": "kelso-gl",
+      "id": 5001,
+      "iid": 1,
+      "labels": [
+        "bug",
+        "p1"
+      ],
+      "notes": 2,
+      "project_id": 42,
+      "state": "opened",
+      "title": "Crash on start when config is empty",
+      "updated_at": "2026-01-15T09:32:10.123Z"
+    },
+    "subject": {
+      "id": "5001",
+      "title": "Crash on start when config is empty",
+      "type": "gitlab.issue",
+      "url": "https://gitlab.com/kelso-test/widgets/-/issues/1"
+    },
+    "time": "2026-01-15T09:32:10.123Z",
+    "type": "issue.updated",
+    "version": "2026-01-15T09:32:10.123Z"
+  },
+  {
+    "actor": {
+      "id": "7003",
+      "name": "alice-dev"
+    },
+    "changes": [
+      "state"
+    ],
+    "item": {
+      "assignees": [],
+      "author": "kelso-gl",
+      "id": 5003,
+      "iid": 3,
+      "labels": [
+        "ci"
+      ],
+      "notes": 0,
+      "project_id": 42,
+      "state": "closed",
+      "title": "Flaky upload test",
+      "updated_at": "2026-01-15T09:33:00.400Z"
+    },
+    "subject": {
+      "id": "5003",
+      "title": "Flaky upload test",
+      "type": "gitlab.issue",
+      "url": "https://gitlab.com/kelso-test/widgets/-/issues/3"
+    },
+    "time": "2026-01-15T09:33:00.4Z",
+    "type": "issue.closed",
+    "version": "2026-01-15T09:33:00.400Z"
+  },
+  {
+    "item": {
+      "assignees": [],
+      "author": "kelso-gl",
+      "id": 5005,
+      "iid": 5,
+      "labels": [],
+      "notes": 4,
+      "project_id": 42,
+      "state": "closed",
+      "title": "Closed long ago, commented today",
+      "updated_at": "2026-01-15T09:34:00.000Z"
+    },
+    "subject": {
+      "id": "5005",
+      "title": "Closed long ago, commented today",
+      "type": "gitlab.issue",
+      "url": "https://gitlab.com/kelso-test/widgets/-/issues/5"
+    },
+    "time": "2026-01-15T09:34:00Z",
+    "type": "issue.updated",
+    "version": "2026-01-15T09:34:00.000Z"
+  },
+  {
+    "changes": [
+      "state",
+      "moved_to"
+    ],
+    "item": {
+      "assignees": [],
+      "author": "kelso-gl",
+      "id": 5006,
+      "iid": 6,
+      "labels": [],
+      "notes": 0,
+      "project_id": 42,
+      "state": "closed",
+      "title": "Moved to the platform project",
+      "updated_at": "2026-01-15T09:35:00.000+01:00"
+    },
+    "subject": {
+      "id": "5006",
+      "title": "Moved to the platform project",
+      "type": "gitlab.issue",
+      "url": "https://gitlab.com/kelso-test/widgets/-/issues/6"
+    },
+    "time": "2026-01-15T08:35:00Z",
+    "type": "issue.closed",
+    "version": "2026-01-15T09:35:00.000+01:00"
+  },
+  {
+    "changes": [
+      "state"
+    ],
+    "item": {
+      "assignees": [],
+      "author": "kelso-gl",
+      "id": 5007,
+      "iid": 7,
+      "labels": [],
+      "notes": 0,
+      "project_id": 42,
+      "state": "triage",
+      "title": "A state the vocabulary doesn't know",
+      "updated_at": "2026-01-15T09:36:00.000Z"
+    },
+    "subject": {
+      "id": "5007",
+      "title": "A state the vocabulary doesn't know",
+      "type": "gitlab.issue",
+      "url": "https://gitlab.com/kelso-test/widgets/-/issues/7"
+    },
+    "time": "2026-01-15T09:36:00Z",
+    "type": "issue.updated",
+    "version": "2026-01-15T09:36:00.000Z"
+  }
+]

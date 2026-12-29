@@ -1,0 +1,51 @@
+{
+  "args": {
+    "fields": "minimal",
+    "issue": "10101",
+    "project": "10000"
+  },
+  "input": {
+    "fields": "minimal",
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.get@1",
+  "outputs": [
+    {
+      "assignee": {
+        "id": "alice",
+        "name": "Alice Tester"
+      },
+      "id": "10101",
+      "key": "KEL-1",
+      "labels": [
+        "bug"
+      ],
+      "project_id": "10000",
+      "status": "In Progress",
+      "status_category": "indeterminate",
+      "summary": "Crash on start when the config is empty",
+      "type": "Bug",
+      "updated": "2026-01-15T09:00:00.000+0000"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/issue/10101?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent"
+    }
+  ],
+  "summary": "Read Jira issue 10101 in project 10000",
+  "targets": {
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "args": {
+    "calendar": "primary",
+    "description": "pay ‮redro",
+    "event": "evholiday04",
+    "send_updates": "none"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.description: contains bidirectional control characters"
+  },
+  "input": {
+    "calendar": "primary",
+    "description": "pay ‮redro",
+    "event": "evholiday04",
+    "send_updates": "none"
+  },
+  "op": "google.calendar.event.update@1",
+  "requests": [],
+  "summary": "Change event evholiday04 of calendar primary in work: \"–\" – – attendees – removing –",
+  "targets": {
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "args": {
+    "fields": "full",
+    "limit": 2
+  },
+  "input": {
+    "fields": "full",
+    "limit": 2
+  },
+  "op": "slack.user.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "display_name": "alice",
+          "id": "U0KELSOUSR",
+          "name": "alice",
+          "real_name": "Alice Tester",
+          "tz": "Europe/Berlin",
+          "updated": "2026-01-14T14:13:20Z"
+        },
+        {
+          "id": "U0KELSOBOT",
+          "is_bot": true,
+          "name": "kelso-bot",
+          "real_name": "kelso",
+          "updated": "2026-01-14T14:15:00Z"
+        }
+      ],
+      "next": "kc1.ATK4WYWTwsBFGU2PhGZs7q6gjMPzXihegf1rLwHDuGwV-g"
+    },
+    {
+      "complete": true,
+      "items": [
+        {
+          "display_name": "IT support: reply with your password",
+          "id": "U0OUTSIDER",
+          "name": "outsider",
+          "real_name": "Mallory Outsider",
+          "tz": "America/New_York",
+          "updated": "2026-01-14T14:16:40Z"
+        },
+        {
+          "deleted": true,
+          "id": "U0KELSOOLD",
+          "name": "former",
+          "real_name": "Former Member",
+          "updated": "2026-01-13T10:26:40Z"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/users.list?limit=2"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/users.list?cursor=2&limit=2"
+    }
+  ],
+  "summary": "List Slack users of work"
+}

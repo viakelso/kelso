@@ -1,0 +1,63 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000001",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "root_id": "kelsopost00000000000000002"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "service",
+    "message": "Invalid RootId parameter.",
+    "status": 400
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000001",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "root_id": "kelsopost00000000000000002"
+  },
+  "op": "mattermost.file.upload@1",
+  "preview": {
+    "risk_notes": [
+      "Visible to every member of the channel; Mattermost notifies the people it mentions.",
+      "Every member of the channel can download the file."
+    ],
+    "text": "Post a file in the thread of post kelsopost00000000000000002 in channel kelsochan00000000000000001: \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=report.txt; name=files\r\nContent-Type: text/plain\r\n\r\nnightly report: all green\n\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/form-data; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://chat.mattermost.test/api/v4/files?channel_id=kelsochan00000000000000001"
+    },
+    {
+      "body": {
+        "channel_id": "kelsochan00000000000000001",
+        "file_ids": [
+          "kelsonew000000000000000114"
+        ],
+        "message": "",
+        "root_id": "kelsopost00000000000000002"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 400,
+      "url": "https://chat.mattermost.test/api/v4/posts"
+    }
+  ],
+  "summary": "Post a file in Mattermost channel kelsochan00000000000000001",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000001"
+    ]
+  }
+}

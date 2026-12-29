@@ -1,0 +1,18 @@
+{
+  "args": {
+    "by": "accountId",
+    "user": "bob"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.by: this Jira names users by name or key"
+  },
+  "input": {
+    "by": "accountId",
+    "user": "bob"
+  },
+  "op": "atlassian.jira.user.lookup@1",
+  "requests": [],
+  "summary": "Read Jira user bob"
+}

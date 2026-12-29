@@ -1,0 +1,70 @@
+{
+  "args": {
+    "channel": "D0KELSODM1",
+    "id": "Q0KELSO0001"
+  },
+  "input": {
+    "channel": "D0KELSODM1",
+    "id": "Q0KELSO0001"
+  },
+  "op": "slack.draft.send@1",
+  "outputs": [
+    {
+      "channel": "D0KELSODM1",
+      "ts": "1768470000.000108"
+    }
+  ],
+  "preview": {
+    "after": "Draft reply: looks good to me",
+    "risk_notes": [
+      "Every member of the conversation can read it, and Slack notifies those it mentions."
+    ],
+    "text": "Send draft Q0KELSO0001 in Slack direct message D0KELSODM1 now"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduledMessages.list?channel=D0KELSODM1&limit=100"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduledMessages.list?channel=D0KELSODM1&limit=100"
+    },
+    {
+      "body": {
+        "channel": "D0KELSODM1",
+        "scheduled_message_id": "Q0KELSO0001"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.deleteScheduledMessage"
+    },
+    {
+      "body": {
+        "channel": "D0KELSODM1",
+        "link_names": false,
+        "parse": "none",
+        "text": "Draft reply: looks good to me",
+        "unfurl_links": false,
+        "unfurl_media": false
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.postMessage"
+    }
+  ],
+  "summary": "Send Slack draft Q0KELSO0001 in channel D0KELSODM1 now",
+  "targets": {
+    "channel": [
+      "D0KELSODM1"
+    ]
+  }
+}

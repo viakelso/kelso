@@ -1,0 +1,28 @@
+{
+  "args": {
+    "user_id": "kelsouser00000000000000002"
+  },
+  "input": {
+    "user_id": "kelsouser00000000000000002"
+  },
+  "op": "mattermost.dm.get@1",
+  "outputs": [
+    {
+      "channel_id": "kelsochan00000000000000004",
+      "user_id": "kelsouser00000000000000002"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/users/me/channels"
+    }
+  ],
+  "summary": "Find the Mattermost direct channel with user kelsouser00000000000000002",
+  "targets": {
+    "user_id": [
+      "kelsouser00000000000000002"
+    ]
+  }
+}

@@ -1,0 +1,199 @@
+import { Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, PlainText, useStepUp } from "@kelso/ui";
+import { ApiError, type Schemas } from "@kelso/sdk-ts";
+import { useState } from "react";
+
+import { type Lang } from "../lib/permissions";
+import { untrustedText } from "../lib/untrusted";
+import { useSession } from "../lib/session";
+import { ErrorAlert } from "../lib/ui";
+import { useAction, useLoad } from "../lib/use-async";
+
+type Connection = Schemas["Connection"];
+type Tool = Schemas["MCPTool"];
+type Settings = Schemas["PermissionSettings"];
+
+const text: Record<Lang, {
+  title: string;
+  description: string;
+  pinned: string;
+  changed: string;
+  unpinned: string;
+  unknownWrite: string;
+  serverSays: (hints: string) => string;
+  select: (name: string) => string;
+  pinSelected: (n: number) => string;
+  pinAll: (n: number) => string;
+  unpinSelected: (n: number) => string;
+  stepUpPin: string;
+  stepUpTools: string;
+  saved: string;
+  none: string;
+  saidByServer: string;
+}> = {
+  en: {
+    title: "The service's own MCP tools",
+    description:
+      "Tools the service's MCP server offers agents through kelso, with your credential kept at the broker. A tool you pin is " +
+      "trusted on the definition shown here and gets the class its pattern gives it; an unpinned tool is a change kelso " +
+      "doesn't know, which your setting for unknown requests decides. If the service changes a pinned tool, calls are " +
+      "refused until you pin it again. What the server says of a tool (read only, destructive) is shown, never trusted.",
+    pinned: "Pinned",
+    changed: "Changed since pinned",
+    unpinned: "Not pinned",
+    unknownWrite: "unknown write",
+    serverSays: (h) => `The server says: ${h}`,
+    select: (n) => `Select ${n}`,
+    pinSelected: (n) => `Pin ${n} selected`,
+    pinAll: (n) => `Pin all ${n} on these definitions`,
+    unpinSelected: (n) => `Unpin ${n} selected`,
+    stepUpPin: "Pin MCP tools",
+    stepUpTools: "Tools",
+    saved: "Saved.",
+    none: "The server lists no tools.",
+    saidByServer: "Said by the server",
+  },
+};
+
+/**
+ * ServerText shows text the service's server wrote (a tool's description) as such: in a quoted block labelled as the
+ * server's words, its line breaks kept, without the untrusted delimiters the gateway wraps it in for agents.
+ */
+function ServerText({ text, label }: { text: string; label: string }) {
+  const u = untrustedText(text);
+  return (
+    <figure className="flex flex-col gap-0.5 border-s-2 border-muted ps-2 text-xs text-muted-foreground" data-testid="server-text">
+      <figcaption className="font-medium">{label}</figcaption>
+      <blockquote>
+        <PlainText text={u.text} max={400} multiline />
+      </blockquote>
+    </figure>
+  );
+}
+
+/** pinState is the badge of a tool's pin state. */
+function pinBadge(t: Tool, tx: (typeof text)["en"]) {
+  switch (t.pin) {
+    case "pinned":
+      return <Badge variant="secondary">{tx.pinned}</Badge>;
+    case "changed":
+      return <Badge variant="destructive">{tx.changed}</Badge>;
+    default:
+      return <Badge variant="outline">{tx.unpinned}</Badge>;
+  }
+}
+
+/** hints are the annotations the server sets: shown as what it says, never as kelso's class. */
+function hints(t: Tool): string {
+  const a = (t.definition as { annotations?: Record<string, unknown> }).annotations ?? {};
+  return ["readOnlyHint", "destructiveHint", "openWorldHint"].filter((h) => a[h] === true).map((h) => h.replace(/Hint$/, "")).join(", ");
+}
+
+/**
+ * VendorTools is a connection's vendor MCP tools (31 Custom MCP servers): the list the broker reads from the service's
+ * MCP server, screened, with kelso's pin state and class. The owner pins all of them in one confirmation right after
+ * the credential is set (the add-connection flow's last step), and reviews them here later: a changed tool is
+ * selected for pinning again. A connector without an MCP server shows nothing; the page shows this only once the
+ * broker's ceiling lets the connection's MCP tier through (the listing is refused under mcp: deny).
+ */
+export function VendorTools({ c, lang }: { c: Connection; lang: Lang }) {
+  const { api } = useSession();
+  const stepUp = useStepUp();
+  const tx = text[lang];
+  const list = useLoad(() => api.listMCPTools(c.id), [api, c.id]);
+  const tools = list.data?.tools ?? [];
+  const [picked, setPicked] = useState<Set<string> | undefined>();
+  const [saved, setSaved] = useState(false);
+  // Selected by default: what needs the owner, a tool not pinned or changed since.
+  const selected = picked ?? new Set(tools.filter((t) => t.pin !== "pinned").map((t) => t.name));
+
+  const save = useAction(async (pin: Tool[], unpin: string[]) => {
+    setSaved(false);
+    const cur = await api.getPermissions();
+    const settings: Settings = structuredClone(cur.data.settings);
+    const services = { ...(settings.services ?? {}) };
+    const svc = { ...(services[c.label] ?? {}) };
+    const pins: Record<string, string> = Object.fromEntries(Object.entries(svc.tools ?? {}).filter(([n]) => !unpin.includes(n)));
+    for (const t of pin) pins[t.name] = t.definition_hash;
+    svc.tools = Object.keys(pins).length ? pins : undefined;
+    services[c.label] = svc;
+    settings.services = services;
+    // Pinning loosens (a passkey step-up over the exact change); unpinning only tightens.
+    const signer = () =>
+      stepUp({ title: tx.stepUpPin, lines: [{ label: "Connection", value: c.label }, { label: tx.stepUpTools, value: pin.map((t) => t.name).join(", ") }] });
+    try {
+      await api.putPermissions(settings, cur.etag ?? "", undefined, pin.length ? signer() : undefined);
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.code !== "step_up_required" || pin.length) throw e;
+      await api.putPermissions(settings, cur.etag ?? "", undefined, signer());
+    }
+    setPicked(undefined);
+    setSaved(true);
+    list.reload();
+  });
+
+  if (list.loading && !list.data) return null;
+  if (list.error instanceof ApiError && list.error.code === "not_found") return null;
+  const chosen = tools.filter((t) => selected.has(t.name));
+  const toPin = chosen.filter((t) => t.pin !== "pinned");
+  const toUnpin = chosen.filter((t) => t.pin !== "unpinned").map((t) => t.name);
+  const unpinnedAll = tools.filter((t) => t.pin !== "pinned");
+  const toggle = (name: string) => {
+    const next = new Set(selected);
+    if (next.has(name)) next.delete(name);
+    else next.add(name);
+    setPicked(next);
+  };
+  return (
+    <Card data-testid="vendor-tools">
+      <CardHeader>
+        <CardTitle>{tx.title}</CardTitle>
+        <CardDescription>{tx.description}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ErrorAlert error={list.error ?? save.error} />
+        {tools.length === 0 && !list.error ? <p className="text-sm text-muted-foreground">{tx.none}</p> : null}
+        <ul className="flex flex-col divide-y rounded-md border text-sm">
+          {tools.map((t) => {
+            const d = t.definition as { title?: string; description?: string };
+            const h = hints(t);
+            return (
+              <li key={t.name} className="flex gap-3 px-3 py-2" data-testid={`vendor-tool-${t.name}`}>
+                <input type="checkbox" className="mt-1" aria-label={tx.select(t.name)} checked={selected.has(t.name)} onChange={() => toggle(t.name)} />
+                <span className="flex min-w-0 flex-col gap-1">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <Code className="w-fit text-xs">{t.name}</Code>
+                    {pinBadge(t, tx)}
+                    <Badge variant="outline">{t.class.pattern ? `${t.class.kind} (${t.class.pattern})` : tx.unknownWrite}</Badge>
+                  </span>
+                  {d.title ? <PlainText text={untrustedText(d.title).text} max={200} /> : null}
+                  {d.description ? <ServerText text={d.description} label={tx.saidByServer} /> : null}
+                  {h ? <span className="text-xs text-muted-foreground">{tx.serverSays(h)}</span> : null}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </CardContent>
+      {tools.length ? (
+        <CardFooter className="flex flex-wrap gap-2">
+          {unpinnedAll.length ? (
+            <Button size="sm" onClick={() => void save.run(unpinnedAll, [])} disabled={save.busy} data-testid="vendor-tools-pin-all">
+              {tx.pinAll(unpinnedAll.length)}
+            </Button>
+          ) : null}
+          {toPin.length && toPin.length !== unpinnedAll.length ? (
+            <Button size="sm" variant="outline" onClick={() => void save.run(toPin, [])} disabled={save.busy}>
+              {tx.pinSelected(toPin.length)}
+            </Button>
+          ) : null}
+          {toUnpin.length ? (
+            <Button size="sm" variant="outline" onClick={() => void save.run([], toUnpin)} disabled={save.busy}>
+              {tx.unpinSelected(toUnpin.length)}
+            </Button>
+          ) : null}
+          {saved ? <span className="text-sm text-muted-foreground">{tx.saved}</span> : null}
+        </CardFooter>
+      ) : null}
+    </Card>
+  );
+}

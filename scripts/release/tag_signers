@@ -1,0 +1,8 @@
+# The keys that sign kelso release tags (scripts/release/signing.md), in ssh-keygen's allowed_signers format with
+# namespace git: scripts/release/sign-ssh.sh checks a release tag's signature against this file only (as it is on the
+# main branch), never against a maintainer's git config or GPG keyring. A key is added or removed only by a signed
+# commit, like pkg/releaseverify/trust/allowed_signers.
+#
+#   <name>@<domain> namespaces="git" ssh-ed25519 AAAA…
+#
+# No key yet: the maintainers' tag signing keys are added with the first key ceremony.

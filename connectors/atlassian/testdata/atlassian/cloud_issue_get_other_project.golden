@@ -1,0 +1,36 @@
+{
+  "args": {
+    "issue": "10101",
+    "project": "10001"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "issue not found in that project",
+    "status": 404
+  },
+  "input": {
+    "issue": "10101",
+    "project": "10001"
+  },
+  "op": "atlassian.jira.issue.get@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent"
+    }
+  ],
+  "summary": "Read Jira issue 10101 in project 10001",
+  "targets": {
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10001"
+    ]
+  }
+}

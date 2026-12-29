@@ -1,0 +1,185 @@
+# 14. Team mode
+
+A workspace can have several members, with roles, shared and personal connections, approvals by role and
+member-scoped audit views. All of it is open ([15](15-open-vs-cloud.md)). Accounts, memberships, invitations and sign-in
+are described in [29](29-workspaces-and-teams.md).
+
+## Members and connections
+
+### Roles
+
+Built-in roles with fixed permissions. Policy may refer to roles, but roles don't replace policy:
+
+| Role | Can |
+|---|---|
+| `owner` | everything; there is at least one; transfer needs step-up by both |
+| `admin` | manage connections, policies, brokers, apps, members (except owners); widening needs step-up |
+| `approver` | decide approvals where rules name `approver` |
+| `member` | create personal connections, mint agent tokens for themselves, use shared connections as membership allows |
+| `auditor` | read the full audit log and proofs; no changes |
+
+A member's sessions hold `admin:personal_connections`, not `admin:connections`
+([05](05-identity-and-tokens.md#scopes)): the gateway lets a member create, adopt and change (rename, narrow, disable,
+remove, set a credential, sign in) only their own personal connections. Creating or adopting a shared connection, or
+changing one, is an admin's or owner's (`level_required` otherwise); members see and use shared connections as policy
+and membership allow.
+
+There are no custom roles. Finer distinctions are expressed in policy rules
+(`principal.roles`) and connection membership.
+
+### Shared and personal connections
+
+| | Shared connection | Personal connection |
+|---|---|---|
+| Owned by | the workspace | one user |
+| Credential | a team account, bot or app installation | the user's own account (their mail, their GitHub) |
+| Who can use it | principals listed in `connection_members` (users, roles), and agents those principals mint, under policy | **only act chains rooted at the owner** |
+| Who can manage it | admins | the owner. Admins can disable or delete it (e.g. when someone leaves) but **cannot use it, see its content or change its policy to admit others** |
+| Broker group | any group the admin chooses | any group the owner may use; policy may require a group labelled `owner=<user>` (their laptop broker) |
+| Audit visibility | admins, auditors, and members for their own calls | the owner; admins and auditors see metadata entries (op, time, outcome) but not summaries, statements or evidence, in the list and in an approval's evidence (`GET /v1/audit/approvals/{approval}`) |
+
+<a id="person-token-shared"></a>**A person's token on a shared connection.** A chat account whose probe says it is a
+person (a Slack or Mattermost user token: `account.kind`, [06](06-broker-protocol-and-grants.md#identity-probe))
+reads that person's direct messages and posts as them; shared, it would let everyone it is shared with act as them.
+The workspace setting `shared_person_accounts` (off by default; `GET`/`POST /v1/admin/workspace-settings`,
+`kelso workspace set`, the admin's connections page; changing it takes an admin or owner and a passkey, and is
+audited) decides it. While it is off, the gateway refuses a shared connection whose account is a person's
+(`person_token_shared`, 403): its calls and its watches' events (the catalog's resolution, which both go through),
+its adoption as shared, and the connection's view, health report and admin card say so. A probe that finds a person
+behind a shared connection is audited (`connection.person_token_shared`). The ways out are a personal connection of
+the person, a bot's token, or the setting, for a team account that happens to be a user. It fails closed: on a
+connector with `account.kind`, an account of unknown kind (a broker too old to report it, an account whose kind
+hasn't arrived) counts as a person until a check finds a bot; a connection with no account yet holds no token and
+isn't refused; a connector without `account.kind` has only a stored person refused.
+
+<a id="personal-connections"></a>The personal binding is enforced in three places:
+
+1. **Policy engine, as a hard invariant** ([07](07-policy-model.md#outcomes-and-evaluation)): a chain rooted
+   elsewhere gets `deny`, whatever the rules say.
+2. **Grant:** `chain.root` is signed into every grant.
+3. **Broker ceiling:** `root_principals: [usr_owner]` is set when the connection is created, by the admin or with
+   `kelso-broker connection add --scope personal --owner usr_…` ([06](06-broker-protocol-and-grants.md#ceiling)). The
+   broker also derives the binding from the record's `scope` and `owner`, so a personal record runs only chains rooted
+   at its owner whatever its ceiling lists. The one exception is the `oauth.complete` of an OAuth flow its local
+   operator began (`kelso-broker oauth start`): the broker admits it because the state is one it holds as begun
+   locally, not because of anything in the grant, so a gateway can't claim it by signing another chain root.
+
+How far each place protects:
+
+- **An admin who uses the API and the UI** can't use another member's personal connection. The invariant is in
+  code, and the API has no path around it.
+- **Whoever controls the gateway** (a compromised gateway, or on a self-hosted install an admin with access to the
+  gateway host) signs `chain.root` themselves. The broker can only check that the root is the one in its ceiling. So
+  that person can make reads on the connection, and can read its content in transit. That person can also make
+  writes, within the ceiling.
+- **What limits it.** A narrow ceiling on the personal connection, set by the owner's broker. Keeping the connection
+  on the owner's own broker (a group labelled `owner=<user>`) keeps the credential on hardware the owner controls,
+  and only that broker's local operator can widen the ceiling.
+- **Binding writes to the owner** comes with the later broker-verified approvals: on personal connections, the broker
+  then needs evidence from the owner, signed in an approver the gateway doesn't serve
+  ([06](06-broker-protocol-and-grants.md#later-broker-verified-approvals-hybrid-placement)).
+
+Members should know this before connecting personal accounts to a team install. The UI says it when a personal
+connection is created.
+
+### Membership and policy
+
+```yaml
+connection: github-org            # shared
+members:
+  - { role: member, access: read }
+  - { user: usr_lead, access: read_write }
+policy:                           # this connection's entry in the workspace policy document (07-policy-model.md#rules)
+  shortcut: approve-writes        # permission settings, 30-agent-permissions.md#policy-shape
+  rules:
+    - { id: members-read, match: { op: { kind: read } }, outcome: allow }
+    - { id: lead-writes-ask-reviewer, match: { op: { kind: write }, principal: { roles: [admin] } },
+        outcome: ask, approvers: { roles: [approver], reviewers: true } }
+```
+
+Membership decides who can *see* the connection. Policy decides what they may *do*. Both apply to the whole act
+chain: an agent of a member sees what the member sees, narrowed by its own constraints.
+
+<a id="personal-connection-privacy"></a>**A personal connection stays its owner's** on every path, not only for use:
+
+- its approvals and content releases go to the owner only, whatever the approver spec says; a spec the owner alone
+  can't meet ends as a deny (`no_eligible_approver`); previews, statements and withheld originals are shown to the
+  owner only, also in the evidence of a decision made earlier (`GET /v1/audit/approvals/{approval}`,
+  `kelso audit verify-approval`), which anyone else gets as metadata. An auditor who has to verify such a decision uses
+  an [export](12-audit-log.md#export), which the gateway operator writes on the host;
+- its `connection_members` holds only the owner, and its `scope` can't change after creation;
+- its policy entry is the owner's (`PUT /v1/connections/{id}/policy`, step-up when it widens); the workspace-wide policy
+  can only narrow it (deny, ask, masking rules, locks, disable), and a workspace-wide version that would widen it can't
+  be activated, by any admin, with or without a second admin. Only its owner activates such a version, with their
+  own step-up over that request, as for their entry: an owner who is also an admin pins its vendor MCP tools or
+  loosens its permission settings this way (`kelso mcp pin`, `kelso permissions set --connection`), and the
+  activation's audit entry names it (`owner_widened`). An elevated request (a change set's item, setup mode) is not
+  that step-up, and a version that also widens another member's personal connection is refused.
+
+### Approvals in a team
+
+- Approver specs by role, user list or `connection_owner` ([08](08-approvals.md#who-may-decide)).
+- Quorum: 1 by default (first valid decision wins). A rule can require N distinct approvers. With the later
+  broker-verified approvals, brokers enforce the same number for evidence. Any deny ends the approval.
+- No self-approval by default. A member's agents' requests on a shared connection go to approvers, not the member.
+  A member's agents' requests on their personal connection go to the member, since they are the owner.
+- **Two-person rule for policy changes** (setting `team.two_person`, on by default once the workspace has two
+  admins): a widening policy version needs a second admin's approval, in the workspace's confirmation method, before
+  it becomes active. Turning the rule off is itself a widening, and so is raising an approval limit
+  (`pending_approvals_per_principal`, `joiners_per_approval`, [08](08-approvals.md#state-machine) rule 4). A sole
+  admin isn't blocked.
+
+### Members leaving
+
+`DELETE /v1/admin/users/{id}` (step-up), or the member's own `POST /v1/me/memberships/{workspace}/leave`; either
+ends that one membership, and the account's other workspaces are untouched
+([29](29-workspaces-and-teams.md#leaving-removal-and-the-last-owner-rule)):
+
+1. Revoke all their token families, sessions, PATs and device enrolments (immediate).
+2. Disable their personal connections: a narrowing change that brokers apply at once. Destroying the credentials is
+   `credential.delete`, which the broker's local operator runs: on request of the user, or after a grace period
+   (default 30 days). With broker-verified approvals, a change statement from the broker's `configure` approvers can
+   do it remotely ([06](06-broker-protocol-and-grants.md#who-can-change-it)). kelso lists the services where the
+   credential should also be revoked.
+3. Reassign their pending approvals' approver slots. Their decided approvals stay in the log.
+4. Remove them from connection memberships (and, once broker-verified approvals exist, as pinned approvers at
+   brokers). Brokers get a narrowing ceiling proposal, which applies at once.
+
+## Later: provisioning from the identity provider
+
+R2 adds people by invite only. A later phase adopts the usual practice for external identity providers, on the
+generic OIDC relying party of [ADR-0026](../adr/0026-one-generic-upstream-oidc.md). Design note, to be settled in an
+ADR when it is scheduled:
+
+- **Just-in-time accounts.** On a first upstream sign-in with no link, the gateway creates the user when a
+  provisioning rule matches, and links them by `(iss, sub)` as always:
+  - by **verified domain**: a claim the provider asserts about the account's domain (configured by claim name), or
+    `email` with `email_verified: true` only when the admin states that this provider is authoritative for the
+    domain. Never e-mail text alone;
+  - by **group claims**: a configured claim (for example `groups`) contains a configured group.
+  A rule grants `member` by default; `approver`, `auditor` or `admin` only through an explicit group mapping; never
+  `owner`. Rules are workspace settings, and adding or widening one is a widening (confirmation and a second person).
+  Each creation is an audit entry (`user.provisioned`).
+- **Keeping roles in step.** Group-mapped roles are re-read at each upstream sign-in and at the hourly recheck of 05.
+  Leaving a mapped group removes the role at once; leaving every provisioning rule disables the user and starts the
+  leave procedure after a grace period the admin sets.
+- **SCIM 2.0 deprovisioning.** A `/scim/v2` endpoint (Users, Groups) for the provider's push, authenticated as a
+  `service` principal with `private_key_jwt` ([05](05-identity-and-tokens.md#principals)). `active: false` or a
+  delete runs the [leave procedure](#members-leaving); creates and updates follow the same rules as just-in-time
+  accounts. SCIM is not in the open build today, which [15](15-open-vs-cloud.md#promises) names as the one
+  exception.
+- **Session end from the provider:** OpenID back-channel logout ends the user's web sessions; it doesn't revoke token
+  families, which the leave procedure does.
+- **Risks to address in the ADR:** trusting the provider's domain and group claims (a provider admin can mint members),
+  large group claims (size caps), and the delay between a change at the provider and its effect in kelso.
+
+## Not built
+
+Groups, custom roles, approval routing beyond roles and quorum, and policy review workflows are not built. Where
+someone adds them, they use the open interfaces of [15](15-open-vs-cloud.md#the-open-interfaces) and **never weaken**
+the guarantees above: a router can't add deciders who don't meet the rule's spec, and a policy from anywhere goes
+through versioning, widening detection and step-up.
+
+## Scaling notes
+
+Design limits for the open build: 1 000 users per workspace, 500 connections, 50 broker groups, 10 000 rules.

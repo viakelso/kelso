@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.deliver: must be one of metadata, inline, handle"
+  },
+  "input": {
+    "deliver": "path",
+    "id": "m01signincode",
+    "part_id": "1"
+  },
+  "op": "google.mail.attachment.download@1",
+  "requests": []
+}

@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.project: must be a number"
+  },
+  "input": {
+    "project": "kelso-test/widgets"
+  },
+  "op": "gitlab.project.get@1",
+  "requests": []
+}

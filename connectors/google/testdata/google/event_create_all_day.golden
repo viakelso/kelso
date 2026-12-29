@@ -1,0 +1,70 @@
+{
+  "args": {
+    "calendar": "primary",
+    "end": "2026-02-04",
+    "send_updates": "none",
+    "start": "2026-02-02",
+    "summary": "Offsite"
+  },
+  "input": {
+    "calendar": "primary",
+    "end": "2026-02-04",
+    "send_updates": "none",
+    "start": "2026-02-02",
+    "summary": "Offsite"
+  },
+  "op": "google.calendar.event.create@1",
+  "outputs": [
+    {
+      "created": "2026-01-15T09:30:00Z",
+      "end": {
+        "date": "2026-02-04"
+      },
+      "etag": "\"3180000000000008\"",
+      "id": "evnew8",
+      "link": "https://www.google.com/calendar/event?eid=evnew8",
+      "organizer": {
+        "email": "alice.tester@example.com",
+        "self": true
+      },
+      "start": {
+        "date": "2026-02-02"
+      },
+      "status": "confirmed",
+      "summary": "Offsite",
+      "updated": "2026-01-15T09:30:00Z"
+    }
+  ],
+  "preview": {
+    "after": "Calendar: alice.tester@example.com\nTitle: Offsite\nWhen: 2026-02-02 (all day) to 2026-02-04 (all day)\n",
+    "risk_notes": [
+      "Changes this account's calendar only; nobody is invited."
+    ],
+    "text": "Calendar: alice.tester@example.com\nTitle: Offsite\nWhen: 2026-02-02 (all day) to 2026-02-04 (all day)\n"
+  },
+  "requests": [
+    {
+      "body": {
+        "end": {
+          "date": "2026-02-04"
+        },
+        "start": {
+          "date": "2026-02-02"
+        },
+        "summary": "Offsite"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events?sendUpdates=none"
+    }
+  ],
+  "summary": "Create event \"Offsite\" in calendar primary of work from 2026-02-02 to 2026-02-04 with –",
+  "targets": {
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

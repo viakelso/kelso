@@ -1,0 +1,80 @@
+{
+  "args": {
+    "limit": 1
+  },
+  "input": {
+    "limit": 1
+  },
+  "op": "google.draft.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "id": "r5002reply",
+          "snippet": "Yes, 12:30 works.",
+          "subject": "Re: Lunch on Friday?",
+          "thread_id": "tm07plain",
+          "to": [
+            {
+              "address": "bob@example.com"
+            }
+          ],
+          "version": "md5002"
+        }
+      ],
+      "next": "kc1.ATG_7PDjKbsnDJDyuOegV4_t0MrcXJsDxEnkc7hplBERlQ"
+    },
+    {
+      "complete": true,
+      "items": [
+        {
+          "bcc": [
+            {
+              "address": "zoe@example.com"
+            }
+          ],
+          "cc": [
+            {
+              "address": "bob@example.com"
+            }
+          ],
+          "id": "r5001notes",
+          "snippet": "Hi Ann, here they are.",
+          "subject": "Notes from today",
+          "thread_id": "td5001",
+          "to": [
+            {
+              "address": "ann@example.com",
+              "name": "Ann"
+            }
+          ],
+          "version": "md5001"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts?maxResults=1"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5002reply?format=metadata"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts?maxResults=1&pageToken=1"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5001notes?format=metadata"
+    }
+  ],
+  "summary": "List mail drafts in work"
+}

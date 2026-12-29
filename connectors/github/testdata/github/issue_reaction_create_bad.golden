@@ -1,0 +1,15 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.content: must be one of +1, -1, laugh, confused, heart, hooray, rocket, eyes"
+  },
+  "input": {
+    "content": "party",
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.reaction.create@1",
+  "requests": []
+}

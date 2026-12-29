@@ -1,0 +1,34 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000001",
+    "deliver": "handle",
+    "file_id": "kelsofile00000000000000001"
+  },
+  "error": {
+    "class": "internal",
+    "kind": "kit",
+    "message": "this runtime runs no file downloads"
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000001",
+    "deliver": "handle",
+    "file_id": "kelsofile00000000000000001"
+  },
+  "op": "mattermost.file.download@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/files/kelsofile00000000000000001/info"
+    }
+  ],
+  "summary": "Download file kelsofile00000000000000001 of Mattermost channel kelsochan00000000000000001",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000001"
+    ],
+    "file_id": [
+      "kelsofile00000000000000001"
+    ]
+  }
+}

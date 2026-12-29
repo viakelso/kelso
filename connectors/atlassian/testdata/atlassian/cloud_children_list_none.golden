@@ -1,0 +1,43 @@
+{
+  "args": {
+    "fields": "minimal",
+    "issue": "10107",
+    "project": "10000"
+  },
+  "input": {
+    "fields": "minimal",
+    "issue": "10107",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.children.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [],
+      "progress": {
+        "completed": 0,
+        "percent_completed": 0,
+        "total": 0
+      }
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/search/jql?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent&jql=project+%3D+10000+AND+parent+%3D+10107+ORDER+BY+created+ASC&maxResults=50"
+    }
+  ],
+  "summary": "List child issues of Jira issue 10107 in project 10000",
+  "targets": {
+    "issue": [
+      "10107"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

@@ -1,0 +1,86 @@
+{
+  "args": {
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "docs/guide.md",
+    "ref": "v0.9"
+  },
+  "input": {
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "docs/guide.md",
+    "ref": "v0.9"
+  },
+  "op": "github.file.get@1",
+  "outputs": [
+    {
+      "commit": "b969618efa2732dcf29c98f72e4c60ffe3564b0a",
+      "mode": "100644",
+      "name": "guide.md",
+      "path": "docs/guide.md",
+      "ref": "v0.9",
+      "repo": "kelso-test/widgets",
+      "sha": "3854b12238218a56b5f594b27178ef695d425966",
+      "size": 40
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/git/matching-refs/heads/v0.9"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/git/matching-refs/tags/v0.9"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/git/commits/b969618efa2732dcf29c98f72e4c60ffe3564b0a"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/git/trees/535d8a8330de2370eaab3111b3a6856a9a383651"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/git/trees/a7139a73261be20eee3441af01311af33c85691b"
+    }
+  ],
+  "summary": "Read file docs/guide.md of kelso-test/widgets",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

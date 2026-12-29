@@ -1,0 +1,16 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.root_id: does not match the pattern ^([a-z0-9]{26})?$"
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000001",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "root_id": "nope"
+  },
+  "op": "mattermost.file.upload@1",
+  "requests": []
+}

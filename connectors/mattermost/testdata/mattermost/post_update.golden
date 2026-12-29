@@ -1,0 +1,73 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000001",
+    "message": "Standup moved to 10:30.",
+    "post_id": "kelsopost00000000000000006"
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000001",
+    "message": "Standup moved to 10:30.",
+    "post_id": "kelsopost00000000000000006"
+  },
+  "op": "mattermost.post.update@1",
+  "outputs": [
+    {
+      "channel_id": "kelsochan00000000000000001",
+      "created_at": "2026-01-15T08:30:00Z",
+      "edited_at": "2026-01-15T09:30:00Z",
+      "files": [
+        {
+          "args": {
+            "channel_id": "kelsochan00000000000000001",
+            "file_id": "kelsofile00000000000000001"
+          },
+          "op": "mattermost.file.download"
+        }
+      ],
+      "id": "kelsopost00000000000000006",
+      "message": "Standup moved to 10:30.",
+      "pinned": true,
+      "updated_at": "2026-01-15T09:30:00Z",
+      "user_id": "kelsouser00000000000000001"
+    }
+  ],
+  "preview": {
+    "after": "Standup moved to 10:30.",
+    "risk_notes": [
+      "Visible to every member of the channel; Mattermost notifies the people it mentions.",
+      "The post's current text is not shown: it can't be read before the decision yet. Read it with mattermost.post.get to compare.",
+      "Only a post of the connection's own account is edited; another author's post is refused."
+    ],
+    "text": "Edit own post kelsopost00000000000000006 in channel kelsochan00000000000000001 (current text not shown)"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/posts/kelsopost00000000000000006"
+    },
+    {
+      "body": {
+        "message": "Standup moved to 10:30."
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "PUT",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/posts/kelsopost00000000000000006/patch"
+    }
+  ],
+  "summary": "Edit own post kelsopost00000000000000006 in Mattermost channel kelsochan00000000000000001: \"Standup moved to 10:30.\"",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000001"
+    ],
+    "message": [
+      "Standup moved to 10:30."
+    ],
+    "post_id": [
+      "kelsopost00000000000000006"
+    ]
+  }
+}

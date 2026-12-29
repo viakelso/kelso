@@ -1,0 +1,43 @@
+{
+  "args": {
+    "fields": {
+      "labels": "x"
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000+0000",
+    "issue": "10101",
+    "project": "10000"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.fields.labels: the value must be an array (the whole set)"
+  },
+  "input": {
+    "fields": {
+      "labels": "x"
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000+0000",
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.update@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101?expand=editmeta&fields=%2Aall%2C-comment%2C-attachment%2C-worklog%2C-issuelinks"
+    }
+  ],
+  "summary": "Update fields of Jira issue 10101 in project 10000 (if unchanged since 2026-01-15T09:30:00.000+0000)",
+  "targets": {
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

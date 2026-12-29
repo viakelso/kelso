@@ -1,0 +1,156 @@
+package approvals_test
+
+import (
+	"fmt"
+	"testing"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+)
+
+// asks returns a policy that asks under spec (with floor) until the approval is counted, and then allows: the
+// policy as it is at claim time.
+func asks(spec core.ApproverSpec, floor bool) func(core.Descriptor, core.DecisionContext) core.Decision {
+	return func(_ core.Descriptor, dc core.DecisionContext) core.Decision {
+		if dc.Approved {
+			return core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"writes"}, Approvers: spec, Floor: floor}
+		}
+		return core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"writes"}, Approvers: spec, Floor: floor}
+	}
+}
+
+// 08 rule 3: the approver rule in force at claim time must still be met by the recorded approvals. A narrowed
+// spec, a raised quorum, a floor that rules out self-approval, or an approver who lost the role or was disabled
+// fails the approval without running it; a rule that still holds, or no longer asks, runs it once.
+func TestNarrowedRuleFailsAtClaim(t *testing.T) {
+	t.Parallel()
+	approvers := core.ApproverSpec{Roles: []string{"approver"}}
+	cases := []struct {
+		name     string
+		held     core.ApproverSpec
+		by       string // "owner" or "alice"
+		self     bool   // the owner requests from the web UI and approves it themselves
+		now      func(*world) func(core.Descriptor, core.DecisionContext) core.Decision
+		tamper   func(*world)
+		wantCode problem.Code
+	}{
+		{name: "same rule", held: approvers, by: "alice",
+			now: func(*world) func(core.Descriptor, core.DecisionContext) core.Decision { return asks(approvers, false) }},
+		{name: "no longer asks", held: approvers, by: "alice",
+			now: func(*world) func(core.Descriptor, core.DecisionContext) core.Decision {
+				return func(core.Descriptor, core.DecisionContext) core.Decision {
+					return core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"reads"}}
+				}
+			}},
+		{name: "narrowed to another user", held: approvers, by: "alice", wantCode: problem.PolicyDenied,
+			now: func(w *world) func(core.Descriptor, core.DecisionContext) core.Decision {
+				return asks(core.ApproverSpec{Users: []core.UserID{w.ownerID}}, false)
+			}},
+		{name: "quorum raised", held: approvers, by: "alice", wantCode: problem.PolicyDenied,
+			now: func(*world) func(core.Descriptor, core.DecisionContext) core.Decision {
+				return asks(core.ApproverSpec{Roles: []string{"approver"}, Min: 2}, false)
+			}},
+		{name: "approver lost the role", held: approvers, by: "alice", wantCode: problem.PolicyDenied,
+			tamper: func(w *world) {
+				w.exec(fmt.Sprintf(`DELETE FROM role_bindings WHERE workspace_id = '%s' AND user_id = '%s'`, w.wsp, w.aliceID))
+			},
+			now: func(*world) func(core.Descriptor, core.DecisionContext) core.Decision { return asks(approvers, false) }},
+		{name: "approver disabled", held: approvers, by: "alice", wantCode: problem.PolicyDenied,
+			tamper: func(w *world) {
+				w.exec(fmt.Sprintf(`UPDATE users SET status = 'disabled' WHERE workspace_id = '%s' AND id = '%s'`, w.wsp, w.aliceID))
+			},
+			now: func(*world) func(core.Descriptor, core.DecisionContext) core.Decision { return asks(approvers, false) }},
+		{name: "self-approval still allowed", self: true, by: "owner",
+			held: core.ApproverSpec{AllowSelf: true},
+			now: func(*world) func(core.Descriptor, core.DecisionContext) core.Decision {
+				return asks(core.ApproverSpec{AllowSelf: true}, false)
+			}},
+		{name: "floor rules out self-approval", self: true, by: "owner", wantCode: problem.PolicyDenied,
+			held: core.ApproverSpec{AllowSelf: true},
+			now: func(*world) func(core.Descriptor, core.DecisionContext) core.Decision {
+				return asks(core.ApproverSpec{AllowSelf: true}, true)
+			}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			c := w.comment("ship it")
+			c.spec = tc.held
+			if tc.self {
+				c.by = w.owner
+				c.by.WebSession = w.liveSession(w.ownerID)
+				c.session = ""
+			}
+			a := w.hold(c)
+			p, key := w.alice, w.aliceKey
+			if tc.by == "owner" {
+				p, key = w.owner, w.ownerKey
+			}
+			if got, err := w.approve(p, key, a.ID); err != nil || got.Status != core.ApprovalApproved {
+				t.Fatalf("approve: %+v %v", got, err)
+			}
+			if tc.tamper != nil {
+				tc.tamper(w)
+			}
+			w.policy.Func = tc.now(w)
+			cl, err := w.svc.Claim(w.ctx, w.wsp, a.ID)
+			wantCode(t, err, tc.wantCode)
+			if tc.wantCode == "" {
+				if cl.Decision.Outcome != core.OutcomeAllow || string(cl.Input) == "" {
+					t.Fatalf("claimed %+v", cl)
+				}
+				return
+			}
+			if r := w.row(a.ID); r.Status != string(core.ApprovalFailed) || r.ResultCode == nil || *r.ResultCode != string(tc.wantCode) {
+				t.Fatalf("row %+v", r)
+			}
+			w.sealedGone(a.ID)
+		})
+	}
+}
+
+// 08 rule 3 never skips the requester: a call without a token family is held only for a user in a web session, and
+// at claim that user must be active and the session live.
+func TestFamilylessRequester(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.policy.Func = asks(core.ApproverSpec{Roles: []string{"approver"}}, false)
+
+	orphan := w.comment("no family")
+	orphan.by.Family = ""
+	_, err := w.svc.Hold(w.ctx, w.holdRequest(orphan))
+	wantCode(t, err, problem.InvalidInput)
+	bare := w.comment("no session either")
+	bare.by, bare.session = w.owner, ""
+	bare.by.WebSession = ""
+	_, err = w.svc.Hold(w.ctx, w.holdRequest(bare))
+	wantCode(t, err, problem.InvalidInput)
+
+	fromUI := func(body string) core.ApprovalID {
+		t.Helper()
+		c := w.comment(body)
+		c.by, c.session, c.spec = w.owner, "", core.ApproverSpec{Roles: []string{"approver"}}
+		c.by.WebSession = w.liveSession(w.ownerID)
+		a := w.hold(c)
+		if _, err := w.approve(w.alice, w.aliceKey, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		return a.ID
+	}
+	ok, revoked, disabled := fromUI("one"), fromUI("two"), fromUI("three")
+	if _, err := w.svc.Claim(w.ctx, w.wsp, ok); err != nil {
+		t.Fatalf("claim with a live session: %v", err)
+	}
+	w.sessions.EndUser(w.wsp, w.ownerID)
+	_, err = w.svc.Claim(w.ctx, w.wsp, revoked)
+	wantCode(t, err, problem.Unauthenticated)
+	w.sealedGone(revoked)
+	w.liveSession(w.ownerID) // a new session doesn't revive the old one
+	w.exec(fmt.Sprintf(`UPDATE users SET status = 'disabled' WHERE workspace_id = '%s' AND id = '%s'`, w.wsp, w.ownerID))
+	_, err = w.svc.Claim(w.ctx, w.wsp, disabled)
+	wantCode(t, err, problem.Unauthenticated)
+	if r := w.row(disabled); r.Status != string(core.ApprovalFailed) {
+		t.Fatalf("status %s", r.Status)
+	}
+}

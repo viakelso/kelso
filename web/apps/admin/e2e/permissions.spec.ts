@@ -1,0 +1,186 @@
+// What agents may do (30 Permission settings, 22 Agent permissions): the summary, the shortcuts with full access
+// explained, the four categories, the protection against steering, the live account of what a draft changes, each
+// service's actions by their catalog labels under Advanced, and saving: a tightening at once, a loosening with a
+// passkey step-up bound to the settings and the version they replace. With PERMISSIONS_SHOTS set to a directory, it
+// saves full-page screenshots at 1280 and 375 px, light and dark.
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+import type { Page } from "@playwright/test";
+
+import { axe, confirmStepUp, expect, go, test } from "./fixtures";
+
+const shots = process.env.PERMISSIONS_SHOTS;
+
+async function open(page: Page, path = "/settings/permissions") {
+  await go(page, path);
+  await expect(page.getByTestId("permissions-summary")).toContainText("Agents");
+}
+
+const row = (page: Page, name: string) => page.getByRole("radiogroup", { name, exact: true });
+const advanced = (page: Page) => page.locator("main details > summary").first();
+
+test("the settings: summary, shortcuts, categories and each service's actions by their labels", async ({ signedIn: page }) => {
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Permissions" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "What agents may do" })).toBeVisible();
+  await expect(page.getByTestId("permissions-summary")).toHaveText("Agents can read and make changes without asking. They ask you before they send and publish or take risky actions. 1 service has its own settings.");
+  await expect(page.getByRole("radio", { name: /Balanced/ })).toHaveAttribute("aria-checked", "true");
+  await expect(row(page, "Risky actions").getByRole("radio", { name: "Ask me" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByText("Delete, make changes that can't be undone, or give someone access")).toBeVisible();
+  await expect(page.getByRole("switch", { name: /Protection against steering/ })).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByText(/^Partial protection\./)).toBeVisible();
+  await axe(page, "permissions");
+
+  await advanced(page).click();
+  await expect(advanced(page)).toContainText("1 service has its own settings");
+  const gh = page.locator("[data-service=work-github]");
+  await gh.locator("summary").click();
+  // The catalog's labels, each under its category: a per-action override shows its control, the rest follow the category.
+  const comment = gh.locator('[data-action="Comment on issues"]');
+  await expect(comment.getByRole("radio", { name: "Allowed" })).toHaveAttribute("aria-checked", "true");
+  await expect(gh.locator('[data-category=write] [data-action="Label issues"]')).toContainText("as Write: Allowed");
+  await expect(gh.locator('[data-category=high_risk] [data-action="Delete repositories"]')).toContainText("as Risky actions: Ask me");
+  await axe(page, "permissions, a service open");
+});
+
+test("a tightening saves at once; the account of what changes names the actions", async ({ signedIn: page, mockLog }) => {
+  await open(page);
+  await row(page, "Write").getByRole("radio", { name: /^Forbid/ }).click();
+  const changes = page.getByTestId("what-changes");
+  await expect(changes).toContainText("Write: Allowed → Forbidden");
+  await expect(changes).toContainText("Will be forbidden:");
+  await expect(changes).toContainText("Label issues");
+  await expect(changes).toContainText("This only tightens what agents may do");
+  await expect(page.getByRole("radio", { name: /Balanced/ })).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByText("Custom", { exact: true })).toBeVisible();
+  await page.getByTestId("save-bar").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved as policy version 5.")).toBeVisible();
+  await expect(page.getByTestId("save-bar")).toHaveCount(0);
+  const put = (await mockLog()).log.filter((x) => x.method === "PUT" && x.path.startsWith("/v1/admin/permissions"));
+  expect(put).toHaveLength(1);
+  expect(put[0]!.status).toBe(200);
+  expect(JSON.parse(put[0]!.requestBody)).toMatchObject({ write: "deny", outward: "ask" });
+});
+
+test("full access is explained, lists what will run without asking, and saves with a passkey", async ({ signedIn: page, mockLog }) => {
+  await open(page);
+  await page.getByRole("radio", { name: /Full access/ }).click();
+  await expect(page.getByTestId("full-access-warning")).toContainText("it can't undo what an agent did");
+  await expect(row(page, "Risky actions").getByRole("radio", { name: "Allowed" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByText("kelso can't undo what an agent deletes, pays or shares.")).toBeVisible();
+  const changes = page.getByTestId("what-changes");
+  await expect(changes).toContainText("Will run without asking:");
+  await changes.getByRole("button", { name: /^and \d+ more$/ }).first().click();
+  await expect(changes).toContainText("Delete repositories");
+  await expect(changes).toContainText("saving asks for your passkey");
+  if (shots) await snap(page, "full-access-draft");
+  await page.getByRole("button", { name: "Save with passkey" }).click();
+  const dialog = page.getByRole("dialog", { name: "Confirm with your passkey" });
+  await expect(dialog).toContainText("Risky actions");
+  await expect(dialog).toContainText("Ask me → Allowed");
+  await expect(dialog).toContainText("Agents can do anything your connected accounts can");
+  // What the passkey signs: the gateway's every reason, under the page's own account.
+  await confirmStepUp(page, "Change what agents may do", ["This loosens what agents may do:", "- permissions.high_risk is looser", "- permissions for work-github: github.repo.delete is looser"]);
+  await expect(page.getByText("Saved as policy version 5.")).toBeVisible();
+  await expect(page.getByRole("radio", { name: /Full access/ })).toHaveAttribute("aria-checked", "true");
+  const { log, stepUps } = await mockLog();
+  const put = log.filter((x) => x.method === "PUT" && x.path.startsWith("/v1/admin/permissions"));
+  expect(put.map((x) => x.status)).toEqual([200]);
+  expect(stepUps.at(-1)?.summary).toContain("Risky actions: Ask me → Allowed");
+});
+
+test("cancelling the passkey keeps the draft; per-action overrides and per-service steering", async ({ signedIn: page, mockLog }) => {
+  await open(page, "/settings/permissions?connection=work-github");
+  const gh = page.locator("[data-service=work-github]");
+  await expect(gh).toHaveAttribute("open", "");
+  // Allow deleting repositories on this service only: a loosening.
+  const del = gh.locator('[data-action="Delete repositories"]');
+  await del.getByRole("button", { name: "Set" }).click();
+  await del.getByRole("radio", { name: "Allowed" }).click();
+  await expect(page.getByTestId("what-changes")).toContainText("Will run without asking:");
+  await page.getByRole("button", { name: "Save with passkey" }).click();
+  await page.getByRole("dialog", { name: "Confirm with your passkey" }).getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByTestId("save-bar")).toBeVisible();
+  expect((await mockLog()).log.filter((x) => x.method === "PUT")).toHaveLength(0);
+
+  // Back to its category, and the protection against steering on for this service: a tightening.
+  await del.getByRole("button", { name: "Follow category" }).click();
+  await gh.getByRole("radiogroup", { name: "Protection against steering" }).getByRole("radio", { name: "Ask", exact: true }).click();
+  await page.getByTestId("save-bar").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved as policy version 5.")).toBeVisible();
+  const put = (await mockLog()).log.filter((x) => x.method === "PUT");
+  expect(JSON.parse(put[0]!.requestBody).services["work-github"]).toMatchObject({ steering: "ask" });
+});
+
+test("the protection against steering: on saves at once, off again takes a passkey", async ({ signedIn: page }) => {
+  await open(page);
+  const sw = page.getByRole("switch", { name: /Protection against steering/ });
+  await sw.click();
+  await page.getByTestId("save-bar").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved as policy version 5.")).toBeVisible();
+  await sw.click();
+  await expect(page.getByTestId("what-changes")).toContainText("Protection against steering: Ask → Off");
+  await page.getByRole("button", { name: "Save with passkey" }).click();
+  await expect(page.getByRole("dialog", { name: "Confirm with your passkey" })).toContainText("Ask → Off");
+  await confirmStepUp(page, "Change what agents may do");
+  await expect(page.getByText("Saved as policy version 6.")).toBeVisible();
+});
+
+test("before the first connection (no policy yet) the page shows the defaults, read-only, with a way to add one", async ({ signedIn: page }) => {
+  // The gateway answers version 0 without an ETag until the first connection writes the first policy version.
+  await page.route((u) => u.pathname === "/v1/admin/permissions", async (r) => {
+    if (r.request().method() !== "GET") return r.fallback();
+    const res = await r.fetch();
+    const body = { ...(await res.json()), version: 0, services: [], rules: [] };
+    const headers = { ...res.headers() };
+    delete headers["etag"];
+    await r.fulfill({ status: 200, headers, body: JSON.stringify(body) });
+  });
+  await open(page);
+  await expect(page.getByTestId("permissions-no-policy")).toContainText("These are the defaults.");
+  await page.getByTestId("permissions-no-policy").getByRole("link", { name: "Add a connection" }).click();
+  await expect(page).toHaveURL(/\/connections\/new$/);
+  await page.goBack();
+  await expect(page.getByTestId("permissions-no-policy")).toBeVisible();
+  await expect(page.getByRole("radio", { name: /Balanced/ })).toBeDisabled();
+  await expect(row(page, "Write").getByRole("radio", { name: /^Forbid/ })).toBeDisabled();
+  await expect(page.getByTestId("save-bar")).toHaveCount(0);
+  await axe(page, "permissions, no policy yet");
+});
+
+test("keyboard: the segmented controls move with the arrow keys", async ({ signedIn: page }) => {
+  await open(page);
+  const outward = row(page, "Outward");
+  await outward.getByRole("radio", { name: "Ask me" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(outward.getByRole("radio", { name: /^Forbid/ })).toHaveAttribute("aria-checked", "true");
+  await expect(outward.getByRole("radio", { name: /^Forbid/ })).toBeFocused();
+  await expect(page.getByTestId("what-changes")).toContainText("Outward: Ask me → Forbidden");
+});
+
+/** snap saves the page as it is now, light and dark, at the project's width; then at the other width. */
+async function snap(page: Page, name: string) {
+  const vp = page.viewportSize()!;
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: vp.height });
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForTimeout(300);
+      const dir = join(shots!, `${width}`, scheme);
+      mkdirSync(dir, { recursive: true });
+      await page.screenshot({ path: join(dir, `${name}.png`), fullPage: true });
+    }
+  }
+  await page.setViewportSize(vp);
+  await page.emulateMedia({ colorScheme: null });
+}
+
+test("screenshots", async ({ signedIn: page }, info) => {
+  test.skip(!shots || info.project.name !== "desktop", "PERMISSIONS_SHOTS unset");
+  await open(page);
+  await snap(page, "settings");
+  await advanced(page).click();
+  await page.locator("[data-service=work-github] summary").click();
+  await snap(page, "advanced-github");
+});

@@ -1,0 +1,50 @@
+{
+  "args": {
+    "iid": 11,
+    "project": 42
+  },
+  "input": {
+    "iid": 11,
+    "project": 42
+  },
+  "op": "gitlab.issue.parent.get@1",
+  "outputs": [
+    {
+      "iid": 11,
+      "parent": {
+        "id": 5001,
+        "iid": 1,
+        "project_id": 42,
+        "type": "Issue"
+      },
+      "project": 42
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "KelsoWorkItemParent",
+        "query": "query KelsoWorkItemParent($project: ID!, $iid: String!) {\n  projects(ids: [$project], first: 1) {\n    nodes {\n      id\n      workItems(iid: $iid, first: 1) {\n        nodes {\n          id\n          iid\n          widgets {\n            ... on WorkItemWidgetHierarchy {\n              hasParent\n              parent { id iid workItemType { name } project { id } namespace { id } }\n            }\n          }\n        }\n      }\n    }\n  }\n}",
+        "variables": {
+          "iid": "11",
+          "project": "gid://gitlab/Project/42"
+        }
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gitlab.com/api/graphql"
+    }
+  ],
+  "summary": "Read the parent of issue #11 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "11"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

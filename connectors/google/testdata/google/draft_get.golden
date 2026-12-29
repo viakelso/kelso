@@ -1,0 +1,43 @@
+{
+  "args": {
+    "id": "r5001notes"
+  },
+  "input": {
+    "id": "r5001notes"
+  },
+  "op": "google.draft.get@1",
+  "outputs": [
+    {
+      "bcc": [
+        {
+          "address": "zoe@example.com"
+        }
+      ],
+      "body": "Hi Ann,\n\nhere they are.",
+      "cc": [
+        {
+          "address": "bob@example.com"
+        }
+      ],
+      "id": "r5001notes",
+      "snippet": "Hi Ann, here they are.",
+      "subject": "Notes from today",
+      "thread_id": "td5001",
+      "to": [
+        {
+          "address": "ann@example.com",
+          "name": "Ann"
+        }
+      ],
+      "version": "md5001"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5001notes?format=full"
+    }
+  ],
+  "summary": "Read mail draft r5001notes in work"
+}

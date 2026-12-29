@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.file: is required"
+  },
+  "input": {
+    "page": "7a5c0000-0000-4000-8000-000000000005"
+  },
+  "op": "notion.file.upload@1",
+  "requests": []
+}

@@ -1,0 +1,78 @@
+{
+  "args": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "Add the nightly report",
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "docs/reports/nightly.txt"
+  },
+  "input": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "Add the nightly report",
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "docs/reports/nightly.txt"
+  },
+  "op": "github.file.put@1",
+  "outputs": [
+    {
+      "commit": "ec16163fa4c43aacd595b6c12edb7243df6b73a9",
+      "html_url": "https://github.com/kelso-test/widgets/commit/ec16163fa4c43aacd595b6c12edb7243df6b73a9",
+      "path": "docs/reports/nightly.txt",
+      "repo": "kelso-test/widgets",
+      "sha": "1caf3d0dc3844aa64979fc68b7d5b4e0508b00c9",
+      "size": 26
+    }
+  ],
+  "preview": {
+    "after": "Add the nightly report",
+    "risk_notes": [
+      "A commit everyone who can read the repository sees; it may start workflows on the branch."
+    ],
+    "text": "Create \"docs/reports/nightly.txt\" in kelso-test/widgets on the default branch: \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets"
+    },
+    {
+      "body": "{\"message\":\"Add the nightly report\",\"content\":\"<file ec15c79bbab512ee base64>\"}",
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "PUT",
+      "status": 201,
+      "url": "https://api.github.com/repos/kelso-test/widgets/contents/docs/reports/nightly.txt"
+    }
+  ],
+  "summary": "Commit a file to kelso-test/widgets: docs/reports/nightly.txt: \"Add the nightly report\"",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "path": [
+      "docs/reports/nightly.txt"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ],
+    "repo_id": [
+      "7710001"
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "args": {
+    "id": "r5001notes",
+    "version": "md5001"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input: give the draft's recipients in to, cc and bcc"
+  },
+  "input": {
+    "id": "r5001notes",
+    "version": "md5001"
+  },
+  "op": "google.draft.send@1",
+  "requests": [],
+  "summary": "Send mail draft r5001notes (version md5001) from work to – cc – bcc –",
+  "targets": {
+    "id": [
+      "r5001notes"
+    ]
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "args": {
+    "assignee_ids": [
+      1
+    ],
+    "iid": 1,
+    "project": 42
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "service",
+    "message": "assignees: are invalid",
+    "status": 422
+  },
+  "input": {
+    "assignee_ids": [
+      1
+    ],
+    "iid": 1,
+    "project": 42
+  },
+  "op": "gitlab.issue.assignees.update@1",
+  "preview": {
+    "risk_notes": [
+      "GitLab notifies the new assignees."
+    ],
+    "text": "Set the assignees of issue #1 of project 42 to the users with ids 1 (replacing the current ones)"
+  },
+  "requests": [
+    {
+      "body": {
+        "assignee_ids": [
+          1
+        ]
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "PUT",
+      "status": 422,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/1"
+    }
+  ],
+  "summary": "Set the assignees of issue #1 of GitLab project 42 to 1",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

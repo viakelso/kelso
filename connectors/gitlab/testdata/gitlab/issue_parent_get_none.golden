@@ -1,0 +1,43 @@
+{
+  "args": {
+    "iid": 2,
+    "project": 42
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "the issue has no parent the account can read"
+  },
+  "input": {
+    "iid": 2,
+    "project": 42
+  },
+  "op": "gitlab.issue.parent.get@1",
+  "requests": [
+    {
+      "body": {
+        "operationName": "KelsoWorkItemParent",
+        "query": "query KelsoWorkItemParent($project: ID!, $iid: String!) {\n  projects(ids: [$project], first: 1) {\n    nodes {\n      id\n      workItems(iid: $iid, first: 1) {\n        nodes {\n          id\n          iid\n          widgets {\n            ... on WorkItemWidgetHierarchy {\n              hasParent\n              parent { id iid workItemType { name } project { id } namespace { id } }\n            }\n          }\n        }\n      }\n    }\n  }\n}",
+        "variables": {
+          "iid": "2",
+          "project": "gid://gitlab/Project/42"
+        }
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gitlab.com/api/graphql"
+    }
+  ],
+  "summary": "Read the parent of issue #2 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "2"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "target_unresolved",
+    "kind": "kit",
+    "message": "target filename could not be resolved"
+  },
+  "input": {
+    "filename": "..",
+    "project": 42,
+    "secret": "0123456789abcdef0123456789abcdef"
+  },
+  "op": "gitlab.upload.get@1",
+  "requests": []
+}

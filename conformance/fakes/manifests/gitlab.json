@@ -1,0 +1,2507 @@
+{
+  "account": {
+    "id": "/id",
+    "label": "/username",
+    "probe": {
+      "method": "GET",
+      "path": "/user"
+    }
+  },
+  "auth": {
+    "variants": [
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "token",
+        "kind": "bearer"
+      }
+    ]
+  },
+  "config": [
+    {
+      "description": "The GitLab host, gitlab.com or a self-managed instance's host name.",
+      "name": "host",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$",
+      "well_known": [
+        "gitlab.com"
+      ]
+    },
+    {
+      "default": "20",
+      "description": "The most labels or assignees one op names (a list's label filter, the labels one change adds and those it removes, the assignees one write sets), from 1 up. GitLab itself takes at most 200 assignees.",
+      "name": "max_items",
+      "pattern": "^[1-9][0-9]*$"
+    }
+  ],
+  "contract": 1,
+  "fence": {
+    "default": [
+      "https://{config.host}/api/v4/",
+      "https://{config.host}/api/graphql"
+    ]
+  },
+  "files": {
+    "max_hops": 1,
+    "max_upload_bytes": 104857600
+  },
+  "graphql": {
+    "base": "https://{config.host}/api",
+    "path": "/graphql",
+    "queries": [
+      {
+        "document": "sha256:1ead3e1255c8ccac4bc1a67fe284ffa9b66af6823e1bd6043646bf99ec630dca",
+        "id": "gitlab.graphql.current_user"
+      },
+      {
+        "document": "sha256:cae2ae58aa2d847d1974af1cb1886b480abddddf62360d1e22837a421c9f98e7",
+        "id": "gitlab.graphql.assigned_merge_requests"
+      },
+      {
+        "document": "sha256:458bc331be1aee8b7d0ce62fc64e45b4f2f8a98d00b9e2cab9c43e0873c4116f",
+        "id": "gitlab.graphql.review_requests"
+      },
+      {
+        "document": "sha256:5d99ee1b07c78b9ebc961f32bbf0549755b9f33dede0c4a040c438bbc06d084f",
+        "id": "gitlab.graphql.todos"
+      }
+    ],
+    "rate_group": "rest",
+    "sensitive_roots": [
+      "ciVariables",
+      "runners",
+      "runner",
+      "variables",
+      "manualVariables"
+    ]
+  },
+  "headers": {
+    "response": [
+      "Link",
+      "X-Next-Page",
+      "Retry-After",
+      "RateLimit-Limit",
+      "RateLimit-Remaining",
+      "RateLimit-Reset",
+      "X-Request-Id"
+    ]
+  },
+  "id": "gitlab",
+  "limits": {
+    "max_request_bytes": 1048576,
+    "max_response_bytes": 4194304
+  },
+  "ops": [
+    {
+      "content": {
+        "pii": {
+          "name": "person",
+          "username": "person"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "gitlab.user.get",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/user"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].name",
+          "items[*].description",
+          "items[*].default_branch"
+        ],
+        "scope": {
+          "project": "items[*].id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.project.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "gitlab.project"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "conf": {
+          "from_field": "visibility",
+          "map": {
+            "internal": "org",
+            "private": "private",
+            "public": "public"
+          }
+        },
+        "free_text": [
+          "name",
+          "description",
+          "default_branch"
+        ],
+        "scope": {
+          "project": "id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.project.get",
+      "identity": {
+        "id": "/id",
+        "type": "gitlab.project"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects/{project}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "pii": {
+          "items[*].name": "person",
+          "items[*].username": "person"
+        },
+        "scope": {
+          "project": "items[*].project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "gitlab.project.member.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "gitlab.user"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects/{project}/members/all"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "title"
+        ],
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.milestone.get",
+      "identity": {
+        "id": "/id",
+        "type": "gitlab.milestone"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects/{project}/milestones/{milestone}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].description": "items[*].author",
+          "items[*].title": "items[*].author"
+        },
+        "free_text": [
+          "items[*].title",
+          "items[*].description",
+          "items[*].labels[*]"
+        ],
+        "pii": {
+          "items[*].assignees[*].username": "person",
+          "items[*].author": "person"
+        },
+        "scope": {
+          "project": "items[*].project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.issue.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "gitlab.issue"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects/{project}/issues"
+        },
+        {
+          "method": "GET",
+          "path": "/issues"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "description": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "description",
+          "labels[*]"
+        ],
+        "pii": {
+          "assignees[*].username": "person",
+          "author": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.issue.get",
+      "identity": {
+        "id": "/id",
+        "type": "gitlab.issue",
+        "version": "/updated_at",
+        "version_order": "time"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects/{project}/issues/{iid}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "project"
+      ],
+      "content": {
+        "authors": {
+          "description": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "description",
+          "labels[*]"
+        ],
+        "pii": {
+          "assignees[*].username": "person",
+          "author": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "gitlab.issue.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "reads": [
+        "gitlab.project.get",
+        "gitlab.project.member.list"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/projects/{project}/issues"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "project",
+        "iid"
+      ],
+      "content": {
+        "authors": {
+          "description": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "description",
+          "labels[*]"
+        ],
+        "pii": {
+          "assignees[*].username": "person",
+          "author": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "gitlab.issue.close",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/projects/{project}/issues/{iid}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "project",
+        "iid"
+      ],
+      "content": {
+        "authors": {
+          "description": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "description",
+          "labels[*]"
+        ],
+        "pii": {
+          "assignees[*].username": "person",
+          "author": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "gitlab.issue.reopen",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/projects/{project}/issues/{iid}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "project",
+        "iid"
+      ],
+      "content": {
+        "authors": {
+          "issue.description": "issue.author",
+          "issue.title": "issue.author"
+        },
+        "free_text": [
+          "issue.title",
+          "issue.description",
+          "issue.labels[*]",
+          "issue.milestone.title"
+        ],
+        "pii": {
+          "issue.assignees[*].username": "person",
+          "issue.author": "person"
+        },
+        "scope": {
+          "project": "issue.project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink",
+        "untrusted_content"
+      ],
+      "id": "gitlab.issue.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "reads": [
+        "gitlab.issue.get",
+        "gitlab.project.member.list",
+        "gitlab.milestone.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/projects/{project}/issues/{iid}"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "project",
+        "iid"
+      ],
+      "content": {
+        "authors": {
+          "description": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "description",
+          "labels[*]"
+        ],
+        "pii": {
+          "assignees[*].username": "person",
+          "author": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "gitlab.issue.labels.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/projects/{project}/issues/{iid}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "project",
+        "iid"
+      ],
+      "content": {
+        "authors": {
+          "description": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "description",
+          "labels[*]"
+        ],
+        "pii": {
+          "assignees[*].username": "person",
+          "author": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "gitlab.issue.assignees.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/projects/{project}/issues/{iid}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "project",
+        "iid"
+      ],
+      "content": {
+        "pii": {
+          "user": "person"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "gitlab.issue.react",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/projects/{project}/issues/{iid}/award_emoji"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].body": "items[*].author"
+        },
+        "free_text": [
+          "items[*].body"
+        ],
+        "pii": {
+          "items[*].author": "person"
+        },
+        "scope": {
+          "project": "items[*].project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.issue.note.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "gitlab.note"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects/{project}/issues/{iid}/notes"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "project",
+        "iid"
+      ],
+      "content": {
+        "authors": {
+          "body": "author"
+        },
+        "free_text": [
+          "body"
+        ],
+        "pii": {
+          "author": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "gitlab.issue.note.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/projects/{project}/issues/{iid}/notes"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].description": "items[*].author",
+          "items[*].source_branch": "items[*].author",
+          "items[*].title": "items[*].author"
+        },
+        "free_text": [
+          "items[*].title",
+          "items[*].description",
+          "items[*].labels[*]",
+          "items[*].source_branch",
+          "items[*].target_branch"
+        ],
+        "pii": {
+          "items[*].assignees[*].username": "person",
+          "items[*].author": "person",
+          "items[*].reviewers[*].username": "person"
+        },
+        "scope": {
+          "project": "items[*].project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.mr.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "gitlab.mr"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects/{project}/merge_requests"
+        },
+        {
+          "method": "GET",
+          "path": "/merge_requests"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "description": "author",
+          "source_branch": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "description",
+          "labels[*]",
+          "source_branch",
+          "target_branch"
+        ],
+        "pii": {
+          "assignees[*].username": "person",
+          "author": "person",
+          "reviewers[*].username": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.mr.get",
+      "identity": {
+        "id": "/id",
+        "type": "gitlab.mr",
+        "version": "/updated_at",
+        "version_order": "time"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects/{project}/merge_requests/{iid}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "project",
+        "iid"
+      ],
+      "content": {
+        "authors": {
+          "description": "author",
+          "source_branch": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "description",
+          "labels[*]",
+          "source_branch",
+          "target_branch"
+        ],
+        "pii": {
+          "assignees[*].username": "person",
+          "author": "person",
+          "reviewers[*].username": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "gitlab.mr.close",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/projects/{project}/merge_requests/{iid}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "project",
+        "iid"
+      ],
+      "content": {
+        "authors": {
+          "description": "author",
+          "source_branch": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "description",
+          "labels[*]",
+          "source_branch",
+          "target_branch"
+        ],
+        "pii": {
+          "assignees[*].username": "person",
+          "author": "person",
+          "reviewers[*].username": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "gitlab.mr.reopen",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/projects/{project}/merge_requests/{iid}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "project",
+        "iid"
+      ],
+      "content": {
+        "authors": {
+          "description": "author",
+          "source_branch": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "description",
+          "labels[*]",
+          "source_branch",
+          "target_branch"
+        ],
+        "pii": {
+          "assignees[*].username": "person",
+          "author": "person",
+          "reviewers[*].username": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "gitlab.mr.labels.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/projects/{project}/merge_requests/{iid}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "project",
+        "iid"
+      ],
+      "content": {
+        "authors": {
+          "description": "author",
+          "source_branch": "author",
+          "title": "author"
+        },
+        "free_text": [
+          "title",
+          "description",
+          "labels[*]",
+          "source_branch",
+          "target_branch"
+        ],
+        "pii": {
+          "assignees[*].username": "person",
+          "author": "person",
+          "reviewers[*].username": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "gitlab.mr.assignees.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/projects/{project}/merge_requests/{iid}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "project",
+        "iid"
+      ],
+      "content": {
+        "pii": {
+          "user": "person"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "gitlab.mr.react",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/projects/{project}/merge_requests/{iid}/award_emoji"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].body": "items[*].author"
+        },
+        "free_text": [
+          "items[*].body"
+        ],
+        "pii": {
+          "items[*].author": "person"
+        },
+        "scope": {
+          "project": "items[*].project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.mr.note.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "gitlab.note"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects/{project}/merge_requests/{iid}/notes"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "project",
+        "iid"
+      ],
+      "content": {
+        "authors": {
+          "body": "author"
+        },
+        "free_text": [
+          "body"
+        ],
+        "pii": {
+          "author": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "gitlab.mr.note.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/projects/{project}/merge_requests/{iid}/notes"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].note.body": "items[*].note.author"
+        },
+        "free_text": [
+          "items[*].note.body",
+          "items[*].title"
+        ],
+        "pii": {
+          "items[*].note.author": "person"
+        },
+        "scope": {
+          "project": "items[*].project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.note.list",
+      "identity": {
+        "id": "/note/id",
+        "list": "/items",
+        "type": "gitlab.note"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects/{project}/events"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "pii": {
+          "approved_by[*].username": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "gitlab.mr.approvals.get",
+      "identity": {
+        "id": "/id",
+        "type": "gitlab.mr"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects/{project}/merge_requests/{iid}/approvals"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "project",
+        "iid",
+        "sha"
+      ],
+      "content": {},
+      "effects": [
+        "outward",
+        "irreversible"
+      ],
+      "id": "gitlab.mr.approve",
+      "idempotency": "natural",
+      "kind": "write",
+      "reads": [
+        "gitlab.mr.get",
+        "gitlab.mr.approvals.get"
+      ],
+      "risk": 4,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/projects/{project}/merge_requests/{iid}/approve"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "project",
+        "iid"
+      ],
+      "content": {},
+      "effects": [
+        "outward"
+      ],
+      "id": "gitlab.mr.unapprove",
+      "idempotency": "natural",
+      "kind": "write",
+      "reads": [
+        "gitlab.mr.approvals.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/projects/{project}/merge_requests/{iid}/unapprove"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "project",
+        "iid",
+        "sha"
+      ],
+      "content": {},
+      "effects": [
+        "outward",
+        "irreversible"
+      ],
+      "id": "gitlab.mr.merge",
+      "idempotency": "natural",
+      "kind": "write",
+      "reads": [
+        "gitlab.mr.get"
+      ],
+      "risk": 4,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/projects/{project}/merge_requests/{iid}/merge"
+        }
+      ],
+      "typed_only": true,
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].body": "items[*].author"
+        },
+        "free_text": [
+          "items[*].target.title",
+          "items[*].body"
+        ],
+        "pii": {
+          "items[*].author": "person"
+        },
+        "scope": {
+          "project": "items[*].project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.todo.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "gitlab.todo"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/todos"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "todo"
+      ],
+      "content": {
+        "authors": {
+          "body": "author"
+        },
+        "free_text": [
+          "target.title",
+          "body"
+        ],
+        "pii": {
+          "author": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [],
+      "id": "gitlab.todo.done",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/todos/{todo}/mark_as_done"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].ref"
+        ],
+        "scope": {
+          "project": "items[*].project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.mr.pipeline.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "gitlab.pipeline"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects/{project}/merge_requests/{iid}/pipelines"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].name",
+          "items[*].stage"
+        ],
+        "scope": {
+          "project": "items[*].project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.pipeline.job.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "gitlab.job"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects/{project}/pipelines/{pipeline}/jobs"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].title",
+          "items[*].type"
+        ],
+        "scope": {
+          "project": "project"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.issue.children.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "gitlab.issue"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://{config.host}/api",
+          "documents": [
+            "sha256:7f49941b810beabde262cf6291d89f879e2faf20c99a01c0d722e28435c3b494"
+          ],
+          "method": "POST",
+          "path": "/graphql",
+          "read_post": true
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "parent.type"
+        ],
+        "scope": {
+          "project": "project"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.issue.parent.get",
+      "identity": {
+        "id": "/parent/id",
+        "type": "gitlab.work_item"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://{config.host}/api",
+          "documents": [
+            "sha256:e38ff116cc923275b5efb51b72c39bdecafdd26b5ce5cbdc8c2368d67e0c682f"
+          ],
+          "method": "POST",
+          "path": "/graphql",
+          "read_post": true
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].title": "items[*].author"
+        },
+        "free_text": [
+          "items[*].title"
+        ],
+        "pii": {
+          "items[*].author": "person"
+        },
+        "scope": {
+          "project": "project"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.mr.closing_issue.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "gitlab.issue"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects/{project}/merge_requests/{iid}/closes_issues"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "filename"
+        ],
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.upload.get",
+      "identity": {
+        "id": "/secret",
+        "type": "gitlab.upload"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "HEAD",
+          "path": "/projects/{project}/uploads/{secret}/{filename}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "project",
+        "secret",
+        "filename"
+      ],
+      "content": {
+        "free_text": [
+          "file.name",
+          "file.author",
+          "content.text"
+        ],
+        "scope": {
+          "project": "target.project"
+        }
+      },
+      "effects": [],
+      "file": {
+        "binding": "route"
+      },
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.upload.download",
+      "kind": "read",
+      "reads": [
+        "gitlab.upload.get"
+      ],
+      "risk": 1,
+      "routes": [
+        {
+          "file": true,
+          "method": "GET",
+          "path": "/projects/{project}/uploads/{secret}/{filename}"
+        }
+      ],
+      "transfer": "download",
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "path",
+          "name",
+          "ref"
+        ],
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.file.get",
+      "identity": {
+        "id": "/blob_id",
+        "type": "gitlab.file"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/projects/{project}/repository/branches"
+        },
+        {
+          "method": "GET",
+          "path": "/projects/{project}/repository/tags"
+        },
+        {
+          "method": "GET",
+          "path": "/projects/{project}/repository/tree"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "project",
+        "sha"
+      ],
+      "content": {
+        "free_text": [
+          "file.name",
+          "file.author",
+          "content.text"
+        ],
+        "scope": {
+          "project": "target.project"
+        }
+      },
+      "effects": [],
+      "file": {
+        "binding": "route"
+      },
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "gitlab.file.download",
+      "kind": "read",
+      "reads": [
+        "gitlab.file.get"
+      ],
+      "risk": 1,
+      "routes": [
+        {
+          "file": true,
+          "method": "GET",
+          "path": "/projects/{project}/repository/blobs/{sha}/raw"
+        }
+      ],
+      "transfer": "download",
+      "version": 1
+    },
+    {
+      "bind": [
+        "project"
+      ],
+      "content": {
+        "authors": {
+          "note.body": "note.author"
+        },
+        "free_text": [
+          "alt",
+          "url",
+          "full_path",
+          "markdown",
+          "note.body"
+        ],
+        "pii": {
+          "note.author": "person"
+        },
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "gitlab.upload.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/projects/{project}/uploads",
+          "upload": true
+        },
+        {
+          "method": "POST",
+          "path": "/projects/{project}/issues/{iid}/notes"
+        },
+        {
+          "method": "POST",
+          "path": "/projects/{project}/merge_requests/{iid}/notes"
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "project"
+      ],
+      "content": {
+        "free_text": [
+          "path",
+          "branch",
+          "title"
+        ],
+        "scope": {
+          "project": "project_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "gitlab.file.put",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/projects/{project}/repository/commits",
+          "upload": true
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    }
+  ],
+  "partitions": {
+    "field": "project"
+  },
+  "patterns": [
+    {
+      "as": {
+        "effects": [
+          "security"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "gitlab.secret.project_variables",
+      "match": {
+        "http": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/projects/*/variables/**"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "security"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "gitlab.secret.group_variables",
+      "match": {
+        "http": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/groups/*/variables/**"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "security"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "gitlab.secret.project_triggers",
+      "match": {
+        "http": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/projects/*/triggers/**"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "security"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "gitlab.secret.project_variables_json",
+      "match": {
+        "http": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/projects/*/variables.json"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "security"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "gitlab.secret.group_variables_json",
+      "match": {
+        "http": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/groups/*/variables.json"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "security"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "gitlab.secret.project_triggers_json",
+      "match": {
+        "http": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/projects/*/triggers.json"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "security"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "gitlab.secret.pipeline_schedule",
+      "match": {
+        "http": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/projects/*/pipeline_schedules/*"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "security"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "gitlab.secret.pipeline_variables",
+      "match": {
+        "http": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/projects/*/pipelines/*/variables/**"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "security"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "gitlab.secret.pipeline_variables_json",
+      "match": {
+        "http": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/projects/*/pipelines/*/variables.json"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "security"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "gitlab.secret.secure_file",
+      "match": {
+        "http": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/projects/*/secure_files/*/download"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "gitlab.read.markdown",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/markdown"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive",
+          "irreversible"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "gitlab.write.project_delete",
+      "match": {
+        "http": {
+          "methods": [
+            "DELETE"
+          ],
+          "path": "/projects/*"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive",
+          "irreversible"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "gitlab.write.issue_delete",
+      "match": {
+        "http": {
+          "methods": [
+            "DELETE"
+          ],
+          "path": "/projects/*/issues/*"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "gitlab.write.mr_create",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/projects/*/merge_requests"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "gitlab.write.commit",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/projects/*/repository/commits"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "gitlab.write.branch_create",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/projects/*/repository/branches"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "gitlab.mutation.destroy",
+      "match": {
+        "graphql": {
+          "roots": [
+            "destroy*",
+            "*Destroy",
+            "*Delete"
+          ],
+          "type": "mutation"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "gitlab.mutation.note",
+      "match": {
+        "graphql": {
+          "roots": [
+            "createNote",
+            "updateNote"
+          ],
+          "type": "mutation"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "gitlab.mutation.issue_create",
+      "match": {
+        "graphql": {
+          "roots": [
+            "createIssue"
+          ],
+          "type": "mutation"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 2
+      },
+      "id": "gitlab.mutation.issue",
+      "match": {
+        "graphql": {
+          "roots": [
+            "updateIssue",
+            "issueSetAssignees",
+            "issueSetLabels",
+            "mergeRequestSetAssignees",
+            "mergeRequestSetLabels",
+            "awardEmojiAdd",
+            "awardEmojiRemove",
+            "awardEmojiToggle"
+          ],
+          "type": "mutation"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "gitlab.mutation.todo",
+      "match": {
+        "graphql": {
+          "roots": [
+            "todoMarkDone",
+            "todosMarkAllDone"
+          ],
+          "type": "mutation"
+        }
+      }
+    }
+  ],
+  "rate_groups": {
+    "rest": {
+      "assumption": "GitLab.com allows 2,000 authenticated API requests per minute per user; self-managed instances have no API limit by default. An instance limit under 10 requests per second needs a smaller sources_at_cap.",
+      "poll_share": 0.5,
+      "rps": 10,
+      "sources_at_cap": 200
+    }
+  },
+  "raw": {
+    "base": "https://{config.host}/api/v4",
+    "content": [
+      {
+        "content": {
+          "encoded": [
+            {
+              "encoding": "base64",
+              "key": "content"
+            }
+          ]
+        },
+        "match": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/projects/*/repository/files/*"
+        }
+      },
+      {
+        "content": {
+          "encoded": [
+            {
+              "encoding": "base64",
+              "key": "content"
+            }
+          ]
+        },
+        "match": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/projects/*/repository/blobs/*"
+        }
+      }
+    ],
+    "prefixes": [
+      "/projects",
+      "/groups",
+      "/user",
+      "/users",
+      "/issues",
+      "/issues_statistics",
+      "/merge_requests",
+      "/todos",
+      "/search",
+      "/namespaces",
+      "/events",
+      "/snippets",
+      "/version",
+      "/metadata",
+      "/markdown"
+    ]
+  },
+  "title": "GitLab",
+  "version": "1.12.0",
+  "watches": {
+    "gitlab.issue.changed": {
+      "cadence": {
+        "default_s": 60,
+        "max_s": 294,
+        "min_s": 30
+      },
+      "cursor": {
+        "from": "/*/updated_at",
+        "kind": "since",
+        "overlap_s": 5,
+        "start_s": 300
+      },
+      "events": {
+        "issue.closed": "activity",
+        "issue.created": "activity",
+        "issue.updated": "activity"
+      },
+      "hints": [
+        "RateLimit-Remaining",
+        "RateLimit-Reset"
+      ],
+      "item": {
+        "id": "/id",
+        "version": "/updated_at",
+        "version_order": "time"
+      },
+      "op": "gitlab.issue.list@1",
+      "pages": {
+        "max": 10,
+        "style": "link-header"
+      },
+      "rate_group": "rest",
+      "request": {
+        "method": "GET",
+        "path": "/projects/{args.project}/issues",
+        "query": {
+          "order_by": "updated_at",
+          "per_page": "100",
+          "scope": "all",
+          "sort": "asc",
+          "updated_after": "{cursor.since}"
+        }
+      },
+      "requests_per_poll": 1,
+      "subject": {
+        "args": {
+          "iid": "/iid",
+          "project": "/project_id"
+        },
+        "id": "GitLab's global numeric issue id (id), not the project-scoped iid",
+        "ops": [
+          "gitlab.issue.get",
+          "gitlab.issue.close",
+          "gitlab.issue.reopen",
+          "gitlab.issue.update",
+          "gitlab.issue.labels.update",
+          "gitlab.issue.assignees.update",
+          "gitlab.issue.react",
+          "gitlab.issue.note.list",
+          "gitlab.issue.note.create"
+        ]
+      },
+      "variants": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/issues",
+            "query": {
+              "order_by": "updated_at",
+              "per_page": "100",
+              "scope": "assigned_to_me",
+              "sort": "asc",
+              "updated_after": "{cursor.since}"
+            }
+          },
+          "when": {
+            "involvement": "assignee"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/projects/{args.project}/issues",
+            "query": {
+              "order_by": "updated_at",
+              "per_page": "100",
+              "scope": "assigned_to_me",
+              "sort": "asc",
+              "updated_after": "{cursor.since}"
+            }
+          },
+          "when": {
+            "involvement": "assignee",
+            "project": "*"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/issues",
+            "query": {
+              "order_by": "updated_at",
+              "per_page": "100",
+              "scope": "created_by_me",
+              "sort": "asc",
+              "updated_after": "{cursor.since}"
+            }
+          },
+          "when": {
+            "involvement": "author"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/projects/{args.project}/issues",
+            "query": {
+              "order_by": "updated_at",
+              "per_page": "100",
+              "scope": "created_by_me",
+              "sort": "asc",
+              "updated_after": "{cursor.since}"
+            }
+          },
+          "when": {
+            "involvement": "author",
+            "project": "*"
+          }
+        }
+      ]
+    },
+    "gitlab.mr.changed": {
+      "cadence": {
+        "default_s": 60,
+        "max_s": 294,
+        "min_s": 30
+      },
+      "cursor": {
+        "from": "/*/updated_at",
+        "kind": "since",
+        "overlap_s": 5,
+        "start_s": 300
+      },
+      "events": {
+        "pull.closed": "activity",
+        "pull.created": "activity",
+        "pull.merged": "activity",
+        "pull.updated": "activity"
+      },
+      "hints": [
+        "RateLimit-Remaining",
+        "RateLimit-Reset"
+      ],
+      "item": {
+        "id": "/id",
+        "version": "/updated_at",
+        "version_order": "time"
+      },
+      "op": "gitlab.mr.list@1",
+      "pages": {
+        "max": 10,
+        "style": "link-header"
+      },
+      "rate_group": "rest",
+      "request": {
+        "method": "GET",
+        "path": "/projects/{args.project}/merge_requests",
+        "query": {
+          "order_by": "updated_at",
+          "per_page": "100",
+          "scope": "all",
+          "sort": "asc",
+          "updated_after": "{cursor.since}"
+        }
+      },
+      "requests_per_poll": 1,
+      "subject": {
+        "args": {
+          "iid": "/iid",
+          "project": "/project_id"
+        },
+        "id": "GitLab's global numeric merge request id (id), not the project-scoped iid",
+        "ops": [
+          "gitlab.mr.get",
+          "gitlab.mr.close",
+          "gitlab.mr.reopen",
+          "gitlab.mr.labels.update",
+          "gitlab.mr.assignees.update",
+          "gitlab.mr.react",
+          "gitlab.mr.note.list",
+          "gitlab.mr.note.create"
+        ]
+      },
+      "variants": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/merge_requests",
+            "query": {
+              "order_by": "updated_at",
+              "per_page": "100",
+              "scope": "assigned_to_me",
+              "sort": "asc",
+              "updated_after": "{cursor.since}"
+            }
+          },
+          "when": {
+            "involvement": "assignee"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/projects/{args.project}/merge_requests",
+            "query": {
+              "order_by": "updated_at",
+              "per_page": "100",
+              "scope": "assigned_to_me",
+              "sort": "asc",
+              "updated_after": "{cursor.since}"
+            }
+          },
+          "when": {
+            "involvement": "assignee",
+            "project": "*"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/merge_requests",
+            "query": {
+              "order_by": "updated_at",
+              "per_page": "100",
+              "scope": "created_by_me",
+              "sort": "asc",
+              "updated_after": "{cursor.since}"
+            }
+          },
+          "when": {
+            "involvement": "author"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/projects/{args.project}/merge_requests",
+            "query": {
+              "order_by": "updated_at",
+              "per_page": "100",
+              "scope": "created_by_me",
+              "sort": "asc",
+              "updated_after": "{cursor.since}"
+            }
+          },
+          "when": {
+            "involvement": "author",
+            "project": "*"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/merge_requests",
+            "query": {
+              "order_by": "updated_at",
+              "per_page": "100",
+              "reviewer_id": "{args.account}",
+              "scope": "all",
+              "sort": "asc",
+              "updated_after": "{cursor.since}"
+            }
+          },
+          "when": {
+            "account": "*",
+            "involvement": "reviewer"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/projects/{args.project}/merge_requests",
+            "query": {
+              "order_by": "updated_at",
+              "per_page": "100",
+              "reviewer_id": "{args.account}",
+              "scope": "all",
+              "sort": "asc",
+              "updated_after": "{cursor.since}"
+            }
+          },
+          "when": {
+            "account": "*",
+            "involvement": "reviewer",
+            "project": "*"
+          }
+        }
+      ]
+    },
+    "gitlab.note.created": {
+      "cadence": {
+        "default_s": 45,
+        "max_s": 54,
+        "min_s": 20
+      },
+      "cursor": {
+        "from": "/*/created_at",
+        "kind": "since",
+        "order": "descending",
+        "overlap_s": 60,
+        "start_s": 300
+      },
+      "events": {
+        "issue.commented": "comment",
+        "pull.commented": "comment"
+      },
+      "hints": [
+        "RateLimit-Remaining",
+        "RateLimit-Reset"
+      ],
+      "item": {
+        "id": "/note/id",
+        "version": "/created_at",
+        "version_order": "fixed"
+      },
+      "op": "gitlab.note.list@1",
+      "pages": {
+        "max": 5,
+        "style": "link-header"
+      },
+      "rate_group": "rest",
+      "request": {
+        "method": "GET",
+        "path": "/projects/{args.project}/events",
+        "query": {
+          "action": "commented",
+          "per_page": "100",
+          "sort": "desc",
+          "target_type": "note"
+        }
+      },
+      "requests_per_poll": 1,
+      "subject": {
+        "id": "GitLab's global numeric note id (note.id); no op takes it"
+      }
+    },
+    "gitlab.todo.changed": {
+      "cadence": {
+        "default_s": 45,
+        "max_s": 60,
+        "min_s": 20
+      },
+      "cursor": {
+        "from": "/*/created_at",
+        "kind": "since",
+        "order": "descending",
+        "overlap_s": 60,
+        "start_s": 300
+      },
+      "events": {
+        "notification.mentioned": "comment",
+        "notification.review_requested": "comment",
+        "notification.updated": "activity"
+      },
+      "hints": [
+        "RateLimit-Remaining",
+        "RateLimit-Reset"
+      ],
+      "item": {
+        "id": "/id",
+        "version": "/created_at",
+        "version_order": "fixed"
+      },
+      "op": "gitlab.todo.list@1",
+      "pages": {
+        "max": 3,
+        "style": "link-header"
+      },
+      "rate_group": "rest",
+      "request": {
+        "method": "GET",
+        "path": "/todos",
+        "query": {
+          "per_page": "100",
+          "state": "pending"
+        }
+      },
+      "requests_per_poll": 1,
+      "subject": {
+        "args": {
+          "todo": "/id"
+        },
+        "id": "GitLab's numeric to-do id (id), not the id of the issue or merge request it is about",
+        "ops": [
+          "gitlab.todo.done"
+        ]
+      }
+    }
+  }
+}

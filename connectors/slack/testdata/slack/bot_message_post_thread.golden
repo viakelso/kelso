@@ -1,0 +1,52 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "text": "Thanks!",
+    "thread_ts": "1768469400.000100"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "text": "Thanks!",
+    "thread_ts": "1768469400.000100"
+  },
+  "op": "slack.message.post@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "thread_ts": "1768469400.000100",
+      "ts": "1768470000.000102"
+    }
+  ],
+  "preview": {
+    "after": "Thanks!",
+    "risk_notes": [
+      "Every member of the conversation can read it, and Slack notifies those it mentions."
+    ],
+    "text": "Post in Slack channel C0KELSOGEN, as a reply in the thread of message 1768469400.000100"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "link_names": false,
+        "parse": "none",
+        "text": "Thanks!",
+        "thread_ts": "1768469400.000100",
+        "unfurl_links": false,
+        "unfurl_media": false
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.postMessage"
+    }
+  ],
+  "summary": "Post to Slack channel C0KELSOGEN: \"Thanks!\"",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

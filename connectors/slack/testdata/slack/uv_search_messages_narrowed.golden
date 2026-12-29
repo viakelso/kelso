@@ -1,0 +1,44 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "from": "U0KELSOUSR",
+    "sort": "score",
+    "text": "Deploy"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "from": "U0KELSOUSR",
+    "sort": "score",
+    "text": "Deploy"
+  },
+  "op": "slack.search.messages@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "channel": "C0KELSOGEN",
+          "permalink": "https://kelso-test.slack.com/archives/C0KELSOGEN/p1768469400000100",
+          "text": "Deploy is at 15:00 today.",
+          "time": "2026-01-15T09:30:00Z",
+          "ts": "1768469400.000100",
+          "user": "U0KELSOUSR"
+        }
+      ],
+      "total": 1
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/search.messages?count=20&cursor=%2A&highlight=false&query=Deploy+in%3A%3C%23C0KELSOGEN%3E+from%3A%3C%40U0KELSOUSR%3E&sort=score&sort_dir=desc"
+    }
+  ],
+  "summary": "Search Slack messages for \"Deploy\"",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

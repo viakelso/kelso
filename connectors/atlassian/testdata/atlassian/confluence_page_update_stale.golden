@@ -1,0 +1,39 @@
+{
+  "args": {
+    "page": "1002",
+    "space": "98305",
+    "title": "Release steps",
+    "version": 5
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "service",
+    "message": "the page is at version 6, not the version given: read it again (atlassian.confluence.page.get) and redo the change on that version"
+  },
+  "input": {
+    "page": "1002",
+    "space": "98305",
+    "title": "Release steps",
+    "version": 5
+  },
+  "op": "atlassian.confluence.page.update@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1002?body-format=storage"
+    }
+  ],
+  "summary": "Edit Confluence page 1002 in space 98305 at version 5",
+  "targets": {
+    "page": [
+      "1002"
+    ],
+    "space": [
+      "98305"
+    ]
+  }
+}

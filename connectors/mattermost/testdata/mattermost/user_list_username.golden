@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.ids[0]: does not match the pattern ^[a-z0-9]{26}$"
+  },
+  "input": {
+    "ids": [
+      "kelso-mm-other"
+    ]
+  },
+  "op": "mattermost.user.list@1",
+  "requests": []
+}

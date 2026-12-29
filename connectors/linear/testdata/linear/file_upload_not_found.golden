@@ -1,0 +1,54 @@
+{
+  "args": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "issue": "ENG-99"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "entity not found",
+    "status": 200
+  },
+  "input": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "issue": "ENG-99"
+  },
+  "op": "linear.file.upload@1",
+  "preview": {
+    "risk_notes": [
+      "Everyone who can see the issue can open the file; Linear notifies the issue's subscribers."
+    ],
+    "text": "Attach a file to Linear issue ENG-99: \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "ENG-99"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Upload a file to Linear issue ENG-99",
+  "targets": {
+    "issue": [
+      "ENG-99"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

@@ -1,0 +1,451 @@
+// Package outbound is the broker's side of steps 10 and 11 (06 Outbound, 06 Verification order) and the identity
+// probe (06 Identity probe):
+//
+//   - step 10: the URL must lie inside the slot's resolved fence from the connection record (never anything sent
+//     with the request); the host is resolved and every address checked by the netguard dialer, which connects only
+//     to a checked address (SSRF guard, resolver pinning);
+//   - step 11: the request is sent with only the connector's allowed request headers, the credential injected as the
+//     manifest's auth variant says (an OAuth access token renewed first when it is about to expire, and once more
+//     after a 401), no proxy, no cross-host redirects (same-host ones only when the grant allows them, each
+//     re-checked against the fence), no transparent decompression, and a capped response body.
+//
+// The response keeps only the connector's allowed response headers (plus a fixed baseline). Every secret value the
+// outbound injected, and every other secret value of the connection (its other slots' credentials, a live socket
+// ticket; secrets.go), is returned in Response.Injected, so step 12's leak scan replaces echoes of any of them.
+//
+// Errors are *verify.OutboundError with the refusal code and Sent, which says whether any request byte may have
+// reached the service. Their causes never carry the URL (its query or path may hold an injected credential), the
+// credential or the request body.
+package outbound
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptrace"
+	"net/url"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"viakelso.com/kelso/broker/internal/oauth"
+	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/verify"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/netguard"
+	"viakelso.com/kelso/pkg/tunnelwire"
+)
+
+// DefaultRequestHeaders pass when a connector's manifest names no request allow-list.
+var DefaultRequestHeaders = []string{"Accept", "Content-Type", "If-Match", "If-None-Match", "If-Modified-Since"}
+
+// BaselineResponseHeaders are kept on every response, in addition to the manifest's list. Content-Encoding stays
+// so step 12 can decode (or refuse) a coded body; it is removed after decoding.
+var BaselineResponseHeaders = []string{"Content-Type", "Content-Encoding", "Content-Language", "Cache-Control",
+	"Date", "Etag", "Last-Modified", "Location", "Retry-After"}
+
+// Config configures New and Client.
+type Config struct {
+	// Dialer is the SSRF guard every connection goes through. Required.
+	Dialer *netguard.Dialer
+	// RootCAs verifies service certificates; nil uses the system roots.
+	RootCAs *x509.CertPool
+	// UserAgent is sent with every request (GitHub refuses requests without one). Default "kelso-broker".
+	UserAgent string
+	// ResponseHeaderTimeout bounds the wait for response headers (default 30 s); the grant's lim.tmo bounds the whole
+	// call through the context.
+	ResponseHeaderTimeout time.Duration
+	// Log receives warnings that carry no secret (a connection with more secret values than leakscan.MaxSecrets).
+	// Default slog.Default().
+	Log *slog.Logger
+}
+
+func (c Config) userAgent() string {
+	if c.UserAgent == "" {
+		return "kelso-broker"
+	}
+	return c.UserAgent
+}
+
+// transport returns the guarded transport: the netguard dialer, no proxy, no transparent decompression.
+func transport(c Config) *http.Transport {
+	t := netguard.NewTransport(c.Dialer)
+	t.TLSClientConfig = &tls.Config{RootCAs: c.RootCAs, MinVersion: tls.VersionTLS12}
+	t.DisableCompression = true
+	if c.ResponseHeaderTimeout > 0 {
+		t.ResponseHeaderTimeout = c.ResponseHeaderTimeout
+	}
+	return t
+}
+
+// Client returns an HTTP client over the guarded transport that follows no redirects, for the OAuth token
+// endpoint (oauth.Config.HTTP).
+func Client(c Config) *http.Client {
+	return &http.Client{Transport: transport(c), CheckRedirect: func(*http.Request, []*http.Request) error {
+		return netguard.ErrRedirect
+	}}
+}
+
+// Refresher renews OAuth credentials (oauth.Manager).
+type Refresher interface {
+	Prepare(ctx context.Context, con, slot string) (store.Credential, error)
+	Refresh(ctx context.Context, con, slot string, seen uint32) (store.Credential, error)
+}
+
+// Outbound implements verify.Outbound and state.Prober. It is safe for concurrent use.
+type Outbound struct {
+	c         Config
+	st        *store.Store
+	transport *http.Transport
+	refresher atomic.Pointer[Refresher]
+	streams   streamTransports // stream.go: held requests and WebSocket upgrades
+	secrets   secretCache      // secrets.go: every secret value of a connection, for the leak scan
+}
+
+// New returns an Outbound over the broker's store.
+func New(c Config, st *store.Store) (*Outbound, error) {
+	if c.Dialer == nil || st == nil {
+		return nil, errors.New("outbound: dialer and store are required")
+	}
+	return &Outbound{c: c, st: st, transport: transport(c), streams: newStreamTransports(c)}, nil
+}
+
+// SetRefresher installs the OAuth refresher (the oauth.Manager is built after the state, which needs this Outbound
+// as its prober). Without one, OAuth credentials are used as stored.
+func (o *Outbound) SetRefresher(r Refresher) { o.refresher.Store(&r) }
+
+// CloseIdle closes idle service connections.
+func (o *Outbound) CloseIdle() {
+	o.transport.CloseIdleConnections()
+	o.streams.hold.CloseIdleConnections()
+}
+
+func fail(code string, sent bool, cause string) *verify.OutboundError {
+	return &verify.OutboundError{Code: code, Sent: sent, Err: errors.New(cause)}
+}
+
+// credentialFailure is the refusal of a call whose credential couldn't be used: the token endpoint's refusal of its
+// renewal (oauth_refresh_rejected, oauth_client_rejected: only a new sign-in or app secret fixes it), an empty slot
+// (credential_missing: only an admin putting a credential in fixes it), else upstream_error. Nothing was sent to the service.
+func credentialFailure(err error) error {
+	var rr *state.RenewRefused
+	if errors.As(err, &rr) {
+		return fail(rr.Code, false, "the service refused to renew the credential")
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return fail(grant.RefusalCredentialMissing, false, "no credential in the slot")
+	}
+	return fail(grant.RefusalUpstreamError, false, "no usable credential in the slot")
+}
+
+// credential returns the slot's credential, renewed first where needed.
+func (o *Outbound) credential(ctx context.Context, con, slot string) (store.Credential, error) {
+	if r := o.refresher.Load(); r != nil {
+		return (*r).Prepare(ctx, con, slot)
+	}
+	return o.st.Credential(ctx, con, slot)
+}
+
+// Do performs steps 10 and 11 for a call that passed steps 1–9.
+func (o *Outbound) Do(ctx context.Context, c verify.Call) (*verify.Response, error) {
+	return o.do(ctx, c, o.transport)
+}
+
+// do is Do over transport rt.
+func (o *Outbound) do(ctx context.Context, c verify.Call, rt http.RoundTripper) (*verify.Response, error) {
+	if c.Manifest == nil {
+		return nil, fail(grant.RefusalUpstreamError, false, "no manifest")
+	}
+	// Step 10: fence and addresses, before anything else.
+	t, err := netguard.ParseURL(c.URL)
+	if err != nil || !brokerlocal.InFence(c.Record.Fence[c.Slot], t) {
+		return nil, fail(grant.RefusalFenceViolation, false, "url outside the slot's fence")
+	}
+	if err := o.checkHost(ctx, t); err != nil {
+		return nil, err
+	}
+	cred, err := o.credential(ctx, c.Record.ID, c.Slot)
+	if err != nil {
+		return nil, credentialFailure(err)
+	}
+	resp, err := o.send(ctx, c, t, cred, rt)
+	if err == nil && resp.Status == http.StatusUnauthorized && cred.Kind == store.KindOAuth2 {
+		// The service refused the token without running the request: renew once and repeat, also for a write.
+		if r := o.refresher.Load(); r != nil {
+			if next, rerr := (*r).Refresh(ctx, c.Record.ID, c.Slot, cred.Version); rerr == nil && next.Version != cred.Version {
+				injected := resp.Injected
+				clear(cred.Secret)
+				cred = next
+				resp, err = o.send(ctx, c, t, cred, rt)
+				if resp != nil {
+					resp.Injected = append(resp.Injected, injected...)
+				}
+			} else if rerr == nil {
+				clear(next.Secret)
+			}
+		}
+	}
+	clear(cred.Secret)
+	if resp != nil {
+		resp.Injected = append(resp.Injected, o.connectionSecrets(ctx, c.Record.ID, resp.Injected)...)
+	}
+	return resp, err
+}
+
+// checkHost is the address part of step 10: every address the host resolves to must be allowed.
+func (o *Outbound) checkHost(ctx context.Context, t netguard.Target) error {
+	if _, err := o.c.Dialer.Check(ctx, t.Host); err != nil {
+		if errors.Is(err, netguard.ErrBlocked) {
+			return fail(grant.RefusalSSRFBlocked, false, "address blocked")
+		}
+		return fail(grant.RefusalUpstreamError, false, "resolve failed")
+	}
+	return nil
+}
+
+// send builds the request with the injected credential and sends it.
+func (o *Outbound) send(ctx context.Context, c verify.Call, t netguard.Target, cred store.Credential, rt http.RoundTripper) (*verify.Response, error) {
+	token, err := oauth.AccessToken(cred.Kind, cred.Secret)
+	if err != nil {
+		return nil, fail(grant.RefusalUpstreamError, false, "credential does not decode")
+	}
+	var v manifest.AuthVariant
+	var ok bool
+	if oauth.OwnClient(cred.Kind, cred.Secret) {
+		// An MCP server's own sign-in: its tokens go to that server only, as the manifest's MCP header says (a
+		// bearer token by default), whatever the connector's own variants are.
+		if !c.Protocol {
+			return nil, fail(grant.RefusalRouteMismatch, false, "the MCP server's sign-in is for its own requests only")
+		}
+		v = manifest.AuthVariant{Kind: manifest.AuthBearer, Header: c.Inject}
+	} else if v, ok = variantFor(c.Manifest.Manifest, cred.Kind, token); !ok {
+		return nil, fail(grant.RefusalUpstreamError, false, "no auth variant for the credential")
+	} else if len(c.Variants) > 0 && !slices.Contains(c.Variants, v.ID) {
+		// The MCP server doesn't take this kind of credential (Jira Data Center's token on Atlassian's Cloud server).
+		return nil, fail(grant.RefusalRouteMismatch, false, "the server doesn't take the connection's credential")
+	}
+	if c.Inject != nil && (v.Kind == manifest.AuthOAuth2 || v.Kind == manifest.AuthBearer || v.Kind == manifest.AuthHeader) {
+		v.Header = c.Inject
+	}
+	var body io.Reader
+	if len(c.Body) > 0 {
+		body = bytes.NewReader(c.Body)
+	}
+	req, err := http.NewRequestWithContext(ctx, c.Method, t.String(), body)
+	if err != nil {
+		return nil, fail(grant.RefusalUpstreamError, false, "request")
+	}
+	if c.Protocol {
+		// The broker's MCP client built these headers; none of them carries a credential (Authorization is set by
+		// inject below, over anything here).
+		for name, vals := range c.Header {
+			if grant.ForbiddenHeader(name) {
+				continue
+			}
+			for _, val := range vals {
+				req.Header.Add(name, val)
+			}
+		}
+	} else {
+		allowed := DefaultRequestHeaders
+		if h := c.Manifest.Manifest.Headers; h != nil && len(h.Request) > 0 {
+			allowed = append(slices.Clone(h.Request), "Content-Type")
+		}
+		for _, name := range allowed {
+			for _, val := range c.Header.Values(name) {
+				req.Header.Add(name, val)
+			}
+		}
+		setFixed(req.Header, c.Manifest.Manifest.Headers)
+	}
+	req.Header.Set("User-Agent", o.c.userAgent())
+	injected, err := inject(req, v, token)
+	if err != nil {
+		return nil, fail(grant.RefusalUpstreamError, false, "credential can't be injected")
+	}
+	fence := c.Record.Fence[c.Slot]
+	client := &http.Client{Transport: rt, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		// A credential in the path is never carried to another URL, and the URL that holds it is never handed back:
+		// the call fails (redirect refused) instead of returning the redirect.
+		if v.Kind == manifest.AuthPath {
+			return netguard.ErrRedirect
+		}
+		// Only a GET or HEAD is followed: step 8 checked the route, method and access of the first request only, and
+		// a 307 or 308 would send a write's method and body (and the credential) to a path no route admitted.
+		if uint64(len(via)) > c.Redirects || (via[0].Method != http.MethodGet && via[0].Method != http.MethodHead) {
+			return http.ErrUseLastResponse // not followed: the redirect is the answer
+		}
+		return netguard.RedirectPolicy(func(nt netguard.Target) error {
+			if !brokerlocal.InFence(fence, nt) {
+				return errors.New("outside the fence")
+			}
+			return nil
+		})(r, via)
+	}}
+	var sent atomic.Bool
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent.Store(true) }}
+	req = req.WithContext(httptrace.WithClientTrace(ctx, trace))
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: sent.Load(), Err: classify(err)}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	maxb := c.MaxResponseBytes
+	if maxb <= 0 {
+		maxb = tunnelwire.DefaultMaxResponse
+	}
+	rb, err := io.ReadAll(io.LimitReader(resp.Body, maxb+1))
+	if err != nil {
+		return nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true, Err: classify(err)}
+	}
+	kept := keepHeaders(resp.Header, c.Manifest.Manifest.Headers)
+	for _, k := range c.KeepResponse {
+		ck := http.CanonicalHeaderKey(k)
+		if vs, ok := resp.Header[ck]; ok {
+			kept[ck] = slices.Clone(vs)
+		}
+	}
+	out := &verify.Response{Status: resp.StatusCode, Header: kept, Body: rb, Injected: injected}
+	if int64(len(rb)) > maxb {
+		out.Body, out.Truncated = rb[:maxb], true
+	}
+	return out, nil
+}
+
+// setFixed sets the manifest's fixed headers (headers.fixed), replacing any value the gateway sent under those
+// names. Lint refuses bad names and values; manifest.FixedHeaderList re-checks both (and drops names fixed twice in
+// different cases), so a manifest installed without lint can't fix a credential, hop-by-hop or path-rewriting header
+// or split a header line.
+func setFixed(h http.Header, mh *manifest.Headers) {
+	for _, kv := range manifest.FixedHeaderList(mh) {
+		h.Set(kv[0], kv[1])
+	}
+}
+
+// classify names a transport failure without the URL or anything from the request.
+func classify(err error) error {
+	var ne net.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()):
+		return errors.New("timeout")
+	case errors.Is(err, context.Canceled):
+		return errors.New("canceled")
+	case errors.Is(err, netguard.ErrBlocked):
+		return errors.New("address blocked at connect")
+	case errors.Is(err, netguard.ErrRedirect):
+		return errors.New("redirect refused")
+	}
+	var ce *tls.CertificateVerificationError
+	if errors.As(err, &ce) {
+		return errors.New("tls certificate not trusted")
+	}
+	return errors.New("connection failed")
+}
+
+// keepHeaders keeps the baseline and the manifest's response headers.
+func keepHeaders(h http.Header, mh *manifest.Headers) http.Header {
+	out := http.Header{}
+	keep := BaselineResponseHeaders
+	if mh != nil {
+		keep = append(slices.Clone(keep), mh.Response...)
+	}
+	for _, k := range keep {
+		ck := http.CanonicalHeaderKey(k)
+		if vs, ok := h[ck]; ok {
+			out[ck] = slices.Clone(vs)
+		}
+	}
+	return out
+}
+
+// variantFor picks the auth variant a stored credential is injected with: an OAuth credential by the OAuth 2
+// variant, a pasted token by the first token variant that can carry it (manifest.PastedVariant: a basic variant only
+// "user-id:password", so Jira's Data Center token goes as a bearer token and its Cloud "email:token" with basic auth),
+// or, for a connector that has only OAuth, as its access token.
+func variantFor(m manifest.Manifest, kind string, token []byte) (manifest.AuthVariant, bool) {
+	if kind == store.KindToken {
+		if v, ok := manifest.PastedVariant(m, token); ok {
+			return v, true
+		}
+		if slices.ContainsFunc(m.Auth.Variants, func(v manifest.AuthVariant) bool { return v.Kind != manifest.AuthOAuth2 }) {
+			return manifest.AuthVariant{}, false // a token variant exists, and none can carry this token
+		}
+	}
+	if kind != store.KindToken && kind != store.KindOAuth2 {
+		return manifest.AuthVariant{}, false
+	}
+	i := slices.IndexFunc(m.Auth.Variants, func(v manifest.AuthVariant) bool { return v.Kind == manifest.AuthOAuth2 })
+	if i < 0 {
+		return manifest.AuthVariant{}, false
+	}
+	return m.Auth.Variants[i], true
+}
+
+// inject puts the credential into the request as the variant says, and returns every secret value it put there.
+func inject(req *http.Request, v manifest.AuthVariant, token []byte) ([][]byte, error) {
+	if len(token) == 0 || strings.ContainsAny(string(token), "\r\n\x00") {
+		return nil, errors.New("bad token")
+	}
+	tok := slices.Clone(token)
+	switch v.Kind {
+	case manifest.AuthOAuth2, manifest.AuthBearer, manifest.AuthHeader:
+		name, scheme := "Authorization", "Bearer"
+		if v.Header != nil {
+			name, scheme = v.Header.Name, v.Header.Scheme
+		} else if v.Kind == manifest.AuthHeader {
+			return nil, errors.New("header variant without a header")
+		}
+		val := string(tok)
+		if scheme != "" {
+			val = scheme + " " + val
+		}
+		req.Header.Set(name, val)
+		return [][]byte{tok}, nil
+	case manifest.AuthQuery:
+		if v.Query == nil || v.Query.Name == "" {
+			return nil, errors.New("query variant without a name")
+		}
+		q, err := url.ParseQuery(req.URL.RawQuery)
+		if err != nil || q.Has(v.Query.Name) {
+			return nil, errors.New("query already names the credential parameter")
+		}
+		p := url.QueryEscape(v.Query.Name) + "=" + url.QueryEscape(string(tok))
+		if req.URL.RawQuery == "" {
+			req.URL.RawQuery = p
+		} else {
+			req.URL.RawQuery += "&" + p
+		}
+		return [][]byte{tok}, nil
+	case manifest.AuthBasic:
+		enc := base64.StdEncoding.EncodeToString(tok)
+		req.Header.Set("Authorization", "Basic "+enc)
+		return [][]byte{tok, []byte(enc)}, nil
+	case manifest.AuthPath:
+		// Steps 8 and 10 ran on the path without the secret; it goes in as the first segment only now. The prefix
+		// is checked again (the broker doesn't lint the manifests it loads), and the secret is refused, never
+		// escaped, unless every byte is URL-safe, so it can't add a segment, a query or a dot
+		// segment, and the request line carries it byte for byte (the leak scan looks for exactly these bytes).
+		if v.Path == nil || !manifest.ValidPathPrefix(v.Path.Prefix) || !manifest.PathSecretOK(tok) ||
+			!strings.HasPrefix(req.URL.Path, "/") {
+			return nil, errors.New("path variant can't take this credential")
+		}
+		seg := "/" + v.Path.Prefix + string(tok)
+		req.URL.Path = seg + req.URL.Path
+		if req.URL.RawPath != "" {
+			req.URL.RawPath = seg + req.URL.RawPath
+		}
+		return [][]byte{tok}, nil
+	}
+	return nil, errors.New("unknown auth kind")
+}

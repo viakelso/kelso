@@ -1,0 +1,45 @@
+{
+  "args": {
+    "deliver": "handle",
+    "issue": "ENG-1",
+    "url": "https://uploads.linear.app/00000000-0000-4000-8001-000000000001/00000000-0000-4000-8009-000000000001/a.png"
+  },
+  "error": {
+    "class": "file_not_in_target",
+    "kind": "kit",
+    "message": "the file does not belong to the target issue"
+  },
+  "input": {
+    "deliver": "handle",
+    "issue": "ENG-1",
+    "url": "https://uploads.linear.app/00000000-0000-4000-8001-000000000001/00000000-0000-4000-8009-000000000001/a.png"
+  },
+  "op": "linear.upload.download@1",
+  "requests": [
+    {
+      "body": {
+        "operationName": "IssueUploads",
+        "query": "query IssueUploads($id: String!) { issue(id: $id) { id identifier\nteam { key } creator { id } description attachments(first: 50, orderBy: createdAt) { nodes { url creator { id } } pageInfo { hasNextPage } }\ncomments(first: 100, orderBy: createdAt) { nodes { body user { id } } pageInfo { hasNextPage } } } }",
+        "variables": {
+          "id": "ENG-1"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Download a file of Linear issue ENG-1",
+  "targets": {
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

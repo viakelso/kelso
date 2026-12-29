@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.issue: does not match the pattern ^[A-Z][A-Z0-9]*-[1-9][0-9]*$"
+  },
+  "input": {
+    "issue": "eng-1"
+  },
+  "op": "linear.issue.children.list@1",
+  "requests": []
+}

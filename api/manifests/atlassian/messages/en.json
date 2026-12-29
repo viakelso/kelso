@@ -1,0 +1,134 @@
+{
+  "atlassian.confluence.attachment.download": {
+    "label": "Download Confluence attachments",
+    "description": "List and download the files attached to pages."
+  },
+  "atlassian.confluence.attachment.get": {
+    "label": "Download Confluence attachments",
+    "description": "List and download the files attached to pages."
+  },
+  "atlassian.confluence.attachment.list": {
+    "label": "Download Confluence attachments",
+    "description": "List and download the files attached to pages."
+  },
+  "atlassian.confluence.attachment.upload": {
+    "label": "Attach files to Confluence pages",
+    "description": "Upload a staged file as an attachment to a page."
+  },
+  "atlassian.confluence.page.children.list": {
+    "label": "Read Confluence pages",
+    "description": "Search and read pages, their child pages and comments."
+  },
+  "atlassian.confluence.page.comment.create": {
+    "label": "Comment on Confluence pages",
+    "description": "Post a comment on a page that others read."
+  },
+  "atlassian.confluence.page.comment.list": {
+    "label": "Read Confluence pages",
+    "description": "Search and read pages, their child pages and comments."
+  },
+  "atlassian.confluence.page.create": {
+    "label": "Create Confluence pages",
+    "description": "Publish a new page in a space, visible to everyone who can view it."
+  },
+  "atlassian.confluence.page.get": {
+    "label": "Read Confluence pages",
+    "description": "Search and read pages, their child pages and comments."
+  },
+  "atlassian.confluence.page.search": {
+    "label": "Read Confluence pages",
+    "description": "Search and read pages, their child pages and comments."
+  },
+  "atlassian.confluence.page.update": {
+    "label": "Edit Confluence pages",
+    "description": "Change a page's title or body; the old version stays in its history."
+  },
+  "atlassian.confluence.space.get": {
+    "label": "Read Confluence spaces",
+    "description": "List and read the spaces the account can view."
+  },
+  "atlassian.confluence.space.list": {
+    "label": "Read Confluence spaces",
+    "description": "List and read the spaces the account can view."
+  },
+  "atlassian.jira.attachment.download": {
+    "label": "Download Jira attachments",
+    "description": "List and download the files attached to issues."
+  },
+  "atlassian.jira.attachment.list": {
+    "label": "Download Jira attachments",
+    "description": "List and download the files attached to issues."
+  },
+  "atlassian.jira.attachment.upload": {
+    "label": "Attach files to Jira issues",
+    "description": "Upload a staged file as an attachment to an issue."
+  },
+  "atlassian.jira.issue.assign": {
+    "label": "Assign Jira issues",
+    "description": "Set who is assigned to an issue."
+  },
+  "atlassian.jira.issue.children.list": {
+    "label": "Read Jira child issues",
+    "description": "List an issue's subtasks and child issues and their progress."
+  },
+  "atlassian.jira.issue.create": {
+    "label": "Create Jira issues",
+    "description": "Create a new issue that the project's people see."
+  },
+  "atlassian.jira.issue.comment.create": {
+    "label": "Comment on Jira issues",
+    "description": "Post a comment on an issue that others read."
+  },
+  "atlassian.jira.issue.comment.list": {
+    "label": "Read Jira issues",
+    "description": "Search and read issues, their comments and possible status changes."
+  },
+  "atlassian.jira.issue.field.list": {
+    "label": "Read Jira issues",
+    "description": "Search and read issues, their comments and possible status changes."
+  },
+  "atlassian.jira.issue.get": {
+    "label": "Read Jira issues",
+    "description": "Search and read issues, their comments and possible status changes."
+  },
+  "atlassian.jira.issue.labels.update": {
+    "label": "Label Jira issues",
+    "description": "Add and remove an issue's labels."
+  },
+  "atlassian.jira.issue.remote_link.list": {
+    "label": "Read Jira remote links",
+    "description": "List the links to other services' items on an issue."
+  },
+  "atlassian.jira.issue.search": {
+    "label": "Read Jira issues",
+    "description": "Search and read issues, their comments and possible status changes."
+  },
+  "atlassian.jira.issue.transition": {
+    "label": "Move Jira issues",
+    "description": "Move an issue to another status of its workflow."
+  },
+  "atlassian.jira.issue.transition.list": {
+    "label": "Read Jira issues",
+    "description": "Search and read issues, their comments and possible status changes."
+  },
+  "atlassian.jira.issue.update": {
+    "label": "Edit Jira issues",
+    "description": "Set an issue's fields: summary, description, due date, labels, priority, assignee and others."
+  },
+  "atlassian.jira.project.get": {
+    "label": "Read Jira projects",
+    "description": "List and read projects."
+  },
+  "atlassian.jira.project.list": {
+    "label": "Read Jira projects",
+    "description": "List and read projects."
+  },
+  "atlassian.jira.user.get": {
+    "label": "See the connected Atlassian account",
+    "description": "Read the Atlassian account the connection signs in as (Jira's view of it)."
+  },
+  "atlassian.jira.user.lookup": {
+    "label": "Look up Jira users",
+    "description": "Read a Jira user's display name by id."
+  }
+}

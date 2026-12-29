@@ -1,0 +1,3 @@
+[profile.home]
+gateway = "https://x.example"
+colour = "red"

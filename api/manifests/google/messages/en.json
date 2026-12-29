@@ -1,0 +1,110 @@
+{
+  "google.calendar.event.create": {
+    "label": "Create and change events",
+    "description": "Create or change calendar events; guests are told."
+  },
+  "google.calendar.event.delete": {
+    "label": "Delete events",
+    "description": "Delete a calendar event; its guests are told."
+  },
+  "google.calendar.event.get": {
+    "label": "Read calendars",
+    "description": "List calendars and read their events."
+  },
+  "google.calendar.event.list": {
+    "label": "Read calendars",
+    "description": "List calendars and read their events."
+  },
+  "google.calendar.event.respond": {
+    "label": "Answer invitations",
+    "description": "Accept or decline a calendar invitation; the organiser is told."
+  },
+  "google.calendar.event.update": {
+    "label": "Create and change events",
+    "description": "Create or change calendar events; guests are told."
+  },
+  "google.calendar.list": {
+    "label": "Read calendars",
+    "description": "List calendars and read their events."
+  },
+  "google.draft.attach.create": {
+    "label": "Write drafts with attachments",
+    "description": "Save a new mail draft with files you staged attached; nothing is sent."
+  },
+  "google.draft.create": {
+    "label": "Write drafts",
+    "description": "Save new mail drafts or change them; nothing is sent."
+  },
+  "google.draft.delete": {
+    "label": "Delete drafts",
+    "description": "Delete a mail draft; it can't be restored."
+  },
+  "google.draft.get": {
+    "label": "Read drafts",
+    "description": "List and read mail drafts."
+  },
+  "google.draft.raw.get": {
+    "label": "Read drafts",
+    "description": "List and read mail drafts."
+  },
+  "google.draft.list": {
+    "label": "Read drafts",
+    "description": "List and read mail drafts."
+  },
+  "google.draft.send": {
+    "label": "Send mail",
+    "description": "Send mail, a new message or a saved draft, to its recipients."
+  },
+  "google.draft.update": {
+    "label": "Write drafts",
+    "description": "Save new mail drafts or change them; nothing is sent."
+  },
+  "google.history.list": {
+    "label": "Read mail",
+    "description": "List, search and read mail and its threads."
+  },
+  "google.label.list": {
+    "label": "Read mail labels",
+    "description": "List the mailbox's labels."
+  },
+  "google.mail.attachment.download": {
+    "label": "Download attachments",
+    "description": "Download the files attached to mail."
+  },
+  "google.message.attach.send": {
+    "label": "Send mail with attachments",
+    "description": "Send mail with files you staged attached to it."
+  },
+  "google.message.get": {
+    "label": "Read mail",
+    "description": "List, search and read mail and its threads."
+  },
+  "google.message.labels.update": {
+    "label": "Sort mail",
+    "description": "Archive mail, mark it read or starred, or change its labels."
+  },
+  "google.message.list": {
+    "label": "Read mail",
+    "description": "List, search and read mail and its threads."
+  },
+  "google.message.search": {
+    "label": "Read mail",
+    "description": "List, search and read mail and its threads."
+  },
+  "google.message.send": {
+    "label": "Send mail",
+    "description": "Send mail, a new message or a saved draft, to its recipients."
+  },
+  "google.message.trash": {
+    "label": "Move mail to the trash",
+    "description": "Move mail to the trash, or back out of it."
+  },
+  "google.message.untrash": {
+    "label": "Move mail to the trash",
+    "description": "Move mail to the trash, or back out of it."
+  },
+  "google.thread.get": {
+    "label": "Read mail",
+    "description": "List, search and read mail and its threads."
+  }
+}

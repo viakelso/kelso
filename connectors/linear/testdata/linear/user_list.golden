@@ -1,0 +1,51 @@
+{
+  "input": {},
+  "op": "linear.user.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "active": true,
+          "display_name": "alice",
+          "email": "alice@example.com",
+          "id": "00000000-0000-4000-8002-000000000001",
+          "name": "Alice Tester"
+        },
+        {
+          "active": true,
+          "display_name": "bob",
+          "email": "bob@example.com",
+          "id": "00000000-0000-4000-8002-000000000002",
+          "name": "Bob Builder"
+        },
+        {
+          "active": true,
+          "display_name": "guest",
+          "email": "guest@example.net",
+          "id": "00000000-0000-4000-8002-000000000003",
+          "name": "Guest Contractor"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "Users",
+        "query": "query Users($first: Int!, $after: String) {\nusers(first: $first, after: $after) { nodes { id name displayName email active } pageInfo { hasNextPage endCursor } } }",
+        "variables": {
+          "first": 50
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "List Linear users of work"
+}

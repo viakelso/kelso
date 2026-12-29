@@ -1,0 +1,2648 @@
+{
+  "account": {
+    "context": "/team",
+    "id": [
+      "/team_id",
+      "/user_id"
+    ],
+    "kind": {
+      "bot_when": "/bot_id"
+    },
+    "label": "/user",
+    "ok": {
+      "equals": true,
+      "pointer": "/ok"
+    },
+    "probe": {
+      "method": "POST",
+      "path": "/auth.test"
+    }
+  },
+  "auth": {
+    "variants": [
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "oauth_app",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_url": "https://slack.com/oauth/v2/authorize",
+          "client_auth": "post",
+          "pkce": "S256",
+          "scopes": [
+            "channels:read",
+            "groups:read",
+            "channels:history",
+            "groups:history",
+            "chat:write",
+            "reactions:read",
+            "reactions:write",
+            "users:read",
+            "files:read",
+            "files:write"
+          ],
+          "token_url": "https://slack.com/api/oauth.v2.access"
+        }
+      },
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "token",
+        "kind": "bearer"
+      },
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "oauth_user_read",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_url": "https://slack.com/oauth/v2/authorize",
+          "client_auth": "post",
+          "pkce": "S256",
+          "scope_param": "user_scope",
+          "scopes": [
+            "channels:read",
+            "groups:read",
+            "im:read",
+            "mpim:read",
+            "channels:history",
+            "groups:history",
+            "im:history",
+            "mpim:history",
+            "search:read",
+            "reactions:read",
+            "users:read",
+            "files:read"
+          ],
+          "token_at": "/authed_user",
+          "token_url": "https://slack.com/api/oauth.v2.access"
+        }
+      },
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "oauth_user",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_url": "https://slack.com/oauth/v2/authorize",
+          "client_auth": "post",
+          "pkce": "S256",
+          "scope_param": "user_scope",
+          "scopes": [
+            "channels:read",
+            "groups:read",
+            "im:read",
+            "mpim:read",
+            "channels:history",
+            "groups:history",
+            "im:history",
+            "mpim:history",
+            "search:read",
+            "reactions:read",
+            "users:read",
+            "chat:write",
+            "reactions:write",
+            "im:write",
+            "mpim:write",
+            "files:read",
+            "files:write"
+          ],
+          "token_at": "/authed_user",
+          "token_url": "https://slack.com/api/oauth.v2.access"
+        }
+      }
+    ]
+  },
+  "classify": {
+    "get_reads": false
+  },
+  "config": [
+    {
+      "default": "50",
+      "description": "The most users one reaction list lists per reaction, from 1 up. A reaction's count always says how many reacted.",
+      "name": "max_items",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    {
+      "default": "119",
+      "description": "How many days ahead a draft is scheduled (1 to 120, Slack's limit). Slack posts a draft by itself then unless it is sent or deleted first.",
+      "name": "draft_days",
+      "pattern": "^([1-9]|[1-9][0-9]|1[01][0-9]|120)$"
+    },
+    {
+      "default": "7",
+      "description": "How many days before a draft would post kelso starts renewing it (1 to 119, fewer than draft_days). A failing renewal is retried and the owner notified.",
+      "name": "draft_renew_days",
+      "pattern": "^([1-9]|[1-9][0-9]|1[01][0-9])$"
+    }
+  ],
+  "contract": 1,
+  "fence": {
+    "default": [
+      "https://slack.com/api/"
+    ],
+    "mcp": [
+      "https://mcp.slack.com/mcp",
+      "https://slack.com/api/oauth.v2.user.access"
+    ],
+    "oauth": [
+      "https://slack.com/api/oauth.v2.access"
+    ],
+    "stream": [
+      "https://slack.com/api/apps.connections.open",
+      "https://wss-primary.slack.com/link/",
+      "https://wss-backup.slack.com/link/"
+    ]
+  },
+  "files": {
+    "hosts": [
+      {
+        "cred": "inject",
+        "host": "files.slack.com",
+        "id": "slack-files",
+        "note": "Slack's own file host; Slack documents sending the bot or user token there for url_private_download",
+        "slot": "default"
+      },
+      {
+        "cred": "none",
+        "host": "files.slack.com",
+        "id": "slack-upload",
+        "note": "Slack's upload URLs (files.getUploadURLExternal): signed for one file, so no token is sent there",
+        "path_prefix": "/upload/",
+        "slot": "default"
+      }
+    ],
+    "max_bytes": 26214400,
+    "max_hops": 1
+  },
+  "headers": {
+    "response": [
+      "Retry-After"
+    ]
+  },
+  "id": "slack",
+  "limits": {
+    "max_request_bytes": 262144,
+    "max_response_bytes": 4194304
+  },
+  "mcp": {
+    "actor": "person",
+    "client": "app",
+    "identity": [
+      "/team/id",
+      "/user_id"
+    ],
+    "scopes": [
+      "search:read.public",
+      "search:read.private",
+      "search:read.mpim",
+      "search:read.im",
+      "search:read.files",
+      "search:read.users",
+      "channels:history",
+      "groups:history",
+      "mpim:history",
+      "im:history",
+      "channels:read",
+      "groups:read",
+      "im:read",
+      "mpim:read",
+      "users:read",
+      "files:read",
+      "reactions:read",
+      "canvases:read",
+      "chat:write"
+    ],
+    "slot": "mcp",
+    "url": "https://mcp.slack.com/mcp"
+  },
+  "ops": [
+    {
+      "content": {
+        "authors": {
+          "items[*].name": "items[*].creator",
+          "items[*].purpose": "items[*].purpose_by",
+          "items[*].topic": "items[*].topic_by"
+        },
+        "free_text": [
+          "items[*].name",
+          "items[*].topic",
+          "items[*].purpose"
+        ],
+        "scope": {
+          "channel": "items[*].id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "slack.channel.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "slack.channel"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/conversations.list"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "name": "creator",
+          "purpose": "purpose_by",
+          "topic": "topic_by"
+        },
+        "free_text": [
+          "name",
+          "topic",
+          "purpose"
+        ],
+        "scope": {
+          "channel": "id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "slack.channel.get",
+      "identity": {
+        "id": "/id",
+        "type": "slack.channel"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/conversations.info"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].files[*].name": "items[*].user",
+          "items[*].links[*]": "items[*].user",
+          "items[*].text": "items[*].user"
+        },
+        "free_text": [
+          "items[*].text",
+          "items[*].files[*].name",
+          "items[*].links[*]",
+          "items[*].attachment_links[*]"
+        ],
+        "item": {
+          "path": "items[*]"
+        },
+        "scope": {
+          "channel": "channel"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "slack.message.list",
+      "identity": {
+        "id": "/ts",
+        "list": "/items",
+        "scope": "channel",
+        "type": "slack.message"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/conversations.history",
+          "rate_group": "history"
+        },
+        {
+          "method": "GET",
+          "path": "/conversations.replies",
+          "rate_group": "replies"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "channel"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "slack.message.post",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/chat.postMessage"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].display_name": "items[*].id",
+          "items[*].real_name": "items[*].id"
+        },
+        "free_text": [
+          "items[*].real_name",
+          "items[*].display_name"
+        ],
+        "pii": {
+          "items[*].display_name": "person",
+          "items[*].name": "person",
+          "items[*].real_name": "person",
+          "items[*].tz": "person"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "slack.user.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "slack.user"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users.list"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "display_name": "id",
+          "real_name": "id"
+        },
+        "free_text": [
+          "real_name",
+          "display_name"
+        ],
+        "pii": {
+          "display_name": "person",
+          "name": "person",
+          "real_name": "person",
+          "tz": "person"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "slack.user.get",
+      "identity": {
+        "id": "/id",
+        "type": "slack.user",
+        "version": "/updated",
+        "version_order": "time"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users.info"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "channel",
+        "ts"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "slack.message.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/chat.update"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "channel",
+        "timestamp"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "slack.reaction.add",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/reactions.add"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "pii": {
+          "user_id": "person"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "slack.auth.get",
+      "identity": {
+        "id": "/user_id",
+        "type": "slack.user"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/auth.test"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "actors": [
+        "person"
+      ],
+      "content": {
+        "authors": {
+          "items[*].files[*].name": "items[*].user",
+          "items[*].links[*]": "items[*].user",
+          "items[*].text": "items[*].user"
+        },
+        "free_text": [
+          "items[*].text",
+          "items[*].files[*].name",
+          "items[*].links[*]",
+          "items[*].attachment_links[*]"
+        ],
+        "scope": {
+          "channel": "items[*].channel"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "slack.search.messages",
+      "identity": {
+        "id": "/ts",
+        "list": "/items",
+        "scope": "channel",
+        "type": "slack.message"
+      },
+      "kind": "read",
+      "rate_group": "search",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/search.messages"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].files[*].name": "items[*].user",
+          "items[*].links[*]": "items[*].user",
+          "items[*].text": "items[*].user"
+        },
+        "free_text": [
+          "items[*].text",
+          "items[*].files[*].name",
+          "items[*].links[*]",
+          "items[*].attachment_links[*]"
+        ],
+        "scope": {
+          "channel": "items[*].channel"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "slack.reaction.list",
+      "identity": {
+        "id": "/ts",
+        "list": "/items",
+        "scope": "channel",
+        "type": "slack.message"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/reactions.list"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "channel",
+        "timestamp"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "slack.reaction.remove",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/reactions.remove"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "channel",
+        "ts"
+      ],
+      "effects": [],
+      "flow": [],
+      "id": "slack.conversation.mark",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/conversations.mark"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].files[*].name": "items[*].user",
+          "items[*].links[*]": "items[*].user",
+          "items[*].text": "items[*].user"
+        },
+        "free_text": [
+          "items[*].text",
+          "items[*].files[*].name",
+          "items[*].links[*]",
+          "items[*].attachment_links[*]"
+        ],
+        "scope": {
+          "channel": "items[*].channel"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "slack.dm.message.list",
+      "identity": {
+        "id": "/ts",
+        "list": "/items",
+        "scope": "channel",
+        "type": "slack.dm.message"
+      },
+      "kind": "read",
+      "rate_group": "history",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/conversations.list",
+          "rate_group": "lists"
+        },
+        {
+          "method": "GET",
+          "path": "/conversations.history"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "pii": {
+          "user": "person"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "slack.dm.get",
+      "identity": {
+        "id": "/channel",
+        "type": "slack.channel"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/conversations.list",
+          "rate_group": "lists"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "pii": {
+          "user": "person"
+        }
+      },
+      "effects": [],
+      "flow": [],
+      "id": "slack.dm.open",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/conversations.open"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "covers": [
+        "slack.message.post"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "slack.dm.message.post",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "reads": [
+        "slack.dm.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/chat.postMessage"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].files[*].name": "items[*].user",
+          "items[*].links[*]": "items[*].user",
+          "items[*].text": "items[*].user"
+        },
+        "free_text": [
+          "items[*].text",
+          "items[*].files[*].name",
+          "items[*].links[*]",
+          "items[*].attachment_links[*]"
+        ],
+        "item": {
+          "path": "items[*]"
+        },
+        "scope": {
+          "channel": "channel"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "slack.thread.get",
+      "identity": {
+        "id": "/thread_ts",
+        "list": "/items",
+        "scope": "channel",
+        "type": "slack.thread"
+      },
+      "kind": "read",
+      "rate_group": "replies",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/conversations.replies"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "download_name": "user",
+          "name": "user",
+          "title": "user"
+        },
+        "free_text": [
+          "name",
+          "title",
+          "download_name"
+        ],
+        "scope": {
+          "channel": "channel"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "slack.file.info",
+      "identity": {
+        "id": "/id",
+        "type": "slack.file",
+        "version": "/updated",
+        "version_order": "number"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/files.info"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "file_ref",
+        "name"
+      ],
+      "content": {
+        "authors": {
+          "content.text": "file.author",
+          "file.name": "file.author"
+        },
+        "free_text": [
+          "file.name",
+          "content.text"
+        ],
+        "scope": {
+          "channel": "target.channel"
+        }
+      },
+      "effects": [],
+      "file": {
+        "author": "/user",
+        "binding": "metadata",
+        "name": "/name",
+        "size": "/size",
+        "type": "/type",
+        "version": "/updated"
+      },
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "slack.file.download",
+      "identity": {
+        "id": "/file/item/id",
+        "type": "slack.file"
+      },
+      "kind": "read",
+      "reads": [
+        "slack.file.info"
+      ],
+      "risk": 1,
+      "routes": [
+        {
+          "file": true,
+          "host": "slack-files",
+          "method": "GET",
+          "path": "/files-pri/{file_ref}/download/{name+}"
+        }
+      ],
+      "transfer": "download",
+      "version": 1
+    },
+    {
+      "bind": [
+        "channel"
+      ],
+      "content": {
+        "free_text": [
+          "title"
+        ],
+        "scope": {
+          "channel": "channel"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "slack.file.upload",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/files.getUploadURLExternal"
+        },
+        {
+          "host": "slack-upload",
+          "method": "POST",
+          "path": "/v1/{ticket}",
+          "query": "signed",
+          "upload": true
+        },
+        {
+          "method": "POST",
+          "path": "/files.completeUploadExternal"
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "channel"
+      ],
+      "content": {
+        "free_text": [
+          "files[*].title"
+        ],
+        "scope": {
+          "channel": "channel"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "slack.files.upload",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/files.getUploadURLExternal"
+        },
+        {
+          "host": "slack-upload",
+          "method": "POST",
+          "path": "/v1/{ticket}",
+          "query": "signed",
+          "upload": true
+        },
+        {
+          "method": "POST",
+          "path": "/files.completeUploadExternal"
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "channel"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "slack.draft.create",
+      "idempotency": "at_most_once",
+      "keep": {
+        "at": "renews_at",
+        "id": "id",
+        "input": [
+          "channel",
+          "id",
+          "thread_ts",
+          "posts_at",
+          "digest"
+        ],
+        "released": "released",
+        "renew": "slack.draft.renew"
+      },
+      "kind": "write",
+      "reads": [
+        "slack.draft.list"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/chat.scheduleMessage"
+        }
+      ],
+      "typed_only": true,
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].text"
+        ],
+        "scope": {
+          "channel": "items[*].channel"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "slack.draft.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "slack.draft"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/chat.scheduledMessages.list"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "text"
+        ],
+        "scope": {
+          "channel": "channel"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "slack.draft.get",
+      "identity": {
+        "id": "/id",
+        "type": "slack.draft"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/chat.scheduledMessages.list"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "channel"
+      ],
+      "effects": [
+        "destructive"
+      ],
+      "id": "slack.draft.delete",
+      "idempotency": "natural",
+      "kind": "write",
+      "reads": [
+        "slack.draft.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/chat.deleteScheduledMessage"
+        }
+      ],
+      "typed_only": true,
+      "unkeep": "slack.draft.renew",
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "channel"
+      ],
+      "covers": [
+        "slack.message.post"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "slack.draft.send",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "reads": [
+        "slack.draft.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/chat.deleteScheduledMessage"
+        },
+        {
+          "method": "POST",
+          "path": "/chat.postMessage"
+        }
+      ],
+      "unkeep": "slack.draft.renew",
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "channel"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "slack.draft.renew",
+      "idempotency": "at_most_once",
+      "keep": {
+        "at": "renews_at",
+        "id": "id",
+        "input": [
+          "channel",
+          "id",
+          "thread_ts",
+          "posts_at",
+          "digest"
+        ],
+        "released": "released",
+        "renew": "slack.draft.renew"
+      },
+      "kind": "write",
+      "reads": [
+        "slack.draft.list"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/chat.scheduleMessage"
+        },
+        {
+          "method": "POST",
+          "path": "/chat.deleteScheduledMessage"
+        }
+      ],
+      "typed_only": true,
+      "unkeep": "slack.draft.renew",
+      "version": 1,
+      "wire": "multi"
+    }
+  ],
+  "partitions": {
+    "field": "channel"
+  },
+  "patterns": [
+    {
+      "as": {
+        "kind": "write",
+        "risk": 1
+      },
+      "id": "slack.mcp.draft",
+      "match": {
+        "mcp": {
+          "tool": [
+            "slack_send_message_draft"
+          ]
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "slack.mcp.send",
+      "match": {
+        "mcp": {
+          "tool": [
+            "slack_send_*",
+            "slack_schedule_*"
+          ]
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.mcp.read",
+      "match": {
+        "mcp": {
+          "tool": [
+            "slack_search_public",
+            "slack_search_public_and_private",
+            "slack_search_channels",
+            "slack_search_users",
+            "slack_read_channel",
+            "slack_read_thread",
+            "slack_read_canvas",
+            "slack_read_user_profile"
+          ]
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.auth_test",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/auth.test"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.conversations_history",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/conversations.history"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.conversations_replies",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/conversations.replies"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.conversations_info",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/conversations.info"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.conversations_list",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/conversations.list"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.conversations_members",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/conversations.members"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.users_info",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/users.info"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.users_list",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/users.list"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.users_lookup_by_email",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/users.lookupByEmail"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.users_get_presence",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/users.getPresence"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.users_conversations",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/users.conversations"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.users_profile_get",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/users.profile.get"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.reactions_get",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/reactions.get"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.reactions_list",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/reactions.list"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.search_messages",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/search.messages"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.search_files",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/search.files"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.search_all",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/search.all"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.files_info",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/files.info"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.files_list",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/files.list"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.pins_list",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/pins.list"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.bookmarks_list",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/bookmarks.list"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.stars_list",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/stars.list"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.team_info",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/team.info"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.team_profile_get",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/team.profile.get"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.usergroups_list",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/usergroups.list"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.usergroups_users_list",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/usergroups.users.list"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.emoji_list",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/emoji.list"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.dnd_info",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/dnd.info"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.dnd_team_info",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/dnd.teamInfo"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.reminders_info",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/reminders.info"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.reminders_list",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/reminders.list"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.bots_info",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/bots.info"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.chat_get_permalink",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/chat.getPermalink"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "slack.read.chat_scheduled_messages_list",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/chat.scheduledMessages.list"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "slack.write.chat_post_ephemeral",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/chat.postEphemeral"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "slack.write.chat_schedule_message",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/chat.scheduleMessage"
+        }
+      },
+      "typed_only": "slack.draft.create"
+    },
+    {
+      "as": "outward",
+      "id": "slack.write.chat_me_message",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/chat.meMessage"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "slack.write.pins_add",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/pins.add"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "slack.write.pins_remove",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/pins.remove"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "slack.write.stars_add",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/stars.add"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "slack.write.stars_remove",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/stars.remove"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "slack.write.reminders_add",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/reminders.add"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "slack.write.reminders_complete",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/reminders.complete"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "slack.write.reminders_delete",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/reminders.delete"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "slack.write.bookmarks_add",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/bookmarks.add"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "slack.write.bookmarks_edit",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/bookmarks.edit"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "slack.write.bookmarks_remove",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/bookmarks.remove"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "slack.write.dnd_set_snooze",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/dnd.setSnooze"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "slack.write.dnd_end_snooze",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/dnd.endSnooze"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "slack.write.dnd_end_dnd",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/dnd.endDnd"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "slack.write.users_set_presence",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/users.setPresence"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "slack.write.conversations_join",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/conversations.join"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive",
+          "irreversible"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "slack.write.chat_delete",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/chat.delete"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive",
+          "irreversible"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "slack.write.chat_delete_scheduled_message",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/chat.deleteScheduledMessage"
+        }
+      },
+      "typed_only": "slack.draft.delete"
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive",
+          "irreversible"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "slack.write.files_delete",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/files.delete"
+        }
+      }
+    }
+  ],
+  "rate_groups": {
+    "history": {
+      "assumption": "conversations.history is Tier 3 (about 50 requests per minute per workspace) for an internal app, which self-hosters register; Slack's 1-per-minute limit applies only to commercially distributed apps outside its marketplace",
+      "burst": 50,
+      "poll_share": 0.5,
+      "rps": 0.83,
+      "sources_at_cap": 1
+    },
+    "lists": {
+      "assumption": "conversations.list is Tier 2 (about 20 requests per minute per workspace and app) for an internal app",
+      "burst": 20,
+      "rps": 0.33
+    },
+    "replies": {
+      "assumption": "conversations.replies is Tier 3 (about 50 requests per minute per workspace and app) for an internal app",
+      "burst": 50,
+      "poll_share": 0.5,
+      "rps": 0.83,
+      "sources_at_cap": 9
+    },
+    "search": {
+      "assumption": "search.messages is Tier 2 (about 20 requests per minute per workspace and app) for an internal app",
+      "burst": 20,
+      "poll_share": 0.5,
+      "rps": 0.33,
+      "sources_at_cap": 3
+    },
+    "web": {
+      "assumption": "Slack Web API Tier 2 (about 20 requests per minute per workspace and app), the lowest tier of the methods raw requests reach",
+      "burst": 20,
+      "rps": 0.33
+    }
+  },
+  "raw": {
+    "base": "https://slack.com/api",
+    "prefix_rate_groups": {
+      "/search.": "search"
+    },
+    "prefixes": [
+      "/auth.test",
+      "/conversations.",
+      "/chat.",
+      "/reactions.",
+      "/users.",
+      "/files.",
+      "/search.",
+      "/pins.",
+      "/bookmarks.",
+      "/stars.",
+      "/team.",
+      "/usergroups.",
+      "/emoji.",
+      "/dnd.",
+      "/reminders.",
+      "/bots."
+    ],
+    "rate_group": "web"
+  },
+  "streams": [
+    {
+      "ack": "/envelope_id",
+      "connect": {
+        "method": "POST",
+        "path": "/apps.connections.open",
+        "url_pointer": "/url"
+      },
+      "kind": "slack.socket_mode",
+      "mechanism": "socket_mode",
+      "reconcile_s": 300,
+      "slot": "stream",
+      "targets": {
+        "channel": "/payload/event/channel",
+        "team": "/payload/authorizations/0/team_id"
+      }
+    }
+  ],
+  "title": "Slack",
+  "version": "1.26.0",
+  "watches": {
+    "slack.dm.message.created": {
+      "cadence": {
+        "default_s": 20,
+        "max_s": 22,
+        "min_s": 10
+      },
+      "cursor": {
+        "exclusive": true,
+        "from": "/messages/*/ts",
+        "kind": "since",
+        "overlap_s": 5,
+        "render": "unix",
+        "start_s": 300
+      },
+      "each": {
+        "arg": "channel",
+        "first": {
+          "at": "/ts",
+          "id": "/channel/id",
+          "item": "/ts",
+          "list": "/messages/matches",
+          "op": "slack.search.messages@1",
+          "rate_group": "search",
+          "request": {
+            "method": "GET",
+            "path": "/search.messages",
+            "query": {
+              "count": "100",
+              "highlight": "false",
+              "query": "to:me",
+              "sort": "timestamp",
+              "sort_dir": "desc"
+            }
+          }
+        },
+        "id": "/id",
+        "into": "/channel",
+        "list": "/channels",
+        "max": 4,
+        "pages": {
+          "max": 5,
+          "next": "/response_metadata/next_cursor",
+          "param": "cursor",
+          "style": "cursor"
+        },
+        "request": {
+          "method": "GET",
+          "path": "/conversations.list",
+          "query": {
+            "exclude_archived": "true",
+            "limit": "200",
+            "types": "im,mpim"
+          }
+        }
+      },
+      "events": {
+        "message.created": "chat"
+      },
+      "item": {
+        "id": "/ts",
+        "list": "/messages",
+        "version": "/ts",
+        "version_order": "fixed"
+      },
+      "op": "slack.dm.message.list@1",
+      "pages": {
+        "max": 3,
+        "next": "/response_metadata/next_cursor",
+        "param": "cursor",
+        "style": "cursor"
+      },
+      "rate_group": "history",
+      "request": {
+        "method": "GET",
+        "path": "/conversations.history",
+        "query": {
+          "channel": "{args.channel}",
+          "limit": "100",
+          "oldest": "{cursor.since}"
+        }
+      },
+      "requests_per_poll": 6,
+      "stream": "slack.socket_mode",
+      "stream_match": {
+        "account": "/payload/authorizations/0",
+        "keep_cadence": true,
+        "targets": {
+          "team": "/payload/authorizations/0/team_id"
+        },
+        "where": {
+          "pointer": "/payload/event/channel_type",
+          "types": [
+            "im",
+            "mpim"
+          ]
+        }
+      },
+      "subject": {
+        "args": {
+          "channel": "/channel",
+          "ts": "/ts"
+        },
+        "id": "the conversation id and the message ts joined with ':', each with '%' and ':' percent-encoded",
+        "ops": [
+          "slack.message.update",
+          "slack.reaction.add",
+          "slack.reaction.remove"
+        ]
+      }
+    },
+    "slack.message.account_changed": {
+      "cadence": {
+        "default_s": 20,
+        "max_s": 24,
+        "min_s": 10
+      },
+      "cursor": {
+        "kind": "stream"
+      },
+      "deletions": true,
+      "events": {
+        "message.deleted": "chat",
+        "message.edited": "chat"
+      },
+      "item": {
+        "id": "/ts",
+        "list": "/messages/matches",
+        "scope": "/channel/id",
+        "version": "/event_ts",
+        "version_order": "number"
+      },
+      "op": "slack.search.messages@1",
+      "pages": {
+        "max": 1,
+        "style": "none"
+      },
+      "request": {
+        "method": "GET",
+        "path": "/search.messages"
+      },
+      "stream": "slack.socket_mode",
+      "stream_match": {
+        "account": "/payload/authorizations/0",
+        "targets": {
+          "team": "/payload/authorizations/0/team_id"
+        },
+        "where": {
+          "pointer": "/payload/event/subtype",
+          "types": [
+            "message_changed",
+            "message_deleted"
+          ]
+        }
+      },
+      "subject": {
+        "args": {
+          "channel": "/channel",
+          "ts": "/ts"
+        },
+        "id": "the channel id and the message ts joined with ':', each with '%' and ':' percent-encoded",
+        "ops": [
+          "slack.message.update",
+          "slack.reaction.add",
+          "slack.reaction.remove"
+        ]
+      }
+    },
+    "slack.message.account_reacted": {
+      "cadence": {
+        "default_s": 20,
+        "max_s": 24,
+        "min_s": 10
+      },
+      "cursor": {
+        "kind": "stream"
+      },
+      "events": {
+        "message.reacted": "chat"
+      },
+      "item": {
+        "id": "/ts",
+        "list": "/messages/matches",
+        "scope": "/channel/id",
+        "version": "/event_ts",
+        "version_order": "number"
+      },
+      "op": "slack.search.messages@1",
+      "pages": {
+        "max": 1,
+        "style": "none"
+      },
+      "request": {
+        "method": "GET",
+        "path": "/search.messages"
+      },
+      "stream": "slack.socket_mode",
+      "stream_match": {
+        "account": "/payload/authorizations/0",
+        "targets": {
+          "team": "/payload/authorizations/0/team_id"
+        },
+        "where": {
+          "pointer": "/payload/event/type",
+          "types": [
+            "reaction_added",
+            "reaction_removed"
+          ]
+        }
+      },
+      "subject": {
+        "args": {
+          "channel": "/channel",
+          "ts": "/ts"
+        },
+        "id": "the channel id and the message ts joined with ':', each with '%' and ':' percent-encoded",
+        "ops": [
+          "slack.message.update",
+          "slack.reaction.add",
+          "slack.reaction.remove"
+        ]
+      }
+    },
+    "slack.message.changed": {
+      "cadence": {
+        "default_s": 20,
+        "max_s": 24,
+        "min_s": 10
+      },
+      "cursor": {
+        "kind": "stream"
+      },
+      "deletions": true,
+      "events": {
+        "message.deleted": "chat",
+        "message.edited": "chat"
+      },
+      "item": {
+        "id": "/ts",
+        "list": "/messages",
+        "version": "/event_ts",
+        "version_order": "number"
+      },
+      "op": "slack.message.list@1",
+      "pages": {
+        "max": 1,
+        "style": "none"
+      },
+      "request": {
+        "method": "GET",
+        "path": "/conversations.history",
+        "query": {
+          "channel": "{args.channel}"
+        }
+      },
+      "stream": "slack.socket_mode",
+      "stream_match": {
+        "account": "/payload/authorizations/0",
+        "targets": {
+          "channel": "/payload/event/channel",
+          "team": "/payload/authorizations/0/team_id"
+        },
+        "where": {
+          "pointer": "/payload/event/subtype",
+          "types": [
+            "message_changed",
+            "message_deleted"
+          ]
+        }
+      },
+      "subject": {
+        "args": {
+          "channel": "{args.channel}",
+          "ts": "/ts"
+        },
+        "id": "the channel id and the message ts joined with ':', each with '%' and ':' percent-encoded",
+        "ops": [
+          "slack.message.update",
+          "slack.reaction.add",
+          "slack.reaction.remove"
+        ]
+      }
+    },
+    "slack.message.created": {
+      "cadence": {
+        "default_s": 20,
+        "max_s": 24,
+        "min_s": 10
+      },
+      "cursor": {
+        "exclusive": true,
+        "from": "/messages/*/ts",
+        "kind": "since",
+        "overlap_s": 5,
+        "render": "unix",
+        "start_s": 300
+      },
+      "events": {
+        "message.created": "chat"
+      },
+      "item": {
+        "id": "/ts",
+        "list": "/messages",
+        "version": "/ts",
+        "version_order": "fixed"
+      },
+      "op": "slack.message.list@1",
+      "pages": {
+        "max": 5,
+        "next": "/response_metadata/next_cursor",
+        "param": "cursor",
+        "style": "cursor"
+      },
+      "rate_group": "history",
+      "request": {
+        "method": "GET",
+        "path": "/conversations.history",
+        "query": {
+          "channel": "{args.channel}",
+          "limit": "200",
+          "oldest": "{cursor.since}"
+        }
+      },
+      "requests_per_poll": 1,
+      "stream": "slack.socket_mode",
+      "stream_match": {
+        "account": "/payload/authorizations/0",
+        "targets": {
+          "channel": "/payload/event/channel",
+          "team": "/payload/authorizations/0/team_id"
+        },
+        "where": {
+          "pointer": "/payload/event/channel_type",
+          "types": [
+            "channel",
+            "group"
+          ]
+        }
+      },
+      "subject": {
+        "args": {
+          "channel": "{args.channel}",
+          "ts": "/ts"
+        },
+        "id": "the channel id and the message ts joined with ':', each with '%' and ':' percent-encoded",
+        "ops": [
+          "slack.message.update",
+          "slack.reaction.add",
+          "slack.reaction.remove"
+        ]
+      }
+    },
+    "slack.message.mention_created": {
+      "cadence": {
+        "default_s": 20,
+        "max_s": 24,
+        "min_s": 10
+      },
+      "cursor": {
+        "from": "/messages/matches/*/ts",
+        "kind": "since",
+        "order": "descending",
+        "overlap_s": 300,
+        "render": "unix",
+        "start_s": 300
+      },
+      "events": {
+        "message.created": "chat"
+      },
+      "item": {
+        "id": "/ts",
+        "list": "/messages/matches",
+        "scope": "/channel/id",
+        "version": "/ts",
+        "version_order": "fixed"
+      },
+      "op": "slack.search.messages@1",
+      "pages": {
+        "max": 1,
+        "style": "none"
+      },
+      "rate_group": "search",
+      "request": {
+        "method": "GET",
+        "path": "/search.messages",
+        "query": {
+          "count": "100",
+          "highlight": "false",
+          "query": "<@{args.user}>",
+          "sort": "timestamp",
+          "sort_dir": "desc"
+        }
+      },
+      "requests_per_poll": 1,
+      "stream": "slack.socket_mode",
+      "stream_match": {
+        "account": "/payload/authorizations/0",
+        "keep_cadence": true,
+        "targets": {
+          "team": "/payload/authorizations/0/team_id",
+          "user": "/payload/authorizations/0/user_id"
+        }
+      },
+      "subject": {
+        "args": {
+          "channel": "/channel",
+          "ts": "/ts"
+        },
+        "id": "the channel id and the message ts joined with ':', each with '%' and ':' percent-encoded",
+        "ops": [
+          "slack.message.update",
+          "slack.reaction.add",
+          "slack.reaction.remove"
+        ]
+      }
+    },
+    "slack.message.mentioned": {
+      "cadence": {
+        "default_s": 20,
+        "max_s": 24,
+        "min_s": 10
+      },
+      "cursor": {
+        "exclusive": true,
+        "from": "/messages/*/ts",
+        "kind": "since",
+        "overlap_s": 5,
+        "render": "unix",
+        "start_s": 300
+      },
+      "events": {
+        "message.created": "chat"
+      },
+      "item": {
+        "id": "/ts",
+        "list": "/messages",
+        "version": "/ts",
+        "version_order": "fixed"
+      },
+      "op": "slack.message.list@1",
+      "pages": {
+        "max": 5,
+        "next": "/response_metadata/next_cursor",
+        "param": "cursor",
+        "style": "cursor"
+      },
+      "rate_group": "history",
+      "request": {
+        "method": "GET",
+        "path": "/conversations.history",
+        "query": {
+          "channel": "{args.channel}",
+          "limit": "200",
+          "oldest": "{cursor.since}"
+        }
+      },
+      "requests_per_poll": 1,
+      "stream": "slack.socket_mode",
+      "stream_match": {
+        "account": "/payload/authorizations/0",
+        "keep_cadence": true,
+        "targets": {
+          "channel": "/payload/event/channel",
+          "team": "/payload/authorizations/0/team_id"
+        }
+      },
+      "subject": {
+        "args": {
+          "channel": "{args.channel}",
+          "ts": "/ts"
+        },
+        "id": "the channel id and the message ts joined with ':', each with '%' and ':' percent-encoded",
+        "ops": [
+          "slack.message.update",
+          "slack.reaction.add",
+          "slack.reaction.remove"
+        ]
+      }
+    },
+    "slack.message.reacted": {
+      "cadence": {
+        "default_s": 20,
+        "max_s": 24,
+        "min_s": 10
+      },
+      "cursor": {
+        "kind": "stream"
+      },
+      "events": {
+        "message.reacted": "chat"
+      },
+      "item": {
+        "id": "/ts",
+        "list": "/messages",
+        "version": "/event_ts",
+        "version_order": "number"
+      },
+      "op": "slack.message.list@1",
+      "pages": {
+        "max": 1,
+        "style": "none"
+      },
+      "request": {
+        "method": "GET",
+        "path": "/conversations.history",
+        "query": {
+          "channel": "{args.channel}"
+        }
+      },
+      "stream": "slack.socket_mode",
+      "stream_match": {
+        "account": "/payload/authorizations/0",
+        "targets": {
+          "channel": "/payload/event/item/channel",
+          "team": "/payload/authorizations/0/team_id"
+        },
+        "where": {
+          "pointer": "/payload/event/type",
+          "types": [
+            "reaction_added",
+            "reaction_removed"
+          ]
+        }
+      },
+      "subject": {
+        "args": {
+          "channel": "{args.channel}",
+          "ts": "/ts"
+        },
+        "id": "the channel id and the message ts joined with ':', each with '%' and ':' percent-encoded",
+        "ops": [
+          "slack.message.update",
+          "slack.reaction.add",
+          "slack.reaction.remove"
+        ]
+      }
+    },
+    "slack.thread.changed": {
+      "cadence": {
+        "default_s": 20,
+        "max_s": 24,
+        "min_s": 10
+      },
+      "cursor": {
+        "exclusive": true,
+        "floor": true,
+        "from": "/messages/*/ts",
+        "kind": "since",
+        "overlap_s": 5,
+        "render": "unix",
+        "start_s": 300
+      },
+      "events": {
+        "message.created": "chat"
+      },
+      "item": {
+        "id": "/thread_ts",
+        "list": "/messages",
+        "version": "/ts",
+        "version_order": "number"
+      },
+      "op": "slack.thread.get@1",
+      "pages": {
+        "max": 3,
+        "next": "/response_metadata/next_cursor",
+        "param": "cursor",
+        "style": "cursor"
+      },
+      "rate_group": "replies",
+      "request": {
+        "method": "GET",
+        "path": "/conversations.replies",
+        "query": {
+          "channel": "{args.channel}",
+          "limit": "200",
+          "oldest": "{cursor.since}",
+          "ts": "{args.ts}"
+        }
+      },
+      "requests_per_poll": 1,
+      "subject": {
+        "args": {
+          "channel": "{args.channel}",
+          "ts": "{args.ts}"
+        },
+        "id": "the thread: its conversation id and its parent message's ts joined with ':', each with '%' and ':' percent-encoded",
+        "ops": [
+          "slack.thread.get",
+          "slack.reaction.add",
+          "slack.reaction.remove"
+        ]
+      }
+    }
+  }
+}

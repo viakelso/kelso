@@ -1,0 +1,75 @@
+{
+  "args": {
+    "page": "7a5c0000-0000-4000-8000-000000000003",
+    "property": "Status",
+    "status": "Not started"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "the integration lacks the capability for this request, or the page is not shared with it",
+    "status": 403
+  },
+  "input": {
+    "page": "7a5c0000-0000-4000-8000-000000000003",
+    "property": "Status",
+    "status": "Not started"
+  },
+  "op": "notion.page.status.update@1",
+  "preview": {
+    "after": "Not started",
+    "before": "\"Done\"",
+    "risk_notes": [
+      "A done status may close the page on boards and in automations that watch the database."
+    ],
+    "text": "Set \"Status\" of \"Ship release\" (page 7a5c0000-0000-4000-8000-000000000003, in database d8000000-0000-4000-8000-000000000001) from \"Done\" to \"Not started\""
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000003"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/databases/d8000000-0000-4000-8000-000000000001"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000003"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/databases/d8000000-0000-4000-8000-000000000001"
+    },
+    {
+      "body": {
+        "properties": {
+          "tk%3Ast": {
+            "status": {
+              "id": "8f1c6b3d-0000-4000-8000-000000000001"
+            }
+          }
+        }
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "PATCH",
+      "status": 403,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000003"
+    }
+  ],
+  "summary": "Set \"Status\" of Notion page 7a5c0000-0000-4000-8000-000000000003 (database –) to \"Not started\"",
+  "targets": {
+    "page": [
+      "7a5c0000-0000-4000-8000-000000000003"
+    ],
+    "status": [
+      "Not started"
+    ]
+  }
+}

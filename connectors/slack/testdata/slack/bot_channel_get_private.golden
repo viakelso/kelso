@@ -1,0 +1,28 @@
+{
+  "args": {
+    "channel": "C0KELSOFIN"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "channel_not_found",
+    "status": 200
+  },
+  "input": {
+    "channel": "C0KELSOFIN"
+  },
+  "op": "slack.channel.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.info?channel=C0KELSOFIN"
+    }
+  ],
+  "summary": "Read Slack channel C0KELSOFIN",
+  "targets": {
+    "channel": [
+      "C0KELSOFIN"
+    ]
+  }
+}

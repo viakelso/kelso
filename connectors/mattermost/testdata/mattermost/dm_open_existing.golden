@@ -1,0 +1,41 @@
+{
+  "args": {
+    "user_id": "kelsouser00000000000000002"
+  },
+  "input": {
+    "user_id": "kelsouser00000000000000002"
+  },
+  "op": "mattermost.dm.open@1",
+  "outputs": [
+    {
+      "channel_id": "kelsochan00000000000000004",
+      "user_id": "kelsouser00000000000000002"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Nothing is sent to the user: the channel opens for this connection's account."
+    ],
+    "text": "Open a direct channel with Mattermost user kelsouser00000000000000002"
+  },
+  "requests": [
+    {
+      "body": [
+        "kelsouser00000000000000001",
+        "kelsouser00000000000000002"
+      ],
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://chat.mattermost.test/api/v4/channels/direct"
+    }
+  ],
+  "summary": "Open a Mattermost direct channel with user kelsouser00000000000000002",
+  "targets": {
+    "user_id": [
+      "kelsouser00000000000000002"
+    ]
+  }
+}

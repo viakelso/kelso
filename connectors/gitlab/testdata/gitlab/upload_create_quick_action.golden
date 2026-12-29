@@ -1,0 +1,33 @@
+{
+  "args": {
+    "comment": "/close",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "iid": 1,
+    "on": "issue",
+    "project": 42
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "the note has a line starting with \"/\", which GitLab runs as a quick action (close, label, assign, merge, approve, move…); quick actions are refused: put other text before the slash"
+  },
+  "input": {
+    "comment": "/close",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "iid": 1,
+    "on": "issue",
+    "project": 42
+  },
+  "op": "gitlab.upload.create@1",
+  "requests": [],
+  "summary": "Upload a file to GitLab project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

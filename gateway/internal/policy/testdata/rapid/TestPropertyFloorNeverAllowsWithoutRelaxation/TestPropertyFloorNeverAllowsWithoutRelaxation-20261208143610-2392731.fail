@@ -1,0 +1,43 @@
+# 2026/12/08 14:36:10.558331 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw unmatched: "deny"
+# 2026/12/08 14:36:10.558338 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw conn entry?: true
+# 2026/12/08 14:36:10.558340 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw preset: "full-access"
+# 2026/12/08 14:36:10.558342 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw top_direct: false
+# 2026/12/08 14:36:10.558343 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw nconn: 0
+# 2026/12/08 14:36:10.558345 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw nrules: 0
+# 2026/12/08 14:36:10.558347 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw op: core.OpRef{ID:"github.repo.delete", Version:1, Kind:"write", Risk:4, Effects:[]string{"destructive"}, Flow:[]string(nil), Resource:"", Wire:"", Explicit:false, Transfer:""}
+# 2026/12/08 14:36:10.558364 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw raw?: 1
+# 2026/12/08 14:36:10.558365 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw label: "github-org"
+# 2026/12/08 14:36:10.558366 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw targets?: false
+# 2026/12/08 14:36:10.558366 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw n?: false
+# 2026/12/08 14:36:10.558367 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw level: "standard"
+# 2026/12/08 14:36:10.558369 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw dpop: false
+# 2026/12/08 14:36:10.558370 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw taint: "high"
+# 2026/12/08 14:36:10.558438 [TestPropertyFloorNeverAllowsWithoutRelaxation] critical ask not human-only: {Roles:[] Users:[] ConnectionOwner:false Reviewers:false Min:0 AllowSelf:false HumanOnly:false Batch:false}
+# 
+v0.4.8#12128624298260062991
+0x0
+0x0
+0x1
+0x6b74f03291620
+0x4
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x38e38e38e38e4
+0x3
+0x0
+0x0
+0x1
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x38e38e38e38e4
+0x3

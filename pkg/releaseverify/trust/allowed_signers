@@ -1,0 +1,6 @@
+# The maintainer keys that sign kelso releases (ADR-0029; scripts/release/signing.md), in ssh-keygen's
+# allowed_signers format, namespace kelso-release, Ed25519 only, each with a UTC validity window. deploy/install.sh
+# carries the same lines (a test compares them). A key is added or retired only by a signed commit that changes
+# both, announced in the release notes; a key thought compromised is removed, not given an end date.
+#
+# No key yet: the first key ceremony happens before the first published release.

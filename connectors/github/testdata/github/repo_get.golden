@@ -1,0 +1,48 @@
+{
+  "args": {
+    "fields": "full",
+    "name": "widgets",
+    "owner": "kelso-test"
+  },
+  "input": {
+    "fields": "full",
+    "name": "widgets",
+    "owner": "kelso-test"
+  },
+  "op": "github.repo.get@1",
+  "outputs": [
+    {
+      "default_branch": "main",
+      "description": "Widgets service",
+      "full_name": "kelso-test/widgets",
+      "id": 7710001,
+      "name": "widgets",
+      "owner": "kelso-test",
+      "permission": "admin",
+      "visibility": "private"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets"
+    }
+  ],
+  "summary": "Read repository kelso-test/widgets",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

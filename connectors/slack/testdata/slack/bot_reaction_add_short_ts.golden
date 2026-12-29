@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.timestamp: does not match the pattern ^[1-9][0-9]*[.][0-9]{6}$"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "name": "eyes",
+    "timestamp": "1768469400.0001"
+  },
+  "op": "slack.reaction.add@1",
+  "requests": []
+}

@@ -1,0 +1,23 @@
+{
+  "args": {
+    "database": "d8000000-0000-4000-8000-000000000001",
+    "edited_after": "yesterday"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "edited_after: an RFC 3339 time"
+  },
+  "input": {
+    "database": "d8000000-0000-4000-8000-000000000001",
+    "edited_after": "yesterday"
+  },
+  "op": "notion.database.query@1",
+  "requests": [],
+  "summary": "List pages of Notion database d8000000-0000-4000-8000-000000000001 (status \"–\", edited after yesterday)",
+  "targets": {
+    "database": [
+      "d8000000-0000-4000-8000-000000000001"
+    ]
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "input": {},
+  "op": "atlassian.jira.project.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "description": "The board the fixtures watch.",
+          "id": "10000",
+          "key": "KEL",
+          "name": "Kelso Board",
+          "type": "software"
+        },
+        {
+          "description": "Runbooks and maintenance.",
+          "id": "10001",
+          "key": "OPS",
+          "name": "Operations",
+          "type": "business"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/project/search?maxResults=50&orderBy=key&startAt=0"
+    }
+  ],
+  "summary": "List Jira projects"
+}

@@ -1,0 +1,29 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "id": "Q0KELSOSOON"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "id: a message scheduled to post at 2026-01-15T11:30:00Z, not a draft; the draft ops leave it alone"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "id": "Q0KELSOSOON"
+  },
+  "op": "slack.draft.send@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduledMessages.list?channel=C0KELSOGEN&limit=100"
+    }
+  ],
+  "summary": "Send Slack draft Q0KELSOSOON in channel C0KELSOGEN now",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

@@ -1,0 +1,115 @@
+# golangci-lint v2 configuration (pinned in tools/lint). Run per module by `make lint`.
+# Module boundaries follow docs/design/17-engineering-standards.md#module-boundaries.
+version: "2"
+
+run:
+  tests: true
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - gosec
+    - errorlint
+    - depguard
+    - bodyclose
+    - misspell
+    - nolintlint
+    - noctx
+    - forbidigo
+  settings:
+    forbidigo:
+      forbid:
+        - pattern: ^panic$
+          msg: no panic on request paths (17 Coding rules); return an error
+      analyze-types: false
+    gosec:
+      excludes:
+        - G104 # unhandled errors: errcheck covers them
+    staticcheck:
+      checks: ["all", "-ST1000", "-ST1003", "-ST1020", "-ST1021", "-ST1022"]
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    depguard:
+      rules:
+        no-math-rand:
+          list-mode: lax
+          files: ["$all"]
+          deny:
+            - pkg: math/rand
+              desc: randomness comes from crypto/rand only (17 Coding rules)
+            - pkg: math/rand/v2
+              desc: randomness comes from crypto/rand only (17 Coding rules)
+        broker:
+          list-mode: lax
+          files: ["**/broker/**"]
+          deny:
+            - pkg: viakelso.com/kelso/gateway
+              desc: the broker never imports gateway code
+            - pkg: viakelso.com/kelso/screen
+              desc: the broker never imports screen code
+            - pkg: viakelso.com/kelso/connectors
+              desc: the broker enforces manifests from api/manifests, not connector code
+            - pkg: viakelso.com/kelso/cli
+              desc: the broker never imports CLI code
+            - pkg: viakelso.com/kelso/pkg/evidence
+              desc: approval statements stay out of the broker; its one WebAuthn parser is pkg/passkey (ADR-0022, ADR-0038)
+        connectors:
+          list-mode: lax
+          files: ["**/connectors/**", "!**/connectors/kit/**", "!**/connectors/conformance/**", "!$test"]
+          deny:
+            - pkg: viakelso.com/kelso/gateway
+              desc: connectors import only connectors/kit, api and the standard library
+            - pkg: viakelso.com/kelso/broker
+              desc: connectors import only connectors/kit, api and the standard library
+            - pkg: viakelso.com/kelso/screen
+              desc: connectors import only connectors/kit, api and the standard library
+            - pkg: viakelso.com/kelso/pkg
+              desc: connectors import only connectors/kit, api and the standard library
+            - pkg: github.com
+              desc: connectors import only connectors/kit, api and the standard library
+            - pkg: golang.org
+              desc: connectors import only connectors/kit, api and the standard library
+            - pkg: net/http
+              desc: connectors reach services only through kit.Ctx (the broker sends the request)
+        screen:
+          list-mode: lax
+          files: ["**/screen/**"]
+          deny:
+            - pkg: viakelso.com/kelso/gateway
+              desc: screen never imports gateway code
+            - pkg: viakelso.com/kelso/broker
+              desc: screen never imports broker code
+        sql:
+          list-mode: lax
+          files: ["$all", "!**/gateway/internal/store/**", "!**/conformance/testkit/**"]
+          deny:
+            - pkg: database/sql
+              desc: only gateway/internal/store touches SQL (17 Module boundaries)
+            - pkg: github.com/jackc/pgx
+              desc: only gateway/internal/store touches SQL (17 Module boundaries)
+        key-material:
+          list-mode: lax
+          files: ["$all", "!**/pkg/aead/**", "!**/pkg/keywrap/**", "!$test"]
+          deny:
+            - pkg: crypto/cipher
+              desc: AEAD constructors only in pkg/aead and pkg/keywrap (17 Coding rules); pkg/hpke uses the standard crypto/hpke
+            - pkg: crypto/aes
+              desc: AEAD constructors only in pkg/aead and pkg/keywrap (17 Coding rules); pkg/hpke uses the standard crypto/hpke
+  exclusions:
+    generated: strict
+    presets:
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters: [gosec]
+        text: "G101|G115|G304|G402"
+      - path: _test\.go
+        linters: [forbidigo, noctx]
+      - path: conformance/fakes/
+        linters: [gosec]
+        text: "G101|G115|G402" # fixture credentials are canaries; fakes run only on loopback in tests
+
+formatters:
+  enable:
+    - gofmt

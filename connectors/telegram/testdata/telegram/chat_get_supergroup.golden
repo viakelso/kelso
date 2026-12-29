@@ -1,0 +1,31 @@
+{
+  "args": {
+    "chat_id": -1001000000042
+  },
+  "input": {
+    "chat_id": -1001000000042
+  },
+  "op": "telegram.chat.get@1",
+  "outputs": [
+    {
+      "description": "Where the widgets team talks about builds.",
+      "id": -1001000000042,
+      "title": "Widgets Team",
+      "type": "supergroup",
+      "username": "widgets_team"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.telegram.org/getChat?chat_id=-1001000000042"
+    }
+  ],
+  "summary": "Read Telegram chat -1001000000042",
+  "targets": {
+    "chat_id": [
+      "-1001000000042"
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "args": {
+    "body": "<p>b</p>",
+    "space": "98305",
+    "title": "T"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "Confluence ops need an Atlassian Cloud site (<site>.atlassian.net); Confluence Data Center is not supported"
+  },
+  "input": {
+    "body": "<p>b</p>",
+    "space": "98305",
+    "title": "T"
+  },
+  "op": "atlassian.confluence.page.create@1",
+  "requests": [],
+  "summary": "Create Confluence page \"T\" in space 98305",
+  "targets": {
+    "space": [
+      "98305"
+    ]
+  }
+}

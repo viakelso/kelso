@@ -1,0 +1,35 @@
+{
+  "args": {
+    "fields": "full",
+    "id": "r5002reply"
+  },
+  "input": {
+    "fields": "full",
+    "id": "r5002reply"
+  },
+  "op": "google.draft.get@1",
+  "outputs": [
+    {
+      "body": "Yes, 12:30 works.",
+      "id": "r5002reply",
+      "in_reply_to": "<lunch-1@example.com>",
+      "snippet": "Yes, 12:30 works.",
+      "subject": "Re: Lunch on Friday?",
+      "thread_id": "tm07plain",
+      "to": [
+        {
+          "address": "bob@example.com"
+        }
+      ],
+      "version": "md5002"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5002reply?format=full"
+    }
+  ],
+  "summary": "Read mail draft r5002reply in work"
+}

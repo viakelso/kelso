@@ -1,0 +1,28 @@
+{
+  "args": {
+    "since": "0"
+  },
+  "input": {
+    "since": "0"
+  },
+  "op": "mattermost.account.post.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": []
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/users/me/channels"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/channels/kelsochan00000000000000004/posts?since=0"
+    }
+  ],
+  "summary": "Read recent Mattermost posts of work since 0"
+}

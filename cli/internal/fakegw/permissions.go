@@ -1,0 +1,213 @@
+package fakegw
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+
+	"viakelso.com/kelso/cli/internal/fakegw/gen"
+	kelso "viakelso.com/kelso/sdk/go"
+)
+
+// PermState is the fake's permission settings. They start at trusted-writes (version 1). A change that moves one of
+// the workspace's four categories toward allow, or allows any per-action override, is a loosening: it saves only
+// with a step-up bound to the PUT, its body and If-Match.
+type PermState struct {
+	Version  int
+	Settings gen.PermissionSettings
+	Puts     []gen.PermissionSettings // saved settings, in order
+	Previews []gen.PermissionSettings
+	Locales  []string // the locale of every request
+	// HoldWidenings answers a loosening with 202 and its approval, as the two-person rule does.
+	HoldWidenings bool
+}
+
+func permOf(v string) *gen.Permission {
+	p := gen.Permission(v)
+	return &p
+}
+
+var shortcutFour = map[gen.Shortcut][4]string{
+	"read-only": {"allow", "deny", "deny", "deny"}, "approve-writes": {"allow", "ask", "ask", "ask"},
+	"reviewer-assisted": {"allow", "ask", "ask", "ask"}, "trusted-writes": {"allow", "allow", "ask", "ask"},
+	"full-access": {"allow", "allow", "allow", "allow"},
+}
+
+func (g *Gateway) permsLocked() *PermState {
+	p := &g.Perms
+	if p.Version == 0 {
+		p.Version = 1
+		p.Settings = gen.PermissionSettings{Read: permOf("allow"), Write: permOf("allow"), Outward: permOf("ask"), HighRisk: permOf("ask")}
+		t := gen.PermissionSettingsHighRiskTouch("each")
+		p.Settings.HighRiskTouch = &t
+	}
+	return p
+}
+
+// written expands the workspace's shortcut, as the gateway writes the settings out.
+func written(s gen.PermissionSettings) gen.PermissionSettings {
+	if s.Shortcut != nil {
+		four := shortcutFour[*s.Shortcut]
+		for i, dst := range []**gen.Permission{&s.Read, &s.Write, &s.Outward, &s.HighRisk} {
+			if *dst == nil {
+				*dst = permOf(four[i])
+			}
+		}
+		s.Shortcut = nil
+	}
+	return s
+}
+
+func rank(p *gen.Permission) int {
+	switch {
+	case p == nil:
+		return 0
+	case *p == "allow":
+		return 0
+	case *p == "ask":
+		return 1
+	}
+	return 2
+}
+
+// loosens is the fake's widening check.
+func loosens(prev, next gen.PermissionSettings) []string {
+	var out []string
+	for i, pair := range [][2]*gen.Permission{{prev.Read, next.Read}, {prev.Write, next.Write}, {prev.Outward, next.Outward}, {prev.HighRisk, next.HighRisk}} {
+		if rank(pair[1]) < rank(pair[0]) {
+			out = append(out, fmt.Sprintf("permissions.%s is looser", []string{"read", "write", "outward", "high_risk"}[i]))
+		}
+	}
+	if steeringOf(next.Steering) == "off" && steeringOf(prev.Steering) == "ask" {
+		out = append(out, "permissions.steering is off")
+	}
+	if next.SendAsYou != nil && rank(next.SendAsYou) < rank(sendAsYouOf(prev.SendAsYou)) {
+		out = append(out, "permissions.send_as_you is looser")
+	}
+	if next.Services != nil {
+		for label, s := range *next.Services {
+			if s.Tools != nil {
+				var was map[string]string
+				if prev.Services != nil && (*prev.Services)[label].Tools != nil {
+					was = *(*prev.Services)[label].Tools
+				}
+				for name, h := range *s.Tools {
+					if was[name] != h {
+						out = append(out, fmt.Sprintf("permissions for %s: tool %s is pinned", label, name))
+					}
+				}
+			}
+			if s.Ops == nil {
+				continue
+			}
+			for id, o := range *s.Ops {
+				if o.Permission == "allow" {
+					out = append(out, fmt.Sprintf("permissions for %s: %s is allowed", label, id))
+				}
+			}
+		}
+	}
+	return out
+}
+
+// sendAsYouOf is "Send as you" as set, ask when not (the fake doesn't derive it from a shortcut).
+func sendAsYouOf(v *gen.Permission) *gen.Permission {
+	if v == nil {
+		ask := gen.Permission("ask")
+		return &ask
+	}
+	return v
+}
+
+// steeringOf is the protection against steering as set: off unless ask.
+func steeringOf(v *gen.Steering) gen.Steering {
+	if v != nil && *v == gen.SteeringAsk {
+		return gen.SteeringAsk
+	}
+	return gen.SteeringOff
+}
+
+func (g *Gateway) permView(p *PermState) gen.PermissionsView {
+	v := gen.PermissionsView{Version: p.Version, Settings: p.Settings, Shortcut: "custom", Steering: steeringOf(p.Settings.Steering),
+		SendAsYou: *sendAsYouOf(p.Settings.SendAsYou), Services: []gen.PermissionService{}, Rules: []gen.PermissionRule{}}
+	s := p.Settings
+	for name, four := range shortcutFour {
+		if s.Read != nil && s.Write != nil && s.Outward != nil && s.HighRisk != nil && string(*s.Read) == four[0] &&
+			string(*s.Write) == four[1] && string(*s.Outward) == four[2] && string(*s.HighRisk) == four[3] && name != "reviewer-assisted" {
+			v.Shortcut = string(name)
+		}
+	}
+	return v
+}
+
+func etagPerm(v int) string { return fmt.Sprintf(`"p%d"`, v) }
+
+func (g *Gateway) GetPermissions(_ context.Context, req gen.GetPermissionsRequestObject) (gen.GetPermissionsResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := g.permsLocked()
+	p.Locales = append(p.Locales, deref(req.Params.Locale))
+	et := etagPerm(p.Version)
+	return gen.GetPermissions200JSONResponse{Body: g.permView(p), Headers: gen.GetPermissions200ResponseHeaders{ETag: &et}}, nil
+}
+
+func (g *Gateway) PreviewPermissions(_ context.Context, req gen.PreviewPermissionsRequestObject) (gen.PreviewPermissionsResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := g.permsLocked()
+	p.Previews = append(p.Previews, *req.Body)
+	p.Locales = append(p.Locales, deref(req.Params.Locale))
+	next := written(*req.Body)
+	reasons := loosens(p.Settings, next)
+	if reasons == nil {
+		reasons = []string{}
+	}
+	return gen.PreviewPermissions200JSONResponse{Summary: "Agents can read without asking.", Shortcut: "custom", Steering: steeringOf(next.Steering),
+		SendAsYou: gen.PermissionCategory{Category: "send_as_you", Name: "Send as you", Permission: *sendAsYouOf(next.SendAsYou)},
+		Widening:  len(reasons) > 0, WideningReasons: reasons, Settings: next,
+		Categories: []gen.PermissionCategory{}, Services: []gen.PermissionServicePreview{}}, nil
+}
+
+func (g *Gateway) PutPermissions(_ context.Context, req gen.PutPermissionsRequestObject) (gen.PutPermissionsResponseObject, error) {
+	fail := func(code string, status int) (gen.PutPermissionsResponseObject, error) {
+		return gen.PutPermissionsdefaultApplicationProblemPlusJSONResponse{Body: Prob(code, status, ""), StatusCode: status}, nil
+	}
+	ifMatch := deref(req.Params.IfMatch)
+	g.mu.Lock()
+	p := g.permsLocked()
+	if ifMatch != etagPerm(p.Version) {
+		g.mu.Unlock()
+		return fail("conflict", http.StatusConflict)
+	}
+	next := written(*req.Body)
+	reasons := loosens(p.Settings, next)
+	g.mu.Unlock()
+	raw, _ := json.Marshal(req.Body)
+	var body any
+	_ = json.Unmarshal(raw, &body)
+	params := map[string]string{} // the query parameters, as the gateway binds them
+	if l := deref(req.Params.Locale); l != "" {
+		params["locale"] = l
+	}
+	if len(reasons) > 0 && !g.checkStepUp(req.Params.KelsoStepUp, kelso.StepUpRequest{Method: "PUT", Route: "/v1/admin/permissions",
+		Params: params, Body: body, ExpectedVersion: ifMatch}) {
+		return fail("step_up_required", http.StatusUnauthorized)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(reasons) > 0 && p.HoldWidenings {
+		return gen.PutPermissions202JSONResponse(g.heldApproval("kelso.policy.activate@1", "Change the permission settings")), nil
+	}
+	p.Version++
+	p.Settings = next
+	p.Puts = append(p.Puts, *req.Body)
+	v := g.permView(p)
+	changed, widening := true, len(reasons) > 0
+	v.Changed, v.Widening = &changed, &widening
+	if widening {
+		v.WideningReasons = &reasons
+	}
+	et := etagPerm(p.Version)
+	return gen.PutPermissions200JSONResponse{Body: v, Headers: gen.PutPermissions200ResponseHeaders{ETag: &et}}, nil
+}

@@ -1,0 +1,36 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000001",
+    "fields": "full"
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000001",
+    "fields": "full"
+  },
+  "op": "mattermost.channel.get@1",
+  "outputs": [
+    {
+      "display_name": "Town Square",
+      "header": "Deploys at 10:00",
+      "id": "kelsochan00000000000000001",
+      "last_post_at": "2026-01-15T08:30:00Z",
+      "name": "town-square",
+      "purpose": "Everyone",
+      "team_id": "kelsoteam00000000000000001",
+      "type": "public"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/channels/kelsochan00000000000000001"
+    }
+  ],
+  "summary": "Read Mattermost channel kelsochan00000000000000001",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000001"
+    ]
+  }
+}

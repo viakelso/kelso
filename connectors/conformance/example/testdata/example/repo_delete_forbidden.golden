@@ -1,0 +1,39 @@
+{
+  "args": {
+    "owner": "kelso-test",
+    "repo": "site"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "Must have admin rights to Repository.",
+    "status": 403
+  },
+  "input": {
+    "owner": "kelso-test",
+    "repo": "site"
+  },
+  "op": "example.repo.delete@1",
+  "preview": {
+    "risk_notes": [
+      "Irreversible."
+    ],
+    "text": "Deletes the repository and everything in it."
+  },
+  "requests": [
+    {
+      "method": "DELETE",
+      "status": 403,
+      "url": "https://api.github.com/repos/kelso-test/site"
+    }
+  ],
+  "summary": "Delete repository kelso-test/site",
+  "targets": {
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "site"
+    ]
+  }
+}

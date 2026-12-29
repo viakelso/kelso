@@ -1,0 +1,41 @@
+{
+  "args": {
+    "text": "budget"
+  },
+  "input": {
+    "text": "budget"
+  },
+  "op": "slack.search.messages@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "channel": "D0KELSODM1",
+          "permalink": "https://kelso-test.slack.com/archives/D0KELSODM1/p1768469700000600",
+          "text": "hey, can you review the budget draft today?",
+          "time": "2026-01-15T09:35:00Z",
+          "ts": "1768469700.000600",
+          "user": "U0OUTSIDER"
+        },
+        {
+          "channel": "C0KELSOFIN",
+          "permalink": "https://kelso-test.slack.com/archives/C0KELSOFIN/p1768469400000500",
+          "text": "Q1 budget draft attached.",
+          "time": "2026-01-15T09:30:00Z",
+          "ts": "1768469400.000500",
+          "user": "U0KELSOUSR"
+        }
+      ],
+      "total": 2
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/search.messages?count=20&cursor=%2A&highlight=false&query=budget&sort=timestamp&sort_dir=desc"
+    }
+  ],
+  "summary": "Search Slack messages for \"budget\""
+}

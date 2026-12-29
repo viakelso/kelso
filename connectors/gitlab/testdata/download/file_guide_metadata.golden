@@ -1,0 +1,53 @@
+{
+  "file_step": {
+    "header": null,
+    "method": "GET",
+    "params": {
+      "project": "42",
+      "sha": "3ef0beed2dcb8155d31456644554bbf75dba98ca"
+    },
+    "path": "/projects/{project}/repository/blobs/{sha}/raw"
+  },
+  "fingerprint": {
+    "size": -1,
+    "version": "3ef0beed2dcb8155d31456644554bbf75dba98ca"
+  },
+  "meta": {
+    "Author": "",
+    "Item": {
+      "id": "42",
+      "type": "gitlab.project"
+    },
+    "Name": "guide.md",
+    "Size": -1,
+    "Type": "",
+    "Version": "3ef0beed2dcb8155d31456644554bbf75dba98ca"
+  },
+  "output": {
+    "content": {
+      "deliver": "metadata"
+    },
+    "file": {
+      "item": {
+        "id": "42",
+        "type": "gitlab.project"
+      },
+      "name": "guide.md"
+    }
+  },
+  "reads": [
+    "gitlab.file.get GET /projects/{project}/repository/tree"
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/repository/tree?page=1&path=docs&per_page=100"
+    }
+  ],
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

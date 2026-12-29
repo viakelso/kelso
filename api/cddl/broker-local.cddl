@@ -1,0 +1,108 @@
+; Broker-local objects, version 1. Spec: docs/design/06-broker-protocol-and-grants.md#object-formats.
+; Public contract (docs/design/36-contracts.md): additive changes only. Go types: pkg/brokerlocal/types.go.
+; Deterministic CBOR (RFC 8949 §4.2.1). ChangeProposal.object carries one of them.
+
+connection-record = {
+  v: 1,
+  id: tstr,                                  ; "con_…"
+  connector: tstr, major: uint,              ; "github", 1
+  config: { * tstr => tstr },                ; fence-shaping values only; never secrets
+  fence: { * tstr => [+ fence-entry] },      ; resolved, per slot ("default", "oauth")
+  slots: [+ tstr],
+  scope: "shared" / "personal",
+  ? owner: tstr,                             ; "usr_…" for personal connections
+  ? account: tstr,                           ; set by the broker, never by a proposal
+  ? allow_shared_account: bool,              ; set only by the local operator
+  ceiling: ceiling,
+  status: "active" / "disabled",
+}
+fence-entry = { scheme: "https", host: tstr, ? port: uint, path_prefix: tstr }   ; host exact, lower case
+ceiling = {
+  access: "read" / "read_write",
+  ops: [* op-pattern],                       ; "github.issue.get" or "github.issue.*" or "*"
+  raw: tier-level, mcp: tier-level,
+  ? root_principals: [+ tstr],
+  rate: { rps: uint, burst: uint, concurrency: uint },
+  ? files: tier-level,                       ; absent = read; deny = no downloads; read = downloads; allow = downloads and, later, uploads
+  ? max_file_bytes: uint,                    ; decoded bytes; absent = the manifest's files.max_bytes; at most 104857600
+  ? file_hosts: [+ fence-entry],             ; extra cred: none redirect targets, set only by the local operator
+}
+op-pattern = tstr                            ; an op id, or a prefix ending in ".*", or "*"
+tier-level = "deny" / "read" / "allow"
+broker-settings = { v: 1, creation_cap: ceiling, max_inflight: uint }
+
+; Broker group configuration, RegisterResult.group_config (06 Registration). Non-secret; the broker refuses a join
+; whose group is not a broker group id.
+group-config = { v: 1, group: tstr }         ; group: "bgr_…"
+
+; The plaintext of a CREDENTIAL proposal for slot "app" (06 OAuth apps): the OAuth app's client id and secret,
+; sealed together so the gateway can't pair the secret with another client id. A token slot's plaintext is the bare
+; secret. Go: pkg/brokerlocal AppCredential.
+app-credential = {
+  client_id: tstr .size (1..256),   ; printable ASCII, no spaces
+  secret: bstr .size (1..4096),
+}
+
+; Object digest and state digest (06 Change proposals):
+;   ObjectDigest = {kind, id, sha256(dCBOR(object))}; kind "source" covers source records (source.cddl)
+;   state_digest = SHA-256(dCBOR([* [kind, id, sha256]] sorted by (kind, id)) || manifest digests || trust-bundle hash)
+
+; Change log entry (06 Change proposals), hash-chained like the receipt log:
+;   hash(entry) = SHA-256("kelso-broker-changelog-v1" || dCBOR(entry))       ; the entry includes its own prev
+; Rotation, anchors, checkpoints (content type "application/kelso-changelog-checkpoint+cbor") and exports follow
+; receipt.cddl (log-checkpoint, log-export). A trust-bundle pin is logged as kind "settings", id "trust_bundle",
+; with the SHA-256 of the previous and new encoded bundles as prev_digest and new_digest. Refused tunnel changes may
+; be coalesced: a repeat of the same refusal, or one over the broker's refusal budget, is reported to the gateway
+; but not logged.
+change-log-entry = {
+  seq: uint,
+  at: uint,                                  ; ms
+  source: "tunnel" / "local",
+  ? change_id: tstr,
+  kind: "connection" / "settings" / "credential" / "source",   ; "source": source.cddl
+  id: tstr,
+  prev_digest: bstr .size 32,
+  new_digest: bstr .size 32,
+  outcome: "applied" / "clipped" / "refused" / "applied_locally",
+  ? code: tstr,
+  prev: bstr .size 32                        ; hash of the previous log entry (all zero for the first)
+}
+
+; Owner confirmations (26 Owner-confirmed connections). A CREATE for a connector whose fence takes config, on a host
+; no well-known pattern of the manifest covers, carries a statement (ChangeProposal.statement) and the evidence
+; (ChangeProposal.evidence): a WebAuthn assertion over SHA-256("kelso-connection-v1" || statement) by a passkey the
+; broker pinned. Single use: the record's connection id is never created twice.
+connection-statement = {
+  v: 1,
+  ten: tstr,
+  brk: tstr,
+  rec: bstr,                                 ; the exact dCBOR connection-record of the CREATE proposal
+  label: tstr,                               ; the gateway's label, display only
+  iat: uint,                                 ; unix seconds
+  exp: uint,                                 ; exp - iat <= 600
+}
+connection-evidence = { cred: bstr, ad: bstr, cdj: bstr, sig: bstr }
+; The owners' passkeys a broker pins: at join (RegisterResult.approvers), or by `kelso-broker approvers pin` from the
+; gateway's offer (Welcome.approvers). A pin change is logged as kind "settings", id "approvers".
+approver-set = { v: 1, rp_id: tstr, origin: tstr, approvers: [* approver] }
+approver = {
+  user: tstr,                                ; "usr_…"
+  cred: bstr,                                ; credential id
+  key: bstr,                                 ; COSE_Key (ES256, EdDSA/Ed25519 or RS256 >= 2048 bits)
+  ? name: tstr,                              ; display only
+}
+; How much of the broker the gateway may manage (27 Broker management modes and locks, ADR-0039). Kept by the
+; broker beside the approver pins, set only by `kelso-broker manage …` and `kelso-broker lock …` on the host, never
+; over the tunnel; absent = remote, nothing locked. A change is logged as kind "settings", id "management".
+management = {
+  v: 1,
+  mode: "remote" / "confirmed" / "local",
+  locks: { * tstr => lock },                 ; by "con_…" id, at most 1000
+}
+
+; A ceiling-shaped maximum on one connection: no change from the tunnel takes its ceiling above max. A full lock
+; also freezes the credential: the tunnel may only narrow and disable the connection.
+lock = {
+  max: ceiling,
+  ? full: true,
+}

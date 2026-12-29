@@ -1,0 +1,23 @@
+{
+  "args": {
+    "jql": "issuekey = SEC-1",
+    "project": "10000"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "jql: that field is not allowed in a filter (allowed: assignee, comment, created, creator, description, due, environment, issuetype, labels, priority, reporter, resolution, resolutiondate, resolved, sprint, status, statusCategory, summary, text, type, updated, watcher)"
+  },
+  "input": {
+    "jql": "issuekey = SEC-1",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.search@1",
+  "requests": [],
+  "summary": "Search Jira issues (project 10000, involvement –): \"issuekey = SEC-1\"",
+  "targets": {
+    "project": [
+      "10000"
+    ]
+  }
+}

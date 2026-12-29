@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.body: shorter than 1 characters"
+  },
+  "input": {
+    "body": "",
+    "iid": 1,
+    "project": 42
+  },
+  "op": "gitlab.issue.note.create@1",
+  "requests": []
+}

@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.issue_type: does not match the pattern ^[1-9][0-9]*$"
+  },
+  "input": {
+    "issue_type": "Bug",
+    "project": "10000",
+    "summary": "x"
+  },
+  "op": "atlassian.jira.issue.create@1",
+  "requests": []
+}

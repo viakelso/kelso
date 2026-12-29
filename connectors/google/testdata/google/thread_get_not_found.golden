@@ -1,0 +1,23 @@
+{
+  "args": {
+    "id": "tnosuch"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Requested entity was not found.",
+    "status": 404
+  },
+  "input": {
+    "id": "tnosuch"
+  },
+  "op": "google.thread.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/threads/tnosuch?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References&metadataHeaders=Auto-Submitted&metadataHeaders=X-Auto-Response-Suppress&metadataHeaders=List-Id&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence"
+    }
+  ],
+  "summary": "Read mail thread tnosuch in work"
+}

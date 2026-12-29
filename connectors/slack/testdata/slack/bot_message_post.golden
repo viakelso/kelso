@@ -1,0 +1,48 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "text": "Deploy moved to 16:00.\nSee the runbook: https://example.test/runbook"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "text": "Deploy moved to 16:00.\nSee the runbook: https://example.test/runbook"
+  },
+  "op": "slack.message.post@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "ts": "1768470000.000101"
+    }
+  ],
+  "preview": {
+    "after": "Deploy moved to 16:00.\nSee the runbook: https://example.test/runbook",
+    "risk_notes": [
+      "Every member of the conversation can read it, and Slack notifies those it mentions."
+    ],
+    "text": "Post in Slack channel C0KELSOGEN"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "link_names": false,
+        "parse": "none",
+        "text": "Deploy moved to 16:00.\nSee the runbook: https://example.test/runbook",
+        "unfurl_links": false,
+        "unfurl_media": false
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.postMessage"
+    }
+  ],
+  "summary": "Post to Slack channel C0KELSOGEN: \"Deploy moved to 16:00. See the runbook: https://example.tes…\"",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

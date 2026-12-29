@@ -1,0 +1,23 @@
+{
+  "args": {
+    "path": "docs/../README.md",
+    "project": 42
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "path is a relative path of non-empty segments"
+  },
+  "input": {
+    "path": "docs/../README.md",
+    "project": 42
+  },
+  "op": "gitlab.file.get@1",
+  "requests": [],
+  "summary": "Read file docs/../README.md of project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

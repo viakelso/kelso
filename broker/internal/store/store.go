@@ -1,0 +1,220 @@
+// Package store is the broker's local state file: an embedded bbolt database, mode 0600, holding the broker-local
+// objects (06 Broker-local state and the trust boundary), the account index, the credential store in `local` mode
+// (06 Credential store) and the append-only logs (the change log and the receipt log).
+//
+// The store knows no protocol and makes no decisions: package state decides what may change, package receipts
+// keeps the receipt chain. The store gives them atomic transactions (Update, View) over typed accessors.
+//
+// Secrets are envelope-encrypted before they reach bbolt: a fresh AES-256-GCM DEK per credential version, wrapped
+// under the broker's credential KEK through keywrap.KeyWrapper, with the AAD binding workspace, broker group,
+// connection, slot, kind and version (11 AEAD framing, aead.CredentialAAD). A ciphertext moved to another row fails
+// to open. Plaintext secrets exist only in the Credential values that Credential and CommitRotated return.
+//
+// Deleted and superseded credentials. bbolt does not zero freed pages, so the ciphertext and wrapped DEK of a
+// deleted or rotated credential can stay in the file until the pages are reused. They open only with the credential
+// KEK, which never lives in the file. Versions restart at 1 after a delete, so whoever holds the file and the KEK
+// could put an old row back; protecting against that is the KEK's job (keywrap), not the file's. Operators who need
+// old secrets gone from the disk compact the file (`bbolt compact`) after deleting.
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync/atomic"
+	"time"
+
+	bolt "go.etcd.io/bbolt"
+	bolterrors "go.etcd.io/bbolt/errors"
+
+	"viakelso.com/kelso/pkg/keywrap"
+)
+
+// Errors. None of them carries a secret, a record or a path beyond what the caller passed.
+var (
+	// ErrClosed is returned by every method after Close.
+	ErrClosed = errors.New("store: closed")
+	// ErrNotFound is returned when a credential or record does not exist.
+	ErrNotFound = errors.New("store: not found")
+	// ErrVersionConflict is returned by PutCredential and CommitRotated when the stored version is not the one the
+	// caller read: another writer won (commit-before-use, 06 Putting a credential in, Refresh).
+	ErrVersionConflict = errors.New("store: credential version changed concurrently")
+	// ErrCorrupt is returned when a stored value doesn't decode or a ciphertext doesn't open.
+	ErrCorrupt = errors.New("store: stored value is corrupt or does not open")
+	// ErrInsecureFile is returned by Open for a state file that is not a private regular file.
+	ErrInsecureFile = errors.New("store: state file is not private (must be a regular file owned by this user, mode 0600)")
+	// ErrLocked is returned by Open while another process has the state file open.
+	ErrLocked = errors.New("store: another process has the state file open")
+	// ErrInvalid is returned for arguments that can't be stored (empty ids, oversize values).
+	ErrInvalid = errors.New("store: invalid argument")
+)
+
+// legacyWorkspaceKey is the meta key a state file written before the rename to workspace binds its workspace under.
+const legacyWorkspaceKey = "tenant"
+
+// Bucket names. They are part of the on-disk format.
+var (
+	bucketMeta     = []byte("meta")
+	bucketRecords  = []byte("records")
+	bucketIDs      = []byte("ids") // every connection id ever stored; ids are never reused (06 Who can change it)
+	bucketSettings = []byte("settings")
+	bucketAccounts = []byte("accounts")
+	bucketCreds    = []byte("credentials")
+	bucketLogs     = []byte("logs") // one nested bucket per Log
+)
+
+var keySettings = []byte("settings")
+
+// FormatVersion is the on-disk format version stored under meta/format.
+const FormatVersion = 1
+
+// tryLock makes bbolt try the file lock once: it gives up when the timeout is shorter than its retry interval, and 0
+// would wait without end and without a way to stop.
+const tryLock = time.Nanosecond
+
+// Options configure Open.
+type Options struct {
+	// Path of the bbolt file. It is created with mode 0600 if missing.
+	Path string
+	// KeyWrapper holds the broker's credential KEK (OS keychain, TPM, PKCS#11, OpenBao transit or a local file).
+	KeyWrapper keywrap.KeyWrapper
+	// Workspace is the broker's workspace id ("wsp_…"); it names the KEK and is bound into every credential's AAD.
+	Workspace string
+	// BrokerGroup is the broker's group id, bound into every credential's AAD.
+	BrokerGroup string
+	// Now is the clock for timestamps (default time.Now).
+	Now func() time.Time
+}
+
+// Store is the broker's state file. It is safe for concurrent use; bbolt serialises writers.
+type Store struct {
+	db        *bolt.DB
+	kw        keywrap.KeyWrapper
+	workspace string
+	group     string
+	now       func() time.Time
+	closed    atomic.Bool
+}
+
+// Open opens or creates the state file. It refuses a file that isn't a private regular file, makes sure the
+// credential KEK exists, and creates the buckets. It doesn't wait for a file another process has open: that is
+// ErrLocked, and the caller decides whether to try again.
+func Open(ctx context.Context, o Options) (*Store, error) {
+	if o.Path == "" || o.KeyWrapper == nil || o.Workspace == "" || o.BrokerGroup == "" {
+		return nil, fmt.Errorf("%w: path, key wrapper, workspace and broker group are required", ErrInvalid)
+	}
+	if err := checkDir(filepath.Dir(o.Path)); err != nil {
+		return nil, err
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	db, err := bolt.Open(o.Path, 0o600, &bolt.Options{Timeout: tryLock, FreelistType: bolt.FreelistMapType,
+		OpenFile: openPrivate})
+	if errors.Is(err, ErrInsecureFile) {
+		return nil, ErrInsecureFile
+	}
+	if errors.Is(err, bolterrors.ErrTimeout) {
+		return nil, ErrLocked
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: open state file: %w", err)
+	}
+	s := &Store{db: db, kw: o.KeyWrapper, workspace: o.Workspace, group: o.BrokerGroup, now: o.Now}
+	if err := s.init(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) init(ctx context.Context) error {
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		for _, b := range [][]byte{bucketMeta, bucketRecords, bucketIDs, bucketSettings, bucketAccounts, bucketCreds, bucketLogs} {
+			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
+				return err
+			}
+		}
+		meta := tx.Bucket(bucketMeta)
+		want := []byte{FormatVersion}
+		switch got := meta.Get([]byte("format")); {
+		case got == nil:
+			if err := meta.Put([]byte("format"), want); err != nil {
+				return err
+			}
+		case len(got) != 1 || got[0] != FormatVersion:
+			return fmt.Errorf("%w: unknown format version", ErrCorrupt)
+		}
+		// A file written before the rename to workspace (docs/design/29) binds its workspace under the old key. Taking
+		// it as a new file would write a second binding beside the first, so it is refused, not adopted.
+		if meta.Get([]byte(legacyWorkspaceKey)) != nil {
+			return fmt.Errorf("%w: the state file predates the rename to workspace (meta key %q); it is not migrated, "+
+				"re-enroll the broker with a new state file", ErrInvalid, legacyWorkspaceKey)
+		}
+		for _, k := range []struct{ key, val string }{{"workspace", s.workspace}, {"group", s.group}} {
+			switch got := meta.Get([]byte(k.key)); {
+			case got == nil:
+				if err := meta.Put([]byte(k.key), []byte(k.val)); err != nil {
+					return err
+				}
+			case string(got) != k.val:
+				return fmt.Errorf("%w: the state file belongs to another %s", ErrInvalid, k.key)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("store: initialise: %w", err)
+	}
+	if _, err := s.kekRef(ctx); err != nil {
+		return err
+	}
+	return nil
+}
+
+// kekRef returns the current credential KEK, creating the first version on a new broker.
+func (s *Store) kekRef(ctx context.Context) (keywrap.KeyRef, error) {
+	tid := keywrap.WorkspaceID(s.workspace)
+	ref, err := s.kw.Current(ctx, tid, keywrap.PurposeCredential)
+	if errors.Is(err, keywrap.ErrNotFound) {
+		ref, err = s.kw.Rotate(ctx, tid, keywrap.PurposeCredential)
+	}
+	if err != nil {
+		return keywrap.KeyRef{}, fmt.Errorf("store: credential key unavailable: %w", err)
+	}
+	return ref, nil
+}
+
+// Close closes the file. Later calls fail with ErrClosed.
+func (s *Store) Close() error {
+	if s.closed.Swap(true) {
+		return nil
+	}
+	return s.db.Close()
+}
+
+// Available reports whether the store can serve reads (06 Verification order step 5, store_unavailable).
+func (s *Store) Available() bool { return !s.closed.Load() }
+
+// Workspace returns the broker's workspace id.
+func (s *Store) Workspace() string { return s.workspace }
+
+// View runs fn in a read-only transaction.
+func (s *Store) View(fn func(*Tx) error) error {
+	if s.closed.Load() {
+		return ErrClosed
+	}
+	return s.db.View(func(tx *bolt.Tx) error { return fn(&Tx{tx: tx, s: s}) })
+}
+
+// Update runs fn in a read-write transaction, committed only if fn returns nil.
+func (s *Store) Update(fn func(*Tx) error) error {
+	if s.closed.Load() {
+		return ErrClosed
+	}
+	return s.db.Update(func(tx *bolt.Tx) error { return fn(&Tx{tx: tx, s: s}) })
+}
+
+// Path returns the file path of the store.
+func (s *Store) Path() string { return s.db.Path() }

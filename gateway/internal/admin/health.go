@@ -1,0 +1,611 @@
+package admin
+
+import (
+	"context"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"viakelso.com/kelso/api/manifests"
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/policy"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+)
+
+// The connections' health view (22 Screens: Connections, Health): per connection, what the gateway already knows
+// about whether it works (the broker's last identity probe, the broker's tunnel, the connection's activity: the last
+// call that worked and the last that failed, a rate limit, how the credential was set; its watches' sources), and
+// for each problem one fix the owner can act on. It reads only: nothing is probed and nothing is written.
+
+// Credential sources (connection_activity.credential_source).
+const (
+	credentialPasted = "pasted"
+	credentialOAuth  = "oauth"
+)
+
+// recordCredential notes how the default slot's credential was set through the gateway (source: credentialPasted
+// or credentialOAuth; "" for a check, which keeps the one recorded) and the expiry the broker reported. Other slots
+// (a stream token, the OAuth app) aren't the credential the health view describes. A failure is logged, not
+// returned: the credential is stored at the broker either way.
+func (a *Admin) recordCredential(ctx context.Context, con, slot, source string, r *brokerv1.CredentialResult) {
+	if slot != brokerlocal.SlotDefault {
+		return
+	}
+	var exp *time.Time
+	if e := r.GetExpiresAtUnix(); e > 0 {
+		t := time.Unix(e, 0).UTC()
+		exp = &t
+	}
+	if err := a.tx(ctx, func(q *store.Queries) error {
+		return q.ConnectionActivityCredential(ctx, string(a.cfg.Workspace), con, source, exp)
+	}); err != nil {
+		a.cfg.Log.Error("record the connection's credential", "connection", con, "code", string(kelso.CodeOf(err)))
+	}
+}
+
+// ListConnectionHealth reports every visible connection that isn't removed, by label, its words in the request's
+// locale.
+func (a *Admin) ListConnectionHealth(ctx context.Context, req gen.ListConnectionHealthRequestObject) (gen.ListConnectionHealthResponseObject, error) {
+	p, err := a.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var rows []store.Connection
+	var cs consentSet
+	var hs healthSources
+	if err := a.tx(ctx, func(q *store.Queries) (err error) {
+		if cs, err = a.consented(ctx, q, p); err != nil {
+			return err
+		}
+		if rows, err = q.ConnectionList(ctx, string(a.cfg.Workspace)); err != nil {
+			return internal(err)
+		}
+		hs, err = a.healthSources(ctx, q, nil)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	now := a.now()
+	out := gen.ListConnectionHealth200JSONResponse{Items: []gen.ConnectionHealthReport{}, GeneratedAt: now}
+	for _, c := range rows {
+		if !visible(p, c) || !cs.allows(c.ID) {
+			continue
+		}
+		in := hs.input(a, c, now)
+		if req.Params.Locale != nil {
+			in.locale = *req.Params.Locale
+		}
+		out.Items = append(out.Items, report(in))
+	}
+	return out, nil
+}
+
+// GetConnectionHealth reports one visible connection.
+func (a *Admin) GetConnectionHealth(ctx context.Context, req gen.GetConnectionHealthRequestObject) (gen.GetConnectionHealthResponseObject, error) {
+	_, c, err := a.visibleConnection(ctx, req.Connection)
+	if err != nil {
+		return nil, err
+	}
+	var hs healthSources
+	if err := a.tx(ctx, func(q *store.Queries) (err error) {
+		hs, err = a.healthSources(ctx, q, &c)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	in := hs.input(a, c, a.now())
+	if req.Params.Locale != nil {
+		in.locale = *req.Params.Locale
+	}
+	return gen.GetConnectionHealth200JSONResponse(report(in)), nil
+}
+
+// healthSources is what the reports read besides the connection rows: for every connection of the workspace at once,
+// or for one.
+type healthSources struct {
+	activity map[string]store.ConnectionActivity
+	watches  map[string]store.ConnectionWatchSummaryRow
+	brokers  map[string]store.Broker
+	online   map[core.BrokerID]bool
+	// sharedPerson is the workspace's shared_person_accounts setting (14 Shared and personal connections).
+	sharedPerson bool
+}
+
+// maxHealthBrokers bounds the brokers read; a workspace has a handful.
+const maxHealthBrokers = 1000
+
+// healthSources reads the sources of every connection's report, or of one's (one != nil).
+func (a *Admin) healthSources(ctx context.Context, q *store.Queries, one *store.Connection) (healthSources, error) {
+	wsp := string(a.cfg.Workspace)
+	hs := healthSources{activity: map[string]store.ConnectionActivity{}, watches: map[string]store.ConnectionWatchSummaryRow{},
+		brokers: map[string]store.Broker{}, online: map[core.BrokerID]bool{}}
+	var con *string
+	if one != nil {
+		con = &one.ID
+	}
+	acts, err := q.ConnectionActivityList(ctx, wsp, con)
+	if err != nil {
+		return hs, internal(err)
+	}
+	for _, x := range acts {
+		hs.activity[x.ConnectionID] = x
+	}
+	ws, err := q.ConnectionWatchSummary(ctx, wsp, con)
+	if err != nil {
+		return hs, internal(err)
+	}
+	for _, x := range ws {
+		hs.watches[x.ConnectionID] = x
+	}
+	var bs []store.Broker
+	switch {
+	case one == nil:
+		bs, err = q.BrokerList(ctx, wsp, "", nil, maxHealthBrokers)
+	case one.BrokerID != nil:
+		bs, err = q.BrokerGet(ctx, wsp, *one.BrokerID)
+	}
+	if err != nil {
+		return hs, internal(err)
+	}
+	for _, b := range bs {
+		hs.brokers[b.ID] = b
+	}
+	for _, id := range a.cfg.Hub.Connected() {
+		hs.online[id] = true
+	}
+	if hs.sharedPerson, err = a.sharedPersonAllowed(ctx, q); err != nil {
+		return hs, err
+	}
+	return hs, nil
+}
+
+// healthInput is everything one report is computed from; report is a pure function of it.
+type healthInput struct {
+	conn     store.Connection
+	activity *store.ConnectionActivity
+	watches  *store.ConnectionWatchSummaryRow
+	broker   *store.Broker
+	online   bool
+	// personShared: the catalog refuses the connection as a shared one holding a person's token
+	// (catalog.PersonShared).
+	personShared bool
+	// kindUnknown: the account's kind isn't known (not probed yet), which personShared counts as a person.
+	kindUnknown bool
+	oauth       bool // the connector has an oauth2 variant: a sign-in can replace the credential
+	token       bool // the connector has a token variant: a pasted token can
+	// help is the connector's setup guide troubleshooting entry by cause (its OAuth variants' entries, the first
+	// for a cause): what a refused renewal means at this service and how to fix it there, in English and other
+	// locales.
+	help map[string]manifests.GuideTrouble
+	now  time.Time
+	// locale is the language of the summaries and fix labels (a language tag; "" is English).
+	locale string
+}
+
+func (hs healthSources) input(a *Admin, c store.Connection, now time.Time) healthInput {
+	in := healthInput{conn: c, now: now, personShared: a.personShared(c, hs.sharedPerson)}
+	if _, kind := a.kindOf(c); kind == "" {
+		in.kindUnknown = true
+	}
+	if x, ok := hs.activity[c.ID]; ok {
+		in.activity = &x
+	}
+	if x, ok := hs.watches[c.ID]; ok {
+		in.watches = &x
+	}
+	if c.BrokerID != nil {
+		if b, ok := hs.brokers[*c.BrokerID]; ok {
+			in.broker = &b
+		}
+		in.online = hs.online[core.BrokerID(*c.BrokerID)]
+	}
+	if m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); ok {
+		for _, v := range m.Auth.Variants {
+			if v.Kind == manifest.AuthOAuth2 {
+				in.oauth = true
+			} else {
+				in.token = true
+			}
+		}
+	}
+	if in.oauth {
+		in.help = guideHelp(c.Connector)
+	}
+	return in
+}
+
+// renewalRefusals are the broker's refusals of a call or a check whose OAuth credential the service wouldn't renew
+// (a refused refresh: grant.RefusalOAuthRefreshRejected, or the app's client: RefusalOAuthClientRejected).
+var renewalRefusals = []string{grant.RefusalOAuthRefreshRejected, grant.RefusalOAuthClientRejected}
+
+// guideHelp returns the connector's setup guide troubleshooting entries for renewalRefusals, by cause (the report
+// takes each one's text in its locale).
+func guideHelp(connector string) map[string]manifests.GuideTrouble {
+	g, err := manifests.Setup(connector)
+	if err != nil {
+		return nil
+	}
+	out := map[string]manifests.GuideTrouble{}
+	for _, gv := range g.Variants {
+		for _, tr := range gv.Troubleshooting {
+			if _, seen := out[tr.When]; !seen && slices.Contains(renewalRefusals, tr.When) {
+				out[tr.When] = tr
+			}
+		}
+	}
+	return out
+}
+
+// benignErrors are failures that say nothing about the connection: the caller's input, an item that doesn't exist,
+// a filter that withheld content. The view shows them as the last error but raises no issue.
+var benignErrors = []gen.ErrorCode{
+	gen.ErrorCode(problem.InvalidInput), gen.ErrorCode(problem.NotFound), gen.ErrorCode(problem.Conflict),
+	gen.ErrorCode(problem.CursorInvalid), gen.ErrorCode(problem.TargetUnresolved), gen.ErrorCode(problem.WithheldByFilter),
+	gen.ErrorCode(problem.FileTooLarge), gen.ErrorCode(problem.FileTypeRefused), gen.ErrorCode(problem.FileExternal),
+	gen.ErrorCode(problem.FileNotInTarget), gen.ErrorCode(problem.FileChanged),
+}
+
+// report computes one connection's health report.
+func report(in healthInput) gen.ConnectionHealthReport {
+	c := in.conn
+	t := healthText(in.locale)
+	r := gen.ConnectionHealthReport{Connection: c.ID, Label: c.Label, Connector: c.Connector,
+		Status: gen.ConnectionStatus(c.Status), Issues: []gen.ConnectionHealthIssue{},
+		Probe:      gen.ConnectionHealthProbe{Health: gen.ConnectionHealthProbeHealth(c.Health)},
+		Credential: gen.ConnectionHealthCredential{Source: gen.ConnectionHealthCredentialSourceUnknown, State: gen.ConnectionHealthCredentialStateUnknown, AccountLabel: displayLine(c.AccountLabel)},
+		Broker:     gen.ConnectionHealthBroker{Online: in.online},
+	}
+	if c.HealthCheckedAt != nil {
+		r.Probe.CheckedAt = ptr(c.HealthCheckedAt.UTC())
+	}
+	if c.HealthCode != "" && c.Health != "ok" {
+		r.Probe.Code = ptr(c.HealthCode)
+	}
+	if b := in.broker; b != nil {
+		r.Broker.Id, r.Broker.Name = ptr(b.ID), ptr(b.Name)
+		if b.LastSeen != nil {
+			r.Broker.LastSeen = ptr(b.LastSeen.UTC())
+		}
+	} else if c.BrokerID != nil {
+		r.Broker.Id = ptr(*c.BrokerID)
+	}
+	act := in.activity
+	if act != nil {
+		switch act.CredentialSource {
+		case credentialPasted:
+			r.Credential.Source = gen.ConnectionHealthCredentialSourcePasted
+		case credentialOAuth:
+			r.Credential.Source = gen.ConnectionHealthCredentialSourceOauth
+		}
+		if act.CredentialExpiresAt != nil {
+			r.Credential.ExpiresAt = ptr(act.CredentialExpiresAt.UTC())
+		}
+		if act.LastOkAt != nil {
+			r.Calls.LastOkAt = ptr(act.LastOkAt.UTC())
+		}
+		if act.LastErrorAt != nil && act.LastErrorCode != "" {
+			r.Calls.LastError = &gen.ConnectionCallError{At: act.LastErrorAt.UTC(), Code: gen.ErrorCode(act.LastErrorCode),
+				Detail: nonEmpty(act.LastErrorDetail), Refusal: nonEmpty(act.LastErrorRefusal), Op: nonEmpty(act.LastErrorOp),
+				Call: nonEmpty(act.LastErrorCall)}
+		}
+		if act.RateLimitedUntil != nil && act.RateLimitedUntil.After(in.now) {
+			r.Calls.RateLimitedUntil = ptr(act.RateLimitedUntil.UTC())
+		}
+	}
+	r.Watches = watchesOf(in.watches)
+
+	if c.Status == "pending" || c.Status == "disabled" {
+		r.State = gen.ConnectionHealthReportStateInactive
+		if c.Status == "pending" {
+			r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodePending, gen.Info,
+				t.pending,
+				gen.ConnectionHealthFixActionAdopt, t.adopt, ""))
+		} else {
+			r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeDisabled, gen.Info,
+				t.disabled,
+				gen.ConnectionHealthFixActionEnable, t.enable, "kelso-broker connection enable "+c.ID))
+		}
+		return r
+	}
+
+	// The broker.
+	switch {
+	case c.BrokerID == nil:
+		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeBrokerUnassigned, gen.Error,
+			t.unassigned,
+			gen.ConnectionHealthFixActionBrokerOnline, t.startBroker, "kelso-broker status"))
+	case !in.online:
+		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeBrokerOffline, gen.Error,
+			t.offline,
+			gen.ConnectionHealthFixActionBrokerOnline, t.checkBroker, "kelso-broker status"))
+	}
+
+	// A person's token on a shared connection: every call and watch delivery is refused until an admin acts.
+	// An account of unknown kind counts as a person until a probe says it is a bot: Check now probes it.
+	switch {
+	case in.personShared && in.kindUnknown:
+		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodePersonTokenShared, gen.Error,
+			t.kindUnknownShared, gen.ConnectionHealthFixActionCheckNow, t.checkNow, "kelso connections check "+in.conn.Label))
+	case in.personShared:
+		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodePersonTokenShared, gen.Error,
+			t.personShared, gen.ConnectionHealthFixActionWorkspaceSetting, t.ownOrAllow, ""))
+	}
+
+	// The credential: the probe's verdict, then the calls' when they are newer.
+	credFix, credLabel := credentialFix(in, r.Credential.Source, t)
+	credCmd := ""
+	if credFix == gen.ConnectionHealthFixActionRepaste {
+		credCmd = "kelso connections credential " + c.Label + " --rotate"
+	}
+	// The newest evidence wins. A call that worked after the probe overrides the probe's failure; a probe that
+	// passed after a failed call (a new sign-in, Check now) overrides the call's. goodAt is the latest sign that the
+	// credential works: a successful call, or a passing probe.
+	lastOK := timeOr(act, func(x *store.ConnectionActivity) *time.Time { return x.LastOkAt })
+	probeAt := c.HealthCheckedAt
+	goodAt := lastOK
+	if c.Health == "ok" && probeAt != nil && (goodAt == nil || probeAt.After(*goodAt)) {
+		goodAt = probeAt
+	}
+	probeFailed := c.Health == "failing" && (lastOK == nil || (probeAt != nil && probeAt.After(*lastOK)))
+	lastErr := r.Calls.LastError
+	errAfterOK := lastErr != nil && (lastOK == nil || lastErr.At.After(*lastOK))
+	errAfterGood := lastErr != nil && (goodAt == nil || lastErr.At.After(*goodAt))
+	authRejected := errAfterGood && lastErr.Code == gen.ErrorCode(problem.UpstreamError) && lastErr.Detail != nil &&
+		*lastErr.Detail == "auth_invalid"
+	// A renewal the service refused, by the check's refusal or the newest call's.
+	renewal := ""
+	switch {
+	case probeFailed && slices.Contains(renewalRefusals, c.HealthCode):
+		renewal = c.HealthCode
+	case errAfterGood && lastErr.Refusal != nil && slices.Contains(renewalRefusals, *lastErr.Refusal):
+		renewal = *lastErr.Refusal
+	}
+	switch {
+	case renewal == grant.RefusalOAuthRefreshRejected:
+		r.Credential.State = gen.ConnectionHealthCredentialStateRejected
+		is := issue(gen.ConnectionHealthIssueCodeSignInExpired, gen.Error,
+			t.signInExpired,
+			gen.ConnectionHealthFixActionReauth, t.signInAgain, "kelso connections oauth "+c.Label)
+		is.Help = nonEmpty(in.help[renewal].TextIn(policy.Locale(in.locale)))
+		r.Issues = append(r.Issues, is)
+	case renewal == grant.RefusalOAuthClientRejected:
+		r.Credential.State = gen.ConnectionHealthCredentialStateRejected
+		is := issue(gen.ConnectionHealthIssueCodeCredentialRejected, gen.Error,
+			t.clientRejected,
+			gen.ConnectionHealthFixActionRepaste, t.giveSecret, "kelso oauth-app setup "+c.Connector+" --connection "+c.ID)
+		is.Help = nonEmpty(in.help[renewal].TextIn(policy.Locale(in.locale)))
+		r.Issues = append(r.Issues, is)
+	case probeFailed && c.HealthCode == grant.RefusalChangeRequired,
+		c.AccountID == nil && c.Health == "unknown" && lastOK == nil:
+		r.Credential.State = gen.ConnectionHealthCredentialStateMissing
+		fix, cmd := gen.ConnectionHealthFixActionAddCredential, "kelso connections credential "+c.Label
+		if !in.token && in.oauth {
+			fix, cmd = gen.ConnectionHealthFixActionReauth, ""
+		}
+		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeCredentialMissing, gen.Error,
+			t.missing, fix, t.addCredential, cmd))
+	case probeFailed && c.HealthCode == grant.RefusalAccountMismatch:
+		r.Credential.State = gen.ConnectionHealthCredentialStateRejected
+		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeAccountMismatch, gen.Error,
+			t.mismatch,
+			credFix, t.forPinned(credLabel), credCmd))
+	case probeFailed && c.HealthCode == grant.RefusalAccountProbeFailed, authRejected:
+		r.Credential.State = gen.ConnectionHealthCredentialStateRejected
+		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeCredentialRejected, gen.Error,
+			t.rejected, credFix, credLabel, credCmd))
+	case goodAt != nil || c.Health == "ok":
+		r.Credential.State = gen.ConnectionHealthCredentialStateOk
+	case c.AccountID != nil && c.Health == "unknown":
+		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeUnchecked, gen.Info,
+			t.unchecked,
+			gen.ConnectionHealthFixActionCheckNow, t.checkNow, "kelso connections check "+c.Label))
+	}
+
+	// The last failed call, when no later call worked and the credential issue above doesn't already explain it. A
+	// failure that says the connection doesn't work (calls_failing) also clears once a later probe passed: that is
+	// what its Check now fix does. A refusal (policy, floor, ceiling) clears only with a call that worked.
+	if errAfterOK && !authRejected && renewal == "" {
+		if is, ok := callIssue(c, *lastErr, r.Calls.RateLimitedUntil != nil, t); ok &&
+			(is.Code != gen.ConnectionHealthIssueCodeCallsFailing || errAfterGood) {
+			r.Issues = append(r.Issues, is)
+		}
+	}
+
+	// Watches.
+	w := r.Watches
+	if w.SourcesFailing > 0 {
+		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeWatchFailing, gen.Warning,
+			t.watchFailing(w.SourcesFailing),
+			gen.ConnectionHealthFixActionCheckNow, t.checkCredential, "kelso connections check "+c.Label))
+	} else {
+		// A source the shared app budget slows stays slow until the owner asks for less: it doesn't recover on its own.
+		shared := 0
+		if in.watches != nil {
+			shared = int(in.watches.SourcesBudgetShared)
+		}
+		if shared > 0 {
+			others := 0
+			if w.BudgetSharedConnections != nil && *w.BudgetSharedConnections > 1 {
+				others = *w.BudgetSharedConnections - 1
+			}
+			r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeWatchBudgetShared, gen.Warning,
+				t.budgetShared(shared, others),
+				gen.ConnectionHealthFixActionLoosenWatches, t.loosen,
+				"kelso watches list"))
+		}
+		if n := w.SourcesDegraded - shared; n > 0 {
+			r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeWatchDegraded, gen.Info,
+				t.watchDegraded(n),
+				gen.ConnectionHealthFixActionWait, t.nothingToDo, ""))
+		}
+	}
+	if w.PausedByPolicy > 0 {
+		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeWatchesPausedByPolicy, gen.Warning,
+			t.pausedByPolicy(w.PausedByPolicy),
+			gen.ConnectionHealthFixActionPolicyRule, t.allowReadOp, "kelso policy show"))
+	}
+
+	slices.SortStableFunc(r.Issues, func(x, y gen.ConnectionHealthIssue) int { return rank(x.Severity) - rank(y.Severity) })
+	switch {
+	case slices.ContainsFunc(r.Issues, func(i gen.ConnectionHealthIssue) bool { return i.Severity == gen.Error }):
+		r.State = gen.ConnectionHealthReportStateFailing
+	case slices.ContainsFunc(r.Issues, func(i gen.ConnectionHealthIssue) bool { return i.Severity == gen.Warning }):
+		r.State = gen.ConnectionHealthReportStateAttention
+	case r.Credential.State == gen.ConnectionHealthCredentialStateOk:
+		r.State = gen.ConnectionHealthReportStateOk
+	default:
+		r.State = gen.ConnectionHealthReportStateUnknown
+	}
+	return r
+}
+
+// callIssue is the issue a failed call raises, if any (false for benignErrors).
+func callIssue(c store.Connection, e gen.ConnectionCallError, limited bool, t *healthWords) (gen.ConnectionHealthIssue, bool) {
+	op := ""
+	if e.Op != nil {
+		op, _, _ = strings.Cut(*e.Op, "@")
+	}
+	refusal := ""
+	if e.Refusal != nil {
+		refusal = *e.Refusal
+	}
+	switch {
+	case e.Code == gen.ErrorCode(problem.PolicyDenied):
+		cmd := ""
+		if op != "" {
+			cmd = "kelso policy explain --connection " + c.Label + " --op " + op
+		}
+		return issue(gen.ConnectionHealthIssueCodePolicyDenied, gen.Warning,
+			t.policyDenied(op),
+			gen.ConnectionHealthFixActionPolicyRule, t.addRule, cmd), true
+	case e.Code == gen.ErrorCode(problem.FloorDenied):
+		return issue(gen.ConnectionHealthIssueCodeFloorDenied, gen.Warning,
+			t.floorDenied(op),
+			gen.ConnectionHealthFixActionNone, t.nothingOnConnection, ""), true
+	case e.Code == gen.ErrorCode(problem.TaintDenied):
+		return issue(gen.ConnectionHealthIssueCodeTaintDenied, gen.Warning,
+			t.taintDenied(op),
+			gen.ConnectionHealthFixActionNone, t.newSession, ""), true
+	case refusal == grant.RefusalCeilingDenied:
+		return issue(gen.ConnectionHealthIssueCodeCeilingDenied, gen.Warning,
+			t.ceilingDenied(op),
+			gen.ConnectionHealthFixActionWidenCeiling, t.widenCeiling, "kelso-broker ceiling apply --connection "+c.ID), true
+	case e.Code == gen.ErrorCode(problem.RateLimited) && e.Detail != nil && *e.Detail == tunnelhub.InflightLimitDetail:
+		if !limited {
+			return gen.ConnectionHealthIssue{}, false
+		}
+		return issue(gen.ConnectionHealthIssueCodeRateLimited, gen.Warning,
+			t.inflight,
+			gen.ConnectionHealthFixActionWait, t.waitInflight, ""), true
+	case e.Code == gen.ErrorCode(problem.RateLimited) || refusal == grant.RefusalRateLimited:
+		if !limited {
+			return gen.ConnectionHealthIssue{}, false // the limit has passed
+		}
+		return issue(gen.ConnectionHealthIssueCodeRateLimited, gen.Warning,
+			t.rateLimited,
+			gen.ConnectionHealthFixActionWait, t.waitRetry, ""), true
+	case e.Code == gen.ErrorCode(problem.BrokerUnavailable):
+		return issue(gen.ConnectionHealthIssueCodeCallsFailing, gen.Warning,
+			t.brokerUnreachable(op),
+			gen.ConnectionHealthFixActionBrokerOnline, t.checkBroker, "kelso-broker status"), true
+	case slices.Contains(benignErrors, e.Code):
+		return gen.ConnectionHealthIssue{}, false
+	}
+	return issue(gen.ConnectionHealthIssueCodeCallsFailing, gen.Warning,
+		t.callFailed(op, string(e.Code), refusal),
+		gen.ConnectionHealthFixActionCheckNow, t.checkCredential, "kelso connections check "+c.Label), true
+}
+
+// credentialFix is how to replace a refused credential: the way it was set when known, else what the connector
+// offers (a sign-in first: it needs no secret pasted).
+func credentialFix(in healthInput, source gen.ConnectionHealthCredentialSource, t *healthWords) (gen.ConnectionHealthFixAction, string) {
+	switch {
+	case source == gen.ConnectionHealthCredentialSourceOauth || (source != gen.ConnectionHealthCredentialSourcePasted && in.oauth):
+		return gen.ConnectionHealthFixActionReauth, t.signInAgain
+	default:
+		return gen.ConnectionHealthFixActionRepaste, t.pasteNew
+	}
+}
+
+func watchesOf(s *store.ConnectionWatchSummaryRow) gen.ConnectionHealthWatches {
+	if s == nil {
+		return gen.ConnectionHealthWatches{}
+	}
+	w := gen.ConnectionHealthWatches{Active: int(s.WatchesActive), Paused: int(s.WatchesPaused),
+		PausedByPolicy: int(s.WatchesPausedPolicy), SourcesActive: int(s.SourcesActive),
+		SourcesDegraded: int(s.SourcesDegraded), SourcesFailing: int(s.SourcesFailing), Reason: nonEmpty(s.StateReason)}
+	if n := int(s.BudgetSharedConnections); n > 1 {
+		w.BudgetSharedConnections = &n
+	}
+	if t := unixTime(s.LastEventUnix); t != nil {
+		w.LastEventAt = t
+	}
+	if t := unixTime(s.FailingSinceUnix); t != nil {
+		w.FailingSince = t
+	}
+	return w
+}
+
+func unixTime(s float64) *time.Time {
+	if s <= 0 || math.IsNaN(s) || math.IsInf(s, 0) {
+		return nil
+	}
+	sec, frac := math.Modf(s)
+	t := time.Unix(int64(sec), int64(frac*1e9)).UTC()
+	return &t
+}
+
+func issue(code gen.ConnectionHealthIssueCode, sev gen.ConnectionHealthIssueSeverity, summary string,
+	action gen.ConnectionHealthFixAction, label, command string) gen.ConnectionHealthIssue {
+	return gen.ConnectionHealthIssue{Code: code, Severity: sev, Summary: summary,
+		Fix: gen.ConnectionHealthFix{Action: action, Label: label, Command: nonEmpty(command)}}
+}
+
+func rank(s gen.ConnectionHealthIssueSeverity) int {
+	switch s {
+	case gen.Error:
+		return 0
+	case gen.Warning:
+		return 1
+	}
+	return 2
+}
+
+func timeOr[T any](x *T, f func(*T) *time.Time) *time.Time {
+	if x == nil {
+		return nil
+	}
+	return f(x)
+}
+
+func onOp(op string) string {
+	if op == "" {
+		return ""
+	}
+	return " (" + op + ")"
+}
+
+func suffix(refusal string) string {
+	if refusal == "" {
+		return ""
+	}
+	return ": " + refusal
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + many
+}

@@ -1,0 +1,41 @@
+{
+  "args": {
+    "calendar": "primary",
+    "event": "evholiday04"
+  },
+  "input": {
+    "calendar": "primary",
+    "event": "evholiday04"
+  },
+  "op": "google.calendar.event.delete@1",
+  "outputs": [
+    {
+      "already_gone": true,
+      "deleted": false
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "The event is deleted already."
+    ],
+    "text": "Event evholiday04 is deleted already; the delete changes nothing."
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evholiday04"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evholiday04"
+    }
+  ],
+  "summary": "Delete event evholiday04 of calendar primary in work (cancellation mail: –, to –)",
+  "targets": {
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

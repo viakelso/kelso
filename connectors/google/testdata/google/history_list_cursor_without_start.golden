@@ -1,0 +1,16 @@
+{
+  "args": {
+    "cursor": "kc1.x"
+  },
+  "error": {
+    "class": "cursor_invalid",
+    "kind": "kit",
+    "message": "cursor is not valid for this op, connection and arguments"
+  },
+  "input": {
+    "cursor": "kc1.x"
+  },
+  "op": "google.history.list@1",
+  "requests": [],
+  "summary": "List mail added in work after history id – with label –"
+}

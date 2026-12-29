@@ -1,0 +1,35 @@
+{
+  "args": {
+    "attendees": [
+      "bob@example.com"
+    ],
+    "calendar": "primary",
+    "event": "evstandup01"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.attendees: only with send_updates all or external_only (none mails nobody)"
+  },
+  "input": {
+    "attendees": [
+      "bob@example.com"
+    ],
+    "calendar": "primary",
+    "event": "evstandup01"
+  },
+  "op": "google.calendar.event.delete@1",
+  "requests": [],
+  "summary": "Delete event evstandup01 of calendar primary in work (cancellation mail: –, to bob@example.com)",
+  "targets": {
+    "attendee": [
+      "bob@example.com"
+    ],
+    "attendees": [
+      "bob@example.com"
+    ],
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "args": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "iid": 1,
+    "on": "merge_request",
+    "project": 42
+  },
+  "input": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "iid": 1,
+    "on": "merge_request",
+    "project": 42
+  },
+  "op": "gitlab.upload.create@1",
+  "outputs": [
+    {
+      "alt": "screen.png",
+      "full_path": "/-/project/42/uploads/5eb2da633b84fb607e4e8d5bea9a6ceb/screen.png",
+      "markdown": "![screen.png](/uploads/5eb2da633b84fb607e4e8d5bea9a6ceb/screen.png)",
+      "note": {
+        "author": "kelso-gl",
+        "body": "![screen.png](/uploads/5eb2da633b84fb607e4e8d5bea9a6ceb/screen.png)",
+        "created_at": "2026-01-15T09:30:00.000Z",
+        "id": 9100016,
+        "iid": 1,
+        "on": "merge_request",
+        "project_id": 42,
+        "updated_at": "2026-01-15T09:30:00.000Z"
+      },
+      "project_id": 42,
+      "url": "/uploads/5eb2da633b84fb607e4e8d5bea9a6ceb/screen.png"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Anyone who has the upload's link and can see the project can download it.",
+      "The comment is visible to everyone who can see the merge request; GitLab notifies its participants."
+    ],
+    "text": "Upload a file to project 42: \"screen.png\" (16 bytes, image/png)\nand post it in a comment on merge request !1 of project 42"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=screen.png; name=file\r\nContent-Type: image/png\r\n\r\n<file 02a3e298f1533f62>\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/form-data; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://gitlab.com/api/v4/projects/42/uploads"
+    },
+    {
+      "body": {
+        "body": "![screen.png](/uploads/5eb2da633b84fb607e4e8d5bea9a6ceb/screen.png)"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1/notes"
+    }
+  ],
+  "summary": "Upload a file to GitLab project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

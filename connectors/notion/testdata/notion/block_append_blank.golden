@@ -1,0 +1,27 @@
+{
+  "args": {
+    "blocks": [
+      " "
+    ],
+    "page": "7a5c0000-0000-4000-8000-000000000005"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "blocks: text, not blank, without control characters other than newline and tab"
+  },
+  "input": {
+    "blocks": [
+      " "
+    ],
+    "page": "7a5c0000-0000-4000-8000-000000000005"
+  },
+  "op": "notion.block.append@1",
+  "requests": [],
+  "summary": "Append blocks to Notion page 7a5c0000-0000-4000-8000-000000000005",
+  "targets": {
+    "page": [
+      "7a5c0000-0000-4000-8000-000000000005"
+    ]
+  }
+}

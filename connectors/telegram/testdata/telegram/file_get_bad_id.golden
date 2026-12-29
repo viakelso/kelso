@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.file_id: does not match the pattern ^[A-Za-z0-9_-]+$"
+  },
+  "input": {
+    "file_id": "a/b"
+  },
+  "op": "telegram.file.get@1",
+  "requests": []
+}

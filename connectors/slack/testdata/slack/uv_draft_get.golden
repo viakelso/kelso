@@ -1,0 +1,34 @@
+{
+  "args": {
+    "channel": "D0KELSODM1",
+    "id": "Q0KELSO0001"
+  },
+  "input": {
+    "channel": "D0KELSODM1",
+    "id": "Q0KELSO0001"
+  },
+  "op": "slack.draft.get@1",
+  "outputs": [
+    {
+      "channel": "D0KELSODM1",
+      "created": "2026-01-15T09:30:00Z",
+      "draft": true,
+      "id": "Q0KELSO0001",
+      "posts_at": "2026-05-14T09:19:12Z",
+      "text": "Draft reply: looks good to me"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduledMessages.list?channel=D0KELSODM1&limit=100"
+    }
+  ],
+  "summary": "Read Slack draft Q0KELSO0001 in channel D0KELSODM1",
+  "targets": {
+    "channel": [
+      "D0KELSODM1"
+    ]
+  }
+}

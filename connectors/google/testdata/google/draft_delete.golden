@@ -1,0 +1,40 @@
+{
+  "args": {
+    "id": "r5002reply"
+  },
+  "input": {
+    "id": "r5002reply"
+  },
+  "op": "google.draft.delete@1",
+  "outputs": [
+    {
+      "deleted": true
+    }
+  ],
+  "preview": {
+    "before": "From: work\nTo: bob@example.com\nCc: carol@example.com\nSubject: Re: Lunch on Friday?\nReply in thread tm07plain to <lunch-1@example.com>\n\nYes, 12:30 works. Carol joins.",
+    "risk_notes": [
+      "Deletes the draft for good: Gmail doesn't keep deleted drafts in the trash. Nothing is sent.",
+      "The preview shows the start of the draft's text only (Gmail's snippet), not its attachments."
+    ],
+    "text": "Deletes this draft:\nFrom: work\nTo: bob@example.com\nCc: carol@example.com\nSubject: Re: Lunch on Friday?\nReply in thread tm07plain to <lunch-1@example.com>\n\nYes, 12:30 works. Carol joins."
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5002reply?format=metadata"
+    },
+    {
+      "method": "DELETE",
+      "status": 204,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5002reply"
+    }
+  ],
+  "summary": "Delete mail draft r5002reply in work",
+  "targets": {
+    "id": [
+      "r5002reply"
+    ]
+  }
+}

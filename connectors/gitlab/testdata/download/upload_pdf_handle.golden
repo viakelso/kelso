@@ -1,0 +1,61 @@
+{
+  "file_step": {
+    "header": null,
+    "method": "GET",
+    "params": {
+      "filename": "design.pdf",
+      "project": "42",
+      "secret": "0123456789abcdef0123456789abcdef"
+    },
+    "path": "/projects/{project}/uploads/{secret}/{filename}"
+  },
+  "fingerprint": {
+    "size": -1,
+    "type": "application/pdf"
+  },
+  "meta": {
+    "Author": "",
+    "Item": {
+      "id": "42",
+      "type": "gitlab.project"
+    },
+    "Name": "design.pdf",
+    "Size": -1,
+    "Type": "application/pdf",
+    "Version": ""
+  },
+  "output": {
+    "content": {
+      "deliver": "metadata"
+    },
+    "file": {
+      "item": {
+        "id": "42",
+        "type": "gitlab.project"
+      },
+      "name": "design.pdf",
+      "type": "application/pdf"
+    }
+  },
+  "reads": [
+    "gitlab.upload.get HEAD /projects/{project}/uploads/{secret}/{filename}"
+  ],
+  "requests": [
+    {
+      "method": "HEAD",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/uploads/0123456789abcdef0123456789abcdef/design.pdf"
+    }
+  ],
+  "targets": {
+    "filename": [
+      "design.pdf"
+    ],
+    "project": [
+      "42"
+    ],
+    "secret": [
+      "0123456789abcdef0123456789abcdef"
+    ]
+  }
+}

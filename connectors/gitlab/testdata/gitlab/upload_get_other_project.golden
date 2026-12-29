@@ -1,0 +1,38 @@
+{
+  "args": {
+    "filename": "secret.txt",
+    "project": 42,
+    "secret": "00112233445566778899aabbccddeeff"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Not Found",
+    "status": 404
+  },
+  "input": {
+    "filename": "secret.txt",
+    "project": 42,
+    "secret": "00112233445566778899aabbccddeeff"
+  },
+  "op": "gitlab.upload.get@1",
+  "requests": [
+    {
+      "method": "HEAD",
+      "status": 404,
+      "url": "https://gitlab.com/api/v4/projects/42/uploads/00112233445566778899aabbccddeeff/secret.txt"
+    }
+  ],
+  "summary": "Read upload secret.txt of project 42",
+  "targets": {
+    "filename": [
+      "secret.txt"
+    ],
+    "project": [
+      "42"
+    ],
+    "secret": [
+      "00112233445566778899aabbccddeeff"
+    ]
+  }
+}

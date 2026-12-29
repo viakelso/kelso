@@ -1,0 +1,33 @@
+{
+  "args": {
+    "iid": 999,
+    "project": 42
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "404 Issue Not Found",
+    "status": 404
+  },
+  "input": {
+    "iid": 999,
+    "project": 42
+  },
+  "op": "gitlab.issue.note.list@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/999/notes?order_by=created_at&per_page=20&sort=asc"
+    }
+  ],
+  "summary": "List notes on issue #999 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "999"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.labels[0]: does not match the pattern ^[A-Za-z0-9_-]+$"
+  },
+  "input": {
+    "labels": [
+      "IN BOX"
+    ]
+  },
+  "op": "google.message.list@1",
+  "requests": []
+}

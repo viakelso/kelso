@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.project: below the minimum 1"
+  },
+  "input": {
+    "project": 0
+  },
+  "op": "gitlab.project.get@1",
+  "requests": []
+}

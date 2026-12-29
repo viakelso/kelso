@@ -1,0 +1,243 @@
+package verify
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/mcpclient"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// Remote vendor MCP servers (tier 2r; 31 Custom MCP servers). An mcp action whose server is the connection's
+// connector id names the connector's remote MCP server (manifest mcp), and the broker is its MCP client: it lists the
+// server's tools and calls one itself, each HTTP request through the outbound (steps 10 and 11) with the
+// connection's credential. Any other server name is a tier-2 sandboxed server (Config.MCP).
+//
+// Step 8 classifies the call with the signed manifest's patterns (ClassifyTool, without the owner's: the broker
+// doesn't know them) and refuses a read grant for a tool the manifest doesn't make a read; the call's egress is its
+// class. A tool listing is an mcp action naming manifest.ToolsList: a read, with the zero definition hash and no arguments.
+//
+// Before a tool call runs, the broker lists the server's tools and refuses the call (definition_changed) unless the
+// tool's definition hashes to the grant's tdh: the gateway pinned what its owner reviewed, and a tool the server has
+// changed since never runs under that review.
+
+// mcpClientName is the clientInfo the broker sends in initialize.
+const mcpClientName = "kelso-broker"
+
+// remoteMCP reports whether an mcp action names the connection's remote MCP server.
+func remoteMCP(ck *checked, c *brokerv1.McpCall) bool {
+	return ck.m != nil && ck.m.Manifest.MCP != nil && c != nil && c.GetServer() == ck.m.Manifest.ID
+}
+
+// listArgs is the arguments of a tool listing.
+var listArgs = []byte(`{}`)
+
+// matchTool is step 8 for a remote MCP action.
+func (e *Executor) matchTool(c *brokerv1.McpCall, ck *checked) *refusal {
+	if r := noFileStep(ck.g); r != nil {
+		return r
+	}
+	bad := refusedCode(8, grant.RefusalRouteMismatch)
+	g, m := ck.g, &ck.m.Manifest
+	slot := m.MCPSlot()
+	if !slices.Contains(ck.rec.Slots, slot) {
+		return bad
+	}
+	ck.slot = slot
+	if own := m.MCPSignInSlot(); own != "" && own != slot && slices.Contains(ck.rec.Slots, own) {
+		// The server takes the connection's credential and has a sign-in of its own: that slot first, while filled.
+		ck.signIn = own
+	}
+	if c.GetTool() == manifest.ToolsList {
+		if g.Cls.Kind != manifest.KindRead || g.Act.Egress != manifest.KindRead ||
+			!bytes.Equal(c.GetToolDefinitionHash(), make([]byte, 32)) || !jsonEqual(c.GetArguments(), listArgs) {
+			return bad
+		}
+		return nil
+	}
+	if !manifest.ValidToolName(c.GetTool()) {
+		return bad
+	}
+	class := m.ClassifyTool(c.GetTool(), nil)
+	if class.Kind == manifest.KindWrite && g.Cls.Kind != manifest.KindWrite || g.Act.Egress != g.Cls.Kind {
+		return bad
+	}
+	ck.write = g.Cls.Kind == manifest.KindWrite || class.Kind == manifest.KindWrite
+	return nil
+}
+
+func jsonEqual(a, b []byte) bool {
+	ha, err1 := grant.JSONHash(a)
+	hb, err2 := grant.JSONHash(b)
+	return err1 == nil && err2 == nil && bytes.Equal(ha, hb)
+}
+
+// responseLimit is the response limit of a call (each answer of a remote MCP action included): the manifest's, the
+// grant's, at most the gateway's (MaxResponse).
+func (e *Executor) responseLimit(ck *checked) int64 {
+	maxb := e.MaxResponse()
+	if l := ck.m.Manifest.Limits; l != nil && l.MaxResponseBytes > 0 {
+		maxb = min(maxb, l.MaxResponseBytes)
+	}
+	if lim := ck.g.Lim; lim != nil && lim.MaxB != nil {
+		if *lim.MaxB < uint64(maxb) { //nolint:gosec // G115: maxb is positive
+			maxb = int64(*lim.MaxB) //nolint:gosec // G115: below maxb
+		}
+	}
+	return maxb
+}
+
+// errDefinitionChanged is the tool's definition no longer hashing to the grant's tdh.
+var errDefinitionChanged = errors.New("tool definition changed")
+
+// executeRemoteMCP runs a remote MCP action that passed steps 1–9, then step 12 (the leak scan over the answer) and
+// step 13.
+func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, ck *checked, frame *brokerv1.ExecResult, t0 time.Time) Result {
+	srv := ck.m.Manifest.MCP
+	maxb := e.responseLimit(ck)
+	var injected [][]byte
+	defer func() {
+		for _, s := range injected {
+			clear(s)
+		}
+	}()
+	var status uint
+	writeSent := false // a request that may write reached the service
+	acct := ck.rec.Account
+	// The slot the session's requests use: the server's sign-in slot while it holds a credential, else the slot the
+	// server takes (the connection's own credential, of a variant the server accepts). Decided by the first request,
+	// which fails before anything is sent when its slot is empty; the session keeps it.
+	slot, variants := ck.slot, srv.Variants
+	if ck.signIn != "" {
+		slot, variants = ck.signIn, nil
+	}
+	transport := func(ctx context.Context, r mcpclient.Request) (*mcpclient.Response, error) {
+		method := http.MethodPost
+		if r.Method != "" {
+			method = r.Method
+		}
+		do := func() (*Response, error) {
+			return e.c.Outbound.Do(ctx, Call{Grant: ck.g, Record: ck.rec, Manifest: ck.m, Slot: slot,
+				Method: method, URL: srv.URL, Header: r.Header, Body: r.Body, Write: r.Write,
+				MaxResponseBytes: maxb, Protocol: true, Inject: srv.Header, Variants: variants,
+				KeepResponse: mcpclient.ResponseHeaders})
+		}
+		resp, err := do()
+		var empty *OutboundError
+		if err != nil && slot != ck.slot && errors.As(err, &empty) && empty.Code == grant.RefusalCredentialMissing && !empty.Sent {
+			slot, variants = ck.slot, srv.Variants // the sign-in slot is empty: the connection's own credential
+			resp, err = do()
+		}
+		if r.Write {
+			var oe *OutboundError
+			writeSent = err == nil || !errors.As(err, &oe) || oe.Sent
+		}
+		if resp != nil {
+			injected = append(injected, resp.Injected...)
+			resp.Injected = nil
+			if method == http.MethodPost { // the session's end doesn't change the action's status
+				status = uint(max(resp.Status, 0))
+			}
+			if resp.Account != "" {
+				acct = resp.Account
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		if resp.Truncated || int64(len(resp.Body)) > maxb {
+			return nil, &OutboundError{Code: grant.RefusalResponseTooLarge, Sent: true}
+		}
+		body, code := decodeBody(resp.Header, resp.Body, maxb, ck.m.Manifest.Limits != nil && ck.m.Manifest.Limits.Decompress)
+		if code != "" {
+			return nil, &OutboundError{Code: code, Sent: true}
+		}
+		return &mcpclient.Response{Status: resp.Status, Header: resp.Header, Body: body}, nil
+	}
+	out, err := e.runRemoteMCP(ctx, transport, c, ck.write)
+	if !manifest.PinChecked(ck.m.Manifest, slot) {
+		// The session ran on the server's own slot (its sign-in, or a token only it takes): no identity probe checked
+		// whose that credential is, so the receipt names no account rather than the connection's pinned one, and
+		// the audit can tell such a call from one made with the connection's own credential.
+		acct = ""
+	}
+	if err != nil {
+		code, sent := grant.RefusalUpstreamError, true
+		var oe *OutboundError
+		var me *mcpclient.Error
+		switch {
+		case errors.Is(err, errDefinitionChanged):
+			code, sent = grant.RefusalDefinitionChanged, false
+		case errors.As(err, &oe):
+			code, sent = oe.Code, oe.Sent
+		case errors.As(err, &me):
+			sent = me.Sent
+		}
+		switch {
+		case writeSent:
+			// The call may have changed something: whatever failed after it was sent leaves the outcome unknown.
+			frame.Status, frame.Refusal = brokerv1.ExecResult_UNKNOWN_OUTCOME, code
+		case code == grant.RefusalDefinitionChanged, code == grant.RefusalResponseTooLarge,
+			!sent && code != grant.RefusalUpstreamError:
+			frame.Status, frame.Refusal = brokerv1.ExecResult_REFUSED, code
+		default:
+			frame.Status, frame.Refusal = brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError
+		}
+		e.sign(ctx, frame, ck, t0, status, nil, 0, acct)
+		return Result{Frame: frame}
+	}
+	// Step 12 for tool answers: the leak scan over every secret of the connection.
+	_, out, scrub := e.c.Scanner.Scan(injected, nil, out)
+	frame.Status, frame.Mcp = brokerv1.ExecResult_OK, &brokerv1.McpResult{Result: out}
+	e.sign(ctx, frame, ck, t0, status, out, uint(max(scrub, 0)), acct)
+	return Result{Frame: frame}
+}
+
+// runRemoteMCP opens a session and lists the tools ({"tools": […]}) or calls one ({"result": …} or {"error": …})
+// once its definition still hashes to the pinned one.
+func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *brokerv1.McpCall, write bool) ([]byte, error) {
+	sess, _, err := mcpclient.Open(ctx, t, mcpClientName, "1", e.MaxResponse())
+	if err != nil {
+		return nil, err
+	}
+	// The session ends with the action; the server's answer to the DELETE doesn't change the action's outcome.
+	defer func() { _ = sess.Close(ctx) }()
+	tools, err := sess.ListTools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if c.GetTool() == manifest.ToolsList {
+		if tools == nil {
+			tools = []json.RawMessage{}
+		}
+		return json.Marshal(map[string]any{"tools": tools})
+	}
+	if !pinned(tools, c.GetTool(), c.GetToolDefinitionHash()) {
+		return nil, errDefinitionChanged
+	}
+	return sess.CallTool(ctx, c.GetTool(), c.GetArguments(), write)
+}
+
+// pinned reports whether the server lists tool exactly once, with a definition hashing to tdh. The name is read
+// from the definition's hashed part (manifest.ToolDefinition: the exact member "name"), never by a looser decoder.
+func pinned(tools []json.RawMessage, tool string, tdh []byte) bool {
+	n := 0
+	ok := false
+	for _, t := range tools {
+		_, name, err := manifest.ToolDefinition(t)
+		if err != nil || name != tool {
+			continue
+		}
+		n++
+		h, err := manifest.ToolDefinitionHash(t)
+		ok = err == nil && grant.EqualHash(h, tdh)
+	}
+	return n == 1 && ok
+}

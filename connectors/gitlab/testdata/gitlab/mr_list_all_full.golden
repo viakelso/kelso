@@ -1,0 +1,95 @@
+{
+  "args": {
+    "fields": "full",
+    "project": 42,
+    "state": "all"
+  },
+  "input": {
+    "fields": "full",
+    "project": 42,
+    "state": "all"
+  },
+  "op": "gitlab.mr.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "assignees": [
+            {
+              "id": 7001,
+              "username": "kelso-gl"
+            }
+          ],
+          "author": "kelso-gl",
+          "auto_merge": false,
+          "description": "Retries uploads three times with backoff.",
+          "has_conflicts": false,
+          "id": 6001,
+          "iid": 1,
+          "labels": [],
+          "merge_status": "mergeable",
+          "notes": 1,
+          "project_id": 42,
+          "reviewers": [
+            {
+              "id": 7003,
+              "username": "alice-dev"
+            }
+          ],
+          "sha": "1111111111111111111111111111111111111111",
+          "source_branch": "retry-uploader",
+          "state": "opened",
+          "target_branch": "main",
+          "title": "Add retry to the uploader",
+          "updated_at": "2026-01-13T15:00:00.000Z",
+          "url": "https://gitlab.com/kelso-test/widgets/-/merge_requests/1"
+        },
+        {
+          "assignees": [
+            {
+              "id": 7001,
+              "username": "kelso-gl"
+            }
+          ],
+          "author": "kelso-gl",
+          "auto_merge": false,
+          "description": "Monthly base image update.",
+          "has_conflicts": false,
+          "id": 6002,
+          "iid": 2,
+          "labels": [],
+          "merge_status": "not_open",
+          "notes": 0,
+          "project_id": 42,
+          "reviewers": [
+            {
+              "id": 7003,
+              "username": "alice-dev"
+            }
+          ],
+          "sha": "1111111111111111111111111111111111111111",
+          "source_branch": "base-image",
+          "state": "merged",
+          "target_branch": "main",
+          "title": "Bump the base image",
+          "updated_at": "2026-01-07T10:00:00.000Z",
+          "url": "https://gitlab.com/kelso-test/widgets/-/merge_requests/2"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests?per_page=20&sort=desc"
+    }
+  ],
+  "summary": "List GitLab merge requests (project 42, involvement –)",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

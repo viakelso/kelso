@@ -1,0 +1,23 @@
+{
+  "args": {
+    "text": "deploy"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "not_allowed_token_type",
+    "status": 200
+  },
+  "input": {
+    "text": "deploy"
+  },
+  "op": "slack.search.messages@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/search.messages?count=20&cursor=%2A&highlight=false&query=deploy&sort=timestamp&sort_dir=desc"
+    }
+  ],
+  "summary": "Search Slack messages for \"deploy\""
+}

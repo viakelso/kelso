@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "channel": "D0KELSODM1",
+  "messages": [
+    {"type": "message", "user": "U0OUTSIDER", "text": "one more thing: <!here> please", "ts": "1768470120.000300"},
+    {"type": "message", "subtype": "message_changed", "user": "U0OUTSIDER", "text": "edit marker", "ts": "1768470110.000200"},
+    {"type": "message", "text": "no ts"},
+    {"type": "message", "user": "U0KELSOUSR", "text": "ok\nsecond line", "ts": "1768470100.000100"},
+    {"type": "message", "bot_id": "B0CIBOT001", "subtype": "bot_message", "text": "build passed", "ts": "1768470090.000050"}
+  ],
+  "has_more": false,
+  "response_metadata": {"next_cursor": ""}
+}

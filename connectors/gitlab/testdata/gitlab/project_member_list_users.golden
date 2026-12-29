@@ -1,0 +1,45 @@
+{
+  "args": {
+    "project": 42,
+    "users": [
+      7001,
+      7004
+    ]
+  },
+  "input": {
+    "project": 42,
+    "users": [
+      7001,
+      7004
+    ]
+  },
+  "op": "gitlab.project.member.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "access_level": 30,
+          "id": 7001,
+          "name": "GitLab Tester",
+          "project_id": 42,
+          "state": "active",
+          "username": "kelso-gl"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/members/all?per_page=20&user_ids%5B%5D=7001&user_ids%5B%5D=7004"
+    }
+  ],
+  "summary": "List members of GitLab project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input: has an unknown field"
+  },
+  "input": {
+    "number": 1,
+    "owner": "kelso-test",
+    "repo": "widgets",
+    "x": 1
+  },
+  "op": "example.issue.get@1",
+  "requests": []
+}

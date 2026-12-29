@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.action: must be one of assigned, mentioned, build_failed, marked, approval_required, unmergeable, directly_addressed, merge_train_removed, review_requested, member_access_requested, review_submitted"
+  },
+  "input": {
+    "action": "anything"
+  },
+  "op": "gitlab.todo.list@1",
+  "requests": []
+}

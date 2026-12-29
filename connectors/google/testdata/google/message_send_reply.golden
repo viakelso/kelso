@@ -1,0 +1,60 @@
+{
+  "args": {
+    "body": "Yes, 12:30 works.",
+    "in_reply_to": "<lunch-1@example.com>",
+    "subject": "Re: Lunch on Friday?",
+    "thread_id": "tm07plain",
+    "to": [
+      "bob@example.com"
+    ]
+  },
+  "input": {
+    "body": "Yes, 12:30 works.",
+    "in_reply_to": "<lunch-1@example.com>",
+    "subject": "Re: Lunch on Friday?",
+    "thread_id": "tm07plain",
+    "to": [
+      "bob@example.com"
+    ]
+  },
+  "op": "google.message.send@1",
+  "outputs": [
+    {
+      "id": "sent2",
+      "labels": [
+        "SENT"
+      ],
+      "thread_id": "tm07plain"
+    }
+  ],
+  "preview": {
+    "after": "Yes, 12:30 works.",
+    "risk_notes": [
+      "Sends mail as this account to 1 recipient(s); sent mail can't be recalled."
+    ],
+    "text": "From: work\nTo: bob@example.com\nSubject: Re: Lunch on Friday?\nReply in thread tm07plain to <lunch-1@example.com>\n\nYes, 12:30 works."
+  },
+  "requests": [
+    {
+      "body": {
+        "raw": "VG86IGJvYkBleGFtcGxlLmNvbQ0KU3ViamVjdDogUmU6IEx1bmNoIG9uIEZyaWRheT8NCkluLVJlcGx5LVRvOiA8bHVuY2gtMUBleGFtcGxlLmNvbT4NClJlZmVyZW5jZXM6IDxsdW5jaC0xQGV4YW1wbGUuY29tPg0KTUlNRS1WZXJzaW9uOiAxLjANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD0iVVRGLTgiDQpDb250ZW50LVRyYW5zZmVyLUVuY29kaW5nOiBiYXNlNjQNCg0KV1dWekxDQXhNam96TUNCM2IzSnJjeTQ9DQo=",
+        "threadId": "tm07plain"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+    }
+  ],
+  "summary": "Send mail from work to bob@example.com cc – bcc –: \"Re: Lunch on Friday?\"",
+  "targets": {
+    "recipient": [
+      "bob@example.com"
+    ],
+    "to": [
+      "bob@example.com"
+    ]
+  }
+}

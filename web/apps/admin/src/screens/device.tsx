@@ -1,0 +1,207 @@
+// Device confirm (22 Screens: Device confirm, 05 Authorization server). A machine running `kelso login` shows a code;
+// the user enters or confirms it here and sees which client asked before approving with a passkey step-up. The
+// approver may narrow the scopes asked for: the device gets exactly the ones left ticked, and the step-up covers them.
+
+import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, Field, Input, PlainText, useStepUp } from "@kelso/ui";
+import type { Schemas } from "@kelso/sdk-ts";
+import { useState } from "react";
+
+import { Link, useRouter } from "../lib/router";
+import { scopeInfo } from "../lib/scopes";
+import { useSession } from "../lib/session";
+import { ErrorAlert, relative } from "../lib/ui";
+import { useAction } from "../lib/use-async";
+import { useConfirmWords } from "../lib/confirm-words";
+
+/** normaliseCode upper-cases a user code and drops spaces; the hyphen stays as typed. */
+export const normaliseCode = (s: string) => s.toUpperCase().replace(/\s+/g, "");
+
+/**
+ * isLoopback says whether an address is this machine's own: the gateway's host, or a TCP proxy in front of it that
+ * doesn't pass the client's address on (`tailscale serve --tcp` without `--proxy-protocol=2`, docs/design/03).
+ */
+export const isLoopback = (addr: string) => /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(addr) || addr === "::1";
+
+export function Device() {
+  const { api } = useSession();
+  const { loc } = useRouter();
+  const stepUp = useStepUp();
+  const words = useConfirmWords();
+  const [code, setCode] = useState(() => normaliseCode(loc.query.get("user_code") ?? ""));
+  const [found, setFound] = useState<Schemas["DeviceAuthorization"] | null>(null);
+  const [deviceName, setDeviceName] = useState("");
+  const [granted, setGranted] = useState<string[]>([]);
+  const lookup = useAction(async () => {
+    const d = await api.getDeviceAuthorization(normaliseCode(code));
+    setFound(d);
+    setGranted(d.scopes);
+  });
+  const narrowed = found !== null && granted.length < found.scopes.length;
+  const approve = useAction(async () => {
+    if (!found) return;
+    // The order of the request, so the step-up summary reads the same as the list.
+    const scopes = found.scopes.filter((s) => granted.includes(s));
+    setFound(
+      await api.approveDevice(
+        found.user_code,
+        deviceName.trim() || undefined,
+        stepUp({
+          title: "Sign in a device",
+          lines: [
+            { label: "Code", value: found.user_code },
+            { label: "Client", value: found.client_id },
+            { label: "From", value: found.client_address ?? "unknown address" },
+            { label: "Level", value: found.requested_level ?? "standard" },
+            { label: narrowed ? "Scopes (narrowed)" : "Scopes", value: scopes.join(" ") || "none" },
+          ],
+        }),
+        narrowed ? scopes : undefined,
+      ),
+    );
+  });
+  const deny = useAction(async () => {
+    if (found) setFound(await api.denyDevice(found.user_code));
+  });
+  return (
+    <div className="mx-auto flex max-w-md flex-col gap-4">
+      <h1 className="text-2xl font-semibold tracking-tight">Confirm a device</h1>
+      <Card>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void lookup.run();
+          }}
+        >
+          <CardHeader>
+            <CardDescription>Enter the code your terminal shows. Only confirm a code you started yourself, on a machine you control.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Field label="Code" htmlFor="user-code">
+              <Input id="user-code" value={code} onChange={(e) => setCode(normaliseCode(e.target.value))} className="font-mono text-lg tracking-widest" autoComplete="off" autoCapitalize="characters" spellCheck={false} required />
+            </Field>
+            <ErrorAlert error={lookup.error} />
+          </CardContent>
+          <CardFooter>
+            <Button type="submit" variant="outline" disabled={lookup.busy || code === ""}>
+              Look up
+            </Button>
+          </CardFooter>
+        </form>
+      </Card>
+      {found ? (
+        <Card data-testid="device-request">
+          <CardHeader>
+            <CardTitle>
+              <PlainText text={found.client_id} />
+            </CardTitle>
+            <CardDescription>
+              Code <Code>{found.user_code}</Code> · <Badge variant={found.status === "pending" ? "warning" : "secondary"}>{found.status}</Badge> · expires {relative(found.expires_at)}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+              <dt className="text-muted-foreground">Asked from</dt>
+              <dd className="font-medium">
+                {found.client_address ? <PlainText escaped={found.client_address} mono max={80} /> : <span className="text-muted-foreground">unknown address</span>}
+                {found.client_address && isLoopback(found.client_address) ? (
+                  <p className="text-xs font-normal text-muted-foreground" data-testid="loopback-hint">
+                    This machine: the gateway&apos;s own host, or a proxy in front of it that doesn&apos;t pass on the client&apos;s address. Confirm only a code you just started yourself.
+                  </p>
+                ) : null}
+              </dd>
+              <dt className="text-muted-foreground">Level</dt>
+              <dd>
+                <Badge variant={found.requested_level && found.requested_level !== "standard" ? "warning" : "outline"}>{found.requested_level ?? "standard"}</Badge>
+              </dd>
+            </dl>
+            {found.status === "pending" && found.scopes.length > 0 ? (
+              <fieldset className="flex flex-col gap-2">
+                <legend className="text-sm font-medium">What this device may do</legend>
+                <p className="text-xs text-muted-foreground">Untick what it doesn't need. It gets only what stays ticked; ask again with <code>kelso login --scope</code> to change it later.</p>
+                <ul className="flex flex-col gap-1">
+                  {found.scopes.map((s) => {
+                    const info = scopeInfo[s];
+                    const on = granted.includes(s);
+                    return (
+                      <li key={s}>
+                        <label className="flex items-start gap-3 rounded-md border p-2 text-sm has-[:checked]:border-primary/40">
+                          <input
+                            type="checkbox"
+                            className="mt-0.5 size-4 shrink-0"
+                            checked={on}
+                            disabled={on && granted.length === 1}
+                            onChange={(e) => setGranted(e.target.checked ? [...granted, s] : granted.filter((x) => x !== s))}
+                          />
+                          <span className="flex min-w-0 flex-col gap-0.5">
+                            <span className="font-medium">
+                              {info?.title ?? <PlainText text={s} max={80} />}
+                              {info?.tier === "admin" ? (
+                                <Badge variant="warning" className="ms-2">
+                                  admin
+                                </Badge>
+                              ) : null}
+                            </span>
+                            {info ? <span className="text-muted-foreground">{info.detail}</span> : null}
+                            <code className="text-xs text-muted-foreground">
+                              <PlainText text={s} max={80} />
+                            </code>
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </fieldset>
+            ) : (
+              <div>
+                <p className="text-sm font-medium">{found.status === "approved" ? "Granted access" : "Requested access"}</p>
+                <ul className="mt-1 flex flex-wrap gap-1">
+                  {found.scopes.length ? (
+                    found.scopes.map((s) => (
+                      <li key={s}>
+                        <Badge variant="outline" title={scopeInfo[s]?.detail}>
+                          <PlainText text={s} max={80} />
+                        </Badge>
+                      </li>
+                    ))
+                  ) : (
+                    <li className="text-sm text-muted-foreground">no scopes</li>
+                  )}
+                </ul>
+              </div>
+            )}
+            {found.status === "pending" ? (
+              <Field label="Name this device (optional)" htmlFor="device-name">
+                <Input id="device-name" value={deviceName} onChange={(e) => setDeviceName(e.target.value)} maxLength={100} />
+              </Field>
+            ) : (
+              <Alert>
+                This request is {found.status}.{" "}
+                {found.status === "approved" ? (
+                  <>
+                    It shows on{" "}
+                    <Link to="/devices" className="underline underline-offset-2">
+                      Devices
+                    </Link>
+                    , where you can sign it out.
+                  </>
+                ) : null}
+              </Alert>
+            )}
+            <ErrorAlert error={approve.error ?? deny.error} />
+          </CardContent>
+          {found.status === "pending" ? (
+            <CardFooter>
+              <Button onClick={() => void approve.run()} disabled={approve.busy || (found.scopes.length > 0 && granted.length === 0)}>
+                {narrowed ? "Approve narrowed access" : words.button("Approve")}
+              </Button>
+              <Button variant="outline" onClick={() => void deny.run()} disabled={deny.busy}>
+                Deny
+              </Button>
+            </CardFooter>
+          ) : null}
+        </Card>
+      ) : null}
+    </div>
+  );
+}

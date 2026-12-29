@@ -1,0 +1,61 @@
+{
+  "args": {
+    "chat_id": -1001000000077,
+    "text": "Release 1.5 is out: https://example.org/notes/1.5"
+  },
+  "input": {
+    "chat_id": -1001000000077,
+    "text": "Release 1.5 is out: https://example.org/notes/1.5"
+  },
+  "op": "telegram.message.send@1",
+  "outputs": [
+    {
+      "chat": {
+        "id": -1001000000077,
+        "title": "Kelso News",
+        "type": "channel",
+        "username": "kelso_news"
+      },
+      "date": "2026-01-15T09:30:00Z",
+      "message_id": 32,
+      "sender_chat": {
+        "id": -1001000000077,
+        "title": "Kelso News",
+        "type": "channel",
+        "username": "kelso_news"
+      },
+      "text": "Release 1.5 is out: https://example.org/notes/1.5"
+    }
+  ],
+  "preview": {
+    "after": "Release 1.5 is out: https://example.org/notes/1.5",
+    "risk_notes": [
+      "Everyone in the chat sees it, and Telegram notifies them.",
+      "Sent as plain text with link previews off."
+    ],
+    "text": "Send a message to Telegram chat -1001000000077"
+  },
+  "requests": [
+    {
+      "body": {
+        "chat_id": -1001000000077,
+        "link_preview_options": {
+          "is_disabled": true
+        },
+        "text": "Release 1.5 is out: https://example.org/notes/1.5"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.telegram.org/sendMessage"
+    }
+  ],
+  "summary": "Send a message to Telegram chat -1001000000077: \"Release 1.5 is out: https://example.org/notes/1.5\"",
+  "targets": {
+    "chat_id": [
+      "-1001000000077"
+    ]
+  }
+}

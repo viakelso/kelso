@@ -1,0 +1,50 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "text": "<!here> standup in 5 <!subteam^S0DEVS|devs>"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "text": "<!here> standup in 5 <!subteam^S0DEVS|devs>"
+  },
+  "op": "slack.message.post@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "ts": "1768470000.000103"
+    }
+  ],
+  "preview": {
+    "after": "<!here> standup in 5 <!subteam^S0DEVS|devs>",
+    "risk_notes": [
+      "Every member of the conversation can read it, and Slack notifies those it mentions.",
+      "Mentions @channel, @here or @everyone: notifies the whole channel.",
+      "Mentions a user group: notifies all its members."
+    ],
+    "text": "Post in Slack channel C0KELSOGEN"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "link_names": false,
+        "parse": "none",
+        "text": "<!here> standup in 5 <!subteam^S0DEVS|devs>",
+        "unfurl_links": false,
+        "unfurl_media": false
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.postMessage"
+    }
+  ],
+  "summary": "Post to Slack channel C0KELSOGEN: \"<!here> standup in 5 <!subteam^S0DEVS|devs>\"",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

@@ -1,0 +1,189 @@
+{
+  "account": {
+    "alt": {
+      "id": "/email",
+      "label": "/email",
+      "probe": {
+        "method": "GET",
+        "url": "https://openidconnect.googleapis.com/v1/userinfo"
+      },
+      "when_scopes_lack": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.modify",
+        "https://mail.google.com/"
+      ]
+    },
+    "id": "/emailAddress",
+    "label": "/emailAddress",
+    "lower": true,
+    "probe": {
+      "method": "GET",
+      "path": "/users/me/profile"
+    }
+  },
+  "auth": {
+    "variants": [
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "oauth_app",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_url": "https://auth.fakes.test/authorize",
+          "client_auth": "post",
+          "pkce": "S256",
+          "refresh": true,
+          "scopes": [
+            "https://www.googleapis.com/auth/gmail.readonly",
+            "https://www.googleapis.com/auth/gmail.send",
+            "openid",
+            "email"
+          ],
+          "token_url": "https://auth.fakes.test/token",
+          "userinfo_url": "https://openidconnect.googleapis.com/v1/userinfo"
+        }
+      }
+    ]
+  },
+  "contract": 1,
+  "fence": {
+    "default": [
+      "https://gmail.googleapis.com/gmail/v1/",
+      "https://openidconnect.googleapis.com/v1/userinfo"
+    ],
+    "oauth": [
+      "https://auth.fakes.test/token"
+    ]
+  },
+  "id": "google",
+  "ops": [
+    {
+      "content": {
+        "authors": {
+          "items[*].snippet": "items[*].from",
+          "items[*].subject": "items[*].from"
+        },
+        "free_text": [
+          "items[*].subject",
+          "items[*].snippet"
+        ],
+        "item": {
+          "fields": {
+            "snippet": "snippet"
+          },
+          "headers": "headers",
+          "keep": [
+            "from",
+            "date",
+            "labels"
+          ],
+          "path": "items[*]",
+          "sender": "from",
+          "subject": "subject"
+        },
+        "pii": {
+          "items[*].from": "email",
+          "items[*].to": "email"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.message.list",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users/me/messages"
+        },
+        {
+          "method": "GET",
+          "path": "/users/me/messages/{id}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "body": "from",
+          "snippet": "from",
+          "subject": "from"
+        },
+        "free_text": [
+          "subject",
+          "snippet",
+          "body"
+        ],
+        "item": {
+          "fields": {
+            "body": "body",
+            "snippet": "snippet"
+          },
+          "headers": "headers",
+          "keep": [
+            "from",
+            "date",
+            "labels"
+          ],
+          "path": "",
+          "sender": "from",
+          "subject": "subject"
+        },
+        "pii": {
+          "from": "email",
+          "to": "email"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.message.get",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users/me/messages/{id}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "to",
+        "subject"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "google.message.send",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/users/me/messages/send"
+        }
+      ],
+      "version": 1
+    }
+  ],
+  "partitions": {
+    "field": "mailbox"
+  },
+  "title": "Google Gmail (test manifest for conformance/fakes)",
+  "version": "1.0.0"
+}

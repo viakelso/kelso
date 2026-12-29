@@ -1,0 +1,30 @@
+; Source record, version 1. Spec: docs/design/23-events-and-watches.md#source-records. Public contract
+; (docs/design/36-contracts.md): additive changes only. Go types: pkg/brokerlocal/source.go (SourceRecord).
+; Deterministic CBOR (RFC 8949 §4.2.1). ChangeProposal.object carries it for kind SOURCE.
+;
+; A source is broker-local state like a connection record: what the broker polls for watches. One source per
+; (connection, kind, canonical arguments, root): watches of different chain roots never share one. It is the
+; standing authority for its polls instead of a grant, bounded by the connection's ceiling, the manifest's poll spec
+; for the kind and its own exp.
+
+source-record = {
+  v: 1,
+  id: tstr,                          ; "src_…", chosen by the gateway
+  con: tstr,                         ; "con_…"; the connection must exist at the broker
+  kind: tstr,                        ; a watch kind of the connection's manifest, e.g. "gitlab.issue.changed"
+  args: bstr,                        ; dCBOR of the canonical arguments (a map), at most 4 KiB
+  cadence: cadence,
+  cap_s: uint,                       ; latency cap: no poll interval is longer, idle or not (30 … 900)
+  root: tstr,                        ; the one chain root ("usr_…"), checked against the ceiling's root_principals
+  exp: uint                          ; unix seconds; 0 in a SOURCE proposal removes the source
+}
+
+; min_s ≥ the poll spec's min_s; max_s ≤ the spec's max_s and ≤ cap_s; min_s ≤ max_s.
+cadence = { min_s: uint, max_s: uint }
+
+; Broker-local state of a source that the broker keeps beside the record (not proposed, not sent):
+;   the committed cursor (bstr, opaque), the persisted epoch (uint, incremented before the first poll after every
+;   start), the bounded seen-set of (item id, version) since the committed cursor (default 5 000 entries).
+; The state digest (broker-local.cddl) covers source records as ObjectDigest {kind: "source", id, sha256} entries
+;   (sha256 over the record with exp set to 0: renewals move no digest),
+; never the cursor or the seen-set.

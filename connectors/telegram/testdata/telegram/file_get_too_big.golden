@@ -1,0 +1,22 @@
+{
+  "args": {
+    "file_id": "BQACAgIAAxkBAAIBZWfakeBigFile001"
+  },
+  "error": {
+    "class": "file_too_large",
+    "kind": "kit",
+    "message": "the Bot API lets a bot download files of at most 20 MB"
+  },
+  "input": {
+    "file_id": "BQACAgIAAxkBAAIBZWfakeBigFile001"
+  },
+  "op": "telegram.file.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 400,
+      "url": "https://api.telegram.org/getFile?file_id=BQACAgIAAxkBAAIBZWfakeBigFile001"
+    }
+  ],
+  "summary": "Read Telegram file BQACAgIAAxkBAAIBZWfakeBigFile001"
+}

@@ -1,0 +1,45 @@
+{
+  "args": {
+    "issue": "10102",
+    "project": "10000"
+  },
+  "input": {
+    "issue": "10102",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.remote_link.list@1",
+  "outputs": [
+    {
+      "issue_id": "10102",
+      "items": [],
+      "project_id": "10000"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10102?fields=project%2Cstatus%2Cassignee%2Clabels%2Csummary"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10102/remotelink"
+    }
+  ],
+  "summary": "List remote links of Jira issue 10102 in project 10000",
+  "targets": {
+    "issue": [
+      "10102"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

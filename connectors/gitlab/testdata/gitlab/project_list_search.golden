@@ -1,0 +1,32 @@
+{
+  "args": {
+    "search": "widg"
+  },
+  "input": {
+    "search": "widg"
+  },
+  "op": "gitlab.project.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "default_branch": "main",
+          "description": "Widgets of the kelso tests",
+          "id": 42,
+          "name": "Widgets",
+          "path": "kelso-test/widgets",
+          "visibility": "private"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects?archived=false&membership=true&order_by=last_activity_at&per_page=20&search=widg"
+    }
+  ],
+  "summary": "List GitLab projects of work"
+}

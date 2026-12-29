@@ -1,0 +1,16 @@
+{
+  "args": {
+    "text": "release"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "Confluence ops need an Atlassian Cloud site (<site>.atlassian.net); Confluence Data Center is not supported"
+  },
+  "input": {
+    "text": "release"
+  },
+  "op": "atlassian.confluence.page.search@1",
+  "requests": [],
+  "summary": "Search Confluence pages, text \"release\""
+}

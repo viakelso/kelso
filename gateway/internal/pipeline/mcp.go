@@ -1,0 +1,580 @@
+package pipeline
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"strings"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// Vendor MCP tools (tier 2r; 31 Custom MCP servers): a call of a tool on the remote MCP server a connector's manifest
+// names (manifest.MCP), with the connection's credential, which the broker holds and injects. It runs through the
+// same fixed stages as an op call. Describe classifies the tool: a tool the owner pinned (policy
+// permissions.services.<label>.tools) is classified by the manifest's tool patterns, then the owner's; any other
+// tool, and a pinned one no pattern classifies, is an unknown write, which the unknown-requests setting decides.
+// Annotations a server sends (readOnlyHint) are shown, never trusted. A held call shows the approver the tool, its
+// class and the arguments, and runs as that one call once approved. Execute sends one mcp action whose grant names
+// the tool, the pinned definition hash and the arguments hash: the broker lists the tools, refuses the call when
+// the tool's definition no longer hashes to the pin (definition_changed), checks the class against its own copy of
+// the manifest and calls it. The answer ({"result": …} or {"error": …}) is screened like a raw response: every
+// string through the detectors, long text as free text, so injection is marked and filtered content removed.
+
+// MCPServers gives the manifest of a connection's connector: *opruntime.Runtime implements it.
+type MCPServers interface {
+	MCPManifest(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) (*manifest.Manifest, error)
+}
+
+// PinSource returns the vendor tools the owner pinned for a connection: *policy.Engine implements it.
+type PinSource interface {
+	Pins(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef) (map[string][]byte, error)
+}
+
+// MCPCallRequest is one tool call as the API received it.
+type MCPCallRequest struct {
+	Principal  core.Principal
+	Connection string // id or label
+	Tool       string
+	Arguments  json.RawMessage // a JSON object; empty means {}
+	DryRun     bool
+}
+
+// MCPListRequest asks for a connection's vendor tools.
+type MCPListRequest struct {
+	Principal  core.Principal
+	Connection string // id or label
+}
+
+// Pin states of a listed tool.
+const (
+	PinPinned   = "pinned"   // pinned, and the definition is the pinned one
+	PinChanged  = "changed"  // pinned, and the definition changed since: calls are refused until it is pinned again
+	PinUnpinned = "unpinned" // not pinned: calls are unknown writes
+)
+
+// MCPTool is one tool of a listing: its screened definition, its current definition hash, whether the owner pinned
+// it, and the class its calls get once pinned (Known: they have it now).
+type MCPTool struct {
+	Name           string          `json:"name"`
+	DefinitionHash string          `json:"definition_hash"`
+	Pin            string          `json:"pin"`
+	PinnedHash     string          `json:"pinned_hash,omitempty"`
+	Class          MCPToolClass    `json:"class"`
+	Known          bool            `json:"known"`
+	Definition     json.RawMessage `json:"definition"`
+}
+
+// MCPToolClass is a tool's class: by a pattern (its id) or the protocol default, an unknown write.
+type MCPToolClass struct {
+	Kind    string   `json:"kind"`
+	Risk    int      `json:"risk"`
+	Effects []string `json:"effects"`
+	By      string   `json:"by"`
+	Pattern string   `json:"pattern,omitempty"`
+}
+
+// MCPToolList is the output of a listing.
+type MCPToolList struct {
+	Connection string    `json:"connection"`
+	Server     string    `json:"server"`
+	Tools      []MCPTool `json:"tools"`
+}
+
+// mcpListOp names a listing in descriptors and decisions: a read of the server's tool definitions.
+const mcpListOp = "mcp.tools_list"
+
+// mcpInput is a tool call's stored input: what the approver approves and the descriptor hash covers.
+type mcpInput struct {
+	Tool      string          `json:"tool"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+// CallMCP runs a vendor tool call through steps 1 to 12. A refused call returns a *kelso.Error carrying the call
+// id; a held one returns StatusApprovalRequired.
+func (p *Pipeline) CallMCP(ctx context.Context, req MCPCallRequest) (CallResponse, error) {
+	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: req.Principal}
+	ctx = core.WithCall(ctx, r.call)
+	resp, err := r.mcp1to6(ctx, req)
+	if err != nil {
+		return CallResponse{}, r.refuse(ctx, err)
+	}
+	if resp != nil {
+		return *resp, nil
+	}
+	return r.execute(ctx, core.RunRequest{Call: r.call, Descriptor: r.desc, Decision: r.decision, Def: r.def,
+		Input: r.input, DH: r.dh, MCP: r.mcp})
+}
+
+// mcpConnection resolves the connection of a tool call or listing and its connector's manifest, which must name an
+// MCP server.
+func (r *run) mcpConnection(ctx context.Context, con string) (core.ConnectionRef, *manifest.Manifest, error) {
+	p := r.p
+	if p.cfg.RawConnections == nil || p.cfg.MCPServers == nil {
+		return core.ConnectionRef{}, nil, kelso.New(problem.NotFound, "op")
+	}
+	conn, err := p.cfg.RawConnections.RawConnection(ctx, r.pr, con, manifest.ToolOp)
+	if err != nil {
+		return core.ConnectionRef{}, nil, err
+	}
+	m, err := p.cfg.MCPServers.MCPManifest(ctx, r.pr.Workspace, conn.ID)
+	if err != nil {
+		return core.ConnectionRef{}, nil, err
+	}
+	if m.MCP == nil {
+		return core.ConnectionRef{}, nil, kelso.New(problem.NotFound, "the connector has no MCP server")
+	}
+	return conn, m, nil
+}
+
+func (r *run) mcp1to6(ctx context.Context, req MCPCallRequest) (*CallResponse, error) {
+	p := r.p
+	r.enter(StepAuthenticate)
+	if r.pr.ID == "" || r.pr.Workspace == "" {
+		return nil, kelso.New(problem.Unauthenticated, "")
+	}
+	r.desc.Tier = core.TierMCP
+	if !manifest.ValidToolName(req.Tool) {
+		return nil, kelso.New(problem.InvalidInput, "tool: 1 to 128 letters, digits, '_', '-' and '.'")
+	}
+	args, err := mcpArguments(req.Arguments)
+	if err != nil {
+		return nil, err
+	}
+	if !r.pr.HasScope(core.ScopeOpsRead) && !r.pr.HasScope(core.ScopeOpsWrite) {
+		return nil, kelso.New(problem.InsufficientScope, core.ScopeOpsWrite)
+	}
+	r.enter(StepResolve)
+	conn, m, err := r.mcpConnection(ctx, req.Connection)
+	if err != nil {
+		return nil, err
+	}
+	r.enter(StepDescribe)
+	pinned, err := r.describeMCP(ctx, conn, m, req.Tool, args, nil)
+	if err != nil {
+		return nil, err
+	}
+	// A known read needs ops:read; every other call ops:write (an unknown tool is a write).
+	scope := core.ScopeOpsWrite
+	if r.desc.Op.Known() && r.desc.Op.Kind == manifest.KindRead {
+		scope = core.ScopeOpsRead
+	}
+	if !r.pr.HasScope(scope) {
+		return nil, kelso.New(problem.InsufficientScope, scope)
+	}
+	r.enter(StepOutbound)
+	if p.cfg.Outbound != nil {
+		if err := p.cfg.Outbound.CheckOutbound(ctx, r.desc, r.input); err != nil {
+			return nil, err
+		}
+	}
+	r.enter(StepDecide)
+	r.decision = p.cfg.Policy.Decide(ctx, r.desc, core.DecisionContext{DryRun: req.DryRun})
+	r.decided = true
+	if req.DryRun {
+		if err := r.logDryRun(ctx); err != nil {
+			return nil, err
+		}
+		return &CallResponse{Call: r.call, Status: StatusDryRun, Decision: r.decision, DH: r.dh}, nil
+	}
+	switch r.decision.Outcome {
+	case core.OutcomeAllow, core.OutcomeAsk, core.OutcomeAskJudge:
+	default:
+		return nil, denial(r.decision)
+	}
+	// A tool the owner hasn't pinned runs on the definition the server lists now: the grant (and an approval)
+	// binds that hash, so a tool changed after it was shown is refused.
+	var def json.RawMessage
+	if !pinned {
+		tool, err := r.currentTool(ctx, conn, req.Tool)
+		if err != nil {
+			return nil, err
+		}
+		r.mcp.TDH, _ = manifest.ParseToolHash(tool.DefinitionHash)
+		r.desc.MCP.DefinitionHash = tool.DefinitionHash
+		def = tool.Definition
+	}
+	if r.decision.Outcome == core.OutcomeAllow {
+		return nil, nil
+	}
+	r.decision.Outcome = core.OutcomeAsk
+	r.enter(StepApprove)
+	h := core.HoldRequest{Call: r.call, Descriptor: r.desc, Decision: r.decision, DH: r.dh, Summary: r.summary,
+		Input: r.input, N: 1, RH: r.mcp.AH, Preview: r.maskPreview(ctx, kit.Preview{Text: mcpPreview(r.desc, args, def)})}
+	a, err := p.cfg.Approvals.Hold(ctx, h)
+	if err != nil {
+		return nil, err
+	}
+	r.emit(ctx, Event{Type: "approval.requested", Approval: a.ID})
+	return &CallResponse{Call: r.call, Status: StatusApprovalRequired, Decision: r.decision, DH: r.dh, Approval: &a}, nil
+}
+
+// mcpArguments checks a call's arguments: a JSON object, {} when empty.
+func mcpArguments(in json.RawMessage) (json.RawMessage, error) {
+	in = bytes.TrimSpace(in)
+	if len(in) == 0 || string(in) == "null" {
+		return json.RawMessage(`{}`), nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(in, &obj); err != nil || obj == nil {
+		return nil, kelso.New(problem.InvalidInput, "arguments: a JSON object")
+	}
+	return in, nil
+}
+
+// describeMCP classifies a call of tool with the owner's pins and patterns and sets the run's descriptor, input,
+// summary, dh and MCP call. pinned reports whether the owner pinned the tool; tdh is then the pin, else zero (or,
+// for an approved call, held: the definition hash the approval bound). It returns pinned.
+func (r *run) describeMCP(ctx context.Context, conn core.ConnectionRef, m *manifest.Manifest, tool string,
+	args json.RawMessage, held []byte) (bool, error) {
+	p := r.p
+	var owner []manifest.Pattern
+	var pins map[string][]byte
+	if p.cfg.Patterns != nil {
+		var err error
+		if owner, err = p.cfg.Patterns.Patterns(ctx, r.pr.Workspace, conn); err != nil && kelso.CodeOf(err) != problem.NotFound {
+			return false, err
+		}
+	}
+	if p.cfg.Pins != nil {
+		var err error
+		if pins, err = p.cfg.Pins.Pins(ctx, r.pr.Workspace, conn); err != nil && kelso.CodeOf(err) != problem.NotFound {
+			return false, err
+		}
+	}
+	pin, pinned := pins[tool]
+	cls := manifest.Class{Kind: manifest.KindWrite, By: manifest.ByDefault}
+	if pinned {
+		cls = m.ClassifyTool(tool, owner)
+	}
+	op := mcpOpRef(cls)
+	tdh := make([]byte, 32)
+	switch {
+	case pinned:
+		tdh = append([]byte(nil), pin...)
+	case len(held) == 32:
+		tdh = append([]byte(nil), held...)
+	}
+	ah, err := grant.JSONHash(args)
+	if err != nil {
+		return false, hashRefusal("arguments", err)
+	}
+	input, err := json.Marshal(mcpInput{Tool: tool, Arguments: args})
+	if err != nil {
+		return false, kelso.New(problem.InvalidInput, "arguments")
+	}
+	var argMap map[string]any
+	_ = decodeNumbers(args, &argMap)
+	if argMap == nil {
+		argMap = map[string]any{}
+	}
+	class := op.Kind
+	if !op.Known() {
+		class = "unknown"
+	}
+	ref := &core.MCPRef{Server: m.ID, Tool: tool, Class: class}
+	if tdh != nil && !bytes.Equal(tdh, make([]byte, 32)) {
+		ref.DefinitionHash = manifest.ToolHashString(tdh)
+	}
+	r.desc = core.Descriptor{Workspace: r.pr.Workspace, Connection: conn, Tier: core.TierMCP, Action: core.ActionCall,
+		Op: &op, MCP: ref, Args: argMap, Targets: map[string][]string{}, Principal: r.pr,
+		Session: core.SessionRef{ID: r.pr.Session, Taint: core.TaintNone}, Now: p.cfg.Clock.Now()}
+	r.def = core.OpDef{Connection: conn, Op: core.OpRef{ID: manifest.ToolOp, Version: 1, Kind: op.Kind, Risk: op.Risk,
+		Effects: op.Effects, Wire: manifest.WireSingle}}
+	r.input = input
+	r.mcp = &core.MCPCall{Tool: tool, Arguments: args, TDH: tdh, AH: ah}
+	r.summary = SafeSummary("MCP " + tool)
+	r.def.Title = r.summary
+	dh, err := dhOf(r.pr.Workspace, r.def, input)
+	if err != nil {
+		return false, hashRefusal("arguments", err)
+	}
+	r.dh = [32]byte(dh)
+	return pinned, nil
+}
+
+// mcpOpRef is the descriptor's op part of a tool's class: a pattern by its id, or an unknown write.
+func mcpOpRef(c manifest.Class) core.OpRef {
+	o := core.OpRef{Kind: c.Kind, Risk: c.Risk, Effects: append([]string{}, c.Effects...), Wire: manifest.WireSingle,
+		ClassifiedBy: c.By, Version: 1}
+	if o.Risk == 0 {
+		o.Risk = 2
+		if c.Kind == manifest.KindRead {
+			o.Risk = 1
+		}
+	}
+	if c.By == manifest.ByPattern && len(c.Ops) > 0 {
+		o.ID = c.Ops[0]
+	} else {
+		o.ID = manifest.ToolOp
+	}
+	return o
+}
+
+// mcpPreview is what the approver sees of a held tool call: the tool and its class, the definition the server
+// lists now for a tool the owner hasn't pinned, and the arguments as sent.
+func mcpPreview(d core.Descriptor, args, def json.RawMessage) string {
+	var b strings.Builder
+	b.WriteString("MCP tool " + d.MCP.Tool + " on " + d.MCP.Server + " (" + d.MCP.Class + ")")
+	if len(def) > 0 {
+		var head struct {
+			Title       string `json:"title"`
+			Description string `json:"description"`
+		}
+		_ = json.Unmarshal(def, &head)
+		if head.Title != "" {
+			b.WriteString("\n" + head.Title)
+		}
+		if head.Description != "" {
+			b.WriteString("\n\n" + head.Description)
+		}
+	}
+	var pretty bytes.Buffer
+	if json.Indent(&pretty, args, "", "  ") == nil {
+		args = pretty.Bytes()
+	}
+	b.WriteString("\n\narguments:\n")
+	b.Write(args)
+	return b.String()
+}
+
+// currentTool lists the connection's tools (a call of its own, logged as one) and returns tool as the server lists
+// it now. The listing serves the call, which has passed its own scope check: it needs no scope of its own (an agent
+// with ops:write alone can call a tool it may not list).
+func (r *run) currentTool(ctx context.Context, conn core.ConnectionRef, tool string) (MCPTool, error) {
+	list, err := r.p.listTools(ctx, MCPListRequest{Principal: r.pr, Connection: string(conn.ID)}, true)
+	if err != nil {
+		return MCPTool{}, err
+	}
+	for _, t := range list.Tools {
+		if t.Name == tool {
+			return t, nil
+		}
+	}
+	return MCPTool{}, kelso.New(problem.NotFound, "the server lists no tool "+tool)
+}
+
+// approvedMCP prepares an approved tool call's run: the connection must still be visible, the call must classify
+// as it did when it was held (a pin, a pattern or the manifest may have changed since), and a pinned tool's pin
+// must be the definition the approval bound. It then runs as the one call the approver saw.
+func (r *run) approvedMCP(ctx context.Context, cl core.Claimed) (core.RunRequest, error) {
+	r.enter(StepResolve)
+	if cl.Descriptor.Op == nil || cl.Descriptor.MCP == nil {
+		return core.RunRequest{}, kelso.New(problem.NotFound, "op")
+	}
+	conn, m, err := r.mcpConnection(ctx, string(cl.Descriptor.Connection.ID))
+	if err != nil {
+		return core.RunRequest{}, err
+	}
+	r.enter(StepDescribe)
+	var in mcpInput
+	if err := json.Unmarshal(cl.Input, &in); err != nil {
+		return core.RunRequest{}, kelso.New(problem.InvalidInput, "input")
+	}
+	held, _ := manifest.ParseToolHash(cl.Descriptor.MCP.DefinitionHash)
+	if _, err := r.describeMCP(ctx, conn, m, in.Tool, in.Arguments, held); err != nil {
+		return core.RunRequest{}, err
+	}
+	if !sameClass(*r.desc.Op, *cl.Descriptor.Op) {
+		return core.RunRequest{}, kelso.New(problem.Conflict, "the tool classifies differently than when it was approved")
+	}
+	if r.desc.MCP.DefinitionHash != cl.Descriptor.MCP.DefinitionHash {
+		return core.RunRequest{}, kelso.New(problem.DefinitionChanged, "the tool was pinned again since it was approved")
+	}
+	if !bytes.Equal(r.mcp.AH, cl.RH) {
+		return core.RunRequest{}, kelso.New(problem.Conflict, "the call is not the one that was approved")
+	}
+	r.desc, r.summary = cl.Descriptor, cl.Approval.Summary
+	if cl.Decision.Outcome != core.OutcomeAllow {
+		return core.RunRequest{}, denial(cl.Decision)
+	}
+	return core.RunRequest{Call: r.call, Descriptor: cl.Descriptor, Decision: cl.Decision, Def: r.def,
+		Input: cl.Input, DH: r.dh, Approval: r.approval, MCP: r.mcp}, nil
+}
+
+// ListMCPTools lists a connection's vendor tools: one read of the server's tool definitions under its own call,
+// decided and logged as one. Each definition is screened like a tool's answer (a description is text the server
+// wrote: injection in it is marked, filtered content removed); its hash, pin state and class are kelso's.
+func (p *Pipeline) ListMCPTools(ctx context.Context, req MCPListRequest) (MCPToolList, error) {
+	return p.listTools(ctx, req, false)
+}
+
+// listTools is ListMCPTools; forCall marks the listing a tool call makes for itself (currentTool), which the call's
+// own scope check covers.
+func (p *Pipeline) listTools(ctx context.Context, req MCPListRequest, forCall bool) (MCPToolList, error) {
+	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: req.Principal}
+	ctx = core.WithCall(ctx, r.call)
+	return r.listMCP(ctx, req, forCall)
+}
+
+func (r *run) listMCP(ctx context.Context, req MCPListRequest, forCall bool) (MCPToolList, error) {
+	p := r.p
+	r.enter(StepAuthenticate)
+	if r.pr.ID == "" || r.pr.Workspace == "" {
+		return MCPToolList{}, r.refuse(ctx, kelso.New(problem.Unauthenticated, ""))
+	}
+	r.desc.Tier = core.TierMCP
+	if !forCall && !r.pr.HasScope(core.ScopeOpsRead) && !r.pr.HasScope(core.ScopeAdminConnections) &&
+		!r.pr.HasScope(core.ScopeAdminPersonalConnections) {
+		return MCPToolList{}, r.refuse(ctx, kelso.New(problem.InsufficientScope, core.ScopeOpsRead))
+	}
+	r.enter(StepResolve)
+	conn, m, err := r.mcpConnection(ctx, req.Connection)
+	if err != nil {
+		return MCPToolList{}, r.refuse(ctx, err)
+	}
+	r.enter(StepDescribe)
+	if _, err := r.describeMCP(ctx, conn, m, manifest.ToolsList, json.RawMessage(`{}`), nil); err != nil {
+		return MCPToolList{}, r.refuse(ctx, err)
+	}
+	// A listing is a known read of the server's definitions, whatever the pins say.
+	op := core.OpRef{ID: mcpListOp, Version: 1, Kind: manifest.KindRead, Risk: 1, Effects: []string{},
+		Wire: manifest.WireSingle, ClassifiedBy: manifest.ByOp}
+	r.desc.Op = &op
+	r.desc.MCP.Class = manifest.KindRead
+	r.def.Op.Kind, r.def.Op.Risk, r.def.Op.Effects = op.Kind, op.Risk, op.Effects
+	r.summary = SafeSummary("MCP tools/list")
+	r.mcp.TDH = make([]byte, 32)
+	r.enter(StepDecide)
+	r.decision = p.cfg.Policy.Decide(ctx, r.desc, core.DecisionContext{})
+	r.decided = true
+	if r.decision.Outcome != core.OutcomeAllow {
+		// A listing is never held: reads of this connection must be allowed to see its tools.
+		return MCPToolList{}, r.refuse(ctx, denial(r.decision))
+	}
+	var pins map[string][]byte
+	if p.cfg.Pins != nil {
+		if pins, err = p.cfg.Pins.Pins(ctx, r.pr.Workspace, conn); err != nil && kelso.CodeOf(err) != problem.NotFound {
+			return MCPToolList{}, r.refuse(ctx, err)
+		}
+	}
+	var owner []manifest.Pattern
+	if p.cfg.Patterns != nil {
+		if owner, err = p.cfg.Patterns.Patterns(ctx, r.pr.Workspace, conn); err != nil && kelso.CodeOf(err) != problem.NotFound {
+			return MCPToolList{}, r.refuse(ctx, err)
+		}
+	}
+	var tools []MCPTool
+	r.shape = func(out json.RawMessage) (json.RawMessage, error) {
+		var res struct {
+			Tools []json.RawMessage `json:"tools"`
+		}
+		if err := json.Unmarshal(out, &res); err != nil {
+			return nil, kelso.New(problem.UnknownOutcome, "the tool list doesn't parse")
+		}
+		defs := make([]json.RawMessage, 0, len(res.Tools))
+		for _, def := range res.Tools {
+			// Only the hashed part of a definition is shown (manifest.ToolDefinition): what the agent and the
+			// reviewer read is what the pin covers.
+			def, name, err := manifest.ToolDefinition(def)
+			if err != nil || !manifest.ValidToolName(name) {
+				continue // a tool kelso can't name can't be called
+			}
+			h, err := manifest.ToolDefinitionHash(def)
+			if err != nil {
+				continue
+			}
+			t := MCPTool{Name: name, DefinitionHash: manifest.ToolHashString(h), Pin: PinUnpinned}
+			cls := m.ClassifyTool(name, owner)
+			t.Class = MCPToolClass{Kind: cls.Kind, Risk: mcpOpRef(cls).Risk, Effects: append([]string{}, cls.Effects...), By: cls.By}
+			if cls.By == manifest.ByPattern && len(cls.Ops) > 0 {
+				t.Class.Pattern = cls.Ops[0]
+			}
+			if pin, ok := pins[name]; ok {
+				t.PinnedHash = manifest.ToolHashString(pin)
+				t.Pin = PinChanged
+				if bytes.Equal(pin, h) {
+					t.Pin = PinPinned
+					t.Known = cls.By != manifest.ByDefault
+				}
+			}
+			tools = append(tools, t)
+			defs = append(defs, def)
+		}
+		return json.Marshal(defs)
+	}
+	r.wrap = func(screened json.RawMessage) (json.RawMessage, error) {
+		var defs []json.RawMessage
+		if err := json.Unmarshal(screened, &defs); err != nil || len(defs) != len(tools) {
+			return nil, kelso.New(problem.Internal, "screened tool list")
+		}
+		for i := range tools {
+			tools[i].Definition = defs[i]
+		}
+		if tools == nil {
+			tools = []MCPTool{}
+		}
+		return json.Marshal(MCPToolList{Connection: string(conn.ID), Server: m.MCP.URL, Tools: tools})
+	}
+	resp, err := r.execute(ctx, core.RunRequest{Call: r.call, Descriptor: r.desc, Decision: r.decision, Def: r.def,
+		Input: r.input, DH: r.dh, MCP: r.mcp})
+	if err != nil {
+		return MCPToolList{}, err
+	}
+	var list MCPToolList
+	if err := json.Unmarshal(resp.Output, &list); err != nil {
+		return MCPToolList{}, kelso.New(problem.Internal, "tool list")
+	}
+	return list, nil
+}
+
+// mcpFields are a tool call's audit fields: the class, the tool, its definition hash and the arguments hash, never
+// the arguments.
+func (r *run) mcpFields(f map[string]any) {
+	f["tier"] = string(core.TierMCP)
+	f["op"] = manifest.ToolOp // what audit reconciliation reads as the receipt's tier (pkg/tlog EntryOp)
+	if o := r.desc.Op; o != nil {
+		c := map[string]any{"by": o.ClassifiedBy, "kind": o.Kind, "risk": o.Risk, "effects": nonNil(o.Effects)}
+		if o.ClassifiedBy != manifest.ByDefault {
+			c["id"] = o.ID
+		}
+		f["class"] = c
+	}
+	if m := r.desc.MCP; m != nil {
+		mf := map[string]any{"server": m.Server, "tool": m.Tool}
+		if m.DefinitionHash != "" {
+			mf["definition_hash"] = m.DefinitionHash
+		}
+		if r.mcp != nil && len(r.mcp.AH) == 32 {
+			mf["arguments_hash"] = hex.EncodeToString(r.mcp.AH)
+		}
+		f["mcp"] = mf
+	}
+}
+
+// mcpFieldMap is the field map of a tool's answer and of tool definitions: every string runs through the detectors
+// whatever its length, and long text is free text (the injection layer marks it), as for a raw response.
+func mcpFieldMap() *manifest.ContentMap { return &manifest.ContentMap{AllStrings: true} }
+
+// mcpResultFieldMap is the field map of a tool's answer: mcpFieldMap, and its binaries (every blob, the data of
+// image and audio content or of a block with a mimeType; manifest.MCPAnswerEncoded) are encoded fields, as a raw response's binary body
+// is: what decodes to text is screened, and what doesn't is withheld under a never_pass lock of the connection,
+// else passed and listed unscreened (the session's taint goes high). The files rules have checked them before
+// (opruntime checkMCPBinaries).
+func mcpResultFieldMap() *manifest.ContentMap {
+	fm := mcpFieldMap()
+	fm.Encoded = manifest.MCPAnswerEncoded()
+	return fm
+}
+
+// mcpToolFailed reports whether a tool call's answer is a tool error: the server's result says isError: true (MCP
+// tools/call), or the server answered with a JSON-RPC error.
+func mcpToolFailed(out json.RawMessage) bool {
+	var a struct {
+		Result *struct {
+			IsError bool `json:"isError"`
+		} `json:"result"`
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(out, &a) != nil {
+		return false
+	}
+	return a.Result != nil && a.Result.IsError || len(a.Error) > 0 && string(a.Error) != "null"
+}

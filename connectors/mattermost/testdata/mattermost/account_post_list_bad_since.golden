@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.since: does not match the pattern ^[0-9]+$"
+  },
+  "input": {
+    "since": "yesterday"
+  },
+  "op": "mattermost.account.post.list@1",
+  "requests": []
+}

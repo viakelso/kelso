@@ -1,0 +1,33 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "ts": "1768469999.000001"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "thread_not_found",
+    "status": 200
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "ts": "1768469999.000001"
+  },
+  "op": "slack.thread.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.replies?channel=C0KELSOGEN&limit=50&ts=1768469999.000001"
+    }
+  ],
+  "summary": "Read the thread of message 1768469999.000001 in Slack channel C0KELSOGEN",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ],
+    "ts": [
+      "1768469999.000001"
+    ]
+  }
+}

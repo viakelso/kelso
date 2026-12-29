@@ -1,0 +1,167 @@
+{
+  "mattermost.post.created": {
+    "op": "mattermost.post.list@1",
+    "subject": {
+      "id": "the post's 26-character id",
+      "args": { "channel_id": "{args.channel_id}", "post_id": "/id" },
+      "ops": ["mattermost.post.get", "mattermost.post.react", "mattermost.post.update", "mattermost.thread.get"]
+    },
+    "request": {
+      "method": "GET",
+      "path": "/channels/{args.channel_id}/posts",
+      "query": { "since": "{cursor.since}" }
+    },
+    "cursor": { "kind": "since", "from": "/posts/*/update_at", "overlap_s": 5, "render": "unix_ms", "start_s": 300 },
+    "item": { "list": "/posts", "order": "/order", "id": "/id", "version": "/create_at", "version_order": "fixed" },
+    "pages": { "style": "none", "max": 1 },
+    "cadence": { "min_s": 10, "default_s": 20, "max_s": 24 },
+    "events": { "message.created": "chat" },
+    "requests_per_poll": 1,
+    "rate_group": "rest",
+    "stream": "mattermost.websocket",
+    "stream_match": { "targets": { "channel_id": "/broadcast/channel_id" }, "where": { "pointer": "/event", "types": ["posted"] } }
+  },
+  "mattermost.post.mentioned": {
+    "op": "mattermost.post.list@1",
+    "subject": {
+      "id": "the post's 26-character id",
+      "args": { "channel_id": "{args.channel_id}", "post_id": "/id" },
+      "ops": ["mattermost.post.get", "mattermost.post.react", "mattermost.post.update", "mattermost.thread.get"]
+    },
+    "request": {
+      "method": "GET",
+      "path": "/channels/{args.channel_id}/posts",
+      "query": { "since": "{cursor.since}" }
+    },
+    "cursor": { "kind": "since", "from": "/posts/*/update_at", "overlap_s": 5, "render": "unix_ms", "start_s": 300 },
+    "item": { "list": "/posts", "order": "/order", "id": "/id", "version": "/create_at", "version_order": "fixed" },
+    "pages": { "style": "none", "max": 1 },
+    "cadence": { "min_s": 10, "default_s": 20, "max_s": 24 },
+    "events": { "message.created": "chat" },
+    "requests_per_poll": 1,
+    "rate_group": "rest",
+    "stream": "mattermost.websocket",
+    "stream_match": { "targets": { "channel_id": "/broadcast/channel_id" }, "where": { "pointer": "/event", "types": ["posted"] } }
+  },
+  "mattermost.post.dm_created": {
+    "op": "mattermost.account.post.list@1",
+    "subject": {
+      "id": "the post's 26-character id",
+      "args": { "channel_id": "/channel_id", "post_id": "/id" },
+      "ops": ["mattermost.post.get", "mattermost.post.react", "mattermost.post.update", "mattermost.thread.get"]
+    },
+    "request": {
+      "method": "GET",
+      "path": "/channels/{args.channel_id}/posts",
+      "query": { "since": "{cursor.since}" }
+    },
+    "each": {
+      "request": { "method": "GET", "path": "/users/me/channels" },
+      "list": "",
+      "id": "/id",
+      "arg": "channel_id",
+      "into": "/channel_id",
+      "max": 4,
+      "pages": { "style": "none", "max": 1 },
+      "where": { "pointer": "/type", "types": ["D", "G"] },
+      "at": "/last_post_at"
+    },
+    "cursor": { "kind": "since", "from": "/posts/*/update_at", "overlap_s": 5, "render": "unix_ms", "start_s": 300 },
+    "item": { "list": "/posts", "order": "/order", "id": "/id", "version": "/create_at", "version_order": "fixed" },
+    "pages": { "style": "none", "max": 1 },
+    "cadence": { "min_s": 10, "default_s": 20, "max_s": 22 },
+    "events": { "message.created": "chat" },
+    "requests_per_poll": 5,
+    "rate_group": "rest",
+    "stream": "mattermost.websocket",
+    "stream_match": { "targets": {}, "where": { "pointer": "/data/channel_type", "types": ["D", "G"] } }
+  },
+  "mattermost.post.mention_created": {
+    "op": "mattermost.account.post.list@1",
+    "subject": {
+      "id": "the post's 26-character id",
+      "args": { "channel_id": "/channel_id", "post_id": "/id" },
+      "ops": ["mattermost.post.get", "mattermost.post.react", "mattermost.post.update", "mattermost.thread.get"]
+    },
+    "request": {
+      "method": "GET",
+      "path": "/channels/{args.channel_id}/posts",
+      "query": { "since": "{cursor.since}" }
+    },
+    "each": {
+      "request": { "method": "GET", "path": "/users/me/channels" },
+      "list": "",
+      "id": "/id",
+      "arg": "channel_id",
+      "into": "/channel_id",
+      "max": 4,
+      "pages": { "style": "none", "max": 1 },
+      "at": "/last_post_at"
+    },
+    "cursor": { "kind": "since", "from": "/posts/*/update_at", "overlap_s": 5, "render": "unix_ms", "start_s": 300 },
+    "item": { "list": "/posts", "order": "/order", "id": "/id", "version": "/create_at", "version_order": "fixed" },
+    "pages": { "style": "none", "max": 1 },
+    "cadence": { "min_s": 10, "default_s": 20, "max_s": 22 },
+    "events": { "message.created": "chat" },
+    "requests_per_poll": 5,
+    "rate_group": "rest",
+    "stream": "mattermost.websocket",
+    "stream_match": { "targets": {}, "where": { "pointer": "/event", "types": ["posted"] } }
+  },
+  "mattermost.post.changed": {
+    "op": "mattermost.post.list@1",
+    "subject": {
+      "id": "the post's 26-character id",
+      "args": { "channel_id": "{args.channel_id}", "post_id": "/id" },
+      "ops": ["mattermost.post.get", "mattermost.post.react", "mattermost.post.update", "mattermost.thread.get"]
+    },
+    "request": {
+      "method": "GET",
+      "path": "/channels/{args.channel_id}/posts",
+      "query": { "since": "{cursor.since}" }
+    },
+    "cursor": { "kind": "since", "from": "/posts/*/update_at", "overlap_s": 5, "render": "unix_ms", "start_s": 300 },
+    "item": { "list": "/posts", "order": "/order", "id": "/id", "version": "/update_at", "version_order": "equality" },
+    "pages": { "style": "none", "max": 1 },
+    "cadence": { "min_s": 10, "default_s": 20, "max_s": 24 },
+    "events": { "message.edited": "chat", "message.deleted": "chat", "message.reacted": "chat" },
+    "deletions": true,
+    "requests_per_poll": 1,
+    "rate_group": "rest",
+    "stream": "mattermost.websocket",
+    "stream_match": { "targets": { "channel_id": "/broadcast/channel_id" }, "where": { "pointer": "/event", "types": ["post_edited", "post_deleted", "reaction_added", "reaction_removed"] } }
+  },
+  "mattermost.post.account_changed": {
+    "op": "mattermost.account.post.list@1",
+    "subject": {
+      "id": "the post's 26-character id",
+      "args": { "channel_id": "/channel_id", "post_id": "/id" },
+      "ops": ["mattermost.post.get", "mattermost.post.react", "mattermost.post.update", "mattermost.thread.get"]
+    },
+    "request": {
+      "method": "GET",
+      "path": "/channels/{args.channel_id}/posts",
+      "query": { "since": "{cursor.since}" }
+    },
+    "each": {
+      "request": { "method": "GET", "path": "/users/me/channels" },
+      "list": "",
+      "id": "/id",
+      "arg": "channel_id",
+      "into": "/channel_id",
+      "max": 4,
+      "pages": { "style": "none", "max": 1 },
+      "at": "/last_post_at"
+    },
+    "cursor": { "kind": "since", "from": "/posts/*/update_at", "overlap_s": 5, "render": "unix_ms", "start_s": 300 },
+    "item": { "list": "/posts", "order": "/order", "id": "/id", "version": "/update_at", "version_order": "equality" },
+    "pages": { "style": "none", "max": 1 },
+    "cadence": { "min_s": 10, "default_s": 20, "max_s": 22 },
+    "events": { "message.edited": "chat", "message.deleted": "chat", "message.reacted": "chat" },
+    "deletions": true,
+    "requests_per_poll": 5,
+    "rate_group": "rest",
+    "stream": "mattermost.websocket",
+    "stream_match": { "targets": {}, "where": { "pointer": "/event", "types": ["post_edited", "post_deleted", "reaction_added", "reaction_removed"] } }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "args": {
+    "text": "hi",
+    "user": "U0KELSOBOT"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "kit",
+    "message": "no direct conversation with this user yet: open one with slack.dm.open, then post again"
+  },
+  "input": {
+    "text": "hi",
+    "user": "U0KELSOBOT"
+  },
+  "op": "slack.dm.message.post@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.list?limit=1000&types=im"
+    }
+  ],
+  "summary": "Send a Slack direct message to user U0KELSOBOT: \"hi\"",
+  "targets": {
+    "user": [
+      "U0KELSOBOT"
+    ]
+  }
+}

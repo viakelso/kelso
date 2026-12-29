@@ -1,0 +1,53 @@
+{
+  "args": {
+    "calendar": "primary",
+    "event": "evreview02",
+    "send_updates": "none"
+  },
+  "input": {
+    "calendar": "primary",
+    "event": "evreview02",
+    "send_updates": "none"
+  },
+  "op": "google.calendar.event.delete@1",
+  "outputs": [
+    {
+      "deleted": true
+    }
+  ],
+  "preview": {
+    "before": "Title: Design review\nWhen: 2026-01-16T14:00:00Z to 2026-01-16T15:00:00Z\nAttendees: partner@outside.example.net, alice.tester@example.com\n\nAgenda:\n1. Watches\n2. Taint",
+    "risk_notes": [
+      "1 attendee(s) get no cancellation by mail.",
+      "This account is not the organizer (partner@outside.example.net): the event leaves this calendar; the organizer's event stays.",
+      "The calendar keeps deleted events in its bin for 30 days, where they can be restored."
+    ],
+    "text": "Deletes this event:\nTitle: Design review\nWhen: 2026-01-16T14:00:00Z to 2026-01-16T15:00:00Z\nAttendees: partner@outside.example.net, alice.tester@example.com\n\nAgenda:\n1. Watches\n2. Taint"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evreview02"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evreview02"
+    },
+    {
+      "header": {
+        "If-Match": "\"3180000000000015\""
+      },
+      "method": "DELETE",
+      "status": 204,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evreview02?sendUpdates=none"
+    }
+  ],
+  "summary": "Delete event evreview02 of calendar primary in work (cancellation mail: none, to –)",
+  "targets": {
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

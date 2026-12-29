@@ -1,0 +1,23 @@
+{
+  "args": {
+    "jql": "labels = bug ORDER BY key",
+    "project": "10000"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "jql: ORDER BY is not allowed; use the order input"
+  },
+  "input": {
+    "jql": "labels = bug ORDER BY key",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.search@1",
+  "requests": [],
+  "summary": "Search Jira issues (project 10000, involvement –): \"labels = bug ORDER BY key\"",
+  "targets": {
+    "project": [
+      "10000"
+    ]
+  }
+}

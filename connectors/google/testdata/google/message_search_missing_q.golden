@@ -1,0 +1,10 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.q: is required"
+  },
+  "input": {},
+  "op": "google.message.search@1",
+  "requests": []
+}

@@ -1,0 +1,31 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000003"
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000003"
+  },
+  "op": "mattermost.channel.get@1",
+  "outputs": [
+    {
+      "display_name": "Off-Topic",
+      "id": "kelsochan00000000000000003",
+      "name": "off-topic",
+      "team_id": "kelsoteam00000000000000001",
+      "type": "public"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/channels/kelsochan00000000000000003"
+    }
+  ],
+  "summary": "Read Mattermost channel kelsochan00000000000000003",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000003"
+    ]
+  }
+}

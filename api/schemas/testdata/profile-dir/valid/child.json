@@ -1,0 +1,1 @@
+{"version":1,"name":"acme-ro","kind":"child","child":{"parent":"acme","connections":{"jira-acme":"con_jiraaaaaaaaaaaaaaaaaaaaaaa","github-acme":"con_7h2kaaaaaaaaaaaaaaaaaaaaaa"},"session":{"wsid":"ws_abcdefghijklmnopqrstuvwxyz","parent_login_id":"q3xG7m2Kp9vR4tL8wZ1nAa","created_at":"2026-12-08T09:00:00Z"}}}

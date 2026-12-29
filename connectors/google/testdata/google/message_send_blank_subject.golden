@@ -1,0 +1,32 @@
+{
+  "args": {
+    "body": "y",
+    "subject": " ",
+    "to": [
+      "ann@example.com"
+    ]
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.subject: must not be blank"
+  },
+  "input": {
+    "body": "y",
+    "subject": " ",
+    "to": [
+      "ann@example.com"
+    ]
+  },
+  "op": "google.message.send@1",
+  "requests": [],
+  "summary": "Send mail from work to ann@example.com cc – bcc –: \"–\"",
+  "targets": {
+    "recipient": [
+      "ann@example.com"
+    ],
+    "to": [
+      "ann@example.com"
+    ]
+  }
+}

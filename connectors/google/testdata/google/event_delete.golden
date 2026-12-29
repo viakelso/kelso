@@ -1,0 +1,50 @@
+{
+  "args": {
+    "calendar": "primary",
+    "event": "evholiday04"
+  },
+  "input": {
+    "calendar": "primary",
+    "event": "evholiday04"
+  },
+  "op": "google.calendar.event.delete@1",
+  "outputs": [
+    {
+      "deleted": true
+    }
+  ],
+  "preview": {
+    "before": "Title: Holiday\nWhen: 2026-01-19 (all day) to 2026-01-21 (all day)\n",
+    "risk_notes": [
+      "Mails nobody.",
+      "The calendar keeps deleted events in its bin for 30 days, where they can be restored."
+    ],
+    "text": "Deletes this event:\nTitle: Holiday\nWhen: 2026-01-19 (all day) to 2026-01-21 (all day)\n"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evholiday04"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evholiday04"
+    },
+    {
+      "header": {
+        "If-Match": "\"3180000000000010\""
+      },
+      "method": "DELETE",
+      "status": 204,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evholiday04?sendUpdates=none"
+    }
+  ],
+  "summary": "Delete event evholiday04 of calendar primary in work (cancellation mail: –, to –)",
+  "targets": {
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

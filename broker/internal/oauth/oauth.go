@@ -1,0 +1,570 @@
+// Package oauth runs OAuth 2 at the broker (06 OAuth apps and callback routing, 06 Putting a credential in):
+//
+//   - oauth.begin creates the state "<broker id>.<connection id>.<random 128 bit>" and a PKCE (S256) verifier, keeps
+//     both for StateTTL, and returns the authorization URL. The gateway (or the local operator, `kelso-broker oauth
+//     start`) sends the user there; the provider redirects to the gateway's callback, which routes the code back to
+//     this broker by the state.
+//   - oauth.complete accepts a code only for a state this broker holds, unexpired, for that connection and slot, and
+//     consumes it. It exchanges the code at the manifest's token URL, which must lie inside the connection's "oauth"
+//     fence, with the verifier and the app's client secret, and commits the tokens through state.CommitCredential:
+//     the identity probe and the account pin and index decide whether they are stored.
+//   - Refresh renews an access token inside the broker, single-flight per credential, and commits the rotated tokens
+//     before they are used (store.CommitRotated); a refresh whose commit failed is committed first on the next call,
+//     never renewed again.
+//
+// The app (client id and secret) lives in the connection's "app" slot, set only by the local operator. Because a
+// code is useless without the secret and the verifier, a gateway that sees the code can't exchange it. The broker
+// always uses PKCE and only confidential clients (an app credential always has a secret).
+//
+// Nothing this package returns or logs carries a token, a code, a verifier or the client secret.
+package oauth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/gatewayid"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/netguard"
+)
+
+// Limits.
+const (
+	// StateTTL is how long an authorization may take (06: pending state values ≤ 10 min).
+	StateTTL = 10 * time.Minute
+	// MaxPending bounds the authorizations waiting for their callback, broker-wide.
+	MaxPending = 1024
+	// MaxPendingPerConnection bounds them per connection, so one connection can't fill the table.
+	MaxPendingPerConnection = 16
+	// RefreshSkew renews an access token that expires within this time before it is used (06: 60 s).
+	RefreshSkew = 60 * time.Second
+)
+
+// Config configures New.
+type Config struct {
+	State    *state.State
+	BrokerID string
+	// RedirectURI is the gateway's callback, "https://<gateway>/oauth/callback", registered with the app. The
+	// gateway names its own in Welcome (SetRedirectURI), which wins: it differs from the tunnel origin's when the
+	// tunnel has its own listener.
+	RedirectURI string
+	// HTTP sends token requests. It must dial through the netguard dialer and refuse redirects (outbound.Client).
+	HTTP      *http.Client
+	UserAgent string
+	Now       func() time.Time
+}
+
+// Manager runs the authorization code flow and refreshes. It is safe for concurrent use.
+type Manager struct {
+	c Config
+
+	mu      sync.Mutex
+	pending map[string]pendingAuth // state → authorization
+	// reserved counts, by connection, the room a sign-in took before registering a client (reserve), until it adds
+	// its authorization or gives up; capacity counts it with the pending ones.
+	reserved  map[string]int
+	nreserved int
+	redirect  string // the redirect URI Begin names now (Config.RedirectURI, then SetRedirectURI)
+
+	flights sync.Map // credential key → *flight
+}
+
+type pendingAuth struct {
+	con, slot, source string
+	verifier          string
+	scopes            []string
+	expires           time.Time
+	variant           string  // the auth variant's id (chooseVariant); Complete refuses if the manifest lost it
+	redirect          string  // the redirect URI the authorization request named; the code exchange names it again
+	client            *Client // an MCP server's own sign-in (mcp.go): the client it registered; nil otherwise
+	// issuer is the authorization server an MCP sign-in discovered (its metadata's issuer), for the authorization
+	// response's iss (RFC 9207); issRequired: that server says it always sends iss.
+	issuer      string
+	issRequired bool
+}
+
+// New returns a Manager.
+func New(c Config) (*Manager, error) {
+	if c.State == nil || c.BrokerID == "" || c.HTTP == nil {
+		return nil, errors.New("oauth: state, broker id and http client are required")
+	}
+	if !CallbackURL(c.RedirectURI) {
+		return nil, errors.New("oauth: the redirect uri must be the gateway's https callback")
+	}
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	if c.UserAgent == "" {
+		c.UserAgent = "kelso-broker"
+	}
+	return &Manager{c: c, pending: map[string]pendingAuth{}, redirect: c.RedirectURI}, nil
+}
+
+// CallbackPath is the path of the gateway's OAuth callback.
+const CallbackPath = "/oauth/callback"
+
+// CallbackURL reports whether u is a gateway OAuth callback URL: a canonical https origin (gatewayid.CanonicalOrigin:
+// lower-case host, no default port) followed by CallbackPath, nothing else. The provider compares the redirect URI
+// with the app's registered ones as strings, so the broker sends only this one shape.
+func CallbackURL(u string) bool {
+	origin, ok := strings.CutSuffix(u, CallbackPath)
+	if !ok {
+		return false
+	}
+	c, err := gatewayid.CanonicalOrigin(origin)
+	return err == nil && c == origin
+}
+
+// SetRedirectURI sets the redirect URI later authorizations name: the gateway's callback as its Welcome names it.
+// It reports whether u was taken (a CallbackURL). Authorizations already begun keep theirs.
+func (m *Manager) SetRedirectURI(u string) bool {
+	if !CallbackURL(u) {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.redirect = u
+	return true
+}
+
+// RedirectURI returns the redirect URI the next authorization names.
+func (m *Manager) RedirectURI() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.redirect
+}
+
+// Begun is the result of Begin: metadata only.
+type Begun struct {
+	AuthorizeURL string
+	State        string
+	ClientID     string
+	Scopes       []string
+}
+
+func refusal(code, reason string) error { return &grant.Error{Code: code, Reason: reason} }
+
+// dropCovered drops each scope entry that another entry covers. A manifest entry may be a comma-separated scope
+// set for a service that takes its scope parameter comma-separated (Linear: "read" and "read,write"); entries are
+// joined with spaces, so asking for both would send "read read,write", which such a service reads as the scopes
+// "read read" and "write". An entry covers another when it has more comma-separated scopes and every one of the
+// other's is among them, so the request carries "read,write" alone. Entries without commas cover only an equal entry, which Compact already
+// removed.
+func dropCovered(scopes []string) []string {
+	parts := func(s string) []string { return strings.Split(s, ",") }
+	covers := func(a, b string) bool {
+		pa, pb := parts(a), parts(b)
+		return len(pa) > len(pb) && !slices.ContainsFunc(pb, func(x string) bool { return !slices.Contains(pa, x) })
+	}
+	return slices.DeleteFunc(slices.Clone(scopes), func(b string) bool {
+		return slices.ContainsFunc(scopes, func(a string) bool { return covers(a, b) })
+	})
+}
+
+// Begin starts an authorization for a connection's slot ("default" when empty). scopes must be within the
+// manifest's list; none means all of them. An entry another requested entry covers is dropped (dropCovered).
+// variant names the manifest's oauth2 auth variant to run; empty runs the first whose scopes hold every requested
+// scope (chooseVariant). source is state.SourceTunnel or state.SourceLocal.
+func (m *Manager) Begin(ctx context.Context, con, slot string, scopes []string, variant, source string) (Begun, error) {
+	slot = slotOf(slot)
+	if rec, mf, err := m.record(con, slot); err != nil {
+		return Begun{}, err
+	} else if ownMCPSlot(mf.Manifest, slot) {
+		if variant != "" {
+			return Begun{}, refusal(grant.RefusalRequestMismatch, "the MCP server's own sign-in has no variants")
+		}
+		return m.beginMCP(ctx, rec, mf, slot, scopes, source)
+	}
+	_, mf, o, err := m.lookup(con, slot)
+	if err != nil {
+		return Begun{}, err
+	}
+	variant, o, ok := chooseVariant(mf.Manifest, variant, scopes, o) // token_at.go
+	if !ok {
+		return Begun{}, refusal(grant.RefusalRequestMismatch, "no such OAuth variant")
+	}
+	clientID, ok := m.appClientID(con)
+	if !ok {
+		return Begun{}, refusal(grant.RefusalChangeRequired, "no OAuth app in the app slot; set it on the broker host")
+	}
+	if len(scopes) == 0 {
+		scopes = slices.Clone(o.Scopes)
+	}
+	if len(scopes) > 64 {
+		return Begun{}, refusal(grant.RefusalRequestMismatch, "too many scopes")
+	}
+	for _, s := range scopes {
+		if !slices.Contains(o.Scopes, s) {
+			return Begun{}, refusal(grant.RefusalRequestMismatch, "scope outside the manifest's list")
+		}
+	}
+	scopes = dropCovered(slices.Compact(slices.Sorted(slices.Values(scopes))))
+	au, err := netguard.ParseURL(o.AuthorizeURL)
+	if err != nil {
+		return Begun{}, refusal(grant.RefusalRequestMismatch, "manifest authorize url")
+	}
+	st := m.c.BrokerID + "." + con + "." + random(16)
+	verifier := random(32)
+	sum := sha256.Sum256([]byte(verifier))
+	q, err := url.ParseQuery(au.RawQuery)
+	if err != nil {
+		return Begun{}, refusal(grant.RefusalRequestMismatch, "manifest authorize url")
+	}
+	redirect := m.RedirectURI()
+	own := url.Values{"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {redirect},
+		scopeParam(o): {strings.Join(scopes, " ")}, "state": {st},
+		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}
+	for k, v := range own {
+		q[k] = v
+	}
+	// The other scope parameter, if the manifest's authorize URL carries one, would ask for scopes nobody checked.
+	for _, k := range []string{manifest.ScopeParamScope, manifest.ScopeParamUser} {
+		if _, mine := own[k]; !mine {
+			q.Del(k)
+		}
+	}
+	// Extra parameters the manifest asks for (Google: access_type=offline, prompt=consent), only the allowed keys
+	// and values, never replacing one of the broker's own.
+	for k, v := range o.AuthorizeParams {
+		if _, mine := own[k]; mine || !slices.Contains(manifest.AuthorizeParamsAllowed[k], v) {
+			continue
+		}
+		q.Set(k, v)
+	}
+	au.RawQuery = q.Encode()
+	if err := m.addPending(st, pendingAuth{con: con, slot: slot, source: source, verifier: verifier, scopes: scopes,
+		variant: variant, redirect: redirect}, nil); err != nil {
+		return Begun{}, err
+	}
+	return Begun{AuthorizeURL: au.String(), State: st, ClientID: clientID, Scopes: scopes}, nil
+}
+
+// addPending keeps an authorization for its callback, until StateTTL, within MaxPending and MaxPendingPerConnection.
+// With a reservation (reserve) for its connection, it takes that room instead: the check was made when it was taken.
+func (m *Manager) addPending(st string, p pendingAuth, r *reservation) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r != nil && r.con == p.con && !r.done {
+		r.done = true
+		m.unreserveLocked(r.con)
+	} else if err := m.capacityLocked(p.con); err != nil {
+		return err
+	}
+	p.expires = m.c.Now().Add(StateTTL)
+	m.pending[st] = p
+	return nil
+}
+
+// reservation is room for one authorization of a connection, taken before a sign-in asks the server anything.
+type reservation struct {
+	m    *Manager
+	con  string
+	done bool // added (addPending) or released; guarded by m.mu
+}
+
+// reserve takes room for one authorization of con, or refuses (rate_limited) while as many are in flight as allowed,
+// counting the ones other sign-ins reserved. The check and the reservation are one step, so two sign-ins that begin
+// together can't both pass it and both register a client with the server: one is refused before it asks anything.
+// The caller adds its authorization with the reservation (addPending) or releases it.
+func (m *Manager) reserve(con string) (*reservation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.capacityLocked(con); err != nil {
+		return nil, err
+	}
+	if m.reserved == nil {
+		m.reserved = map[string]int{}
+	}
+	m.reserved[con]++
+	m.nreserved++
+	return &reservation{m: m, con: con}, nil
+}
+
+// release gives the room back unless addPending took it.
+func (r *reservation) release() {
+	r.m.mu.Lock()
+	defer r.m.mu.Unlock()
+	if !r.done {
+		r.done = true
+		r.m.unreserveLocked(r.con)
+	}
+}
+
+func (m *Manager) unreserveLocked(con string) {
+	m.nreserved--
+	if m.reserved[con]--; m.reserved[con] <= 0 {
+		delete(m.reserved, con)
+	}
+}
+
+// capacityLocked refuses (rate_limited) a new authorization for con while as many are in flight as allowed, the
+// reserved ones included, with m.mu held; it drops expired authorizations first.
+func (m *Manager) capacityLocked(con string) error {
+	now := m.c.Now()
+	n := 0
+	for k, q := range m.pending {
+		if !now.Before(q.expires) {
+			if q.client != nil {
+				clear(q.client.Secret)
+			}
+			delete(m.pending, k)
+		} else if q.con == con {
+			n++
+		}
+	}
+	if len(m.pending)+m.nreserved >= MaxPending || n+m.reserved[con] >= MaxPendingPerConnection {
+		return refusal(grant.RefusalRateLimited, "too many authorizations in flight")
+	}
+	return nil
+}
+
+// take consumes a pending authorization: it must exist, be unexpired and be for con and slot. A state is consumed
+// on the first attempt, whatever its outcome.
+func (m *Manager) take(st, con, slot string) (pendingAuth, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.pending[st]
+	if !ok {
+		return pendingAuth{}, false
+	}
+	delete(m.pending, st)
+	if !m.c.Now().Before(p.expires) || p.con != con || p.slot != slot {
+		return pendingAuth{}, false
+	}
+	return p, true
+}
+
+// LocalFlow reports whether st is a pending, unexpired authorization for con and slot that the local operator
+// began (verify.LocalFlows). It doesn't consume the state.
+func (m *Manager) LocalFlow(con, slot, st string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.pending[st]
+	return ok && p.source == state.SourceLocal && p.con == con && p.slot == slotOf(slot) && m.c.Now().Before(p.expires)
+}
+
+// Pending reports how many authorizations wait for their callback (expired ones included until the next Begin).
+func (m *Manager) Pending() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.pending)
+}
+
+// Complete exchanges a code for the authorization st and commits the tokens to the connection's slot (identity
+// probe, account pin and index). It answers oauth_state_unknown for a state it doesn't hold (unknown, expired,
+// consumed, or for another connection or slot).
+func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string) (state.Committed, error) {
+	slot = slotOf(slot)
+	p, ok := m.take(st, con, slot)
+	if !ok {
+		return state.Committed{}, refusal(grant.RefusalOAuthStateUnknown, "")
+	}
+	if code == "" || len(code) > 4096 {
+		if p.client != nil {
+			clear(p.client.Secret)
+		}
+		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "code")
+	}
+	if p.client != nil {
+		// RFC 9207: the answer names the authorization server it came from; one that isn't the server this sign-in
+		// discovered (a mix-up) is refused before the code goes anywhere.
+		if (iss != "" && iss != p.issuer) || (iss == "" && p.issRequired) {
+			clear(p.client.Secret)
+			return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the authorization response's iss is not the MCP server's authorization server")
+		}
+		return m.completeMCP(ctx, p, code)
+	}
+	rec, mf, _, err := m.lookup(con, slot)
+	if err != nil {
+		return state.Committed{}, err
+	}
+	o, ok := oauthVariant(mf.Manifest, p.variant)
+	if !ok {
+		// The manifest changed between Begin and Complete and lost the variant: nothing to exchange the code for.
+		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the OAuth variant is gone from the manifest")
+	}
+	a, err := m.app(ctx, con)
+	if err != nil {
+		return state.Committed{}, err
+	}
+	defer clear(a.secret)
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {p.redirect},
+		"code_verifier": {p.verifier}}
+	is, err := m.tokenRequest(ctx, rec, o, a, form)
+	if err != nil {
+		if errors.Is(err, ErrFence) {
+			return state.Committed{}, refusal(grant.RefusalFenceViolation, "token url")
+		}
+		return state.Committed{}, refusal(exchangeRefusal(err), "code exchange")
+	}
+	defer is.tokens.Clear()
+	if extra := beyondVariant(o, is.scopes); len(extra) > 0 {
+		// Slack adds every user scope an app and user were ever granted to each later user token: a read-only
+		// variant can come back with write scopes. The token is not kept.
+		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the token holds scopes beyond the "+
+			"variant ("+strings.Join(extra, ", ")+"); revoke the app's access for this user at the service, then sign in again")
+	}
+	secret, err := EncodeTokens(is.tokens)
+	if err != nil {
+		return state.Committed{}, refusal(grant.RefusalUpstreamError, "token answer")
+	}
+	defer clear(secret)
+	scopes := is.scopes
+	if scopes == nil {
+		scopes = p.scopes
+	}
+	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
+		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source})
+	if err != nil {
+		return state.Committed{}, refusal(grantCode(err), "")
+	}
+	if res.ClientID == "" {
+		res.ClientID = a.id
+	}
+	return res, nil
+}
+
+// Token endpoint error codes of a refused code exchange, by what the setup wizard tells the person to fix (06 OAuth
+// apps: Errors the setup wizard explains). RFC 6749 5.2 names invalid_client, unauthorized_client and invalid_grant;
+// GitHub answers incorrect_client_credentials, bad_verification_code and redirect_uri_mismatch, Slack (HTTP 200 with
+// ok false) invalid_client_id, bad_client_secret, bad_redirect_uri, invalid_code, code_already_used and
+// code_expired, and Google redirect_uri_mismatch for a code issued to another redirect URI.
+var (
+	clientRejected   = []string{"invalid_client", "unauthorized_client", "incorrect_client_credentials", "invalid_client_id", "bad_client_secret"}
+	redirectMismatch = []string{"redirect_uri_mismatch", "bad_redirect_uri", "invalid_redirect_uri"}
+	codeRejected     = []string{"invalid_grant", "bad_verification_code", "invalid_code", "code_already_used", "code_expired"}
+)
+
+// exchangeRefusal maps a failed code exchange to its refusal code: the client, the redirect URI or the code when
+// the token endpoint named the cause, a bare 401 as the client, anything else (a transport failure, an unknown
+// code) upstream_error. Only the code is kept; nothing the endpoint wrote reaches the caller.
+func exchangeRefusal(err error) string {
+	var re *refusedError
+	if !errors.As(err, &re) {
+		return grant.RefusalUpstreamError
+	}
+	switch {
+	case slices.Contains(clientRejected, re.code) || re.status == http.StatusUnauthorized && re.code == "":
+		return grant.RefusalOAuthClientRejected
+	case slices.Contains(redirectMismatch, re.code):
+		return grant.RefusalOAuthRedirectMismatch
+	case slices.Contains(codeRejected, re.code):
+		return grant.RefusalOAuthCodeRejected
+	}
+	return grant.RefusalUpstreamError
+}
+
+// grantCode maps a state.CommitCredential error to the refusal code an ExecResult carries.
+func grantCode(err error) string {
+	switch c := state.Code(err); c {
+	case brokerlocal.CodeAccountMismatch:
+		return grant.RefusalAccountMismatch
+	case brokerlocal.CodeAccountPinnedElsewhere:
+		return grant.RefusalAccountPinnedElsewhere
+	case brokerlocal.CodeAccountProbeFailed, brokerlocal.CodeEndpointUnreachable:
+		// A sign-in's result names no endpoint (its results are the setup's): an unreachable server is a failed
+		// probe there.
+		return grant.RefusalAccountProbeFailed
+	case brokerlocal.CodeAppSecretLocalOnly:
+		return grant.RefusalLocalOnly
+	case grant.RefusalConnectionUnknown, grant.RefusalStoreUnavailable, grant.RefusalChangeRequired:
+		return c
+	}
+	return grant.RefusalStoreUnavailable
+}
+
+// lookup returns the record, its manifest and the OAuth 2 variant for an authorization into slot.
+func (m *Manager) lookup(con, slot string) (brokerlocal.ConnectionRecord, *state.Manifest, *manifest.OAuth, error) {
+	rec, mf, err := m.record(con, slot)
+	if err != nil {
+		return rec, nil, nil, err
+	}
+	o, err := variantOAuth(mf.Manifest)
+	if err != nil {
+		return rec, nil, nil, refusal(grant.RefusalRequestMismatch, "connector has no OAuth")
+	}
+	return rec, mf, o, nil
+}
+
+// appClientID returns the client id of the connection's app slot, without opening the secret.
+func (m *Manager) appClientID(con string) (string, bool) {
+	var id string
+	_ = m.c.State.Store().View(func(tx *store.Tx) error {
+		if meta, ok, err := tx.CredentialMeta(con, brokerlocal.SlotApp); err == nil && ok && meta.Kind == store.KindApp {
+			id = meta.ClientID
+		}
+		return nil
+	})
+	return id, id != ""
+}
+
+// app opens the connection's app credential. Only a confidential client (with a secret) is accepted.
+func (m *Manager) app(ctx context.Context, con string) (app, error) {
+	c, err := m.c.State.Store().Credential(ctx, con, brokerlocal.SlotApp)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return app{}, refusal(grant.RefusalChangeRequired, "no OAuth app in the app slot")
+	case err != nil:
+		return app{}, refusal(grant.RefusalStoreUnavailable, "")
+	case c.Kind != store.KindApp || c.ClientID == "" || len(c.Secret) == 0:
+		clear(c.Secret)
+		return app{}, refusal(grant.RefusalChangeRequired, "the app slot holds no confidential client")
+	}
+	return app{id: c.ClientID, secret: c.Secret}, nil
+}
+
+// ExecCredential runs a credential action that passed steps 1–9 (verify.Credentials): oauth.begin and
+// oauth.complete here, every other op in state.State.
+func (m *Manager) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.CredentialAction) (*brokerv1.CredentialResult, error) {
+	switch a.GetOp() {
+	case state.OpOAuthBegin:
+		b, err := m.Begin(ctx, g.Con, a.GetSlot(), a.GetScopes(), a.GetVariant(), state.SourceTunnel)
+		if err != nil {
+			return nil, err
+		}
+		return &brokerv1.CredentialResult{AuthorizeUrl: b.AuthorizeURL, State: b.State, ClientId: b.ClientID,
+			Scopes: b.Scopes}, nil
+	case state.OpOAuthComplete:
+		c, err := m.Complete(ctx, g.Con, a.GetSlot(), a.GetOauthState(), a.GetOauthCode(), a.GetOauthIss())
+		if err != nil {
+			return nil, err
+		}
+		r := &brokerv1.CredentialResult{AccountId: c.Account.ID, AccountLabel: c.Account.Label, AccountKind: c.Account.Kind,
+			AccountContext: c.Account.Context, AccountAdmin: c.Account.Admin, Scopes: c.Scopes,
+			ClientId: c.ClientID}
+		if !c.Expires.IsZero() {
+			r.ExpiresAtUnix = c.Expires.Unix()
+		}
+		return r, nil
+	default:
+		return m.c.State.ExecCredential(ctx, g, a)
+	}
+}
+
+func slotOf(s string) string {
+	if s == "" {
+		return brokerlocal.SlotDefault
+	}
+	return s
+}
+
+// random returns n random bytes, base64url without padding.
+func random(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b) // crypto/rand.Read never fails (Go 1.24+)
+	return base64.RawURLEncoding.EncodeToString(b)
+}

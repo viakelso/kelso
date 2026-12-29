@@ -1,0 +1,34 @@
+{
+  "args": {
+    "body": "y",
+    "subject": "Re: x",
+    "thread_id": "t1",
+    "to": [
+      "ann@example.com"
+    ]
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input: a reply gives both thread_id and in_reply_to"
+  },
+  "input": {
+    "body": "y",
+    "subject": "Re: x",
+    "thread_id": "t1",
+    "to": [
+      "ann@example.com"
+    ]
+  },
+  "op": "google.message.send@1",
+  "requests": [],
+  "summary": "Send mail from work to ann@example.com cc – bcc –: \"Re: x\"",
+  "targets": {
+    "recipient": [
+      "ann@example.com"
+    ],
+    "to": [
+      "ann@example.com"
+    ]
+  }
+}

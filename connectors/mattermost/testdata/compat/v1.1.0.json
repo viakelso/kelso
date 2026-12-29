@@ -1,0 +1,522 @@
+{
+  "account": {
+    "id": "/id",
+    "label": "/username",
+    "probe": {
+      "method": "GET",
+      "path": "/users/me"
+    }
+  },
+  "auth": {
+    "variants": [
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "token",
+        "kind": "bearer"
+      }
+    ]
+  },
+  "config": [
+    {
+      "description": "The Mattermost server's host name, as its TLS certificate names it (chat.example.com).",
+      "name": "host",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+    }
+  ],
+  "contract": 1,
+  "fence": {
+    "default": [
+      "https://{config.host}/api/v4/"
+    ]
+  },
+  "headers": {
+    "response": [
+      "Retry-After",
+      "X-Ratelimit-Limit",
+      "X-Ratelimit-Remaining",
+      "X-Ratelimit-Reset",
+      "X-Request-Id"
+    ]
+  },
+  "id": "mattermost",
+  "limits": {
+    "max_request_bytes": 262144,
+    "max_response_bytes": 4194304
+  },
+  "ops": [
+    {
+      "content": {
+        "authors": {
+          "first_name": "id",
+          "last_name": "id",
+          "nickname": "id"
+        },
+        "free_text": [
+          "first_name",
+          "last_name",
+          "nickname"
+        ],
+        "pii": {
+          "first_name": "person",
+          "last_name": "person",
+          "nickname": "person",
+          "username": "person"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "mattermost.user.get",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users/me"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].name",
+          "items[*].display_name",
+          "items[*].description"
+        ]
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "mattermost.team.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "mattermost.team"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users/me/teams"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].name",
+          "items[*].display_name",
+          "items[*].header",
+          "items[*].purpose"
+        ],
+        "scope": {
+          "channel": "items[*].id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "mattermost.channel.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "mattermost.channel"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users/me/teams/{team_id}/channels"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "name",
+          "display_name",
+          "header",
+          "purpose"
+        ],
+        "scope": {
+          "channel": "id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "mattermost.channel.get",
+      "identity": {
+        "id": "/id",
+        "type": "mattermost.channel"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/channels/{channel_id}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].message": "items[*].user_id"
+        },
+        "free_text": [
+          "items[*].message"
+        ],
+        "pii": {
+          "items[*].user_id": "person"
+        },
+        "scope": {
+          "channel": "items[*].channel_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "mattermost.post.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "mattermost.post"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/channels/{channel_id}/posts"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "message": "user_id"
+        },
+        "free_text": [
+          "message"
+        ],
+        "pii": {
+          "user_id": "person"
+        },
+        "scope": {
+          "channel": "channel_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "mattermost.post.get",
+      "identity": {
+        "id": "/id",
+        "type": "mattermost.post"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/posts/{post_id}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].message": "items[*].user_id"
+        },
+        "free_text": [
+          "items[*].message"
+        ],
+        "pii": {
+          "items[*].user_id": "person"
+        },
+        "scope": {
+          "channel": "items[*].channel_id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "mattermost.thread.get",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "mattermost.post"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/posts/{post_id}/thread"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "channel_id"
+      ],
+      "content": {
+        "authors": {
+          "message": "user_id"
+        },
+        "free_text": [
+          "message"
+        ],
+        "pii": {
+          "user_id": "person"
+        },
+        "scope": {
+          "channel": "channel_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "mattermost.post.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/posts"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "channel_id",
+        "root_id"
+      ],
+      "content": {
+        "authors": {
+          "message": "user_id"
+        },
+        "free_text": [
+          "message"
+        ],
+        "pii": {
+          "user_id": "person"
+        },
+        "scope": {
+          "channel": "channel_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "mattermost.post.reply",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/posts"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "channel_id",
+        "post_id",
+        "message"
+      ],
+      "content": {
+        "authors": {
+          "message": "user_id"
+        },
+        "free_text": [
+          "message"
+        ],
+        "pii": {
+          "user_id": "person"
+        },
+        "scope": {
+          "channel": "channel_id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "mattermost.post.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/posts/{post_id}"
+        },
+        {
+          "method": "PUT",
+          "path": "/posts/{post_id}/patch"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "channel_id",
+        "post_id",
+        "emoji_name"
+      ],
+      "content": {
+        "pii": {
+          "user_id": "person"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "mattermost.post.react",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/posts/{post_id}"
+        },
+        {
+          "method": "POST",
+          "path": "/reactions"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    }
+  ],
+  "partitions": {
+    "field": "channel_id"
+  },
+  "rate_groups": {
+    "rest": {
+      "assumption": "Mattermost's API rate limit is off by default; when enabled its defaults are 10 requests per second per client address with a burst of 100. A server limit under 10 requests per second needs a smaller sources_at_cap.",
+      "poll_share": 0.5,
+      "rps": 10,
+      "sources_at_cap": 120
+    }
+  },
+  "streams": [
+    {
+      "connect": {
+        "method": "GET",
+        "path": "/websocket"
+      },
+      "events": {
+        "pointer": "/event",
+        "types": [
+          "posted"
+        ]
+      },
+      "kind": "mattermost.websocket",
+      "mechanism": "websocket",
+      "reconcile_s": 300,
+      "targets": {
+        "channel_id": "/broadcast/channel_id"
+      }
+    }
+  ],
+  "title": "Mattermost",
+  "version": "1.1.0",
+  "watches": {
+    "mattermost.post.created": {
+      "cadence": {
+        "default_s": 20,
+        "max_s": 30,
+        "min_s": 10
+      },
+      "cursor": {
+        "from": "/posts/*/update_at",
+        "kind": "since",
+        "overlap_s": 5,
+        "render": "unix_ms",
+        "start_s": 300
+      },
+      "events": {
+        "message.created": "chat"
+      },
+      "item": {
+        "id": "/id",
+        "list": "/posts",
+        "order": "/order",
+        "version": "/create_at"
+      },
+      "op": "mattermost.post.list@1",
+      "pages": {
+        "max": 1,
+        "style": "none"
+      },
+      "rate_group": "rest",
+      "request": {
+        "method": "GET",
+        "path": "/channels/{args.channel_id}/posts",
+        "query": {
+          "since": "{cursor.since}"
+        }
+      },
+      "requests_per_poll": 1,
+      "stream": "mattermost.websocket",
+      "subject": {
+        "args": {
+          "channel_id": "{args.channel_id}",
+          "post_id": "/id"
+        },
+        "id": "the post's 26-character id",
+        "ops": [
+          "mattermost.post.get",
+          "mattermost.post.react",
+          "mattermost.post.update",
+          "mattermost.thread.get"
+        ]
+      }
+    }
+  }
+}

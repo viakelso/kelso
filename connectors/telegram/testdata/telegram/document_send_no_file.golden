@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.file: is required"
+  },
+  "input": {
+    "chat_id": -1001000000042
+  },
+  "op": "telegram.document.send@1",
+  "requests": []
+}

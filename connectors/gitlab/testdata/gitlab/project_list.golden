@@ -1,0 +1,35 @@
+{
+  "input": {},
+  "op": "gitlab.project.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "default_branch": "main",
+          "description": "Widgets of the kelso tests",
+          "id": 42,
+          "name": "Widgets",
+          "path": "kelso-test/widgets",
+          "visibility": "private"
+        },
+        {
+          "default_branch": "main",
+          "description": "API of the kelso tests",
+          "id": 45,
+          "name": "API",
+          "path": "kelso-test/api",
+          "visibility": "private"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects?archived=false&membership=true&order_by=last_activity_at&per_page=20"
+    }
+  ],
+  "summary": "List GitLab projects of work"
+}

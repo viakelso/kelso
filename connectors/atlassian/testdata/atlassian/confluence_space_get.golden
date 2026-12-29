@@ -1,0 +1,39 @@
+{
+  "args": {
+    "fields": "full",
+    "space": "98305"
+  },
+  "input": {
+    "fields": "full",
+    "space": "98305"
+  },
+  "op": "atlassian.confluence.space.get@1",
+  "outputs": [
+    {
+      "description": "How the engineering team works.",
+      "homepage_id": "1001",
+      "id": "98305",
+      "key": "ENG",
+      "name": "Engineering",
+      "status": "current",
+      "type": "global",
+      "url": "https://kelso-test.atlassian.net/wiki/spaces/ENG"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/spaces/98305?description-format=plain"
+    }
+  ],
+  "summary": "Read Confluence space 98305",
+  "targets": {
+    "space": [
+      "98305"
+    ]
+  }
+}

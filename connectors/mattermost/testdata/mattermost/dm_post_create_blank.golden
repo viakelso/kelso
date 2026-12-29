@@ -1,0 +1,23 @@
+{
+  "args": {
+    "message": "  ",
+    "user_id": "kelsouser00000000000000002"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "the message is empty"
+  },
+  "input": {
+    "message": "  ",
+    "user_id": "kelsouser00000000000000002"
+  },
+  "op": "mattermost.dm.post.create@1",
+  "requests": [],
+  "summary": "Send a Mattermost direct message to user kelsouser00000000000000002: \"–\"",
+  "targets": {
+    "user_id": [
+      "kelsouser00000000000000002"
+    ]
+  }
+}

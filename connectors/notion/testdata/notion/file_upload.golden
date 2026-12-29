@@ -1,0 +1,104 @@
+{
+  "args": {
+    "caption": "Nightly report",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "page": "7a5c0000-0000-4000-8000-000000000005"
+  },
+  "input": {
+    "caption": "Nightly report",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "page": "7a5c0000-0000-4000-8000-000000000005"
+  },
+  "op": "notion.file.upload@1",
+  "outputs": [
+    {
+      "blocks": [
+        {
+          "created_time": "2026-01-15T09:30:00.000Z",
+          "id": "f00d2719-0000-4000-8000-000000001009",
+          "last_edited_by": "b0710000-0000-4000-8000-000000000001",
+          "last_edited_time": "2026-01-15T09:30:00.000Z",
+          "text": "Nightly report",
+          "type": "file"
+        }
+      ],
+      "page_id": "7a5c0000-0000-4000-8000-000000000005"
+    }
+  ],
+  "preview": {
+    "after": "Nightly report",
+    "risk_notes": [
+      "Everyone who can see the page can download the file, on the web too if the page is published."
+    ],
+    "text": "Add a file block \"report.txt\" (26 bytes, text/plain) to Notion page 7a5c0000-0000-4000-8000-000000000005 (any parent: the call names no database)"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000005"
+    },
+    {
+      "body": {
+        "content_type": "text/plain",
+        "filename": "report.txt",
+        "mode": "single_part"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.notion.com/v1/file_uploads"
+    },
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=report.txt; name=file\r\nContent-Type: text/plain\r\n\r\nnightly report: all green\n\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/form-data; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.notion.com/v1/file_uploads/f00d2718-0000-4000-8000-000000001008/send"
+    },
+    {
+      "body": {
+        "children": [
+          {
+            "file": {
+              "caption": [
+                {
+                  "text": {
+                    "content": "Nightly report"
+                  },
+                  "type": "text"
+                }
+              ],
+              "file_upload": {
+                "id": "f00d2718-0000-4000-8000-000000001008"
+              },
+              "type": "file_upload"
+            },
+            "object": "block",
+            "type": "file"
+          }
+        ]
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "PATCH",
+      "status": 200,
+      "url": "https://api.notion.com/v1/blocks/7a5c0000-0000-4000-8000-000000000005/children"
+    }
+  ],
+  "summary": "Add a file to Notion page 7a5c0000-0000-4000-8000-000000000005",
+  "targets": {
+    "page": [
+      "7a5c0000-0000-4000-8000-000000000005"
+    ]
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "args": {
+    "body": "y",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "subject": "x"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input: give at least one recipient in to, cc or bcc"
+  },
+  "input": {
+    "body": "y",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "subject": "x"
+  },
+  "op": "google.message.attach.send@1",
+  "requests": [],
+  "summary": "Send mail with attachments from work to – cc – bcc –: \"x\""
+}

@@ -1,0 +1,20 @@
+{
+  "input": {},
+  "op": "slack.auth.get@1",
+  "outputs": [
+    {
+      "bot_id": "B0KELSOBOT",
+      "team_id": "T0KELSO01",
+      "url": "https://kelso-test.slack.com/",
+      "user_id": "U0KELSOBOT"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/auth.test"
+    }
+  ],
+  "summary": "Read who bot is in Slack"
+}

@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.text: does not match the pattern \\S"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "text": " \n "
+  },
+  "op": "slack.draft.create@1",
+  "requests": []
+}

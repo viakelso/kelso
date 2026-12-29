@@ -1,0 +1,204 @@
+// A personal connection's permissions (29 Workspaces and teams, Personal connections). The connection's
+// owner sets what agents may do with it: a shortcut of their own, or the workspace's. A change that lets agents do
+// more is a step-up bound to that request; one that lets them do less is not. Nobody else edits it: an owner or admin
+// of the workspace sees the connection's metadata only (whose it is, its state), never the owner's entry and never
+// content from it, and the page doesn't ask the gateway for the entry. A shared connection follows the workspace's
+// permission settings.
+
+import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Field, PlainText, Select, useStepUp } from "@kelso/ui";
+import { ApiError, type Schemas } from "@kelso/sdk-ts";
+import { useState } from "react";
+
+import { describe } from "../lib/errors";
+import { text as permText, type Shortcut } from "../lib/permissions";
+import { presets } from "../lib/presets";
+import { Link } from "../lib/router";
+import { useConfirmWords } from "../lib/confirm-words";
+import { useSession } from "../lib/session";
+import { BackLink, ErrorAlert, Loading, Page, relative, when } from "../lib/ui";
+import { useAction, useLoad } from "../lib/use-async";
+import { isManager } from "./users";
+
+type Policy = Schemas["PersonalPolicy"];
+type Viewer = { principal: string; roles: readonly string[] };
+
+/** policyAccess is what the viewer does on a connection's policy page: edit their own, see another's metadata, or
+ * follow the workspace for a shared one. */
+export function policyAccess(v: Viewer, c: { scope: "shared" | "personal"; owner?: string }): "owner" | "metadata" | "shared" {
+  if (c.scope === "shared") return "shared";
+  return c.owner === v.principal ? "owner" : "metadata";
+}
+
+/** How much a shortcut lets agents do, least first (the gateway's order for a widening). */
+const shortcutRank: Record<Shortcut, number> = { "read-only": 0, "approve-writes": 1, "reviewer-assisted": 2, "trusted-writes": 3, "full-access": 4 };
+
+/** policyWidens: the new entry lets agents do more. Following the workspace instead of a shortcut, or the other way
+ * round, may go either way, so it counts as a widening (the gateway asks for the step-up too). */
+export function policyWidens(old: Shortcut | undefined, next: Shortcut | undefined): boolean {
+  if (old === next) return false;
+  if (old === undefined || next === undefined) return true;
+  return shortcutRank[next] > shortcutRank[old];
+}
+
+export function ConnectionPolicy({ id }: { id: string }) {
+  const { api, me } = useSession();
+  const viewer: Viewer = { principal: me?.principal ?? "", roles: me?.roles ?? [] };
+  const conn = useLoad(async () => (await api.getConnection(id)).data, [api, id]);
+  const access = conn.data ? policyAccess(viewer, conn.data) : undefined;
+  const label = conn.data?.label ?? id;
+  return (
+    <Page title={`Permissions for ${label}`} description="What agents may do with this connection.">
+      <BackLink to="/team/connections">Connection access</BackLink>
+      {conn.error ? <ErrorAlert error={conn.error} /> : null}
+      {conn.loading && !conn.data ? <Loading what="the connection" /> : null}
+      {conn.data && access === "owner" ? <OwnerPolicy id={id} label={label} /> : null}
+      {conn.data && access === "metadata" ? <PersonalMetadata c={conn.data} manager={isManager(me)} /> : null}
+      {conn.data && access === "shared" ? (
+        <Alert>
+          A shared connection follows the workspace's permissions. <Link to="/settings/permissions" className="font-medium underline underline-offset-4">Open What agents may do</Link>
+        </Alert>
+      ) : null}
+    </Page>
+  );
+}
+
+/** PersonalMetadata is what anyone but its owner sees of a personal connection: whose it is and its state. */
+export function PersonalMetadata({ c, manager }: { c: Schemas["Connection"]; manager: boolean }) {
+  const { api } = useSession();
+  const o = useLoad(async () => (manager && c.owner && !c.owner_name ? api.getUser(c.owner) : undefined), [api, manager, c.owner, c.owner_name]);
+  const owner = { display_name: c.owner_name ?? o.data?.display_name };
+  return (
+    <Card data-testid="personal-metadata">
+      <CardHeader>
+        <CardTitle>A personal connection</CardTitle>
+        <CardDescription>
+          It belongs to <PlainText text={owner?.display_name ?? c.owner ?? "another member"} max={64} />. Only they set what agents may do with it. You see its metadata only: whose it is and its state, never
+          their settings or anything it returned.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+          <dt className="text-muted-foreground">Owner</dt>
+          <dd className="min-w-0">
+            <PlainText text={owner?.display_name ?? c.owner ?? "—"} max={64} />
+            {c.owner ? (
+              <span className="ml-2 text-xs text-muted-foreground">
+                <PlainText text={c.owner} mono max={40} />
+              </span>
+            ) : null}
+          </dd>
+          <dt className="text-muted-foreground">Service</dt>
+          <dd>
+            <PlainText text={c.connector} max={64} />
+          </dd>
+          <dt className="text-muted-foreground">State</dt>
+          <dd>
+            <Badge variant="outline">{c.status}</Badge>
+          </dd>
+          {c.health_checked_at ? (
+            <>
+              <dt className="text-muted-foreground">Last checked</dt>
+              <dd title={when(c.health_checked_at)}>{relative(c.health_checked_at)}</dd>
+            </>
+          ) : null}
+        </dl>
+      </CardContent>
+    </Card>
+  );
+}
+
+function OwnerPolicy({ id, label }: { id: string; label: string }) {
+  const { api } = useSession();
+  const cur = useLoad(() => api.getPersonalPolicy(id), [api, id]);
+  if (cur.error) return <ErrorAlert error={cur.error} />;
+  if (!cur.data) return <Loading what="your permissions" />;
+  return <PolicyForm id={id} label={label} saved={cur.data.data} etag={cur.data.etag} />;
+}
+
+function PolicyForm({ id, label, saved, etag }: { id: string; label: string; saved: Policy; etag: string | undefined }) {
+  const { api } = useSession();
+  const words = useConfirmWords();
+  const stepUp = useStepUp();
+  const t = permText.en;
+  const [base, setBase] = useState({ entry: saved, etag });
+  const [shortcut, setShortcut] = useState<Shortcut | "">(saved.shortcut ?? "");
+  const [done, setDone] = useState(false);
+  const next: Shortcut | undefined = shortcut || undefined;
+  const name = (s: Shortcut | undefined) => (s ? t.shortcut[s] : "Follow the workspace");
+  const save = useAction(async () => {
+    setDone(false);
+    const body: Policy = { ...(next ? { shortcut: next } : {}), rules: base.entry.rules ?? [] };
+    const signer = () => stepUp({ title: `Change your permissions for ${label}`, lines: [{ label: "What agents may do", value: `${name(base.entry.shortcut)} → ${name(next)}` }] });
+    // The gateway decides what widens (against the effective policy); the page's guess only saves a refused try.
+    const put = (withStepUp: boolean) => api.putPersonalPolicy(id, body, base.etag, withStepUp ? signer() : undefined);
+    const widens = policyWidens(base.entry.shortcut, next);
+    const r = await put(widens).catch((e: unknown) => {
+      if (!widens && e instanceof ApiError && e.code === "step_up_required") return put(true);
+      throw e;
+    });
+    setBase({ entry: r.data, etag: r.etag ?? r.data.etag });
+    setDone(true);
+  });
+  const rules = base.entry.rules ?? [];
+  return (
+    <Card>
+      <form
+        data-testid="personal-policy"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save.run();
+        }}
+      >
+        <CardHeader>
+          <CardTitle>Your connection</CardTitle>
+          <CardDescription>Only you set what agents may do with it. Letting them do more {words.asks}.</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <Field label="What agents may do" htmlFor="pp-shortcut" hint={next ? t.shortcutHint[next] : "The workspace's permission settings decide."}>
+            <Select
+              id="pp-shortcut"
+              value={shortcut}
+              onChange={(e) => {
+                setDone(false);
+                setShortcut(e.target.value as Shortcut | "");
+              }}
+            >
+              <option value="">Follow the workspace</option>
+              {presets.map((s) => (
+                <option key={s} value={s}>
+                  {t.shortcut[s]}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {next === "full-access" ? <Alert variant="warning">{t.fullAccess}</Alert> : null}
+          <div className="flex flex-col gap-1.5">
+            <h3 className="text-sm font-medium">Your rules for this connection</h3>
+            {rules.length ? (
+              <ul className="flex flex-col gap-1 text-xs">
+                {rules.map((r, i) => (
+                  <li key={i} className="rounded-md border bg-muted/40 px-2 py-1">
+                    <PlainText text={JSON.stringify(r)} mono max={240} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted-foreground">None: the choice above decides.</p>
+            )}
+          </div>
+          {save.error ? <Alert variant="destructive">{describe(save.error)}</Alert> : null}
+        </CardContent>
+        <CardFooter className="flex flex-wrap items-center gap-3">
+          <Button type="submit" disabled={save.busy || next === base.entry.shortcut}>
+            Save
+          </Button>
+          {done ? (
+            <span role="status" className="text-sm text-muted-foreground">
+              Saved.
+            </span>
+          ) : null}
+        </CardFooter>
+      </form>
+    </Card>
+  );
+}

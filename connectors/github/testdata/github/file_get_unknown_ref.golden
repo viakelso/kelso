@@ -1,0 +1,53 @@
+{
+  "args": {
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "docs/guide.md",
+    "ref": "nope"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "no branch or tag of that name",
+    "status": 404
+  },
+  "input": {
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "docs/guide.md",
+    "ref": "nope"
+  },
+  "op": "github.file.get@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/git/matching-refs/heads/nope"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/git/matching-refs/tags/nope"
+    }
+  ],
+  "summary": "Read file docs/guide.md of kelso-test/widgets",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "args": {
+    "fields": "minimal",
+    "id": "m10newsletter"
+  },
+  "input": {
+    "fields": "minimal",
+    "id": "m10newsletter"
+  },
+  "op": "google.message.get@1",
+  "outputs": [
+    {
+      "date": "2026-01-15T09:30:00Z",
+      "from": {
+        "address": "digest@news.example.com",
+        "name": "Weekly Digest"
+      },
+      "headers": [
+        {
+          "name": "List-Id",
+          "value": "<digest.news.example.com>"
+        },
+        {
+          "name": "List-Unsubscribe",
+          "value": "<https://news.example.com/u>"
+        }
+      ],
+      "id": "m10newsletter",
+      "labels": [
+        "CATEGORY_PROMOTIONS"
+      ],
+      "message_id": "<m10newsletter@news.example.com>",
+      "snippet": "Tip 1: rotate your passwords. Tip 2: use a password manager.",
+      "subject": "This week: 5 tips",
+      "thread_id": "tm10newsletter",
+      "to": [
+        {
+          "address": "alice.tester@example.com"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m10newsletter?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References&metadataHeaders=Auto-Submitted&metadataHeaders=X-Auto-Response-Suppress&metadataHeaders=List-Id&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence"
+    }
+  ],
+  "summary": "Read mail message m10newsletter in work"
+}

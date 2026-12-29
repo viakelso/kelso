@@ -1,0 +1,53 @@
+{
+  "args": {
+    "calendar": "primary",
+    "event": "evreview02",
+    "organizer": "someone@example.com",
+    "response": "accepted"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "kit",
+    "message": "input.organizer is not the event's organizer"
+  },
+  "input": {
+    "calendar": "primary",
+    "event": "evreview02",
+    "organizer": "someone@example.com",
+    "response": "accepted"
+  },
+  "op": "google.calendar.event.respond@1",
+  "preview": {
+    "after": "accepted",
+    "before": "accepted",
+    "risk_notes": [
+      "The organizer someone@example.com sees the answer.",
+      "Mails the answer to the organizer someone@example.com as this account."
+    ],
+    "text": "Title: Design review\nWhen: 2026-01-16T14:00:00Z to 2026-01-16T15:00:00Z\nAttendees: partner@outside.example.net, alice.tester@example.com\n\nAgenda:\n1. Watches\n2. Taint"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evreview02"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evreview02"
+    }
+  ],
+  "summary": "Answer accepted to event evreview02 of calendar primary in work, organized by someone@example.com",
+  "targets": {
+    "attendee": [
+      "someone@example.com"
+    ],
+    "calendar": [
+      "alice.tester@example.com"
+    ],
+    "organizer": [
+      "someone@example.com"
+    ]
+  }
+}

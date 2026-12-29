@@ -1,0 +1,59 @@
+package tunnelhub_test
+
+import (
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/gateway/internal/keys"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/keywrap"
+)
+
+// TestKeysetChainsThroughAGrantKeyRotation (ADR-0047): after keys rotate-signing --purpose grant-sign the new key is
+// active at once, and the keyset that carries it is signed by the previous key while its overlap lasts, so a broker
+// that pins only the previous key accepts it by itself. After --revoke-previous the new key signs, which no broker pins
+// yet: every broker needs a local re-pin (06 Gateway keys: recovery from a stolen grant key).
+func TestKeysetChainsThroughAGrantKeyRotation(t *testing.T) {
+	w := newWorld(t)
+	ctx, now := w.ctx, time.Now()
+	doc, err := w.hub.Keyset(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	atJoin, err := grant.DecodeKeyset(doc)
+	if err != nil || len(atJoin.Keys) != 1 {
+		t.Fatalf("keyset at join: %+v, %v", atJoin, err)
+	}
+	r, err := w.km.RotateSigning(ctx, w.wsp, keywrap.PurposeGrantSign, keys.RotateSigningOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc, err = w.hub.Keyset(ctx); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := grant.VerifyKeyset(doc, atJoin, now)
+	if err != nil {
+		t.Fatalf("a broker pinning only the previous key refuses the rotated keyset: %v", err)
+	}
+	if len(moved.Keys) != 2 || moved.Keys[0].Kid != r.New.ID || moved.Keys[1].Exp == nil {
+		t.Fatalf("rotated keyset: %+v; want the new key and the previous one with its end", moved.Keys)
+	}
+
+	r, err = w.km.RotateSigning(ctx, w.wsp, keywrap.PurposeGrantSign, keys.RotateSigningOptions{RevokePrevious: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc, err = w.hub.Keyset(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := grant.VerifyKeyset(doc, atJoin, now); err == nil {
+		t.Fatal("a broker pinning only a revoked key accepted the keyset after the revocation")
+	}
+	if _, err := grant.VerifyKeyset(doc, moved, now); err == nil {
+		t.Fatal("the keyset after the revocation was signed by a revoked key")
+	}
+	after, err := grant.DecodeKeyset(doc)
+	if err != nil || len(after.Keys) != 1 || after.Keys[0].Kid != r.New.ID {
+		t.Fatalf("keyset after the revocation: %+v, %v; want only the new key", after.Keys, err)
+	}
+}

@@ -1,0 +1,45 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "file": "F0KELSORPT"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "file": "F0KELSORPT"
+  },
+  "op": "slack.file.info@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "created": "1768469400",
+      "download": {
+        "args": {
+          "channel": "C0KELSOGEN",
+          "file": "F0KELSORPT"
+        },
+        "op": "slack.file.download"
+      },
+      "download_name": "report.txt",
+      "file_ref": "T0KELSO01-F0KELSORPT",
+      "id": "F0KELSORPT",
+      "name": "report.txt",
+      "size": 30,
+      "title": "Q1 report",
+      "type": "text/plain",
+      "user": "U0KELSOUSR"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/files.info?file=F0KELSORPT"
+    }
+  ],
+  "summary": "Read details of Slack file F0KELSORPT in channel C0KELSOGEN",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

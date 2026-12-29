@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.involvement: must be one of involves, review-requested, author, assignee"
+  },
+  "input": {
+    "involvement": "involves:someone"
+  },
+  "op": "github.search.issues@1",
+  "requests": []
+}

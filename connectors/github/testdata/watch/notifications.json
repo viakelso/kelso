@@ -1,0 +1,22 @@
+[
+  {"id": "1003", "unread": true, "reason": "mention", "updated_at": "2026-01-15T10:06:00Z", "last_read_at": null,
+   "subject": {"title": "Crash on start when config is empty", "url": "https://api.github.com/repos/kelso-test/widgets/issues/1", "type": "Issue"},
+   "repository": {"full_name": "kelso-test/widgets"}},
+  {"id": "1004", "unread": true, "reason": "team_mention", "updated_at": "2026-01-15T10:05:30Z", "last_read_at": null,
+   "subject": {"title": "Team, please look", "url": "https://api.github.com/repos/kelso-test/site/issues/2", "type": "Issue"},
+   "repository": {"full_name": "Kelso-Test/Site"}},
+  {"id": "1002", "unread": true, "reason": "review_requested", "updated_at": "2026-01-15T10:05:00Z", "last_read_at": "2026-01-15T09:30:00Z",
+   "subject": {"title": "Add retry to the uploader", "url": "https://api.github.com/repos/kelso-test/widgets/pulls/3", "type": "PullRequest"},
+   "repository": {"full_name": "kelso-test/widgets"}},
+  {"id": "1005", "unread": true, "reason": "ci_activity", "updated_at": "2026-01-15T10:04:00Z", "last_read_at": null,
+   "subject": {"title": "CI failed on main", "url": "https://api.github.com/repos/kelso-test/widgets/check-suites/1", "type": "CheckSuite"},
+   "repository": {"full_name": "kelso-test/widgets"}},
+  {"id": "1006", "unread": true, "reason": "Weird Reason!", "updated_at": "2026-01-15T10:04:30Z", "last_read_at": null,
+   "subject": {"title": "Release 1.2", "url": "https://api.github.com/repos/kelso-test/widgets/releases/9", "type": "Release"},
+   "repository": {"full_name": "kelso-test/widgets"}},
+  {"id": "1007", "unread": true, "reason": "mention", "updated_at": "2026-01-15T10:04:00Z",
+   "subject": {"title": "Subject in another repository than the thread", "url": "https://api.github.com/repos/evil/elsewhere/issues/1", "type": "Issue"},
+   "repository": {"full_name": "kelso-test/widgets"}},
+  {"id": "x1", "reason": "mention", "updated_at": "2026-01-15T10:04:00Z", "repository": {"full_name": "kelso-test/widgets"}},
+  {"id": "1008", "reason": "mention", "updated_at": "2026-01-15T10:04:00Z", "repository": {"full_name": "../etc"}}
+]

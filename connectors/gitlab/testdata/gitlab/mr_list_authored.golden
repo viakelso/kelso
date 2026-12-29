@@ -1,0 +1,54 @@
+{
+  "args": {
+    "fields": "minimal",
+    "involvement": "author",
+    "state": "all"
+  },
+  "input": {
+    "fields": "minimal",
+    "involvement": "author",
+    "state": "all"
+  },
+  "op": "gitlab.mr.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "author": "kelso-gl",
+          "id": 6001,
+          "iid": 1,
+          "labels": [
+            "needs-review"
+          ],
+          "notes": 2,
+          "project_id": 42,
+          "source_branch": "retry-uploader",
+          "state": "opened",
+          "target_branch": "main",
+          "title": "Add retry to the uploader"
+        },
+        {
+          "author": "kelso-gl",
+          "id": 6002,
+          "iid": 2,
+          "labels": [],
+          "notes": 0,
+          "project_id": 42,
+          "source_branch": "base-image",
+          "state": "merged",
+          "target_branch": "main",
+          "title": "Bump the base image"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/merge_requests?per_page=20&scope=created_by_me&sort=desc"
+    }
+  ],
+  "summary": "List GitLab merge requests (project –, involvement author)"
+}

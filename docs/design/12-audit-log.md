@@ -1,0 +1,456 @@
+# 12. Audit log
+
+Each workspace has its own append-only log of everything kelso decided and did. It is **hash-chained**: each entry
+commits to its predecessor. It is also **Merkle-checkpointed**: signed tree heads can be cosigned by independent
+witnesses. Anyone with read access can therefore check that history was neither rewritten nor forked
+([ADR-0013](../adr/0013-audit-log-chain-merkle-witness.md)).
+
+## What is logged
+
+One entry per event. No content bodies, ever.
+
+Content **hashes** are not content, but they are not anonymous either: a receipt's `respd`, and the `sha256` of a
+file download (proposal, [25](25-files.md#audit-and-receipts)), let anyone who can read the log confirm whether a
+**known** document or response passed through kelso. Audit readers are trusted with that.
+
+| Kind | Examples |
+|---|---|
+| `call` | op/mcp/http/graphql call: decision, outcome, status, latency, bytes, grant id, broker receipt hash, screening summary; `call.read`, a declared read made for a call (its read op, purpose, grant, receipt, outcome; [09](09-connectors.md#declared-reads)) |
+| `refusal` | refused before execution: authn failure (rate-capped), policy deny, broker refusal; `call.read_refused`, a declared read the gateway refused before signing it (a broker's refusal of a declared read is a `call.read` entry, so reconciliation matches its receipt) |
+| `approval` | created, decided (with the signed statement `st` and the passkey evidence, [06](06-broker-protocol-and-grants.md#approval-statement)), expired, executed, failed, unknown |
+| `content` | release of withheld items, detokenisation, filter-unavailable events |
+| `admin` | any change: policy versions, connections, members, brokers, apps, tokens minted/revoked, ceilings, step-ups (with the summary the user saw); a ceiling changed at the broker (`kelso-broker ceiling apply`, a clip) is `connection.ceiling_changed` with the ceiling before and after, recorded when the broker's state report brings it |
+| `auth` | sign-ins, failed assertions (rate-capped), device approvals, token family revocations, `passkey.registered` (with the public key) and removed |
+| `config` | applied config bundles (source, hash, signer) |
+| `system` | key rotations, checkpoint publications, witness cosignatures received, log key changes |
+
+### Entry shape
+
+```json
+{
+  "v": 1,
+  "seq": 18234,
+  "time": "2026-12-05T10:41:07.123Z",
+  "kind": "call",
+  "tenant": "wsp_7x…",
+  "chain": { "root": "usr_2k9…", "leaf": "agt_5q2…", "hash": "…" },
+  "client_id": "https://client.example/metadata.json",
+  "session": "ws_9q…",
+  "call": "call_4d…",
+  "connection": "con_…", "connector": "github@1.4.0",
+  "tier": "op", "op": "github.issue.comment.create@1",
+  "summary": "Comment on acme/api#412: \"Thanks, the fix looks good to me and…\"",
+  "args_hash": "…",
+  "decision": { "outcome": "ask", "rules": ["other-writes-ask"], "policy": "…", "floor": false, "taint": "base" },
+  "approval": "apr_…",
+  "grant": "…", "broker": "brk_…", "receipt": "…",
+  "result": { "status": "ok", "http": 201, "bytes_out": 1832, "ms": 412 },
+  "screening": { "fields": 1, "withheld": 0, "markers": 0, "pipeline": "…" }
+}
+```
+
+- **Summaries** are rendered from summary-safe fields only, and after masking. A `sensitive` field never reaches an
+  entry: it is replaced by `‹redacted:len›` before hashing. The log is never more revealing than the response.
+- **Read calls** log identifiers, the GraphQL operation name and roots, and the **shape** of query text. Query text
+  itself (search terms, JQL, mail search strings such as `from:alice@…`) is content, so it is `sensitive` by default:
+  the entry stores its length and a keyed hash (workspace MAC key), never the text. An op may mark a query field
+  `summary_safe` when its values are not content (a Jira project key filter, a fixed status list), and an admin may
+  opt a connection into logging query text, as an audit entry of its own. "No content bodies, ever" therefore holds
+  for query text too.
+
+## Structure
+
+```mermaid
+flowchart LR
+  E1[entry n-1] --> E2[entry n] --> E3[entry n+1]
+  E1 -.leaf.-> T[(Merkle tree per workspace<br/>RFC 6962 hashing)]
+  E2 -.leaf.-> T
+  E3 -.leaf.-> T
+  T --> C[Checkpoint: origin, size, root<br/>signed note, Ed25519]
+  C --> W1[Witness A cosigns]
+  C --> W2[Witness B cosigns]
+```
+
+- **Commitment:** `commit = SHA-256(salt ‖ JCS(entry))` with a random 16-byte `salt` per entry.
+- **Chain:** `prev_hash(n) = SHA-256("kelso-chain-v1" ‖ prev_hash(n-1) ‖ commit(n))`. Detects edits, deletions and
+  reordering with a linear scan. Cheap local verification.
+- **Merkle leaf:** `leaf(n) = SHA-256(0x00 ‖ commit(n))` in an RFC 6962 tree. It gives logarithmic inclusion and
+  consistency proofs, which witnesses and auditors need. A linear chain alone can't give these, and checkpoints
+  signed with an HMAC could be verified only by the key holder.
+- **Checkpoints** in the C2SP `tlog-checkpoint` format (a signed note):
+
+  ```
+  kelso.example.org/t/ten_7x…
+  18235
+  qvjB2Yd…base64 root…=
+
+  — kelso.example.org/t/ten_7x… Az3G…signature…
+  ```
+
+  Issued every 1 000 entries or 60 s (whichever comes first, only if the log grew), signed with the workspace's
+  audit-log key through `KeyWrapper.Sign`.
+- **Witnesses** speak C2SP `tlog-witness`: the gateway submits the new checkpoint and a consistency proof from the
+  witness's last cosigned size. The witness checks it and returns a cosignature (`tlog-cosignature`). The gateway
+  stores the cosignatures and serves them with checkpoints.
+- **Witness configuration** is per workspace, in the policy document's `audit:` section:
+
+  ```yaml
+  audit:
+    witnesses:
+      - name: team-laptop-witness           # C2SP vkey: <name>+<key hash>+<base64 Ed25519 public key>
+        vkey: "team-laptop-witness+3c1a9f02+AXk…"
+        url: https://witness.example.net/   # where the gateway submits checkpoints
+    quorum: 1                               # cosignatures a checkpoint needs to count as witnessed
+  ```
+
+  - A checkpoint is **witnessed** when it carries at least `quorum` valid cosignatures from listed witnesses.
+    `kelso audit verify` and the public checkpoint endpoint report the count. Verifiers choose their own quorum and
+    their own witness list, and can require more than the workspace does.
+  - Adding or removing a witness, or lowering `quorum`, is a policy widening (step-up). It is logged as a `system`
+    entry.
+  - Defaults: no witnesses in a fresh solo install (`kelso-witness` is planned), and `quorum: 1` once one is
+    added. When too few witnesses respond within 10 minutes, a `witness_lag` alarm fires. The log keeps working
+    either way.
+  - A witness keeps its signing key in a local file or a hardware key and stores only the last cosigned size and
+    root per log origin.
+- **Entries are written in the same database transaction** as the state change they describe (approval transitions,
+  policy versions). Entries for calls are written once the outcome is known. A crash in between leaves an entry with
+  outcome `unknown` from the pre-execution record.
+
+### Write path
+
+1. **Inside the caller's transaction**, the entry row is inserted with its content, salt and leaf hash, but without a
+   sequence number. That makes the entry durable exactly when the state change is.
+2. **A per-workspace sequencer** (one goroutine per workspace on the instance that holds the workspace's sequencer
+   lease) picks up unsequenced entries every ≤ 50 ms, in commit order. In one short transaction it assigns `seq`,
+   computes `prev_hash` and updates the head row. This is a group commit: callers never wait on the head-row lock,
+   and the chain order is the sequencer's order.
+3. The tree is maintained incrementally from sequenced entries (stored as tiles per C2SP `tlog-tiles`, so proofs are
+   cheap reads). Checkpoints cover sequenced entries only, and the API reports unsequenced entries as "pending".
+4. Self-hosted single-instance installs use the same path, with the same ≤ 50 ms delay.
+
+## Verification
+
+| Check | Who | How |
+|---|---|---|
+| Chain integrity | anyone with `audit:read` | `kelso audit verify --since …` recomputes commitments and the chain |
+| Inclusion of an entry | auditor, user disputing an action | `GET /v1/audit/proofs/inclusion?seq=…&size=…` + checkpoint |
+| Append-only between two checkpoints | witness, auditor | `GET /v1/audit/proofs/consistency?from=…&to=…` |
+| No split view | users of different witnesses | compare cosigned checkpoints; a fork shows as two signed roots for one size |
+| Gateway vs broker | admin | [reconciliation](#reconciliation) |
+| An approval decision | the approver, an auditor | `kelso audit verify-approval <apr>`: checkpoint, inclusion, statement, passkey assertion. For a personal connection, its owner; an auditor with `--export` |
+
+**Redacted entries.** The API shows some readers less than the committed body: an entry on another member's personal
+connection is metadata only ([14 Shared and personal connections](14-team-mode.md#shared-and-personal-connections)),
+and no view carries the `evidence` of a decision confirmed at the identity provider, which holds the approver's ID
+token. The evidence is one signed encoding, so it is left out whole; an export and the approval's evidence
+(`GET /v1/audit/approvals/{approval}`) carry it, the latter for a person with `audit:read` only: an agent, or
+an app even when it acts as a person, gets that decision without it. Evidence made of passkeys alone is shown.
+The personal-connection rule holds for the approval's evidence too: for anyone but the connection's owner a decision
+about it has a metadata-only entry, no statement, evidence or credential, and no passkey or app-key entries.
+`verify-approval` then reports `audit_withheld` (exit 4), not `audit_invalid`, and points to an export. When the
+gateway can't look up whose connection an entry is on, the request fails; it never marks such an entry redacted.
+
+Such an entry has `"redacted": true` and no salt, because the salt would let a reader test guesses of what is hidden.
+`kelso audit verify` still proves for it what it proves for any entry without a body: its commitment gives its leaf
+and the chain, and the recomputed root is the signed checkpoint's, so it can't have been changed, moved, dropped or
+swapped since it was signed. What it can't prove is that the shown metadata is what was committed. So a redacted entry
+isn't a problem, and isn't silently fine either: the report counts and lists it (`n_redacted`, `redacted`) and a note
+says so. The mark excuses only the unseen body:
+
+- a run that resumes after redacted entries keeps saying so: the state holds their number, the result reports it as
+  `redacted_before`, and `kelso audit verify --full` lists them;
+- an entry without a body and without the mark is still `body_missing`, and every mismatch of a redacted entry's
+  commitment, leaf, chain or root still fails;
+- a redacted entry accounts for no erased or pruned entry: what it says of itself is the gateway's word;
+- an export holds every body, so there a redacted line is `body_missing`. An operator checks the bodies with
+  `kelso-gateway admin audit-export` and `kelso audit verify --export FILE`.
+
+**Whose keys.** Every check runs against log keys the client pinned, never against keys fetched with the data. The
+CLI pins the first keys at `kelso login` through the gateway identity's signed `audit-keys` statement
+([06](06-broker-protocol-and-grants.md#gateway-identity-and-tls)); later keys join only through a rotation checkpoint
+a pinned key co-signed. Without a statement it asks, showing each key's id (the note key hash) and where to compare
+it: the web admin's Audit page lists the same ids under "Log keys". When the gateway had no checkpoint at login, the
+first audit command pins the keys; it checks them against the statement too, but pins them only once the user
+confirms them, with `--expect` or `yes` on a terminal: off a terminal without `--expect` it refuses
+(`audit_keys_unconfirmed`, naming the key ids) and pins nothing.
+
+Pins belong to one workspace's log (its origin, `<host>/t/<workspace>`). When the gateway's workspace changes, a
+profile signed in before keeps the old log's pins while every checkpoint the gateway serves is the new log's:
+`kelso audit verify` then answers `audit_origin_changed`, naming both origins and key ids, instead of a bare
+`audit_invalid`. A new sign-in to the new workspace (`kelso login`) pins its log as at first use once the owner
+confirms the new key id (`--audit-key`, or `yes` on a terminal after the change is shown); without a new sign-in,
+`kelso audit verify --repin` does the same (`--expect`, or the terminal). The identity statement alone never
+replaces pins: the gateway names the workspace and holds the identity key, so a compromised gateway could otherwise
+swap the pins at any sign-in. Unconfirmed, the old pins stay. The old log's stored checkpoint stays in `audit.json`,
+ignored for the new origin. A new origin of the same workspace is still refused, `--repin` included: keys of one log
+change only by rotation.
+
+An approval decided after the latest checkpoint has no inclusion proof yet. `verify-approval` then reports
+`audit_pending` (exit 7, retry later), not `audit_invalid`: nothing is wrong, and the next checkpoint (about a minute)
+covers it. Saved evidence (`--save`) of such an approval is fetched again once a checkpoint covers it.
+
+`kelso-witness` is an open, small binary anyone can run: a team member, the customer's security team, a partner. It
+needs only network access to the checkpoint endpoint and stores its last cosigned checkpoint per origin.
+
+## Broker receipt log
+
+Each broker keeps its own hash-chained log of the receipts it signed
+([06](06-broker-protocol-and-grants.md#receipts)), in its local store, with checkpoints signed by its identity key.
+On laptop brokers the log rotates by size (default 64 MiB, keeping 8 segments). The newest checkpoint of each
+rotated segment is kept, so the chain stays verifiable. Stateless `gateway-sealed` pool brokers have no local log.
+They ship receipts to a sink the workspace chooses, and without one, reconciliation for them is marked "not
+independent" ([06](06-broker-protocol-and-grants.md#receipts)). `kelso-broker receipts export --since …` produces a
+signed bundle.
+
+Formats are in `api/cddl/receipt.cddl` (`receipt-log-entry`, `refusal-tally`, `log-checkpoint`, `log-export`). An
+entry holds either one receipt or a refusal tally, and its hash covers its `prev`, so each entry commits to the whole
+chain before it. Refusals that execute nothing and that anyone holding an old grant can repeat (an expired or
+replayed grant, and refusals before the rate limiter beyond a broker-wide budget) don't get a receipt each. They are
+counted per refusal code into a tally that carries a running hash over the grant ids, and at most one tally is
+appended per minute. A gateway resending grants therefore can't rotate real receipts out of the log. The broker's
+change log uses the same structure, with its own domain tag and checkpoint content type
+(`api/cddl/broker-local.cddl`).
+
+### Reconciliation
+
+On the broker host, `kelso-broker receipts export --out receipts.cbor [--since 24h]` writes the signed export
+(`log-export`, with the broker identity key). The running broker builds it in memory (up to 512 MiB of entries,
+about 1.3 times that while encoding); on a small host, export a long log in parts with `--from N` or `--since`. Then
+`kelso audit reconcile --broker brk_… --receipts receipts.cbor [--since 24h]` matches broker receipts to gateway
+entries by grant id, and checks that each matched receipt names the entry's call id (the `call` every grant of a
+call carries, retries included) and, for a receipt `v: 2`, the op and connection the entry describes. It matches the
+broker's poll receipts with the gateway's `watch.batch` and `watch.polls` entries
+([23](23-events-and-watches.md#audit)). It runs in the CLI, not at the gateway, since the gateway is the party it
+checks. Both sides are verified first, each against keys the user holds: the export against the broker identity key,
+whose broker id must be the one named (`pkg/brokerlog`), and the gateway's log in full against the pinned log keys
+(`kelso audit verify --full`). A log that doesn't verify is reported and not compared. The window ends when the
+export was taken (its signed head checkpoint): a call entry logged after that (not dated past the present) whose
+receipt isn't in the export is counted as `after_export`, not as `entry_without_receipt`, however short the time
+between them: the grace doesn't apply there, since no receipt appended after the export can be in it. A vendor MCP
+tool that ran and answered with an error (the entry's status `tool_error`) reconciles as `ok`, which is what the
+broker's receipt records: the call ran and the service answered. So does a call that failed after the service
+answered its last request (status `failed` with the answer's `http` status and no broker code: the service refused
+it, a 400 or a 413 for a file too large, or the gateway refused the answer): the broker executed the request. The
+receipt's own status (`st`) must then be the entry's `http`, or the pair is `outcome_mismatch`: an entry can't call
+an answer the service accepted a refusal. A mail verb's answer has an SMTP reply code, or none for IMAP: a mail call
+that failed after the server answered its last verb (a trash of a message that is gone: the server answered the move
+`NO`, after the `imap.list` that found the trash folder) says `"answered": true` in its result, with that verb's
+SMTP code or 0 as `http`, and reconciles the same way. A mail entry's `http` is always its last verb's: 0 for a send
+whose last verb appended the sent copy. A mail call can go on past a verb the broker didn't execute and succeed (a
+send whose sent copy the broker refused: the mail is sent): its entry's result then says `"last"` (`refused`,
+`failed` or `unknown`), the last grant's outcome whatever the entry's status, and that is what reconcile compares
+with the receipt. `last` never claims an execution.
+
+An entry's `receipt` is the receipt of its last grant (`grant`), and `receipts` lists every receipt the gateway
+received for the call, in grant order; a grant whose answer never came back (a timeout, a dropped tunnel) has none.
+An earlier grant (a page of a multi-page call, a retry) whose broker receipt is in `receipts` is logged: it is
+compared as the entry's claim of that receipt (its call must match, and a v2 receipt's op and connection), and is
+not `learned`. One whose receipt the list doesn't name compares as a grant the entry records no receipt for. The
+gateway writes an entry for every execution even when the caller has gone meanwhile (a client timeout): it logs
+under a context the caller's can't end. Older pre-release gateways wrote the last receipt they received as
+`receipt`, which was an earlier request's when the last one got no answer; reconcile reads a `receipt` that is the
+broker's receipt of another grant of the same entry as no receipt for the last grant, so such an entry compares as
+one that names none (`learned` when its outcome is `unknown`, a finding when it claims an outcome).
+
+Executions are read from call and refusal entries and from the admin entries of credential actions (put, rotate,
+`oauth.begin`, `oauth.complete`): every entry that names the broker and a grant (`pkg/tlog`, `CallEntry`). Admin
+entries carry the grant's `call` too. Binding receipts to calls is what stops a gateway from accounting for an
+execution it wants hidden by listing its grant on another entry, such as an earlier attempt of a harmless read.
+
+| Finding | Meaning |
+|---|---|
+| `receipt_without_entry` | the broker executed something the gateway didn't log (a compromised gateway hiding actions, or a lost write) |
+| `entry_without_receipt` | the gateway claims an execution the broker has no receipt for |
+| `receipt_mismatch` | the entry's receipt hash isn't the broker's receipt for that grant |
+| `call_mismatch` | the entry that lists the grant is not the call the broker executed it for |
+| `outcome_mismatch` | the entry and the receipt disagree on the outcome: tampering or a bug |
+| `duplicate_grant` | one single-use grant id on two entries or two receipts |
+| `entry_unreadable` | a call entry whose body was pruned or erased in the window, or a watch entry that doesn't parse |
+| `op_mismatch` | a receipt `v: 2` names another op than the entry that lists its grant, or the entry names none: an execution described as another op, such as a write logged as a read |
+| `con_mismatch` | a receipt `v: 2` (or a poll receipt) names another connection than the entry |
+| `poll_unlogged` | a poll receipt that no `watch.batch` entry names and no `watch.polls` range of its source covers: a poll the gateway doesn't account for |
+| `batch_without_receipt` | a `watch.batch` entry names a receipt the broker doesn't have |
+| `summary_mismatch` | a `watch.polls` entry's poll count or receipts hash isn't the broker's receipts in its range, or another summary covers them already |
+| `src_mismatch` | a `watch.batch` entry names another source than its receipt |
+| `redacted_not_personal` | the entry is redacted for you although the receipt's connection is shared or your own: the gateway withholds what it has no reason to. |
+
+**What the entry says ran.** A receipt `v: 2` names the grant's op (`github.issue.get@1`; the tier name `http`,
+`graphql` or `mcp` for raw and MCP calls; the action for credential grants, `put` … `oauth.complete`) and its
+connection. The entry's op is its `op` member (`http.raw` and `graphql.raw` read as their tier; a raw call entry
+also has `class`, its whole classification (by, kind, risk, effects, flow, the op or pattern id, and the candidate
+ops of a route several share), and `http` or `graphql`, the request's method and path or type, roots and operation
+name); an admin entry of a credential action names it by its event (`connection.credential_put` is `put`,
+`connection.checked` is `check`, `connection.oauth_begun` and `connection.oauth_completed` are `oauth.begin` and
+`oauth.complete`); the connection is its `connection` member. Brokers sign `v: 2`; `v: 1` receipts from older
+brokers still verify and reconcile, without this check, and the report counts them (`receipts_v1`).
+
+**Polls.** Every poll of a source has a receipt `v: 2` with `call: "poll"`, a random poll id in `gid` and the source
+in `src`. A poll that sent a batch (outcome `ok` and pages: its `respd` isn't the digest of no pages) is named by
+the batch's `watch.batch` entry (the receipt's hash), or by a `watch.batch_rejected` entry if the gateway rejected
+the batch; either must name the receipt's source and connection. The gateway logs a rejection only for a source the
+sending broker holds, or held until a removal less than a day before: a rejection for any other source id (one the
+gateway doesn't know, another broker's) is counted and logged as a line, not audited, so a broker can't grow the
+audit log with made-up sources. Every other poll (empty, failed or refused, a failed poll with
+pages included) is covered by the `watch.polls` entry of its source whose receipt range holds its position. A
+summary must account for exactly the receipts it covers: their number and `ReceiptsHash` over them in log order.
+It covers at most its poll count (at most 100), never a receipt another summary covers, no receipt signed after the
+entry was logged (plus the grace), and its range never starts at position 0 (positions start at 1); otherwise it is
+`summary_mismatch`. So a gateway can't claim a poll that returned pages as empty, nor a summary for polls the broker
+didn't count. A summary whose range reaches outside the export is checked as far as it can be (the same bounds,
+without the hash) and counted in `summaries_outside`.
+
+A poll receipt nothing covers is `poll_unlogged`, except near the end of the logs, where it is pending (the result
+is `incomplete`, as for calls) or counted:
+
+- a poll with a batch signed after the gateway log's last entry (less the grace) is pending;
+- a poll without a batch whose summary was due (15 minutes plus the grace after the poll) before the export's last
+  receipt, but after the gateway log's last entry, is pending: a gateway that stops logging while only quiet
+  sources run doesn't pass;
+- a poll without a batch whose summary isn't due yet may sit in a summary the broker hasn't sent: counted in
+  `open_polls`, not compared.
+
+A `watch.batch` entry logged after the export's last receipt is not compared (`after_export`, whatever the grace),
+nor is one whose receipt is outside a partial export (`not_in_export`).
+
+On an honest system these leave poll receipts unmatched, as `poll_unlogged`:
+
+- a batch lost in a broker crash before its ack ([23](23-events-and-watches.md#batches-over-the-tunnel)): at most one
+  per source per broker restart;
+- summaries the broker dropped beyond its queue of 4096 while no tunnel session took them (the broker logs each
+  drop);
+- summaries the gateway lost: its queue of 4096 per session was full, the session ended before the intake took
+  them, or the intake failed (the gateway logs `poll summary lost` with the range);
+- polls whose batches the gateway rejected for a source this broker doesn't hold (counted in the gateway's log,
+  not audited): a broker polling a source the gateway removed more than a day before, or never gave it;
+- during a tunnel outage longer than 15 minutes plus the grace, while the gateway keeps logging other entries: the
+  summaries and unacked batches the broker holds. They reach the log after the broker reconnects: run reconcile
+  again then;
+- a poll that read pages and was still running when its source was removed: the broker sends no batch for a removed
+  source. (A poll without pages that ends after the removal goes in a summary of its own, which the gateway logs.)
+
+Older pre-release brokers and gateways left more on an honest system, which a reconcile over a log from those
+releases shows (use `--since` the upgrade to compare only what later releases logged):
+
+- a poll cut short by the broker stopping: its receipt was written but the scheduler didn't wait to count it before
+  the store closed. The summary whose range spans it is `summary_mismatch` (one receipt more than its poll count;
+  its hash is that of the others), the range's last receipt shows as `poll_unlogged`, and the broker's receipts
+  stop there until it restarted;
+- a poll without pages that ended after its source's removal (a consent revoked, watches paused): `poll_unlogged`
+  within a second of the source's last summary;
+- an execution whose caller went away while it ran (a client timeout as long as the service's): the gateway's write
+  of its entry failed on the caller's ended context (logged as `audit append`), leaving its receipt
+  `receipt_without_entry`, with a call id no entry names.
+
+Rejected batches of the broker's sources (`watch.batch_rejected`) and the last summary of a removed source (from the
+broker that held it, within a day of the removal) are logged, so neither leaves a poll unmatched. Before reading a
+`poll_unlogged` as the gateway hiding polls, check whether the broker was disconnected or restarted at that time,
+and the source's status (a removal); repeated ones on a connected broker, or after a re-run, are not explained by
+these.
+
+Not findings, but counted: refusals the broker tallied without a receipt each; `oauth_state_unknown` refusal
+receipts with no entry (the broker executed nothing, and the gateway doesn't log refusals of anonymous requests,
+i.e. a forged OAuth callback; any other refusal without an entry is `receipt_without_entry`, since those are the
+traces of a gateway probing the broker); and gateway entries older than the export or `--since`. Executions an
+entry records with outcome `unknown` and no receipt for (neither its `receipt` nor, for an earlier grant, one in its
+`receipts`) that the broker settled as `ok` or `failed` are listed as `learned`, so the report shows every execution
+whose result the log doesn't state.
+
+What reconciliation can't see: a receipt names the grant, the call, the op, the connection, the action hash (`rh`),
+the outcome and the account, but the CLI doesn't hold the grant to recompute `rh`. A gateway that logs an execution
+under its true grant, call, op and connection but describes its arguments falsely (another issue of the same
+repository) is not detected, nor is one described before receipt `v: 2` (a `v: 1` receipt names no op or
+connection). Reconciliation shows which executions and polls happened, of which op on which connection, and how they
+ended; the entry's description of the arguments rests on the gateway. Raw and MCP receipts name only the tier
+(`http`, `graphql`, `mcp`), not the request or tool, so an entry that describes a raw write as a raw read, or one
+MCP tool as another, is not detected either. An additive receipt member (the grant's class, or the MCP server and
+tool) would close this. Likewise for polls, a `watch.batch_rejected` entry covers a poll that sent pages exactly as
+a `watch.batch` entry does: the receipt doesn't record the gateway's ack, so a gateway that takes a batch into its
+queues (delivering its events) and logs it as rejected is not detected. The gateway had the content either way, so
+nothing about the poll is hidden; the log's statement of which events reached the queues rests on the gateway.
+
+Receipts newer than the gateway log's last checkpointed entry are pending and not compared. The result is then
+`incomplete` and exits non-zero (`reconcile_incomplete`, retry), never `ok`, and lists the pending grant ids: which
+receipts are pending is judged against the gateway's own log, so a gateway that stops logging or checkpointing must
+not pass. The gateway checkpoints within about a minute of its next append; receipts still pending after 10 minutes
+are called out, and a result that stays `incomplete` across checkpoints means the gateway does not log what the
+broker did: treat it as a compromised gateway ([04](04-threat-model.md#compromised-gateway)). The two clocks and the
+logging of one call may be up to `--grace` (default 30 s) apart at those edges. Any finding exits non-zero
+(`reconcile_mismatch`).
+
+A receipt whose entry is [redacted](#verification) isn't compared: the entry doesn't say which grant it records. That is
+a redacted entry of the receipt's call that can record an execution (a call or refusal, or an admin action at the
+broker such as a credential change or a decision on held mail; on the receipt's connection when it names one), or for a
+poll a redacted watch entry on its connection; an approval or content entry of the call excuses nothing. The result counts such receipts as `withheld` and lists them in `withheld_receipts` with
+the grant, call (or a poll's source), op and connection the broker signed, and is `incomplete`, never `ok`, because
+only the gateway says the entry is redacted. Running again doesn't change that; ask the connection's owner whether the
+calls are theirs. The CLI compares the connections with those `GET /v1/connections` shows you: one that is shared or
+your own makes the receipt a `redacted_not_personal` finding. That list is the gateway's too, so this only catches a
+gateway that contradicts itself; what it can't change is the connection in the receipt, so check yourself that you
+don't know a listed connection as shared or your own. A `v: 1` receipt names no connection. A receipt without any entry
+stays a finding.
+
+Whoever runs the broker can run reconciliation, since the broker log stays on their host.
+
+## Retention, pruning and erasure
+
+- **Retention** is per workspace (default 400 days).
+- **Pruning** removes entry bodies and salts older than retention but keeps `commit`, `leaf` and the chain. The tree
+  and all checkpoints stay verifiable, and pruned entries show as "pruned" in verification.
+
+### Erasure
+
+To erase personal data that leaked into a summary (a data-subject request), an admin erases one entry's body and
+salt. The commitment remains, so the chain and tree still verify. The entry shows as "erased" with a reason and the
+erasing admin, recorded as a new `admin` entry. Without the salt, the commitment doesn't reveal the erased content,
+even for short or guessable summaries.
+
+## Export
+
+- **Format:** JSON Lines of entries (with salts) plus checkpoints and cosignatures. Each export file ends with the
+  checkpoint covering its last entry, so a receiver can verify it offline with the open verifier.
+- **Sinks** behind the `AuditSink` interface: file, S3-compatible object storage and webhook are open. Other
+  systems, such as a SIEM, can be fed behind the same interface.
+- **On the host:** `kelso-gateway admin audit-export --out FILE` (or `--out -`) writes the workspace's log up to its
+  latest checkpoint in this format, from `--from SEQ` if given; `kelso audit verify --export FILE` and
+  `kelso audit verify-approval apr_… --export FILE` verify it offline. It is the way to verify a decision confirmed
+  through the upstream provider (ADR-0027), and for an auditor one about another member's personal connection. Entries
+  after the latest checkpoint wait for the gateway's next one.
+
+```go
+// AuditSink receives entries after they are committed. Delivery is at-least-once,
+// ordered per workspace; sinks dedupe by (workspace, seq).
+type AuditSink interface {
+	Deliver(ctx context.Context, batch []CommittedEntry, cp *Checkpoint) error
+}
+```
+
+## API
+
+| Route | Scope |
+|---|---|
+| `GET /v1/audit/entries?since_seq=&kind=&connection=&principal=&since=&until=&limit=` (`kelso audit list`) | `audit:read` |
+| `GET /v1/audit/checkpoints/latest` (signed note + cosignatures) | `audit:read`, or public per workspace setting |
+| `GET /v1/audit/proofs/inclusion`, `/consistency` | `audit:read` |
+| Planned, with the witnesses: the tree's tiles (C2SP tlog-tiles, read-only) | `audit:read` |
+| `POST /v1/audit/entries/{seq}/erase` | `admin:audit` + step-up |
+
+The list's `since` and `until` keep the entries written in `[since, until)`, by `created_at`: the database clock when
+the entry was inserted, which stays when a body is pruned or erased. It is not the `time` inside the entry, which
+clients show and which can differ from it slightly, so an entry shown just before midnight can fall in the next
+day's range. `until` must be after `since` (`invalid_input`). They combine with every other
+filter and with `since_seq` paging. The workspace's `audit_entries_time` index (workspace, time, sequenced entries only)
+serves a range with fewer entries than a page; a wider range fills its page sooner from the workspace's sequence index.
+Neither reads another workspace's rows.
+
+Who reads what with `audit:read`:
+
+- **A person** (a user's web session or a device token, such as the CLI's) reads the whole workspace log, its proofs
+  and any approval's evidence. Only roles holding `audit.read` (owner, admin, auditor) get the scope
+  ([14](14-team-mode.md)).
+- **An agent** (and an app or service) reads only its own entries, those its chain ends with, and the evidence of
+  approvals it may see (its own requests, or ones it may decide), whatever scopes it holds. Asking for another
+  principal's entries is `insufficient_scope`.
+
+Members of a team can read entries about their own principals and their own personal connections (a later release;
+members hold no `audit:read`).

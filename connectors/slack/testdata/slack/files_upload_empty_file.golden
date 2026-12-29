@@ -1,0 +1,43 @@
+{
+  "args": {
+    "channel": "C0KELSOFIN",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ]
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "\"empty.txt\": Slack refuses an empty file"
+  },
+  "input": {
+    "channel": "C0KELSOFIN",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ]
+  },
+  "op": "slack.files.upload@1",
+  "preview": {
+    "risk_notes": [
+      "Every member of the conversation can download the files, and Slack notifies those the comment mentions."
+    ],
+    "text": "Share 2 files in Slack channel C0KELSOFIN:\n\"a.txt\" (1 bytes, text/plain)\n\"empty.txt\" (0 bytes, text/plain)"
+  },
+  "requests": [],
+  "summary": "Share files in Slack channel C0KELSOFIN",
+  "targets": {
+    "channel": [
+      "C0KELSOFIN"
+    ]
+  }
+}

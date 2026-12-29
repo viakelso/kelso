@@ -1,0 +1,56 @@
+{
+  "args": {
+    "fields": {
+      "Assignee": [
+        "a11ce000-0000-4000-8000-000000000001",
+        "b0b00000-0000-4000-8000-000000000002"
+      ]
+    },
+    "if_updated_at": "2020-01-01T00:00:00.000Z",
+    "page": "7a5c0000-0000-4000-8000-000000000001"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "service",
+    "message": "the item changed since if_updated_at; read it again"
+  },
+  "input": {
+    "fields": {
+      "Assignee": [
+        "a11ce000-0000-4000-8000-000000000001",
+        "b0b00000-0000-4000-8000-000000000002"
+      ]
+    },
+    "if_updated_at": "2020-01-01T00:00:00.000Z",
+    "page": "7a5c0000-0000-4000-8000-000000000001"
+  },
+  "op": "notion.page.update@1",
+  "preview": {
+    "after": "\"Assignee\": [a11ce000-0000-4000-8000-000000000001 (name not read), b0b00000-0000-4000-8000-000000000002 (name not read)]",
+    "before": "\"Assignee\": none",
+    "risk_notes": [
+      "Some people and related pages the page doesn't name weren't read for their names (the preview's read limit): they show by id, marked (name not read).",
+      "Visible to everyone who can see the page, on the web too if the page is published; automations on the database may run.",
+      "Text properties are replaced with plain text (their formatting, links and mentions are dropped); multi-select, people and relation properties are replaced as a whole."
+    ],
+    "text": "Update Notion page 7a5c0000-0000-4000-8000-000000000001 (any parent: the call names no database) \"Fix login on mobile\", as read at its last edit 2026-01-15T09:30:00.000Z; it changed since the caller read it (if_updated_at 2020-01-01T00:00:00.000Z), so the update will be refused unless every property already has its value"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000001"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000001"
+    }
+  ],
+  "summary": "Update properties of Notion page 7a5c0000-0000-4000-8000-000000000001 (if unchanged since 2020-01-01T00:00:00.000Z)",
+  "targets": {
+    "page": [
+      "7a5c0000-0000-4000-8000-000000000001"
+    ]
+  }
+}

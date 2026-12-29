@@ -1,0 +1,33 @@
+{
+  "args": {
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "docs/guide.md",
+    "ref": "abababababababababababababababababababab"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "ref must be a branch or tag name of the repository, not a commit sha"
+  },
+  "input": {
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "docs/guide.md",
+    "ref": "abababababababababababababababababababab"
+  },
+  "op": "github.file.get@1",
+  "requests": [],
+  "summary": "Read file docs/guide.md of kelso-test/widgets",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

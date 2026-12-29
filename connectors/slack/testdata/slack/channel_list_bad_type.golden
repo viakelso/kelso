@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.types[0]: must be one of public, private"
+  },
+  "input": {
+    "types": [
+      "dm"
+    ]
+  },
+  "op": "slack.channel.list@1",
+  "requests": []
+}

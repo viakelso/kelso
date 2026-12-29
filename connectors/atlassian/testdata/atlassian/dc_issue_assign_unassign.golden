@@ -1,0 +1,69 @@
+{
+  "args": {
+    "issue": "10101",
+    "project": "10000",
+    "unassign": true
+  },
+  "input": {
+    "issue": "10101",
+    "project": "10000",
+    "unassign": true
+  },
+  "op": "atlassian.jira.issue.assign@1",
+  "outputs": [
+    {
+      "assignee": "",
+      "changed": true,
+      "issue_id": "10101",
+      "key": "KEL-1",
+      "project_id": "10000"
+    }
+  ],
+  "preview": {
+    "after": "nobody",
+    "before": "\"Alice Tester\" (alice)",
+    "text": "Remove the assignee of KEL-1 \"Crash on start when the config is empty\" (issue 10101 in project KEL, 10000) (now \"Alice Tester\" (alice))"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/issue/10101?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/issue/10101?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent"
+    },
+    {
+      "body": {
+        "name": null
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "PUT",
+      "status": 204,
+      "url": "https://jira.kelso.test/rest/api/2/issue/10101/assignee"
+    }
+  ],
+  "summary": "Set the assignee of Jira issue 10101 in project 10000 to \"–\" (unassign: true)",
+  "targets": {
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10000"
+    ],
+    "unassign": [
+      "true"
+    ]
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "args": {
+    "chat_id": -1001000000099
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Telegram doesn't know this chat, or the bot is not in it",
+    "status": 400
+  },
+  "input": {
+    "chat_id": -1001000000099
+  },
+  "op": "telegram.chat.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 400,
+      "url": "https://api.telegram.org/getChat?chat_id=-1001000000099"
+    }
+  ],
+  "summary": "Read Telegram chat -1001000000099",
+  "targets": {
+    "chat_id": [
+      "-1001000000099"
+    ]
+  }
+}

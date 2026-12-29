@@ -1,0 +1,75 @@
+{
+  "id": "github",
+  "version": "1.4.0",
+  "contract": 1,
+  "title": "GitHub",
+  "auth": {
+    "variants": [
+      {
+        "id": "oauth_app",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_url": "https://github.com/login/oauth/authorize",
+          "token_url": "https://github.com/login/oauth/access_token",
+          "client_auth": "post",
+          "pkce": "S256",
+          "scopes": ["repo", "read:org"]
+        },
+        "header": { "name": "Authorization", "scheme": "Bearer" }
+      },
+      { "id": "pat", "kind": "bearer", "header": { "name": "Authorization", "scheme": "Bearer" } }
+    ]
+  },
+  "account": { "probe": { "method": "GET", "path": "/user" }, "id": "/id", "label": "/login" },
+  "fence": {
+    "default": ["https://api.github.com/"],
+    "oauth": ["https://github.com/login/oauth/access_token"]
+  },
+  "partitions": { "field": "owner" },
+  "raw": { "base": "https://api.github.com", "prefixes": ["/repos/", "/orgs/", "/user", "/search/"], "rate_group": "core",
+    "prefix_rate_groups": { "/search/": "search" } },
+  "graphql": { "path": "/graphql", "sensitive_roots": [], "rate_group": "core" },
+  "webhooks": { "scheme": "github-hmac-sha256" },
+  "rate_groups": { "core": { "rps": 10 }, "search": { "rps": 0.5 } },
+  "headers": { "request": ["Accept", "If-None-Match"], "response": ["ETag", "Link"] },
+  "ops": [
+    {
+      "id": "github.issue.get", "version": 1, "kind": "read", "risk": 1, "effects": [],
+      "flow": ["untrusted_content", "private_data"],
+      "routes": [{ "method": "GET", "path": "/repos/{owner}/{repo}/issues/{number}" }],
+      "content": {
+        "free_text": ["body", "comments[*].body"],
+        "authors": { "body": "user.login", "comments[*].body": "comments[*].user.login" },
+        "conf": { "from_field": "repository.visibility", "map": { "public": "public", "private": "private", "internal": "org" } }
+      }
+    },
+    {
+      "id": "github.issue.list", "version": 1, "kind": "read", "risk": 1, "effects": [], "cache_ttl": 30,
+      "routes": [{ "method": "GET", "path": "/repos/{owner}/{repo}/issues" }]
+    },
+    {
+      "id": "github.issue.comment.create", "version": 1, "kind": "write", "risk": 3, "effects": ["outward"],
+      "flow": ["public_sink"], "wire": "single", "idempotency": "at_most_once",
+      "routes": [{ "method": "POST", "path": "/repos/{owner}/{repo}/issues/{number}/comments" }],
+      "bind": ["owner", "repo", "number"]
+    },
+    {
+      "id": "github.search.issues", "version": 1, "kind": "read", "risk": 1, "effects": [],
+      "routes": [{ "method": "POST", "path": "/search/issues", "read_post": true }]
+    },
+    {
+      "id": "github.pull.merge", "version": 1, "kind": "write", "risk": 3, "effects": ["outward"],
+      "idempotency": "natural", "typed_only": true,
+      "routes": [{ "method": "PUT", "path": "/repos/{owner}/{repo}/pulls/{number}/merge" }]
+    },
+    {
+      "id": "github.repo.get", "version": 1, "kind": "read", "risk": 1, "effects": [],
+      "routes": [{ "method": "GET", "path": "/repos/{owner}/{repo}", "account": "/owner/id" }]
+    },
+    {
+      "id": "github.repo.delete", "version": 1, "kind": "write", "risk": 4, "effects": ["destructive", "irreversible"],
+      "idempotency": "natural",
+      "routes": [{ "method": "DELETE", "path": "/repos/{owner}/{repo}" }]
+    }
+  ]
+}

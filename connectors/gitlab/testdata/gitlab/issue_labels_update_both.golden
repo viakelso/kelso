@@ -1,0 +1,38 @@
+{
+  "args": {
+    "add": [
+      "p1"
+    ],
+    "iid": 1,
+    "project": 42,
+    "remove": [
+      "p1"
+    ]
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "a label can't be both added and removed"
+  },
+  "input": {
+    "add": [
+      "p1"
+    ],
+    "iid": 1,
+    "project": 42,
+    "remove": [
+      "p1"
+    ]
+  },
+  "op": "gitlab.issue.labels.update@1",
+  "requests": [],
+  "summary": "Change the labels of issue #1 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

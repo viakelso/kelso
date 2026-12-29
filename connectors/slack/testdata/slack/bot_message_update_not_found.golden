@@ -1,0 +1,53 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "text": "x",
+    "ts": "1.000001"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "message_not_found",
+    "status": 200
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "text": "x",
+    "ts": "1.000001"
+  },
+  "op": "slack.message.update@1",
+  "preview": {
+    "after": "x",
+    "risk_notes": [
+      "The message's current text is not shown: it can't be read before the decision yet. Read it with slack.message.list (this channel; the ts is the message) to compare.",
+      "Replaces the message's text for every member of the conversation; Slack marks it as edited and notifies people the new text mentions."
+    ],
+    "text": "Edit message 1.000001 in Slack channel C0KELSOGEN (current text not shown)"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "link_names": false,
+        "parse": "none",
+        "text": "x",
+        "ts": "1.000001"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.update"
+    }
+  ],
+  "summary": "Edit message 1.000001 in Slack channel C0KELSOGEN: \"x\"",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ],
+    "ts": [
+      "1.000001"
+    ]
+  }
+}

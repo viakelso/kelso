@@ -1,0 +1,27 @@
+[
+  {
+    "Name": "design-07 profiles and assign",
+    "Document": "{\"version\":1,\"defaults\":{\"unmatched\":\"deny\"},\"connections\":{\"work-mail\":{\"preset\":\"read-only\"}},\"masking\":{\"assign\":[{\"match\":{\"principal\":{\"kind\":[\"agent\"]}},\"profile\":\"agents\"}],\"profiles\":{\"agents\":{\"mask\":[\"email\",\"phone\"],\"note\":\"a\u003cb \u0026 c\"}}}}",
+    "Hash": "937811d43ef3c1bd385dcceaffd20340a62c9cb15e36f661d60b4eca2945408e"
+  },
+  {
+    "Name": "data rules",
+    "Document": "{\"version\":1,\"defaults\":{\"unmatched\":\"deny\"},\"connections\":{\"work-mail\":{\"preset\":\"read-only\"}},\"masking\":{\"rules\":[{\"action\":\"drop\",\"match\":{\"connection\":\"work-mail\",\"from\":\"*@bank.example\"},\"name\":\"bank\",\"unit\":\"item\"}]}}",
+    "Hash": "ae55faa6713c8a0e467c3ca192c5f1398c5776a1710e8a7ece38576f8de5ccd3"
+  },
+  {
+    "Name": "free-form",
+    "Document": "{\"version\":1,\"defaults\":{\"unmatched\":\"deny\"},\"connections\":{\"work-mail\":{\"preset\":\"read-only\"}},\"masking\":{\"foo\":\"bar\",\"level\":3,\"nested\":{\"list\":[1,\"two\"]},\"ratio\":0.5}}",
+    "Hash": "565432688418fcf126da8274e929e465ecf3e3a66467cb1af9a0ebf0cb2c7220"
+  },
+  {
+    "Name": "locks",
+    "Document": "{\"version\":1,\"defaults\":{\"unmatched\":\"deny\"},\"connections\":{\"work-mail\":{\"preset\":\"read-only\"}},\"masking\":{\"locks\":[{\"connection\":\"work-mail\",\"never_pass\":[\"otp\"]}]}}",
+    "Hash": "1e851c3d936b1f7e9a746c3eb03d15683cb74e164df6c90b20e0e64be7473e16"
+  },
+  {
+    "Name": "keep rule",
+    "Document": "{\"version\":1,\"defaults\":{\"unmatched\":\"deny\"},\"connections\":{\"work-mail\":{\"preset\":\"read-only\"}},\"masking\":{\"rules\":[{\"action\":\"keep\",\"match\":{\"connection\":\"work-mail\",\"detector\":\"email\"},\"name\":\"keep-mail\"}]}}",
+    "Hash": "6011643a7c6b7a809fa21c54509490379f99051e759a32b2bf312b52c898a10b"
+  }
+]

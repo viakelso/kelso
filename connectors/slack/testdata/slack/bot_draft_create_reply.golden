@@ -1,0 +1,56 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "text": "Thanks, on it.",
+    "thread_ts": "1768469400.000100"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "text": "Thanks, on it.",
+    "thread_ts": "1768469400.000100"
+  },
+  "op": "slack.draft.create@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "digest": "67851ed99cf561c7e7b593eb98af6b9b790ff569e223af3f2ac2c48e26b7a3f1",
+      "id": "Q0KELSO0002",
+      "posts_at": "2026-05-14T09:21:29Z",
+      "renews_at": "2026-05-07T09:21:29Z",
+      "thread_ts": "1768469400.000100"
+    }
+  ],
+  "preview": {
+    "after": "Thanks, on it.",
+    "risk_notes": [
+      "Nothing is sent now. Slack keeps the draft in the account's scheduled messages (slack.draft.list shows it), scheduled for 2026-05-14T09:21:29Z; kelso renews it from 7 days before, so it doesn't post by itself while kelso runs."
+    ],
+    "text": "Save a draft in Slack channel C0KELSOGEN, scheduled for 2026-05-14T09:21:29Z, as a reply in the thread of message 1768469400.000100"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "link_names": false,
+        "parse": "none",
+        "post_at": 1778750489,
+        "text": "Thanks, on it.",
+        "thread_ts": "1768469400.000100",
+        "unfurl_links": false,
+        "unfurl_media": false
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduleMessage"
+    }
+  ],
+  "summary": "Save a Slack draft in channel C0KELSOGEN: \"Thanks, on it.\"",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

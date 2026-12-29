@@ -1,0 +1,16 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.if_updated_at: is required"
+  },
+  "input": {
+    "fields": {
+      "summary": "x"
+    },
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.update@1",
+  "requests": []
+}

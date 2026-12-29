@@ -1,0 +1,161 @@
+{
+  "connector": "google",
+  "variants": [
+    {
+      "after": "Google warns that it hasn't verified the app (it is yours, so choose Advanced, then Go to the app), lists the Gmail, Calendar and Drive permissions with a box for each (read, send and label mail; see and edit calendar events; see the calendar list; see, and edit, your Drive files: tick the ones the connection should have; Drive is used by raw requests only), and returns here. The connection then shows the Gmail address as its account and its health turns ok. While the app's publishing status is Testing, Google ends the sign-in after 7 days: the connection's health then says sign_in_expired, and you sign in again or publish the app.",
+      "secret": {
+        "asks": "the client secret of your Google OAuth client (its Client ID goes in --client-id)",
+        "link": {
+          "label": "console.cloud.google.com/auth/clients",
+          "url": "https://console.cloud.google.com/auth/clients"
+        },
+        "where": "Google Auth Platform > Clients > your client"
+      },
+      "steps": [
+        {
+          "link": {
+            "label": "console.cloud.google.com/projectcreate",
+            "url": "https://console.cloud.google.com/projectcreate"
+          },
+          "text": "In the Google Cloud console, create a project for this (or pick one)."
+        },
+        {
+          "link": {
+            "label": "Gmail API",
+            "url": "https://console.cloud.google.com/apis/library/gmail.googleapis.com"
+          },
+          "text": "Enable the Gmail API in that project."
+        },
+        {
+          "link": {
+            "label": "Google Calendar API",
+            "url": "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com"
+          },
+          "text": "Enable the Google Calendar API in the same project; without it every calendar op fails."
+        },
+        {
+          "link": {
+            "label": "Google Drive API",
+            "url": "https://console.cloud.google.com/apis/library/drive.googleapis.com"
+          },
+          "text": "Enable the Google Drive API too if agents should reach Drive (raw requests only; kelso has no Drive ops). Without it Drive requests fail and the rest works."
+        },
+        {
+          "link": {
+            "label": "Google Auth Platform",
+            "url": "https://console.cloud.google.com/auth/overview"
+          },
+          "text": "Open Google Auth Platform and choose Get started. Give the app a name and support email. For Audience choose Internal if the account to connect belongs to your Google Workspace organization (no test users, no 7-day limit); otherwise External. If Google also offers Personal and the account to connect is the one that created the app, Personal avoids the verification warning and the 7-day limit, but only that account can sign in and the choice can't be changed later. An External app starts with publishing status Testing: under Audience > Test users, add the Google account to connect (checked 2026-12)."
+        },
+        {
+          "show": "scopes",
+          "text": "Under Data Access choose Add or remove scopes and add each of these. Google lists the Gmail and Drive scopes as restricted and the Calendar scopes as sensitive; an app only you and people you know use needs no verification for them, and Google shows its unverified-app warning at sign-in instead."
+        },
+        {
+          "link": {
+            "label": "Google Auth Platform > Audience",
+            "url": "https://console.cloud.google.com/auth/audience"
+          },
+          "text": "So the sign-in lasts: while an External app's publishing status is Testing, Google ends every sign-in after 7 days and the connection's health says sign_in_expired. To keep it, open Audience and choose Publish app (In production). The app stays unverified, so the warning stays and at most 100 people can ever sign in with it; Google's request to verify the Gmail scopes applies to apps offered to the public. Or stay in Testing and sign in again each week."
+        },
+        {
+          "show": "callback",
+          "text": "Under Clients choose Create client, Application type Web application. Under Authorized redirect URIs choose Add URI and paste this gateway's callback URL exactly: https, the gateway's origin with its port if it has one (https://kelso.example.org:8443/oauth/callback), no trailing slash. It is the gateway's public origin even when brokers reach the gateway at another port (a tunnel listener). Google accepts only https addresses on a public domain name (or localhost), not an IP address or a .local name."
+        },
+        {
+          "text": "Choose Create, then copy the Client ID and the Client secret it shows."
+        },
+        {
+          "show": "app_secret_command",
+          "text": "Enter the Client ID and the client secret in the form below, which seals them in this browser to the broker. Or set them on the broker host with this command, putting the Client ID in place of CLIENT_ID and pasting the secret when it asks; that is stricter, because the secret never passes through this page."
+        },
+        {
+          "text": "Choose Test the sign-in below and sign in with a test user's account."
+        },
+        {
+          "text": "Mail attachments: google.mail.attachment.download needs no further scope (the mail read scope covers attachments) and is off until the broker host's operator turns downloads on for this connection (kelso-broker ceiling apply with files: read). Attachments are fetched from the Gmail API itself (users.messages.attachments.get, checked 2026-12), named by the message id and the attachment's MIME part id; Gmail's attachment ids may change between reads, so an approval names the message and the part, and the connector reads the message again right before each download to find the current attachment id. Attachments of sign-in and security mail are withheld by the gateway's mail filter, which screens that read before any byte is fetched."
+        }
+      ],
+      "title": "Sign in with your own Google OAuth client",
+      "troubleshooting": [
+        {
+          "link": {
+            "label": "console.cloud.google.com/auth/clients",
+            "url": "https://console.cloud.google.com/auth/clients"
+          },
+          "text": "Google showed its own error page and never came back here. Error 400: redirect_uri_mismatch means the client's Authorized redirect URIs don't hold this gateway's callback URL exactly: add it to the client (step 1) and wait a minute for Google to apply it. Error 401: invalid_client means the Client ID is wrong. Access blocked: the app has not completed the Google verification process means the account is not a test user: add it under Audience > Test users.",
+          "when": "no_return"
+        },
+        {
+          "link": {
+            "label": "console.cloud.google.com/auth/clients",
+            "url": "https://console.cloud.google.com/auth/clients"
+          },
+          "text": "Google says the redirect URI is not one of the client's Authorized redirect URIs. Add this gateway's callback URL (step 1) to the client exactly, https and no trailing slash, save, wait a minute, and start the sign-in again.",
+          "when": "redirect_uri_mismatch"
+        },
+        {
+          "link": {
+            "label": "console.cloud.google.com/auth/clients",
+            "url": "https://console.cloud.google.com/auth/clients"
+          },
+          "text": "Google refused the code because it was issued for another redirect URI. Keep only this gateway's callback URL (step 1) for this connection, and use the address shown there to open the admin.",
+          "when": "oauth_redirect_mismatch"
+        },
+        {
+          "link": {
+            "label": "console.cloud.google.com/auth/clients",
+            "url": "https://console.cloud.google.com/auth/clients"
+          },
+          "text": "Google refused the client credentials: the client secret doesn't belong to this Client ID, or it was reset or deleted. Copy the client's current secret (or add a new one) and enter the Client ID and secret again in step 2.",
+          "when": "oauth_client_rejected"
+        },
+        {
+          "text": "The service did not accept the authorization code: it expired (sign-in answers are good for a few minutes), it was used already, or it was issued to another sign-in. Start the sign-in again and finish it in one go.",
+          "when": "oauth_code_rejected"
+        },
+        {
+          "link": {
+            "label": "Google Auth Platform > Audience",
+            "url": "https://console.cloud.google.com/auth/audience"
+          },
+          "text": "Google says access was not allowed. Either you chose Cancel, or the app's publishing status is Testing and the account is not one of its test users: add it under Audience > Test users, then start the sign-in again.",
+          "when": "access_denied"
+        },
+        {
+          "link": {
+            "label": "Google Auth Platform > Audience",
+            "url": "https://console.cloud.google.com/auth/audience"
+          },
+          "text": "Google blocked the app for this account: the app's Audience is Internal and the account is outside the organization (org_internal), or a Google Workspace administrator restricts third-party apps (admin_policy_enforced). Choose External under Audience, or ask the administrator to trust the app's Client ID (Admin console > Security > API controls).",
+          "when": "app_blocked"
+        },
+        {
+          "text": "Google refused a scope the connector asks for. Check that the Gmail API and the Google Calendar API are enabled in the project (steps 2 and 3), and that Data Access lists the scopes shown in step 1.",
+          "when": "invalid_scope"
+        },
+        {
+          "link": {
+            "label": "myaccount.google.com/connections",
+            "url": "https://myaccount.google.com/connections"
+          },
+          "text": "Google's consent screen lets you untick permissions, and some were left out, so the operations that need them will fail. Remove the app's access at myaccount.google.com/connections, then start the sign-in again and tick every permission.",
+          "when": "scopes_missing"
+        },
+        {
+          "link": {
+            "label": "Google Auth Platform > Audience",
+            "url": "https://console.cloud.google.com/auth/audience"
+          },
+          "text": "Google no longer renews the sign-in (invalid_grant). Most often the app's publishing status is Testing, where Google ends every sign-in 7 days after it began: sign in again, and to stop it recurring open Audience and choose Publish app (In production; the app may stay unverified for your own use). Otherwise the access was removed at myaccount.google.com/connections, the account's password changed (for Gmail scopes), or the sign-in went unused for 6 months: sign in again.",
+          "when": "oauth_refresh_rejected"
+        },
+        {
+          "text": "The broker could not read the account's address with the new token. Make sure the Gmail API is enabled in the project, then sign in again.",
+          "when": "account_probe_failed"
+        }
+      ],
+      "variant": "oauth_app"
+    }
+  ]
+}

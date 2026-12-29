@@ -1,0 +1,54 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "id": "Q0KELSO0003"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "id": "Q0KELSO0003"
+  },
+  "op": "slack.draft.delete@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "id": "Q0KELSO0003"
+    }
+  ],
+  "preview": {
+    "before": "Never mind.",
+    "risk_notes": [
+      "Nothing reaches anyone; the draft's text is gone."
+    ],
+    "text": "Delete draft Q0KELSO0003 in Slack channel C0KELSOGEN (it would post at 2026-05-14T09:25:09Z)"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduledMessages.list?channel=C0KELSOGEN&limit=100"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduledMessages.list?channel=C0KELSOGEN&limit=100"
+    },
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "scheduled_message_id": "Q0KELSO0003"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.deleteScheduledMessage"
+    }
+  ],
+  "summary": "Delete Slack draft Q0KELSO0003 in channel C0KELSOGEN",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

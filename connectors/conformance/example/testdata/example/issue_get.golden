@@ -1,0 +1,47 @@
+{
+  "args": {
+    "number": 1,
+    "owner": "kelso-test",
+    "repo": "widgets"
+  },
+  "input": {
+    "number": 1,
+    "owner": "kelso-test",
+    "repo": "widgets"
+  },
+  "op": "example.issue.get@1",
+  "outputs": [
+    {
+      "author": "kelso-octo",
+      "body": "Steps: run `widgets serve` with an empty config file.\nExpected: a clear error.\nActual: panic.",
+      "labels": [
+        "bug"
+      ],
+      "number": 1,
+      "state": "open",
+      "title": "Crash on start when config is empty"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues/1"
+    }
+  ],
+  "summary": "Read issue kelso-test/widgets#1",
+  "targets": {
+    "number": [
+      "1"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "widgets"
+    ]
+  }
+}

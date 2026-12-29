@@ -1,0 +1,36 @@
+# Setup guide for the atlassian connector (Jira and Confluence surfaces): what the admin's connection page (Credential) shows for each auth variant of
+# v<major>.yaml. Display only: it is not part of the manifest the broker enforces. See api/manifests/setup.go.
+#
+# File downloads, storage host checked in 2026-12 against Atlassian's REST documentation (issue
+# attachments, "Get attachment content") and its developer community answers: on Jira Cloud,
+# GET /rest/api/2/attachment/content/{id} answers 303 to api.media.atlassian.com with a short-lived signed token, and
+# the media host refuses the site's credential (the manifest's atlassian-media host, cred: none). Jira Data Center
+# documents no content route under /rest/api/2/: its attachments are served at /secure/attachment/{id}/{name},
+# outside the connector's fence, so atlassian.jira.attachment.download refuses Data Center connections in major 1.
+connector: atlassian
+variants:
+  - variant: cloud_token
+    title: Paste an Atlassian Cloud API token
+    secret:
+      asks: "your Atlassian account's e-mail address and an Atlassian API token, joined by a colon (email:token)"
+      where: "Atlassian account > Security > API tokens > Create API token"
+      link: { label: "id.atlassian.com/manage-profile/security/api-tokens", url: "https://id.atlassian.com/manage-profile/security/api-tokens" }
+    steps:
+      - text: "The connection's host is your site's host name, <site>.atlassian.net. Enter it in the admin's New connection form, which shows where the credential will be sent; an Atlassian site is created with your usual passkey check. The host can't change later: another site is a new connection."
+      - text: Sign in to your Atlassian account as the person the connection acts as, open API tokens and choose Create API token. Give it a name and an expiry, then copy the token (it is shown once).
+        link: { label: "id.atlassian.com/manage-profile/security/api-tokens", url: "https://id.atlassian.com/manage-profile/security/api-tokens" }
+      - text: "Enter your account's e-mail address and the token joined by a colon, as email:token. Paste it below, or set it on the broker host with this command (the credential on standard input), which is safer."
+        show: token_command
+    after: The broker checks the credential with Jira's /myself and the connection shows your Jira display name as its account. The one token serves Jira and Confluence on the site, and the connection reaches the Jira projects and the Confluence spaces that account can view (Confluence only if the site has it). A site without Jira may fail that check, since it is Jira's. Watches (events) work on Jira Cloud connections, and so do attachment downloads once the broker's operator turns files on for the connection.
+  - variant: server_pat
+    title: Paste a Jira Data Center personal access token
+    secret:
+      asks: "a Jira Data Center personal access token"
+      where: "Jira > your profile > Personal Access Tokens > Create token"
+      link: { label: "Atlassian docs: using personal access tokens", url: "https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html" }
+    steps:
+      - text: "The connection's host is your Jira server's host name, with Jira served at the root of that host (https://<host>/). Enter it in the admin's New connection form, which shows where the token will be sent; an owner confirms that exact host with a passkey, which the broker checks against the owner passkeys it pinned (or create it on the broker host with kelso-broker connection add). The host can't change later: another host is a new connection."
+      - text: In Jira, open your profile, choose Personal Access Tokens, then Create token. Give it a name and an expiry, then copy the token (it is shown once).
+      - text: Paste the token below, or set it on the broker host with this command (the token on standard input), which is safer.
+        show: token_command
+    after: The broker checks the token with Jira's /myself and the connection shows your Jira display name as its account. Jira ops work on Data Center; watches (events), attachment downloads and the Confluence ops don't and are refused on this connection.

@@ -1,0 +1,37 @@
+# Built tool binaries (make tools)
+/.bin/
+# Go test and coverage output
+*.test
+*.out
+# Web
+node_modules/
+dist/
+*.tsbuildinfo
+.pnpm-store/
+web/apps/admin/test-results/
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+# The web admin build the gateway embeds (make webadmin)
+/gateway/internal/webadmin/static/*
+!/gateway/internal/webadmin/static/README.md
+# Built binaries (go build in a module or command directory); release builds go to dist/
+/gateway/kelso-gateway
+/broker/kelso-broker
+/cli/kelso
+/gateway/cmd/kelso-gateway/kelso-gateway
+/broker/cmd/kelso-broker/kelso-broker
+/cli/cmd/kelso/kelso
+/conformance/e2e/e2e
+*.exe
+# Agents: local state and personal settings. Shared skills go in .claude/skills/ or .agents/skills/.
+/.claude/*
+!/.claude/skills/
+/.codex/
+/.cursor/
+/.opencode/
+/.mcp.json
+CLAUDE.local.md
+/.superpowers/
+/docs/superpowers/

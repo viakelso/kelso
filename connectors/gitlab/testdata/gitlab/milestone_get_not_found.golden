@@ -1,0 +1,30 @@
+{
+  "args": {
+    "milestone": 7399,
+    "project": 42
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "404 Milestone Not Found",
+    "status": 404
+  },
+  "input": {
+    "milestone": 7399,
+    "project": 42
+  },
+  "op": "gitlab.milestone.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://gitlab.com/api/v4/projects/42/milestones/7399"
+    }
+  ],
+  "summary": "Read milestone 7399 of GitLab project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

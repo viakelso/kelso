@@ -1,0 +1,374 @@
+-- Token service records (05 Identity, authentication and tokens; 11 Tables: devices, agents, work_sessions,
+-- token_families, refresh_tokens, device_authorizations, authorization_codes). Every query filters by workspace_id
+-- explicitly; row-level security is the second line of defence. Secrets are stored only as SHA-256 hashes; no query
+-- returns or takes a secret in the clear.
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Token families
+-- ---------------------------------------------------------------------------------------------------------------
+
+-- name: InsertTokenFamily :one
+INSERT INTO token_families (
+  workspace_id, id, principal_id, parent_family_id, root_principal_id, level, scopes, constraints, wsid, dpop_jkt,
+  client_id, depth, expires_at, not_after, auth_time, refreshable, resource, app_id)
+VALUES (
+  @workspace_id, @id, @principal_id, sqlc.narg(parent_family_id), @root_principal_id, @level, @scopes, @constraints,
+  sqlc.narg(wsid), sqlc.narg(dpop_jkt), sqlc.narg(client_id), @depth, @expires_at, @not_after, sqlc.narg(auth_time),
+  @refreshable, sqlc.narg(resource), sqlc.narg(app_id))
+RETURNING *;
+
+-- name: GetTokenFamily :one
+SELECT * FROM token_families WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: GetTokenFamilyChain :many
+-- A family and its ancestors, leaf first (hop 0), each with the status of its principal and of the chain root. The
+-- walk stops after 16 hops, so a corrupted parent cycle can't loop; callers fail closed when the chain doesn't end
+-- at a root family.
+WITH RECURSIVE chain AS (
+  SELECT f.workspace_id, f.id, f.parent_family_id, 0 AS hop
+  FROM token_families f
+  WHERE f.workspace_id = @workspace_id AND f.id = @id
+  UNION ALL
+  SELECT p.workspace_id, p.id, p.parent_family_id, c.hop + 1
+  FROM token_families p
+  JOIN chain c ON p.workspace_id = c.workspace_id AND p.id = c.parent_family_id
+  WHERE c.hop < 16
+)
+SELECT f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f.scopes, f.constraints,
+       f.constraints_version, f.wsid, f.dpop_jkt, f.client_id, f.depth, f.created_at, f.expires_at, f.not_after,
+       f.auth_time, f.refreshable, f.resource, f.revoked_at, f.app_id, c.hop::integer AS hop,
+       coalesce(u.status, d.status, a.status, '')::text AS principal_status,
+       coalesce(ru.status, '')::text AS root_status
+FROM chain c
+JOIN token_families f ON f.workspace_id = c.workspace_id AND f.id = c.id
+LEFT JOIN users u ON u.workspace_id = f.workspace_id AND u.id = f.principal_id
+LEFT JOIN devices d ON d.workspace_id = f.workspace_id AND d.id = f.principal_id
+LEFT JOIN agents a ON a.workspace_id = f.workspace_id AND a.id = f.principal_id
+LEFT JOIN users ru ON ru.workspace_id = f.workspace_id AND ru.id = f.root_principal_id
+ORDER BY c.hop;
+
+-- name: SlideTokenFamily :exec
+-- Moves the idle expiry of a family on refresh; the caller caps it at not_after.
+UPDATE token_families SET expires_at = @expires_at
+WHERE workspace_id = @workspace_id AND id = @id AND revoked_at IS NULL;
+
+-- name: NarrowTokenFamily :execrows
+-- Replaces a family's own constraints and scopes (the caller checked they only narrow) and bumps the constraints
+-- version, so tokens carrying the old cv are recognisable.
+UPDATE token_families
+SET constraints = @constraints, scopes = @scopes, constraints_version = constraints_version + 1
+WHERE workspace_id = @workspace_id AND id = @id AND revoked_at IS NULL;
+
+-- name: RevokeTokenFamilyTree :many
+-- Revokes a family and every descendant that isn't revoked yet (05 Act chains, rule 3) and returns their ids.
+WITH RECURSIVE tree AS (
+  SELECT f.id, 0 AS hop FROM token_families f WHERE f.workspace_id = @workspace_id AND f.id = @id
+  UNION ALL
+  SELECT f.id, t.hop + 1
+  FROM token_families f
+  JOIN tree t ON f.parent_family_id = t.id
+  WHERE f.workspace_id = @workspace_id AND t.hop < 16
+)
+UPDATE token_families tf SET revoked_at = @revoked_at, revoked_reason = @reason
+WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+RETURNING tf.id;
+
+-- name: RevokePrincipalFamilyTrees :many
+-- Revokes every family held by a principal (an agent or device being removed) and their descendants.
+WITH RECURSIVE tree AS (
+  SELECT f.id, 0 AS hop FROM token_families f WHERE f.workspace_id = @workspace_id AND f.principal_id = @principal_id
+  UNION ALL
+  SELECT f.id, t.hop + 1
+  FROM token_families f
+  JOIN tree t ON f.parent_family_id = t.id
+  WHERE f.workspace_id = @workspace_id AND t.hop < 16
+)
+UPDATE token_families tf SET revoked_at = @revoked_at, revoked_reason = @reason
+WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+RETURNING tf.id;
+
+-- name: ListTokenFamiliesByRoot :many
+-- Families rooted at a user, by id (keyset pagination: ids are random, so the order is stable, not chronological).
+SELECT * FROM token_families
+WHERE workspace_id = @workspace_id AND root_principal_id = @root_principal_id AND id > @after
+ORDER BY id
+LIMIT @lim;
+
+-- name: ListTokenFamilyTree :many
+-- A family and its descendants, by id.
+WITH RECURSIVE tree AS (
+  SELECT f.id, 0 AS hop FROM token_families f WHERE f.workspace_id = @workspace_id AND f.id = @id
+  UNION ALL
+  SELECT f.id, t.hop + 1
+  FROM token_families f
+  JOIN tree t ON f.parent_family_id = t.id
+  WHERE f.workspace_id = @workspace_id AND t.hop < 16
+)
+SELECT f.* FROM token_families f
+WHERE f.workspace_id = @workspace_id AND f.id IN (SELECT tree.id FROM tree) AND f.id > @after
+ORDER BY f.id
+LIMIT @lim;
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Refresh tokens
+-- ---------------------------------------------------------------------------------------------------------------
+
+-- name: InsertRefreshToken :one
+INSERT INTO refresh_tokens (workspace_id, id, family_id, secret_hash, rotated_from, expires_at)
+VALUES (@workspace_id, @id, @family_id, @secret_hash, sqlc.narg(rotated_from), @expires_at)
+RETURNING *;
+
+-- name: GetRefreshToken :one
+SELECT * FROM refresh_tokens WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: UseRefreshToken :one
+-- Marks a refresh token used exactly once: of two concurrent uses only one gets the row back (the other is reuse).
+UPDATE refresh_tokens SET used_at = @used_at
+WHERE workspace_id = @workspace_id AND id = @id AND used_at IS NULL
+RETURNING *;
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Devices and agents
+-- ---------------------------------------------------------------------------------------------------------------
+
+-- name: InsertDevice :one
+INSERT INTO devices (workspace_id, id, user_id, name, dpop_jkt)
+VALUES (@workspace_id, @id, @user_id, @name, sqlc.narg(dpop_jkt))
+RETURNING *;
+
+-- name: GetDevice :one
+SELECT * FROM devices WHERE workspace_id = @workspace_id AND id = @id;
+
+-- A user's signed-in device with this DPoP key: active, with a live token family of its own (the code flow binds
+-- a loopback consent to it).
+-- name: GetSignedInDeviceByKey :one
+SELECT d.* FROM devices d
+WHERE d.workspace_id = @workspace_id AND d.user_id = @user_id AND d.dpop_jkt = @jkt AND d.status = 'active'
+  AND EXISTS (SELECT 1 FROM token_families f
+              WHERE f.workspace_id = d.workspace_id AND f.principal_id = d.id AND f.dpop_jkt = @jkt
+                AND f.revoked_at IS NULL AND f.expires_at > @now)
+ORDER BY d.created_at DESC
+LIMIT 1;
+
+-- name: InsertAgent :one
+INSERT INTO agents (workspace_id, id, parent_id, owner_user_id, name, jkt)
+VALUES (@workspace_id, @id, @parent_id, @owner_user_id, @name, @jkt)
+RETURNING *;
+
+-- name: GetAgent :one
+SELECT * FROM agents WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: ListAgentsByOwner :many
+SELECT * FROM agents
+WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND status = 'active' AND id > @after
+ORDER BY id
+LIMIT @lim;
+
+-- name: ListAgentsByParent :many
+SELECT * FROM agents
+WHERE workspace_id = @workspace_id AND parent_id = @parent_id AND status = 'active' AND id > @after
+ORDER BY id
+LIMIT @lim;
+
+-- name: RevokeAgent :execrows
+UPDATE agents SET status = 'revoked' WHERE workspace_id = @workspace_id AND id = @id AND status = 'active';
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Work sessions
+-- ---------------------------------------------------------------------------------------------------------------
+
+-- name: InsertWorkSession :one
+INSERT INTO work_sessions (
+  workspace_id, id, root_principal_id, creator_family_id, creator_principal_id, parent_session_id, taint, conf_max,
+  created_at, last_active_at, expires_at)
+VALUES (
+  @workspace_id, @id, @root_principal_id, sqlc.narg(creator_family_id), sqlc.narg(creator_principal_id),
+  sqlc.narg(parent_session_id), @taint, @conf_max, @created_at, @created_at, @expires_at)
+RETURNING *;
+
+-- name: GetWorkSession :one
+SELECT * FROM work_sessions WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: TouchWorkSession :exec
+-- Records activity at most once per interval: only rows last touched before @before are written.
+UPDATE work_sessions SET last_active_at = @now
+WHERE workspace_id = @workspace_id AND id = @id AND closed_at IS NULL AND last_active_at < @before;
+
+-- name: RaiseWorkSessionTaint :one
+-- Taint never decreases within a session (05 Work sessions): the new value is the higher of the two.
+UPDATE work_sessions
+SET taint = CASE
+  WHEN @taint::text = 'high' OR taint = 'high' THEN 'high'
+  WHEN @taint::text = 'base' OR taint = 'base' THEN 'base'
+  ELSE 'none' END
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: CloseWorkSession :one
+UPDATE work_sessions SET closed_at = @closed_at
+WHERE workspace_id = @workspace_id AND id = @id AND closed_at IS NULL
+RETURNING *;
+
+-- name: CloseWorkSessionsOfFamilies :exec
+-- A session ends when the family that created it is revoked (05 Work sessions).
+UPDATE work_sessions SET closed_at = @closed_at
+WHERE workspace_id = @workspace_id AND creator_family_id = ANY(@family_ids::text[]) AND closed_at IS NULL;
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Device authorizations (RFC 8628)
+-- ---------------------------------------------------------------------------------------------------------------
+
+-- name: PurgeDeviceAuthorizations :exec
+-- Removes requests that expired before @before, so their user codes can be issued again.
+DELETE FROM device_authorizations WHERE workspace_id = @workspace_id AND expires_at < @before;
+
+-- name: CountDeviceAuthorizations :one
+-- Open requests (pending or approved and not expired) of the workspace; and of one DPoP key, or without a key of one
+-- client address, the open ones and those started since @since: the start limits.
+SELECT
+  count(*) FILTER (WHERE status IN ('pending', 'approved') AND expires_at > @now)::integer AS open,
+  count(*) FILTER (WHERE status IN ('pending', 'approved') AND expires_at > @now
+                   AND dpop_jkt IS NOT DISTINCT FROM sqlc.narg(jkt)::text
+                   AND (dpop_jkt IS NOT NULL OR client_address = @client_address))::integer AS key_open,
+  count(*) FILTER (WHERE created_at > @since AND dpop_jkt IS NOT DISTINCT FROM sqlc.narg(jkt)::text
+                   AND (dpop_jkt IS NOT NULL OR client_address = @client_address))::integer AS key_recent
+FROM device_authorizations
+WHERE workspace_id = @workspace_id;
+
+-- name: ListPendingDeviceAuthorizations :many
+-- The undecided requests, oldest first.
+SELECT id, client_address FROM device_authorizations
+WHERE workspace_id = @workspace_id AND status = 'pending' AND expires_at > @now
+ORDER BY created_at, id;
+
+-- name: DeleteDeviceAuthorizations :exec
+-- Only undecided ones: a request approved meanwhile stays.
+DELETE FROM device_authorizations
+WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[]) AND status = 'pending';
+
+-- name: InsertDeviceAuthorization :one
+INSERT INTO device_authorizations (
+  workspace_id, id, device_code_hash, user_code, client_id, scopes, dpop_jkt, poll_interval, expires_at, created_at,
+  client_address)
+VALUES (
+  @workspace_id, @id, @device_code_hash, @user_code, @client_id, @scopes, sqlc.narg(dpop_jkt), @poll_interval,
+  @expires_at, @created_at, @client_address)
+RETURNING *;
+
+-- name: GetDeviceAuthorizationByCode :one
+SELECT * FROM device_authorizations WHERE workspace_id = @workspace_id AND device_code_hash = @device_code_hash;
+
+-- name: GetDeviceAuthorizationByUserCode :one
+SELECT * FROM device_authorizations WHERE workspace_id = @workspace_id AND user_code = @user_code;
+
+-- name: PollDeviceAuthorization :exec
+UPDATE device_authorizations SET last_polled_at = @polled_at, poll_interval = @poll_interval
+WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: DecideDeviceAuthorization :one
+-- pending → approved or denied, once: of two concurrent decisions only one gets the row back. A non-null @scopes
+-- narrows what the device asked for (the caller checked it is a subset).
+UPDATE device_authorizations
+SET status = @status, user_id = @user_id, device_name = @device_name,
+    scopes = coalesce(sqlc.narg(scopes)::text[], scopes)
+WHERE workspace_id = @workspace_id AND user_code = @user_code AND status = 'pending' AND expires_at > @now
+RETURNING *;
+
+-- name: ConsumeDeviceAuthorization :one
+-- approved → consumed, once, recording the family issued for it.
+UPDATE device_authorizations SET status = 'consumed', family_id = @family_id, device_id = @device_id
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'approved' AND expires_at > @now
+RETURNING *;
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Authorization codes
+-- ---------------------------------------------------------------------------------------------------------------
+
+-- name: InsertAuthorizationCode :one
+INSERT INTO authorization_codes (
+  workspace_id, id, code_hash, client_id, redirect_uri, code_challenge, user_id, scopes, level, resource, passkey_at,
+  expires_at, created_at, dpop_jkt, session_ttl_s)
+VALUES (
+  @workspace_id, @id, @code_hash, @client_id, @redirect_uri, @code_challenge, @user_id, @scopes, @level, @resource,
+  sqlc.narg(passkey_at), @expires_at, @created_at, sqlc.narg(dpop_jkt), sqlc.narg(session_ttl_s))
+RETURNING *;
+
+-- name: GetAuthorizationCode :one
+SELECT * FROM authorization_codes WHERE workspace_id = @workspace_id AND code_hash = @code_hash;
+
+-- name: UseAuthorizationCode :one
+-- Marks a code used exactly once and records the family issued for it.
+UPDATE authorization_codes SET used_at = @used_at, family_id = @family_id
+WHERE workspace_id = @workspace_id AND id = @id AND used_at IS NULL
+RETURNING *;
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Signed-in devices and agents (22 Screens: Account)
+-- ---------------------------------------------------------------------------------------------------------------
+
+-- name: ListUserDevices :many
+-- A user's active devices, newest first.
+SELECT * FROM devices
+WHERE workspace_id = @workspace_id AND user_id = @user_id AND status = 'active'
+ORDER BY created_at DESC
+LIMIT 500;
+
+-- name: ListUserAgents :many
+-- The active agents owned by a user, newest first.
+SELECT * FROM agents
+WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND status = 'active'
+ORDER BY created_at DESC
+LIMIT 500;
+
+-- name: ListLiveTokenFamiliesByRoot :many
+-- The unrevoked, unexpired families rooted at a user.
+SELECT * FROM token_families
+WHERE workspace_id = @workspace_id AND root_principal_id = @root_principal_id AND revoked_at IS NULL
+  AND expires_at > @now AND (not_after IS NULL OR not_after > @now)
+ORDER BY created_at DESC
+LIMIT 2000;
+
+-- name: GetDeviceAuthorizationByDevice :one
+-- The device authorization a device signed in with (its client and the address it asked from).
+SELECT * FROM device_authorizations WHERE workspace_id = @workspace_id AND device_id = @device_id LIMIT 1;
+
+-- name: TouchDevice :exec
+-- Records a sign-in or refresh by a device, at most once per interval: rows seen after @before are left alone.
+UPDATE devices SET last_seen_at = @now, last_seen_address = @address
+WHERE workspace_id = @workspace_id AND id = @id AND (last_seen_at IS NULL OR last_seen_at < @before);
+
+-- name: TouchAgent :exec
+UPDATE agents SET last_seen_at = @now, last_seen_address = @address
+WHERE workspace_id = @workspace_id AND id = @id AND (last_seen_at IS NULL OR last_seen_at < @before);
+
+-- name: RevokeDevice :execrows
+UPDATE devices SET status = 'revoked' WHERE workspace_id = @workspace_id AND id = @id AND status = 'active';
+
+-- name: ListLapsedDevices :many
+-- Active devices that held no live token family of their own as the statement began, from a device id on: their sign-in
+-- lapsed (idle expiry or ceiling) or was revoked before a holder's revocation signed the device out. These are
+-- candidates only: a refresh may be sliding a family's expiry in a transaction this read can't see, so the sweep
+-- (SweepSignedOut) checks each again on rows it locks (LockPrincipalFamilies, LockActiveDevice).
+SELECT d.* FROM devices d
+WHERE d.workspace_id = @workspace_id AND d.status = 'active' AND d.id > @after
+  AND NOT EXISTS (SELECT 1 FROM token_families f
+                  WHERE f.workspace_id = d.workspace_id AND f.principal_id = d.id AND f.revoked_at IS NULL
+                    AND f.expires_at > @now AND (f.not_after IS NULL OR f.not_after > @now))
+ORDER BY d.id
+LIMIT @lim;
+
+-- name: LockPrincipalFamilies :many
+-- A principal's unrevoked families, locked, as committed: a refresh in flight is waited for and its slid expiry read.
+-- Families before the principal's row, the order a refresh takes them in (slide, then touch), so the two can't
+-- deadlock; by id, so two sweeps take them in one order.
+SELECT * FROM token_families
+WHERE workspace_id = @workspace_id AND principal_id = @principal_id AND revoked_at IS NULL
+ORDER BY id
+FOR UPDATE;
+
+-- name: LockActiveDevice :one
+-- An active device, locked; no row when it is signed out already or another transaction holds it (a sign-out, a
+-- touch, another gateway's sweep), so the sweep never waits on a device row while it holds its families.
+SELECT * FROM devices
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'active'
+FOR UPDATE SKIP LOCKED;

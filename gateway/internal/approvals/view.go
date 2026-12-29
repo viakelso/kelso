@@ -1,0 +1,344 @@
+package approvals
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
+)
+
+// List limits.
+const (
+	DefaultListLimit = 50
+	MaxListLimit     = 100
+	MaxWait          = 60 * time.Second
+)
+
+// load reads one approval and its decisions; an approval past its expiry is expired first (in its own
+// transaction), so every reader sees the state the machine is in.
+func (s *Service) load(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (record, []store.ApprovalDecision, error) {
+	if ids.Check(ids.PrefixApproval, string(id)) != nil || ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
+		return record{}, nil, kelso.New(problem.NotFound, "approval")
+	}
+	if err := s.expireIfDue(ctx, wsp, id); err != nil {
+		return record{}, nil, err
+	}
+	var rec record
+	var decs []store.ApprovalDecision
+	err := s.tx(ctx, wsp, func(q *store.Queries) error {
+		rows, err := q.ApprovalGet(ctx, string(wsp), string(id))
+		if err != nil {
+			return internal("get", err)
+		}
+		if len(rows) == 0 {
+			return kelso.New(problem.NotFound, "approval")
+		}
+		if rec, err = decodeRecord(rows[0]); err != nil {
+			return internal("decode", err)
+		}
+		decs, err = q.ApprovalDecisions(ctx, string(wsp), string(id))
+		if err != nil {
+			return internal("decisions", err)
+		}
+		return nil
+	})
+	return rec, decs, err
+}
+
+// Get implements core.ApprovalService for trusted callers (the pipeline, the audit view): the approval with its
+// masked preview, never the sealed input. Request handlers use View, which checks who is asking.
+func (s *Service) Get(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (core.Approval, error) {
+	rec, decs, err := s.load(ctx, wsp, id)
+	if err != nil {
+		return core.Approval{}, err
+	}
+	return rec.view(decs, true), nil
+}
+
+// see decides what p may see of rec: invisible (not_found), the record without its preview (the requester's
+// chain), or everything (a decider; 08 Delivery: previews only for those who may decide). g: what p's app may do
+// now when p is a client decider (Service.clientGrant).
+func see(p core.Principal, rec record, g clientGrant) (visible, decider bool) {
+	sub := rec.subject()
+	if d, err := ResolveDecider(p); err == nil {
+		switch err := CanDecide(d, sub, true); {
+		case err == nil:
+			return true, true
+		case kelso.CodeOf(err) != problem.NotFound:
+			// In the spec but barred (own request, own chain): sees it like a requester, decides nothing.
+			return true, false
+		}
+	}
+	if d, err := ResolveClientDecider(p); err == nil {
+		// A client app's own token for the person, with approvals:decide, while its app may decide (the setting on
+		// and approvals:decide in its scopes now): its own requests for the person and, with approvals:read_all,
+		// every approval the person may decide, with their preview, as the person's approval surface (35
+		// Eligibility). Otherwise it sees nothing more than any app, and isn't told it may decide.
+		if g.decide && clientMayDecide(d, sub, true, g.all) == nil {
+			return true, true
+		}
+		return visibleAsRequester(p, sub), false
+	}
+	if d, ok := ownClient(p); ok {
+		// The user's own client without approvals:decide (the CLI's device login): it sees the user's inbox, the
+		// approvals the user may decide or is barred from (own request), as a requester sees them: no preview, no
+		// decision through this token (the passkey page decides).
+		if err := CanDecide(d, sub, true); err == nil || kelso.CodeOf(err) != problem.NotFound {
+			return true, false
+		}
+	}
+	return visibleAsRequester(p, sub), false
+}
+
+// byPasskey reports whether p's user may decide rec on kelso's approval page with a passkey: p decides itself, or p
+// is the user's own client whose token can't (the CLI's device login, ownClient). The page decides in the user's
+// web session, so p's own token constraints (narrower than the user's) aren't asked; the page checks it again.
+func byPasskey(p core.Principal, rec record) bool {
+	d, err := ResolveDecider(p)
+	if err != nil {
+		var ok bool
+		if d, ok = ownClient(p); !ok {
+			return false
+		}
+	}
+	d.Principal.Constraints = core.Constraints{}
+	return CanDecide(d, rec.subject(), true) == nil
+}
+
+// View implements core.ApprovalService: an approval as p may see it, not_found when p is neither in the
+// requester's chain nor allowed to decide it, and the preview only for deciders (08 Delivery).
+func (s *Service) View(ctx context.Context, p core.Principal, id core.ApprovalID) (core.ApprovalView, error) {
+	rec, decs, err := s.load(ctx, p.Workspace, id)
+	if err != nil {
+		return core.ApprovalView{}, err
+	}
+	visible, decider := see(p, rec, s.clientGrant(ctx, p))
+	if !visible {
+		return core.ApprovalView{}, kelso.New(problem.NotFound, "approval")
+	}
+	open := rec.status() == core.ApprovalPending || rec.status() == core.ApprovalApproved
+	v := rec.view(decs, decider)
+	if decider {
+		s.livePreview(ctx, p, &v)
+		if d, err := ResolveDecider(p); err == nil {
+			s.viewerReason(ctx, d, &v)
+		}
+	}
+	return core.ApprovalView{Approval: v, CanDecide: decider && open, ByPasskey: open && byPasskey(p, rec)}, nil
+}
+
+// livePreview replaces a's stored preview with the one Config.Previews renders for viewer, display-escaped like any
+// preview, when it renders one. It runs outside any transaction of this service.
+func (s *Service) livePreview(ctx context.Context, viewer core.Principal, a *core.Approval) {
+	if s.cfg.Previews == nil {
+		return
+	}
+	pv, ok := s.cfg.Previews.ViewPreview(ctx, viewer, *a)
+	if !ok {
+		return
+	}
+	var dp display
+	a.Preview = kit.Preview{Before: dp.text("preview.before", pv.Before), After: dp.text("preview.after", pv.After),
+		Text: dp.text("preview.text", pv.Text)}
+	for i, n := range pv.RiskNotes {
+		a.Preview.RiskNotes = append(a.Preview.RiskNotes, dp.line(fmt.Sprintf("preview.risk_notes[%d]", i), n))
+	}
+	var kept []string
+	for _, e := range a.Escapes {
+		if !strings.HasPrefix(e, "preview.") {
+			kept = append(kept, e)
+		}
+	}
+	if es := append(kept, dp.escapes()...); len(es) > 0 {
+		slices.Sort(es)
+		a.Escapes = es
+	} else {
+		a.Escapes = nil
+	}
+}
+
+// List implements core.ApprovalService: approvals visible to p (see View), newest first, with an opaque cursor,
+// narrowed by f's history filters. Stored previews are included only where p may decide; live previews only in
+// View. Each item says whether p may decide it now, its group (core.Approval.Group) and, for one p may decide, why
+// it is approved on its own, if it is (core.ApprovalView.SingleReason).
+func (s *Service) List(ctx context.Context, p core.Principal, f core.ApprovalFilter) ([]core.ApprovalView, string, error) {
+	wsp := p.Workspace
+	if ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
+		return nil, "", kelso.New(problem.Unauthenticated, "")
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = DefaultListLimit
+	}
+	limit = min(limit, MaxListLimit)
+	var sts []string
+	for _, st := range f.Status {
+		if !slices.Contains(statuses, st) {
+			return nil, "", invalid("status")
+		}
+		sts = append(sts, string(st))
+	}
+	before, beforeID, err := parseCursor(f.Cursor)
+	if err != nil {
+		return nil, "", err
+	}
+	if !f.Until.IsZero() && f.Until.Before(before) {
+		before, beforeID = f.Until, ""
+	}
+	if f.Connection != "" && ids.Check(ids.PrefixConnection, string(f.Connection)) != nil {
+		return nil, "", invalid("connection")
+	}
+	if len(f.Op) > 200 || len(f.Requester) > 200 {
+		return nil, "", invalid("filter")
+	}
+	if _, err := s.Sweep(ctx, wsp); err != nil {
+		return nil, "", err
+	}
+	grant := s.clientGrant(ctx, p)
+	type seen struct {
+		rec     record
+		decider bool
+	}
+	var page []seen
+	var out []core.ApprovalView
+	err = s.tx(ctx, wsp, func(q *store.Queries) error {
+		// Read until one visible row past the page is found (so the cursor is only set when a next page exists).
+	scan:
+		for {
+			rows, err := q.ApprovalList(ctx, store.ApprovalListParams{
+				WorkspaceID: string(wsp), BeforeCreated: before, BeforeID: beforeID, Statuses: nonNil(sts), Lim: MaxListLimit,
+				ConnectionID: string(f.Connection), Op: f.Op, Requester: string(f.Requester), Since: f.Since,
+			})
+			if err != nil {
+				return internal("list", err)
+			}
+			for _, r := range rows {
+				before, beforeID = r.CreatedAt, r.ID
+				rec, err := decodeRecord(r)
+				if err != nil {
+					return internal("decode", err)
+				}
+				if v, d := see(p, rec, grant); v {
+					page = append(page, seen{rec, d})
+					if len(page) > limit {
+						break scan
+					}
+				}
+			}
+			if len(rows) < MaxListLimit {
+				break
+			}
+		}
+		for _, x := range page[:min(len(page), limit)] {
+			decs, err := q.ApprovalDecisions(ctx, string(wsp), x.rec.row.ID)
+			if err != nil {
+				return internal("decisions", err)
+			}
+			pending := x.rec.status() == core.ApprovalPending
+			out = append(out, core.ApprovalView{Approval: x.rec.view(decs, x.decider),
+				CanDecide: x.decider && pending, ByPasskey: pending && byPasskey(p, x.rec)})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	// Why an approval is approved alone, outside the transaction: a session's current taint is its own read.
+	dec, derr := ResolveDecider(p)
+	taints := map[string]core.Taint{}
+	for i, x := range page[:min(len(page), limit)] {
+		if !out[i].CanDecide || derr != nil {
+			continue
+		}
+		why, err := s.singleReason(ctx, dec, x.rec, taints)
+		if err != nil {
+			return nil, "", err
+		}
+		out[i].SingleReason = why
+	}
+	// Live previews (Config.Previews) are rendered in View only, when a decider opens an approval: a list shows the
+	// stored preview, so a page costs no unwrap or screening per row.
+	next := ""
+	if len(page) > limit {
+		last := page[limit-1].rec.row
+		next = formatCursor(last.CreatedAt, last.ID)
+	}
+	if out == nil {
+		out = []core.ApprovalView{}
+	}
+	return out, next, nil
+}
+
+// farFuture is the cursor of the first page.
+var farFuture = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// formatCursor encodes a (created_at, id) position. It isn't secret: it only names a row the caller has seen.
+func formatCursor(t time.Time, id string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(t.UnixMicro(), 10) + "." + id))
+}
+
+// parseCursor reverses formatCursor; "" is the first page. Anything else is cursor_invalid.
+func parseCursor(c string) (time.Time, string, error) {
+	if c == "" {
+		return farFuture, "", nil
+	}
+	bad := kelso.New(problem.CursorInvalid, "")
+	if len(c) > 128 {
+		return time.Time{}, "", bad
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(c)
+	if err != nil {
+		return time.Time{}, "", bad
+	}
+	us, id, ok := strings.Cut(string(raw), ".")
+	if !ok || ids.Check(ids.PrefixApproval, id) != nil {
+		return time.Time{}, "", bad
+	}
+	n, err := strconv.ParseInt(us, 10, 64)
+	if err != nil || n < 0 || n > farFuture.UnixMicro() {
+		return time.Time{}, "", bad
+	}
+	return time.UnixMicro(n).UTC(), id, nil
+}
+
+// Wait implements core.ApprovalService: it long-polls until the approval visible to p reaches a terminal status or
+// the timeout (at most MaxWait) passes, and returns its state then. Changes made by this instance wake it at once;
+// changes by other instances are seen within the poll interval.
+func (s *Service) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, timeout time.Duration) (core.Approval, error) {
+	timeout = min(max(timeout, 0), MaxWait)
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for {
+		changed, cancel := s.subscribe(id)
+		v, err := s.View(ctx, p, id)
+		if err != nil || Terminal(v.Approval.Status) {
+			cancel()
+			return v.Approval, err
+		}
+		poll := time.NewTimer(s.cfg.Poll)
+		select {
+		case <-changed:
+		case <-poll.C:
+		case <-deadline.C:
+			poll.Stop()
+			cancel()
+			return v.Approval, nil
+		case <-ctx.Done():
+			poll.Stop()
+			cancel()
+			return v.Approval, ctx.Err()
+		}
+		poll.Stop()
+		cancel()
+	}
+}

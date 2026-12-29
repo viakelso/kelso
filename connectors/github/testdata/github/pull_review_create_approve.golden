@@ -1,0 +1,17 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.event: must be one of REQUEST_CHANGES, COMMENT"
+  },
+  "input": {
+    "body": "ok",
+    "commit_id": "4444444444444444444444444444444444444444",
+    "event": "APPROVE",
+    "name": "site",
+    "number": 2,
+    "owner": "kelso-test"
+  },
+  "op": "github.pull.review.create@1",
+  "requests": []
+}

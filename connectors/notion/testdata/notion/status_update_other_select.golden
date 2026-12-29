@@ -1,0 +1,44 @@
+{
+  "args": {
+    "page": "7a5c0000-0000-4000-8000-000000000003",
+    "property": "Priority",
+    "status": "Low"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "property: the page has no status property of that name"
+  },
+  "input": {
+    "page": "7a5c0000-0000-4000-8000-000000000003",
+    "property": "Priority",
+    "status": "Low"
+  },
+  "op": "notion.page.status.update@1",
+  "preview": {
+    "after": "Low",
+    "risk_notes": [
+      "A done status may close the page on boards and in automations that watch the database."
+    ],
+    "text": "Set \"Priority\" of Notion page 7a5c0000-0000-4000-8000-000000000003 (any parent: the call names no database) to \"Low\"; the current value is read when it runs, and a page that already has it is left alone"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000003"
+    }
+  ],
+  "summary": "Set \"Priority\" of Notion page 7a5c0000-0000-4000-8000-000000000003 to \"Low\"",
+  "targets": {
+    "page": [
+      "7a5c0000-0000-4000-8000-000000000003"
+    ],
+    "property": [
+      "Priority"
+    ],
+    "status": [
+      "Low"
+    ]
+  }
+}

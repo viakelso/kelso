@@ -1,0 +1,44 @@
+{
+  "args": {
+    "iid": 1,
+    "project": 43
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "the issue does not exist or the account can't read it"
+  },
+  "input": {
+    "iid": 1,
+    "project": 43
+  },
+  "op": "gitlab.issue.children.list@1",
+  "requests": [
+    {
+      "body": {
+        "operationName": "KelsoWorkItemChildren",
+        "query": "query KelsoWorkItemChildren($project: ID!, $iid: String!, $first: Int!, $after: String) {\n  projects(ids: [$project], first: 1) {\n    nodes {\n      id\n      workItems(iid: $iid, first: 1) {\n        nodes {\n          id\n          iid\n          widgets {\n            ... on WorkItemWidgetHierarchy {\n              children(first: $first, after: $after) {\n                nodes { id iid title state webUrl updatedAt workItemType { name } project { id } }\n                pageInfo { hasNextPage endCursor }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}",
+        "variables": {
+          "first": 20,
+          "iid": "1",
+          "project": "gid://gitlab/Project/43"
+        }
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gitlab.com/api/graphql"
+    }
+  ],
+  "summary": "List child items of issue #1 of GitLab project 43",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "43"
+    ]
+  }
+}

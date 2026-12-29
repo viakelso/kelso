@@ -1,0 +1,31 @@
+{
+  "changed": [
+    {
+      "after": "deny",
+      "before": "ask",
+      "connection": "github-org",
+      "op": "github.issue.comment.create",
+      "rules": [
+        "permissions.services.github-org.write"
+      ],
+      "seq": 2
+    },
+    {
+      "after": "deny",
+      "before": "ask",
+      "connection": "github-org",
+      "op": "github.repo.delete",
+      "rules": [
+        "permissions.services.github-org.high_risk"
+      ],
+      "seq": 3
+    }
+  ],
+  "fixtures": [
+    {
+      "name": "reads stay allowed",
+      "passed": true
+    }
+  ],
+  "replayed": 3
+}

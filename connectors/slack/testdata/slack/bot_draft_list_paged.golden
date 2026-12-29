@@ -1,0 +1,59 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "limit": 1
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "limit": 1
+  },
+  "op": "slack.draft.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "channel": "C0KELSOGEN",
+          "created": "2026-01-15T08:30:00Z",
+          "draft": false,
+          "id": "Q0KELSOSOON",
+          "posts_at": "2026-01-15T11:30:00Z",
+          "text": "Standup in 5 minutes"
+        }
+      ],
+      "next": "kc1.ATGmW9yDSfrsYPeEoQKg6OhsRZFNQrRoGqWz1C2yHUBO-Q"
+    },
+    {
+      "complete": false,
+      "items": [
+        {
+          "channel": "C0KELSOGEN",
+          "created": "2026-01-15T09:30:00Z",
+          "draft": true,
+          "id": "Q0KELSO0001",
+          "posts_at": "2026-05-14T09:20:06Z",
+          "text": "Draft: the deploy moves to 16:00 <!here>"
+        }
+      ],
+      "next": "kc1.ATK9atAD4fKsfCEvP_cT8aR7rGL-LsPjzwswUnu5zJQfhw"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduledMessages.list?channel=C0KELSOGEN&limit=1"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduledMessages.list?channel=C0KELSOGEN&cursor=1&limit=1"
+    }
+  ],
+  "summary": "List Slack drafts and scheduled messages of bot",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

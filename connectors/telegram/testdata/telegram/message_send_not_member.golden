@@ -1,0 +1,48 @@
+{
+  "args": {
+    "chat_id": -1001000000099,
+    "text": "Hello"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "the bot is not a member of the chat",
+    "status": 403
+  },
+  "input": {
+    "chat_id": -1001000000099,
+    "text": "Hello"
+  },
+  "op": "telegram.message.send@1",
+  "preview": {
+    "after": "Hello",
+    "risk_notes": [
+      "Everyone in the chat sees it, and Telegram notifies them.",
+      "Sent as plain text with link previews off."
+    ],
+    "text": "Send a message to Telegram chat -1001000000099"
+  },
+  "requests": [
+    {
+      "body": {
+        "chat_id": -1001000000099,
+        "link_preview_options": {
+          "is_disabled": true
+        },
+        "text": "Hello"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 403,
+      "url": "https://api.telegram.org/sendMessage"
+    }
+  ],
+  "summary": "Send a message to Telegram chat -1001000000099: \"Hello\"",
+  "targets": {
+    "chat_id": [
+      "-1001000000099"
+    ]
+  }
+}

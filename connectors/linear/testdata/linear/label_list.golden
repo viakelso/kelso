@@ -1,0 +1,56 @@
+{
+  "args": {
+    "team": "ENG"
+  },
+  "input": {
+    "team": "ENG"
+  },
+  "op": "linear.label.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "id": "00000000-0000-4000-8005-000000000001",
+          "name": "bug",
+          "team": "ENG"
+        },
+        {
+          "id": "00000000-0000-4000-8005-000000000002",
+          "name": "feature",
+          "team": "ENG"
+        },
+        {
+          "id": "00000000-0000-4000-8005-000000000003",
+          "name": "urgent"
+        }
+      ],
+      "team": "ENG"
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "IssueLabels",
+        "query": "query IssueLabels($team: String!, $first: Int!, $after: String) {\nissueLabels(filter: {or: [{team: {key: {eq: $team}}}, {team: {null: true}}]}, first: $first, after: $after) {\nnodes { id name color team { key } } pageInfo { hasNextPage endCursor } } }",
+        "variables": {
+          "first": 50,
+          "team": "ENG"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "List labels of Linear team ENG",
+  "targets": {
+    "team": [
+      "ENG"
+    ]
+  }
+}

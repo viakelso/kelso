@@ -1,0 +1,163 @@
+{
+  "args": {
+    "issue": "10107",
+    "project": "10000"
+  },
+  "input": {
+    "issue": "10107",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.field.list@1",
+  "outputs": [
+    {
+      "fields": [
+        {
+          "id": "assignee",
+          "name": "Assignee",
+          "operations": [
+            "set"
+          ],
+          "required": false,
+          "type": "user",
+          "value": {
+            "displayName": "Alice Tester",
+            "key": "JIRAUSER10100",
+            "name": "alice"
+          }
+        },
+        {
+          "id": "comment",
+          "name": "Comment",
+          "operations": [
+            "add",
+            "edit",
+            "remove"
+          ],
+          "required": false,
+          "type": "comments-page",
+          "value": null
+        },
+        {
+          "custom": "com.atlassian.servicedesk:sd-request-participants",
+          "id": "customfield_10050",
+          "items": "user",
+          "name": "Request participants",
+          "operations": [
+            "add",
+            "set",
+            "remove"
+          ],
+          "required": false,
+          "type": "array",
+          "value": null
+        },
+        {
+          "custom": "com.atlassian.servicedesk:sd-customer-organizations",
+          "id": "customfield_10051",
+          "items": "sd-customerorganization",
+          "name": "Organizations",
+          "operations": [
+            "add",
+            "set",
+            "remove"
+          ],
+          "required": false,
+          "type": "array",
+          "value": null
+        },
+        {
+          "id": "description",
+          "name": "Description",
+          "operations": [
+            "set"
+          ],
+          "required": false,
+          "type": "string",
+          "value": null
+        },
+        {
+          "id": "labels",
+          "items": "string",
+          "name": "Labels",
+          "operations": [
+            "add",
+            "set",
+            "remove"
+          ],
+          "required": false,
+          "type": "array",
+          "value": null
+        },
+        {
+          "allowed": [
+            {
+              "id": "1",
+              "name": "Highest"
+            },
+            {
+              "id": "2",
+              "name": "High"
+            },
+            {
+              "id": "3",
+              "name": "Medium"
+            },
+            {
+              "id": "4",
+              "name": "Low"
+            },
+            {
+              "id": "5",
+              "name": "Lowest"
+            }
+          ],
+          "id": "priority",
+          "name": "Priority",
+          "operations": [
+            "set"
+          ],
+          "required": false,
+          "type": "priority",
+          "value": {
+            "id": "3",
+            "name": "Medium"
+          }
+        },
+        {
+          "id": "summary",
+          "name": "Summary",
+          "operations": [
+            "set"
+          ],
+          "required": true,
+          "type": "string",
+          "value": "Validate the config before start"
+        }
+      ],
+      "issue_id": "10107",
+      "key": "KEL-5",
+      "project_id": "10000",
+      "summary": "Validate the config before start",
+      "updated": "2026-01-14T10:30:00.000+0000"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/issue/10107?expand=editmeta&fields=%2Aall%2C-comment%2C-attachment%2C-worklog%2C-issuelinks"
+    }
+  ],
+  "summary": "List editable fields of Jira issue 10107 in project 10000",
+  "targets": {
+    "issue": [
+      "10107"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

@@ -1,0 +1,158 @@
+{
+  "github.file.download": {
+    "label": "Read repository files",
+    "description": "Read and download files from a repository."
+  },
+  "github.file.get": {
+    "label": "Read repository files",
+    "description": "Read and download files from a repository."
+  },
+  "github.file.put": {
+    "label": "Commit files",
+    "description": "Create or replace a file in a repository with a commit."
+  },
+  "github.issue.assignee.add": {
+    "label": "Assign issues",
+    "description": "Assign people to issues and pull requests, or unassign them."
+  },
+  "github.issue.assignee.remove": {
+    "label": "Assign issues",
+    "description": "Assign people to issues and pull requests, or unassign them."
+  },
+  "github.issue.close": {
+    "label": "Close and reopen issues",
+    "description": "Close or reopen an issue or pull request."
+  },
+  "github.issue.update": {
+    "label": "Edit issues",
+    "description": "Set an issue's or pull request's title, text, state, milestone, labels or assignees."
+  },
+  "github.issue.comment.create": {
+    "label": "Comment on issues",
+    "description": "Post a comment on an issue or pull request that others read."
+  },
+  "github.issue.comment.list": {
+    "label": "Read comments",
+    "description": "Read the comments on issues and pull requests."
+  },
+  "github.issue.comment.reaction.create": {
+    "label": "React to issues and comments",
+    "description": "Add an emoji reaction to an issue, pull request or comment."
+  },
+  "github.issue.create": {
+    "label": "Open issues",
+    "description": "Open a new issue that the repository's people see."
+  },
+  "github.issue.get": {
+    "label": "Read issues",
+    "description": "List and read issues and pull requests."
+  },
+  "github.issue.label.add": {
+    "label": "Label issues",
+    "description": "Add labels to issues and pull requests, or remove them."
+  },
+  "github.issue.label.remove": {
+    "label": "Label issues",
+    "description": "Add labels to issues and pull requests, or remove them."
+  },
+  "github.issue.list": {
+    "label": "Read issues",
+    "description": "List and read issues and pull requests."
+  },
+  "github.issue.parent.get": {
+    "label": "Read sub-issues",
+    "description": "List an issue's sub-issues and read its parent issue."
+  },
+  "github.issue.reaction.create": {
+    "label": "React to issues and comments",
+    "description": "Add an emoji reaction to an issue, pull request or comment."
+  },
+  "github.issue.reopen": {
+    "label": "Close and reopen issues",
+    "description": "Close or reopen an issue or pull request."
+  },
+  "github.issue.sub_issue.list": {
+    "label": "Read sub-issues",
+    "description": "List an issue's sub-issues and read its parent issue."
+  },
+  "github.assignee.get": {
+    "label": "Check assignees",
+    "description": "Check that a login can be assigned in a repository."
+  },
+  "github.milestone.get": {
+    "label": "Read milestones",
+    "description": "Read a repository's milestone by its number."
+  },
+  "github.notification.list": {
+    "label": "Read notifications",
+    "description": "List the account's notifications."
+  },
+  "github.pull.approve": {
+    "label": "Approve pull requests",
+    "description": "Approve a pull request, which may let it be merged."
+  },
+  "github.pull.checks.get": {
+    "label": "Read CI results",
+    "description": "Read the CI checks of a pull request."
+  },
+  "github.pull.closing_issue.list": {
+    "label": "Read pull request links",
+    "description": "List the issues a pull request closes when it merges."
+  },
+  "github.pull.get": {
+    "label": "Read pull requests",
+    "description": "List and read pull requests and their reviews."
+  },
+  "github.pull.list": {
+    "label": "Read pull requests",
+    "description": "List and read pull requests and their reviews."
+  },
+  "github.pull.merge": {
+    "label": "Merge pull requests",
+    "description": "Merge a pull request into its base branch; it can't be undone."
+  },
+  "github.pull.review.create": {
+    "label": "Review pull requests",
+    "description": "Comment on a pull request or request changes, as a review others read."
+  },
+  "github.pull.review.list": {
+    "label": "Read pull requests",
+    "description": "List and read pull requests and their reviews."
+  },
+  "github.release.asset.download": {
+    "label": "Download release files",
+    "description": "Read and download the files attached to releases."
+  },
+  "github.release.asset.get": {
+    "label": "Download release files",
+    "description": "Read and download the files attached to releases."
+  },
+  "github.release.asset.upload": {
+    "label": "Upload release assets",
+    "description": "Add files to a release that everyone who can read the repository can download."
+  },
+  "github.repo.collaborator.permission": {
+    "label": "Read collaborator permissions",
+    "description": "Read whether a person may push to a repository, so the gateway can trust what collaborators write."
+  },
+  "github.repo.delete": {
+    "label": "Delete repositories",
+    "description": "Delete a repository with its issues, code and history; it can't be undone."
+  },
+  "github.repo.get": {
+    "label": "Read repositories",
+    "description": "Read a repository's details."
+  },
+  "github.repo.list": {
+    "label": "List repositories",
+    "description": "List the repositories the account can see."
+  },
+  "github.search.issues": {
+    "label": "Search all issues",
+    "description": "Search issues and pull requests in every repository the account can read."
+  },
+  "github.user.get": {
+    "label": "See the connected account",
+    "description": "Read the GitHub account the connection signs in as."
+  }
+}

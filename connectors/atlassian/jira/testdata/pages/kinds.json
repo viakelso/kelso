@@ -1,0 +1,121 @@
+{
+  "isLast": true,
+  "issues": [
+    {
+      "id": "10201", "key": "KEL-11",
+      "fields": {
+        "summary": "A new issue", "description": "For [~accountid:712020:00000000-0000-4000-8000-000000000001], due Friday.",
+        "duedate": "2026-01-23",
+        "subtasks": [{"id": "10209", "key": "KEL-19", "fields": {"summary": "First step",
+          "status": {"name": "To Do", "statusCategory": {"key": "new"}}}}, {"id": "not-an-id", "key": "KEL-x"}],
+        "status": {"id": "10000", "name": "To Do", "statusCategory": {"key": "new"}},
+        "issuetype": {"name": "Task"}, "priority": {"name": "Medium"}, "labels": [],
+        "assignee": null,
+        "reporter": {"accountId": "712020:00000000-0000-4000-8000-000000000002", "displayName": "Bob Other"},
+        "project": {"id": "10000", "key": "KEL"},
+        "created": "2026-01-15T10:00:00.000+0000", "updated": "2026-01-15T10:00:00.120+0000",
+        "resolution": null, "resolutiondate": null,
+        "comment": {"comments": [], "total": 0}
+      },
+      "changelog": {"histories": []}
+    },
+    {
+      "id": "10202", "key": "KEL-12",
+      "fields": {
+        "summary": "Renamed issue", "status": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+        "issuetype": {"name": "Bug"}, "labels": ["bug"], "project": {"id": "10000"},
+        "created": "2026-01-14T10:00:00.000+0000", "updated": "2026-01-15T10:01:00.000+0000"
+      },
+      "changelog": {"histories": [
+        {"id": "1", "author": {"accountId": "712020:aaa", "displayName": "Early Editor"}, "created": "2026-01-14T11:00:00.000+0000",
+         "items": [{"field": "priority", "toString": "High"}]},
+        {"id": "2", "author": {"accountId": "712020:bbb", "displayName": "Renamer"}, "created": "2026-01-15T10:01:00.000+0000",
+         "items": [{"field": "summary", "fromString": "Old", "toString": "Renamed issue"}, {"field": "labels", "toString": "bug"}]}
+      ]}
+    },
+    {
+      "id": "10203", "key": "KEL-13",
+      "fields": {
+        "summary": "Closed issue", "status": {"name": "Done", "statusCategory": {"key": "done"}},
+        "resolution": {"name": "Done"}, "resolutiondate": "2026-01-15T10:02:00.000+0000",
+        "project": {"id": "10000"}, "labels": [],
+        "created": "2026-01-14T10:00:00.000+0000", "updated": "2026-01-15T10:02:00.000+0000"
+      },
+      "changelog": {"histories": [
+        {"id": "3", "author": {"name": "alice", "displayName": "Alice Tester"}, "created": "2026-01-15T10:02:00.000+0000",
+         "items": [{"field": "status", "from": "3", "fromString": "In Progress", "to": "10001", "toString": "Done"},
+                   {"field": "resolution", "to": "10000", "toString": "Done"}]}
+      ]}
+    },
+    {
+      "id": "10204", "key": "KEL-14",
+      "fields": {
+        "summary": "Reopened issue", "status": {"name": "To Do", "statusCategory": {"key": "new"}},
+        "project": {"id": "10000"}, "labels": [],
+        "created": "2026-01-14T10:00:00.000+0000", "updated": "2026-01-15T10:03:00.000+0000"
+      },
+      "changelog": {"histories": [
+        {"id": "4", "author": {"accountId": "712020:ccc", "displayName": "Reopener"}, "created": "2026-01-15T10:03:00.001+0000",
+         "items": [{"field": "status", "fromString": "Done", "toString": "To Do"}, {"field": "resolution", "from": "10000", "fromString": "Done", "to": null}]}
+      ]}
+    },
+    {
+      "id": "10205", "key": "KEL-15",
+      "fields": {
+        "summary": "Commented issue", "status": {"name": "To Do", "statusCategory": {"key": "new"}},
+        "project": {"id": "10000"}, "labels": [],
+        "created": "2026-01-14T10:00:00.000+0000", "updated": "2026-01-15T10:04:00.000+0000",
+        "comment": {"total": 2, "comments": [
+          {"id": "31", "author": {"accountId": "712020:ddd", "displayName": "Early"}, "body": "first", "created": "2026-01-14T12:00:00.000+0000", "updated": "2026-01-14T12:00:00.000+0000"},
+          {"id": "32", "author": {"accountId": "712020:eee", "displayName": "Commenter"}, "body": "Please look at this.", "created": "2026-01-15T10:04:00.000+0000", "updated": "2026-01-15T10:04:00.000+0000"}
+        ]}
+      }
+    },
+    {
+      "id": "10206", "key": "KEL-16",
+      "fields": {
+        "summary": "Comment edited", "status": {"name": "To Do", "statusCategory": {"key": "new"}},
+        "project": {"id": "10000"}, "labels": [],
+        "created": "2026-01-14T10:00:00.000+0000", "updated": "2026-01-15T10:05:00.000+0000",
+        "comment": {"total": 1, "comments": [
+          {"id": "33", "author": {"accountId": "712020:fff", "displayName": "Editor"}, "body": "edited text", "created": "2026-01-14T12:00:00.000+0000", "updated": "2026-01-15T10:05:00.000+0000"}
+        ]}
+      }
+    },
+    {
+      "id": "10207", "key": "KEL-17",
+      "fields": {
+        "summary": "Custom fields changed", "status": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+        "project": {"id": "10000"}, "labels": [],
+        "created": "2026-01-14T10:00:00.000+0000", "updated": "2026-01-15T10:06:00.000+0000"
+      },
+      "changelog": {"histories": [
+        {"id": "5", "author": {"accountId": "712020:ggg", "displayName": "Planner"}, "created": "2026-01-15T10:06:00.000+0000",
+         "items": [{"field": "Sprint", "toString": "Sprint 4"}, {"field": "Story Points", "toString": "3"}, {"field": "", "toString": "x"}]}
+      ]}
+    },
+    {
+      "id": "10208", "key": "KEL-18",
+      "fields": {
+        "summary": "Closed with a comment", "status": {"name": "Done", "statusCategory": {"key": "done"}},
+        "resolution": {"name": "Won't Do"}, "project": {"id": "10000"}, "labels": [],
+        "created": "2026-01-14T10:00:00.000+0000", "updated": "2026-01-15T10:07:00.000+0000",
+        "comment": {"total": 1, "comments": [
+          {"id": "34", "author": {"accountId": "712020:hhh", "displayName": "Closer"}, "body": "Duplicate of KEL-1.", "created": "2026-01-15T10:07:00.000+0000", "updated": "2026-01-15T10:07:00.000+0000"}
+        ]}
+      },
+      "changelog": {"histories": [
+        {"id": "6", "author": {"accountId": "712020:hhh", "displayName": "Closer"}, "created": "2026-01-15T10:07:00.000+0000",
+         "items": [{"field": "status", "toString": "Done"}, {"field": "resolution", "to": "10001", "toString": "Won't Do"}]}
+      ]}
+    },
+    {
+      "id": "10209", "key": "KEL-19",
+      "fields": {
+        "summary": "Updated with no record", "status": {"name": "To Do", "statusCategory": {"key": "new"}},
+        "project": {"id": "10000"}, "labels": [],
+        "created": "2026-01-14T10:00:00.000+0000", "updated": "2026-01-15T10:08:00.000+0000"
+      }
+    }
+  ]
+}

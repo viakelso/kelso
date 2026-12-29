@@ -1,0 +1,12 @@
+# oapi-codegen config for the strict server interfaces the CLI's fake gateway implements (test support only).
+package: gen
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+output: api.gen.go
+output-options:
+  skip-prune: true
+compatibility:
+  # A required readOnly property (a response's) stays a plain field: readOnly only says requests omit it.
+  disable-required-readonly-as-pointer: true

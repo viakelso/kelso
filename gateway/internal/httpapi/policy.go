@@ -1,0 +1,424 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/catalog"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+)
+
+// Describer builds the descriptor of a call without sending anything (the op runtime's Describe).
+type Describer interface {
+	Describe(ctx context.Context, p core.Principal, def core.OpDef, op kit.AnyOp, input json.RawMessage) (core.Descriptor, string, error)
+}
+
+func genPolicyVersion(v core.PolicyVersion) (gen.PolicyVersion, error) {
+	out := gen.PolicyVersion{Version: v.Version, Hash: b64s(v.Hash[:]), Author: string(v.Author), CreatedAt: v.CreatedAt,
+		Active: v.Active, Widening: v.Widening, Source: nonEmpty(v.Source)}
+	if len(v.Warnings) > 0 {
+		w := slices.Clone(v.Warnings)
+		out.Warnings = &w
+	}
+	if len(v.WideningReasons) > 0 {
+		r := slices.Clone(v.WideningReasons)
+		out.WideningReasons = &r
+	}
+	if len(v.Lint) > 0 {
+		l, err := into[[]gen.PolicyLint](v.Lint)
+		if err != nil {
+			return gen.PolicyVersion{}, err
+		}
+		out.Lint = &l
+	}
+	if v.LintOmitted > 0 {
+		n := v.LintOmitted
+		out.LintOmitted = &n
+	}
+	if len(v.Document) > 0 {
+		d, err := jsonObject(v.Document)
+		if err != nil {
+			return gen.PolicyVersion{}, err
+		}
+		out.Document = &d
+	}
+	return out, nil
+}
+
+// ListPolicyVersions lists the stored policy versions, newest first.
+func (s *Server) ListPolicyVersions(ctx context.Context, req gen.ListPolicyVersionsRequestObject) (gen.ListPolicyVersionsResponseObject, error) {
+	limit := 0
+	if req.Params.Limit != nil {
+		limit = *req.Params.Limit
+	}
+	pg, err := s.cfg.PolicyStore.List(ctx, s.cfg.Workspace, limit, str(req.Params.Cursor))
+	if err != nil {
+		return nil, err
+	}
+	out := gen.PolicyVersionPage{Items: make([]gen.PolicyVersion, 0, len(pg.Items))}
+	out.Next, out.Complete = nextOf(pg.Next)
+	for _, v := range pg.Items {
+		g, err := genPolicyVersion(v)
+		if err != nil {
+			return nil, err
+		}
+		out.Items = append(out.Items, g)
+	}
+	return gen.ListPolicyVersions200JSONResponse(out), nil
+}
+
+// CreatePolicyVersion stores a new version (not active until activated).
+func (s *Server) CreatePolicyVersion(ctx context.Context, req gen.CreatePolicyVersionRequestObject) (gen.CreatePolicyVersionResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b, err := required(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.cfg.PolicyStore.Create(ctx, s.cfg.Workspace, p.ID, b.Source)
+	if err != nil {
+		return nil, err
+	}
+	g, err := genPolicyVersion(v)
+	return gen.CreatePolicyVersion201JSONResponse(g), err
+}
+
+// GetActivePolicy returns the active version with its ETag (the If-Match of an activation).
+func (s *Server) GetActivePolicy(ctx context.Context, _ gen.GetActivePolicyRequestObject) (gen.GetActivePolicyResponseObject, error) {
+	v, err := s.cfg.PolicyStore.Active(ctx, s.cfg.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	g, err := genPolicyVersion(v)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetActivePolicy200JSONResponse{Body: g, Headers: gen.GetActivePolicy200ResponseHeaders{ETag: nonEmpty(v.ETag)}}, nil
+}
+
+// GetPolicyVersion returns one version.
+func (s *Server) GetPolicyVersion(ctx context.Context, req gen.GetPolicyVersionRequestObject) (gen.GetPolicyVersionResponseObject, error) {
+	v, err := s.cfg.PolicyStore.Get(ctx, s.cfg.Workspace, req.Version)
+	if err != nil {
+		return nil, err
+	}
+	g, err := genPolicyVersion(v)
+	return gen.GetPolicyVersion200JSONResponse(g), err
+}
+
+// ActivatePolicyVersion activates a version. A step-up, when sent, is verified here against this request; the
+// store refuses a widening activation without one (step_up_required).
+func (s *Server) ActivatePolicyVersion(ctx context.Context, req gen.ActivatePolicyVersionRequestObject) (gen.ActivatePolicyVersionResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ctx, stepped, err := s.stepUpGiven(ctx, p, req.Params.KelsoStepUp)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.cfg.PolicyStore.Activate(ctx, s.cfg.Workspace, req.Version, p.ID, str(req.Params.IfMatch), stepped)
+	if a, ok := heldApproval(err); ok { // the two-person rule
+		return gen.ActivatePolicyVersion202JSONResponse(genApproval(a, nil)), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	g, err := genPolicyVersion(v)
+	return gen.ActivatePolicyVersion200JSONResponse(g), err
+}
+
+// ExplainPolicy explains the decision for a call by the caller, under the active policy or a draft.
+func (s *Server) ExplainPolicy(ctx context.Context, req gen.ExplainPolicyRequestObject) (gen.ExplainPolicyResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b, err := required(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	if b.As != nil && *b.As != "" && *b.As != string(p.ID) {
+		return nil, kelso.New(problem.InvalidInput, "as: explaining for another principal is not supported")
+	}
+	if s.cfg.Describer == nil {
+		return nil, unavailable("explain")
+	}
+	opID, ver, err := catalog.ParseOpRef(b.Op)
+	if err != nil {
+		return nil, err
+	}
+	def, op, err := s.cfg.Catalog.Resolve(ctx, p, b.Connection, opID, ver)
+	if err != nil {
+		return nil, err
+	}
+	input := json.RawMessage(`{}`)
+	if b.Input != nil {
+		if input, err = rawObject(*b.Input); err != nil {
+			return nil, err
+		}
+	}
+	desc, _, err := s.cfg.Describer.Describe(ctx, p, def, op, input)
+	if err != nil {
+		return nil, err
+	}
+	if b.Principal != nil {
+		// A what-if caller reveals how the policy treats others, so it needs admin:policy, like `as`.
+		if !p.HasScope(core.ScopeAdminPolicy) {
+			return nil, kelso.New(problem.InsufficientScope, core.ScopeAdminPolicy)
+		}
+		if desc.Principal, err = whatIf(desc.Principal, *b.Principal); err != nil {
+			return nil, err
+		}
+	}
+	dc := core.DecisionContext{DryRun: true}
+	if b.Source != nil {
+		if dc.Draft, err = json.Marshal(*b.Source); err != nil {
+			return nil, kelso.New(problem.InvalidInput, "source")
+		}
+	}
+	ex, err := s.cfg.Policy.Explain(ctx, desc, dc)
+	if err != nil {
+		return nil, err
+	}
+	return gen.ExplainPolicy200JSONResponse(genExplanation(ex)), nil
+}
+
+// whatIf replaces the descriptor principal's kind, level, app and roles with those given (ExplainPrincipal). The
+// caller's id, chain and session stay: they describe who asked, and the call was described as theirs.
+func whatIf(p core.Principal, w gen.ExplainPrincipal) (core.Principal, error) {
+	if w.Kind != nil {
+		switch k := ids.PrincipalKind(*w.Kind); k {
+		case ids.KindUser, ids.KindAgent, ids.KindDevice, ids.KindService:
+			p.Kind = k
+		default:
+			return p, kelso.New(problem.InvalidInput, "principal.kind: user, agent, device or service")
+		}
+	}
+	if w.Level != nil {
+		switch l := core.Level(*w.Level); l {
+		case core.LevelStandard, core.LevelReviewer, core.LevelTop:
+			p.Level = l
+		default:
+			return p, kelso.New(problem.InvalidInput, "principal.level: standard, reviewer or top")
+		}
+	}
+	if w.App != nil {
+		if *w.App != "" && ids.Check(ids.PrefixApp, *w.App) != nil {
+			return p, kelso.New(problem.InvalidInput, "principal.app: an app id (app_...), never a name")
+		}
+		p.App = *w.App
+	}
+	if w.Roles != nil {
+		if len(*w.Roles) > 16 {
+			return p, kelso.New(problem.InvalidInput, "principal.roles: at most 16")
+		}
+		p.Roles = slices.Clone(*w.Roles)
+	}
+	return p, nil
+}
+
+// maxCoverageOps bounds one coverage answer (a connector has a few hundred ops at most).
+const maxCoverageOps = 500
+
+// PolicyCoverage lists which rules can match each explicit op (or every op, with all) of a connection, under the
+// active version or a draft, before any caller or argument is known.
+func (s *Server) PolicyCoverage(ctx context.Context, req gen.PolicyCoverageRequestObject) (gen.PolicyCoverageResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b, err := required(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	if b.Connection == "" || len(b.Connection) > 200 {
+		return nil, kelso.New(problem.InvalidInput, "connection")
+	}
+	defs, err := s.cfg.Catalog.Ops(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	all := b.All != nil && *b.All
+	var con *core.ConnectionRef
+	var ops []core.OpRef
+	titles := map[string]string{}
+	index := map[string]int{}
+	for _, d := range defs {
+		if d.Connection.Label != b.Connection && string(d.Connection.ID) != b.Connection {
+			continue
+		}
+		if con == nil {
+			c := d.Connection
+			con = &c
+		}
+		// Ops come in id and version order: the newest version of each op is the one a call without a version runs.
+		if !all && !d.Op.Explicit {
+			continue
+		}
+		if i, seen := index[d.Op.ID]; seen {
+			ops[i] = d.Op
+		} else {
+			index[d.Op.ID] = len(ops)
+			ops = append(ops, d.Op)
+		}
+		titles[d.Op.ID] = d.Title
+	}
+	if con == nil {
+		return nil, kelso.New(problem.NotFound, "connection: no active connection with this id or label that you can see")
+	}
+	if len(ops) > maxCoverageOps {
+		ops = ops[:maxCoverageOps]
+	}
+	cov, err := s.cfg.PolicyStore.Coverage(ctx, p.Workspace, str(b.Source), *con, ops)
+	if err != nil {
+		return nil, err
+	}
+	type item struct {
+		core.OpCoverage
+		Title    string `json:"title"`
+		Explicit bool   `json:"explicit"`
+	}
+	items := make([]item, len(cov))
+	for i, c := range cov {
+		items[i] = item{OpCoverage: c, Title: titles[c.Op], Explicit: ops[i].Explicit}
+	}
+	out, err := into[gen.PolicyCoverage](map[string]any{"connection": con.Label, "items": items})
+	if err != nil {
+		return nil, err
+	}
+	return gen.PolicyCoverage200JSONResponse(out), nil
+}
+
+func optList(l []string) *[]string {
+	if len(l) == 0 {
+		return nil
+	}
+	return &l
+}
+
+func genExplanation(ex core.Explanation) gen.Explanation {
+	out := gen.Explanation{Outcome: gen.ExplanationOutcome(ex.Decision.Outcome), Rules: ex.Decision.Rules,
+		Reasons: optList(ex.Decision.Reasons), Unmatched: nonEmpty(ex.Unmatched), Floor: optList(ex.Floor),
+		Taint: optList(ex.Taint), Hard: optList(ex.Hard)}
+	if out.Rules == nil {
+		out.Rules = []string{}
+	}
+	if ex.Decision.Outcome == core.OutcomeAsk || ex.Decision.Outcome == core.OutcomeAskJudge {
+		if a, err := into[gen.JSONObject](ex.Decision.Approvers); err == nil {
+			out.Approvers = &a
+		}
+	}
+	out.Matched = make([]struct {
+		Id      string  `json:"id"`
+		Outcome string  `json:"outcome"`
+		Reason  *string `json:"reason,omitempty"`
+		When    *string `json:"when,omitempty"`
+	}, len(ex.Matched))
+	for i, m := range ex.Matched {
+		out.Matched[i].Id, out.Matched[i].Outcome = m.ID, string(m.Outcome)
+		out.Matched[i].Reason, out.Matched[i].When = nonEmpty(m.Reason), nonEmpty(m.When)
+	}
+	if len(ex.Content) > 0 {
+		cs := make([]gen.ContentExplanation, len(ex.Content))
+		for i, c := range ex.Content {
+			cs[i] = gen.ContentExplanation{Kind: gen.ContentExplanationKind(c.Kind), Action: gen.ContentExplanationAction(c.Action),
+				Name: nonEmpty(c.Name), Classes: optList(c.Classes)}
+			if c.Unit != "" {
+				u := gen.ContentExplanationUnit(c.Unit)
+				cs[i].Unit = &u
+			}
+		}
+		out.Content = &cs
+	}
+	return out
+}
+
+// TestPolicy replays recent decisions (and optional fixtures) against a draft.
+func (s *Server) TestPolicy(ctx context.Context, req gen.TestPolicyRequestObject) (gen.TestPolicyResponseObject, error) {
+	b, err := required(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	tr := core.PolicyTestRequest{Source: b.Source, Fixtures: str(b.Fixtures)}
+	if b.Since != nil {
+		d, err := time.ParseDuration(*b.Since)
+		if err != nil || d <= 0 {
+			return nil, kelso.New(problem.InvalidInput, "since")
+		}
+		tr.Since = d
+	}
+	res, err := s.cfg.PolicyStore.Test(ctx, s.cfg.Workspace, tr)
+	if err != nil {
+		return nil, err
+	}
+	out, err := into[gen.PolicyTestResult](res)
+	if err != nil {
+		return nil, err
+	}
+	if out.Changed == nil {
+		out.Changed = make([]struct {
+			After      string    `json:"after"`
+			Before     string    `json:"before"`
+			Connection *string   `json:"connection,omitempty"`
+			Op         *string   `json:"op,omitempty"`
+			Rules      *[]string `json:"rules,omitempty"`
+			Seq        int       `json:"seq"`
+		}, 0)
+	}
+	return gen.TestPolicy200JSONResponse(out), nil
+}
+
+// CheckPolicy checks a draft without storing it: the first problem with its line, or the lint findings and the
+// results of the fixtures sent with it.
+func (s *Server) CheckPolicy(ctx context.Context, req gen.CheckPolicyRequestObject) (gen.CheckPolicyResponseObject, error) {
+	b, err := required(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.cfg.PolicyStore.Check(ctx, s.cfg.Workspace, b.Source, str(b.Fixtures))
+	if err != nil {
+		return nil, err
+	}
+	out, err := into[gen.PolicyCheck](c)
+	if err != nil {
+		return nil, err
+	}
+	if out.Lint == nil {
+		out.Lint = []gen.PolicyLint{}
+	}
+	return gen.CheckPolicy200JSONResponse(out), nil
+}
+
+// DraftPolicyRule adds a structured rule to a draft and returns the new draft; nothing is stored.
+func (s *Server) DraftPolicyRule(ctx context.Context, req gen.DraftPolicyRuleRequestObject) (gen.DraftPolicyRuleResponseObject, error) {
+	b, err := required(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	if !b.Kind.Valid() {
+		return nil, kelso.New(problem.InvalidInput, "kind")
+	}
+	d, err := s.cfg.PolicyStore.DraftRule(ctx, s.cfg.Workspace, core.PolicyRuleDraft{Source: str(b.Source), Connection: b.Connection,
+		Kind: string(b.Kind), Op: str(b.Op), App: core.AppID(str(b.App))})
+	if err != nil {
+		return nil, err
+	}
+	out, err := into[gen.PolicyDraft](d)
+	if err != nil {
+		return nil, err
+	}
+	if out.Lint == nil {
+		out.Lint = []gen.PolicyLint{}
+	}
+	return gen.DraftPolicyRule200JSONResponse(out), nil
+}

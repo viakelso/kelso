@@ -1,0 +1,32 @@
+# The config of 24 The user config file.
+default_profile = "home"
+
+[profile.home]
+gateway = "https://kelso.home.example"
+
+[profile.home.accounts.github]
+work = "con_7h2kaaaaaaaaaaaaaaaaaaaaaa"
+oss  = "con_3m9qaaaaaaaaaaaaaaaaaaaaaa"
+
+[profile.acme]
+gateway = "https://kelso.acme.example"
+
+[profile.acme-ro]
+kind = "child"
+parent = "acme"
+connections = ["jira-acme", "github-acme"]
+ops = ["*.get", "*.list", "*.search"]
+ttl = "8h"
+
+[[folder]]
+path = "~/work/acme/"
+profiles = ["acme", "acme-ro"]
+default = "acme-ro"
+note = "ACME client work. Jira project ACME, repos under github.com/acme. Ask before writing to Jira."
+focus = { services = ["atlassian", "github"] }
+
+[[folder]]
+path = "~/src/"
+profiles = ["home"]
+accounts = { github = "oss" }
+note = "Open-source work: use the oss GitHub account unless told otherwise."

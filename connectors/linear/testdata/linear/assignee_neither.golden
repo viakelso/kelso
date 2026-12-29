@@ -1,0 +1,24 @@
+{
+  "args": {
+    "issue": "ENG-1"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "give either assignee or unassign"
+  },
+  "input": {
+    "issue": "ENG-1"
+  },
+  "op": "linear.issue.assignee.update@1",
+  "requests": [],
+  "summary": "Assign Linear issue ENG-1 to – (unassign: –)",
+  "targets": {
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

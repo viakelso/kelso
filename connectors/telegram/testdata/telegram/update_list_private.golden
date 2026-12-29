@@ -1,0 +1,51 @@
+{
+  "args": {
+    "chat_id": 501,
+    "limit": 1
+  },
+  "input": {
+    "chat_id": 501,
+    "limit": 1
+  },
+  "op": "telegram.update.list@1",
+  "outputs": [
+    {
+      "chat": 501,
+      "items": [
+        {
+          "chat": {
+            "id": 501,
+            "name": "Alice Tester",
+            "type": "private",
+            "username": "alice_tester"
+          },
+          "kind": "message",
+          "message": {
+            "date": "2026-01-15T08:35:00Z",
+            "from": {
+              "id": 501,
+              "name": "Alice Tester",
+              "username": "alice_tester"
+            },
+            "message_id": 5,
+            "text": "Hi bot, can you watch the widgets board for me?"
+          },
+          "update_id": 880000002
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.telegram.org/getUpdates?allowed_updates=%5B%22message%22%2C%22edited_message%22%2C%22channel_post%22%2C%22edited_channel_post%22%2C%22message_reaction%22%2C%22my_chat_member%22%5D&limit=100&timeout=0"
+    }
+  ],
+  "summary": "Peek at the pending updates of Telegram chat 501",
+  "targets": {
+    "chat_id": [
+      "501"
+    ]
+  }
+}

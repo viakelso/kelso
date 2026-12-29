@@ -1,0 +1,24 @@
+{
+  "input": {},
+  "op": "atlassian.jira.user.get@1",
+  "outputs": [
+    {
+      "active": true,
+      "deployment": "data_center",
+      "id": "alice",
+      "name": "Alice Tester",
+      "time_zone": "Etc/GMT+5"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/myself"
+    }
+  ],
+  "summary": "Read the connected Jira account"
+}

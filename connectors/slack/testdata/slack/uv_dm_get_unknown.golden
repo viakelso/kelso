@@ -1,0 +1,27 @@
+{
+  "args": {
+    "user": "U0NOSUCHUS"
+  },
+  "input": {
+    "user": "U0NOSUCHUS"
+  },
+  "op": "slack.dm.get@1",
+  "outputs": [
+    {
+      "user": "U0NOSUCHUS"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.list?limit=1000&types=im"
+    }
+  ],
+  "summary": "Find the Slack direct conversation with user U0NOSUCHUS",
+  "targets": {
+    "user": [
+      "U0NOSUCHUS"
+    ]
+  }
+}

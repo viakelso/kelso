@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.owner: does not match the pattern ^[a-z0-9][a-z0-9-]*$"
+  },
+  "input": {
+    "name": "widgets",
+    "number": 1,
+    "owner": ".."
+  },
+  "op": "github.issue.get@1",
+  "requests": []
+}

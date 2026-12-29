@@ -1,0 +1,19 @@
+[
+  {
+    "name": "reads are allowed",
+    "passed": true
+  },
+  {
+    "name": "writes ask",
+    "passed": true
+  },
+  {
+    "name": "approved write",
+    "passed": true
+  },
+  {
+    "message": "expected allow, got deny",
+    "name": "wrong expectation",
+    "passed": false
+  }
+]

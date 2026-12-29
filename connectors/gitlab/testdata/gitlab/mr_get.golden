@@ -1,0 +1,65 @@
+{
+  "args": {
+    "iid": 1,
+    "project": 42
+  },
+  "input": {
+    "iid": 1,
+    "project": 42
+  },
+  "op": "gitlab.mr.get@1",
+  "outputs": [
+    {
+      "assignees": [
+        {
+          "id": 7001,
+          "username": "kelso-gl"
+        }
+      ],
+      "author": "kelso-gl",
+      "auto_merge": false,
+      "description": "Retries uploads three times with backoff.",
+      "has_conflicts": false,
+      "head_pipeline": {
+        "id": 9001,
+        "sha": "1111111111111111111111111111111111111111",
+        "status": "success",
+        "url": "https://gitlab.com/kelso-test/widgets/-/pipelines/9001"
+      },
+      "id": 6001,
+      "iid": 1,
+      "labels": [],
+      "merge_status": "mergeable",
+      "notes": 1,
+      "project_id": 42,
+      "reviewers": [
+        {
+          "id": 7003,
+          "username": "alice-dev"
+        }
+      ],
+      "sha": "1111111111111111111111111111111111111111",
+      "source_branch": "retry-uploader",
+      "state": "opened",
+      "target_branch": "main",
+      "title": "Add retry to the uploader",
+      "updated_at": "2026-01-13T15:00:00.000Z"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1"
+    }
+  ],
+  "summary": "Read merge request !1 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

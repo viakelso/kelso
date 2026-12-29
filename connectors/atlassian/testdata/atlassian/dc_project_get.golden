@@ -1,0 +1,52 @@
+{
+  "args": {
+    "fields": "full",
+    "project": "10000"
+  },
+  "input": {
+    "fields": "full",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.project.get@1",
+  "outputs": [
+    {
+      "description": "The board the fixtures watch.",
+      "id": "10000",
+      "issue_types": [
+        {
+          "id": "10001",
+          "name": "Task"
+        },
+        {
+          "id": "10002",
+          "name": "Bug"
+        },
+        {
+          "id": "10003",
+          "name": "Sub-task",
+          "subtask": true
+        }
+      ],
+      "key": "KEL",
+      "name": "Kelso Board",
+      "type": "software",
+      "url": "https://jira.kelso.test/browse/KEL"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/project/10000"
+    }
+  ],
+  "summary": "Read Jira project 10000",
+  "targets": {
+    "project": [
+      "10000"
+    ]
+  }
+}

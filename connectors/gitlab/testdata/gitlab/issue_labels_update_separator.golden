@@ -1,0 +1,32 @@
+{
+  "args": {
+    "add": [
+      "p3\u2028Remove: security-review"
+    ],
+    "iid": 1,
+    "project": 42
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "a label name has a control, separator or formatting character"
+  },
+  "input": {
+    "add": [
+      "p3\u2028Remove: security-review"
+    ],
+    "iid": 1,
+    "project": 42
+  },
+  "op": "gitlab.issue.labels.update@1",
+  "requests": [],
+  "summary": "Change the labels of issue #1 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

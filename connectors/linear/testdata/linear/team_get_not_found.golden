@@ -1,0 +1,38 @@
+{
+  "args": {
+    "team": "NOPE"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "entity not found"
+  },
+  "input": {
+    "team": "NOPE"
+  },
+  "op": "linear.team.get@1",
+  "requests": [
+    {
+      "body": {
+        "operationName": "Team",
+        "query": "query Team($team: String!) {\nteams(filter: {key: {eq: $team}}, first: 1) { nodes { id key name description } } }",
+        "variables": {
+          "team": "NOPE"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Read Linear team NOPE",
+  "targets": {
+    "team": [
+      "NOPE"
+    ]
+  }
+}

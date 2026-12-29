@@ -1,0 +1,30 @@
+{
+  "args": {
+    "page": "1002",
+    "space": "98305",
+    "title": "T",
+    "version": 5
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "Confluence ops need an Atlassian Cloud site (<site>.atlassian.net); Confluence Data Center is not supported"
+  },
+  "input": {
+    "page": "1002",
+    "space": "98305",
+    "title": "T",
+    "version": 5
+  },
+  "op": "atlassian.confluence.page.update@1",
+  "requests": [],
+  "summary": "Edit Confluence page 1002 in space 98305 at version 5",
+  "targets": {
+    "page": [
+      "1002"
+    ],
+    "space": [
+      "98305"
+    ]
+  }
+}

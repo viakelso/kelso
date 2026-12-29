@@ -1,0 +1,508 @@
+package events
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/tokens"
+	"viakelso.com/kelso/pkg/aead"
+)
+
+// connectionStateType is the system event about one connection's state (admin.SystemConnectionState). Its audience
+// (core.Audience.Reach) is chosen per subscription owner when it is queued; the reader is checked at delivery.
+const connectionStateType = "connection.state.changed"
+
+// connectionGrantedType is the system event about a connection that joined an app's grant
+// (apps.SystemConnectionGranted); its reader is checked like connectionStateType's.
+const connectionGrantedType = "connection.granted"
+
+// connectionEventAllowed reports whether reader p may receive an event about one connection
+// (connection.state.changed, connection.granted): it holds a scope that
+// lists connections (GET /v1/connections: catalog:read or ops:read) and its token's connection limits, if any, name
+// the event's connection by id or label. A body that doesn't parse is refused.
+func connectionEventAllowed(p core.Principal, body []byte) bool {
+	if !p.HasScope(core.ScopeCatalogRead) && !p.HasScope(core.ScopeOpsRead) {
+		return false
+	}
+	if len(p.Constraints.Connections) == 0 {
+		return true
+	}
+	var ev struct {
+		Data struct {
+			Connection string `json:"connection"`
+			Label      string `json:"label"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(body, &ev) != nil || ev.Data.Connection == "" {
+		return false
+	}
+	return tokens.ConnectionAllowed(p.Constraints, core.ConnectionID(ev.Data.Connection), ev.Data.Label)
+}
+
+// item is one delivered event with its position and cursor.
+type item struct {
+	pos    uint64
+	cursor string
+	body   json.RawMessage
+}
+
+// readFrom says where a delivery starts: after a client cursor, after a known position (a stream), or after the
+// last acked position (the oldest unacked event; redelivery after a crash).
+type readFrom struct {
+	cursor string
+	pos    *uint64
+}
+
+// taintRank orders taints; an unknown value ranks highest (fails closed).
+func taintRank(t core.Taint) int {
+	switch t {
+	case core.TaintNone, "":
+		return 0
+	case core.TaintBase:
+		return 1
+	default:
+		return 2
+	}
+}
+
+func maxTaintOf(a, b core.Taint) core.Taint {
+	if taintRank(b) > taintRank(a) {
+		if taintRank(b) == 2 {
+			return core.TaintHigh
+		}
+		return b
+	}
+	return a
+}
+
+// deliver hands out up to limit events of a subscription to its owner in one transaction (23 Pull and long-poll;
+// Who sees what):
+//
+//   - events delivered MaxDeliveries times already go to the dead letters (subscription.dead_lettered);
+//   - a system event addressed to admins goes only to a reader holding its scope, and is dropped otherwise;
+//   - a source event goes only when DeliveryPolicy allows the reader the source's read op now; a denied one is
+//     dropped and counted in the audit; without a DeliveryPolicy it stays queued, undelivered;
+//   - an approval event that reached an app's approval inbox (visibility scope approvals:read_all) goes only to a
+//     reader that sees the approval now (QueueConfig.Approvals: GET's rule, the app's setting included), and is
+//     dropped otherwise;
+//   - connection.state.changed and connection.granted not addressed to admins go only to a reader that may list the
+//     connection (catalog:read or ops:read, within its token's connection limits: a narrowed token shares its
+//     client's subscriptions), and are dropped otherwise;
+//   - the rest is decrypted, counted as delivered, and its ids' taints recorded for the owner (TaintTracker.Record).
+//
+// After the commit the reading principal's session (sess, from deliverySession) is raised to the highest taint
+// delivered; only then are the events returned, so nothing is read without its taint. epoch, when not 0, is the
+// stream's: a newer stream makes the call fail with core.ErrStreamReplaced.
+func (s *Queue) deliver(ctx context.Context, p core.Principal, sess core.SessionID, id core.SubscriptionID,
+	from readFrom, limit int, epoch int64) (items []item, more bool, err error) {
+	wsp := p.Workspace
+	raise := core.TaintNone
+	err = s.tx(ctx, wsp, func(q *store.Queries) error {
+		items, more, raise = nil, false, core.TaintNone
+		rows, err := q.SubGetForUpdate(ctx, string(wsp), string(id))
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || !subOwned(p, rows[0]) {
+			return subNotFound()
+		}
+		r := rows[0]
+		if epoch != 0 && r.StreamEpoch != epoch {
+			return core.ErrStreamReplaced
+		}
+		ck, err := s.cursorKeysFor(ctx, q, wsp, id)
+		if err != nil {
+			return err
+		}
+		defer ck.clear()
+		// The oldest unacked: below acked_through only events scoped to a scope the acking reader lacked are left.
+		var start uint64
+		switch {
+		case from.cursor != "":
+			pos, _, err := ck.parse(from.cursor) // reading after a replaced stream's cursor is fine; acking isn't
+			if err != nil {
+				return err
+			}
+			if pos > uint64(r.DeliveredThrough) { //nolint:gosec // CHECK >= 0
+				return kelso.New(problem.CursorInvalid, "")
+			}
+			start = pos
+		case from.pos != nil:
+			start = *from.pos
+		}
+		return s.deliverRows(ctx, q, p, r, ck, epoch, start, limit, &items, &more, &raise)
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if len(items) > 0 && sess != "" && s.cfg.Taints != nil && raise != core.TaintNone {
+		if err := s.cfg.Taints.RaiseTo(ctx, wsp, sess, raise); err != nil {
+			return nil, false, queueInternal("raise reader session", err)
+		}
+	}
+	return items, more, nil
+}
+
+// deliverRows is deliver's work inside the transaction, with the subscription row locked.
+func (s *Queue) deliverRows(ctx context.Context, q *store.Queries, p core.Principal, r store.Subscription,
+	ck *cursorKeys, epoch int64, start uint64, limit int, items *[]item, more *bool, raise *core.Taint) error {
+	wsp, id := p.Workspace, core.SubscriptionID(r.ID)
+	now := s.now()
+	var (
+		dek                []byte
+		delivered, dropped []int64
+		dead               []store.EventPageRow
+		denied             = map[string]int{} // per source
+		allowed            = map[string]bool{}
+		byTaint            = map[core.Taint][]core.Ref{}
+	)
+	defer func() { clear(dek) }()
+	scan := start
+	budget := 4*limit + 16      // rows looked at per call, dropped ones included
+	bytes := s.lim.MaxPageBytes // plaintext bytes per call: the first event comes however large
+	exhausted := false
+scanLoop:
+	for len(*items) < limit && budget > 0 && bytes > 0 {
+		want := limit - len(*items) + 1
+		pageMax := bytes
+		page, err := q.EventPage(ctx, store.EventPageParams{WorkspaceID: string(wsp), SubscriptionID: string(id),
+			After: int64(scan), Now: now, Lim: int32(want), MaxBytes: pageMax, //nolint:gosec // bounded
+			SystemOnly: s.cfg.Delivery == nil, Scopes: scopesOf(p)})
+		if err != nil {
+			return err
+		}
+		var pageBytes int64
+		for _, e := range page {
+			pageBytes += int64(e.BodyBytes)
+		}
+		for _, e := range page {
+			if len(*items) == limit {
+				*more = true
+				break scanLoop
+			}
+			if bytes <= 0 { // the rest of the page is past the byte bound
+				break scanLoop
+			}
+			budget--
+			bytes -= int64(e.BodyBytes)
+			scan = uint64(e.Position) //nolint:gosec // CHECK >= 1
+			switch {
+			case int(e.Deliveries) >= s.lim.MaxDeliveries:
+				dead = append(dead, e)
+				continue
+			case e.VisibilityScope != nil && !p.HasScope(*e.VisibilityScope):
+				continue // EventPage skips them already: they stay queued for a reader with the scope
+			case e.SourceID != nil:
+				ok, seen := allowed[*e.SourceID]
+				if !seen {
+					if s.cfg.Delivery == nil { // EventPage skips them already (SystemOnly)
+						ok = false
+						allowed[*e.SourceID] = false
+					} else {
+						var err error
+						if ok, err = s.cfg.Delivery.Deliverable(ctx, p, core.SourceID(*e.SourceID)); err != nil {
+							return queueInternal("delivery policy", err)
+						}
+						allowed[*e.SourceID] = ok
+					}
+				}
+				if !ok {
+					if s.cfg.Delivery != nil {
+						denied[*e.SourceID]++
+						dropped = append(dropped, e.Position)
+					}
+					continue
+				}
+			}
+			if dek == nil {
+				var err error
+				if dek, err = s.openSubKey(ctx, q, wsp, r); err != nil {
+					return err
+				}
+			}
+			body, err := aead.OpenWithKey(dek, e.BodyEnc, eventAAD(wsp, id, e.EventID))
+			if err != nil {
+				// A row that doesn't open (tampered or moved) can never be delivered: dead-letter it, never loop on it.
+				s.cfg.Log.Error("events: queued event does not open", "subscription", r.ID, "event", e.EventID)
+				dead = append(dead, e)
+				continue
+			}
+			if (e.Type == connectionStateType || e.Type == connectionGrantedType) && e.VisibilityScope == nil && !connectionEventAllowed(p, body) {
+				dropped = append(dropped, e.Position) // never this reader's: it may not see the connection
+				continue
+			}
+			if e.VisibilityScope != nil && *e.VisibilityScope == core.ScopeApprovalsReadAll {
+				ok, err := s.inboxVisible(ctx, q, p, body)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					dropped = append(dropped, e.Position) // not this reader's approval, or its app lost the setting
+					continue
+				}
+			}
+			t := core.Taint(e.Taint)
+			*raise = maxTaintOf(*raise, t)
+			byTaint[t] = append(byTaint[t], core.Ref(e.EventID))
+			delivered = append(delivered, e.Position)
+			*items = append(*items, item{pos: uint64(e.Position), cursor: ck.format(uint64(e.Position), epoch), //nolint:gosec // >= 1
+				body: json.RawMessage(body)})
+		}
+		if len(page) < want {
+			// Short because the queue ends, unless the byte bound cut it (then EventCountAfter tells).
+			exhausted = pageBytes < pageMax
+			break
+		}
+	}
+	if !*more && !exhausted {
+		n, err := q.EventCountAfter(ctx, store.EventCountAfterParams{WorkspaceID: string(wsp), SubscriptionID: string(id),
+			After: int64(scan), Now: now, SystemOnly: s.cfg.Delivery == nil, Scopes: scopesOf(p)}) //nolint:gosec // bounded
+		if err != nil {
+			return err
+		}
+		*more = n > 0
+	}
+	if err := s.deadLetter(ctx, q, wsp, r, dead, now); err != nil {
+		return err
+	}
+	if len(dropped) > 0 {
+		if err := q.EventDeletePositions(ctx, string(wsp), r.ID, dropped); err != nil {
+			return err
+		}
+	}
+	if n := sumCounts(denied); n > 0 {
+		srcs := make([]string, 0, len(denied))
+		for src := range denied {
+			srcs = append(srcs, src)
+		}
+		if err := s.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditContent,
+			Event: core.EventSubscriptionDeadLetter, Time: now, Fields: map[string]any{
+				"subscription": r.ID, "reason": "policy_denied", "dropped": n, "sources": sortedStrings(srcs),
+			}}); err != nil {
+			return err
+		}
+	}
+	if len(delivered) == 0 {
+		return nil
+	}
+	if err := q.EventMarkDelivered(ctx, string(wsp), r.ID, delivered); err != nil {
+		return err
+	}
+	if err := q.SubSetDelivered(ctx, delivered[len(delivered)-1], string(wsp), r.ID); err != nil {
+		return err
+	}
+	if s.cfg.Taints != nil {
+		owner := core.OwnerKey{Root: core.PrincipalID(r.RootPrincipalID), Client: r.Client}
+		for _, t := range []core.Taint{core.TaintNone, core.TaintBase, core.TaintHigh} {
+			if refs := byTaint[t]; len(refs) > 0 {
+				if err := s.cfg.Taints.Record(ctx, q, wsp, owner, refs, t); err != nil {
+					return queueInternal("record read taints", err)
+				}
+			}
+		}
+		for t, refs := range byTaint { // an unknown taint value fails closed: recorded as high
+			if t != core.TaintNone && t != core.TaintBase && t != core.TaintHigh {
+				if err := s.cfg.Taints.Record(ctx, q, wsp, owner, refs, core.TaintHigh); err != nil {
+					return queueInternal("record read taints", err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func sumCounts(m map[string]int) int {
+	n := 0
+	for _, c := range m {
+		n += c
+	}
+	return n
+}
+
+// deadLetter moves events out of the queue into the dead letters (metadata only) with one audit entry each.
+func (s *Queue) deadLetter(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, r store.Subscription,
+	dead []store.EventPageRow, now time.Time) error {
+	if len(dead) == 0 {
+		return nil
+	}
+	exp := now.Add(time.Duration(r.TtlS) * time.Second)
+	pos := make([]int64, 0, len(dead))
+	for _, e := range dead {
+		pos = append(pos, e.Position)
+		if err := q.DeadLetterInsert(ctx, store.DeadLetterInsertParams{WorkspaceID: string(wsp), SubscriptionID: r.ID,
+			EventID: e.EventID, Type: e.Type, SourceID: e.SourceID, Deliveries: e.Deliveries, Now: now,
+			ExpiresAt: exp}); err != nil {
+			return err
+		}
+		f := map[string]any{"subscription": r.ID, "event_id": e.EventID, "type": e.Type,
+			"deliveries": int(e.Deliveries)}
+		if e.SourceID != nil {
+			f["source"] = *e.SourceID
+		}
+		if err := s.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditContent,
+			Event: core.EventSubscriptionDeadLetter, Time: now, Fields: f}); err != nil {
+			return err
+		}
+	}
+	return q.EventDeletePositions(ctx, string(wsp), r.ID, pos)
+}
+
+// Read implements core.SubscriptionStore. limit is clamped to 1..MaxReadLimit (0: DefaultReadLimit) and wait to
+// MaxWait. A waiting read holds a long-poll slot of the caller's owner and workspace (limit_exceeded long_polls) but
+// no database connection while it waits.
+func (s *Queue) Read(ctx context.Context, p core.Principal, id core.SubscriptionID, after string, limit int,
+	wait time.Duration) (core.EventPage, error) {
+	switch {
+	case limit <= 0:
+		limit = DefaultReadLimit
+	case limit > MaxReadLimit:
+		limit = MaxReadLimit
+	}
+	wait = min(max(wait, 0), MaxWait)
+	sess, err := s.deliverySession(ctx, p)
+	if err != nil {
+		return core.EventPage{}, err
+	}
+	if wait > 0 {
+		release, err := s.acquirePoll(p)
+		if err != nil {
+			return core.EventPage{}, err
+		}
+		defer release()
+	}
+	w := s.hub.watch(p.Workspace, id)
+	defer w.done()
+	deadline := time.Now().Add(wait)
+	for {
+		ch := w.c()
+		items, more, err := s.deliver(ctx, p, sess, id, readFrom{cursor: after}, limit, 0)
+		if err != nil {
+			return core.EventPage{}, err
+		}
+		left := time.Until(deadline)
+		if len(items) > 0 || left <= 0 {
+			page := core.EventPage{Events: make([]json.RawMessage, len(items)), More: more}
+			for i, it := range items {
+				page.Events[i] = it.body
+			}
+			if len(items) > 0 {
+				page.Cursor = items[len(items)-1].cursor
+			}
+			return page, nil
+		}
+		t := time.NewTimer(min(left, s.cfg.Recheck))
+		select {
+		case <-ch:
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return core.EventPage{}, ctx.Err()
+		}
+		t.Stop()
+	}
+}
+
+// Ack implements core.SubscriptionStore: every event up to the cursor is deleted (cumulative). A cursor beyond the
+// last delivered position is cursor_invalid; one at or before the last ack changes nothing. A cursor an SSE stream
+// handed out acks only while that stream is the subscription's current one: after a newer stream replaced it, the
+// ack is a conflict (stream_replaced).
+func (s *Queue) Ack(ctx context.Context, p core.Principal, id core.SubscriptionID, cursor string) error {
+	return s.ack(ctx, p, id, cursor, 0, false)
+}
+
+// ack is Ack for the stream of epoch (0: none); takeover (a stream opened with ack=on_resume) accepts a cursor of
+// the stream being replaced.
+func (s *Queue) ack(ctx context.Context, p core.Principal, id core.SubscriptionID, cursor string, epoch int64,
+	takeover bool) error {
+	wsp := p.Workspace
+	return s.tx(ctx, wsp, func(q *store.Queries) error {
+		rows, err := q.SubGetForUpdate(ctx, string(wsp), string(id))
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || !subOwned(p, rows[0]) {
+			return subNotFound()
+		}
+		r := rows[0]
+		if epoch != 0 && r.StreamEpoch != epoch {
+			return core.ErrStreamReplaced
+		}
+		ck, err := s.cursorKeysFor(ctx, q, wsp, id)
+		if err != nil {
+			return err
+		}
+		defer ck.clear()
+		pos, from, err := ck.parse(cursor)
+		if err != nil {
+			return err
+		}
+		if from != 0 && from != r.StreamEpoch && !takeover { // a replaced stream's cursor, acked over HTTP or by the stream
+			return kelso.New(problem.Conflict, "stream_replaced")
+		}
+		if pos > uint64(r.DeliveredThrough) { //nolint:gosec // CHECK >= 0
+			return kelso.New(problem.CursorInvalid, "")
+		}
+		if _, err := q.EventAck(ctx, string(wsp), r.ID, int64(pos), scopesOf(p)); err != nil { //nolint:gosec // <= delivered
+			return err
+		}
+		if pos <= uint64(r.AckedThrough) { //nolint:gosec // CHECK >= 0
+			return nil // only scoped events left behind by an earlier ack went
+		}
+		if err := q.SubSetAcked(ctx, int64(pos), string(wsp), r.ID); err != nil { //nolint:gosec // <= delivered
+			return err
+		}
+		return s.auditAck(ctx, q, wsp, id, pos)
+	})
+}
+
+// auditAck appends subscription.acked at most once a minute per subscription, with the number of acks since the
+// last entry (23 Audit: coalesced per minute).
+func (s *Queue) auditAck(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, id core.SubscriptionID, pos uint64) error {
+	now := s.now()
+	s.mu.Lock()
+	a := s.ackAudits[id]
+	a.wsp, a.pos = wsp, pos
+	a.n++
+	write := a.last.IsZero() || now.Sub(a.last) >= time.Minute
+	n := a.n
+	if write {
+		a = ackAudit{wsp: wsp, last: now}
+	}
+	s.ackAudits[id] = a
+	s.mu.Unlock()
+	if !write {
+		return nil // Sweep (flushAcks) or the deletion writes it
+	}
+	return s.appendAcked(ctx, q, wsp, id, n, pos, now)
+}
+
+// inboxVisible reports whether reader p sees the approval an approval-inbox event (visibility scope
+// approvals:read_all) is about, asked now: the GET rule, the app's setting included. Without
+// QueueConfig.Approvals, or for a body that doesn't name an approval, it doesn't.
+func (s *Queue) inboxVisible(ctx context.Context, q *store.Queries, p core.Principal, body []byte) (bool, error) {
+	var ev struct {
+		Subject string `json:"subject"`
+	}
+	if s.cfg.Approvals == nil || json.Unmarshal(body, &ev) != nil || ev.Subject == "" {
+		return false, nil
+	}
+	ok, err := s.cfg.Approvals.InboxVisible(ctx, q, p, core.ApprovalID(ev.Subject))
+	if err != nil {
+		return false, queueInternal("approval visibility", err)
+	}
+	return ok, nil
+}
+
+// scopesOf is the scopes a reader holds, for the queries that skip or keep events scoped to a scope (an event with a
+// visibility_scope goes only to a reader that holds it; a reader without it neither receives nor acks it away).
+func scopesOf(p core.Principal) []string {
+	if p.Scopes == nil {
+		return []string{}
+	}
+	return p.Scopes
+}

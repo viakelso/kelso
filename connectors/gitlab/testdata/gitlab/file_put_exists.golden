@@ -1,0 +1,51 @@
+{
+  "args": {
+    "branch": "main",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "x",
+    "path": "README.md",
+    "project": 42
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "service",
+    "message": "A file with this name already exists",
+    "status": 400
+  },
+  "input": {
+    "branch": "main",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "x",
+    "path": "README.md",
+    "project": 42
+  },
+  "op": "gitlab.file.put@1",
+  "preview": {
+    "after": "x",
+    "risk_notes": [
+      "A commit everyone who can see the repository sees; it may start pipelines on the branch."
+    ],
+    "text": "Create \"README.md\" in project 42 on branch \"main\": \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "body": "{\"branch\":\"main\",\"commit_message\":\"x\",\"actions\":[{\"action\":\"create\",\"encoding\":\"base64\",\"file_path\":\"README.md\",\"content\":\"<file ec15c79bbab512ee base64>\"}]}",
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 400,
+      "url": "https://gitlab.com/api/v4/projects/42/repository/commits"
+    }
+  ],
+  "summary": "Commit a file to GitLab project 42: README.md: \"x\"",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

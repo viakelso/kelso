@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.id: does not match the pattern ^Q[A-Z0-9]+$"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "id": "1768470000.000101"
+  },
+  "op": "slack.draft.get@1",
+  "requests": []
+}

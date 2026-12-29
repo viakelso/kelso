@@ -1,0 +1,57 @@
+{
+  "args": {
+    "fields": "full",
+    "include_archived": true
+  },
+  "input": {
+    "fields": "full",
+    "include_archived": true
+  },
+  "op": "gitlab.project.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "default_branch": "main",
+          "description": "Widgets of the kelso tests",
+          "id": 42,
+          "last_activity_at": "2026-01-14T10:00:00.000Z",
+          "name": "Widgets",
+          "path": "kelso-test/widgets",
+          "url": "https://gitlab.com/kelso-test/widgets",
+          "visibility": "private"
+        },
+        {
+          "archived": true,
+          "default_branch": "main",
+          "description": "Legacy of the kelso tests",
+          "id": 44,
+          "last_activity_at": "2026-01-14T10:00:00.000Z",
+          "name": "Legacy",
+          "path": "kelso-test/legacy",
+          "url": "https://gitlab.com/kelso-test/legacy",
+          "visibility": "internal"
+        },
+        {
+          "default_branch": "main",
+          "description": "API of the kelso tests",
+          "id": 45,
+          "last_activity_at": "2026-01-14T10:00:00.000Z",
+          "name": "API",
+          "path": "kelso-test/api",
+          "url": "https://gitlab.com/kelso-test/api",
+          "visibility": "private"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects?membership=true&order_by=last_activity_at&per_page=20"
+    }
+  ],
+  "summary": "List GitLab projects of work"
+}

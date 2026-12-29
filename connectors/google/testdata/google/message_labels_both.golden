@@ -1,0 +1,33 @@
+{
+  "args": {
+    "add": [
+      "STARRED"
+    ],
+    "id": "m07plain",
+    "remove": [
+      "starred"
+    ]
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input: a label is both added and removed"
+  },
+  "input": {
+    "add": [
+      "STARRED"
+    ],
+    "id": "m07plain",
+    "remove": [
+      "starred"
+    ]
+  },
+  "op": "google.message.labels.update@1",
+  "requests": [],
+  "summary": "Change labels of mail message m07plain in work: add STARRED, remove starred",
+  "targets": {
+    "id": [
+      "m07plain"
+    ]
+  }
+}

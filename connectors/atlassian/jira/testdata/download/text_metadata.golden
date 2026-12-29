@@ -1,0 +1,66 @@
+{
+  "file_step": {
+    "header": null,
+    "method": "GET",
+    "params": {
+      "attachment": "30001"
+    },
+    "path": "/attachment/content/{attachment}"
+  },
+  "fingerprint": {
+    "size": 43,
+    "type": "text/plain"
+  },
+  "meta": {
+    "Author": "712020:00000000-0000-4000-8000-000000000002",
+    "Item": {
+      "id": "10101",
+      "key": "KEL-1",
+      "type": "atlassian.jira.issue"
+    },
+    "Name": "notes.txt",
+    "Size": 43,
+    "Type": "text/plain",
+    "Version": ""
+  },
+  "output": {
+    "content": {
+      "deliver": "metadata"
+    },
+    "file": {
+      "author": "712020:00000000-0000-4000-8000-000000000002",
+      "item": {
+        "id": "10101",
+        "key": "KEL-1",
+        "type": "atlassian.jira.issue"
+      },
+      "name": "notes.txt",
+      "size": 43,
+      "type": "text/plain"
+    }
+  },
+  "reads": [
+    "atlassian.jira.attachment.list GET /issue/{issue}"
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101?fields=attachment%2Cproject"
+    }
+  ],
+  "targets": {
+    "attachment": [
+      "30001"
+    ],
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

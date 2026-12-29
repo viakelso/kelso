@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.commit_id: is required"
+  },
+  "input": {
+    "name": "site",
+    "number": 2,
+    "owner": "kelso-test"
+  },
+  "op": "github.pull.approve@1",
+  "requests": []
+}

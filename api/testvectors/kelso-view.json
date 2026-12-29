@@ -1,0 +1,384 @@
+{
+  "description": "Kelso-View (24 The view; sdk/go/view). encode: a view, its RFC 8785 form and the header (base64url without padding); lists are sets, sorted and deduplicated; `empty` names lists present and empty (nothing allowed), as against absent (unrestricted). refused: header values every decoder must refuse (json is the decoded text where it is JSON). narrow: a.Narrow(b), b the nearer layer.",
+  "encode": [
+    {
+      "name": "version-only",
+      "view": {},
+      "jcs": "{\"v\":1}",
+      "header": "eyJ2IjoxfQ"
+    },
+    {
+      "name": "design-example",
+      "view": {
+        "profile": "home",
+        "services": [
+          "atlassian",
+          "github"
+        ],
+        "accounts": [
+          "con_7h2kaaaaaaaaaaaaaaaaaaaaaa",
+          "con_3m9qaaaaaaaaaaaaaaaaaaaaaa"
+        ],
+        "ops": [
+          "*"
+        ],
+        "defaults": {
+          "github": "con_3m9qaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "pin": [
+          "github.issue.get"
+        ],
+        "budget": 5000,
+        "note": "Open-source work: use the oss GitHub account unless told otherwise."
+      },
+      "jcs": "{\"accounts\":[\"con_3m9qaaaaaaaaaaaaaaaaaaaaaa\",\"con_7h2kaaaaaaaaaaaaaaaaaaaaaa\"],\"budget\":5000,\"defaults\":{\"github\":\"con_3m9qaaaaaaaaaaaaaaaaaaaaaa\"},\"note\":\"Open-source work: use the oss GitHub account unless told otherwise.\",\"ops\":[\"*\"],\"pin\":[\"github.issue.get\"],\"profile\":\"home\",\"services\":[\"atlassian\",\"github\"],\"v\":1}",
+      "header": "eyJhY2NvdW50cyI6WyJjb25fM205cWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCJjb25fN2gya2FhYWFhYWFhYWFhYWFhYWFhYWFhYWEiXSwiYnVkZ2V0Ijo1MDAwLCJkZWZhdWx0cyI6eyJnaXRodWIiOiJjb25fM205cWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEifSwibm90ZSI6Ik9wZW4tc291cmNlIHdvcms6IHVzZSB0aGUgb3NzIEdpdEh1YiBhY2NvdW50IHVubGVzcyB0b2xkIG90aGVyd2lzZS4iLCJvcHMiOlsiKiJdLCJwaW4iOlsiZ2l0aHViLmlzc3VlLmdldCJdLCJwcm9maWxlIjoiaG9tZSIsInNlcnZpY2VzIjpbImF0bGFzc2lhbiIsImdpdGh1YiJdLCJ2IjoxfQ"
+    },
+    {
+      "name": "defaults-with-sources",
+      "view": {
+        "defaults": {
+          "atlassian": "con_jiraaaaaaaaaaaaaaaaaaaaaaa",
+          "github": "con_7h2kaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "defaults_from": {
+          "atlassian": "folder",
+          "github": "env"
+        }
+      },
+      "jcs": "{\"defaults\":{\"atlassian\":\"con_jiraaaaaaaaaaaaaaaaaaaaaaa\",\"github\":\"con_7h2kaaaaaaaaaaaaaaaaaaaaaa\"},\"defaults_from\":{\"atlassian\":\"folder\",\"github\":\"env\"},\"v\":1}",
+      "header": "eyJkZWZhdWx0cyI6eyJhdGxhc3NpYW4iOiJjb25famlyYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCJnaXRodWIiOiJjb25fN2gya2FhYWFhYWFhYWFhYWFhYWFhYWFhYWEifSwiZGVmYXVsdHNfZnJvbSI6eyJhdGxhc3NpYW4iOiJmb2xkZXIiLCJnaXRodWIiOiJlbnYifSwidiI6MX0"
+    },
+    {
+      "name": "nothing-allowed",
+      "view": {
+        "profile": "acme-ro",
+        "empty": [
+          "accounts",
+          "ops",
+          "services"
+        ]
+      },
+      "jcs": "{\"accounts\":[],\"ops\":[],\"profile\":\"acme-ro\",\"services\":[],\"v\":1}",
+      "header": "eyJhY2NvdW50cyI6W10sIm9wcyI6W10sInByb2ZpbGUiOiJhY21lLXJvIiwic2VydmljZXMiOltdLCJ2IjoxfQ"
+    },
+    {
+      "name": "unsorted-duplicates-normalised",
+      "view": {
+        "services": [
+          "slack",
+          "github",
+          "slack"
+        ],
+        "pin": [
+          "slack.chat.post",
+          "github.issue.get@2",
+          "github.issue.get@2"
+        ]
+      },
+      "jcs": "{\"pin\":[\"github.issue.get@2\",\"slack.chat.post\"],\"services\":[\"github\",\"slack\"],\"v\":1}",
+      "header": "eyJwaW4iOlsiZ2l0aHViLmlzc3VlLmdldEAyIiwic2xhY2suY2hhdC5wb3N0Il0sInNlcnZpY2VzIjpbImdpdGh1YiIsInNsYWNrIl0sInYiOjF9"
+    },
+    {
+      "name": "note-unicode",
+      "view": {
+        "note": "Notiz für Ordner: café 😀 \"quoted\" a\\b"
+      },
+      "jcs": "{\"note\":\"Notiz für Ordner: café 😀 \\\"quoted\\\" a\\\\b\",\"v\":1}",
+      "header": "eyJub3RlIjoiTm90aXogZsO8ciBPcmRuZXI6IGNhZsOpIPCfmIAgXCJxdW90ZWRcIiBhXFxiIiwidiI6MX0"
+    }
+  ],
+  "refused": [
+    {
+      "name": "empty"
+    },
+    {
+      "name": "padding",
+      "header": "eyJ2IjoxfQ="
+    },
+    {
+      "name": "standard-alphabet",
+      "header": "eyJ2IjoxfQ+/"
+    },
+    {
+      "name": "not-canonical-space",
+      "header": "eyJ2IjogMX0",
+      "json": "{\"v\": 1}"
+    },
+    {
+      "name": "not-canonical-order",
+      "header": "eyJ2IjoxLCJwcm9maWxlIjoiYSJ9",
+      "json": "{\"v\":1,\"profile\":\"a\"}"
+    },
+    {
+      "name": "duplicate-member",
+      "header": "eyJ2IjoxLCJ2IjoxfQ",
+      "json": "{\"v\":1,\"v\":1}"
+    },
+    {
+      "name": "no-version",
+      "header": "eyJwcm9maWxlIjoiYSJ9",
+      "json": "{\"profile\":\"a\"}"
+    },
+    {
+      "name": "version-2",
+      "header": "eyJ2IjoyfQ",
+      "json": "{\"v\":2}"
+    },
+    {
+      "name": "unknown-member",
+      "header": "eyJzY29wZXMiOlsiYWRtaW46KiJdLCJ2IjoxfQ",
+      "json": "{\"scopes\":[\"admin:*\"],\"v\":1}"
+    },
+    {
+      "name": "null-list",
+      "header": "eyJzZXJ2aWNlcyI6bnVsbCwidiI6MX0",
+      "json": "{\"services\":null,\"v\":1}"
+    },
+    {
+      "name": "unsorted-list",
+      "header": "eyJzZXJ2aWNlcyI6WyJzbGFjayIsImdpdGh1YiJdLCJ2IjoxfQ",
+      "json": "{\"services\":[\"slack\",\"github\"],\"v\":1}"
+    },
+    {
+      "name": "duplicate-list-entry",
+      "header": "eyJzZXJ2aWNlcyI6WyJnaXRodWIiLCJnaXRodWIiXSwidiI6MX0",
+      "json": "{\"services\":[\"github\",\"github\"],\"v\":1}"
+    },
+    {
+      "name": "bad-connection-id",
+      "header": "eyJhY2NvdW50cyI6WyJnaXRodWItd29yayJdLCJ2IjoxfQ",
+      "json": "{\"accounts\":[\"github-work\"],\"v\":1}"
+    },
+    {
+      "name": "bad-glob",
+      "header": "eyJvcHMiOlsiZ2l0aHViLioqIl0sInYiOjF9",
+      "json": "{\"ops\":[\"github.**\"],\"v\":1}"
+    },
+    {
+      "name": "pin-glob",
+      "header": "eyJwaW4iOlsiZ2l0aHViLioiXSwidiI6MX0",
+      "json": "{\"pin\":[\"github.*\"],\"v\":1}"
+    },
+    {
+      "name": "empty-pin",
+      "header": "eyJwaW4iOltdLCJ2IjoxfQ",
+      "json": "{\"pin\":[],\"v\":1}"
+    },
+    {
+      "name": "defaults-label",
+      "header": "eyJkZWZhdWx0cyI6eyJnaXRodWIiOiJnaXRodWItd29yayJ9LCJ2IjoxfQ",
+      "json": "{\"defaults\":{\"github\":\"github-work\"},\"v\":1}"
+    },
+    {
+      "name": "defaults-from-without-default",
+      "header": "eyJkZWZhdWx0cyI6eyJnaXRodWIiOiJjb25fN2gya2FhYWFhYWFhYWFhYWFhYWFhYWFhYWEifSwiZGVmYXVsdHNfZnJvbSI6eyJhdGxhc3NpYW4iOiJlbnYifSwidiI6MX0",
+      "json": "{\"defaults\":{\"github\":\"con_7h2kaaaaaaaaaaaaaaaaaaaaaa\"},\"defaults_from\":{\"atlassian\":\"env\"},\"v\":1}"
+    },
+    {
+      "name": "defaults-from-bad-source",
+      "header": "eyJkZWZhdWx0cyI6eyJnaXRodWIiOiJjb25fN2gya2FhYWFhYWFhYWFhYWFhYWFhYWFhYWEifSwiZGVmYXVsdHNfZnJvbSI6eyJnaXRodWIiOiJyZXBvIn0sInYiOjF9",
+      "json": "{\"defaults\":{\"github\":\"con_7h2kaaaaaaaaaaaaaaaaaaaaaa\"},\"defaults_from\":{\"github\":\"repo\"},\"v\":1}"
+    },
+    {
+      "name": "defaults-from-profile-implicit",
+      "header": "eyJkZWZhdWx0cyI6eyJnaXRodWIiOiJjb25fN2gya2FhYWFhYWFhYWFhYWFhYWFhYWFhYWEifSwiZGVmYXVsdHNfZnJvbSI6eyJnaXRodWIiOiJwcm9maWxlIn0sInYiOjF9",
+      "json": "{\"defaults\":{\"github\":\"con_7h2kaaaaaaaaaaaaaaaaaaaaaa\"},\"defaults_from\":{\"github\":\"profile\"},\"v\":1}"
+    },
+    {
+      "name": "budget-zero",
+      "header": "eyJidWRnZXQiOjAsInYiOjF9",
+      "json": "{\"budget\":0,\"v\":1}"
+    },
+    {
+      "name": "budget-low",
+      "header": "eyJidWRnZXQiOjQ5OSwidiI6MX0",
+      "json": "{\"budget\":499,\"v\":1}"
+    },
+    {
+      "name": "budget-fraction",
+      "header": "eyJidWRnZXQiOjUwMDAuNSwidiI6MX0",
+      "json": "{\"budget\":5000.5,\"v\":1}"
+    },
+    {
+      "name": "note-501",
+      "header": "eyJub3RlIjoiw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpIiwidiI6MX0",
+      "json": "{\"note\":\"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"v\":1}"
+    },
+    {
+      "name": "profile-upper",
+      "header": "eyJwcm9maWxlIjoiSG9tZSIsInYiOjF9",
+      "json": "{\"profile\":\"Home\",\"v\":1}"
+    },
+    {
+      "name": "profile-empty",
+      "header": "eyJwcm9maWxlIjoiIiwidiI6MX0",
+      "json": "{\"profile\":\"\",\"v\":1}"
+    },
+    {
+      "name": "too-large",
+      "header": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+  ],
+  "narrow": [
+    {
+      "name": "folder-narrows-profile",
+      "a": {
+        "profile": "home",
+        "services": [
+          "github",
+          "atlassian"
+        ],
+        "ops": [
+          "*"
+        ],
+        "defaults": {
+          "github": "con_7h2kaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "pin": [
+          "atlassian.jira.issue.get"
+        ],
+        "budget": 5000
+      },
+      "b": {
+        "services": [
+          "github"
+        ],
+        "ops": [
+          "github.*"
+        ],
+        "defaults": {
+          "github": "con_3m9qaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "defaults_from": {
+          "github": "folder"
+        },
+        "pin": [
+          "github.issue.get"
+        ],
+        "note": "folder note"
+      },
+      "result": {
+        "profile": "home",
+        "services": [
+          "github"
+        ],
+        "ops": [
+          "github.*"
+        ],
+        "defaults": {
+          "github": "con_3m9qaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "defaults_from": {
+          "github": "folder"
+        },
+        "pin": [
+          "atlassian.jira.issue.get",
+          "github.issue.get"
+        ],
+        "budget": 5000,
+        "note": "folder note"
+      }
+    },
+    {
+      "name": "disjoint-services",
+      "a": {
+        "services": [
+          "github"
+        ]
+      },
+      "b": {
+        "services": [
+          "slack"
+        ]
+      },
+      "result": {
+        "empty": [
+          "services"
+        ]
+      }
+    },
+    {
+      "name": "partial-glob-overlap-drops",
+      "a": {
+        "ops": [
+          "github.*"
+        ]
+      },
+      "b": {
+        "ops": [
+          "*.get"
+        ]
+      },
+      "result": {
+        "empty": [
+          "ops"
+        ]
+      }
+    },
+    {
+      "name": "glob-kept-when-covered",
+      "a": {
+        "ops": [
+          "github.*",
+          "atlassian.jira.issue.get"
+        ]
+      },
+      "b": {
+        "ops": [
+          "github.issue.*",
+          "atlassian.jira.*"
+        ]
+      },
+      "result": {
+        "ops": [
+          "atlassian.jira.issue.get",
+          "github.issue.*"
+        ]
+      }
+    },
+    {
+      "name": "env-overrides-folder",
+      "a": {
+        "defaults": {
+          "github": "con_3m9qaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "defaults_from": {
+          "github": "folder"
+        }
+      },
+      "b": {
+        "defaults": {
+          "github": "con_7h2kaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "defaults_from": {
+          "github": "env"
+        }
+      },
+      "result": {
+        "defaults": {
+          "github": "con_7h2kaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "defaults_from": {
+          "github": "env"
+        }
+      }
+    },
+    {
+      "name": "unrestricted-side",
+      "a": {},
+      "b": {
+        "accounts": [
+          "con_7h2kaaaaaaaaaaaaaaaaaaaaaa"
+        ],
+        "budget": 9000
+      },
+      "result": {
+        "accounts": [
+          "con_7h2kaaaaaaaaaaaaaaaaaaaaaa"
+        ],
+        "budget": 9000
+      }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "args": {
+    "chat_id": -4001,
+    "text": "  \n "
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "the text is blank"
+  },
+  "input": {
+    "chat_id": -4001,
+    "text": "  \n "
+  },
+  "op": "telegram.message.send@1",
+  "requests": [],
+  "summary": "Send a message to Telegram chat -4001: \"–\"",
+  "targets": {
+    "chat_id": [
+      "-4001"
+    ]
+  }
+}

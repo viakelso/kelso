@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.from: shorter than 7 characters"
+  },
+  "input": {
+    "from": "@alice",
+    "text": "budget"
+  },
+  "op": "slack.search.messages@1",
+  "requests": []
+}

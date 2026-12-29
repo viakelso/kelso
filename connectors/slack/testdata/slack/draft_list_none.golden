@@ -1,0 +1,18 @@
+{
+  "input": {},
+  "op": "slack.draft.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": []
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduledMessages.list?limit=100"
+    }
+  ],
+  "summary": "List Slack drafts and scheduled messages of work"
+}

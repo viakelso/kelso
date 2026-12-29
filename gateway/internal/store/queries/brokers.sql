@@ -1,0 +1,119 @@
+-- Brokers, broker groups, join tokens, the broker CA and grant keysets (gateway/internal/{tunnelhub, routing,admin};
+-- docs/design/06-broker-protocol-and-grants.md Registration, Gateway keys). Every query runs inside store.WithWorkspace
+-- and also filters by @workspace_id. Lookups that may find nothing are :many (zero or one row).
+
+-- name: BrokerGroupInsert :one
+INSERT INTO broker_groups (workspace_id, id, name, labels, auto_approve, required_assurance, created_at)
+VALUES (@workspace_id, @id, @name, @labels, @auto_approve, @required_assurance, @now)
+RETURNING *;
+
+-- name: BrokerGroupGet :many
+SELECT * FROM broker_groups WHERE workspace_id = @workspace_id AND (id = @ref OR name = @ref);
+
+-- name: BrokerGroupList :many
+SELECT * FROM broker_groups WHERE workspace_id = @workspace_id ORDER BY name, id LIMIT 1000;
+
+-- name: JoinTokenInsert :exec
+INSERT INTO broker_join_tokens (workspace_id, id, group_id, secret_hash, trust_bundle_hash, created_by, expires_at,
+                                created_at)
+VALUES (@workspace_id, @id, @group_id, @secret_hash, @trust_bundle_hash, @created_by, @expires_at, @now);
+
+-- name: JoinTokenGetForUpdate :many
+-- Locks the token: registrations with one token are serialised (the first binds it to its identity key).
+SELECT * FROM broker_join_tokens WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
+
+-- name: JoinTokenBind :exec
+-- The first Register binds the token to its broker (identity key); used_at is set when the broker becomes active.
+UPDATE broker_join_tokens SET used_by_broker_id = @broker_id::text
+WHERE workspace_id = @workspace_id AND id = @id AND used_by_broker_id IS NULL;
+
+-- name: JoinTokenConsume :exec
+UPDATE broker_join_tokens SET used_at = @now::timestamptz
+WHERE workspace_id = @workspace_id AND id = @id AND used_at IS NULL;
+
+-- name: BrokerInsert :one
+INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, assurance, version,
+                     sas, host_claims, join_token_id, join_gid, registered_from, created_at)
+VALUES (@workspace_id, @id, @group_id, @identity_pub, @sealing_pub, @sealing_pub_sig, @status, @assurance, @version,
+        @sas, @host_claims, @join_token_id, @join_gid, @registered_from, @now)
+RETURNING *;
+
+-- name: BrokerGet :many
+SELECT * FROM brokers WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrokerGetForUpdate :many
+SELECT * FROM brokers WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
+
+-- name: BrokerList :many
+-- Brokers by id after the cursor (empty: from the start), optionally of one group.
+SELECT * FROM brokers
+WHERE workspace_id = @workspace_id AND id > @after AND (sqlc.narg(group_id)::text IS NULL OR group_id = sqlc.narg(group_id))
+ORDER BY id
+LIMIT @lim;
+
+-- name: BrokerListActiveInGroup :many
+SELECT * FROM brokers WHERE workspace_id = @workspace_id AND group_id = @group_id AND status = 'active' ORDER BY id;
+
+-- name: BrokerApprove :exec
+UPDATE brokers SET status = 'active', approved_by = @approved_by::text, approved_at = @now::timestamptz
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending';
+
+-- name: BrokerRevoke :exec
+UPDATE brokers SET status = 'revoked' WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrokerCertificateIssued :exec
+UPDATE brokers SET cert_not_after = @cert_not_after::timestamptz WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrokerHello :exec
+-- A tunnel session opened: what the broker reported in Hello (06 Messages).
+UPDATE brokers SET version = @version, state_digest = @state_digest::bytea, manifests = @manifests, store_mode = @store_mode,
+                   last_seen = @now::timestamptz, disconnected_at = NULL
+WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrokerStateDigest :exec
+UPDATE brokers SET state_digest = @state_digest::bytea, last_seen = @now::timestamptz WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrokerSeen :exec
+UPDATE brokers SET last_seen = @now::timestamptz WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrokerDisconnected :exec
+UPDATE brokers SET disconnected_at = @now::timestamptz WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrokerCAGet :many
+SELECT * FROM broker_cas WHERE workspace_id = @workspace_id;
+
+-- name: BrokerCAInsert :exec
+INSERT INTO broker_cas (workspace_id, cert_der, key_enc, key_wdek, key_kref, not_after, created_at)
+VALUES (@workspace_id, @cert_der, @key_enc, @key_wdek, @key_kref, @not_after, @now)
+ON CONFLICT (workspace_id) DO NOTHING;
+
+-- name: KeysetLatest :many
+SELECT * FROM broker_keysets WHERE workspace_id = @workspace_id ORDER BY seq DESC LIMIT 1;
+
+-- name: KeysetInsert :exec
+INSERT INTO broker_keysets (workspace_id, seq, document, doc_hash, created_at)
+VALUES (@workspace_id, @seq, @document, @doc_hash, @now);
+
+-- name: BrokerGroupGetForUpdate :many
+SELECT * FROM broker_groups WHERE workspace_id = @workspace_id AND (id = @ref OR name = @ref) FOR UPDATE;
+
+-- name: BrokerGroupUpdate :one
+-- Change a group's name, labels or required assurance (brokers group-set).
+UPDATE broker_groups SET name = @name, labels = @labels, required_assurance = @required_assurance
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: BrokerRename :exec
+UPDATE brokers SET name = @name WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrokerMove :exec
+UPDATE brokers SET group_id = @group_id WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrokerLockShare :many
+-- Holds a broker's row while a connection is bound to it (CreateConnection), so a move can't run in between; the
+-- caller re-checks the group it reads here.
+SELECT * FROM brokers WHERE workspace_id = @workspace_id AND id = @id FOR SHARE;
+
+-- name: BrokerListLiveInGroup :many
+-- Pending and active brokers of a group: every one must meet the group's required assurance.
+SELECT * FROM brokers WHERE workspace_id = @workspace_id AND group_id = @group_id AND status <> 'revoked' ORDER BY id;

@@ -1,0 +1,66 @@
+{
+  "args": {
+    "bcc": [
+      "\"Doe, Ann\" <ann@example.com>"
+    ],
+    "body": "Bis bald",
+    "subject": "Grüße =?aus?= Köln",
+    "to": [
+      "Zoë Ünal <zoe@example.com>"
+    ]
+  },
+  "input": {
+    "bcc": [
+      "\"Doe, Ann\" <ann@example.com>"
+    ],
+    "body": "Bis bald",
+    "subject": "Grüße =?aus?= Köln",
+    "to": [
+      "Zoë Ünal <zoe@example.com>"
+    ]
+  },
+  "op": "google.message.send@1",
+  "outputs": [
+    {
+      "id": "sent4",
+      "labels": [
+        "SENT"
+      ],
+      "thread_id": "sent4"
+    }
+  ],
+  "preview": {
+    "after": "Bis bald",
+    "risk_notes": [
+      "Sends mail as this account to 2 recipient(s); sent mail can't be recalled.",
+      "Bcc recipients are hidden from the others."
+    ],
+    "text": "From: work\nTo: zoe@example.com (Zoë Ünal)\nBcc: ann@example.com (Doe, Ann)\nSubject: Grüße =?aus?= Köln\n\nBis bald"
+  },
+  "requests": [
+    {
+      "body": {
+        "raw": "VG86ID0_VVRGLTg_Qj9XbS9EcXlERG5HNWhiQT09Pz0gPHpvZUBleGFtcGxlLmNvbT4NCkJjYzogIkRvZSwgQW5uIiA8YW5uQGV4YW1wbGUuY29tPg0KU3ViamVjdDogPT9VVEYtOD9CP1IzTER2TU9mWlNBOVAyRjFjejg5SUV2RHRteHU_PQ0KTUlNRS1WZXJzaW9uOiAxLjANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD0iVVRGLTgiDQpDb250ZW50LVRyYW5zZmVyLUVuY29kaW5nOiBiYXNlNjQNCg0KUW1seklHSmhiR1E9DQo="
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+    }
+  ],
+  "summary": "Send mail from work to Zoë Ünal <zoe@example.com> cc – bcc \"Doe, Ann\" <ann@example.com>: \"Grüße =?aus?= Köln\"",
+  "targets": {
+    "bcc": [
+      "ann@example.com"
+    ],
+    "recipient": [
+      "ann@example.com",
+      "zoe@example.com"
+    ],
+    "to": [
+      "zoe@example.com"
+    ]
+  }
+}

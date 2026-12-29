@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://viakelso.com/schemas/profile-dir-v1.json",
+  "title": "kelso profile directory, version 1 (profile.json)",
+  "description": "A CLI profile's state directory (docs/design/24-agent-interface.md, What a profile is; Third-party apps): profiles/<name>/ under the user config directory, or any directory KELSO_CONFIG_DIR names, self-contained so that KELSO_CONFIG_DIR=<dir> kelso runs that one profile. Files, each 0600 in a 0700 directory, a symlink refused: config.json, tokens.json and audit.json in the login profile's formats (cli/internal/config); the DPoP key in the OS keychain or dpop-key.pem; and profile.json, which this schema states. A directory without profile.json reads as a login profile. Unknown members are refused. Frozen R2b contract (docs/design/36-contracts.md).",
+  "type": "object",
+  "required": ["version", "kind"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$", "description": "The profile's name in config.toml; absent for a directory an app or kelso agent token --out wrote." },
+    "kind": { "enum": ["login", "child"] },
+    "login_id": { "$ref": "#/$defs/login_id", "description": "A login profile's: a new random id written at every kelso login. A child records it with its work session to tell a parent re-login from an ended session." },
+    "child": {
+      "type": "object",
+      "description": "A child profile's mint state.",
+      "additionalProperties": false,
+      "required": ["parent", "connections"],
+      "properties": {
+        "parent": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+        "connections": {
+          "type": "object",
+          "description": "Each connection as config.toml wrote it (a label or an id) to the id it resolved to at the first mint. kelso_constraints carries the ids; a renewal whose label now names another id is refused until a person confirms it on a terminal (kelso profile init).",
+          "propertyNames": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "additionalProperties": { "type": "string", "pattern": "^con_[A-Za-z0-9_-]{1,128}$" }
+        },
+        "session": {
+          "type": "object",
+          "description": "The child's own work session (24 Work sessions): created by POST /v1/sessions under the parent's family, joined with kelso_session=<wsid> at every mint and renewal.",
+          "additionalProperties": false,
+          "required": ["wsid", "parent_login_id"],
+          "properties": {
+            "wsid": { "type": "string", "pattern": "^ws_[a-z2-7]{26}$" },
+            "parent_login_id": { "$ref": "#/$defs/login_id" },
+            "created_at": { "type": "string", "format": "date-time" }
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    { "if": { "properties": { "kind": { "const": "child" } } }, "then": { "required": ["child"], "not": { "required": ["login_id"] } }, "else": { "not": { "required": ["child"] } } }
+  ],
+  "$defs": {
+    "login_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22,64}$" }
+  }
+}

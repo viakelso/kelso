@@ -1,0 +1,66 @@
+{
+  "args": {
+    "chat_id": -1001000000077,
+    "message_id": 31,
+    "text": "Cancelled."
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "service",
+    "message": "Telegram lets the bot edit only messages it sent (in a channel, posts it has the right to edit)",
+    "status": 400
+  },
+  "input": {
+    "chat_id": -1001000000077,
+    "message_id": 31,
+    "text": "Cancelled."
+  },
+  "op": "telegram.message.update@1",
+  "preview": {
+    "after": "Cancelled.",
+    "risk_notes": [
+      "The current text isn't shown: the Bot API has no way to read a message.",
+      "Telegram lets the bot edit only messages it sent. In a channel where the bot may edit others' posts the edit is refused before anything is changed, since the Bot API doesn't say whose a post is.",
+      "Chat members see that the message was edited; Telegram doesn't notify them again.",
+      "Sent as plain text with link previews off."
+    ],
+    "text": "Replace the text of message 31 in Telegram chat -1001000000077"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.telegram.org/getChat?chat_id=-1001000000077"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.telegram.org/getChatMember?chat_id=-1001000000077&user_id=7000000001"
+    },
+    {
+      "body": {
+        "chat_id": -1001000000077,
+        "link_preview_options": {
+          "is_disabled": true
+        },
+        "message_id": 31,
+        "text": "Cancelled."
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 400,
+      "url": "https://api.telegram.org/editMessageText"
+    }
+  ],
+  "summary": "Edit message 31 in Telegram chat -1001000000077 to \"Cancelled.\"",
+  "targets": {
+    "chat_id": [
+      "-1001000000077"
+    ],
+    "message_id": [
+      "31"
+    ]
+  }
+}

@@ -1,0 +1,37 @@
+name: Connector request
+description: A new service, or an operation or event missing from a connector
+labels: [enhancement]
+body:
+  - type: input
+    id: service
+    attributes:
+      label: Service
+      description: The name, and whether you mean its cloud or a self-hosted version.
+    validations:
+      required: true
+  - type: textarea
+    id: operations
+    attributes:
+      label: Operations or events
+      description: What an agent or app needs to read, change or be told about.
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: API documentation
+      placeholder: https://
+    validations:
+      required: true
+  - type: textarea
+    id: auth
+    attributes:
+      label: Sign-in
+      description: How the API authenticates (OAuth, personal token, bot token) and the narrowest scopes that are enough.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Help
+      options:
+        - label: I can test it against a real account
+        - label: I would like to write it

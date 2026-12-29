@@ -1,0 +1,33 @@
+{
+  "connector": "mattermost",
+  "variants": [
+    {
+      "after": "The broker checks the token with Mattermost's /users/me and the connection shows the account's username. Policies name channels by their 26-character id, which mattermost.channel.list shows. A person's token and a bot's are told apart by /users/me (is_bot): kelso shows \"acts as you\" or \"acts as the bot\", and messages sent as a person need approval (Send as you). Watches: mattermost.post.created (new posts in one channel), mattermost.post.mentioned (the posts in one channel that mention the account by its username), mattermost.post.dm_created (every direct and group message of the account), mattermost.post.mention_created (the account's mentions in any channel), and mattermost.post.changed and mattermost.post.account_changed (edits, deletions and reactions, in one channel or in every channel of the account).",
+      "secret": {
+        "asks": "a Mattermost access token: a bot account's token or a user's personal access token",
+        "link": {
+          "label": "developers.mattermost.com personal access tokens",
+          "url": "https://developers.mattermost.com/integrate/reference/personal-access-token/"
+        },
+        "where": "Mattermost System Console > Integrations > Bot Accounts, or Profile > Security > Personal Access Tokens"
+      },
+      "steps": [
+        {
+          "text": "The connection names its Mattermost server's host name, as its TLS certificate names it. Enter it in the admin's New connection form, which shows where the token will be sent; an owner confirms that exact host with a passkey, which the broker checks against the owner passkeys it pinned (or create it on the broker host with kelso-broker connection add). The host can't change later: another host is a new connection. The API is reached over HTTPS on port 443 only: a server on another port needs a TLS proxy on 443 in front of it. The broker refuses private and loopback addresses unless the host is allowed: for a server on a private network, name its host with --allow-private-host when the broker joins (kelso-broker join --allow-private-host chat.example.internal), or add it to outbound_allow_private in the broker's config."
+        },
+        {
+          "text": "Use a bot account (System Console, Integrations, Bot Accounts) or a personal access token of a user (Profile, Security, Personal Access Tokens). The server's admin must enable personal access tokens, and for a user's token give the user the permission to create one."
+        },
+        {
+          "text": "The token has every permission of its user or bot. It reads every public channel of the account's teams, joined or not, and the private channels and direct messages the account is in; it posts and reacts where the account is a member. A system or team admin's token reaches far more (a system admin's reads and posts in every channel, and may edit anyone's post), so use a bot account that isn't an admin; kelso shows a warning on a connection whose token is a system admin's (it doesn't refuse it). Kelso edits only the account's own posts, but that check runs in the gateway, not in the broker. Contain the connection with policies on channel ids and the broker's ceiling (a read-only connection is enforced by the ceiling, not by the token)."
+        },
+        {
+          "show": "token_command",
+          "text": "Paste the token below, or set it on the broker host with this command (the token on standard input), which is safer."
+        }
+      ],
+      "title": "Paste a Mattermost access token",
+      "variant": "token"
+    }
+  ]
+}

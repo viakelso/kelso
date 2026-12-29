@@ -1,0 +1,188 @@
+// Home (22 Screens: Home): whether everything works and what needs the owner, each area linking to its page.
+import { axe, confirmStepUp, expect, go, origin, test } from "./fixtures";
+
+test("home: what needs the owner, area by area, with links to each page", async ({ signedIn: page }) => {
+  await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
+  const home = page.getByRole("link", { name: "kelso home" });
+  await expect(home).toHaveAttribute("aria-current", "page");
+  const verdict = page.getByTestId("home-verdict");
+  await expect(verdict).toContainText(/\d+ things need you/);
+
+  // Approvals: the four waiting, the oldest named and one tap away.
+  const tiles = page.getByRole("group", { name: "At a glance" }).getByTestId("home-tile");
+  await expect(tiles).toHaveCount(4);
+  await expect(tiles.filter({ hasText: "Approvals waiting" })).toContainText("4");
+  const approvals = page.getByTestId("home-approvals");
+  await expect(approvals).toContainText("4 waiting");
+  await expect(approvals.getByTestId("home-oldest")).toContainText("Comment on acme/api#413");
+
+  // Health: issues with their fixes.
+  const issues = page.getByTestId("home-health").getByTestId("home-issue");
+  await expect(issues.first()).toBeVisible();
+
+  // Brokers: online, with where credentials live; a new one waits for the SAS comparison.
+  const brokers = page.getByTestId("home-brokers");
+  await expect(brokers.getByTestId("home-broker")).toHaveAttribute("data-online", "true");
+  await expect(brokers.getByTestId("home-broker")).toContainText("credentials on the host");
+  await expect(brokers.getByTestId("home-broker-facts")).toContainText("managed from the admin");
+  await expect(brokers.getByTestId("home-broker-pending")).toContainText("asks to join");
+
+  // Watches: failing first, then slow, then paused by something other than the owner.
+  const watches = page.getByTestId("home-watches").getByTestId("home-watch");
+  await expect(watches).toHaveCount(3);
+  await expect(watches.nth(0)).toHaveAttribute("data-level", "failing");
+  // A code reads as words with the code kept beside them.
+  await expect(watches.nth(0)).toContainText("the service refused the credential (unauthorized)");
+  await expect(watches.nth(1)).toHaveAttribute("data-level", "degraded");
+  await expect(watches.nth(2)).toContainText("its connection is disabled");
+
+  // Session: the time left, live from the session's deadline.
+  await expect(page.getByTestId("home-session-left")).toHaveText(/^\d+ (s|min|h)/);
+  await axe(page, "home");
+
+  // Recent changes: notable entries of the last 7 days only, newest first; a policy that widens access says so.
+  const changes = page.getByTestId("home-changes").getByTestId("home-change");
+  await expect(changes).toHaveCount(2);
+  // The card's subtitle stays short; how far back it reads is said under the list.
+  await expect(page.getByTestId("home-changes-reach")).toHaveText("The 6 newest at most; the audit log has every entry.");
+  const auditRead = page.waitForRequest((r) => new URL(r.url()).pathname === "/v1/audit/entries");
+  await page.request.post(`${origin()}/__mock/audit`, {
+    headers: { "Kelso-Client": "web-admin" },
+    data: {
+      entries: [
+        { kind: "config", entry: { event: "policy.activated", version: 7, widening: true } },
+        { kind: "admin", entry: { event: "connection.checked", connection: "con_bbbbbbbbbbbbbbbbbbbbbbbbbb" } },
+        { kind: "admin", entry: { event: "connection.credential_rotate", connection: "con_bbbbbbbbbbbbbbbbbbbbbbbbbb", label: "work-github", outcome: "ok" } },
+        { kind: "admin", entry: { event: "connection.credential_put", connection: "con_bbbbbbbbbbbbbbbbbbbbbbbbbb", label: "work-github", outcome: "credential_rejected" } },
+      ],
+    },
+  });
+  await page.getByRole("button", { name: "Refresh" }).click();
+  const since = Date.parse(new URL((await auditRead).url()).searchParams.get("since") ?? "");
+  expect(Math.abs(Date.now() - 7 * 86_400_000 - since)).toBeLessThan(60_000);
+  await expect(changes).toHaveCount(5);
+  await expect(changes.nth(0)).toContainText("Credential stored · work-github");
+  await expect(changes.nth(0)).toContainText("failed");
+  await expect(changes.nth(1)).toContainText("Credential rotated · work-github");
+  await expect(changes.nth(1)).not.toContainText("failed");
+  await expect(changes.nth(2)).toContainText("Policy activated · version 7");
+  await expect(changes.nth(2)).toContainText("widens access");
+
+  // Every area links to its page.
+  await approvals.getByTestId("home-oldest").getByRole("link").click();
+  await expect(page).toHaveURL(/\/approvals\/apr_commentonecommentonecomm$/);
+  await go(page, "/");
+  await brokers.getByRole("link", { name: "Compare the code and approve" }).click();
+  await expect(page).toHaveURL(/\/brokers\/brk_pendingpendingpendingpend$/);
+  await go(page, "/");
+  await page.getByTestId("home-watches").getByRole("link", { name: /Open Watches/ }).click();
+  await expect(page.getByRole("heading", { name: "Watches", level: 1 })).toBeVisible();
+  await go(page, "/");
+  await tiles.filter({ hasText: "Connections needing you" }).click();
+  await expect(page.getByRole("heading", { name: "Health", level: 1 })).toBeVisible();
+  await expect(home).not.toHaveAttribute("aria-current", "page");
+  // The wordmark leads home from any page.
+  await home.click();
+  await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
+});
+
+test("home: an area the role can't read says so; the others still show", async ({ signedIn: page }) => {
+  await page.route("**/v1/admin/brokers*", (r) => r.fulfill({ status: 403, contentType: "application/problem+json", body: JSON.stringify({ type: "about:blank", title: "Forbidden", status: 403, code: "insufficient_scope" }) }));
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByTestId("home-brokers")).toContainText("Your role can't see this.");
+  await expect(page.getByRole("group", { name: "At a glance" }).getByTestId("home-tile")).toHaveCount(3);
+  await expect(page.getByTestId("home-approvals")).toContainText("4 waiting");
+  await axe(page, "home without brokers");
+});
+
+test("home: a role without the scopes doesn't ask for those areas", async ({ signedIn: page }) => {
+  // The owner's first load settles before the session becomes an approver's.
+  await expect(page.getByTestId("home-changes").getByTestId("home-change").first()).toBeVisible();
+  // An approver's web session (gateway authn.ScopesFor): it decides approvals and reads its own events.
+  await page.route("**/v1/me", async (r) => {
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: { ...(await res.json()), roles: ["approver"], scopes: ["approvals:decide", "approvals:wait", "events:read"] } });
+  });
+  const asked: string[] = [];
+  page.on("request", (r) => {
+    const u = new URL(r.url());
+    if (/^\/v1\/(admin\/(brokers|connection-health)|audit\/)/.test(u.pathname)) asked.push(u.pathname);
+  });
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("home-approvals")).toContainText("4 waiting");
+  for (const area of ["health", "brokers", "changes"]) await expect(page.getByTestId(`home-${area}`)).toContainText("Your role can't see this.");
+  await expect(page.getByTestId("home-watches")).not.toContainText("Your role can't see this.");
+  await expect(page.getByRole("group", { name: "At a glance" }).getByTestId("home-tile")).toHaveCount(2);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByTestId("home-approvals")).toContainText("4 waiting");
+  expect(asked).toEqual([]);
+  await axe(page, "home for an approver");
+});
+
+test("home: watches past what the home reads say so instead of undercounting", async ({ signedIn: page }) => {
+  // Every page has one failing watch and another page after it: the home stops at its bound of 5 pages.
+  let n = 0;
+  await page.route("**/v1/watches*", (r) => {
+    n++;
+    const w = { id: `cch_${String(n).padStart(26, "0")}`, kind: "github.issues", status: "active", source_status: "failing", source_reason: "unauthorized" };
+    return r.fulfill({ json: { items: [w], complete: false, next: `c${n}` } });
+  });
+  await page.getByRole("button", { name: "Refresh" }).click();
+  const tile = page.getByRole("group", { name: "At a glance" }).getByTestId("home-tile").filter({ hasText: "Watches with problems" });
+  await expect(tile).toContainText("5+");
+  await expect(page.getByTestId("home-watches-more")).toContainText("Only the first 5 watches were read");
+  expect(n).toBe(5);
+});
+
+test("home on a fresh install: the setup steps lead, each linking to where it is done", async ({ signedIn: page }) => {
+  await page.request.post("/__mock/fresh", { headers: { "Kelso-Client": "web-admin" } });
+  await go(page, "/account"); // the home read the seeded world when it opened: leave and come back
+  await go(page, "/");
+  const setup = page.getByTestId("home-setup");
+  await expect(setup).toBeVisible();
+  await expect(page.getByTestId("home-verdict")).toHaveCount(0);
+  // Every step, from the gateway's state: the recovery key leads, and the banner that otherwise asks for it stays away.
+  for (const id of ["recovery", "broker", "connection", "credential", "permissions", "agent"]) await expect(setup.getByTestId(`setup-${id}`)).toHaveAttribute("data-state", "todo");
+  await expect(setup.getByTestId("setup-recovery")).toHaveAttribute("aria-current", "step");
+  await expect(page.getByTestId("home-recovery-key")).toHaveCount(0);
+  await expect(setup).toContainText("0 of 6 steps done");
+  await axe(page, "home with the setup steps");
+  // A step that isn't the current one links to its page by its title.
+  await expect(setup.getByRole("link", { name: "Choose what agents may do" })).toHaveAttribute("href", "/settings/permissions");
+  await expect(setup.getByRole("link", { name: "Connect an agent or app" })).toHaveAttribute("href", "/connect");
+  await setup.getByRole("link", { name: "Join a broker" }).click();
+  await expect(page).toHaveURL(/\/brokers$/);
+  // The empty list says what a broker is and creates the token in place.
+  await page.getByRole("button", { name: "Create a join token" }).click();
+  await confirmStepUp(page, "Create a join token");
+  await expect(page.getByTestId("join-next")).toContainText("Waiting for approval");
+  // With no broker, a new connection has no service to offer, and says where to go.
+  await go(page, "/connections/new");
+  await expect(page.getByTestId("no-connectors")).toContainText("join one first");
+});
+
+test("home: the setup steps follow the gateway, can be hidden in this browser and shown again", async ({ signedIn: page }) => {
+  // The seeded world: a broker, working connections and a signed-in CLI; only the recovery key is missing.
+  const setup = page.getByTestId("home-setup");
+  await expect(setup.getByTestId("setup-recovery")).toHaveAttribute("aria-current", "step");
+  for (const id of ["broker", "connection", "credential", "permissions", "agent"]) await expect(setup.getByTestId(`setup-${id}`)).toHaveAttribute("data-state", "done");
+  await expect(setup.getByTestId("setup-permissions")).toContainText("Choose what agents may do");
+  await expect(setup).toContainText("5 of 6 steps done");
+  // With the core steps done, the verdict shows as well.
+  await expect(page.getByTestId("home-verdict")).toBeVisible();
+  await setup.getByRole("link", { name: "Save the recovery key" }).click();
+  await expect(page).toHaveURL(/\/account#recovery-key$/);
+
+  await go(page, "/");
+  await setup.getByTestId("home-setup-hide").click();
+  await expect(setup).toHaveCount(0);
+  // Hidden, the recovery key's own banner asks for it again.
+  await expect(page.getByTestId("home-recovery-key")).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+  await expect(page.getByTestId("home-setup-show")).toBeVisible();
+  await expect(setup).toHaveCount(0);
+  await page.getByTestId("home-setup-show").click();
+  await expect(setup).toBeVisible();
+});

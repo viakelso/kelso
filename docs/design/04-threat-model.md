@@ -1,0 +1,441 @@
+# 04. Threat model
+
+Method: assets, then actors, then STRIDE for each trust boundary of [02](02-architecture.md#trust-boundaries), then
+abuse cases end to end. Every mitigation points to the document that specifies it. This model is a living
+document: a design change that touches a boundary updates this file in the same pull request
+([17](17-engineering-standards.md#security-review)).
+
+## Assets
+
+| Id | Asset | Why it matters | Where it lives |
+|---|---|---|---|
+| A1 | Service credentials (API tokens, OAuth refresh tokens, app secrets) | full access to the user's accounts, usually beyond what kelso exposes | broker store only |
+| A2 | Content of services (mail, DMs, private repos, tickets) | privacy, confidentiality, exfiltration target | in transit through broker and gateway; never stored by the gateway |
+| A3 | The ability to act (send, merge, delete, pay, change access) | unauthorised action, fraud, damage | broker on a valid grant |
+| A4 | kelso tokens and DPoP keys | impersonation of agents and users | clients; hashes and families in the gateway |
+| A5 | Policy, approvals and their integrity | the decision layer itself | gateway DB |
+| A6 | Audit log integrity and completeness | accountability, incident response, trust in the operator | gateway DB, broker receipt log, witnesses |
+| A7 | Pseudonym vault and withheld items | re-identification key for masked data | gateway DB, encrypted under workspace keys |
+| A8 | Signing keys: token, grant, audit log, broker CA, release keys | forging any of the above | KeyWrapper backends; Sigstore for releases |
+| A9 | Approver passkeys | forging approvals | users' authenticators; public keys at the gateway and in the audit log; pinned at brokers later (broker-verified approvals) |
+| A10 | Workspace isolation | one workspace reading another's data on a shared gateway | Postgres RLS, per-workspace keys |
+
+## Actors
+
+| Actor | Capability assumed |
+|---|---|
+| External content author | can put text into any service a user's agent reads (mail, issue comments, shared channels, calendar invites, web pages an MCP server fetches) |
+| Compromised or misaligned agent | holds a valid kelso token; can call anything that token and policy allow; may be fully steered by injected text |
+| Malicious third-party app | a registered OAuth client acting within the consent a user gave |
+| Malicious connector or MCP server author | ships code or a server image that users install |
+| Team insider | a legitimate member or admin of a workspace |
+| Network attacker | on-path between any components; cannot break TLS 1.3 |
+| Compromised gateway | full control of the gateway process and its database role |
+| Compromised broker host | full control of one broker host |
+| Hosting operator | runs the gateway, or gateway and broker, for someone else ([03](03-deployment-and-topology.md#placements)) |
+| Supply-chain attacker | targets dependencies, build pipeline, release artefacts |
+| Other workspace | a member of another workspace on the same gateway, probing isolation |
+
+## STRIDE by boundary
+
+### TB1 → TB2: clients to gateway
+
+| Threat | Example | Mitigation |
+|---|---|---|
+| **S**poofing | stolen agent token replayed from elsewhere | DPoP-bound tokens (RFC 9449) for kelso's own clients and SDKs; short TTLs; refresh-token rotation with reuse detection; `top` tokens are minted only with a fresh passkey assertion ([05](05-identity-and-tokens.md)) |
+| **T**ampering | agent edits an approved request after approval | approvals bind the descriptor hash and the exact stored sealed input; execution uses the stored input only ([08](08-approvals.md)) |
+| **R**epudiation | "my agent never did that" | act chain in every audit entry; DPoP `jkt` recorded; witnessed log ([12](12-audit-log.md)) |
+| **I**nformation disclosure | enumerating connections or ops the caller may not see | invisible connections answer `404` exactly like missing ones; catalog filtered per principal; errors name the rule, never data ([13](13-public-api-and-integrations.md#errors)) |
+| **D**oS | floods of unauthenticated requests; huge or slow bodies; a flood of device sign-ins that locks others out | a small body cap before auth, a deadline for every body, and a bound on bodies arriving from unauthenticated callers, at which the busiest network's oldest make room ([16](16-operations.md#request-limits)); a full set of device requests displaces the busiest network's own; per-address limits on auth failures; per-principal, per-connection and per-workspace budgets ([16](16-operations.md#rate-limits-and-budgets)) |
+| **E**levation | child token wider than parent; agent approving its own request | delegation is intersection-only and checked at mint and use; no self-approval along the act chain ([05](05-identity-and-tokens.md#act-chains), [08](08-approvals.md)) |
+| S | the web admin's session used from another machine (a copied browser profile, an infostealer reading the cookie) | the `HttpOnly` cookie is bound to the page's DPoP key, a **non-extractable** WebCrypto key kept in IndexedDB so a reload doesn't sign out ([22](22-user-interfaces.md#security-requirements), Q25). Non-extractable is a WebCrypto API rule only: the browser writes the key material into the origin's IndexedDB files in the profile. **Residual risk:** whoever copies the profile files and the cookie (which infostealers routinely decrypt as the user) holds a working session. Its own calls move the idle expiry, so it lasts until the absolute expiry: 12 h by default, at most 72 h (`--web-session-lifetime`); a session already idle past its timeout (2 h by default, at most 8 h) is dead. What bounds the damage: every privileged action (approving, widening policy or a ceiling, entering a secret, joining or moving brokers, adding passkeys, minting agent logins) takes a fresh passkey assertion bound to the exact request, which a copied session can't produce; so the copy can read what the admin can read and narrow or stop things, not approve or widen. The Devices page shows when this browser's session ends; sign-out, "sign out everywhere" and a load after the session ended delete the key. Future: Device Bound Session Credentials (the cookie bound to a non-exportable device key) would close the copy |
+
+### TB2: gateway to its database
+
+| Threat | Example | Mitigation |
+|---|---|---|
+| T, I | whoever is on the path to Postgres reads or changes what the gateway stores | a database on another host must present a verified certificate (`sslmode=verify-full`); the gateway refuses to connect otherwise, unless the operator declares the network private ([16](16-operations.md#configuration)) |
+| I, E | the broker's container on the same host reaches Postgres | under Compose it is on a network without Postgres; on a loopback-only install it shares the gateway's network, and holds no database password ([deploy README](../../deploy/README.md#modes)) |
+
+### TB2 → TB3: gateway to broker
+
+| Threat | Example | Mitigation |
+|---|---|---|
+| S | a rogue process poses as the gateway to a broker | broker pins the gateway's grant keys and tunnel identity at join ([06](06-broker-protocol-and-grants.md#registration)) |
+| S | a rogue broker joins a workspace and receives requests | single-use, short-lived join tokens; broker identity key; admin sees and approves new brokers by typing the short authentication string the broker host printed, which the gateway checks; optional attestation. Against a compromised gateway, which can enrol brokers itself: credentials enter through broker-local paths ([06](06-broker-protocol-and-grants.md#broker-enrolment)) |
+| T | grant or request altered in transit or by a relay | COSE-signed grant binds the request hash; broker recomputes it |
+| R | broker denies executing a request, or gateway denies ordering it | broker signs receipts; both sides log; reconciliation ([12](12-audit-log.md#reconciliation)) |
+| I | gateway extracts credentials through the broker | no protocol message returns secrets; leak scan replaces any echoed secret; the fence is broker-local state, so the gateway can't point it at a host it chooses ([06](06-broker-protocol-and-grants.md#what-is-broker-local)) |
+| D | gateway floods a laptop broker | broker concurrency and rate caps in its ceiling; the operator's own ceilings on request and response sizes ([16](16-operations.md)) |
+| D | a broker stops reading to hold the gateway's writes, or cancels uploads to use up its session's window | a message it doesn't take within `KELSO_TUNNEL_SEND_TIMEOUT` ends the session; a cancelled upload gives its share of the window back ([06](06-broker-protocol-and-grants.md#transport)) |
+| E | a broker revoked or moved while it connects keeps its session | admission is read again once the session is registered, and a session ends with the broker's certificate unless it was renewed |
+| E | grant replay, or a grant for another broker | `aud` = broker id, `exp - iat ≤ 60 s`, single-use `gid`, grants issued before broker boot refused |
+| E | approval replayed for a new call | v1: the approval is gateway state, consumed when its grants are signed; a grant is single-use and bound to one request. Later broker-verified evidence names one broker, carries a nonce and is consumed at the broker ([06](06-broker-protocol-and-grants.md#approval-statement-and-checks)) |
+| T | gateway swaps a connection onto an attacker's account | the account pin refuses a credential or OAuth result for another service account; only the local operator can move it ([06](06-broker-protocol-and-grants.md#who-can-change-it)) |
+| E | gateway creates a sibling connection with a wide ceiling and binds the same account through silent OAuth re-consent | account index: one connection per `(connector, account id)` per broker unless the local operator allows sharing; over-the-tunnel creation clipped to the creation cap ([06](06-broker-protocol-and-grants.md#account-pin-and-the-account-index)) |
+
+### TB3 → TB4: broker to services
+
+| Threat | Example | Mitigation |
+|---|---|---|
+| S | DNS spoofing sends the credential elsewhere | TLS verification; fence checked on the parsed URL before injection; resolve-then-connect to the checked address ([06](06-broker-protocol-and-grants.md#outbound)) |
+| T | redirect to a host outside the fence | no cross-host redirects; each redirect re-checked against the fence |
+| I | SSRF into the broker's network (metadata endpoints, internal admin panels) | deny link-local and metadata always; private, loopback, CGNAT and ULA ranges only for hosts the fence names |
+| D | service rate limits exhausted by one agent | per-connection budgets with interactive/background priority |
+| D | a hostile mail server fills the broker's memory with an endless answer or reply, body structures nested thousands deep, or a UID range of a few bytes that names billions | settings bound an answer's size and nesting and a reply's size as they are read, and a range is measured before it is expanded ([32](32-mail.md#response-size)) |
+| D | a service stops reading its WebSocket stream | a write it doesn't take within the read timeout closes the stream, which reconnects |
+| E | a read op or a read-only connection used to write | ceiling and manifest routes: the broker refuses non-read methods/paths on `read` connections whatever the grant says |
+
+### Content (TB4 → TB1): what services return
+
+| Threat | Example | Mitigation |
+|---|---|---|
+| T | injected instructions in an issue comment steer the agent | taint by provenance → approval for outward writes; screening adds friction; random-keyed delimiters ([10](10-content-pipeline.md)) |
+| I | one-time codes, secrets, personal data reach the agent's context and its model provider | filters: OTP item classification, secret detectors, PII paths and detectors, pseudonyms ([10](10-content-pipeline.md#filters)) |
+| T | forged markers (`[PERSON_3]`, `[kelso:…]`) planted in source text | marker look-alikes escaped before markers are inserted; detokeniser accepts only labels issued to this work session |
+| I | text made to look like a MIME message or HTTP response, so that what follows the headers is not read | detectors read such text both decoded and as it is; a part they can't read counts as unscreened, or is withheld under a `never_pass` lock ([10](10-content-pipeline.md#normalisation)) |
+| T | hidden text (zero-width, tag characters, BiDi, HTML comments) | normalisation flags hidden text as a deterministic rule hit |
+
+### TB5: plugins and signed config
+
+| Threat | Example | Mitigation |
+|---|---|---|
+| T | the author of a signed config bundle (planned) pushes a permissive policy | off by default; a widening item waits for an admin of the workspace, whatever signed it; each applied bundle is an audit entry ([15](15-open-vs-cloud.md#signed-config)) |
+| I | a model plugin sees content | plugin data flows are explicit settings shown in the UI and logged |
+| E | a judge plugin approves a floor action | the judge can resolve only `ask_judge`; floor outcomes need a human ([07](07-policy-model.md#floor)) |
+| T | a compromised screening service or model plugin returns crafted offsets or verdicts | offsets are bounds-checked against the field and can only remove or mark text; verdicts can raise taint, never lower it; a failing or absurd answer counts as unscreened (`taint: high`) ([10](10-content-pipeline.md#budgets-and-fail-modes)) |
+| E | such a bundle sends content to a new model service | a changed data flow is a widening, as above |
+
+## Abuse cases
+
+### Compromised agent
+
+*The agent runs attacker-controlled instructions with a valid token.*
+
+- **Can:** call what its token and policy allow without approval; read everything those allow; create approval
+  requests (spam).
+- **Cannot:** exceed its token's constraints (intersection of the act chain); approve its own requests; see
+  credentials; write outward after reading untrusted content without approval (taint); read OTPs or secrets that
+  filters remove; widen anything by editing policy (needs an admin with passkey step-up).
+- **Detection:** per-session anomaly signals (approval-request rate, denied-call rate) can be derived from the audit
+  log.
+- **Residual:** data the agent may read and send to its own model provider; abuse of allowed-without-approval
+  writes. Keep `allow` rules narrow; start agents on `approve-writes` presets.
+
+### Compromised gateway
+
+*The attacker controls one gateway process and its database role, with honest brokers.* This is the case the broker
+split exists for. Here is what the design does and doesn't deliver against it.
+
+**It can still:**
+
+1. **Execute actions through the broker within fences and ceilings.** In v1, approvals live only in the gateway and
+   the broker checks no human approval. The gateway signs grants, so it can run any request the connection's ceiling
+   and fence allow, writes included, without anyone approving it. It can also show anything on its own pages and get
+   approvals for something other than what it runs. **Broker-verified approvals close this later**
+   ([06](06-broker-protocol-and-grants.md#later-broker-verified-approvals-hybrid-placement)). Until then, the ceiling
+   is the limit: keep `access`, `ops`, `raw` and `mcp` as narrow as the agents need. On a single-URL GraphQL API
+   (Linear), where reads and writes share one route, the broker holds a read-only ceiling through the manifest's
+   document pins: a read grant can carry only its op's fixed queries, never a mutation
+   ([09](09-connectors.md#manifest)). A read-only credential (Linear's `read` scope) makes the service refuse writes
+   as well; an API key has its user's full rights, so for a read-only connection prefer the narrow credential.
+2. **Read everything the ceilings let connections read.** Reads would not be evidence-gated even with the later
+   feature.
+3. **Read and alter content in transit.** That includes rewriting responses to steer agents, then presenting the
+   writes that follow for approval.
+4. **Forge decisions and sign grants.** Brokers run them within their ceilings.
+5. **Act on personal connections as their owner.** The chain root in a grant is the gateway's word. Later,
+   broker-verified approvals require evidence from the owner on personal connections.
+6. **Connect a new account up to the creation cap.** Through a consent flow, which is silent for an account that is
+   signed in to the browser and already authorised the app (for example a personal GitHub account next to a work
+   one), the gateway can get a connection for an account no connection holds yet. That connection gets at most the
+   cap's ceiling (read-only by default).
+7. **Divert credentials entered through gateway-served paths.** It can enrol a broker it controls and seal pasted
+   tokens or web-started OAuth to it, or capture a pasted token before sealing
+   ([06](06-broker-protocol-and-grants.md#broker-enrolment)). An OAuth app secret entered in the web admin is among
+   them; one set on the broker host is not
+   ([06](06-broker-protocol-and-grants.md#oauth-apps-and-callback-routing)). With the secret, it can exchange codes
+   it relays for accounts that already authorised the app, unless the provider enforces PKCE.
+8. **Read the pseudonym vault and approval inputs.** It holds the workspace keys through KeyWrapper.
+9. **Suppress or rewrite future audit entries.** It can't rewrite cosigned history.
+10. **Deceive an owner who is adding a self-hosted connection.** A connection on a host its provider doesn't run is
+   created over the tunnel only with an owner's passkey assertion over the exact connection, which the broker
+   verifies against the owner passkeys it pinned. The gateway can't forge one, but while it serves the admin page it
+   can show one host and ask the passkey to confirm another: the passkey signs a hash. The credential pasted next is
+   in the same page's hands anyway (item 7); `kelso-broker connection add` trusts nothing the gateway serves
+   ([26](26-owner-confirmed-connections.md#security-analysis)).
+11. **Deny service.** It can narrow ceilings and disable connections. All of that is narrowing, so
+   brokers accept it, log it and the admin can reverse it locally.
+
+Two planned parts of [27](27-platforms-and-tenancy.md) would change this list: remote widening lets the gateway raise a
+ceiling that only the tunnel ever set, up to the creation cap, and an admin window lets a stolen web session make
+ordinary widening admin changes while it is open.
+
+**It cannot**, in v1:
+
+- **read or exfiltrate service credentials.** Existing ones are only in broker stores, and no message returns them;
+- **send a credential outside its fence**, or **change fences, fence-shaping config, manifests or ceilings
+  upward**. These are broker-local state, and widening needs the local operator
+  ([06](06-broker-protocol-and-grants.md#who-can-change-it));
+- **create a connection on a host of its choosing.** A new connection's host is a manifest's own host, a host the
+  manifest names as run by the provider (`*.atlassian.net`, `gitlab.com`), or one an owner confirmed with a passkey
+  the broker pinned at join or by the local operator
+  ([26](26-owner-confirmed-connections.md));
+- **swap a connection onto another account.** The account pin refuses a credential or OAuth result for a different
+  service account, and only the local operator can move it;
+- **open a second, wider connection to an account that is already connected.** The broker's account index refuses to
+  pin an account that another connection holds, even after a silent OAuth re-consent, and connections created over the
+  tunnel are clipped to the locally set creation cap (default read-only)
+  ([06](06-broker-protocol-and-grants.md#account-pin-and-the-account-index)). This holds because the OAuth app is a
+  confidential client whose secret only the broker knows: no tunnel action reads the `app` slot, and an app set on the
+  broker host can't be replaced over the tunnel, so the gateway can't exchange a silently re-issued code itself or at
+  a broker it enrolled (an app secret entered in the web admin is exposed as item 7 says)
+  ([06](06-broker-protocol-and-grants.md#oauth-apps-and-callback-routing));
+- **replay a grant** or **make a broker exceed its ceiling**;
+- **rewrite audit history already cosigned by witnesses**, or hide that the broker's receipt log and the gateway log
+  disagree, when the receipts are kept somewhere the gateway doesn't control.
+
+**Response:**
+
+1. Follow [Runbook: gateway host compromised](../security/host-compromise.md): rotate the root and identity keys,
+   rotate the signing keys with `kelso-gateway keys rotate-signing --purpose all --revoke-previous`, and re-pin the
+   grant keys locally on **every** broker. The [signing keys threat model](../security/signing-keys.md) says what
+   each key lets its holder forge.
+2. Compare broker receipts with the log: `kelso-broker receipts export` on every broker host, then
+   `kelso audit reconcile --broker brk_… --receipts FILE` for each ([12](12-audit-log.md#reconciliation)). A receipt
+   without an entry is an action the gateway hid, a poll receipt without a batch or summary (`poll_unlogged`) a poll
+   it hid, and `op_mismatch` or `con_mismatch` an execution it described as another op or connection (receipts
+   `v: 2`; receipts from brokers before R2 carry neither). `redacted_not_personal` is an entry it redacts for you
+   on a connection you may read; check the connections in `withheld_receipts` yourself too. A result that stays
+   `incomplete` across the gateway's checkpoints means the gateway is not logging what the broker does: treat that
+   as this compromise too.
+3. Check the connections' service account ids and the broker-local change log (`kelso-broker state log`, or
+   `--export` for a signed copy) for changes made during the incident. Review the broker receipts for writes that no
+   human approved.
+4. Revoke and re-enter credentials that were entered through gateway-served paths during the incident.
+5. Publish an advisory.
+
+**Design consequence.** In v1, the broker protects credentials, not actions. The strongest v1 settings are:
+
+- narrow ceilings: read-only connections where agents only read, short `ops` lists, `raw: deny`, `mcp: deny`;
+- credentials entered only through local paths or the CLI;
+- receipts kept somewhere the gateway doesn't control.
+
+A gateway and a broker run by different parties (P3) need broker-verified approvals to protect actions as well.
+
+### A gateway that serves several workspaces
+
+The gateway process sets the workspace for RLS itself ([11](11-data-model-and-keys.md#workspace-isolation)), so RLS is
+a guard against bugs, not against a compromised process. The process can also use the keys of every workspace it
+serves. **One compromised gateway therefore reaches all of its workspaces**: content in transit, pseudonym vaults,
+approval inputs, and grant signing within each workspace's ceilings.
+
+What limits it is the number of workspaces per gateway and per root key, and brokers run by someone else, which keep
+their credentials (P3). A proxy that hands out per-workspace key access per request would help only if its authority
+came from something the gateway doesn't hold; every request token is signed by keys the gateway uses, so it isn't part
+of the design.
+
+### Compromised broker
+
+*The attacker controls one broker host.*
+
+- **Can:** read every credential of that broker group and use it directly at the services, outside kelso.
+- **Cannot:** affect other groups or workspaces; mint kelso tokens; approve requests; alter the gateway's audit log.
+- **Limits by design:** keep groups small (one per network or person); scope service tokens narrowly at the
+  service; prefer short-lived OAuth over long-lived PATs; broker store KEK in OS keychain, TPM or KMS rather than
+  a file where possible ([11](11-data-model-and-keys.md#key-hierarchy)).
+- **Response:** revoke the broker, rotate the group's credentials at each service (`kelso` lists exactly which,
+  with the services' revocation endpoints).
+
+### Malicious connector or MCP server
+
+- **First-party connectors** are reviewed code in the repo. Their manifests (fence, routes, effects) are checked
+  by the broker independently of the connector code.
+- **Third-party connectors** run in the gateway process only if installed by an admin from a signed bundle. The
+  bundle declares its fence. The broker still enforces fence and ceiling, so a malicious connector can misuse what
+  the connection allows but cannot exfiltrate the credential ([09](09-connectors.md#third-party-connectors)).
+- **Third-party MCP servers** run sandboxed next to the broker with a dummy credential. Egress goes only through
+  the broker's proxy (fence, method gate per tool class, leak scan). Tools are pinned by definition hash, start
+  unclassified and denied, and are re-reviewed on change. Tool descriptions are screened as untrusted text
+  ([09](09-connectors.md#tier-2-sandboxed-mcp-servers)).
+- **Declared reads** (R2, [09](09-connectors.md#declared-reads)): connector code reads before the decision or for a
+  preview only through read ops its manifest declares. The gateway prepares each request against the read op's
+  routes and signs a read grant for that op; the broker checks the same, so a compromised connector can't reach a
+  route outside its declared lookup set, nor send a write while a call is held. Each is decided by policy as the
+  requester's own call of the read op (rules, modes, taint gate, masking guard), so a declared read reaches nothing
+  the requester couldn't read itself. They are rate limited per connection and principal, capped per entry point
+  and audited. The answers go to op code; a preview's are screened as the read op's output before the approver sees
+  them; what Run returns of them is screened as the calling op's output. An approved call whose lookup-resolved
+  targets changed since the approval is refused.
+- **Residual (declared-read lookups):** lookups run at Describe, before the call's own decision, and also for dry
+  runs, policy explain and watch re-evaluation. Their outcome (resolved, `target_unresolved`) and latency tell the
+  caller whether an object exists. Since each lookup is decided as the requester's read of the read op, this
+  reveals nothing a direct read wouldn't, but the call's own deny comes after it.
+- **Residual:** a classified "read" tool returning poisoned content; covered by the content pipeline.
+
+### Prompt injection
+
+The model of [10](10-content-pipeline.md): the agent, not kelso, interprets text. kelso can (a) shape and label
+what it returns, (b) remember what a session read, and (c) gate what it may do next. Only (c) holds against an
+adaptive attacker.
+
+| Attacker goal | Channel | Control |
+|---|---|---|
+| exfiltrate private data | outward writes (mail, chat, public comments, gists, calendar invites to outsiders) | taint → `ask`; confidentiality label vs audience shown in the approval preview |
+| exfiltrate via URLs | links and images in write bodies | URL policy in tainted sessions (allowlisted hosts, long query strings flagged) |
+| unauthorised action | merge, delete, transition | policy + floor: critical ops ask a human by default |
+| persistence or worming | injected text copied into new artifacts | approval previews highlight text copied from other sources' fields |
+| hide from the human | instructions addressed to the reader | not detectable in general; the audit log and previews are the backstop |
+
+### Approver deception
+
+An agent, or text it copied, tries to make a harmful write look harmless in the approval preview:
+
+- confusable characters in targets (`acme/apі` with a Cyrillic `і`);
+- recipients that differ only by look-alike characters;
+- BiDi or zero-width tricks in bodies;
+- a payload placed after the part a summary shows.
+
+Controls:
+
+- The normaliser runs on outbound write content and on every `bind` value shown in previews.
+- Confusables and mixed scripts in targets are flagged against targets the session has used before.
+- Hidden characters are shown as visible escapes.
+- A field covered by `rh` or `bh` is never truncated without a visible "truncated, show all" marker
+  ([10](10-content-pipeline.md#outbound-checks)).
+- Approval notifications ([ADR-0054](../adr/0054-approval-notifications.md)) carry no text an outsider or an agent
+  wrote: by default a count and a link to the approvals page; at the opt-in `names` level also registered app and
+  agent names (only letters, digits, spaces, `_` and `-`, so never a link or a domain) and action-category codes.
+  A lock screen can't be used to show "tap to approve the security fix", and the link carries no approval id or
+  decision token: approving stays on the approval page, with a passkey.
+
+### Sandbox escape on a broker host
+
+A tier-2 MCP server that escapes its sandbox gets the `kelso-sandboxd` user on the broker host. It doesn't get the
+broker's process, store or keys when OS users are separated. A kernel exploit would get them, though. So hosts that
+hold high-value credentials should run tier-2 servers on a separate broker group
+([06](06-broker-protocol-and-grants.md#tier-2-mcp-servers-next-to-the-broker)).
+
+### Upstream confirmations
+
+In the `upstream` confirmation mode ([05](05-identity-and-tokens.md#confirmations),
+[ADR-0027](../adr/0027-confirmations-without-passkeys.md)) a fresh sign-in at the workspace's OIDC provider replaces the
+passkey for step-ups and approvals. The provider joins the trust base for confirmations.
+
+| Threat | Control | What remains |
+|---|---|---|
+| a provider administrator, or someone who took over the provider, confirms as any user | the trade-off the admin accepts, stated before the switch; every confirmation is an audit entry with the ID token and the provider key, and every refused one is a `confirm.failed` entry; `floor_passkey: on` adds the user's passkey for floor actions, every widening policy activation, turning the two-person rule off, and the confirmation settings | **accepted** in this mode for everything below the floor (and for the floor while `floor_passkey` is off); `passkey` mode keeps the provider out of confirmations |
+| phished or reused provider password | by default `amr_any` or `acr_any` must be set and an `amr` of only `pwd` is refused; they can require the provider's phishing-resistant or multi-factor methods | with `allow_password_only` (an explicit, displayed acknowledgement), a password alone confirms |
+| an ID token for one statement used for another, or twice | the nonce is derived from purpose, challenge id and bound value; the challenge is single-use; each accepted ID token is consumed once | none known |
+| a stale provider session confirms without the person | `prompt=login`, `max_age=0`, and `auth_time` must be after the challenge was created (skew 30 s, at most 120 s) and after the link's last accepted `auth_time`, so one authentication confirms one challenge; a token without `auth_time` is refused | a provider that signs users in silently (integrated single sign-on) gives a fresh `auth_time` without the person; `amr_any` limited to interactive methods excludes it. A provider that lies about `auth_time` is a compromised provider (first row) |
+| a callback URL replayed or forwarded to another browser | `state` is single-use; the callback needs the browser's binder cookie whose hash the challenge holds; query responses only; PKCE | none known |
+| a flood of forged callbacks keeps people from signing in | the budget all addresses share is spent only by callbacks whose `state` the gateway did not hand out; each address keeps its own limit | someone who shares the attacker's address waits with them |
+| the person is tricked into "signing in again" for an action they didn't start | a challenge starts only from a same-origin `POST` on the page that shows the statement; 5 min lifetime; the provider page is a plain re-login | the provider's page doesn't show what is confirmed (kelso's page does, as in `passkey` mode) |
+| downgrade: an attacker picks the weaker method | the method is exclusive per workspace; the other method is refused; no fallback when the provider is down; changing the method or weakening its checks is a widening confirmed in the current method and approved by a second owner or admin, logged and announced; turning `floor_passkey` off also needs the passkey, from both people; issuer and client changes are host-only in `upstream` mode | the host operator can switch the method, as they can print an enrol code. With `floor_passkey` off, the provider can impersonate the second person too, so the second person is no defence against the provider |
+| provider mix-up, or a provider endpoint redirected elsewhere | one issuer per workspace, `iss` checked exactly, the discovery document's `issuer` equal to the configured one, the RFC 9207 `iss` parameter when advertised; egress only to the hosts pinned from discovery, a new host is a widening | none known |
+| forged evidence in the audit log | offline verification checks the ID token against the provider key the gateway logged (`upstream.key_seen`) before the decision; `--check-jwks` compares it with the provider's published keys | a compromised gateway can log a key of its own and forge upstream evidence; offline verification is only as good as the provider key and the gateway's record of it. Passkey evidence needs a registered credential instead |
+| the ID token kept in the audit log | `scope=openid` only, so few claims; shown only in exports and to `verify-approval` run by a person with `audit:read` (for a personal connection, its owner), never in web lists; audit retention of [11](11-data-model-and-keys.md) | it is personal data in a log that can't be erased before its retention ends; until its `exp` (minutes) it is a bearer token some providers accept elsewhere |
+| quorum by several users | quorum counts distinct linked users | the provider can impersonate them together (first row) |
+
+Upstream decisions are gateway decisions and never count as broker evidence
+([ADR-0022](../adr/0022-broker-verified-approvals-later.md)).
+
+### Events from services
+
+Watches make the broker poll on standing authority, and events carry service content to apps
+([23](23-events-and-watches.md#threats), [ADR-0030](../adr/0030-event-ingestion.md)).
+
+| Threat | Control | What remains |
+|---|---|---|
+| injected text in an event steers the app's agents | events pass the same pipeline as read results; delivery raises the reader's session, and an agent's child session takes the taint of the events the app hands it, so later writes meet the taint gate | with the protection against steering off (the default, [30](30-agent-permissions.md#protection-against-steering)) the gate raises nothing; an app that hands an agent content without naming it under-taints the agent; a per-app floor narrows it; an app wrongly registered as `interactive` runs a model whose own-token writes aren't gated by taint (the admin's audited attestation) |
+| a stream delivers content nobody watched | the broker filters stream messages by the watched targets and the ceiling before batching | — |
+| one app, a PAT or an agent reads another chain's queue | subscriptions belong to their creating chain; cursors are bound to their subscription | — |
+| a compromised gateway makes the broker poll more, or other data | source records are bounded by the connection's ceiling, the manifest's declarative poll specs and an `exp`; each poll runs the broker's verification order and leaves a receipt that reconcile matches with `watch.batch` entries | the gateway sees what the broker returns, as for calls |
+| an app floods a service or exhausts its quota | per-principal watch limits (workspace settings, [23](23-events-and-watches.md#limit-settings)), cadence floors per kind, polls capped at a share of each rate group with calls first | quota spent within those caps |
+| queued events as a store of service content | encrypted under the workspace key, deleted at ack or after 3–7 days, size caps, crypto-shredded with the workspace | content stays in the gateway up to the TTL |
+| a subscriber sees an item its policy denies | the pipeline runs for the subscriber, and policy is checked again at delivery | — |
+| forged or replayed webhooks (later) | a webhook only pokes a source; the broker verifies its signature over the raw body; content always comes from the broker's poll | a poke flood costs polls within the same budgets |
+
+### Insider in a team
+
+| Insider move | Control |
+|---|---|
+| member uses a shared connection beyond their role | policy rules on `principal.roles`; per-connection member lists ([14](14-team-mode.md)) |
+| admin uses another user's **personal** connection | personal connections are usable only by act chains rooted at their owner; the rule is in code, not policy, and the grant carries the root principal, which the broker checks. This holds against admins who use the API. It does **not** hold against an admin who controls the gateway host, who can sign any chain and read content in transit. Owners who need that keep the connection on their own broker with a narrow ceiling; owner evidence at the broker comes with the later broker-verified approvals ([14](14-team-mode.md#shared-and-personal-connections)) |
+| admin widens policy to let their agent act unapproved | widening changes need step-up and are audit entries; the two-person rule for policy publication (on by default with two admins) |
+| admin reaches a member's personal connection through approvals, releases or policy | approvals and releases of a personal connection go to its owner only; only the owner widens its policy entry; the workspace-wide policy can only narrow it ([14](14-team-mode.md#personal-connection-privacy)) |
+| admin tampers with history | witnessed checkpoints; members can run their own witness |
+| approver rubber-stamps | approval fatigue metrics, preview-open tracking, no self-approval |
+| agent probes policy with `dry_run` to find what passes unapproved | `dry_run` answers only for ops the token may call, counts against the same rate limits, and is logged; the outcome a dry run reveals is what a real call would show anyway |
+
+### Hosting operator
+
+Whoever runs a gateway for others can, in principle, change what it runs. The design narrows what they can do
+unnoticed:
+
+- **Same images:** a hosted kelso runs the public signed images, and publishes the digests it deploys in an
+  append-only release log ([17](17-engineering-standards.md#release)).
+- **No credential access path:** only a broker can decrypt credentials, and no message returns them. Someone who runs
+  their own broker (P3) keeps the credentials entirely.
+- **Witnessed logs** (planned): anyone can run `kelso-witness` and detect a rewritten or forked history.
+- **Residual:** an operator who also runs the broker (P2) could deploy a modified one and read credentials from memory.
+  Release transparency makes that a public lie, not an undetectable act.
+
+### Other workspace on the same gateway
+
+`workspace_id` on every row, forced RLS with `SET LOCAL` in one data-access function, workspace id inside AEAD
+associated data, per-workspace keys, per-workspace audit logs, no caches across workspaces (cache keys include the
+workspace and the effective policy hash), per-workspace rate limits
+([11](11-data-model-and-keys.md#workspace-isolation)).
+
+### Other workspace and its identity provider
+
+One account can be a member of several workspaces ([29](29-workspaces-and-teams.md),
+[ADR-0041](../adr/0041-workspaces-and-global-accounts.md)). The cross-workspace attackers and what stops them are in
+[29 Security analysis](29-workspaces-and-teams.md#security-analysis); in short:
+
+| Move | Control |
+|---|---|
+| A's admin, or whoever controls A's identity provider, reaches a member's other workspace B | an upstream sign-in admits only to the workspace it was started for and resolves `(iss, sub)` only among that workspace's links; linking a new sign-in method to an account needs that account's confirmation; a passkey registered through A's provider has `idp:` provenance and reaches only A |
+| a token, session grant or confirmation from A is used in B | tokens carry one workspace and are checked against their signing key's workspace; session grants are per workspace; step-up and approval statements bind the workspace |
+| a bug or compromised write on the identity side admits someone | admission needs both the identity-side membership index and the workspace-side `users.account_id`; `kelso_app` has no grant on the identity schema and the install's `<schema>_identity` none on workspace tables |
+| an admin of A learns a member's other workspaces | account events in A's log never name other workspaces; discovery doesn't disclose accounts. Accepted: a passkey's credential id in several workspaces' logs lets their auditors tell one person is in both |
+
+**The trade:** a stolen `account` passkey (with user verification bypassed) opens every workspace of the account
+that accepts passkeys. A workspace that wants its own provider to be the only way in sets `require_sso`; the owner
+break-glass refuses passkeys added or recovered in the last 7 days.
+
+### Supply chain
+
+Reproducible builds, SLSA Build L3 provenance, Sigstore signatures, SBOMs, pinned and reviewed dependencies, a
+minimal broker dependency set, `govulncheck` in CI, a security review in every pull request
+([17](17-engineering-standards.md)).
+
+## Out of scope
+
+- What agents do outside kelso: their own web access, shell, file system, `git push` with local credentials.
+  Recommendation: run agents with harness permissions that deny direct network access to services kelso fronts,
+  and keep service credentials off agent machines.
+- Compromise of the user's own endpoint where their passkeys and kelso tokens live (the OS prompt can be abused by
+  malware; mitigated in part by step-up dialogs that show the action). A native program there can also claim any
+  WebAuthn origin, so origin pinning at brokers protects only against honest browsers.
+- Physical attacks on hardware; side channels in shared cloud hardware.
+- Correctness of services' own permission models.
+
+## Residual risk register (top items)
+
+| Risk | Rating | Owner doc |
+|---|---|---|
+| Data the agent may legitimately read reaches its model provider | accepted; filters reduce it | [10](10-content-pipeline.md) |
+| Gateway compromise can run ceiling-allowed requests, writes included, and read all ceiling-allowed data | **high** for P3 until broker-verified approvals ship; medium for self-hosted v1, where the gateway and broker share an operator. Narrow ceilings | [06](06-broker-protocol-and-grants.md#later-broker-verified-approvals-hybrid-placement) |
+| Approver deceived on a gateway-served page | accepted in v1: all approvals are gateway decisions. Later, broker-verified approvals are signed only in an approver the gateway doesn't serve | [06](06-broker-protocol-and-grants.md#approvers-the-gateway-doesnt-serve) |
+| Credentials pasted or OAuth-started through the gateway-served UI can be diverted by a compromised gateway | medium; local credential paths for high-value credentials | [06](06-broker-protocol-and-grants.md#putting-a-credential-in) |
+| A compromised gateway reaches every workspace it serves | accepted; fewer workspaces per gateway, brokers run elsewhere | [this document](#a-gateway-that-serves-several-workspaces) |
+| Sandbox escape on a broker host | medium; separate process and user, separate broker group for tier 2 | [06](06-broker-protocol-and-grants.md#tier-2-mcp-servers-next-to-the-broker) |
+| Classifier false negatives and positives | accepted; never a boundary | [10](10-content-pipeline.md) |
+| Approval fatigue | medium; measure and tune | [08](08-approvals.md) |
+| Approval notifications tell Telegram, an ntfy server or a webhook receiver (and the phone's lock screen) that and how often approvals wait, and at the `names` level agent names and action categories | accepted, chosen per user; the default is a count and a link; the destination is sealed and changing it takes a step-up | [ADR-0054](../adr/0054-approval-notifications.md) |
+| Broker host compromise exposes a group's credentials | medium; small groups, short-lived tokens | [06](06-broker-protocol-and-grants.md) |
+| A hosting operator could swap broker images | low-medium; release transparency, later attestation; run your own broker | [this document](#hosting-operator) |
+| Self-hosted gateway operator (admin with host access) can read personal-connection content in transit and act on it within the ceiling | accepted; stated in [14](14-team-mode.md); owner evidence for writes comes later | [14](14-team-mode.md) |
+| In the `upstream` confirmation mode, whoever controls the OIDC provider or a user's provider credentials confirms as that user | accepted by an explicit admin setting; `passkey` mode is the default; `amr`/`acr` requirements narrow it | [ADR-0027](../adr/0027-confirmations-without-passkeys.md) |

@@ -1,0 +1,53 @@
+{
+  "args": {
+    "involvement": "reviewer"
+  },
+  "input": {
+    "involvement": "reviewer"
+  },
+  "op": "gitlab.mr.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "assignees": [
+            {
+              "id": 7003,
+              "username": "alice-dev"
+            }
+          ],
+          "author": "alice-dev",
+          "auto_merge": true,
+          "has_conflicts": false,
+          "id": 6101,
+          "iid": 1,
+          "labels": [],
+          "merge_status": "ci_must_pass",
+          "notes": 0,
+          "project_id": 45,
+          "reviewers": [
+            {
+              "id": 7001,
+              "username": "kelso-gl"
+            }
+          ],
+          "sha": "2222222222222222222222222222222222222222",
+          "source_branch": "export-pages",
+          "state": "opened",
+          "target_branch": "main",
+          "title": "Paginate the export endpoint",
+          "updated_at": "2026-01-14T09:00:00.000Z"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/merge_requests?per_page=20&reviewer_id=7001&scope=all&sort=desc&state=opened"
+    }
+  ],
+  "summary": "List GitLab merge requests (project –, involvement reviewer)"
+}

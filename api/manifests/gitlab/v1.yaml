@@ -1,0 +1,1050 @@
+# GitLab connector manifest, major 1 (09 Manifest). The Go side is connectors/gitlab. Schema:
+# api/manifests/manifest.schema.json; Go types: pkg/manifest. `make generate` writes v1.json, which is what the
+# gateway and the broker load.
+#
+# Host. GitLab runs as GitLab.com and as self-managed instances, so the fence takes the host from the connection's
+# config ({config.host}): "gitlab.com" or the instance's host name. gitlab.com is well-known: the admin creates it
+# like a connector without config; a self-managed host needs the owner's confirmation verified by the broker, or the
+# broker's local operator (06 Who can change it, 26 Owner-confirmed connections). Allowed ports: HTTPS on 443 only. The host pattern takes no
+# port, so an instance reachable only on another port (https://git.internal:8443/) needs a TLS proxy on 443 in
+# front of it in v1; plain HTTP is never allowed. Give the host name the instance's certificate names: an IP
+# address passes the pattern but rarely matches a certificate. An instance served below a path
+# (https://host/gitlab/) is not supported in v1.
+#
+# Credentials. A personal, project or group access token with the api scope (read_api for read-only connections),
+# sent as a Bearer token. There is no OAuth variant in v1: an OAuth app is registered on one instance, and a token
+# variant whose authorization server is fixed while the API host comes from config could send a GitLab.com token to
+# another host.
+#
+# Projects are named by their numeric id ({project}), never by path: a path changes when a project is renamed or
+# transferred, and a policy rule written for a path would then match another project or none (07 Rules, 09
+# Initial connectors). Issues and merge requests are named by their per-project iid ({iid}).
+#
+# Field maps: titles, descriptions, note bodies, labels, branch names and project names and descriptions are free
+# text, authored by the item's author where the output names one (labels and project texts have no author in the
+# output, so they are never trusted). Usernames and names are pii (person). Every op that returns project data is
+# scoped to the project (scope: project); the account read and the award emoji answers carry no project. Known
+# limit: a confidential issue and an internal note carry no stricter conf label than their project's; issue and
+# note ops have no conf map in v1 (conf is one field per output, and the lists mix confidential and open items).
+#
+# Watch kinds (09 Watch specs, 23 Per connector): issues and merge requests are polled by updated_after (a since
+# cursor with a 5 s overlap). Every kind's first poll reads start_s (300 s) back, so a new watch reports no history. Notes come from the project's event list, whose only time filter (`after`) has day
+# precision and excludes the whole day, so it can't carry a since cursor: the note poll is a descending since
+# listing (sort desc, 100 notes a page, up to 5 pages), its cursor the newest created_at, and the broker marks a gap
+# when it stops at pages.max or the oldest note read is still newer than its cursor, so a burst or a late poll is a
+# gap event, not silent loss. GitLab has no stream a self-hosted client can hold, so every kind is polled within
+# its cap.
+#
+# The issue and merge request lists take the project as optional and an involvement of the account
+# (assignee, author; reviewer for merge requests), listing across the account's projects through GET /issues and
+# GET /merge_requests; their watch kinds take the same arguments through request variants. Other ops: the account's
+# to-dos (gitlab.todo.list, gitlab.todo.done) and their watch kind gitlab.todo.changed; a merge request's approvals
+# (gitlab.mr.approvals.get, gitlab.mr.approve, gitlab.mr.unapprove) and its merge (gitlab.mr.merge), the approval
+# and the merge pinned to the head commit (sha) the approver reviewed. A list without a project has no project
+# target: structured allow rules on a project don't hold, but a negated CEL allow (!matchesTarget('project', ...))
+# passes it.
+#
+# Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
+# slots and fence entries with `kelso connections refresh`)
+#   1.12.0 Issue creation (09 Issue creation): gitlab.issue.create.
+#   1.11.0 Item versions (23 Item versions): item.version_order on every watch kind, identity.version on the item reads.
+#   1.10.0 Field updates (09 Field updates): gitlab.issue.update, gitlab.project.member.list and gitlab.milestone.get.
+#   1.9.0  A page's incomplete lists every reason (09 Catalog conventions).
+#   1.8.0  Links between items: gitlab.mr.closing_issue.list.
+#   1.7.0  Pipelines (gitlab.mr.pipeline.list, gitlab.pipeline.job.list) and the work item hierarchy over pinned GraphQL
+#          (gitlab.issue.children.list, gitlab.issue.parent.get). A connection made before 1.4.0 lacks the GraphQL entry
+#          these need. Job logs are not read: GitLab's trace endpoint has no range or tail.
+#   1.6.0  Connection settings (09 Connection settings): max_items.
+#   1.5.0  Uploads: gitlab.upload.create and gitlab.file.put. Needs brokers with file_protocol 3.
+#   1.4.0  Raw tier (31 Classify): the REST API and GraphQL (a new fence entry).
+#   1.3.0  gitlab.com is well-known (26 Owner-confirmed connections).
+#   1.2.1  Watch cadence max_s leaves room under the caps (lint watch_cadence_cap).
+#   1.1.0  Lists across the account's projects, to-dos, approvals and the merge, as above.
+id: gitlab
+version: 1.12.0
+contract: 1
+title: GitLab
+
+config:
+  - name: host
+    description: The GitLab host, gitlab.com or a self-managed instance's host name.
+    pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+    well_known: [gitlab.com]
+  - name: max_items
+    description: "The most labels or assignees one op names (a list's label filter, the labels one change adds and those it removes, the assignees one write sets), from 1 up. GitLab itself takes at most 200 assignees."
+    pattern: "^[1-9][0-9]*$"
+    default: "20"
+
+auth:
+  variants:
+    # A personal, project or group access token, entered sealed.
+    - id: token
+      kind: bearer
+      header: { name: Authorization, scheme: Bearer }
+
+# Identity probe for the broker's account pin (06 Identity probe): the numeric user id (a project or group access
+# token has its own bot user), which survives renames.
+account:
+  probe: { method: GET, path: /user }
+  id: /id
+  label: /username
+
+# 1.4.0: the second entry is the GraphQL API's one URL (graphql.base). A connection made before 1.4.0 keeps the fence
+# it was created with: raw GraphQL is refused on it until an owner refreshes it (09 Connector updates).
+fence:
+  default: ["https://{config.host}/api/v4/", "https://{config.host}/api/graphql"]
+
+# Partitions constrain the ops that take a project; gitlab.user.get and gitlab.project.list have none. The lists
+# without a project (an involvement across the account's projects, the to-dos) bound each item by its scope
+# (items[*].project_id) instead.
+partitions: { field: project }
+
+# GitLab.com limits authenticated API traffic to 2,000 requests per minute per user; self-managed instances have no
+# API limit unless their admin sets one. 10 rps is well inside either. Polls may use half of it (5 rps): the most
+# demanding kind (notes, 60 s cap, one request a poll) fits 300 sources at their caps; 200 leaves room for the
+# extra pages of a busy issue or merge request poll.
+rate_groups:
+  rest:
+    rps: 10
+    assumption: GitLab.com allows 2,000 authenticated API requests per minute per user; self-managed instances have no API limit by default. An instance limit under 10 requests per second needs a smaller sources_at_cap.
+    poll_share: 0.5
+    sources_at_cap: 200
+
+headers:
+  response:
+    - Link
+    - X-Next-Page
+    - Retry-After
+    - RateLimit-Limit
+    - RateLimit-Remaining
+    - RateLimit-Reset
+    - X-Request-Id
+
+# Raw tier (1.4.0; 31 Classify). Raw requests reach the REST API v4 under the resources below, with the
+# connection's token injected as for every op (Authorization: Bearer). Left out: the instance's administration
+# (admin, application, applications, runners, hooks, features, keys, deploy_keys, broadcast_messages, sidekiq). GET
+# is a read; the patterns below make reads of CI/CD variables (a project's, a group's, a pipeline schedule's, a
+# pipeline's), pipeline trigger tokens and secure files, which answer secrets, high-risk writes (never under a read
+# ceiling, and the floor asks a person), name GitLab's markdown rendering (a POST) a read, and classify some writes
+# without an op. Every other write an op doesn't classify is an unknown write;
+# merging stays typed only (gitlab.mr.merge).
+raw:
+  base: https://{config.host}/api/v4
+  prefixes: ["/projects", "/groups", "/user", "/users", "/issues", "/issues_statistics", "/merge_requests", "/todos",
+    "/search", "/namespaces", "/events", "/snippets", "/version", "/metadata", "/markdown"]
+  # A repository file and a blob come back base64 ({"content": ..., "encoding": "base64"}): the content filter and the
+  # injection layer read them decoded, so a token committed to a file is removed as in any other text; a binary file
+  # goes through the files tier's binary check and is withheld under a never_pass lock when nothing screens it.
+  content:
+    - match: { methods: [GET], path: "/projects/*/repository/files/*" }
+      content: { encoded: [{ key: content, encoding: base64 }] }
+    - match: { methods: [GET], path: "/projects/*/repository/blobs/*" }
+      content: { encoded: [{ key: content, encoding: base64 }] }
+
+# GraphQL (1.4.0): POST https://<host>/api/graphql, beside the REST root. A query is a read unless a root is sensitive
+# (CI/CD variables of the instance, a project, a group, a pipeline schedule or a job, and runners; at any depth); a
+# mutation is a write. The broker reads a document of queries only that names no sensitive root as a read too, so
+# queries run under a read-only raw ceiling. The pinned queries (sent exactly, white space aside):
+#   gitlab.graphql.current_user: query CurrentUser { currentUser { id username name } }
+#   gitlab.graphql.assigned_merge_requests: query AssignedMergeRequests { currentUser { assignedMergeRequests(state: opened, first: 50) { nodes { iid title webUrl updatedAt project { fullPath } } } } }
+#   gitlab.graphql.review_requests: query ReviewRequests { currentUser { reviewRequestedMergeRequests(state: opened, first: 50) { nodes { iid title webUrl updatedAt project { fullPath } } } } }
+#   gitlab.graphql.todos: query Todos { currentUser { todos(state: pending, first: 50) { nodes { id action targetType body createdAt } } } }
+graphql:
+  path: /graphql
+  base: https://{config.host}/api
+  sensitive_roots: [ciVariables, runners, runner, variables, manualVariables]
+  rate_group: rest
+  queries:
+    - { id: gitlab.graphql.current_user, document: "sha256:1ead3e1255c8ccac4bc1a67fe284ffa9b66af6823e1bd6043646bf99ec630dca" }
+    - { id: gitlab.graphql.assigned_merge_requests, document: "sha256:cae2ae58aa2d847d1974af1cb1886b480abddddf62360d1e22837a421c9f98e7" }
+    - { id: gitlab.graphql.review_requests, document: "sha256:458bc331be1aee8b7d0ce62fc64e45b4f2f8a98d00b9e2cab9c43e0873c4116f" }
+    - { id: gitlab.graphql.todos, document: "sha256:5d99ee1b07c78b9ebc961f32bbf0549755b9f33dede0c4a040c438bbc06d084f" }
+
+patterns:
+  - { id: gitlab.secret.project_variables, match: { http: { methods: [GET], path: "/projects/*/variables/**" } },
+      as: { kind: write, risk: 4, effects: [security] } }
+  - { id: gitlab.secret.group_variables, match: { http: { methods: [GET], path: "/groups/*/variables/**" } },
+      as: { kind: write, risk: 4, effects: [security] } }
+  - { id: gitlab.secret.project_triggers, match: { http: { methods: [GET], path: "/projects/*/triggers/**" } },
+      as: { kind: write, risk: 4, effects: [security] } }
+  # GitLab's API (Grape) answers a collection with a ".json" suffix as well ("/projects/1/variables.json"); a path
+  # below the collection is matched by "**" above whatever its last segment.
+  - { id: gitlab.secret.project_variables_json, match: { http: { methods: [GET], path: "/projects/*/variables.json" } },
+      as: { kind: write, risk: 4, effects: [security] } }
+  - { id: gitlab.secret.group_variables_json, match: { http: { methods: [GET], path: "/groups/*/variables.json" } },
+      as: { kind: write, risk: 4, effects: [security] } }
+  - { id: gitlab.secret.project_triggers_json, match: { http: { methods: [GET], path: "/projects/*/triggers.json" } },
+      as: { kind: write, risk: 4, effects: [security] } }
+  # A pipeline schedule and a pipeline answer their CI/CD variables with values; a secure file's download is a
+  # signing key, a certificate or a keystore.
+  - { id: gitlab.secret.pipeline_schedule, match: { http: { methods: [GET], path: "/projects/*/pipeline_schedules/*" } },
+      as: { kind: write, risk: 4, effects: [security] } }
+  - { id: gitlab.secret.pipeline_variables, match: { http: { methods: [GET], path: "/projects/*/pipelines/*/variables/**" } },
+      as: { kind: write, risk: 4, effects: [security] } }
+  - { id: gitlab.secret.pipeline_variables_json, match: { http: { methods: [GET], path: "/projects/*/pipelines/*/variables.json" } },
+      as: { kind: write, risk: 4, effects: [security] } }
+  - { id: gitlab.secret.secure_file, match: { http: { methods: [GET], path: "/projects/*/secure_files/*/download" } },
+      as: { kind: write, risk: 4, effects: [security] } }
+  - { id: gitlab.read.markdown, match: { http: { methods: [POST], path: /markdown } }, as: read }
+  - { id: gitlab.write.project_delete, match: { http: { methods: [DELETE], path: "/projects/*" } },
+      as: { kind: write, risk: 4, effects: [destructive, irreversible] } }
+  - { id: gitlab.write.issue_delete, match: { http: { methods: [DELETE], path: "/projects/*/issues/*" } },
+      as: { kind: write, risk: 4, effects: [destructive, irreversible] } }
+  - { id: gitlab.write.mr_create, match: { http: { methods: [POST], path: "/projects/*/merge_requests" } }, as: outward }
+  - { id: gitlab.write.commit, match: { http: { methods: [POST], path: "/projects/*/repository/commits" } },
+      as: { kind: write, risk: 3, effects: [outward] } }
+  - { id: gitlab.write.branch_create, match: { http: { methods: [POST], path: "/projects/*/repository/branches" } }, as: write }
+  # GraphQL mutations: deletions first (the first pattern that matches wins).
+  - { id: gitlab.mutation.destroy, match: { graphql: { type: mutation, roots: ["destroy*", "*Destroy", "*Delete"] } },
+      as: { kind: write, risk: 3, effects: [destructive] } }
+  - { id: gitlab.mutation.note, match: { graphql: { type: mutation, roots: [createNote, updateNote] } },
+      as: { kind: write, risk: 3, effects: [outward] } }
+  - { id: gitlab.mutation.issue_create, match: { graphql: { type: mutation, roots: [createIssue] } },
+      as: { kind: write, risk: 3, effects: [outward] } }
+  - { id: gitlab.mutation.issue, match: { graphql: { type: mutation, roots: [updateIssue, issueSetAssignees,
+      issueSetLabels, mergeRequestSetAssignees, mergeRequestSetLabels, awardEmojiAdd, awardEmojiRemove, awardEmojiToggle] } },
+      as: { kind: write, risk: 2, effects: [outward] } }
+  - { id: gitlab.mutation.todo, match: { graphql: { type: mutation, roots: [todoMarkDone, todosMarkAllDone] } }, as: write }
+
+limits:
+  max_request_bytes: 1048576
+  max_response_bytes: 4194304
+
+# File downloads (docs/design/25-files.md). Both file steps start on the API host with the
+# credential: a project upload (GitLab 17.4 or later) and a repository blob. GitLab answers blobs itself; an instance
+# that keeps uploads in object storage without proxying them redirects to its storage host, which this manifest can't
+# name (it is the instance's), so the broker follows that one redirect only to a host its operator accepted for the
+# connection (the ceiling's file_hosts), without the credential. The upload's metadata step (a HEAD of the same
+# route) takes that redirect as "found" and never reads its Location.
+files:
+  max_hops: 1
+  max_upload_bytes: 104857600 # uploads (1.5.0): the gateway's ceiling for any file; the instance's own limit applies
+
+ops:
+  # --- account ---
+  - id: gitlab.user.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    routes: [{ method: GET, path: /user }]
+    content:
+      pii: { username: person, name: person }
+
+  # --- projects ---
+  - id: gitlab.project.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: /projects }]
+    identity: { type: gitlab.project, list: /items, id: /id }
+    content:
+      free_text: ["items[*].name", "items[*].description", "items[*].default_branch"]
+      scope: { project: "items[*].id" }
+
+  - id: gitlab.project.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/projects/{project}" }]
+    identity: { type: gitlab.project, id: /id }
+    content:
+      free_text: [name, description, default_branch]
+      conf: { from_field: visibility, map: { public: public, private: private, internal: org } }
+      scope: { project: id }
+
+  # A project's members, those inherited from its groups included, optionally only some user ids: the users an issue
+  # can be assigned to. gitlab.issue.update's approval statement names the assignees it sets by username.
+  - id: gitlab.project.member.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    routes: [{ method: GET, path: "/projects/{project}/members/all" }]
+    identity: { type: gitlab.user, list: /items, id: /id }
+    content:
+      pii: { "items[*].username": person, "items[*].name": person }
+      scope: { project: "items[*].project_id" }
+
+  # A milestone of a project by its global id: gitlab.issue.update's approval statement names the milestone it sets by
+  # its title.
+  - id: gitlab.milestone.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/projects/{project}/milestones/{milestone}" }]
+    identity: { type: gitlab.milestone, id: /id }
+    content:
+      free_text: [title]
+      scope: { project: project_id }
+
+  # --- issues ---
+  - id: gitlab.issue.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: "/projects/{project}/issues" }
+      - { method: GET, path: /issues }
+    identity: { type: gitlab.issue, list: /items, id: /id }
+    content: &issue_list
+      free_text: ["items[*].title", "items[*].description", "items[*].labels[*]"]
+      authors: { "items[*].title": "items[*].author", "items[*].description": "items[*].author" }
+      pii: { "items[*].author": person, "items[*].assignees[*].username": person }
+      scope: { project: "items[*].project_id" }
+
+  - id: gitlab.issue.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/projects/{project}/issues/{iid}" }]
+    identity: { type: gitlab.issue, id: /id, version: /updated_at, version_order: time }
+    content: &issue_one
+      free_text: [title, description, "labels[*]"]
+      authors: { title: author, description: author }
+      pii: { author: person, "assignees[*].username": person }
+      scope: { project: project_id }
+
+  # A new issue: one POST, bound exactly (wire single). GitLab creates label names the project doesn't have.
+  - id: gitlab.issue.create
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    bind: [project]
+    reads: [gitlab.project.get, gitlab.project.member.list]
+    routes: [{ method: POST, path: "/projects/{project}/issues" }]
+    content: *issue_one
+
+  # Close, reopen, labels and assignees are one PUT on the issue each, with a fixed body shape; wire single binds the
+  # exact request, so one op can't send another's change. Closing notifies participants and is reversible (risk 2).
+  - id: gitlab.issue.close
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: single
+    idempotency: natural
+    bind: [project, iid]
+    routes: [{ method: PUT, path: "/projects/{project}/issues/{iid}" }]
+    content: *issue_one
+
+  - id: gitlab.issue.reopen
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: single
+    idempotency: natural
+    bind: [project, iid]
+    routes: [{ method: PUT, path: "/projects/{project}/issues/{iid}" }]
+    content: *issue_one
+
+  # The field update (1.9.0): reads the issue (preview and Run) and sends one PUT of only the fields that differ, so
+  # an unchanged field sends nothing (wire multi). The PUT's members differ per call; the descriptor binds them.
+  # Risk 3, as a comment: the title and the description are free text everyone who can see the issue reads, and a
+  # mention in them notifies people.
+  - id: gitlab.issue.update
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink, untrusted_content]
+    wire: multi
+    idempotency: natural
+    bind: [project, iid]
+    reads: [gitlab.issue.get, gitlab.project.member.list, gitlab.milestone.get]
+    routes: [{ method: PUT, path: "/projects/{project}/issues/{iid}" }]
+    content:
+      free_text: [issue.title, issue.description, "issue.labels[*]", issue.milestone.title]
+      authors: { issue.title: issue.author, issue.description: issue.author }
+      pii: { issue.author: person, "issue.assignees[*].username": person }
+      scope: { project: issue.project_id }
+
+  # A label name the project doesn't have is created by GitLab, so labels carry text out: public_sink.
+  - id: gitlab.issue.labels.update
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: natural
+    bind: [project, iid]
+    routes: [{ method: PUT, path: "/projects/{project}/issues/{iid}" }]
+    content: *issue_one
+
+  - id: gitlab.issue.assignees.update
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: single
+    idempotency: natural
+    bind: [project, iid]
+    routes: [{ method: PUT, path: "/projects/{project}/issues/{iid}" }]
+    content: *issue_one
+
+  # An award emoji: GitLab refuses a second award of the same name by the same user, so a retry can't duplicate it.
+  - id: gitlab.issue.react
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: single
+    idempotency: natural
+    bind: [project, iid]
+    routes: [{ method: POST, path: "/projects/{project}/issues/{iid}/award_emoji" }]
+    content:
+      pii: { user: person }
+
+  # --- issue notes ---
+  - id: gitlab.issue.note.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/projects/{project}/issues/{iid}/notes" }]
+    identity: { type: gitlab.note, list: /items, id: /id }
+    content: &note_list
+      free_text: ["items[*].body"]
+      authors: { "items[*].body": "items[*].author" }
+      pii: { "items[*].author": person }
+      scope: { project: "items[*].project_id" }
+
+  - id: gitlab.issue.note.create
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    bind: [project, iid]
+    routes: [{ method: POST, path: "/projects/{project}/issues/{iid}/notes" }]
+    content: &note_one
+      free_text: [body]
+      authors: { body: author }
+      pii: { author: person }
+      scope: { project: project_id }
+
+  # --- merge requests ---
+  - id: gitlab.mr.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: "/projects/{project}/merge_requests" }
+      - { method: GET, path: /merge_requests }
+    identity: { type: gitlab.mr, list: /items, id: /id }
+    content: &mr_list
+      free_text:
+        - "items[*].title"
+        - "items[*].description"
+        - "items[*].labels[*]"
+        - "items[*].source_branch"
+        - "items[*].target_branch"
+      authors:
+        "items[*].title": "items[*].author"
+        "items[*].description": "items[*].author"
+        "items[*].source_branch": "items[*].author"
+      pii: { "items[*].author": person, "items[*].assignees[*].username": person, "items[*].reviewers[*].username": person }
+      scope: { project: "items[*].project_id" }
+
+  - id: gitlab.mr.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/projects/{project}/merge_requests/{iid}" }]
+    identity: { type: gitlab.mr, id: /id, version: /updated_at, version_order: time }
+    content: &mr_one
+      free_text: [title, description, "labels[*]", source_branch, target_branch]
+      authors: { title: author, description: author, source_branch: author }
+      pii: { author: person, "assignees[*].username": person, "reviewers[*].username": person }
+      scope: { project: project_id }
+
+  - id: gitlab.mr.close
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: single
+    idempotency: natural
+    bind: [project, iid]
+    routes: [{ method: PUT, path: "/projects/{project}/merge_requests/{iid}" }]
+    content: *mr_one
+
+  - id: gitlab.mr.reopen
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: single
+    idempotency: natural
+    bind: [project, iid]
+    routes: [{ method: PUT, path: "/projects/{project}/merge_requests/{iid}" }]
+    content: *mr_one
+
+  - id: gitlab.mr.labels.update
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: natural
+    bind: [project, iid]
+    routes: [{ method: PUT, path: "/projects/{project}/merge_requests/{iid}" }]
+    content: *mr_one
+
+  - id: gitlab.mr.assignees.update
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: single
+    idempotency: natural
+    bind: [project, iid]
+    routes: [{ method: PUT, path: "/projects/{project}/merge_requests/{iid}" }]
+    content: *mr_one
+
+  - id: gitlab.mr.react
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: single
+    idempotency: natural
+    bind: [project, iid]
+    routes: [{ method: POST, path: "/projects/{project}/merge_requests/{iid}/award_emoji" }]
+    content:
+      pii: { user: person }
+
+  # --- merge request notes ---
+  - id: gitlab.mr.note.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/projects/{project}/merge_requests/{iid}/notes" }]
+    identity: { type: gitlab.note, list: /items, id: /id }
+    content: *note_list
+
+  - id: gitlab.mr.note.create
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    bind: [project, iid]
+    routes: [{ method: POST, path: "/projects/{project}/merge_requests/{iid}/notes" }]
+    content: *note_one
+
+  # --- recent notes of a project ---
+  # The project's event list filtered to comments: every new note on its issues and merge requests, newest first,
+  # with the note itself and the title of what it is on. Items are {note, project_id, title}; the identity is the
+  # note's id (/note/id), so a note named here and the same note read through an issue's note list share one item
+  # reference.
+  - id: gitlab.note.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/projects/{project}/events" }]
+    identity: { type: gitlab.note, list: /items, id: /note/id }
+    content:
+      free_text: ["items[*].note.body", "items[*].title"]
+      authors: { "items[*].note.body": "items[*].note.author" }
+      pii: { "items[*].note.author": person }
+      scope: { project: "items[*].project_id" }
+
+  # --- approvals and the merge ---
+  # A merge request's approval state as the account sees it: approved, approvals left, who approved, and whether the
+  # account has approved or may.
+  - id: gitlab.mr.approvals.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    routes: [{ method: GET, path: "/projects/{project}/merge_requests/{iid}/approvals" }]
+    identity: { type: gitlab.mr, id: /id }
+    content:
+      pii: { "approved_by[*].username": person }
+      scope: { project: project_id }
+
+  # Approve and unapprove read the approval state first (declared reads), so a repeat sends nothing (wire multi:
+  # a no-op is a call without a write). The approval is pinned to the reviewed head (sha, bound): GitLab refuses it
+  # when the head moved. With auto-merge on (merge_when_pipeline_succeeds), the approval that completes the rules
+  # merges the merge request at once, so approving is as critical as merging: risk 4, irreversible, held by the
+  # floor for a human with a passkey; its preview states whether auto-merge is on. Withdrawing an approval only
+  # blocks, risk 2.
+  - id: gitlab.mr.approve
+    version: 1
+    kind: write
+    risk: 4
+    effects: [outward, irreversible]
+    wire: multi
+    idempotency: natural
+    bind: [project, iid, sha]
+    reads: [gitlab.mr.get, gitlab.mr.approvals.get]
+    routes: [{ method: POST, path: "/projects/{project}/merge_requests/{iid}/approve" }]
+    content: &approval_result {}
+
+  - id: gitlab.mr.unapprove
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: multi
+    idempotency: natural
+    bind: [project, iid]
+    reads: [gitlab.mr.approvals.get]
+    routes: [{ method: POST, path: "/projects/{project}/merge_requests/{iid}/unapprove" }]
+    content: *approval_result
+
+  # The merge, pinned to the reviewed head (sha): the run reads the merge request first (a declared read) and refuses
+  # a moved head, a closed, draft or conflicting merge request before sending; GitLab checks the sha itself (409).
+  # Irreversible (a revert is a new commit), risk 4, typed only: a raw merge would skip the checks.
+  - id: gitlab.mr.merge
+    version: 1
+    kind: write
+    risk: 4
+    effects: [outward, irreversible]
+    wire: multi
+    idempotency: natural
+    typed_only: true
+    bind: [project, iid, sha]
+    reads: [gitlab.mr.get]
+    routes: [{ method: PUT, path: "/projects/{project}/merge_requests/{iid}/merge" }]
+    content: *approval_result
+
+  # --- the account's to-dos ---
+  # GitLab keeps one to-do list per user: these ops see and change only the connection's account's. A to-do names
+  # the item it is about (its title is free text, authored by the item's author, which the to-do doesn't name) and
+  # the text that raised it (body, written by the to-do's author). Group-level to-dos (epics) have no project.
+  - id: gitlab.todo.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: /todos }]
+    identity: { type: gitlab.todo, list: /items, id: /id }
+    content:
+      free_text: ["items[*].target.title", "items[*].body"]
+      authors: { "items[*].body": "items[*].author" }
+      pii: { "items[*].author": person }
+      scope: { project: "items[*].project_id" }
+
+  # Marking a to-do as done changes the account's own list and notifies nobody; a repeat leaves it done.
+  - id: gitlab.todo.done
+    version: 1
+    kind: write
+    risk: 2
+    effects: []
+    wire: single
+    idempotency: natural
+    bind: [todo]
+    routes: [{ method: POST, path: "/todos/{todo}/mark_as_done" }]
+    content:
+      free_text: [target.title, body]
+      authors: { body: author }
+      pii: { author: person }
+      scope: { project: project_id }
+
+  # --- pipelines and jobs (1.7.0) ---
+  # A merge request's pipelines, newest first. A fork's merge request may run pipelines in the fork: each item names
+  # the project it ran in, which the scope points at. The ref is a branch name (free text, no author in the output).
+  - id: gitlab.mr.pipeline.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/projects/{project}/merge_requests/{iid}/pipelines" }]
+    identity: { type: gitlab.pipeline, list: /items, id: /id }
+    content:
+      free_text: ["items[*].ref"]
+      scope: { project: "items[*].project_id" }
+
+  # A pipeline's jobs. Names and stages come from the project's CI configuration (free text, no author); the failure
+  # reason is GitLab's fixed vocabulary. The status filter is GitLab's scope[] (at most max_items statuses). The job
+  # log is not read.
+  - id: gitlab.pipeline.job.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/projects/{project}/pipelines/{pipeline}/jobs" }]
+    identity: { type: gitlab.job, list: /items, id: /id }
+    content:
+      free_text: ["items[*].name", "items[*].stage"]
+      scope: { project: "items[*].project_id" }
+
+  # --- work item hierarchy over GraphQL (1.7.0) ---
+  # POST https://<host>/api/graphql: the base stands beside the fence's exact entry and the path spells it. Each route
+  # pins its op's one query (the hash of its normalized text; connectors/gitlab/hierarchy.go has the text). Child
+  # titles are free text without an author in the output; work item type names are the instance's (free text). The
+  # parent is named by ids only (it may be another project's, or a group's epic, so its identity is a work item, not
+  # an issue); the output is the named issue's record, scoped to its project, and carries none of the parent's text.
+  - id: gitlab.issue.children.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        base: "https://{config.host}/api"
+        read_post: true
+        documents:
+          - sha256:7f49941b810beabde262cf6291d89f879e2faf20c99a01c0d722e28435c3b494 # KelsoWorkItemChildren
+    identity: { type: gitlab.issue, list: /items, id: /id }
+    content:
+      free_text: ["items[*].title", "items[*].type"]
+      scope: { project: project }
+
+  - id: gitlab.issue.parent.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        base: "https://{config.host}/api"
+        read_post: true
+        documents:
+          - sha256:e38ff116cc923275b5efb51b72c39bdecafdd26b5ce5cbdc8c2368d67e0c682f # KelsoWorkItemParent
+    identity: { type: gitlab.work_item, id: /parent/id }
+    content:
+      free_text: [parent.type]
+      scope: { project: project }
+
+  # --- links between items (1.8.0) ---
+  # The issues a merge request closes on merge (its closing references and issues linked to close), as GitLab works
+  # them out. Only an issue of the merge request's own project carries text (its title, by the issue's author); one of
+  # another project is named by ids, so the page is scoped to the merge request's project.
+  - id: gitlab.mr.closing_issue.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/projects/{project}/merge_requests/{iid}/closes_issues" }]
+    identity: { type: gitlab.issue, list: /items, id: /id }
+    content:
+      free_text: ["items[*].title"]
+      authors: { "items[*].title": "items[*].author" }
+      pii: { "items[*].author": person }
+      scope: { project: project }
+
+  # --- files ---
+  # A project upload's metadata: a HEAD of its download route (GitLab 17.4 or later). The upload list
+  # (/projects/{project}/uploads) needs the Maintainer role, so it is not the metadata step (setup.yaml). The file
+  # name is the uploader's free text.
+  - id: gitlab.upload.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: HEAD, path: "/projects/{project}/uploads/{secret}/{filename}" }]
+    identity: { type: gitlab.upload, id: /secret }
+    content:
+      free_text: [filename]
+      scope: { project: project_id }
+
+  # Binding "route": the project, the secret and the name are all in the file step's path. bind is the file route's
+  # parameters (every one is an input target).
+  - id: gitlab.upload.download
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    transfer: download
+    reads: [gitlab.upload.get]
+    routes:
+      - { method: GET, path: "/projects/{project}/uploads/{secret}/{filename}", file: true }
+    bind: [project, secret, filename]
+    file: { binding: route }
+    content:
+      free_text: [file.name, file.author, content.text]
+      scope: { project: target.project } # the call's project target (kit.FileResult.target)
+
+  # A repository file's blob at a ref, from its directory's tree listing (the path is a query parameter there; the
+  # repository files API takes it as one encoded segment, which routes can't carry). The ref is a branch or tag name,
+  # resolved to a commit through the project's own branch and tag lists first (a commit sha could name a commit of
+  # the fork network's shared object pool). Paths and names are chosen by whoever pushes: free text.
+  - id: gitlab.file.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: "/projects/{project}/repository/branches" }
+      - { method: GET, path: "/projects/{project}/repository/tags" }
+      - { method: GET, path: "/projects/{project}/repository/tree" }
+    identity: { type: gitlab.file, id: /blob_id }
+    content:
+      free_text: [path, name, ref]
+      scope: { project: project_id }
+
+  # Binding "route": the blob is fetched under the project, by the id the metadata step found (a content hash, so the
+  # bytes are the ones the decision saw). bind is the file route's parameters; sha comes from the metadata step.
+  - id: gitlab.file.download
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    transfer: download
+    reads: [gitlab.file.get]
+    routes:
+      - { method: GET, path: "/projects/{project}/repository/blobs/{sha}/raw", file: true }
+    bind: [project, sha]
+    file: { binding: route }
+    content:
+      free_text: [file.name, file.author, content.text]
+      scope: { project: target.project } # the call's project target (kit.FileResult.target)
+
+  # --- uploads (1.5.0; docs/design/25-files.md, Uploads; connectors/gitlab/upload.go) ---
+  # A staged file as a project upload (multipart, the part named file); with on and iid, then a note on the issue or
+  # merge request with the comment and the upload's Markdown. The note is after the upload step, in no planned
+  # request: bound by dh. bind: the upload route's project.
+  - id: gitlab.upload.create
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    bind: [project]
+    routes:
+      - { method: POST, path: "/projects/{project}/uploads", upload: true }
+      - { method: POST, path: "/projects/{project}/issues/{iid}/notes" }
+      - { method: POST, path: "/projects/{project}/merge_requests/{iid}/notes" }
+    content:
+      free_text: [alt, url, full_path, markdown, note.body]
+      authors: { note.body: note.author }
+      pii: { note.author: person }
+      scope: { project: project_id }
+
+  # A staged file as a repository file's content: one commit with one create or update action (the path is a body
+  # member; the broker base64-encodes the file into the action's content).
+  - id: gitlab.file.put
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    bind: [project]
+    routes:
+      - { method: POST, path: "/projects/{project}/repository/commits", upload: true }
+    content:
+      free_text: [path, branch, title]
+      scope: { project: project_id }
+
+# The issue and merge request kinds take {project}, {involvement} or both (and the reviewer's account, which the
+# watch's canonicaliser fills from the connection's pinned account): each shape has its own request (variants),
+# so every request is fixed text from this file with ids and the account as its only values from the arguments.
+watches:
+  gitlab.issue.changed:
+    op: gitlab.issue.list@1
+    subject:
+      id: "GitLab's global numeric issue id (id), not the project-scoped iid"
+      args: { project: /project_id, iid: /iid }
+      ops:
+        - gitlab.issue.get
+        - gitlab.issue.close
+        - gitlab.issue.reopen
+        - gitlab.issue.update
+        - gitlab.issue.labels.update
+        - gitlab.issue.assignees.update
+        - gitlab.issue.react
+        - gitlab.issue.note.list
+        - gitlab.issue.note.create
+    request:
+      method: GET
+      path: "/projects/{args.project}/issues"
+      query: &issue_poll { updated_after: "{cursor.since}", order_by: updated_at, sort: asc, scope: all, per_page: "100" }
+    cursor: { kind: since, from: "/*/updated_at", overlap_s: 5, start_s: 300 }
+    variants:
+      - when: { involvement: assignee }
+        request:
+          method: GET
+          path: /issues
+          query: { <<: *issue_poll, scope: assigned_to_me }
+      - when: { involvement: assignee, project: "*" }
+        request:
+          method: GET
+          path: "/projects/{args.project}/issues"
+          query: { <<: *issue_poll, scope: assigned_to_me }
+      - when: { involvement: author }
+        request:
+          method: GET
+          path: /issues
+          query: { <<: *issue_poll, scope: created_by_me }
+      - when: { involvement: author, project: "*" }
+        request:
+          method: GET
+          path: "/projects/{args.project}/issues"
+          query: { <<: *issue_poll, scope: created_by_me }
+    item: { id: /id, version: /updated_at, version_order: time }
+    pages: { style: link-header, max: 10 }
+    cadence: { min_s: 30, default_s: 60, max_s: 294 }
+    events:
+      issue.created: activity
+      issue.updated: activity
+      issue.closed: activity
+    requests_per_poll: 1
+    rate_group: rest
+    hints: [RateLimit-Remaining, RateLimit-Reset]
+
+  gitlab.mr.changed:
+    op: gitlab.mr.list@1
+    subject:
+      id: "GitLab's global numeric merge request id (id), not the project-scoped iid"
+      args: { project: /project_id, iid: /iid }
+      ops:
+        - gitlab.mr.get
+        - gitlab.mr.close
+        - gitlab.mr.reopen
+        - gitlab.mr.labels.update
+        - gitlab.mr.assignees.update
+        - gitlab.mr.react
+        - gitlab.mr.note.list
+        - gitlab.mr.note.create
+    request:
+      method: GET
+      path: "/projects/{args.project}/merge_requests"
+      query: &mr_poll { updated_after: "{cursor.since}", order_by: updated_at, sort: asc, scope: all, per_page: "100" }
+    cursor: { kind: since, from: "/*/updated_at", overlap_s: 5, start_s: 300 }
+    variants:
+      - when: { involvement: assignee }
+        request:
+          method: GET
+          path: /merge_requests
+          query: { <<: *mr_poll, scope: assigned_to_me }
+      - when: { involvement: assignee, project: "*" }
+        request:
+          method: GET
+          path: "/projects/{args.project}/merge_requests"
+          query: { <<: *mr_poll, scope: assigned_to_me }
+      - when: { involvement: author }
+        request:
+          method: GET
+          path: /merge_requests
+          query: { <<: *mr_poll, scope: created_by_me }
+      - when: { involvement: author, project: "*" }
+        request:
+          method: GET
+          path: "/projects/{args.project}/merge_requests"
+          query: { <<: *mr_poll, scope: created_by_me }
+      - when: { involvement: reviewer, account: "*" }
+        request:
+          method: GET
+          path: /merge_requests
+          query: { <<: *mr_poll, scope: all, reviewer_id: "{args.account}" }
+      - when: { involvement: reviewer, project: "*", account: "*" }
+        request:
+          method: GET
+          path: "/projects/{args.project}/merge_requests"
+          query: { <<: *mr_poll, scope: all, reviewer_id: "{args.account}" }
+    item: { id: /id, version: /updated_at, version_order: time }
+    pages: { style: link-header, max: 10 }
+    cadence: { min_s: 30, default_s: 60, max_s: 294 }
+    events:
+      pull.created: activity
+      pull.updated: activity
+      pull.closed: activity
+      pull.merged: activity
+    requests_per_poll: 1
+    rate_group: rest
+    hints: [RateLimit-Remaining, RateLimit-Reset]
+
+  gitlab.note.created:
+    op: gitlab.note.list@1
+    subject:
+      id: "GitLab's global numeric note id (note.id); no op takes it"
+    request:
+      method: GET
+      path: "/projects/{args.project}/events"
+      query: { target_type: note, action: commented, sort: desc, per_page: "100" }
+    # A declared descending since listing (cursor.order): newest first, cursor = the newest created_at. The broker
+    # reads from the newest page down to the committed cursor minus overlap_s (a note
+    # committed just after a poll can carry a created_at below the new cursor; the seen-set drops repeats); the poll
+    # is complete when it gets there or the listing ends, and a gap when it stops at pages.max first. A new watch
+    # reads down to now less start_s instead, so its first poll reports no history.
+    # requests_per_poll is the steady state (one page); a burst reads up to pages.max (5) pages in one poll.
+    cursor: { kind: since, from: "/*/created_at", overlap_s: 60, order: descending, start_s: 300 }
+    item: { id: /note/id, version: /created_at, version_order: fixed }
+    pages: { style: link-header, max: 5 }
+    cadence: { min_s: 20, default_s: 45, max_s: 54 }
+    events:
+      issue.commented: comment
+      pull.commented: comment
+    requests_per_poll: 1
+    rate_group: rest
+    hints: [RateLimit-Remaining, RateLimit-Reset]
+
+  # The account's pending to-dos, newest first. GitLab's to-do list has no time filter, so this is a descending since
+  # listing like the notes': the cursor is the newest created_at, and the broker marks a gap when it stops at
+  # pages.max before reaching it. A to-do is reported when it is raised (its version is created_at): marking it done,
+  # here or in GitLab, is not an event.
+  gitlab.todo.changed:
+    op: gitlab.todo.list@1
+    subject:
+      id: "GitLab's numeric to-do id (id), not the id of the issue or merge request it is about"
+      args: { todo: /id }
+      ops: [gitlab.todo.done]
+    request:
+      method: GET
+      path: /todos
+      query: { state: pending, per_page: "100" }
+    cursor: { kind: since, from: "/*/created_at", overlap_s: 60, order: descending, start_s: 300 }
+    item: { id: /id, version: /created_at, version_order: fixed }
+    pages: { style: link-header, max: 3 }
+    cadence: { min_s: 20, default_s: 45, max_s: 60 }
+    events:
+      notification.mentioned: comment
+      notification.review_requested: comment
+      notification.updated: activity
+    requests_per_poll: 1
+    rate_group: rest
+    hints: [RateLimit-Remaining, RateLimit-Reset]

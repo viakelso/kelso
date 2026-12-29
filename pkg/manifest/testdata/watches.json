@@ -1,0 +1,81 @@
+{
+  "id": "sample",
+  "version": "1.0.0",
+  "contract": 1,
+  "title": "Sample with watches and streams (contract fixture)",
+  "auth": {
+    "variants": [
+      { "id": "token", "kind": "bearer", "header": { "name": "Authorization", "scheme": "Bearer" } }
+    ]
+  },
+  "account": { "probe": { "method": "GET", "path": "/api/me" }, "id": "/id" },
+  "fence": {
+    "default": ["https://api.sample.example/"],
+    "stream": ["https://api.sample.example/api/stream/"]
+  },
+  "streams": [
+    {
+      "kind": "sample.websocket",
+      "slot": "stream",
+      "mechanism": "websocket",
+      "connect": { "method": "POST", "path": "/open", "url_pointer": "/url" },
+      "reconcile_s": 300,
+      "targets": { "channel": "/data/channel_id" },
+      "ack": "/envelope_id"
+    }
+  ],
+  "rate_groups": {
+    "rest": {
+      "rps": 2,
+      "assumption": "documented limit of 120 requests per minute per token for self-registered apps",
+      "poll_share": 0.5,
+      "sources_at_cap": 20
+    }
+  },
+  "ops": [
+    {
+      "id": "sample.issue.list", "version": 1, "kind": "read", "risk": 1, "effects": [],
+      "routes": [ { "method": "GET", "path": "/api/projects/{project}/issues" } ],
+      "identity": { "type": "sample.issue", "id": "/id" }
+    },
+    {
+      "id": "sample.message.list", "version": 1, "kind": "read", "risk": 1, "effects": [],
+      "routes": [ { "method": "GET", "path": "/api/channels/{channel}/messages" } ],
+      "identity": { "type": "sample.message", "list": "/messages", "id": "/ts", "scope": "channel" }
+    }
+  ],
+  "watches": {
+    "sample.issue.changed": {
+      "op": "sample.issue.list@1",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/{args.project}/issues",
+        "query": { "updated_after": "{cursor.since}", "sort": "asc", "per_page": "100" }
+      },
+      "cursor": { "kind": "since", "from": "/*/updated_at", "overlap_s": 5 },
+      "item": { "id": "/id", "version": "/updated_at", "version_order": "time" },
+      "pages": { "style": "link-header", "max": 10 },
+      "cadence": { "min_s": 30, "default_s": 60, "max_s": 294 },
+      "events": {
+        "issue.created": "activity",
+        "issue.updated": "activity",
+        "issue.closed": { "class": "activity", "cap_s": 120 },
+        "issue.commented": "comment"
+      },
+      "requests_per_poll": 1,
+      "rate_group": "rest",
+      "hints": ["X-Poll-Interval"]
+    },
+    "sample.message.created": {
+      "op": "sample.message.list@1",
+      "request": { "method": "GET", "path": "/api/channels/{args.channel}/messages", "query": { "since": "{cursor.since}" } },
+      "cursor": { "kind": "since", "from": "/messages/*/ts" },
+      "item": { "list": "/messages", "id": "/ts", "version": "/edited_ts", "version_order": "number" },
+      "pages": { "style": "cursor", "max": 5, "next": "/next_cursor", "param": "cursor" },
+      "cadence": { "min_s": 10, "default_s": 24, "max_s": 24 },
+      "events": { "message.created": "chat", "message.edited": "chat" },
+      "rate_group": "rest",
+      "stream": "sample.websocket"
+    }
+  }
+}

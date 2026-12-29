@@ -1,0 +1,57 @@
+# Setup guide for the Linear connector: what the admin's connection page (Credential) shows for each auth variant of
+# v<major>.yaml. Display only: it is not part of the manifest the broker enforces. See api/manifests/setup.go.
+connector: linear
+variants:
+  - variant: oauth_app
+    title: Sign in with your own Linear OAuth application
+    secret:
+      asks: "the client secret of your Linear OAuth application (its Client ID goes in --client-id)"
+      where: "Linear Settings > API > OAuth applications > your application"
+      link: { label: "linear.app/settings/api", url: "https://linear.app/settings/api" }
+    steps:
+      - text: In Linear, open Settings > API and create a new OAuth application. Give it a name (people see it as the author of comments and changes it makes) and a developer URL.
+        link: { label: "linear.app/settings/api/applications/new", url: "https://linear.app/settings/api/applications/new" }
+      - text: Paste this gateway's callback URL exactly as a Callback URL, and save.
+        show: callback
+      - text: Copy the application's Client ID and Client Secret.
+      - text: On the broker host, set the client secret with this command, putting the Client ID in place of CLIENT_ID; paste the secret when it asks (it is read from standard input and never passes through this page).
+        show: app_secret_command
+      - text: Choose Test the sign-in below and authorize the application for your workspace. It asks for the scopes the connection's ceiling needs, read alone for a read-only connection (Linear itself then refuses every change), or read,write for comments, state, assignee, label and reaction changes.
+        show: scopes
+      - text: "Uploaded files: linear.upload.download needs no further scope and is off until the broker host's operator turns downloads on for this connection (kelso-broker ceiling apply with files: read). Files are fetched from uploads.linear.app with this connection's credential, as Linear documents (checked 2026-12); kelso never asks Linear for signed file URLs. A file can be downloaded through an issue when the issue references its URL: in the description, in one of its first 50 attachments, or in one of the first 100 comments Linear returns in creation order (Linear doesn't document the direction, so in a longer thread some comments are not searched, and a file referenced only there is refused). That proves the URL appears in the issue, not that the file was uploaded to the issue's team: a URL pasted into the issue from elsewhere in the workspace is downloadable through it. A file referenced in the description counts as the issue creator's, although anyone who may edit the description can add it. Files whose names hold ';', '\\' or a %XX escape are not listed and can't be downloaded."
+    after: Linear returns here after you authorize the application. The connection then shows your workspace as its account and its health turns ok. Linear rotates the application's refresh token on every renewal; the broker keeps only the newest.
+    troubleshooting:
+      - when: no_return
+        text: "Linear showed its own error page and never came back here. A page about the redirect URI means the application's Callback URLs don't hold this gateway's callback URL: add it in the application's settings and save. A page saying the client is unknown means the Client ID is wrong."
+        link: { label: "linear.app/settings/api", url: "https://linear.app/settings/api" }
+      - when: redirect_uri_mismatch
+        text: "Linear says the redirect URI is not one of the application's Callback URLs. Add this gateway's callback URL exactly, save, and start the sign-in again."
+        link: { label: "linear.app/settings/api", url: "https://linear.app/settings/api" }
+      - when: oauth_redirect_mismatch
+        text: "Linear refused the code because it was issued for another redirect URI. The application's Callback URLs must hold this gateway's callback URL exactly as shown in step 1."
+        link: { label: "linear.app/settings/api", url: "https://linear.app/settings/api" }
+      - when: oauth_client_rejected
+        text: "Linear refused the application's credentials: the client secret doesn't belong to this Client ID, or it was rotated. Copy the Client ID and the current Client Secret from the application's page and enter them again in step 2."
+        link: { label: "linear.app/settings/api", url: "https://linear.app/settings/api" }
+      - when: oauth_code_rejected
+        text: "The service did not accept the authorization code: it expired (sign-in answers are good for a few minutes), it was used already, or it was issued to another sign-in. Start the sign-in again and finish it in one go."
+      - when: access_denied
+        text: "You chose Cancel on Linear's page, so nothing changed. Start the sign-in again and authorize the application for your workspace."
+      - when: invalid_scope
+        text: "Linear refused a scope the sign-in asked for. Start the sign-in again; if it persists, the connection's ceiling asks for a scope this connector version doesn't know."
+      - when: scopes_missing
+        text: "Linear granted read only, so changes will be refused. If the connection should write, start the sign-in again and authorize read and write."
+  - variant: api_key
+    title: Paste a Linear personal API key
+    secret:
+      asks: "a Linear personal API key (lin_api_…)"
+      where: "Linear Settings > Security & access > Personal API keys"
+      link: { label: "linear.app/settings/account/security", url: "https://linear.app/settings/account/security" }
+    steps:
+      - text: In Linear, open Settings > Security & access, and under Personal API keys create a new key. Give it a label, and limit it to the teams the connection may reach if your workspace offers that.
+        link: { label: "linear.app/settings/account/security", url: "https://linear.app/settings/account/security" }
+      - text: Copy the key (lin_api_…); Linear shows it once.
+      - text: Paste the key below, or set it on the broker host with this command (the key on standard input), which is safer.
+        show: token_command
+      - text: "Uploaded files: linear.upload.download needs no further scope and is off until the broker host's operator turns downloads on for this connection (kelso-broker ceiling apply with files: read). Files are fetched from uploads.linear.app with this connection's credential, as Linear documents (checked 2026-12); kelso never asks Linear for signed file URLs. A file can be downloaded through an issue when the issue references its URL: in the description, in one of its first 50 attachments, or in one of the first 100 comments Linear returns in creation order (Linear doesn't document the direction, so in a longer thread some comments are not searched, and a file referenced only there is refused). That proves the URL appears in the issue, not that the file was uploaded to the issue's team: a URL pasted into the issue from elsewhere in the workspace is downloadable through it. A file referenced in the description counts as the issue creator's, although anyone who may edit the description can add it. Files whose names hold ';', '\\' or a %XX escape are not listed and can't be downloaded."
+    after: The broker checks the key with Linear's viewer query and the connection shows your workspace as its account. The key acts as you, with your access in every team you belong to, writes included. The broker still refuses every change on a read-only connection, but for a read-only connection prefer the OAuth application with the read scope, or a key Linear limits to read access, so that Linear refuses changes too.

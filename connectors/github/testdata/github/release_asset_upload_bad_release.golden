@@ -1,0 +1,17 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.release: does not match the pattern ^[1-9][0-9]*$"
+  },
+  "input": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "name": "widgets",
+    "owner": "kelso-test",
+    "release": "v1.0"
+  },
+  "op": "github.release.asset.upload@1",
+  "requests": []
+}

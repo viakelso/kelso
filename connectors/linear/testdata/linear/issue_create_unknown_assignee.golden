@@ -1,0 +1,61 @@
+{
+  "args": {
+    "assignee": "00000000-0000-4000-8004-000000000004",
+    "team": "ENG",
+    "title": "x"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.assignee: not a user of the workspace (linear.user.list)"
+  },
+  "input": {
+    "assignee": "00000000-0000-4000-8004-000000000004",
+    "team": "ENG",
+    "title": "x"
+  },
+  "op": "linear.issue.create@1",
+  "requests": [
+    {
+      "body": {
+        "operationName": "Team",
+        "query": "query Team($team: String!) {\nteams(filter: {key: {eq: $team}}, first: 1) { nodes { id key name description } } }",
+        "variables": {
+          "team": "ENG"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "Users",
+        "query": "query Users($first: Int!, $after: String) {\nusers(first: $first, after: $after) { nodes { id name displayName email active } pageInfo { hasNextPage endCursor } } }",
+        "variables": {
+          "first": 100
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Open an issue in Linear team ENG: \"x\"",
+  "targets": {
+    "assignee": [
+      "00000000-0000-4000-8004-000000000004"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

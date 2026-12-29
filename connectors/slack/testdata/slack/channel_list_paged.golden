@@ -1,0 +1,47 @@
+{
+  "args": {
+    "limit": 1
+  },
+  "input": {
+    "limit": 1
+  },
+  "op": "slack.channel.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "id": "C0KELSOGEN",
+          "is_member": true,
+          "kind": "public",
+          "name": "general"
+        }
+      ],
+      "next": "kc1.ATHXzzZNFFU-_eENchiUmsUrlkT5aqfHMO7sly31Hi7OfA"
+    },
+    {
+      "complete": true,
+      "items": [
+        {
+          "id": "C0KELSOFIN",
+          "is_member": true,
+          "kind": "private",
+          "name": "finance"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.list?exclude_archived=true&limit=1&types=public_channel%2Cprivate_channel"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.list?cursor=1&exclude_archived=true&limit=1&types=public_channel%2Cprivate_channel"
+    }
+  ],
+  "summary": "List Slack channels of work"
+}

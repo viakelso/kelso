@@ -1,0 +1,44 @@
+{
+  "args": {
+    "chat_id": -1001000000099,
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "the bot is not a member of the chat",
+    "status": 403
+  },
+  "input": {
+    "chat_id": -1001000000099,
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "op": "telegram.document.send@1",
+  "preview": {
+    "risk_notes": [
+      "Everyone in the chat can download the file, and Telegram notifies them."
+    ],
+    "text": "Send a file to Telegram chat -1001000000099: \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=report.txt; name=document\r\nContent-Type: text/plain\r\n\r\nnightly report: all green\n\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/form-data; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 403,
+      "url": "https://api.telegram.org/sendDocument?chat_id=-1001000000099"
+    }
+  ],
+  "summary": "Send a file to Telegram chat -1001000000099",
+  "targets": {
+    "chat_id": [
+      "-1001000000099"
+    ]
+  }
+}

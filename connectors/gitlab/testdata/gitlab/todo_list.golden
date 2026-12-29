@@ -1,0 +1,36 @@
+{
+  "input": {},
+  "op": "gitlab.todo.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "action": "mentioned",
+          "author": "drive-by",
+          "body": "@kelso-gl can you check the docs?",
+          "created_at": "2026-01-11T10:00:00.000Z",
+          "id": 8002,
+          "project_id": 42,
+          "state": "pending",
+          "target": {
+            "id": 5002,
+            "iid": 2,
+            "state": "opened",
+            "title": "Docs typo"
+          },
+          "target_type": "Issue",
+          "updated_at": "2026-01-11T10:00:00.000Z"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/todos?per_page=20"
+    }
+  ],
+  "summary": "List the GitLab account's to-dos (state –, project –, action –)"
+}

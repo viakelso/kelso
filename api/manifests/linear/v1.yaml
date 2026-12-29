@@ -1,0 +1,826 @@
+# Linear connector manifest, major 1 (09 Manifest). The Go side is connectors/linear.
+# Schema: api/manifests/manifest.schema.json; Go types: pkg/manifest. `make generate` writes v1.json, which is what
+# the gateway and the broker load.
+#
+# Linear has one API, GraphQL, at one URL: every op sends POST /graphql. Reads are read_post routes and writes plain
+# POST routes of the same path, so the route alone does not tell a query from a mutation. Every route therefore pins
+# its op's fixed documents (`documents`: the hash of each normalized query text, pkg/manifest.DocumentHash), and the
+# broker refuses, before anything is sent, a request on the route whose body is not one of them (09 Tier 3, GraphQL
+# document pins). A read grant, which a read-only ceiling lets through, so can't carry a mutation even from a
+# compromised gateway (04). Op code sends only the fixed documents of connectors/linear: TestDocuments checks that
+# every read sends a query and every write one mutation with its one root field, and TestManifestDocuments that each
+# route pins exactly the documents its op sends (and its watch's poll query). The GraphQL tier (raw documents from
+# callers, classified without a schema) has its own rules, in the `graphql` section below.
+#
+# Read-only connections: the broker's pin enforces a read-only ceiling, and the service can enforce it too. Connect
+# a read-only OAuth connection with the scope `read` alone (the first scope entry), so that Linear itself refuses a
+# mutation (FORBIDDEN). A personal API key always carries its user's full rights: for a read-only connection prefer
+# OAuth with `read`, or create the key with Linear's read-only permission.
+#
+# Targets are names: a team by its key ("ENG"), an issue by its identifier ("ENG-123"). Ops that address an issue
+# carry the computed target team (the identifier's key), and check before they write, or before they return what
+# they read, that the issue still belongs to that team: Linear keeps resolving an identifier after its team's key
+# changed, which would otherwise let a rule on the new key be bypassed through the old identifier.
+#
+# Field maps: titles, descriptions, comment bodies, team, state and label names are free text (anyone who can edit a
+# team can rename its states and labels). Authors are the issue's creator and the comment's author. People's names
+# and addresses are pii.
+#
+# Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
+# slots and fence entries with `kelso connections refresh`)
+#   1.14.0 Issue creation (09 Issue creation): linear.issue.create and linear.team.get.
+#   1.13.0 Item versions (23 Item versions): item.version_order on every watch kind, identity.version on the item reads.
+#   1.12.0 Field updates (09 Field updates): linear.issue.update. The estimate is not among the fields: the issue reads
+#          don't carry it, so a retry couldn't tell it set.
+#   1.11.0 Cut lists say so (09 Catalog conventions). Pinned documents change: upgrade the gateway and the broker together.
+#   1.10.0 Links between items: linear.issue.attachment.list.
+#   1.9.0  Sub-issues: linear.issue.children.list; issues carry parent. Pinned documents change: upgrade the gateway and
+#          the broker together.
+#   1.8.0  Connection settings (09 Connection settings): max_items.
+#   1.7.0  Uploads: linear.file.upload, with the file host linear-storage. The signed header names come from Linear's upload
+#          guide; a header Linear signs that headers.request lacks fails the call before any byte is sent.
+#   1.6.0  Tier 2r: Linear's hosted MCP server, with the connection's own credential as a bearer token.
+#   1.5.0  GraphQL tier (31 Classify).
+#   1.4.1  Watch cadence max_s leaves room under the caps (lint watch_cadence_cap).
+#   1.4.0  Writes read through declared reads (linear.comment.get), so an approval's one grant is the mutation's and each
+#          write route pins its mutation only. Upgrade gateways, then brokers.
+#   1.3.0  Rate groups of calls: calls and polls share one bucket. The gateway and the broker upgrade together.
+#   1.2.0  File downloads (25 Files): linear.issue.uploads and linear.upload.download.
+id: linear
+version: 1.14.0
+contract: 1
+title: Linear
+
+auth:
+  variants:
+    # An OAuth application, authorised at the broker. Linear issues refresh tokens for OAuth apps and rotates them on
+    # every refresh: the answer carries a new refresh token and the old one stops working, so the broker must store
+    # the new one before it uses the new access token (commit-before-use). Linear documents its scope parameter as a
+    # comma-separated list, so a scope set is one entry (the broker joins entries with spaces): "read" for a
+    # read-only connection, "read,write" for one that writes. The broker drops an entry another requested entry
+    # covers, so asking for both, or for none (all), sends "read,write" alone, never "read read,write". Linear's token answer gives the granted scopes
+    # space-separated ("read write"; apps made before December 2023 get an array).
+    - id: oauth_app
+      kind: oauth2
+      oauth:
+        authorize_url: https://linear.app/oauth/authorize
+        token_url: https://api.linear.app/oauth/token
+        client_auth: post
+        pkce: S256
+        refresh: true
+        scopes: ["read", "read,write"]
+      header: { name: Authorization, scheme: Bearer }
+    # A personal API key (lin_api_…), entered sealed. Linear takes it in the Authorization header without a scheme.
+    - id: api_key
+      kind: header
+      header: { name: Authorization }
+
+# Identity probe (06 Identity probe): a POST of the fixed viewer query. Linear documents only POST for its GraphQL
+# endpoint, and CSRF-protected GraphQL servers refuse a GET without a preflight header, which an Authorization
+# header is not. The account is the organization and the user, ids that survive renames.
+account:
+  probe:
+    method: POST
+    path: /graphql
+    body:
+      operationName: KelsoViewer
+      query: "query KelsoViewer { viewer { id name organization { id name } } }"
+  id: [/data/viewer/organization/id, /data/viewer/id]
+  label: /data/viewer/organization/name
+
+fence:
+  default: ["https://api.linear.app/", "https://mcp.linear.app/mcp"]
+  oauth: ["https://api.linear.app/oauth/token"]
+
+partitions: { field: team }
+
+# One group for calls and polls. Linear limits requests per hour per user and, separately, the summed complexity of
+# the queries (points an hour), and refuses a single query over 10 000 points. Complexity is static: 0.1 point a
+# field, 1 an object, a connection multiplies its children by first/last (default 50). Rate-limited answers are
+# HTTP 429 with code RATELIMITED, Retry-After in seconds and X-RateLimit-*-Reset in epoch milliseconds (the
+# connector reads both; polls back off on the 429 and Retry-After).
+rate_groups:
+  api:
+    rps: 0.33
+    assumption: >-
+      Linear's documented limits (linear.app/developers/rate-limiting, 2026-12): an OAuth application acting for a
+      user gets 5 000 requests and 2 000 000 complexity points an hour, an API key 2 500 requests and 3 000 000
+      points. 0.33 requests per second is 1 188 an hour, below both request limits. Complexity: the issue poll
+      (50 issues with 10 labels and one history entry) is about 1 400 points a page and the comment poll (100
+      comments) about 500, so polls at the full poll share (594 requests an hour) stay under 850 000 points. A busy poll
+      makes 2 requests (the page and the empty one after it), so four sources at their caps (12 issue polls or 60
+      comment or notification polls an hour each, 2 requests a poll) fit the poll share and need under 250 000 points (a
+      notification page of 100, each with its issue, team, actor and comment, is about 600 points, close to a
+      comment page's). The inbox takes no arguments, but sources are per chain root: on a shared connection every
+      chain root that watches the inbox has its own source polling the same inbox, and each counts against
+      sources_at_cap like a team source. The heaviest op
+      page (linear.issue.list, up to 100 issues with 50 labels) is about 7 000 points, so calls alone at the full
+      rate could reach the complexity budget before the request limit: then Linear answers RATELIMITED and calls
+      and polls back off; complexity, not requests, is the binding limit for heavy issue listings.
+    poll_share: 0.5
+    sources_at_cap: 4
+    # Linear counts requests an hour: the bucket calls and polls share at the broker holds 100 (about 5 minutes of
+    # the rate), so a few writes in a row (two requests each) and paged reads go through on an idle connection.
+    burst: 100
+
+headers:
+  request: [Accept, Cache-Control, Content-Disposition, X-Goog-Content-Length-Range]
+  response:
+    - Retry-After
+    - X-RateLimit-Requests-Limit
+    - X-RateLimit-Requests-Remaining
+    - X-RateLimit-Requests-Reset
+    - X-Complexity
+
+# GraphQL tier (1.5.0; 31 Classify). Linear's API is GraphQL only (POST /graphql), so there is no raw HTTP tier.
+# The credential is injected as for every op (an OAuth token as Bearer, an API key bare). A query is a read unless
+# a root is sensitive (webhooks, which carry their signing secret, integrations and API keys); a mutation is a write,
+# classified by the patterns below or else unknown. The broker reads a document of queries only that names no
+# sensitive root as a read too, so queries run under a read-only raw ceiling. The pinned queries (sent exactly,
+# white space aside):
+#   linear.graphql.viewer: query Viewer { viewer { id name email organization { id name } } }
+#   linear.graphql.assigned_issues: query AssignedIssues { viewer { assignedIssues(first: 50, filter: { state: { type: { nin: ["completed", "canceled"] } } }) { nodes { id identifier title url priority updatedAt state { name type } team { key } } } } }
+#   linear.graphql.notifications: query Notifications { notifications(first: 50) { nodes { id type readAt createdAt } } }
+graphql:
+  path: /graphql
+  sensitive_roots: [webhooks, webhook, integrations, integration, apiKeys]
+  rate_group: api
+  queries:
+    - { id: linear.graphql.viewer, document: "sha256:8602ea55edee19fbfff5e00b39853e32fac53c85fc71dd616219edbadc3ffaff" }
+    - { id: linear.graphql.assigned_issues, document: "sha256:d65502dc4668e6650528a866d4bd01c22004492aa0b9382a825dbb8fc4f847a3" }
+    - { id: linear.graphql.notifications, document: "sha256:bee824812abc3105a4ca5a806267a3a4e4c8cf4a298811206804ecf2412dbce4" }
+
+patterns:
+  # Deletions and archiving first (the first pattern that matches wins).
+  - { id: linear.mutation.destroy, match: { graphql: { type: mutation, roots: ["*Delete", "*Archive"] } },
+      as: { kind: write, risk: 3, effects: [destructive] } }
+  - { id: linear.mutation.comment, match: { graphql: { type: mutation, roots: [commentCreate, commentUpdate] } },
+      as: { kind: write, risk: 3, effects: [outward] } }
+  - { id: linear.mutation.reaction, match: { graphql: { type: mutation, roots: [reactionCreate] } },
+      as: { kind: write, risk: 2, effects: [outward] } }
+  - { id: linear.mutation.issue_create, match: { graphql: { type: mutation, roots: [issueCreate] } },
+      as: { kind: write, risk: 3, effects: [outward] } }
+  - { id: linear.mutation.issue, match: { graphql: { type: mutation, roots: [issueUpdate, issueAddLabel,
+      issueRemoveLabel] } }, as: write }
+  - { id: linear.mutation.notification, match: { graphql: { type: mutation, roots: [notificationUpdate,
+      notificationMarkReadAll] } }, as: write }
+
+  # Tier 2r: tools of Linear's remote MCP server, by name. Deletions and comments first.
+  - { id: linear.mcp.delete, match: { mcp: { tool: ["delete_*", "retire_*"] } },
+      as: { kind: write, risk: 3, effects: [destructive] } }
+  - { id: linear.mcp.comment, match: { mcp: { tool: ["save_comment", "create_comment"] } },
+      as: { kind: write, risk: 3, effects: [outward] } }
+  - { id: linear.mcp.read, match: { mcp: { tool: ["get_*", "list_*", "search_*", "extract_images"] } }, as: read }
+  - { id: linear.mcp.write, match: { mcp: { tool: ["save_*", "create_*", "update_*"] } }, as: write }
+
+# Tier 2r (31 Custom MCP servers): Linear's remote MCP server, on the connection's own credential as a bearer token.
+mcp:
+  url: https://mcp.linear.app/mcp
+  header: { name: Authorization, scheme: Bearer }
+
+# Sizing setting (09 Connection settings): a count from 1 up with a plain default and no upper bound; a change is
+# a widening (config no fence template uses).
+config:
+  - name: max_items
+    description: "The most labels one labels update adds, and the most it removes, and the most one field update or new issue sets, from 1 up."
+    pattern: "^[1-9][0-9]*$"
+    default: "20"
+
+limits:
+  max_request_bytes: 262144
+  max_response_bytes: 4194304
+
+# File downloads (25 Files). Files uploaded to Linear are on uploads.linear.app, and Linear documents
+# that they take the same Authorization header as the API (linear.app/developers/file-storage-authentication,
+# checked 2026-12): the download's first hop is on that host with the credential (cred: inject), and it follows
+# no redirect. The connector never sends public-file-urls-expire-in (it would make every file URL in Linear's answers
+# a signed bearer link); headers.request allows Accept only, so no grant can carry it.
+files:
+  hosts:
+    - { id: linear-uploads, host: uploads.linear.app, slot: default, cred: inject,
+        note: "Linear's own file storage; Linear documents sending the API's Authorization header there" }
+    # Uploads (1.7.0): fileUpload's signed upload URL on Google Cloud Storage, a bearer link for one file: no token.
+    - { id: linear-storage, host: storage.googleapis.com, slot: default, cred: none,
+        note: "signed upload URLs from Linear's fileUpload mutation; no token is sent" }
+  max_hops: 0
+  max_upload_bytes: 104857600 # uploads (1.7.0): the gateway's ceiling for any file; Linear's own limit applies
+  max_bytes: 26214400
+
+ops:
+  # --- teams and their workflow states, labels and members ---
+  - id: linear.team.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        read_post: true
+        documents:
+          - sha256:1631bf00dbe84aa661e413ff6fd9c14de4a78293a57f84f198bd24ae197ccd14 # Teams
+    identity: { type: linear.team, list: /items, id: /id }
+    content:
+      free_text: ["items[*].name", "items[*].description"]
+      scope: { team: "items[*].key" }
+
+  # One team by its key: linear.issue.create reads the team's id and name with it.
+  - id: linear.team.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        read_post: true
+        documents:
+          - sha256:eca8499e08fda935e29b367d9a15f7cfdba9811bf99c941f19e9913c50695c2a # Team
+    identity: { type: linear.team, id: /id }
+    content:
+      free_text: [name, description]
+      scope: { team: key }
+
+  - id: linear.state.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        read_post: true
+        documents:
+          - sha256:250707896b5c16e162d8e003bc27b110f3802d35b3ee7d85cde7859585e27786 # WorkflowStates
+    identity: { type: linear.state, list: /items, id: /id }
+    content:
+      free_text: ["items[*].name"]
+      scope: { team: team }
+
+  - id: linear.label.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        read_post: true
+        documents:
+          - sha256:8dc80830e7ecaf4f7ca68764a8833ebec099eb380416155cb8c3807ef920632d # IssueLabels
+    identity: { type: linear.label, list: /items, id: /id }
+    content:
+      free_text: ["items[*].name"]
+      scope: { team: team }
+
+  - id: linear.user.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        read_post: true
+        documents:
+          - sha256:602ef33e05962b4ec9408217245254783ba251c72fe0908cb9030393fe29966f # Users
+    identity: { type: linear.user, list: /items, id: /id }
+    content:
+      free_text: ["items[*].name", "items[*].display_name"]
+      pii: { "items[*].name": person, "items[*].display_name": person, "items[*].email": email }
+
+  # --- issues ---
+  - id: linear.issue.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        read_post: true
+        documents:
+          - sha256:b338afcaf44d34f80d4c6e7679fed1480631074eefb9fafd0b74a552f0181456 # Issues
+          - sha256:b325b7753146460d612ed064db0499a053e69c02e88568c6bfb64f7330c2395a # KelsoIssuesChanged
+    identity: { type: linear.issue, list: /items, id: /id }
+    content:
+      free_text: ["items[*].title", "items[*].description", "items[*].state.name", "items[*].labels[*].name"]
+      authors: { "items[*].title": "items[*].creator.id", "items[*].description": "items[*].creator.id" }
+      pii: { "items[*].assignee.name": person, "items[*].creator.name": person }
+      scope: { team: team }
+
+  - id: linear.issue.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        read_post: true
+        documents:
+          - sha256:c91d3af6019494bf8bfbdd99debd272fa1796e52f7390364c1122679da6f30b9 # Issue
+    identity: { type: linear.issue, id: /id, version: /updated_at, version_order: time }
+    content:
+      free_text: [title, description, state.name, "labels[*].name"]
+      authors: { title: creator.id, description: creator.id }
+      pii: { assignee.name: person, creator.name: person }
+      scope: { team: team }
+
+  # An issue's direct sub-issues, without their description and labels (linear.issue.get reads one whole). A
+  # sub-issue of another team is withheld (omitted), so the page is the parent's team's (scope team).
+  - id: linear.issue.children.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        read_post: true
+        documents:
+          - sha256:57686630d080dcaebddb4894150cac9437bfbf073883ee0d47901de67ee3c240 # IssueChildren
+    identity: { type: linear.issue, list: /items, id: /id }
+    content:
+      free_text: ["items[*].title", "items[*].state.name"]
+      authors: { "items[*].title": "items[*].creator.id" }
+      pii: { "items[*].assignee.name": person, "items[*].creator.name": person }
+      scope: { team: team }
+
+  # An issue's attachments (1.10.0): links to other services' items. An integration's attachment carries the
+  # external item's text (a pull request's title, written by anyone who may edit it there), not its creator's, and
+  # nothing in the answer tells such text from a person's own, so none has an author: never trusted, as Jira's
+  # remote links.
+  - id: linear.issue.attachment.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        read_post: true
+        documents:
+          - sha256:1de42d1d963e50e21274edd3c67ad3f1fc277110a384cfff85114ba8656cbc86 # IssueAttachments
+    identity: { type: linear.attachment, list: /items, id: /id }
+    content:
+      free_text: ["items[*].url", "items[*].title", "items[*].subtitle", "items[*].source_type"]
+      pii: { "items[*].creator.name": person }
+      scope: { team: team }
+
+  - id: linear.comment.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        read_post: true
+        documents:
+          - sha256:f8b3d3e5881976df66d700b5ef6fdd458b3167ffedcf1ff40c4b3f42539a8c46 # IssueComments
+          - sha256:0c12e8a0117b7a76d68b7f260ad35e58d138f75f90e35ad24f897514ddfc69d6 # KelsoCommentsCreated
+          - sha256:6cf9a4ee3dfb3958a64c1a3d3f58550addafaac8de284e0bd1410fa79c8e9eee # TeamComments
+    identity: { type: linear.comment, list: /items, id: /id }
+    content:
+      free_text: ["items[*].body"]
+      authors: { "items[*].body": "items[*].user.id" }
+      pii: { "items[*].user.name": person }
+      scope: { team: "items[*].team" }
+
+  # One comment of an issue, by id; a comment on another issue is not_found. The reaction's check reads it.
+  - id: linear.comment.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        read_post: true
+        documents:
+          - sha256:fd023c946f966ad0b9f76d2c7c39f87e1fd86852b7c3ec139518461ccfa1e22f # Comment
+    identity: { type: linear.comment, id: /id, version: /updated_at, version_order: time }
+    content:
+      free_text: [body]
+      authors: { body: user.id }
+      pii: { user.name: person }
+      scope: { team: team }
+
+  # --- the account: its user and its notifications ---
+  # linear.viewer.get reads the credential's own user and workspace (the identity probe's ids, with names): no
+  # targets, as it reads nothing else. On a shared connection this is the connecting account's own name and email
+  # address, shown to every principal the policy allows the op. The user writes its own names (attributed to its
+  # id, so a trusted account reading itself doesn't taint); the workspace name is its admins' and stays
+  # unattributed.
+  - id: linear.viewer.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        read_post: true
+        documents:
+          - sha256:f1c4bbf52969a2b20fcc9f47d27da21fbcc399d50cd26c442c7b24041538b3cb # Viewer
+    identity: { type: linear.user, id: /id }
+    content:
+      free_text: [name, display_name, organization.name]
+      authors: { name: id, display_name: id }
+      pii: { name: person, display_name: person, email: email }
+
+  # linear.notification.list is the account's inbox across every team it can see, so it has no team or issue
+  # target: a policy that allows by team doesn't allow it (a target rule fails closed), and allowing it shows the
+  # titles and comment text of every team the account follows. Team-scoped data rules and locks apply to each item
+  # through scope.team; a notification that is not about an issue names no team and is withheld, never returned
+  # unscoped (connectors/linear notification.go). On a shared connection this is the connecting account's private
+  # inbox, shown to every principal the policy allows the op. A title is its issue's creator's and a comment body
+  # its comment's author's (comment.user), not the notification's actor, who only caused it: a reaction's actor
+  # reacted to someone else's comment. A comment without a user (an integration's) stays unattributed. `complete`
+  # is false whenever the page held a notification that is not about an issue, which a real inbox often does.
+  - id: linear.notification.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        read_post: true
+        documents:
+          - sha256:b1b74c2ae0a800194555fdec960d3766d1b0e84389b32867be49f9c1bd873e9e # KelsoNotificationsReceived
+          - sha256:0925f29620a27f2e1fe81e98ae620d0f47f39ee2570ffce22b15619b1b8a5473 # Notifications
+    identity: { type: linear.notification, list: /items, id: /id }
+    content:
+      free_text: ["items[*].title", "items[*].comment.body"]
+      authors: { "items[*].title": "items[*].creator", "items[*].comment.body": "items[*].comment.user" }
+      pii: { "items[*].actor.name": person }
+      scope: { team: "items[*].team" }
+
+  # --- common writes ---
+  # Each write first reads the issue (its id, its team's current key and, for a reaction, that the comment is on it)
+  # and refuses before writing when the identifier's team is not the issue's team: wire is multi. The reads are
+  # declared reads (reads: linear.issue.get, and linear.comment.get for a reaction), never the write's own requests,
+  # so an approval's grant is the mutation's, and each write route pins its mutation only (1.4.0; 1.3.0 pinned the
+  # IssueRef and CommentRef queries there too). Rollout: upgrade gateways, then brokers.
+  # A new issue: one issueCreate, bound exactly (wire single). Risk 3, as a comment: everyone who can see the team's
+  # issues reads it, and a mention in it notifies people.
+  - id: linear.issue.create
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    bind: [team, assignee]
+    reads: [linear.team.get, linear.label.list, linear.user.list]
+    routes:
+      - method: POST
+        path: /graphql
+        documents:
+          - sha256:f2a53d4a74f8653b7047a45051737ec82b4fa8529bafd2204bf35e4ce12a2b8b # IssueCreate
+    content:
+      free_text: [title, description, state.name, "labels[*].name"]
+      authors: { title: creator.id, description: creator.id }
+      pii: { assignee.name: person, creator.name: person }
+      scope: { team: team }
+
+  - id: linear.comment.create
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    bind: [issue]
+    reads: [linear.issue.get]
+    routes:
+      - method: POST
+        path: /graphql
+        documents:
+          - sha256:38cb466d37bfc4d4693903aee3cb3c07d8dab12c1a898127081059f960135561 # CommentCreate
+    content:
+      free_text: [body]
+      authors: { body: user.id }
+
+  # The field update (1.12.0): reads the issue (preview and Run) and sends one issueUpdate of only the fields that
+  # differ; state and assignee it sets are targets, as for state.update and assignee.update. Closing through a
+  # completed or canceled state is an ordinary change of the issue, as state.update.
+  # Risk 3, as a comment: the title and the description are free text everyone who can see the issue reads, and a
+  # mention in them notifies people.
+  - id: linear.issue.update
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink, untrusted_content]
+    wire: multi
+    idempotency: natural
+    bind: [issue]
+    covers: [linear.issue.get]
+    reads: [linear.issue.get, linear.state.list, linear.label.list, linear.user.list]
+    routes:
+      - method: POST
+        path: /graphql
+        documents:
+          - sha256:1d37823f267aa4ed5892556764fcbcba74f8296c1f4394d617757e3538b9b8a2 # IssueUpdate
+    content:
+      free_text: [issue.title, issue.description, issue.state.name, "issue.labels[*].name"]
+      authors: { issue.title: issue.creator.id, issue.description: issue.creator.id }
+
+  - id: linear.issue.state.update
+    version: 1
+    kind: write
+    risk: 2
+    effects: []
+    wire: multi
+    idempotency: natural
+    bind: [issue, state]
+    covers: [linear.issue.get]
+    reads: [linear.issue.get]
+    routes:
+      - method: POST
+        path: /graphql
+        documents:
+          - sha256:c9c37385730f2d522c12121e9be0f1986618dc98a60d2a6c4221f6d7914f2313 # IssueSetState
+    content:
+      free_text: [title, state.name, "labels[*].name"]
+      authors: { title: creator.id }
+
+  - id: linear.issue.assignee.update
+    version: 1
+    kind: write
+    risk: 2
+    effects: []
+    wire: multi
+    idempotency: natural
+    bind: [issue, assignee]
+    covers: [linear.issue.get]
+    reads: [linear.issue.get]
+    routes:
+      - method: POST
+        path: /graphql
+        documents:
+          - sha256:d159c0f6e4d7e3644aff63ccb1ac0225398f5a363e694264d70124ee041d419f # IssueSetAssignee
+    content:
+      free_text: [title, state.name, "labels[*].name"]
+      authors: { title: creator.id }
+
+  - id: linear.issue.labels.update
+    version: 1
+    kind: write
+    risk: 2
+    effects: []
+    wire: multi
+    idempotency: natural
+    bind: [issue]
+    covers: [linear.issue.get]
+    reads: [linear.issue.get]
+    routes:
+      - method: POST
+        path: /graphql
+        documents:
+          - sha256:4e0e0c1963de287a363a4e3e0c96fe5096120e1990e74e96e6ef64f57696eb1f # IssueSetLabels
+    content:
+      free_text: [title, state.name, "labels[*].name"]
+      authors: { title: creator.id }
+
+  - id: linear.reaction.create
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: multi
+    idempotency: at_most_once
+    bind: [issue, comment]
+    reads: [linear.comment.get, linear.issue.get]
+    routes:
+      - method: POST
+        path: /graphql
+        documents:
+          - sha256:5c360d47b56a4c20b71798683cf555127be195c07b5d2c6b63a7acafbc656a81 # ReactionCreate
+
+  # --- uploaded files ---
+  # The upload URLs an issue references: in its description, an attachment's url, or one of its newest 100 comments.
+  # The metadata step of linear.upload.download. Names are free text by whoever wrote the reference.
+  - id: linear.issue.uploads
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        read_post: true
+        documents:
+          - sha256:8db705896128e335dae9848e24eb1eb396a0fc72e2a4e8bb307db47cd7f44a7b # IssueUploads
+    identity: { type: linear.issue, id: /id }
+    content:
+      free_text: ["uploads[*].name"]
+      authors: { "uploads[*].name": "uploads[*].author" }
+      scope: { team: team }
+
+  # Downloads an upload referenced from the issue (25 Per connector). Metadata step: linear.issue.uploads; binding is
+  # metadata (the URL must be one the issue references). File step: the URL's path on uploads.linear.app, with the
+  # credential. Linear gives no size, type or version of an upload.
+  - id: linear.upload.download
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    transfer: download
+    reads: [linear.issue.uploads]
+    routes:
+      - { method: GET, path: "/{org}/{file}/{name+}", host: linear-uploads, file: true }
+    bind: [org, file, name]
+    file:
+      binding: metadata
+    identity: { type: linear.issue, id: /file/item/id }
+    content:
+      free_text: [file.name, content.text]
+      authors: { file.name: file.author, content.text: file.author }
+      # The call's team (kit.FileResult.target, filled by the gateway from the descriptor), so a data rule or
+      # injection mode scoped to the team applies to the file's name and text.
+      scope: { team: target.team }
+
+  # Uploads a staged file to an issue (1.7.0; connectors/linear/upload.go). The issue is resolved by the
+  # declared read; then fileUpload (a signed upload URL), the bytes by PUT to that URL on linear-storage (no token;
+  # its path and query passed unchanged, with the headers Linear signed), then attachmentCreate, or commentCreate
+  # with the comment and the file's link. bind: issue, as for every write; no request carries it as a route
+  # parameter, so the card shows it as bound by dh (25 Approvals, the destination).
+  - id: linear.file.upload
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    bind: [issue]
+    reads: [linear.issue.get]
+    routes:
+      - method: POST
+        path: /graphql
+        documents:
+          - sha256:80dce6164728d51c4bcc9c47871637ebc4b4fab7ed6b981dab41035efb49bc45 # FileUpload
+          - sha256:d2b5fb9628c47b5d435cb5de41d4a75fdc296a117850d62fce3b2bff4d78be51 # AttachmentCreate
+          - sha256:e5779b7cffb09cb07a0835c44e5d24de87983d5e7c359c0e018b15ff355edbde # UploadComment
+      - { method: PUT, path: "/{bucket}/{object+}", host: linear-storage, upload: true, query: signed }
+    content:
+      free_text: [attachment.title, comment.body]
+      authors: { comment.body: comment.user.id }
+
+# Watch kinds (09 Watch specs, 23 Per connector). The read_post routes of linear.issue.list and linear.comment.list
+# pin the two poll queries.
+#   - linear.issue.changed: issues of one team updated after $since, archived and trashed ones included (a trashed
+#     issue is a deletion), oldest change first (sort ascending, explicit), 50 a page, paged forward with
+#     after/endCursor. 50 a page, not 250: the per-query complexity of 250 issues with 10 labels and one history
+#     entry is about 7 000 points (limit 10 000 a query), and at the group's poll rate it would exceed the hourly
+#     complexity budget (see the rate group's assumption).
+#   - linear.comment.created: comments on one team's issues created after $since. Linear has one comment order,
+#     createdAt newest first, and no ascending sort for comments, so the poll asks for the last 100 (the oldest after
+#     $since) and pages toward newer ones with before/startCursor: the pages are ascending as a whole, each newest
+#     first. The newest page's startCursor makes one more request that returns an empty page, whose startCursor is
+#     null and ends the poll.
+#   - linear.notification.received: the account's notifications created after $since, archived ones included (an
+#     inbox cleared within a poll still reports what arrived), paged like the comments (last 100, before/startCursor,
+#     orderBy createdAt): Linear's notification order is the same createdAt, newest first. No arguments: the inbox is
+#     the credential's own. Only issue notifications become events; the category "mentions" is
+#     notification.mentioned (comment class), every other category notification.updated (activity), so the source's
+#     cap is the comment class's. Two assumptions to confirm against Linear (the fake can't show either): each
+#     notification is a new row with its own createdAt (if Linear coalesced new activity into an unread
+#     notification in place, only updatedAt would move and this kind would miss it; the switch is then to updatedAt
+#     for the filter and the version, skipping read, archive and snooze bumps), and a row's createdAt is within
+#     overlap_s (5 s) of its insertion, since Linear fans notifications out asynchronously and a later insert
+#     behind the cursor would be missed.
+#   $since is DateTimeOrDuration! (non-null), so start_s gives a new source's first poll a value (now minus start_s).
+#   All filters are exclusive (gt), so the cursors say exclusive: true. requests_per_poll is 2 for each: a poll that
+#   finds anything follows a non-null page token once more. Every placeholder is a whole string value in `variables`,
+#   never in the query text.
+watches:
+  linear.issue.changed:
+    op: linear.issue.list@1
+    subject:
+      id: "Linear's issue UUID (id), not the identifier"
+      args: { issue: /identifier }
+      ops:
+        - linear.issue.get
+        - linear.comment.list
+        - linear.comment.create
+        - linear.issue.update
+        - linear.issue.state.update
+        - linear.issue.assignee.update
+        - linear.issue.labels.update
+        - linear.reaction.create
+    request:
+      method: POST
+      path: /graphql
+      body:
+        operationName: KelsoIssuesChanged
+        query: >-
+          query KelsoIssuesChanged($team: String!, $since: DateTimeOrDuration!, $after: String) {
+          issues(filter: {team: {key: {eq: $team}}, updatedAt: {gt: $since}}, first: 50, after: $after,
+          includeArchived: true, sort: [{updatedAt: {order: Ascending}}]) { nodes { id identifier title description
+          url priority dueDate createdAt updatedAt completedAt canceledAt archivedAt trashed team { key }
+          state { id name type } assignee { id name } creator { id name } labels(first: 10) { nodes { id name } }
+          parent { id identifier team { key } } history(first: 1) { nodes { createdAt actor { id name } fromState { type } toState { type }
+          fromStateId toStateId fromAssigneeId toAssigneeId fromTitle toTitle updatedDescription fromPriority
+          toPriority fromDueDate toDueDate fromEstimate toEstimate fromProjectId toProjectId fromCycleId toCycleId
+          fromParentId toParentId addedLabelIds removedLabelIds archived trashed } } }
+          pageInfo { hasNextPage endCursor } } }
+        variables: { team: "{args.team}", since: "{cursor.since}", after: "{cursor.page}" }
+    cursor: { kind: since, from: "/data/issues/nodes/*/updatedAt", overlap_s: 5, start_s: 60, exclusive: true }
+    item: { list: /data/issues/nodes, id: /id, version: /updatedAt, version_order: time, deleted: /trashed }
+    pages: { style: cursor, next: /data/issues/pageInfo/endCursor, max: 8 }
+    cadence: { min_s: 30, default_s: 120, max_s: 294 }
+    events:
+      issue.created: activity
+      issue.updated: activity
+      issue.closed: activity
+      issue.reopened: activity
+      issue.deleted: activity
+    deletions: true
+    requests_per_poll: 2
+    rate_group: api
+
+  linear.comment.created:
+    op: linear.comment.list@1
+    subject:
+      id: "Linear's comment UUID (id)"
+      args: { issue: /issue, comment: /id }
+      ops:
+        - linear.reaction.create
+    request:
+      method: POST
+      path: /graphql
+      body:
+        operationName: KelsoCommentsCreated
+        query: >-
+          query KelsoCommentsCreated($team: String!, $since: DateTimeOrDuration!, $before: String) {
+          comments(filter: {issue: {team: {key: {eq: $team}}}, createdAt: {gt: $since}}, last: 100,
+          before: $before, orderBy: createdAt) { nodes { id body url createdAt updatedAt user { id name }
+          issue { id identifier team { key } } } pageInfo { hasPreviousPage startCursor } } }
+        variables: { team: "{args.team}", since: "{cursor.since}", before: "{cursor.page}" }
+    cursor: { kind: since, from: "/data/comments/nodes/*/createdAt", overlap_s: 5, start_s: 60, exclusive: true }
+    item: { list: /data/comments/nodes, id: /id, version: /createdAt, version_order: fixed }
+    pages: { style: cursor, next: /data/comments/pageInfo/startCursor, max: 4 }
+    cadence: { min_s: 20, default_s: 30, max_s: 54 }
+    events:
+      issue.commented: comment
+    requests_per_poll: 2
+    rate_group: api
+
+  linear.notification.received:
+    op: linear.notification.list@1
+    subject:
+      id: "Linear's notification UUID (id); the args address the issue it is about"
+      args: { issue: /issue }
+      ops:
+        - linear.issue.get
+        - linear.comment.list
+        - linear.comment.create
+        - linear.issue.update
+        - linear.issue.state.update
+        - linear.issue.assignee.update
+        - linear.issue.labels.update
+        - linear.reaction.create
+    request:
+      method: POST
+      path: /graphql
+      body:
+        operationName: KelsoNotificationsReceived
+        query: >-
+          query KelsoNotificationsReceived($since: DateTimeOrDuration!, $before: String) {
+          notifications(filter: {createdAt: {gt: $since}}, last: 100, before: $before, includeArchived: true,
+          orderBy: createdAt) { nodes { id type category createdAt updatedAt readAt archivedAt snoozedUntilAt
+          actor { id name } ... on IssueNotification { reactionEmoji issue { id identifier title url team { key }
+          creator { id } } comment { id body user { id } } } } pageInfo { hasPreviousPage startCursor } } }
+        variables: { since: "{cursor.since}", before: "{cursor.page}" }
+    cursor: { kind: since, from: "/data/notifications/nodes/*/createdAt", overlap_s: 5, start_s: 60, exclusive: true }
+    item: { list: /data/notifications/nodes, id: /id, version: /createdAt, version_order: fixed }
+    pages: { style: cursor, next: /data/notifications/pageInfo/startCursor, max: 4 }
+    cadence: { min_s: 20, default_s: 30, max_s: 60 }
+    events:
+      notification.mentioned: comment
+      notification.updated: activity
+    requests_per_poll: 2
+    rate_group: api

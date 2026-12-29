@@ -1,0 +1,1269 @@
+{
+  "account": {
+    "probe": {
+      "mail": true
+    }
+  },
+  "auth": {
+    "variants": [
+      {
+        "id": "password",
+        "kind": "password"
+      }
+    ]
+  },
+  "config": [
+    {
+      "description": "The IMAP server's host name.",
+      "name": "imap_host",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+    },
+    {
+      "default": "993",
+      "description": "The IMAP server's port.",
+      "name": "imap_port",
+      "pattern": "^[1-9][0-9]{0,4}$"
+    },
+    {
+      "default": "implicit",
+      "description": "implicit (TLS from the first byte, port 993) or starttls (a required upgrade, port 143).",
+      "name": "imap_tls"
+    },
+    {
+      "description": "The submission server's host name; without one the connection can't send.",
+      "name": "smtp_host",
+      "optional": true,
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+    },
+    {
+      "default": "465",
+      "description": "The submission server's port.",
+      "name": "smtp_port",
+      "pattern": "^[1-9][0-9]{0,4}$"
+    },
+    {
+      "default": "implicit",
+      "description": "implicit (port 465) or starttls (a required upgrade, port 587).",
+      "name": "smtp_tls"
+    },
+    {
+      "description": "sha256/<base64 of the server certificate's SPKI hash>: replaces the system roots (a Bridge or home server).",
+      "name": "tls_pin",
+      "optional": true
+    },
+    {
+      "description": "The login of the IMAP and SMTP servers.",
+      "name": "login"
+    },
+    {
+      "description": "The sender addresses this connection may send as, comma-separated; default the login.",
+      "name": "from",
+      "optional": true
+    },
+    {
+      "description": "The folder limit: comma-separated folder names, each optionally ending in * for its subfolders; default every folder.",
+      "name": "folders",
+      "optional": true
+    },
+    {
+      "description": "The drafts folder, where the server marks none.",
+      "name": "drafts_folder",
+      "optional": true
+    },
+    {
+      "description": "The sent folder, where the server marks none.",
+      "name": "sent_folder",
+      "optional": true
+    },
+    {
+      "description": "The trash folder, where the server marks none.",
+      "name": "trash_folder",
+      "optional": true
+    },
+    {
+      "default": "on",
+      "description": "on: a sent message is appended to the sent folder; off where the server files submitted mail itself.",
+      "name": "save_sent"
+    },
+    {
+      "default": "4",
+      "description": "The IMAP sessions the broker holds for this connection, from 1 up.",
+      "name": "max_sessions",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    {
+      "default": "8",
+      "description": "Seconds the broker waits for a TCP connect to the IMAP or submission server, from 1 up; a server that doesn't answer in time is refused endpoint_unreachable.",
+      "name": "connect_timeout",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    {
+      "default": "12",
+      "description": "Seconds a credential check waits for one server's sign-in, connect included, from 1 up; Check now waits 25 s (the gateway's --check-timeout) for both servers together.",
+      "name": "sign_in_timeout",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    {
+      "default": "100",
+      "description": "The most messages one list, search, draft list or conversation returns, the message ids a summary's references lists, and the references a reply names, from 1 up; larger pages make larger responses.",
+      "name": "max_items",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    {
+      "default": "200000",
+      "description": "The longest body one read returns, and one message written may have, in characters, from 1 up; a read asks for less (20000 by default), never more.",
+      "name": "max_body_chars",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    {
+      "default": "100",
+      "description": "The most recipients one message may have, in to, cc and bcc together, from 1 up; reads list as many addresses per header.",
+      "name": "max_recipients",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    {
+      "default": "25",
+      "description": "Minutes a watched folder's IMAP IDLE runs before the broker renews it, from 1 up; RFC 2177 has servers end an IDLE after 30 minutes without a command, so keep it below that; the IMAP library renews every 28 minutes on its own, so a larger value acts as 28.",
+      "name": "idle_renew",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    {
+      "description": "Intake connections: the receiving server's own authserv-id in Authentication-Results.",
+      "name": "trusted_authserv_id",
+      "optional": true
+    },
+    {
+      "description": "Intake connections: the forwarders whose mail is accepted, comma-separated: a forwarding mailbox's address (owner@gmail.com), or a domain that is wholly the owner's (example.org exact, *.example.org with its subdomains).",
+      "name": "forwarders",
+      "optional": true
+    },
+    {
+      "description": "Intake connections: the domains whose ARC set is the forwarding mailbox's provider's own (google.com, microsoft.com), comma-separated: sender_auth of a forward proven by its envelope is read from it. It proves no forward.",
+      "name": "forwarder_sealers",
+      "optional": true
+    },
+    {
+      "default": "hold",
+      "description": "Intake connections: hold (default), mark or drop mail that didn't come through a forwarder.",
+      "name": "unverified"
+    }
+  ],
+  "contract": 1,
+  "defaults": {
+    "locks": [
+      {
+        "never_pass": [
+          "otp",
+          "auth_link",
+          "auth_mail"
+        ],
+        "scope": {
+          "mailbox": "*"
+        }
+      }
+    ]
+  },
+  "fence": {
+    "default": [
+      "imap://{config.imap_host}:{config.imap_port}",
+      "submission://{config.smtp_host}:{config.smtp_port}"
+    ]
+  },
+  "files": {
+    "max_bytes": 26214400,
+    "max_hops": 0,
+    "max_upload_bytes": 26214400
+  },
+  "id": "mail",
+  "limits": {
+    "max_request_bytes": 10485760,
+    "max_response_bytes": 10485760
+  },
+  "ops": [
+    {
+      "content": {
+        "free_text": [
+          "items[*].name"
+        ]
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "mail.folder.list",
+      "identity": {
+        "id": "/name",
+        "list": "/items",
+        "type": "mail.folder"
+      },
+      "kind": "read",
+      "rate_group": "imap",
+      "risk": 1,
+      "routes": [
+        {
+          "verb": "imap.list"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].attachments[*].name": "items[*].from.address",
+          "items[*].cc[*].name": "items[*].from.address",
+          "items[*].from.name": "items[*].from.address",
+          "items[*].headers[*].value": "items[*].from.address",
+          "items[*].in_reply_to": "items[*].from.address",
+          "items[*].message_id": "items[*].from.address",
+          "items[*].references[*]": "items[*].from.address",
+          "items[*].reply_to[*].name": "items[*].from.address",
+          "items[*].subject": "items[*].from.address",
+          "items[*].to[*].name": "items[*].from.address"
+        },
+        "free_text": [
+          "items[*].subject",
+          "items[*].from.name",
+          "items[*].to[*].name",
+          "items[*].cc[*].name",
+          "items[*].reply_to[*].name",
+          "items[*].headers[*].value",
+          "items[*].message_id",
+          "items[*].in_reply_to",
+          "items[*].references[*]",
+          "items[*].attachments[*].name"
+        ],
+        "item": {
+          "fields": {
+            "from_name": "from.name"
+          },
+          "headers": "headers",
+          "keep": [
+            "from.address",
+            "date",
+            "labels"
+          ],
+          "path": "items[*]",
+          "sender": "from.address",
+          "subject": "subject"
+        },
+        "pii": {
+          "items[*].cc[*].address": "email",
+          "items[*].from.address": "email",
+          "items[*].reply_to[*].address": "email",
+          "items[*].to[*].address": "email"
+        },
+        "scope": {
+          "labels": "labels"
+        }
+      },
+      "covers": [
+        "mail.message.get"
+      ],
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "mail.message.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "mail.message"
+      },
+      "kind": "read",
+      "rate_group": "imap",
+      "risk": 1,
+      "routes": [
+        {
+          "verb": "imap.search"
+        },
+        {
+          "verb": "imap.fetch_meta"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].attachments[*].name": "items[*].from.address",
+          "items[*].cc[*].name": "items[*].from.address",
+          "items[*].from.name": "items[*].from.address",
+          "items[*].headers[*].value": "items[*].from.address",
+          "items[*].in_reply_to": "items[*].from.address",
+          "items[*].message_id": "items[*].from.address",
+          "items[*].references[*]": "items[*].from.address",
+          "items[*].reply_to[*].name": "items[*].from.address",
+          "items[*].subject": "items[*].from.address",
+          "items[*].to[*].name": "items[*].from.address"
+        },
+        "free_text": [
+          "items[*].subject",
+          "items[*].from.name",
+          "items[*].to[*].name",
+          "items[*].cc[*].name",
+          "items[*].reply_to[*].name",
+          "items[*].headers[*].value",
+          "items[*].message_id",
+          "items[*].in_reply_to",
+          "items[*].references[*]",
+          "items[*].attachments[*].name"
+        ],
+        "item": {
+          "fields": {
+            "from_name": "from.name"
+          },
+          "headers": "headers",
+          "keep": [
+            "from.address",
+            "date",
+            "labels"
+          ],
+          "path": "items[*]",
+          "sender": "from.address",
+          "subject": "subject"
+        },
+        "pii": {
+          "items[*].cc[*].address": "email",
+          "items[*].from.address": "email",
+          "items[*].reply_to[*].address": "email",
+          "items[*].to[*].address": "email"
+        },
+        "scope": {
+          "labels": "labels"
+        }
+      },
+      "covers": [
+        "mail.message.get"
+      ],
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "mail.message.search",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "mail.message"
+      },
+      "kind": "read",
+      "rate_group": "imap",
+      "risk": 1,
+      "routes": [
+        {
+          "verb": "imap.search"
+        },
+        {
+          "verb": "imap.fetch_meta"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "attachments[*].name": "from.address",
+          "body": "from.address",
+          "cc[*].name": "from.address",
+          "from.name": "from.address",
+          "headers[*].value": "from.address",
+          "hidden_text": "from.address",
+          "in_reply_to": "from.address",
+          "links[*]": "from.address",
+          "message_id": "from.address",
+          "references[*]": "from.address",
+          "reply_to[*].name": "from.address",
+          "subject": "from.address",
+          "to[*].name": "from.address"
+        },
+        "free_text": [
+          "subject",
+          "body",
+          "hidden_text",
+          "links[*]",
+          "from.name",
+          "to[*].name",
+          "cc[*].name",
+          "reply_to[*].name",
+          "headers[*].value",
+          "message_id",
+          "in_reply_to",
+          "references[*]",
+          "attachments[*].name"
+        ],
+        "item": {
+          "fields": {
+            "body": "body",
+            "from_name": "from.name",
+            "hidden_text": "hidden_text",
+            "links": "links"
+          },
+          "headers": "headers",
+          "keep": [
+            "from.address",
+            "date",
+            "labels"
+          ],
+          "path": "",
+          "sender": "from.address",
+          "subject": "subject"
+        },
+        "pii": {
+          "cc[*].address": "email",
+          "from.address": "email",
+          "reply_to[*].address": "email",
+          "to[*].address": "email"
+        },
+        "scope": {
+          "labels": "labels"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "mail.message.get",
+      "identity": {
+        "id": "/id",
+        "type": "mail.message"
+      },
+      "kind": "read",
+      "rate_group": "imap",
+      "risk": 1,
+      "routes": [
+        {
+          "verb": "imap.fetch_meta"
+        },
+        {
+          "verb": "imap.fetch_text"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].attachments[*].name": "items[*].from.address",
+          "items[*].cc[*].name": "items[*].from.address",
+          "items[*].from.name": "items[*].from.address",
+          "items[*].headers[*].value": "items[*].from.address",
+          "items[*].in_reply_to": "items[*].from.address",
+          "items[*].message_id": "items[*].from.address",
+          "items[*].references[*]": "items[*].from.address",
+          "items[*].reply_to[*].name": "items[*].from.address",
+          "items[*].subject": "items[*].from.address",
+          "items[*].to[*].name": "items[*].from.address"
+        },
+        "free_text": [
+          "items[*].subject",
+          "items[*].from.name",
+          "items[*].to[*].name",
+          "items[*].cc[*].name",
+          "items[*].reply_to[*].name",
+          "items[*].headers[*].value",
+          "items[*].message_id",
+          "items[*].in_reply_to",
+          "items[*].references[*]",
+          "items[*].attachments[*].name"
+        ],
+        "item": {
+          "fields": {
+            "from_name": "from.name"
+          },
+          "headers": "headers",
+          "keep": [
+            "from.address",
+            "date",
+            "labels"
+          ],
+          "path": "items[*]",
+          "sender": "from.address",
+          "subject": "subject"
+        },
+        "pii": {
+          "items[*].cc[*].address": "email",
+          "items[*].from.address": "email",
+          "items[*].reply_to[*].address": "email",
+          "items[*].to[*].address": "email"
+        },
+        "scope": {
+          "labels": "labels"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "mail.thread.get",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "mail.message"
+      },
+      "kind": "read",
+      "rate_group": "imap",
+      "risk": 1,
+      "routes": [
+        {
+          "verb": "imap.fetch_meta"
+        },
+        {
+          "verb": "imap.search"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "mail.changes.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "mail.message"
+      },
+      "kind": "read",
+      "rate_group": "imap",
+      "risk": 1,
+      "routes": [
+        {
+          "verb": "imap.changes"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].attachments[*].name": "items[*].from.address",
+          "items[*].cc[*].name": "items[*].from.address",
+          "items[*].from.name": "items[*].from.address",
+          "items[*].headers[*].value": "items[*].from.address",
+          "items[*].in_reply_to": "items[*].from.address",
+          "items[*].message_id": "items[*].from.address",
+          "items[*].references[*]": "items[*].from.address",
+          "items[*].reply_to[*].name": "items[*].from.address",
+          "items[*].subject": "items[*].from.address",
+          "items[*].to[*].name": "items[*].from.address"
+        },
+        "free_text": [
+          "items[*].subject",
+          "items[*].from.name",
+          "items[*].to[*].name",
+          "items[*].cc[*].name",
+          "items[*].reply_to[*].name",
+          "items[*].headers[*].value",
+          "items[*].message_id",
+          "items[*].in_reply_to",
+          "items[*].references[*]",
+          "items[*].attachments[*].name"
+        ],
+        "item": {
+          "fields": {
+            "from_name": "from.name"
+          },
+          "headers": "headers",
+          "keep": [
+            "from.address",
+            "date",
+            "labels"
+          ],
+          "path": "items[*]",
+          "sender": "from.address",
+          "subject": "subject"
+        },
+        "pii": {
+          "items[*].cc[*].address": "email",
+          "items[*].from.address": "email",
+          "items[*].reply_to[*].address": "email",
+          "items[*].to[*].address": "email"
+        },
+        "scope": {
+          "labels": "labels"
+        }
+      },
+      "covers": [
+        "mail.draft.get"
+      ],
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "mail.draft.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "mail.draft"
+      },
+      "kind": "read",
+      "rate_group": "imap",
+      "risk": 1,
+      "routes": [
+        {
+          "verb": "imap.list"
+        },
+        {
+          "verb": "imap.search"
+        },
+        {
+          "verb": "imap.fetch_meta"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "attachments[*].name": "from.address",
+          "body": "from.address",
+          "cc[*].name": "from.address",
+          "from.name": "from.address",
+          "headers[*].value": "from.address",
+          "hidden_text": "from.address",
+          "in_reply_to": "from.address",
+          "links[*]": "from.address",
+          "message_id": "from.address",
+          "references[*]": "from.address",
+          "reply_to[*].name": "from.address",
+          "subject": "from.address",
+          "to[*].name": "from.address"
+        },
+        "free_text": [
+          "subject",
+          "body",
+          "hidden_text",
+          "links[*]",
+          "from.name",
+          "to[*].name",
+          "cc[*].name",
+          "reply_to[*].name",
+          "headers[*].value",
+          "message_id",
+          "in_reply_to",
+          "references[*]",
+          "attachments[*].name"
+        ],
+        "item": {
+          "fields": {
+            "body": "body",
+            "from_name": "from.name",
+            "hidden_text": "hidden_text",
+            "links": "links"
+          },
+          "headers": "headers",
+          "keep": [
+            "from.address",
+            "date",
+            "labels"
+          ],
+          "path": "",
+          "sender": "from.address",
+          "subject": "subject"
+        },
+        "pii": {
+          "cc[*].address": "email",
+          "from.address": "email",
+          "reply_to[*].address": "email",
+          "to[*].address": "email"
+        },
+        "scope": {
+          "labels": "labels"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "mail.draft.get",
+      "identity": {
+        "id": "/id",
+        "type": "mail.draft"
+      },
+      "kind": "read",
+      "rate_group": "imap",
+      "risk": 1,
+      "routes": [
+        {
+          "verb": "imap.fetch_meta"
+        },
+        {
+          "verb": "imap.fetch_text"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "from.name": "from.address",
+          "raw": "from.address",
+          "subject": "from.address"
+        },
+        "free_text": [
+          "subject",
+          "raw",
+          "from.name",
+          "to[*].name",
+          "cc[*].name",
+          "bcc[*].name"
+        ],
+        "item": {
+          "fields": {
+            "raw": "raw"
+          },
+          "keep": [
+            "from.address"
+          ],
+          "path": "",
+          "sender": "from.address",
+          "subject": "subject"
+        },
+        "pii": {
+          "bcc[*].address": "email",
+          "cc[*].address": "email",
+          "from.address": "email",
+          "to[*].address": "email"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "mail.draft.raw.get",
+      "identity": {
+        "id": "/id",
+        "type": "mail.draft"
+      },
+      "kind": "read",
+      "rate_group": "imap",
+      "risk": 1,
+      "routes": [
+        {
+          "verb": "imap.fetch_raw"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "covers": [
+        "mail.message.get"
+      ],
+      "effects": [],
+      "flow": [],
+      "id": "mail.message.flags.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "imap",
+      "reads": [
+        "mail.message.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "verb": "imap.store_flags"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "covers": [
+        "mail.message.get"
+      ],
+      "effects": [],
+      "flow": [],
+      "id": "mail.message.move",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "imap",
+      "reads": [
+        "mail.message.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "verb": "imap.move"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "covers": [
+        "mail.message.get"
+      ],
+      "effects": [],
+      "flow": [],
+      "id": "mail.message.trash",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "imap",
+      "reads": [
+        "mail.message.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "verb": "imap.list"
+        },
+        {
+          "verb": "imap.move"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "covers": [
+        "mail.message.get"
+      ],
+      "effects": [],
+      "flow": [],
+      "id": "mail.message.untrash",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "imap",
+      "reads": [
+        "mail.message.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "verb": "imap.list"
+        },
+        {
+          "verb": "imap.move"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "effects": [],
+      "flow": [],
+      "id": "mail.draft.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "imap",
+      "risk": 2,
+      "routes": [
+        {
+          "verb": "imap.list"
+        },
+        {
+          "verb": "imap.append"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "id"
+      ],
+      "covers": [
+        "mail.draft.get"
+      ],
+      "effects": [],
+      "flow": [],
+      "id": "mail.draft.update",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "locks": [
+        {
+          "field": "id",
+          "name": "mail.draft"
+        }
+      ],
+      "rate_group": "imap",
+      "reads": [
+        "mail.draft.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "verb": "imap.status"
+        },
+        {
+          "verb": "imap.append"
+        },
+        {
+          "verb": "imap.expunge"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "id"
+      ],
+      "covers": [
+        "mail.draft.get"
+      ],
+      "effects": [
+        "destructive",
+        "irreversible"
+      ],
+      "flow": [],
+      "id": "mail.draft.delete",
+      "idempotency": "natural",
+      "kind": "write",
+      "locks": [
+        {
+          "field": "id",
+          "name": "mail.draft"
+        }
+      ],
+      "rate_group": "imap",
+      "reads": [
+        "mail.draft.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "verb": "imap.expunge"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "mail.message.send",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "imap",
+      "risk": 3,
+      "routes": [
+        {
+          "verb": "smtp.submit"
+        },
+        {
+          "verb": "imap.list"
+        },
+        {
+          "verb": "imap.append"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "id"
+      ],
+      "covers": [
+        "mail.draft.get",
+        "mail.draft.raw.get"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "mail.draft.send",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "locks": [
+        {
+          "field": "id",
+          "hold": true,
+          "name": "mail.draft"
+        }
+      ],
+      "rate_group": "imap",
+      "reads": [
+        "mail.draft.raw.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "verb": "smtp.submit"
+        },
+        {
+          "verb": "imap.list"
+        },
+        {
+          "verb": "imap.append"
+        },
+        {
+          "verb": "imap.expunge"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "id",
+        "part"
+      ],
+      "content": {
+        "authors": {
+          "content.text": "file.author",
+          "file.name": "file.author"
+        },
+        "free_text": [
+          "file.name",
+          "file.author",
+          "content.text"
+        ],
+        "pii": {
+          "file.author": "email"
+        }
+      },
+      "effects": [],
+      "file": {
+        "binding": "route"
+      },
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "mail.attachment.download",
+      "identity": {
+        "id": "/file/item/id",
+        "type": "mail.message"
+      },
+      "kind": "read",
+      "rate_group": "imap",
+      "reads": [
+        "mail.message.get"
+      ],
+      "risk": 1,
+      "routes": [
+        {
+          "file": true,
+          "verb": "imap.fetch_part"
+        }
+      ],
+      "transfer": {
+        "download": "mime_part"
+      },
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "mail.message.attach.send",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "imap",
+      "risk": 3,
+      "routes": [
+        {
+          "upload": true,
+          "verb": "smtp.submit"
+        },
+        {
+          "verb": "imap.list"
+        },
+        {
+          "upload": true,
+          "verb": "imap.append"
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "effects": [
+        "outward"
+      ],
+      "flow": [],
+      "id": "mail.draft.attach.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "imap",
+      "risk": 2,
+      "routes": [
+        {
+          "verb": "imap.list"
+        },
+        {
+          "upload": true,
+          "verb": "imap.append"
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "id"
+      ],
+      "covers": [
+        "mail.draft.get"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [],
+      "id": "mail.draft.attach.update",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "locks": [
+        {
+          "field": "id",
+          "name": "mail.draft"
+        }
+      ],
+      "rate_group": "imap",
+      "reads": [
+        "mail.draft.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "verb": "imap.status"
+        },
+        {
+          "upload": true,
+          "verb": "imap.append"
+        },
+        {
+          "verb": "imap.expunge"
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "id"
+      ],
+      "covers": [
+        "mail.message.get"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "mail.message.forward",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "imap",
+      "reads": [
+        "mail.message.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "verb": "imap.fetch_raw"
+        },
+        {
+          "verb": "smtp.submit"
+        },
+        {
+          "verb": "imap.list"
+        },
+        {
+          "verb": "imap.append"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    }
+  ],
+  "rate_groups": {
+    "imap": {
+      "assumption": "IMAP servers publish no request rate; the group runs at the connection's ceiling rate, by default 5 verbs a second, which leaves room for the user's own clients",
+      "burst": 20,
+      "ceiling_rate": true,
+      "poll_share": 0.5,
+      "rps": 5,
+      "sources_at_cap": 20
+    }
+  },
+  "title": "Mail (IMAP and SMTP)",
+  "version": "1.8.0",
+  "watches": {
+    "mail.message.received": {
+      "cadence": {
+        "default_s": 30,
+        "max_s": 50,
+        "min_s": 30
+      },
+      "cursor": {
+        "expired": [
+          410
+        ],
+        "from": "/token",
+        "kind": "token",
+        "start": {
+          "from": "/token",
+          "request": {
+            "query": {
+              "folder": "{args.folder}"
+            },
+            "verb": "imap.changes"
+          }
+        }
+      },
+      "events": {
+        "mail.received": "mail",
+        "mail.sent": "mail"
+      },
+      "item": {
+        "id": "/id",
+        "list": "/items",
+        "version": "/id",
+        "version_order": "fixed"
+      },
+      "op": "mail.changes.list@1",
+      "pages": {
+        "max": 1,
+        "style": "none"
+      },
+      "rate_group": "imap",
+      "request": {
+        "query": {
+          "folder": "{args.folder}",
+          "since": "{cursor.token}"
+        },
+        "verb": "imap.changes"
+      },
+      "requests_per_poll": 1,
+      "subject": {
+        "args": {
+          "id": "/id"
+        },
+        "id": "the message ref (folder/uidvalidity/uid)",
+        "ops": [
+          "mail.message.get"
+        ]
+      }
+    }
+  }
+}

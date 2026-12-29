@@ -1,0 +1,54 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "text": "Runbook: https://example.test/runbook",
+    "ts": "1768470000.000101"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "text": "Runbook: https://example.test/runbook",
+    "ts": "1768470000.000101"
+  },
+  "op": "slack.message.update@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "ts": "1768470000.000101"
+    }
+  ],
+  "preview": {
+    "after": "Runbook: https://example.test/runbook",
+    "risk_notes": [
+      "The message's current text is not shown: it can't be read before the decision yet. Read it with slack.message.list (this channel; the ts is the message) to compare.",
+      "Replaces the message's text for every member of the conversation; Slack marks it as edited and notifies people the new text mentions.",
+      "Contains a link: Slack may fetch it to show a preview."
+    ],
+    "text": "Edit message 1768470000.000101 in Slack channel C0KELSOGEN (current text not shown)"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "link_names": false,
+        "parse": "none",
+        "text": "Runbook: https://example.test/runbook",
+        "ts": "1768470000.000101"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.update"
+    }
+  ],
+  "summary": "Edit message 1768470000.000101 in Slack channel C0KELSOGEN: \"Runbook: https://example.test/runbook\"",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ],
+    "ts": [
+      "1768470000.000101"
+    ]
+  }
+}

@@ -1,0 +1,564 @@
+package tunnel_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+	"viakelso.com/kelso/broker/internal/store"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/broker/internal/tunnel"
+	"viakelso.com/kelso/broker/internal/tunnel/tunneltest"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/gatewayid"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/sas"
+)
+
+func TestJoin(t *testing.T) {
+	gw := tunneltest.Start(t)
+	gw.SetPending(2)
+	id, err := tunnel.NewIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := 0
+	j := &tunnel.Join{Gateway: gateway(gw), ID: id, Token: tunneltest.JoinToken, TrustBundleHash: gw.TrustBundleHash,
+		Poll: 5 * time.Millisecond, Pending: func() { pending++ }}
+	res, err := j.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending != 1 {
+		t.Fatalf("pending callback ran %d times", pending)
+	}
+	if res.BrokerID != id.BrokerID() || res.Workspace != tunneltest.Workspace || res.Group != tunneltest.Group ||
+		!gatewayid.EqualGID(res.GID, gw.GID) || !bytes.Equal(res.TrustBundle, gw.TrustBundle) {
+		t.Fatalf("joined %+v", res)
+	}
+	if reg, _, disc := gw.Counts(); reg != 3 || disc != 3 {
+		t.Fatalf("registers %d discoveries %d", reg, disc)
+	}
+	code, err := id.SAS(gw.GID, tunneltest.JoinTokenID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := sas.Derive(id.Public(), id.SealingPublic(), gw.GID, tunneltest.JoinTokenID)
+	if code != want {
+		t.Fatal("SAS differs from pkg/sas")
+	}
+	if _, err := id.TLSCertificate(res.Certificate); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestJoinRefusals(t *testing.T) {
+	gw := tunneltest.Start(t)
+	id, _ := tunnel.NewIdentity()
+	run := func(j *tunnel.Join) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := j.Run(ctx)
+		return err
+	}
+	bad := bytes.Repeat([]byte{1}, 32)
+	if err := run(&tunnel.Join{Gateway: gateway(gw), ID: id, Token: tunneltest.JoinToken, TrustBundleHash: bad}); err == nil {
+		t.Fatal("a trust bundle that doesn't match the join token was accepted")
+	}
+	if err := run(&tunnel.Join{Gateway: gateway(gw), ID: id, Token: "kelso_join_", TrustBundleHash: gw.TrustBundleHash}); !errors.Is(err, tunnel.ErrJoinToken) {
+		t.Fatalf("malformed token: %v", err)
+	}
+	// Another gateway identity pinned: the TLS binding is not signed by it, and the token is never sent.
+	reg0, _, _ := gw.Counts()
+	other := &tunnel.Gateway{URL: gw.URL, GID: bad, RootCAs: gw.RootCAs()}
+	if err := run(&tunnel.Join{Gateway: other, ID: id, Token: tunneltest.JoinToken, TrustBundleHash: gw.TrustBundleHash}); !errors.Is(err, tunnel.ErrIdentityChanged) {
+		t.Fatalf("wrong gid: %v", err)
+	}
+	gw.BreakBinding(true)
+	if err := run(&tunnel.Join{Gateway: gateway(gw), ID: id, Token: tunneltest.JoinToken, TrustBundleHash: gw.TrustBundleHash}); !errors.Is(err, tunnel.ErrBindingMissing) {
+		t.Fatalf("binding for another key: %v", err)
+	}
+	if reg, _, _ := gw.Counts(); reg != reg0 {
+		t.Fatal("the join token was sent before the gateway identity was checked")
+	}
+}
+
+func TestJoinTokenID(t *testing.T) {
+	tests := map[string]string{
+		"kelso_join_1_secret":         "join_1",
+		"kelso_join_abc9_s_e_c_r_e_t": "join_abc9",
+		"kelso_join_":                 "",
+		"kelso_join_1_":               "",
+		"kelso_join__x":               "",
+		"kelso_join_a-b_x":            "",
+		"join_1_secret":               "",
+	}
+	for tok, want := range tests {
+		got, err := tunnel.JoinTokenID(tok)
+		if got != want || (want == "") != (err != nil) {
+			t.Errorf("JoinTokenID(%q) = %q, %v", tok, got, err)
+		}
+	}
+}
+
+func FuzzJoinTokenID(f *testing.F) {
+	f.Add("kelso_join_1_secret")
+	f.Fuzz(func(t *testing.T, s string) {
+		id, err := tunnel.JoinTokenID(s)
+		if err == nil && (len(id) < 6 || len(s) > tunnel.MaxJoinTokenLen) {
+			t.Fatalf("accepted %q as %q", s, id)
+		}
+	})
+}
+
+func TestGatewayIdentityRotation(t *testing.T) {
+	gw := tunneltest.Start(t)
+	var repinned []byte
+	g := gateway(gw)
+	g.OnRotated = func(gid []byte) { repinned = gid }
+	next := gw.RotateIdentity(true)
+	conn, err := g.Dial(context.Background())
+	if err != nil {
+		t.Fatalf("a chained rotation was refused: %v", err)
+	}
+	_ = conn.Close()
+	if !gatewayid.EqualGID(repinned, next) || !gatewayid.EqualGID(g.Pinned(), next) {
+		t.Fatal("the new identity was not re-pinned")
+	}
+	gw.RotateIdentity(false)
+	if _, err := g.Dial(context.Background()); !errors.Is(err, tunnel.ErrIdentityChanged) {
+		t.Fatalf("an unchained identity change: %v", err)
+	}
+}
+
+func TestSessionHelloAndReport(t *testing.T) {
+	gw := tunneltest.Start(t)
+	b := newBroker(t, gw)
+	s := gw.Session(t)
+	h := s.Hello
+	if h.GetBrokerId() != b.joined.BrokerID || len(h.GetProtocolVersions()) != 1 || h.GetProtocolVersions()[0] != 1 ||
+		h.GetMaxInflight() != 4 || h.GetStoreMode() != "local" || len(h.GetStateDigest()) != 32 || len(h.GetManifests()) == 0 {
+		t.Fatalf("hello %v", h)
+	}
+	if s.Cert.Subject.CommonName != b.joined.BrokerID {
+		t.Fatal("the tunnel was not authenticated with the broker certificate")
+	}
+	rep := s.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetState() != nil }).GetState()
+	// The trust bundle pin was a local change; it is reported.
+	if len(rep.GetStateDigest()) != 32 || len(rep.GetChanges()) != 1 || rep.GetChanges()[0].GetId() != state.TrustBundleID {
+		t.Fatalf("report %v", rep)
+	}
+	// A local change reaches the gateway on Notify.
+	c := brokerlocal.Ceiling{Access: brokerlocal.AccessRead, Ops: []string{"*"}, Raw: brokerlocal.TierDeny,
+		MCP: brokerlocal.TierDeny, Rate: brokerlocal.Rate{RPS: 1, Burst: 1, Concurrency: 1}}
+	rec, err := b.state.LocalAddConnection(context.Background(), state.LocalConnection{Connector: "github", Major: 1,
+		Ceiling: &c, Label: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.client.Notify()
+	rep = s.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetState() != nil }).GetState()
+	if len(rep.GetChanges()) != 1 || rep.GetChanges()[0].GetId() != rec.ID || rep.GetChanges()[0].GetLabel() != "work" ||
+		rep.GetChanges()[0].GetStatus() != brokerlocal.OutcomeAppliedLocally {
+		t.Fatalf("local change report %v", rep)
+	}
+}
+
+func TestSessionExecBodies(t *testing.T) {
+	gw := tunneltest.Start(t)
+	b := newBroker(t, gw)
+	s := gw.Session(t)
+	body := make([]byte, 200<<10+17)
+	_, _ = rand.Read(body)
+	req := &brokerv1.ExecRequest{ExecId: "e1", Action: &brokerv1.ExecRequest_Http{Http: &brokerv1.HttpRequest{
+		Method: "POST", Url: "https://api.github.com/x", BodySize: uint64(len(body))}}}
+	res, got := s.Exec(t, req, body)
+	if res.GetStatus() != brokerv1.ExecResult_OK || !bytes.Equal(got, body) || !bytes.Equal(b.exec.body("e1"), body) {
+		t.Fatalf("echo: %v, %d bytes back", res, len(got))
+	}
+	// No body: no ExecBody frames.
+	res, got = s.Exec(t, &brokerv1.ExecRequest{ExecId: "e2", Action: &brokerv1.ExecRequest_Http{Http: &brokerv1.HttpRequest{
+		Method: "GET", Url: "https://api.github.com/x"}}}, nil)
+	if res.GetStatus() != brokerv1.ExecResult_OK || got != nil {
+		t.Fatal("empty body")
+	}
+	// Chunks out of order, oversize chunks, a short last chunk and an oversize body are refused.
+	send := func(f *brokerv1.GatewayFrame) {
+		if err := s.Send(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(id string, size uint64) {
+		send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Exec{Exec: &brokerv1.ExecRequest{ExecId: id,
+			Action: &brokerv1.ExecRequest_Http{Http: &brokerv1.HttpRequest{Method: "POST", BodySize: size}}}}})
+	}
+	chunk := func(id string, seq uint32, n int, last bool) {
+		send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Body{Body: &brokerv1.ExecBody{ExecId: id, Seq: seq,
+			Data: make([]byte, n), Last: last}}})
+	}
+	exec("e3", 10)
+	chunk("e3", 1, 10, true)
+	exec("e4", 100<<10)
+	chunk("e4", 0, 100<<10, true)
+	exec("e5", 10)
+	chunk("e5", 0, 5, true)
+	exec("e6", 11<<20)
+	for _, id := range []string{"e3", "e4", "e5", "e6"} {
+		r, _ := s.Result(t, id)
+		if r.GetStatus() != brokerv1.ExecResult_REFUSED || r.GetRefusal() != grant.RefusalRequestMismatch {
+			t.Fatalf("%s: %v", id, r)
+		}
+	}
+	// Cancel before the body is complete: never dispatched.
+	exec("e7", 10)
+	send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Cancel{Cancel: &brokerv1.Cancel{ExecId: "e7"}}})
+	if r, _ := s.Result(t, "e7"); r.GetStatus() != brokerv1.ExecResult_FAILED {
+		t.Fatalf("cancelled: %v", r)
+	}
+	if b.exec.body("e3") != nil || b.exec.body("e7") != nil {
+		t.Fatal("a refused or cancelled request was executed")
+	}
+}
+
+func TestSessionInflightLimit(t *testing.T) {
+	gw := tunneltest.Start(t)
+	b := newBroker(t, gw)
+	b.exec.block = make(chan struct{})
+	s := gw.Session(t)
+	for i := range 5 {
+		id := string(rune('a' + i))
+		if err := s.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Exec{Exec: &brokerv1.ExecRequest{ExecId: id,
+			Action: &brokerv1.ExecRequest_Http{Http: &brokerv1.HttpRequest{Method: "GET"}}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, _ := s.Result(t, "e"); r.GetRefusal() != grant.RefusalRateLimited || r.GetRetryAfterMs() == 0 {
+		t.Fatalf("over max_inflight: %v (every rate_limited refusal carries a wait)", r)
+	}
+	close(b.exec.block)
+	for _, id := range []string{"a", "b", "c", "d"} {
+		if r, _ := s.Result(t, id); r.GetStatus() != brokerv1.ExecResult_OK {
+			t.Fatalf("%s: %v", id, r)
+		}
+	}
+}
+
+func TestSessionChangeProposals(t *testing.T) {
+	gw := tunneltest.Start(t)
+	b := newBroker(t, gw)
+	s := gw.Session(t)
+	s.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetState() != nil })
+	rec, err := b.state.LocalAddConnection(context.Background(), state.LocalConnection{Connector: "github", Major: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An OAuth app secret put over the tunnel must be sealed to this broker like any credential.
+	if err := s.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Change{Change: &brokerv1.ChangeProposal{
+		ChangeId: "chg_1", Kind: brokerv1.ChangeProposal_CREDENTIAL, ConnectionId: rec.ID, Slot: brokerlocal.SlotApp,
+		Sealed: []byte("sealed")}}}); err != nil {
+		t.Fatal(err)
+	}
+	rep := s.Next(t, func(f *brokerv1.BrokerFrame) bool {
+		return f.GetState() != nil && len(f.GetState().GetChanges()) > 0 &&
+			f.GetState().GetChanges()[len(f.GetState().GetChanges())-1].GetChangeId() == "chg_1"
+	}).GetState()
+	o := rep.GetChanges()[len(rep.GetChanges())-1]
+	if o.GetStatus() != brokerlocal.OutcomeRefused || o.GetCode() != brokerlocal.CodeSealMismatch {
+		t.Fatalf("app put over the tunnel: %v", o)
+	}
+}
+
+func TestKeysetOverTunnel(t *testing.T) {
+	gw := tunneltest.Start(t)
+	b := newBroker(t, gw)
+	s := gw.Session(t)
+	s.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetState() != nil }) // the session is attached
+	// A grant names a kid the broker doesn't know: Refresh asks the gateway, which answers with the next keyset.
+	doc := gw.NextKeyset(t, time.Now().Add(-time.Minute))
+	kid := gw.GrantKey.Kid
+	go func() {
+		f := s.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetKeysetRequest() != nil })
+		if f.GetKeysetRequest().GetUnknownKid() != kid {
+			t.Error("keyset request names another kid")
+		}
+		_ = s.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Keyset{Keyset: &brokerv1.Keyset{Document: doc}}})
+	}()
+	if !b.keys.Refresh(context.Background(), kid) {
+		t.Fatal("the next keyset was not accepted")
+	}
+	// The previous rotation was 40 days earlier: no alert.
+	if a := b.keys.Alerts(); len(a) != 0 {
+		t.Fatalf("alerts %v", a)
+	}
+	// An early rotation is accepted with an alert.
+	doc = gw.NextKeyset(t, time.Now())
+	if err := s.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Keyset{Keyset: &brokerv1.Keyset{Document: doc}}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return hasKey(b.keys.Keyset(), gw.GrantKey.Kid) })
+	if a := b.keys.Alerts(); len(a) != 1 || a[0] != tunnel.AlertRotationEarly {
+		t.Fatalf("alerts %v", a)
+	}
+	// The keyset that only drops the previous key after its overlap is no rotation: no second alert.
+	doc = gw.PruneKeyset(t, time.Now())
+	if err := b.keys.Accept(doc); err != nil {
+		t.Fatalf("pruned keyset: %v", err)
+	}
+	if a := b.keys.Alerts(); len(a) != 0 {
+		t.Fatalf("alerts after the pruned keyset %v", a)
+	}
+	// The keyset survives a restart.
+	k2, err := tunnel.NewKeys(b.st, b.joined.TrustBundle, nil)
+	if err != nil || !hasKey(k2.Keyset(), gw.GrantKey.Kid) {
+		t.Fatal("accepted keyset not persisted")
+	}
+	// The early rotation is kept locally too, not only in the Health frame that goes to the gateway.
+	if la := k2.LocalAlerts(); len(la) != 1 || la[0].Alert != tunnel.AlertRotationEarly || la[0].Seq == 0 {
+		t.Fatalf("local alerts %+v", la)
+	}
+}
+
+// Every keyset the gateway sends reaches the broker's log and OnKeyset (the change log): an accepted one with its
+// hashes and alert, a rejected one at most once a minute.
+func TestKeysetEventsAreLocal(t *testing.T) {
+	gw := tunneltest.Start(t)
+	b := newBroker(t, gw)
+	gw.Session(t)
+	k, err := tunnel.NewKeys(b.st, b.joined.TrustBundle, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	var events []tunnel.KeysetEvent
+	k.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	k.OnKeyset = func(ev tunnel.KeysetEvent) { events = append(events, ev) }
+	for range 2 { // the first rotation is on schedule (the bundle's keyset is 40 days old), the second early
+		if err := k.Accept(gw.NextKeyset(t, time.Now())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(events) != 2 || events[0].Alert != "" || !strings.Contains(logs.String(), "grant keyset rotated") {
+		t.Fatalf("on-schedule rotation: %+v\n%s", events, logs.String())
+	}
+	events = events[1:]
+	if len(events) != 1 || events[0].Alert != tunnel.AlertRotationEarly || len(events[0].Next) != 32 ||
+		len(events[0].Prev) != 32 ||
+		!strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), tunnel.AlertRotationEarly) {
+		t.Fatalf("early rotation: %+v\n%s", events, logs.String())
+	}
+	if k.Accept([]byte("not a keyset")) == nil || k.Accept([]byte("not a keyset either")) == nil {
+		t.Fatal("a malformed keyset was accepted")
+	}
+	if len(events) != 2 || events[1].Alert != tunnel.AlertKeysetRejected || events[1].Next != nil ||
+		!strings.Contains(logs.String(), "level=ERROR") {
+		t.Fatalf("rejected keysets: %+v\n%s", events, logs.String())
+	}
+	if la := k.LocalAlerts(); len(la) != 2 || la[1].Alert != tunnel.AlertKeysetRejected {
+		t.Fatalf("local alerts %+v", la)
+	}
+}
+
+// An accepted keyset's change log entry commits with the pin: when it can't be written, the keyset is not pinned.
+// Rejected keysets, which a gateway can send at will, never push an early rotation out of the local alerts.
+func TestKeysetTraceIsKept(t *testing.T) {
+	gw := tunneltest.Start(t)
+	b := newBroker(t, gw)
+	gw.Session(t)
+	now := time.Now()
+	k, err := tunnel.NewKeys(b.st, b.joined.TrustBundle, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := k.Keyset().Seq
+	fail := errors.New("change log unavailable")
+	var logged []tunnel.KeysetEvent
+	k.LogAccepted = func(_ *store.Tx, ev tunnel.KeysetEvent) error {
+		if fail != nil {
+			return fail
+		}
+		logged = append(logged, ev)
+		return nil
+	}
+	doc := gw.NextKeyset(t, now)
+	if err := k.Accept(doc); !errors.Is(err, fail) || k.Keyset().Seq != seq {
+		t.Fatalf("a keyset pinned without its change log entry: %v (seq %d → %d)", err, seq, k.Keyset().Seq)
+	}
+	fail = nil
+	if err := k.Accept(doc); err != nil || len(logged) != 1 || k.Keyset().Seq == seq {
+		t.Fatalf("retry: %v %+v", err, logged)
+	}
+	if err := k.Accept(gw.NextKeyset(t, now)); err != nil || len(logged) != 2 || logged[1].Alert != tunnel.AlertRotationEarly {
+		t.Fatalf("early rotation: %v %+v", err, logged)
+	}
+	for range 40 {
+		now = now.Add(time.Minute + time.Second)
+		_ = k.Accept([]byte("garbage"))
+	}
+	la := k.LocalAlerts()
+	if len(la) > 32 || !slices.ContainsFunc(la, func(a tunnel.KeysetAlert) bool { return a.Alert == tunnel.AlertRotationEarly }) {
+		t.Fatalf("local alerts after 40 rejections: %d, early rotation kept: %v", len(la),
+			slices.ContainsFunc(la, func(a tunnel.KeysetAlert) bool { return a.Alert == tunnel.AlertRotationEarly }))
+	}
+}
+
+func hasKey(ks grant.Keyset, kid string) bool {
+	for _, k := range ks.Keys {
+		if k.Kid == kid {
+			return true
+		}
+	}
+	return false
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not reached")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestReconnectAndDrain(t *testing.T) {
+	gw := tunneltest.Start(t)
+	b := newBroker(t, gw)
+	s := gw.Session(t)
+	s.Drop()
+	s = gw.Session(t)
+	if r, _ := s.Exec(t, &brokerv1.ExecRequest{ExecId: "after-drop", Action: &brokerv1.ExecRequest_Http{
+		Http: &brokerv1.HttpRequest{Method: "GET"}}}, nil); r.GetStatus() != brokerv1.ExecResult_OK {
+		t.Fatal("no executions after a reconnect")
+	}
+	// Drain: the running execution finishes and its result is delivered, then the broker reconnects.
+	b.exec.block = make(chan struct{})
+	if err := s.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Exec{Exec: &brokerv1.ExecRequest{ExecId: "slow",
+		Action: &brokerv1.ExecRequest_Http{Http: &brokerv1.HttpRequest{Method: "GET"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	<-b.exec.started
+	<-b.exec.started
+	if err := s.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Drain{Drain: &brokerv1.Drain{DeadlineMs: 5000}}}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	close(b.exec.block)
+	if r, _ := s.Result(t, "slow"); r.GetStatus() != brokerv1.ExecResult_OK {
+		t.Fatal("drain lost an in-flight result")
+	}
+	gw.Session(t)
+}
+
+func TestDropMidExecution(t *testing.T) {
+	gw := tunneltest.Start(t)
+	b := newBroker(t, gw)
+	b.exec.block = make(chan struct{})
+	s := gw.Session(t)
+	if err := s.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Exec{Exec: &brokerv1.ExecRequest{ExecId: "w",
+		Action: &brokerv1.ExecRequest_Http{Http: &brokerv1.HttpRequest{Method: "POST"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	<-b.exec.started
+	s.Drop()
+	gw.Session(t)
+	// The execution was not aborted by the drop: it runs to completion (and signs its receipt).
+	close(b.exec.block)
+	select {
+	case id := <-b.exec.done:
+		if id != "w" {
+			t.Fatal(id)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the execution did not complete after the tunnel dropped")
+	}
+}
+
+func TestBindingCheckedOnEveryConnection(t *testing.T) {
+	gw := tunneltest.Start(t)
+	b := newBroker(t, gw)
+	s := gw.Session(t)
+	gw.BreakBinding(true)
+	s.Drop()
+	_, _, d0 := gw.Counts()
+	waitFor(t, func() bool { _, _, d := gw.Counts(); return d >= d0+2 })
+	if b.client.Connected() {
+		t.Fatal("connected to a gateway whose TLS key the pinned identity didn't sign")
+	}
+	gw.BreakBinding(false)
+	gw.Session(t)
+}
+
+func TestCertificateRenewal(t *testing.T) {
+	gw := tunneltest.Start(t)
+	gw.CertLife = 6 * time.Hour // inside the renewal window from the start
+	b := newBroker(t, gw)
+	s := gw.Session(t)
+	if _, renewals, _ := gw.Counts(); renewals != 1 {
+		t.Fatalf("renewals %d", renewals)
+	}
+	if !s.Cert.NotAfter.Equal(b.certs.NotAfter()) {
+		t.Fatal("the session did not use the renewed certificate")
+	}
+}
+
+func TestIdentityFile(t *testing.T) {
+	dir := t.TempDir()
+	p := dir + "/identity.json"
+	id, _ := tunnel.NewIdentity()
+	if err := id.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := id.Save(p); err == nil {
+		t.Fatal("overwrote an identity")
+	}
+	got, err := tunnel.LoadIdentity(p)
+	if err != nil || got.BrokerID() != id.BrokerID() || !bytes.Equal(got.SealingPublic(), id.SealingPublic()) {
+		t.Fatal("round trip")
+	}
+	if !sas.VerifySealingKey(id.Public(), id.SealingPublic(), id.SealingSignature()) {
+		t.Fatal("sealing signature")
+	}
+}
+
+// Executions left running by a dropped session still count toward max_inflight on the next one, and a duplicate
+// of a running exec id gets no answer of its own.
+func TestInflightSurvivesADrop(t *testing.T) {
+	gw := tunneltest.Start(t)
+	b := newBroker(t, gw)
+	b.exec.block = make(chan struct{})
+	s := gw.Session(t)
+	get := func(s *tunneltest.Session, id string) {
+		if err := s.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Exec{Exec: &brokerv1.ExecRequest{ExecId: id,
+			Action: &brokerv1.ExecRequest_Http{Http: &brokerv1.HttpRequest{Method: "GET"}}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"a", "b", "c", "d"} {
+		get(s, id)
+		<-b.exec.started
+	}
+	get(s, "a") // duplicate of a running execution
+	s.Drop()
+	s = gw.Session(t)
+	get(s, "e")
+	if r, _ := s.Result(t, "e"); r.GetRefusal() != grant.RefusalRateLimited {
+		t.Fatalf("over max_inflight after a drop: %v", r)
+	}
+	close(b.exec.block)
+	for range 4 {
+		<-b.exec.done
+	}
+	waitFor(t, func() bool {
+		get(s, "f")
+		r, _ := s.Result(t, "f")
+		return r.GetStatus() == brokerv1.ExecResult_OK
+	})
+}

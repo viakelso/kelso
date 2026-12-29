@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "any": {
+      "description": "Any"
+    },
+    "attrs": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "description": "Attrs",
+      "type": "object"
+    },
+    "blob": {
+      "contentEncoding": "base64",
+      "description": "Blob",
+      "type": "string"
+    },
+    "by_name": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "By name",
+      "type": "object"
+    },
+    "count": {
+      "description": "Count",
+      "maximum": 127,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "kind": {
+      "description": "Kind",
+      "enum": [
+        "a",
+        "b"
+      ],
+      "type": "string"
+    },
+    "list": {
+      "description": "List",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "x": {
+            "description": "X",
+            "type": "string"
+          }
+        },
+        "required": [
+          "x"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "name": {
+      "description": "Name",
+      "maxLength": 8,
+      "minLength": 1,
+      "pattern": "^[a-z]+$",
+      "type": "string",
+      "x-kelso": [
+        "summary",
+        "target"
+      ]
+    },
+    "nested": {
+      "additionalProperties": false,
+      "description": "Nested",
+      "properties": {
+        "x": {
+          "description": "X",
+          "type": "string"
+        }
+      },
+      "required": [
+        "x"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "on": {
+      "description": "On",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "ratio": {
+      "description": "Ratio",
+      "maximum": 1.5,
+      "type": "number"
+    },
+    "secret": {
+      "description": "Secret",
+      "type": "string",
+      "writeOnly": true,
+      "x-kelso": [
+        "sensitive"
+      ]
+    },
+    "size": {
+      "description": "Size",
+      "maximum": 65535,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "tags": {
+      "description": "Tags",
+      "items": {
+        "maxLength": 3,
+        "type": "string"
+      },
+      "maxItems": 2,
+      "type": "array"
+    },
+    "when": {
+      "description": "When",
+      "format": "date-time",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "type": "object"
+}

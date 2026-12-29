@@ -1,0 +1,36 @@
+{
+  "args": {
+    "fields": "full",
+    "project": 42
+  },
+  "input": {
+    "fields": "full",
+    "project": 42
+  },
+  "op": "gitlab.project.get@1",
+  "outputs": [
+    {
+      "default_branch": "main",
+      "description": "Widgets of the kelso tests",
+      "id": 42,
+      "last_activity_at": "2026-01-14T10:00:00.000Z",
+      "name": "Widgets",
+      "path": "kelso-test/widgets",
+      "url": "https://gitlab.com/kelso-test/widgets",
+      "visibility": "private"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42"
+    }
+  ],
+  "summary": "Read GitLab project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

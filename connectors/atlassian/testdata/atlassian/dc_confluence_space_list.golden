@@ -1,0 +1,11 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "Confluence ops need an Atlassian Cloud site (<site>.atlassian.net); Confluence Data Center is not supported"
+  },
+  "input": {},
+  "op": "atlassian.confluence.space.list@1",
+  "requests": [],
+  "summary": "List Confluence spaces"
+}

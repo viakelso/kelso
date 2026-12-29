@@ -1,0 +1,27 @@
+{
+  "args": {
+    "user": "U0KELSOUSR"
+  },
+  "input": {
+    "user": "U0KELSOUSR"
+  },
+  "op": "slack.user.get@1",
+  "outputs": [
+    {
+      "display_name": "alice",
+      "id": "U0KELSOUSR",
+      "name": "alice",
+      "real_name": "Alice Tester",
+      "tz": "Europe/Berlin",
+      "updated": "2026-01-14T14:13:20Z"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/users.info?user=U0KELSOUSR"
+    }
+  ],
+  "summary": "Read Slack user U0KELSOUSR"
+}

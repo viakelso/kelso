@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.deliver: must be one of metadata, inline, handle"
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000001",
+    "deliver": "path",
+    "file_id": "kelsofile00000000000000001"
+  },
+  "op": "mattermost.file.download@1",
+  "requests": []
+}

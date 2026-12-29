@@ -1,0 +1,40 @@
+{
+  "input": {},
+  "op": "github.repo.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "default_branch": "main",
+          "full_name": "kelso-test/site",
+          "id": 7710002,
+          "name": "site",
+          "owner": "kelso-test",
+          "visibility": "public"
+        },
+        {
+          "default_branch": "main",
+          "description": "Widgets service",
+          "full_name": "kelso-test/widgets",
+          "id": 7710001,
+          "name": "widgets",
+          "owner": "kelso-test",
+          "visibility": "private"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/user/repos?per_page=30"
+    }
+  ],
+  "summary": "List the GitHub repositories of work"
+}

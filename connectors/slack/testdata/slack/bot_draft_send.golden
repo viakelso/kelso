@@ -1,0 +1,71 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "id": "Q0KELSO0001"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "id": "Q0KELSO0001"
+  },
+  "op": "slack.draft.send@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "ts": "1768470000.000108"
+    }
+  ],
+  "preview": {
+    "after": "Draft: the deploy moves to 16:00 <!here>",
+    "risk_notes": [
+      "Every member of the conversation can read it, and Slack notifies those it mentions.",
+      "Mentions @channel, @here or @everyone: notifies the whole channel."
+    ],
+    "text": "Send draft Q0KELSO0001 in Slack channel C0KELSOGEN now"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduledMessages.list?channel=C0KELSOGEN&limit=100"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduledMessages.list?channel=C0KELSOGEN&limit=100"
+    },
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "scheduled_message_id": "Q0KELSO0001"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.deleteScheduledMessage"
+    },
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "link_names": false,
+        "parse": "none",
+        "text": "Draft: the deploy moves to 16:00 <!here>",
+        "unfurl_links": false,
+        "unfurl_media": false
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.postMessage"
+    }
+  ],
+  "summary": "Send Slack draft Q0KELSO0001 in channel C0KELSOGEN now",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

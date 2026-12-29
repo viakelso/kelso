@@ -1,0 +1,15 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.states[0]: must be one of triage, backlog, unstarted, started, completed, canceled"
+  },
+  "input": {
+    "states": [
+      "done"
+    ],
+    "team": "ENG"
+  },
+  "op": "linear.issue.list@1",
+  "requests": []
+}

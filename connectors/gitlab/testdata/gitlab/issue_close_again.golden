@@ -1,0 +1,64 @@
+{
+  "args": {
+    "iid": 1,
+    "project": 42
+  },
+  "input": {
+    "iid": 1,
+    "project": 42
+  },
+  "op": "gitlab.issue.close@1",
+  "outputs": [
+    {
+      "assignees": [
+        {
+          "id": 7003,
+          "username": "alice-dev"
+        }
+      ],
+      "author": "kelso-gl",
+      "closed_at": "2026-01-15T09:30:00.000Z",
+      "created_at": "2026-01-10T08:00:00.000Z",
+      "description": "Steps: run `widgets serve` with an empty config file.\nExpected: a clear error.\nActual: panic.",
+      "id": 5001,
+      "iid": 1,
+      "labels": [
+        "bug"
+      ],
+      "notes": 3,
+      "project_id": 42,
+      "state": "closed",
+      "title": "Crash on start when config is empty",
+      "updated_at": "2026-01-15T09:30:00.000Z",
+      "url": "https://gitlab.com/kelso-test/widgets/-/issues/1"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "GitLab notifies the issue's participants; it can be undone by reopening it."
+    ],
+    "text": "Close issue #1 of project 42"
+  },
+  "requests": [
+    {
+      "body": {
+        "state_event": "close"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "PUT",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/1"
+    }
+  ],
+  "summary": "Close issue #1 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

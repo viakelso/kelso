@@ -1,0 +1,697 @@
+# Mail connector manifest, major 1 (09 Manifest; docs/design/32-mail.md; ADR-0060). One connection is one mailbox on
+# any IMAP server, with an optional submission server (SMTP, RFC 6409) for sending. The Go side is connectors/mail.
+# Schema: api/manifests/manifest.schema.json; Go types: pkg/manifest. `make generate` writes v1.json.
+#
+# The broker's mail transport (broker/internal/mail) runs every request: routes are verbs of pkg/mailwire, not HTTP
+# requests. The broker builds each IMAP or SMTP command from the verb's validated arguments with go-imap and
+# go-smtp; reads open their folder with EXAMINE and fetch with BODY.PEEK (reading never sets \Seen); expunges are
+# UID EXPUNGE of the named UIDs only, and a server without UIDPLUS gets none (unsupported).
+#
+# Servers. The fence holds imap://{imap_host}:{imap_port} and, when the connection has smtp_host, submission://
+# {smtp_host}:{smtp_port}. Hosts, ports, the TLS modes and the pin are connection config the owner confirms (no
+# vendor list: a mail host is the owner's choice). TLS always: implicit TLS by default (993, 465), STARTTLS
+# as a required upgrade when the TLS setting says starttls; tls_pin (sha256/<base64 SPKI hash>) replaces the system
+# roots for a server with its own certificate (Proton Mail Bridge on the broker's machine, a home server).
+#
+# Settings (config, all fixed per connection; changing one is a change the owner confirms):
+#   imap_host, imap_port (993), imap_tls (implicit | starttls)
+#   smtp_host (none: a read-only connection), smtp_port (465), smtp_tls (implicit | starttls)
+#   tls_pin            the server's SPKI hash, replacing the system roots
+#   login              the IMAP and SMTP login
+#   from               the sender addresses the connection may send as (comma-separated); default the login
+#   folders            the folder limit: comma-separated folder names, each optionally ending in * (default all)
+#   drafts_folder, sent_folder, trash_folder   when the server marks none with SPECIAL-USE (RFC 6154)
+#   save_sent          on (default): a sent message is appended to the Sent folder; off where the server files
+#                      submitted mail itself
+#   max_sessions       IMAP sessions the broker holds for the connection (default 4)
+#   connect_timeout    seconds the broker waits for a TCP connect to the IMAP or submission server (default 8)
+#   sign_in_timeout    seconds the identity probe waits for one server's sign-in, connect included (default 12)
+#   max_items          messages one list, search, draft list or conversation returns, the message ids a
+#                      summary's references lists, and the references a reply names (default 100)
+#   max_body_chars     the longest body one read returns or one message written has, in characters (default 200000)
+#   max_recipients     recipients of one message, to, cc and bcc together, and the addresses a read lists per
+#                      header (default 100)
+#   idle_renew         minutes a watched folder's IMAP IDLE runs before the broker renews it (default 25)
+#   Each count and each timeout is any whole number from 1 up: no upper bound, the owner chooses (32 Settings). The request rate is
+#   the connection ceiling's rate (rate_groups below).
+#   trusted_authserv_id, forwarders, forwarder_sealers, unverified   intake connections only (below)
+#
+# Message ids are refs: "<folder>/<uidvalidity>/<uid>". A message never changes under its ref; a ref whose
+# uidvalidity no longer matches names nothing (not_found), never another message.
+#
+# Intake (32 Forwarding-only intake). A connection with trusted_authserv_id set is an intake connection: it takes
+# only mail that came through one of the owner's forwarders, proven by the receiving server's own
+# Authentication-Results (the topmost carrying trusted_authserv_id). forwarders is comma-separated: a forwarding
+# mailbox's address (owner@gmail.com) passes mail whose SPF-verified envelope sender is that mailbox's subaddress
+# (owner+tag@gmail.com: Gmail's +caf_= and Microsoft's +SRS= forwards); a domain (example.org, exact; *.example.org
+# with its subdomains) passes mail sealed by it with arc=pass and an inbound verdict in its set, or DKIM-signed by it
+# with an SPF-verified envelope sender in it, so a domain entry is for a domain whose every server is the owner's,
+# never a shared provider's. forwarder_sealers names the domains whose ARC set is the forwarder's own for a forward
+# proven by its envelope (google.com for Gmail): sender_auth is read only from such a set. Other mail follows unverified: hold (default; withheld from reads and events), mark
+# (delivered, flagged forwarded: unverified) or drop (withheld and counted). The settings gate every folder of the
+# connection; a dedicated mailbox with access read, folders INBOX and no smtp_host is the usual setup.
+#
+# Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
+# slots and fence entries with `kelso connections refresh`)
+#   1.8.0  Item versions (23 Item versions): item.version_order, fixed: a message never changes under its id.
+#   1.7.0  Cut lists say so (09 Catalog conventions): mail.thread.get pages, newest messages first; truncated on objects, in
+#          place of body_truncated; omitted and incomplete on every page.
+#   1.6.0  Replies take references and write the thread's chain (RFC 5322 3.6.4). On an intake connection a batch read leaves
+#          a withheld message out instead of refusing the batch.
+#   1.5.0  Message summaries carry message_id, in_reply_to and references; mail.thread.get searches by them.
+#   1.4.0  Attachments (32 Attachments): download, send, drafts and mail.message.forward. Watches use IMAP IDLE where the
+#          server has it (32 Events), with the poll as the fallback.
+#   1.3.0  forwarders takes a forwarding mailbox's address; forwarder_sealers says whose ARC set sender_auth is read from.
+#   1.2.0  connect_timeout and sign_in_timeout are settings; an unreachable server is refused endpoint_unreachable.
+#   1.1.0  Sizing settings instead of fixed caps: max_items, max_body_chars and max_recipients.
+#   1.0.0  Folders, messages, threads, changes, drafts, flags, move, trash, send, draft send, the
+#          mail.message.received watch kind and intake connections.
+id: mail
+version: 1.8.0
+contract: 1
+title: "Mail (IMAP and SMTP)"
+auth:
+  variants:
+    - id: password
+      kind: password
+account:
+  probe: { mail: true }
+config:
+  - name: imap_host
+    description: The IMAP server's host name.
+    pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+  - name: imap_port
+    description: The IMAP server's port.
+    pattern: "^[1-9][0-9]{0,4}$"
+    default: "993"
+  - name: imap_tls
+    description: "implicit (TLS from the first byte, port 993) or starttls (a required upgrade, port 143)."
+    default: implicit
+  - name: smtp_host
+    description: The submission server's host name; without one the connection can't send.
+    pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+    optional: true
+  - name: smtp_port
+    description: The submission server's port.
+    pattern: "^[1-9][0-9]{0,4}$"
+    default: "465"
+  - name: smtp_tls
+    description: "implicit (port 465) or starttls (a required upgrade, port 587)."
+    default: implicit
+  - name: tls_pin
+    description: "sha256/<base64 of the server certificate's SPKI hash>: replaces the system roots (a Bridge or home server)."
+    optional: true
+  - name: login
+    description: The login of the IMAP and SMTP servers.
+  - name: from
+    description: The sender addresses this connection may send as, comma-separated; default the login.
+    optional: true
+  - name: folders
+    description: "The folder limit: comma-separated folder names, each optionally ending in * for its subfolders; default every folder."
+    optional: true
+  - name: drafts_folder
+    description: The drafts folder, where the server marks none.
+    optional: true
+  - name: sent_folder
+    description: The sent folder, where the server marks none.
+    optional: true
+  - name: trash_folder
+    description: The trash folder, where the server marks none.
+    optional: true
+  - name: save_sent
+    description: "on: a sent message is appended to the sent folder; off where the server files submitted mail itself."
+    default: "on"
+  - name: max_sessions
+    description: The IMAP sessions the broker holds for this connection, from 1 up.
+    pattern: "^[1-9][0-9]*$"
+    default: "4"
+  - name: connect_timeout
+    description: "Seconds the broker waits for a TCP connect to the IMAP or submission server, from 1 up; a server that doesn't answer in time is refused endpoint_unreachable."
+    pattern: "^[1-9][0-9]*$"
+    default: "8"
+  - name: sign_in_timeout
+    description: "Seconds a credential check waits for one server's sign-in, connect included, from 1 up; Check now waits 25 s (the gateway's --check-timeout) for both servers together."
+    pattern: "^[1-9][0-9]*$"
+    default: "12"
+  - name: max_items
+    description: "The most messages one list, search, draft list or conversation returns, the message ids a summary's references lists, and the references a reply names, from 1 up; larger pages make larger responses."
+    pattern: "^[1-9][0-9]*$"
+    default: "100"
+  - name: max_body_chars
+    description: "The longest body one read returns, and one message written may have, in characters, from 1 up; a read asks for less (20000 by default), never more."
+    pattern: "^[1-9][0-9]*$"
+    default: "200000"
+  - name: max_recipients
+    description: "The most recipients one message may have, in to, cc and bcc together, from 1 up; reads list as many addresses per header."
+    pattern: "^[1-9][0-9]*$"
+    default: "100"
+  - name: idle_renew
+    description: "Minutes a watched folder's IMAP IDLE runs before the broker renews it, from 1 up; RFC 2177 has servers end an IDLE after 30 minutes without a command, so keep it below that; the IMAP library renews every 28 minutes on its own, so a larger value acts as 28."
+    pattern: "^[1-9][0-9]*$"
+    default: "25"
+  - name: trusted_authserv_id
+    description: "Intake connections: the receiving server's own authserv-id in Authentication-Results."
+    optional: true
+  - name: forwarders
+    description: "Intake connections: the forwarders whose mail is accepted, comma-separated: a forwarding mailbox's address (owner@gmail.com), or a domain that is wholly the owner's (example.org exact, *.example.org with its subdomains)."
+    optional: true
+  - name: forwarder_sealers
+    description: "Intake connections: the domains whose ARC set is the forwarding mailbox's provider's own (google.com, microsoft.com), comma-separated: sender_auth of a forward proven by its envelope is read from it. It proves no forward."
+    optional: true
+  - name: unverified
+    description: "Intake connections: hold (default), mark or drop mail that didn't come through a forwarder."
+    default: hold
+fence:
+  default:
+    - "imap://{config.imap_host}:{config.imap_port}"
+    - "submission://{config.smtp_host}:{config.smtp_port}"
+limits:
+  max_request_bytes: 10485760
+  max_response_bytes: 10485760
+# 1.4.0 (32 Attachments): the size caps of attachment parts. Parts stream from the IMAP server itself: no file host,
+# no path credential, no redirect. max_bytes caps one downloaded part, decoded; max_upload_bytes one staged file
+# sent. The owner narrows both per connection (ceiling max_file_bytes, files policy max_bytes).
+files:
+  max_hops: 0
+  max_bytes: 26214400
+  max_upload_bytes: 26214400
+defaults:
+  locks:
+    - { scope: { mailbox: "*" }, never_pass: [otp, auth_link, auth_mail] }
+# IMAP servers publish no request rate. One group for every verb, at each connection's ceiling rate (ceiling_rate):
+# the owner sets it per connection (default 5 a second, burst 20) and raising it is a widening the owner confirms.
+# rps and burst here are the ceiling's defaults, the assumption the lint arithmetic and the gateway's watch
+# admission use where no connection is at hand.
+rate_groups:
+  imap:
+    rps: 5
+    burst: 20
+    ceiling_rate: true
+    assumption: "IMAP servers publish no request rate; the group runs at the connection's ceiling rate, by default 5 verbs a second, which leaves room for the user's own clients"
+    poll_share: 0.5
+    sources_at_cap: 20
+ops:
+  - id: mail.folder.list
+    version: 1
+    rate_group: imap
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    wire: single
+    routes:
+      - { verb: imap.list }
+    identity: { type: mail.folder, list: /items, id: /name }
+    content:
+      free_text: ["items[*].name"]
+  - id: mail.message.list
+    version: 1
+    rate_group: imap
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    covers: [mail.message.get]
+    routes:
+      - { verb: imap.search }
+      - { verb: imap.fetch_meta }
+    identity: { type: mail.message, list: /items, id: /id }
+    content: &list_content
+      free_text:
+        - "items[*].subject"
+        - "items[*].from.name"
+        - "items[*].to[*].name"
+        - "items[*].cc[*].name"
+        - "items[*].reply_to[*].name"
+        - "items[*].headers[*].value"
+        - "items[*].message_id"
+        - "items[*].in_reply_to"
+        - "items[*].references[*]"
+        - "items[*].attachments[*].name"
+      authors:
+        "items[*].subject": "items[*].from.address"
+        "items[*].from.name": "items[*].from.address"
+        "items[*].to[*].name": "items[*].from.address"
+        "items[*].cc[*].name": "items[*].from.address"
+        "items[*].reply_to[*].name": "items[*].from.address"
+        "items[*].headers[*].value": "items[*].from.address"
+        "items[*].message_id": "items[*].from.address"
+        "items[*].in_reply_to": "items[*].from.address"
+        "items[*].references[*]": "items[*].from.address"
+        "items[*].attachments[*].name": "items[*].from.address"
+      pii:
+        "items[*].from.address": email
+        "items[*].to[*].address": email
+        "items[*].cc[*].address": email
+        "items[*].reply_to[*].address": email
+      scope: { labels: labels }
+      item:
+        path: "items[*]"
+        sender: from.address
+        subject: subject
+        headers: headers
+        keep: [from.address, date, labels]
+        fields: { from_name: from.name }
+  - id: mail.message.search
+    version: 1
+    rate_group: imap
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    covers: [mail.message.get]
+    routes:
+      - { verb: imap.search }
+      - { verb: imap.fetch_meta }
+    identity: { type: mail.message, list: /items, id: /id }
+    content: *list_content
+  - id: mail.message.get
+    version: 1
+    rate_group: imap
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    routes:
+      - { verb: imap.fetch_meta }
+      - { verb: imap.fetch_text }
+    identity: { type: mail.message, id: /id }
+    content: &get_content
+      free_text:
+        - subject
+        - body
+        - hidden_text
+        - "links[*]"
+        - from.name
+        - "to[*].name"
+        - "cc[*].name"
+        - "reply_to[*].name"
+        - "headers[*].value"
+        - message_id
+        - in_reply_to
+        - "references[*]"
+        - "attachments[*].name"
+      authors:
+        subject: from.address
+        body: from.address
+        hidden_text: from.address
+        "links[*]": from.address
+        from.name: from.address
+        "to[*].name": from.address
+        "cc[*].name": from.address
+        "reply_to[*].name": from.address
+        "headers[*].value": from.address
+        message_id: from.address
+        in_reply_to: from.address
+        "references[*]": from.address
+        "attachments[*].name": from.address
+      pii:
+        from.address: email
+        "to[*].address": email
+        "cc[*].address": email
+        "reply_to[*].address": email
+      scope: { labels: labels }
+      item:
+        path: ""
+        sender: from.address
+        subject: subject
+        headers: headers
+        keep: [from.address, date, labels]
+        fields: { body: body, hidden_text: hidden_text, links: links, from_name: from.name }
+  - id: mail.thread.get
+    version: 1
+    rate_group: imap
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    routes:
+      - { verb: imap.fetch_meta }
+      - { verb: imap.search }
+    identity: { type: mail.message, list: /items, id: /id }
+    content:
+      free_text:
+        - "items[*].subject"
+        - "items[*].from.name"
+        - "items[*].to[*].name"
+        - "items[*].cc[*].name"
+        - "items[*].reply_to[*].name"
+        - "items[*].headers[*].value"
+        - "items[*].message_id"
+        - "items[*].in_reply_to"
+        - "items[*].references[*]"
+        - "items[*].attachments[*].name"
+      authors:
+        "items[*].subject": "items[*].from.address"
+        "items[*].from.name": "items[*].from.address"
+        "items[*].to[*].name": "items[*].from.address"
+        "items[*].cc[*].name": "items[*].from.address"
+        "items[*].reply_to[*].name": "items[*].from.address"
+        "items[*].headers[*].value": "items[*].from.address"
+        "items[*].message_id": "items[*].from.address"
+        "items[*].in_reply_to": "items[*].from.address"
+        "items[*].references[*]": "items[*].from.address"
+        "items[*].attachments[*].name": "items[*].from.address"
+      pii:
+        "items[*].from.address": email
+        "items[*].to[*].address": email
+        "items[*].cc[*].address": email
+        "items[*].reply_to[*].address": email
+      scope: { labels: labels }
+      item:
+        path: "items[*]"
+        sender: from.address
+        subject: subject
+        headers: headers
+        keep: [from.address, date, labels]
+        fields: { from_name: from.name }
+  # A folder's new messages since a token (the watch's read op): refs only, no content.
+  - id: mail.changes.list
+    version: 1
+    rate_group: imap
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    wire: single
+    routes:
+      - { verb: imap.changes }
+    identity: { type: mail.message, list: /items, id: /id }
+  - id: mail.draft.list
+    version: 1
+    rate_group: imap
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    wire: multi
+    covers: [mail.draft.get]
+    routes:
+      - { verb: imap.list }
+      - { verb: imap.search }
+      - { verb: imap.fetch_meta }
+    identity: { type: mail.draft, list: /items, id: /id }
+    content: *list_content
+  - id: mail.draft.get
+    version: 1
+    rate_group: imap
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    wire: multi
+    routes:
+      - { verb: imap.fetch_meta }
+      - { verb: imap.fetch_text }
+    identity: { type: mail.draft, id: /id }
+    content: *get_content
+  # The draft's RFC 5322 bytes, which mail.draft.send checks and sends (its declared read), and their SHA-256.
+  - id: mail.draft.raw.get
+    version: 1
+    rate_group: imap
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    wire: single
+    routes:
+      - { verb: imap.fetch_raw }
+    identity: { type: mail.draft, id: /id }
+    content:
+      free_text: [subject, raw, from.name, "to[*].name", "cc[*].name", "bcc[*].name"]
+      authors: { subject: from.address, raw: from.address, from.name: from.address }
+      pii:
+        from.address: email
+        "to[*].address": email
+        "cc[*].address": email
+        "bcc[*].address": email
+      item:
+        path: ""
+        sender: from.address
+        subject: subject
+        keep: [from.address]
+        fields: { raw: raw }
+  # Flags move a message in and out of flag-scoped data rules, like Google's labels: risk 3, covering get.
+  - id: mail.message.flags.update
+    version: 1
+    rate_group: imap
+    kind: write
+    risk: 3
+    effects: []
+    flow: []
+    wire: single
+    idempotency: natural
+    covers: [mail.message.get]
+    reads: [mail.message.get]
+    routes:
+      - { verb: imap.store_flags }
+  - id: mail.message.move
+    version: 1
+    rate_group: imap
+    kind: write
+    risk: 3
+    effects: []
+    flow: []
+    wire: single
+    idempotency: at_most_once
+    covers: [mail.message.get]
+    reads: [mail.message.get]
+    routes:
+      - { verb: imap.move }
+  - id: mail.message.trash
+    version: 1
+    rate_group: imap
+    kind: write
+    risk: 3
+    effects: []
+    flow: []
+    wire: multi
+    idempotency: at_most_once
+    covers: [mail.message.get]
+    reads: [mail.message.get]
+    routes:
+      - { verb: imap.list }
+      - { verb: imap.move }
+  - id: mail.message.untrash
+    version: 1
+    rate_group: imap
+    kind: write
+    risk: 3
+    effects: []
+    flow: []
+    wire: multi
+    idempotency: at_most_once
+    covers: [mail.message.get]
+    reads: [mail.message.get]
+    routes:
+      - { verb: imap.list }
+      - { verb: imap.move }
+  - id: mail.draft.create
+    version: 1
+    rate_group: imap
+    kind: write
+    risk: 2
+    effects: []
+    flow: []
+    wire: multi
+    idempotency: at_most_once
+    routes:
+      - { verb: imap.list }
+      - { verb: imap.append }
+  # Saves the new draft, then expunges the old UID: two steps, the new ref in the output. A server without UIDPLUS
+  # is refused before anything is saved.
+  - id: mail.draft.update
+    version: 1
+    rate_group: imap
+    kind: write
+    risk: 2
+    effects: []
+    flow: []
+    wire: multi
+    idempotency: at_most_once
+    covers: [mail.draft.get]
+    reads: [mail.draft.get]
+    bind: [id]
+    locks: [{ name: mail.draft, field: id }]
+    routes:
+      - { verb: imap.status }
+      - { verb: imap.append }
+      - { verb: imap.expunge }
+  - id: mail.draft.delete
+    version: 1
+    rate_group: imap
+    kind: write
+    risk: 3
+    effects: [destructive, irreversible]
+    flow: []
+    wire: single
+    idempotency: natural
+    covers: [mail.draft.get]
+    reads: [mail.draft.get]
+    bind: [id]
+    locks: [{ name: mail.draft, field: id }]
+    routes:
+      - { verb: imap.expunge }
+  # Sends a new plain-text message or a reply. The submission's envelope and DATA are what the grant binds; Bcc
+  # recipients go into the envelope only. Then, with save_sent on, the message is appended to the sent folder.
+  - id: mail.message.send
+    version: 1
+    rate_group: imap
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    routes:
+      - { verb: smtp.submit }
+      - { verb: imap.list }
+      - { verb: imap.append }
+  # Sends a draft as it reads now under its ref (an IMAP message never changes under its ref), to exactly the
+  # recipients the input names, which must be the draft's To, Cc and Bcc. The bytes sent are the draft's with its Bcc
+  # field removed. Then the message is saved to the sent folder (save_sent) and the draft expunged.
+  - id: mail.draft.send
+    version: 1
+    rate_group: imap
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    covers: [mail.draft.get, mail.draft.raw.get]
+    reads: [mail.draft.raw.get]
+    bind: [id]
+    locks: [{ name: mail.draft, field: id, hold: true }]
+    routes:
+      - { verb: smtp.submit }
+      - { verb: imap.list }
+      - { verb: imap.append }
+      - { verb: imap.expunge }
+  # 1.4.0 (32 Attachments): one attachment part through the file protocol. Metadata step: mail.message.get, a
+  # declared read the gateway screens, so a withheld message's parts are never fetched. File step: imap.fetch_part of
+  # that message and part under a grant with xfer mime_part; the broker decodes the part's transfer encoding as it
+  # streams it. Binding is route: the message ref and the part number name the bytes (an IMAP message never
+  # changes under its ref). The size the server lists is the encoded size, which bounds the decoded one (base64: 3
+  # bytes for 4; any other encoding: no more than it holds), so an inline request for a small part isn't refused for
+  # an unknown size (1.6.0); attachments list the encoding (base64, quoted-printable, 7bit, 8bit or binary). The cap
+  # (files.max_bytes) bounds the transfer.
+  - id: mail.attachment.download
+    version: 1
+    rate_group: imap
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    transfer: { download: mime_part }
+    reads: [mail.message.get]
+    routes:
+      - { verb: imap.fetch_part, file: true }
+    bind: [id, part]
+    file:
+      binding: route
+    identity: { type: mail.message, id: /file/item/id }
+    content:
+      free_text: [file.name, file.author, content.text]
+      authors: { file.name: file.author, content.text: file.author }
+      pii: { file.author: email }
+  # 1.4.0: a message with staged files. The op builds the envelope (the header, the text part, each file part's
+  # header); the files stream from their stages to the broker, which base64-encodes them and checks every byte
+  # against the grant before the end of the DATA or the APPEND literal. The submission and the sent copy each carry
+  # the files, each verb once.
+  - id: mail.message.attach.send
+    version: 1
+    rate_group: imap
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    routes:
+      - { verb: smtp.submit, upload: true }
+      - { verb: imap.list }
+      - { verb: imap.append, upload: true }
+  - id: mail.draft.attach.create
+    version: 1
+    rate_group: imap
+    kind: write
+    risk: 2
+    effects: [outward]
+    flow: []
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    routes:
+      - { verb: imap.list }
+      - { verb: imap.append, upload: true }
+  - id: mail.draft.attach.update
+    version: 1
+    rate_group: imap
+    kind: write
+    risk: 2
+    effects: [outward]
+    flow: []
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    covers: [mail.draft.get]
+    reads: [mail.draft.get]
+    bind: [id]
+    locks: [{ name: mail.draft, field: id }]
+    routes:
+      - { verb: imap.status }
+      - { verb: imap.append, upload: true }
+      - { verb: imap.expunge }
+  # 1.4.0: forwards a message whole, with its attachments, as a message/rfc822 part after a text part. The message
+  # is read first as mail.message.get (screened: a withheld message is never forwarded), then its exact bytes.
+  - id: mail.message.forward
+    version: 1
+    rate_group: imap
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    covers: [mail.message.get]
+    reads: [mail.message.get]
+    bind: [id]
+    routes:
+      - { verb: imap.fetch_raw }
+      - { verb: smtp.submit }
+      - { verb: imap.list }
+      - { verb: imap.append }
+watches:
+  # New mail in a folder: the token is the folder's UIDVALIDITY and the next UID (mailwire Mail polls); a new
+  # source starts from UIDNEXT (no history), and a rebuilt folder (another UIDVALIDITY) starts again with a gap. A
+  # watch of the sent folder reports mail.sent, any other folder mail.received.
+  mail.message.received:
+    op: mail.changes.list@1
+    subject:
+      id: "the message ref (folder/uidvalidity/uid)"
+      args: { id: /id }
+      ops:
+        - mail.message.get
+    request:
+      verb: imap.changes
+      query: { folder: "{args.folder}", since: "{cursor.token}" }
+    cursor:
+      kind: token
+      from: /token
+      expired: [410]
+      start: { request: { verb: imap.changes, query: { folder: "{args.folder}" } }, from: /token }
+    item: { list: /items, id: /id, version: /id, version_order: fixed }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 30, default_s: 30, max_s: 50 }
+    events:
+      mail.received: mail
+      mail.sent: mail
+    requests_per_poll: 1
+    rate_group: imap

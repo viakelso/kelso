@@ -1,0 +1,68 @@
+{
+  "args": {
+    "caption": "Nightly report",
+    "chat_id": -1001000000042,
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "input": {
+    "caption": "Nightly report",
+    "chat_id": -1001000000042,
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "op": "telegram.document.send@1",
+  "outputs": [
+    {
+      "chat": {
+        "id": -1001000000042,
+        "title": "Widgets Team",
+        "type": "supergroup",
+        "username": "widgets_team"
+      },
+      "date": "2026-01-15T09:30:00Z",
+      "file": {
+        "args": {
+          "file_id": "BQACAgIAAxkBAAI7BXHm7q1Eu6u5gTp",
+          "file_name": "report.txt"
+        },
+        "op": "telegram.file.download"
+      },
+      "from": {
+        "bot": true,
+        "id": 7000000001,
+        "name": "Kelso Test",
+        "username": "kelso_test_bot"
+      },
+      "media": "document",
+      "message_id": 15,
+      "text": "Nightly report"
+    }
+  ],
+  "preview": {
+    "after": "Nightly report",
+    "risk_notes": [
+      "Everyone in the chat can download the file, and Telegram notifies them."
+    ],
+    "text": "Send a file to Telegram chat -1001000000042: \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=report.txt; name=document\r\nContent-Type: text/plain\r\n\r\nnightly report: all green\n\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/form-data; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.telegram.org/sendDocument?caption=Nightly+report&chat_id=-1001000000042"
+    }
+  ],
+  "summary": "Send a file to Telegram chat -1001000000042",
+  "targets": {
+    "chat_id": [
+      "-1001000000042"
+    ]
+  }
+}

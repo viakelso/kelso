@@ -1,0 +1,28 @@
+{
+  "args": {
+    "block": "b1000000-0000-4000-8000-0000000000f1",
+    "page": "7a5c0000-0000-4000-8000-0000000000f1",
+    "property": "ot%3Aat"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "name the block or the property"
+  },
+  "input": {
+    "block": "b1000000-0000-4000-8000-0000000000f1",
+    "page": "7a5c0000-0000-4000-8000-0000000000f1",
+    "property": "ot%3Aat"
+  },
+  "op": "notion.file.download@1",
+  "requests": [],
+  "summary": "Download a file of Notion page 7a5c0000-0000-4000-8000-0000000000f1 (database –, block b1000000-0000-4000-8000-0000000000f1, property ot%3Aat #–)",
+  "targets": {
+    "block": [
+      "b1000000-0000-4000-8000-0000000000f1"
+    ],
+    "page": [
+      "7a5c0000-0000-4000-8000-0000000000f1"
+    ]
+  }
+}

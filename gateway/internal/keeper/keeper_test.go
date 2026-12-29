@@ -1,0 +1,400 @@
+package keeper_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/keeper"
+	"viakelso.com/kelso/gateway/internal/pipeline"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/clock"
+)
+
+const wsp = core.WorkspaceID("wsp_test")
+
+// items is keeper.Items in memory.
+type items struct {
+	mu      sync.Mutex
+	rows    map[string]*store.KeptItem
+	removed int64
+	steal   bool          // another gateway claims every item first
+	owners  []core.UserID // Recipients: the connection's owner, or the workspace's owners
+}
+
+func key(it store.KeptItem) string { return it.ConnectionID + "/" + it.Op + "/" + it.Item }
+
+func (s *items) Due(_ context.Context, _ core.WorkspaceID, now time.Time, lim int32) ([]store.KeptItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []store.KeptItem
+	for _, r := range s.rows {
+		if !r.NextTry.After(now) {
+			out = append(out, *r)
+		}
+	}
+	slices.SortFunc(out, func(a, b store.KeptItem) int { return a.NextTry.Compare(b.NextTry) })
+	if len(out) > int(lim) {
+		out = out[:lim]
+	}
+	return out, nil
+}
+
+func (s *items) Claim(_ context.Context, _ core.WorkspaceID, it store.KeptItem, until time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.rows[key(it)]
+	if r == nil || !r.NextTry.Equal(it.NextTry) || s.steal {
+		return false, nil
+	}
+	r.NextTry = until
+	return true, nil
+}
+
+func (s *items) Failed(_ context.Context, _ core.WorkspaceID, it store.KeptItem, code string, next time.Time, notified *time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.rows[key(it)]
+	if r == nil {
+		return nil
+	}
+	r.Attempts++
+	r.LastError, r.NextTry = &code, next
+	if notified != nil {
+		r.NotifiedAt = notified
+	}
+	return nil
+}
+
+func (s *items) Drop(_ context.Context, _ core.WorkspaceID, it store.KeptItem) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.rows, key(it))
+	return nil
+}
+
+func (s *items) DropRemoved(context.Context, core.WorkspaceID) (int64, error) { return s.removed, nil }
+
+func (s *items) Recipients(_ context.Context, _ core.WorkspaceID, con core.ConnectionID) ([]core.UserID, error) {
+	if con != "con_a" {
+		return nil, errors.New("unknown connection")
+	}
+	return s.owners, nil
+}
+
+// renewer stands in for the pipeline: it records each renewal and answers with outcome(item).
+type renewer struct {
+	mu       sync.Mutex
+	got      []pipeline.Renewal
+	outcome  func(rn pipeline.Renewal) (bool, error)
+	released map[string]string // item → the reason its renewal releases it
+	s        *items
+}
+
+func (r *renewer) Renew(_ context.Context, rn pipeline.Renewal) (pipeline.RenewResult, error) {
+	r.mu.Lock()
+	r.got = append(r.got, rn)
+	r.mu.Unlock()
+	ran, err := r.outcome(rn)
+	var in struct{ ID string }
+	_ = json.Unmarshal(rn.Input, &in)
+	r.s.mu.Lock()
+	switch { // as the pipeline: the renewed item goes; one found gone goes by the id its input names
+	case err == nil:
+		delete(r.s.rows, string(rn.Connection)+"/"+rn.Op+"/"+rn.Item)
+	case ran && pipeline.Gone(err) && in.ID != "":
+		delete(r.s.rows, string(rn.Connection)+"/"+rn.Op+"/"+in.ID)
+	}
+	r.s.mu.Unlock()
+	return pipeline.RenewResult{Executed: ran, Released: r.released[in.ID]}, err
+}
+
+type lineage struct{ alive map[core.FamilyID]bool }
+
+func (l lineage) CheckLineage(_ context.Context, w core.WorkspaceID, f core.FamilyID, d core.Descriptor) (core.Principal, error) {
+	if !l.alive[f] || d.Op == nil || d.Op.ID != "slack.draft.renew" || d.Connection.ID != "con_a" {
+		return core.Principal{}, kelso.New(problem.Unauthenticated, "family revoked")
+	}
+	return core.Principal{Workspace: w, ID: "agt_creator", Kind: "agent", Family: f,
+		Chain: core.Chain{IDs: []core.PrincipalID{"usr_owner", "agt_creator"}}}, nil
+}
+
+type notices struct {
+	mu  sync.Mutex
+	got []string // user: item code attempts
+	err error
+}
+
+func (n *notices) Keep(_ context.Context, _ core.WorkspaceID, u core.UserID, k core.KeepNotice) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if k.Released {
+		n.got = append(n.got, string(u)+": "+k.Item+" released")
+		return n.err
+	}
+	n.got = append(n.got, string(u)+": "+k.Item+" "+k.Code+" "+string(rune('0'+k.Attempts)))
+	return n.err
+}
+
+func item(id string, at time.Time, family *string) *store.KeptItem {
+	return &store.KeptItem{WorkspaceID: string(wsp), ConnectionID: "con_a", Op: "slack.draft.renew", Item: id,
+		Input: json.RawMessage(`{"channel":"C1","id":"` + id + `"}`), RenewAt: at, NextTry: at, CallID: "call_1",
+		Chain: []string{"usr_owner", "agt_creator"}, FamilyID: family}
+}
+
+// The keeper (09 Items kelso keeps alive): each pass renews the items due, as the creator while its lineage holds (and
+// may renew), else as the keeper principal rooted at the creator's chain root; the creator's chain and family go with
+// every renewal. A failed renewal is retried later, ever later up to an hour apart and never stopped, and the creator's
+// root user is notified at the first failure and then at most daily. An item found gone is not retried. Items not due,
+// or claimed by another gateway, are left alone.
+func TestKeeperSweep(t *testing.T) {
+	ctx := context.Background()
+	clk := clock.NewFake(time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	now := clk.Now()
+	fam := "fam_alive"
+	dead := "fam_dead"
+	s := &items{rows: map[string]*store.KeptItem{}}
+	for _, it := range []*store.KeptItem{item("QALIVE", now.Add(-time.Minute), &fam),
+		item("QDEAD", now.Add(-time.Hour), &dead), item("QWEB", now, nil), item("QLATER", now.Add(time.Hour), &fam),
+		item("QGONE", now.Add(-2*time.Minute), &fam), item("QFAIL", now.Add(-3*time.Minute), &fam),
+		item("QREFUSED", now.Add(-4*time.Minute), &fam)} {
+		s.rows[key(*it)] = it
+	}
+	r := &renewer{s: s, outcome: func(rn pipeline.Renewal) (bool, error) {
+		switch {
+		case string(rn.Input) == `{"channel":"C1","id":"QGONE"}`:
+			return true, &kelso.Error{Code: problem.NotFound, Detail: "no draft",
+				Err: &kit.CallError{Code: problem.NotFound, Reason: "no draft"}} // as opruntime.ErrorFor
+		case string(rn.Input) == `{"channel":"C1","id":"QREFUSED"}`:
+			return true, kelso.New(problem.NotFound, "op") // the gateway's refusal: no news about the draft
+		case string(rn.Input) == `{"channel":"C1","id":"QFAIL"}`:
+			return true, kelso.New(problem.UpstreamError, "slack is down")
+		}
+		return true, nil
+	}}
+	n := &notices{}
+	k, err := keeper.New(keeper.Config{Items: s, Renewer: r, Lineage: lineage{alive: map[core.FamilyID]bool{"fam_alive": true}},
+		Notifier: n, Clock: clk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := k.Sweep(ctx, wsp)
+	if err != nil || done != 3 {
+		t.Fatalf("sweep: %d renewed, %v", done, err)
+	}
+	by := map[string]pipeline.Renewal{}
+	for _, rn := range r.got {
+		var in struct{ ID string }
+		_ = json.Unmarshal(rn.Input, &in)
+		by[in.ID] = rn
+		if rn.Item != in.ID || rn.Connection != "con_a" || rn.Op != "slack.draft.renew" || !slices.Equal(rn.Chain, []string{"usr_owner", "agt_creator"}) {
+			t.Errorf("%s: renewal %+v", in.ID, rn)
+		}
+	}
+	if len(r.got) != 6 || by["QLATER"].Op != "" {
+		t.Fatalf("renewed %d: %v", len(r.got), by)
+	}
+	if p := by["QALIVE"].Principal; p.ID != "agt_creator" || p.Family != "fam_alive" {
+		t.Errorf("a live creator renews: %+v", p)
+	}
+	for _, id := range []string{"QDEAD", "QWEB"} {
+		p := by[id].Principal
+		if p.ID != keeper.PrincipalID || p.Kind != "service" || p.Workspace != wsp ||
+			!slices.Equal(p.Chain.IDs, []core.PrincipalID{"usr_owner", keeper.PrincipalID}) || p.Chain.Hash == ([32]byte{}) ||
+			len(p.Scopes) != 0 || p.Family != "" {
+			t.Errorf("%s: the keeper renews: %+v", id, p)
+		}
+	}
+	if *by["QDEAD"].Family != dead {
+		t.Errorf("the creator's family goes with the renewal: %v", by["QDEAD"].Family)
+	}
+	// QFAIL failed: retried a minute on, the owner told once; QGONE is gone.
+	f := s.rows["con_a/slack.draft.renew/QFAIL"]
+	if f == nil || f.Attempts != 1 || *f.LastError != string(problem.UpstreamError) || !f.NextTry.Equal(now.Add(time.Minute)) ||
+		f.NotifiedAt == nil || !f.NotifiedAt.Equal(now) {
+		t.Fatalf("failed item %+v", f)
+	}
+	if s.rows["con_a/slack.draft.renew/QGONE"] != nil {
+		t.Fatal("a gone item is kept")
+	}
+	// QREFUSED's not_found is the gateway's (a declared read the token doesn't allow), not Slack's: kept, retried.
+	if f := s.rows["con_a/slack.draft.renew/QREFUSED"]; f == nil || f.Attempts != 1 || !f.NextTry.Equal(now.Add(time.Minute)) {
+		t.Fatalf("a refused renewal %+v", f)
+	}
+	if !slices.Equal(n.got, []string{"usr_owner: QREFUSED not_found 1", "usr_owner: QFAIL upstream_error 1"}) {
+		t.Fatalf("notices %v", n.got)
+	}
+
+	// It keeps failing: retried ever later, at most an hour apart, never given up; told again a day later.
+	r.got = nil
+	var gaps []time.Duration
+	for range 40 {
+		before := f.NextTry
+		clk.Set(f.NextTry)
+		if _, err := k.Sweep(ctx, wsp); err != nil {
+			t.Fatal(err)
+		}
+		gaps = append(gaps, f.NextTry.Sub(before))
+	}
+	if !slices.IsSorted(gaps) || gaps[0] != 2*time.Minute || gaps[len(gaps)-1] != time.Hour || f.Attempts != 41 {
+		t.Fatalf("retry gaps %v, attempts %d", gaps, f.Attempts)
+	}
+	if told := slices.DeleteFunc(slices.Clone(n.got), func(s string) bool { return !strings.Contains(s, "QFAIL") }); len(told) != 2 {
+		t.Fatalf("notices %v", n.got)
+	}
+	if !f.NotifiedAt.After(now.Add(24*time.Hour)) || f.NotifiedAt.After(now.Add(26*time.Hour)) {
+		t.Fatalf("told again at %v", f.NotifiedAt)
+	}
+	// It succeeds at last: both renewed and gone from the failing ones.
+	r.outcome = func(pipeline.Renewal) (bool, error) { return true, nil }
+	clk.Set(f.NextTry)
+	if done, err := k.Sweep(ctx, wsp); err != nil || done != 2 || s.rows["con_a/slack.draft.renew/QFAIL"] != nil {
+		t.Fatalf("recovered: %d %v", done, err)
+	}
+}
+
+// A notification that can't be delivered doesn't stop the keeper, and an item another gateway claimed meanwhile
+// is left to it.
+func TestKeeperClaimAndNotifyFailure(t *testing.T) {
+	ctx := context.Background()
+	clk := clock.NewFake(time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	s := &items{rows: map[string]*store.KeptItem{}}
+	it := item("Q1", clk.Now(), nil)
+	s.rows[key(*it)] = it
+	r := &renewer{s: s, outcome: func(pipeline.Renewal) (bool, error) {
+		return false, kelso.New(problem.BrokerUnavailable, "")
+	}}
+	n := &notices{err: errors.New("no destination")}
+	k, err := keeper.New(keeper.Config{Items: s, Renewer: r, Lineage: lineage{}, Notifier: n, Clock: clk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.Sweep(ctx, wsp); err != nil {
+		t.Fatal(err)
+	}
+	if it.Attempts != 1 || len(n.got) != 1 || it.NotifiedAt == nil {
+		t.Fatalf("item %+v, notices %v", it, n.got)
+	}
+	// Claimed by another gateway between the read and the claim: not renewed here.
+	clk.Set(it.NextTry)
+	s.steal = true
+	if _, err := k.Sweep(ctx, wsp); err != nil || len(r.got) != 1 || it.Attempts != 1 {
+		t.Fatalf("a claimed item: renewals %d, attempts %d, %v", len(r.got), it.Attempts, err)
+	}
+}
+
+// A renewal that releases its item (the service says it is no longer kelso's to keep: a draft rescheduled sooner in
+// Slack) ends it, and the owner is told once. An item whose chain root is an app or a service has no user of its
+// own: its notices go to the connection's owner, or to the workspace's owners.
+func TestKeeperReleasedAndOwners(t *testing.T) {
+	ctx := context.Background()
+	clk := clock.NewFake(time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	now := clk.Now()
+	s := &items{rows: map[string]*store.KeptItem{}, owners: []core.UserID{"usr_a", "usr_b"}}
+	rel, app, svc := item("QREL", now, nil), item("QAPP", now, nil), item("QSVC", now, nil)
+	app.Chain = []string{"app_tool", "agt_x"}
+	svc.Chain = []string{"svc_runner"}
+	for _, it := range []*store.KeptItem{rel, app, svc} {
+		s.rows[key(*it)] = it
+	}
+	r := &renewer{s: s, released: map[string]string{"QREL": "rescheduled sooner"}, outcome: func(rn pipeline.Renewal) (bool, error) {
+		if strings.Contains(string(rn.Input), "QREL") {
+			return true, nil
+		}
+		return true, kelso.New(problem.UpstreamError, "slack is down")
+	}}
+	n := &notices{}
+	k, err := keeper.New(keeper.Config{Items: s, Renewer: r, Lineage: lineage{}, Notifier: n, Clock: clk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, err := k.Sweep(ctx, wsp); err != nil || done != 0 {
+		t.Fatalf("sweep: %d %v", done, err)
+	}
+	slices.Sort(n.got)
+	want := []string{"usr_a: QAPP upstream_error 1", "usr_a: QSVC upstream_error 1", "usr_b: QAPP upstream_error 1",
+		"usr_b: QSVC upstream_error 1", "usr_owner: QREL released"}
+	if !slices.Equal(n.got, want) {
+		t.Fatalf("notices %v, want %v", n.got, want)
+	}
+	if s.rows[key(*rel)] != nil || s.rows[key(*app)] == nil {
+		t.Fatalf("rows %v", s.rows)
+	}
+}
+
+// A tentative record (pipeline.TentativeItem: a draft kelso asked for whose answer it never recorded) is renewed like
+// any item, which keeps the draft when the renewal finds it. Found absent, it is looked for again
+// pipeline.TentativeWait later, nobody told; absent a second time running, it is dropped: the draft was never made.
+// Any other failure is retried and notified as a renewal's.
+func TestKeeperTentative(t *testing.T) {
+	ctx := context.Background()
+	clk := clock.NewFake(time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	now := clk.Now()
+	s := &items{rows: map[string]*store.KeptItem{}}
+	tent := func(call string, at time.Time) *store.KeptItem {
+		it := item(pipeline.TentativeItem(core.CallID(call)), at, nil)
+		it.Input = json.RawMessage(`{"channel":"C1","pending_at":"2027-04-12T09:00:00Z","posts_at":"2027-04-12T09:00:00Z","digest":"d"}`)
+		return it
+	}
+	for _, it := range []*store.KeptItem{tent("call_never", now), tent("call_late", now), tent("call_down", now)} {
+		s.rows[key(*it)] = it
+	}
+	gone := &kelso.Error{Code: problem.NotFound, Err: &kit.CallError{Code: problem.NotFound, Reason: "no draft"}}
+	found := false
+	r := &renewer{s: s, outcome: func(rn pipeline.Renewal) (bool, error) {
+		switch rn.Item {
+		case pipeline.TentativeItem("call_late"):
+			if found {
+				return true, nil
+			}
+			return true, gone
+		case pipeline.TentativeItem("call_down"):
+			return true, kelso.New(problem.UpstreamError, "slack is down")
+		}
+		return true, gone
+	}}
+	n := &notices{}
+	k, err := keeper.New(keeper.Config{Items: s, Renewer: r, Lineage: lineage{}, Notifier: n, Clock: clk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, err := k.Sweep(ctx, wsp); err != nil || done != 0 {
+		t.Fatalf("first sweep: %d %v", done, err)
+	}
+	for _, call := range []string{"call_never", "call_late"} {
+		f := s.rows["con_a/slack.draft.renew/"+pipeline.TentativeItem(core.CallID(call))]
+		if f == nil || f.LastError == nil || *f.LastError != "absent" || !f.NextTry.Equal(now.Add(pipeline.TentativeWait)) || f.NotifiedAt != nil {
+			t.Fatalf("%s after one absence: %+v", call, f)
+		}
+	}
+	down := s.rows["con_a/slack.draft.renew/"+pipeline.TentativeItem("call_down")]
+	if down == nil || *down.LastError != string(problem.UpstreamError) || !down.NextTry.Equal(now.Add(time.Minute)) || down.NotifiedAt == nil {
+		t.Fatalf("a failing tentative renewal: %+v", down)
+	}
+	if want := []string{"usr_owner: " + pipeline.TentativeItem("call_down") + " upstream_error 1"}; !slices.Equal(n.got, want) {
+		t.Fatalf("notices %v, want %v", n.got, want)
+	}
+	// Minutes later: call_never is absent again and dropped; call_late's draft has shown up and is renewed.
+	found = true
+	clk.Set(now.Add(pipeline.TentativeWait))
+	if done, err := k.Sweep(ctx, wsp); err != nil || done != 1 {
+		t.Fatalf("second sweep: %d %v", done, err)
+	}
+	for _, call := range []string{"call_never", "call_late"} {
+		if f := s.rows["con_a/slack.draft.renew/"+pipeline.TentativeItem(core.CallID(call))]; f != nil {
+			t.Fatalf("%s after the second sweep: %+v", call, f)
+		}
+	}
+	if len(n.got) != 1 {
+		t.Fatalf("notices %v", n.got)
+	}
+}

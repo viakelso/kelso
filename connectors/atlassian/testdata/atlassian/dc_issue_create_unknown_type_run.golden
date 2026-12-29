@@ -1,0 +1,37 @@
+{
+  "args": {
+    "issue_type": "10099",
+    "project": "10000",
+    "summary": "x"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.issue_type: not one of the project's issue types (atlassian.jira.project.get)"
+  },
+  "input": {
+    "issue_type": "10099",
+    "project": "10000",
+    "summary": "x"
+  },
+  "op": "atlassian.jira.issue.create@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/project/10000"
+    }
+  ],
+  "summary": "Create a Jira issue in project 10000: \"x\"",
+  "targets": {
+    "issue_type": [
+      "10099"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

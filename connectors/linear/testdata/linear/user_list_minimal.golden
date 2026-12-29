@@ -1,0 +1,78 @@
+{
+  "args": {
+    "fields": "minimal",
+    "limit": 2
+  },
+  "input": {
+    "fields": "minimal",
+    "limit": 2
+  },
+  "op": "linear.user.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "active": true,
+          "display_name": "alice",
+          "id": "00000000-0000-4000-8002-000000000001",
+          "name": "Alice Tester"
+        },
+        {
+          "active": true,
+          "display_name": "bob",
+          "id": "00000000-0000-4000-8002-000000000002",
+          "name": "Bob Builder"
+        }
+      ],
+      "next": "kc1.AWMy78vnxmluMyjmbm-LF4CjyxGeTt8KytLP7H82n_0Md_E"
+    },
+    {
+      "complete": true,
+      "items": [
+        {
+          "active": true,
+          "display_name": "guest",
+          "id": "00000000-0000-4000-8002-000000000003",
+          "name": "Guest Contractor"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "Users",
+        "query": "query Users($first: Int!, $after: String) {\nusers(first: $first, after: $after) { nodes { id name displayName email active } pageInfo { hasNextPage endCursor } } }",
+        "variables": {
+          "first": 2
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "Users",
+        "query": "query Users($first: Int!, $after: String) {\nusers(first: $first, after: $after) { nodes { id name displayName email active } pageInfo { hasNextPage endCursor } } }",
+        "variables": {
+          "after": "c2",
+          "first": 2
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "List Linear users of work"
+}

@@ -1,0 +1,48 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "text": "hello"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "missing_scope (needed: chat:write)",
+    "status": 200
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "text": "hello"
+  },
+  "op": "slack.message.post@1",
+  "preview": {
+    "after": "hello",
+    "risk_notes": [
+      "Every member of the conversation can read it, and Slack notifies those it mentions."
+    ],
+    "text": "Post in Slack channel C0KELSOGEN"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "link_names": false,
+        "parse": "none",
+        "text": "hello",
+        "unfurl_links": false,
+        "unfurl_media": false
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.postMessage"
+    }
+  ],
+  "summary": "Post to Slack channel C0KELSOGEN: \"hello\"",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "args": {
+    "iid": 1,
+    "project": 45
+  },
+  "input": {
+    "iid": 1,
+    "project": 45
+  },
+  "op": "gitlab.mr.unapprove@1",
+  "outputs": [
+    {
+      "approvals_left": 1,
+      "approved": false,
+      "changed": false,
+      "user_has_approved": false
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Visible to the merge request's participants; it may block the merge again."
+    ],
+    "text": "The account hasn't approved merge request !1 of project 45; nothing will be sent."
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/45/merge_requests/1/approvals"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/45/merge_requests/1/approvals"
+    }
+  ],
+  "summary": "Withdraw the approval of merge request !1 of GitLab project 45",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "45"
+    ]
+  }
+}

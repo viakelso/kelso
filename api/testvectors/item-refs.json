@@ -1,0 +1,68 @@
+{
+  "description": "Item references (pkg/eventref.ItemRef; 23 Taint): itm_ + lower-case base32 without padding of SHA-256(\"kelso-item-v1\" || lp(connection) || lp(item type) || lp(item id))[:16]; no version, so every version of an item has one reference. preimage and sha256 are hex.",
+  "vectors": [
+    {
+      "name": "gitlab issue",
+      "connection": "con_gitlab_main",
+      "item_type": "gitlab.issue",
+      "item_id": "gitlab:42#118",
+      "preimage": "6b656c736f2d6974656d2d76310000000f636f6e5f6769746c61625f6d61696e0000000c6769746c61622e69737375650000000d6769746c61623a343223313138",
+      "sha256": "cf42be469263fa88a08e5266668891d7700aa0cf6545035e4cbbddf5f24476af",
+      "ref": "itm_z5bl4rusmp5irieokjtgncer24"
+    },
+    {
+      "name": "same issue, next version",
+      "connection": "con_gitlab_main",
+      "item_type": "gitlab.issue",
+      "item_id": "gitlab:42#118",
+      "preimage": "6b656c736f2d6974656d2d76310000000f636f6e5f6769746c61625f6d61696e0000000c6769746c61622e69737375650000000d6769746c61623a343223313138",
+      "sha256": "cf42be469263fa88a08e5266668891d7700aa0cf6545035e4cbbddf5f24476af",
+      "ref": "itm_z5bl4rusmp5irieokjtgncer24"
+    },
+    {
+      "name": "same id on another connection",
+      "connection": "con_gitlab_other",
+      "item_type": "gitlab.issue",
+      "item_id": "gitlab:42#118",
+      "preimage": "6b656c736f2d6974656d2d763100000010636f6e5f6769746c61625f6f746865720000000c6769746c61622e69737375650000000d6769746c61623a343223313138",
+      "sha256": "b75155fcd3e99d57287b1316352ae8c359a2f90efba8ac2f762da4f80479c7e6",
+      "ref": "itm_w5ivl7gt5govokd3cmldkkxiym"
+    },
+    {
+      "name": "mail message, history id",
+      "connection": "con_mail",
+      "item_type": "google.mail.message",
+      "item_id": "18c2f0a9b1d2e3f4",
+      "preimage": "6b656c736f2d6974656d2d763100000008636f6e5f6d61696c00000013676f6f676c652e6d61696c2e6d6573736167650000001031386332663061396231643265336634",
+      "sha256": "376d77771055dea9ec2578506f69048999e153f5ffb9fe4f9d04a5ec8e6339b0",
+      "ref": "itm_g5wxo5yqkxpkt3bfpbig62iere"
+    },
+    {
+      "name": "non-ASCII id",
+      "connection": "con_notion",
+      "item_type": "notion.page",
+      "item_id": "seite-ü-1",
+      "preimage": "6b656c736f2d6974656d2d76310000000a636f6e5f6e6f74696f6e0000000b6e6f74696f6e2e706167650000000a73656974652dc3bc2d31",
+      "sha256": "b2942357a3fef643f906ae349b8d784514eaf8bc86c1e69ae03f84febc37359e",
+      "ref": "itm_wkkcgv5d733eh6igvy2jxdlyiu"
+    },
+    {
+      "name": "field boundary a",
+      "connection": "con_a",
+      "item_type": "x.yz",
+      "item_id": "1",
+      "preimage": "6b656c736f2d6974656d2d763100000005636f6e5f6100000004782e797a0000000131",
+      "sha256": "d16bffffbc18a1a4baba5d473cf5c86d1a8588516624660f508cd320b0962eb2",
+      "ref": "itm_2fv77754dcq2jov2lvdtz5oinu"
+    },
+    {
+      "name": "field boundary b",
+      "connection": "con_a",
+      "item_type": "x.y",
+      "item_id": "z1",
+      "preimage": "6b656c736f2d6974656d2d763100000005636f6e5f6100000003782e79000000027a31",
+      "sha256": "caca06bc4233cc2672a41c51561680fa240879538393eaa43a1d32a13528bb35",
+      "ref": "itm_zlfanpccgpgcm4vedrivmfua7i"
+    }
+  ]
+}

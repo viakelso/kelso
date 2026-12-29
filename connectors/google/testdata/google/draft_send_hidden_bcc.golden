@@ -1,0 +1,64 @@
+{
+  "args": {
+    "cc": [
+      "bob@example.com"
+    ],
+    "id": "r5001notes",
+    "to": [
+      "ann@example.com"
+    ],
+    "version": "md5001"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "kit",
+    "message": "to, cc and bcc must name exactly the draft's recipients: to ann@example.com; cc bob@example.com; bcc zoe@example.com"
+  },
+  "input": {
+    "cc": [
+      "bob@example.com"
+    ],
+    "id": "r5001notes",
+    "to": [
+      "ann@example.com"
+    ],
+    "version": "md5001"
+  },
+  "op": "google.draft.send@1",
+  "preview": {
+    "after": "Hi Ann,\n\nhere they are.",
+    "risk_notes": [
+      "Sends mail as this account to 2 recipient(s); sent mail can't be recalled.",
+      "As the draft reads now, the send is refused: its recipients are not the ones shown."
+    ],
+    "text": "From: work\nTo: ann@example.com\nCc: bob@example.com\nSubject: Notes from today\n\nHi Ann,\n\nhere they are."
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5001notes?format=raw"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5001notes?format=raw"
+    }
+  ],
+  "summary": "Send mail draft r5001notes (version md5001) from work to ann@example.com cc bob@example.com bcc –",
+  "targets": {
+    "cc": [
+      "bob@example.com"
+    ],
+    "id": [
+      "r5001notes"
+    ],
+    "recipient": [
+      "ann@example.com",
+      "bob@example.com"
+    ],
+    "to": [
+      "ann@example.com"
+    ]
+  }
+}

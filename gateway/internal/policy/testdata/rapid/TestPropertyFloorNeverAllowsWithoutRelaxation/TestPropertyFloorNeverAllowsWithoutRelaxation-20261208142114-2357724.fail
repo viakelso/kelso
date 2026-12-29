@@ -1,0 +1,48 @@
+# 2026/12/08 14:21:14.148810 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw unmatched: "deny"
+# 2026/12/08 14:21:14.148816 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw conn entry?: true
+# 2026/12/08 14:21:14.148818 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw preset: "full-access"
+# 2026/12/08 14:21:14.148818 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw top_direct: false
+# 2026/12/08 14:21:14.148819 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw nconn: 0
+# 2026/12/08 14:21:14.148820 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw nrules: 0
+# 2026/12/08 14:21:14.148821 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw op: core.OpRef{ID:"github.repo.delete", Version:1, Kind:"write", Risk:4, Effects:[]string{"destructive"}, Flow:[]string(nil), Resource:"", Wire:"", Explicit:false, Transfer:""}
+# 2026/12/08 14:21:14.148832 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw raw?: 1
+# 2026/12/08 14:21:14.148833 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw label: "github-org"
+# 2026/12/08 14:21:14.148833 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw targets?: false
+# 2026/12/08 14:21:14.148833 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw n?: false
+# 2026/12/08 14:21:14.148834 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw level: "standard"
+# 2026/12/08 14:21:14.148835 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw dpop: false
+# 2026/12/08 14:21:14.148836 [TestPropertyFloorNeverAllowsWithoutRelaxation] [rapid] draw taint: "none"
+# 2026/12/08 14:21:14.148867 [TestPropertyFloorNeverAllowsWithoutRelaxation] critical op allowed without relaxation: {Outcome:allow Rules:[permissions.services.github-org.high_risk] PolicyVersion:[121 190 113 47 244 237 37 119 148 186 220 137 24 249 17 96 165 112 148 95 53 114 224 131 46 71 141 118 135 104 95 194] Reasons:[permission settings: Risky actions is Allowed] Floor:false Taint:none Approvers:{Roles:[] Users:[] ConnectionOwner:false Reviewers:false Min:0 AllowSelf:false HumanOnly:false Batch:false} DenyCode: Relaxed:false ExpiresIn:0s NoBatch:false}
+# version: 1
+# defaults: {unmatched: deny}
+# connections:
+#   github-org:
+#     shortcut: full-access
+# 
+v0.4.8#17381749233510511956
+0x0
+0x0
+0x1
+0x6b74f03291620
+0x4
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x38e38e38e38e4
+0x3
+0x0
+0x0
+0x1
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0

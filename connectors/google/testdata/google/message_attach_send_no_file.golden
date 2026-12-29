@@ -1,0 +1,16 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.files: is required"
+  },
+  "input": {
+    "body": "y",
+    "subject": "x",
+    "to": [
+      "ann@example.com"
+    ]
+  },
+  "op": "google.message.attach.send@1",
+  "requests": []
+}

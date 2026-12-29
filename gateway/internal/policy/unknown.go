@@ -1,0 +1,311 @@
+package policy
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// Requests kelso doesn't recognise (31 Unknown requests): a raw request or tool call that no op, pattern or pinned
+// document classified. Only this setting reaches it, never a category's allow; an unknown write is in every write
+// category and never runs without a person (the floor).
+const (
+	UnknownDeny     = "deny"      // refused (the default)
+	UnknownReads    = "reads"     // unknown reads follow the read category; unknown writes are refused
+	UnknownReadsAsk = "reads_ask" // as reads, and unknown writes ask (never less than ask)
+)
+
+// unknownLooseness orders the settings from the strictest.
+func unknownLooseness(v string) int {
+	switch v {
+	case UnknownReads:
+		return 1
+	case UnknownReadsAsk:
+		return 2
+	}
+	return 0
+}
+
+func checkUnknown(path, v string) error {
+	switch v {
+	case UnknownDeny, UnknownReads, UnknownReadsAsk:
+		return nil
+	}
+	return perr(path, "must be deny, reads or reads_ask")
+}
+
+// unknown returns the unknown-requests setting on connection label: the service's, else the workspace's, else deny.
+func (p *Permissions) unknown(label string) string {
+	v := p.Unknown
+	if s, ok := p.Services[label]; ok && s.Unknown != "" {
+		v = s.Unknown
+	}
+	if v == "" {
+		return UnknownDeny
+	}
+	return v
+}
+
+// maxPatterns bounds the patterns of one service.
+const maxPatterns = 200
+
+// Pattern is an owner's pattern for one service (31 Ops, patterns, defaults): requests it matches are an action
+// with its class, which the categories and per-action overrides reach. Until API definitions exist at the broker the
+// broker doesn't know it, so it may not make a request looser than the broker's own class: a read class only for GET
+// and HEAD, or GraphQL queries.
+type Pattern struct {
+	ID    string                `yaml:"id" json:"id"`
+	Label string                `yaml:"label" json:"label,omitempty"`
+	Match manifest.PatternMatch `yaml:"match" json:"match"`
+	As    PatternClass          `yaml:"as" json:"as"`
+}
+
+// PatternClass is a pattern's class: a short class (read, write, outward, high_risk) or {kind, risk, effects}.
+type PatternClass manifest.PatternClass
+
+// UnmarshalYAML accepts the short and the mapping form.
+func (c *PatternClass) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		pc := manifest.ParsePatternClass(n.Value)
+		if pc.Kind == "" {
+			return fmt.Errorf("unknown class %q (read, write, outward or high_risk)", n.Value)
+		}
+		*c = PatternClass(pc)
+		return nil
+	}
+	var p struct {
+		Kind    string   `yaml:"kind"`
+		Risk    int      `yaml:"risk"`
+		Effects []string `yaml:"effects"`
+	}
+	if err := decodeStrict(n, &p); err != nil {
+		return err
+	}
+	*c = PatternClass{Kind: p.Kind, Risk: p.Risk, Effects: p.Effects}
+	return nil
+}
+
+// UnmarshalJSON reads a stored class (the object form, or a short class).
+func (c *PatternClass) UnmarshalJSON(b []byte) error {
+	var pc manifest.PatternClass
+	if err := json.Unmarshal(b, &pc); err != nil {
+		return err
+	}
+	*c = PatternClass(pc)
+	return nil
+}
+
+// Manifest returns the pattern as a manifest pattern.
+func (p Pattern) Manifest() manifest.Pattern {
+	return manifest.Pattern{ID: p.ID, Match: p.Match, As: manifest.PatternClass(p.As)}
+}
+
+// checkPatterns checks a service's patterns: ids unique, one match, a valid class, and no class looser than the
+// broker's own (see Pattern).
+func checkPatterns(path string, ps []Pattern) error {
+	if len(ps) > maxPatterns {
+		return perr(path, "more than %d patterns", maxPatterns)
+	}
+	seen := map[string]bool{}
+	for i, p := range ps {
+		pp := fmt.Sprintf("%s[%d]", path, i)
+		if !opIDRe.MatchString(p.ID) || seen[p.ID] {
+			return perr(pp+".id", "an op-like id, unique in the service")
+		}
+		seen[p.ID] = true
+		if len(p.Label) > 200 {
+			return perr(pp+".label", "at most 200 characters")
+		}
+		m := p.Match
+		n := 0
+		for _, set := range []bool{m.HTTP != nil, m.GraphQL != nil, m.MCP != nil} {
+			if set {
+				n++
+			}
+		}
+		if n != 1 {
+			return perr(pp+".match", "exactly one of http, graphql and mcp")
+		}
+		if t := m.MCP; t != nil {
+			if len(t.Tools) == 0 {
+				return perr(pp+".match.mcp.tool", "name at least one tool")
+			}
+			for _, g := range t.Tools {
+				if !manifest.ValidToolName(strings.ReplaceAll(g, "*", "x")) {
+					return perr(pp+".match.mcp.tool", "%q is not a tool name glob", g)
+				}
+			}
+		}
+		if h := m.HTTP; h != nil {
+			if len(h.Methods) == 0 {
+				return perr(pp+".match.http.methods", "name at least one method")
+			}
+			for _, meth := range h.Methods {
+				if !slices.Contains(manifest.Methods, meth) {
+					return perr(pp+".match.http.methods", "one of %v", manifest.Methods)
+				}
+			}
+			if _, err := manifest.ParsePathGlob(h.Path); err != nil {
+				return perr(pp+".match.http.path", "%v", err)
+			}
+		}
+		if g := m.GraphQL; g != nil && g.Type != manifest.GraphQLQuery && g.Type != manifest.GraphQLMutation {
+			return perr(pp+".match.graphql.type", "query or mutation")
+		}
+		if err := manifest.PatternClass(p.As).Check(); err != nil {
+			return perr(pp+".as", "%v", err)
+		}
+		if p.As.Kind == manifest.KindRead && !readByDefault(m) {
+			return perr(pp+".as", "a read class here is looser than the broker's own classification; it needs an "+
+				"API definition the broker accepts, which isn't supported yet")
+		}
+	}
+	return nil
+}
+
+// maxPins bounds the pinned tools of one service: a policy document stays small enough to review and hash.
+const maxPins = 1000
+
+// checkPins checks a service's pinned tools: tool names and definition hashes.
+func checkPins(path string, pins map[string]string) error {
+	if len(pins) > maxPins {
+		return perr(path, "more than %d tools", maxPins)
+	}
+	for name, h := range pins {
+		if !manifest.ValidToolName(name) {
+			return perr(path, "%q is not a tool name", name)
+		}
+		if _, ok := manifest.ParseToolHash(h); !ok {
+			return perr(path+"."+name, "a tool definition hash (sha256:<64 hex digits>)")
+		}
+	}
+	return nil
+}
+
+// Pins returns the vendor MCP tools pinned for connection label: tool name to the reviewed definition hash.
+func (p *Policy) Pins(label string) map[string][]byte {
+	if p.perms == nil {
+		return nil
+	}
+	s, ok := p.perms.Services[label]
+	if !ok || len(s.Tools) == 0 {
+		return nil
+	}
+	out := make(map[string][]byte, len(s.Tools))
+	for name, h := range s.Tools {
+		if b, ok := manifest.ParseToolHash(h); ok {
+			out[name] = b
+		}
+	}
+	return out
+}
+
+// readByDefault reports whether every request a match can take is a read by the protocol default: GET and HEAD
+// (a connector with classify.get_reads false still treats them as writes, and then the pattern simply doesn't
+// apply), or GraphQL queries.
+func readByDefault(m manifest.PatternMatch) bool {
+	if h := m.HTTP; h != nil {
+		return !slices.ContainsFunc(h.Methods, func(x string) bool { return x != "GET" && x != "HEAD" })
+	}
+	return m.GraphQL != nil && m.GraphQL.Type == manifest.GraphQLQuery
+}
+
+// Patterns returns the owner's patterns of connection label, in order.
+func (p *Policy) Patterns(label string) []manifest.Pattern {
+	if p.perms == nil {
+		return nil
+	}
+	s, ok := p.perms.Services[label]
+	if !ok {
+		return nil
+	}
+	out := make([]manifest.Pattern, len(s.Patterns))
+	for i, pt := range s.Patterns {
+		out[i] = pt.Manifest()
+	}
+	return out
+}
+
+// unknownRule is the decision of the unknown-requests setting on an unknown request: nil when the setting admits
+// it (its categories then decide, and the floor makes an unknown write ask), else a deny naming the setting.
+func (p *Policy) unknownRule(d *core.Descriptor, norm normalised) *compiledRule {
+	label := d.Connection.Label
+	v := UnknownDeny
+	id := "permissions.unknown"
+	if p.perms != nil {
+		v = p.perms.unknown(label)
+		if s, ok := p.perms.Services[label]; ok && s.Unknown != "" {
+			id = "permissions.services." + label + ".unknown"
+		}
+	}
+	var why string
+	switch {
+	case v == UnknownDeny:
+		why = "permission settings: requests kelso doesn't recognise are forbidden"
+	case norm.write && v == UnknownReads:
+		why = "permission settings: changes kelso doesn't recognise are forbidden (unknown requests: allow reads)"
+	default:
+		return nil
+	}
+	return &compiledRule{id: id, src: &Rule{ID: id, Outcome: core.OutcomeDeny, Reason: why}, outcome: core.OutcomeDeny,
+		restrictive: true, scope: label, generated: true, expires: DefaultExpires}
+}
+
+// unknownWideningReasons lists what next's unknown-requests settings and patterns let through that prev's did not:
+// the setting moved toward allow, or a pattern added, changed or removed (it moves requests between this setting and
+// the categories).
+func unknownWideningReasons(pp, np *Permissions, prev, next *Document, labels []string) []string {
+	var out []string
+	if unknownLooseness(np.unknown("")) > unknownLooseness(pp.unknown("")) {
+		out = append(out, "permissions.unknown is looser")
+	}
+	for _, l := range labels {
+		_, existed := prev.Connections[l]
+		was := UnknownDeny
+		if existed {
+			was = pp.unknown(l)
+		}
+		if unknownLooseness(np.unknown(l)) > unknownLooseness(was) {
+			out = append(out, fmt.Sprintf("permissions for %s: unknown requests are looser", l))
+		}
+		old := map[string]string{}
+		if existed {
+			for i, pt := range pp.Services[l].Patterns {
+				b, _ := json.Marshal(pt)
+				old[pt.ID] = fmt.Sprint(i, string(b)) // the first match wins: a moved pattern may match more
+			}
+		}
+		kept := map[string]bool{}
+		for i, pt := range np.Services[l].Patterns {
+			kept[pt.ID] = true
+			if b, _ := json.Marshal(pt); old[pt.ID] != fmt.Sprint(i, string(b)) {
+				out = append(out, fmt.Sprintf("permissions for %s: pattern %s classifies requests", l, pt.ID))
+			}
+		}
+		// A tool pinned or pinned again makes calls of it known: its pattern's categories decide them now.
+		// Sorted: the reasons are what the owner's step-up shows, in a stable order.
+		for _, name := range slices.Sorted(maps.Keys(np.Services[l].Tools)) {
+			if h := np.Services[l].Tools[name]; !existed || pp.Services[l].Tools[name] != h {
+				out = append(out, fmt.Sprintf("permissions for %s: tool %s is pinned", l, name))
+			}
+		}
+		// A removed write pattern hands its requests back to the protocol default: a GET it made a write becomes an
+		// unknown read, and a write its category denied becomes an unknown write the setting may ask for. A removed
+		// read pattern only makes its requests unknown.
+		if existed {
+			for _, pt := range pp.Services[l].Patterns {
+				if !kept[pt.ID] && pt.As.Kind == manifest.KindWrite {
+					out = append(out, fmt.Sprintf("permissions for %s: pattern %s no longer classifies requests", l, pt.ID))
+				}
+			}
+		}
+	}
+	return out
+}

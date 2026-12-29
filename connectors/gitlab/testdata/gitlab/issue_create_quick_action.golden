@@ -1,0 +1,25 @@
+{
+  "args": {
+    "description": "Steps.\n/close",
+    "project": 42,
+    "title": "x"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.description: a line starts with \"/\", which GitLab runs as a quick action; put other text before the slash"
+  },
+  "input": {
+    "description": "Steps.\n/close",
+    "project": 42,
+    "title": "x"
+  },
+  "op": "gitlab.issue.create@1",
+  "requests": [],
+  "summary": "Open an issue in GitLab project 42: \"x\"",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

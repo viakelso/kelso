@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input: has an unknown field"
+  },
+  "input": {
+    "issue": "10101",
+    "project": "10000",
+    "x": 1
+  },
+  "op": "atlassian.jira.issue.get@1",
+  "requests": []
+}

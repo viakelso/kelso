@@ -1,0 +1,58 @@
+{
+  "args": {
+    "message": "The review is done.",
+    "user_id": "kelsouser00000000000000002"
+  },
+  "input": {
+    "message": "The review is done.",
+    "user_id": "kelsouser00000000000000002"
+  },
+  "op": "mattermost.dm.post.create@1",
+  "outputs": [
+    {
+      "channel_id": "kelsochan00000000000000004",
+      "created_at": "2026-01-15T09:30:00Z",
+      "id": "kelsonew000000000000000105",
+      "message": "The review is done.",
+      "updated_at": "2026-01-15T09:30:00Z",
+      "user_id": "kelsouser00000000000000001"
+    }
+  ],
+  "preview": {
+    "after": "The review is done.",
+    "risk_notes": [
+      "Mattermost notifies the user; only the two of you can read it."
+    ],
+    "text": "Send a direct message to Mattermost user kelsouser00000000000000002 (channel kelsochan00000000000000004)"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/users/me/channels"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/users/me/channels"
+    },
+    {
+      "body": {
+        "channel_id": "kelsochan00000000000000004",
+        "message": "The review is done."
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://chat.mattermost.test/api/v4/posts"
+    }
+  ],
+  "summary": "Send a Mattermost direct message to user kelsouser00000000000000002: \"The review is done.\"",
+  "targets": {
+    "user_id": [
+      "kelsouser00000000000000002"
+    ]
+  }
+}

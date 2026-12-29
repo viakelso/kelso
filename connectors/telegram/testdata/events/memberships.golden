@@ -1,0 +1,170 @@
+[
+  {
+    "actor": {
+      "id": "503",
+      "name": "Carol Admin"
+    },
+    "changes": [
+      "status"
+    ],
+    "item": {
+      "by": {
+        "id": 503,
+        "name": "Carol Admin",
+        "username": "carol_admin"
+      },
+      "chat": {
+        "id": -1001000000042,
+        "title": "Widgets Team",
+        "type": "supergroup",
+        "username": "widgets_team"
+      },
+      "date": "2025-12-02T10:06:40Z",
+      "in": true,
+      "new": "member",
+      "old": "left",
+      "update_id": 880000201
+    },
+    "subject": {
+      "id": "880000201",
+      "title": "Widgets Team",
+      "type": "telegram.update"
+    },
+    "time": "2025-12-02T10:06:40Z",
+    "type": "membership.changed",
+    "version": "880000201"
+  },
+  {
+    "actor": {
+      "id": "503",
+      "name": "Carol"
+    },
+    "changes": [
+      "status"
+    ],
+    "item": {
+      "by": {
+        "id": 503,
+        "name": "Carol"
+      },
+      "chat": {
+        "id": -1001000000042,
+        "title": "Widgets Team",
+        "type": "supergroup",
+        "username": "widgets_team"
+      },
+      "date": "2025-12-02T10:07:40Z",
+      "in": true,
+      "new": "administrator",
+      "old": "member",
+      "update_id": 880000202
+    },
+    "subject": {
+      "id": "880000202",
+      "title": "Widgets Team",
+      "type": "telegram.update"
+    },
+    "time": "2025-12-02T10:07:40Z",
+    "type": "membership.changed",
+    "version": "880000202"
+  },
+  {
+    "actor": {
+      "id": "501",
+      "name": "Alice"
+    },
+    "changes": [
+      "status"
+    ],
+    "item": {
+      "by": {
+        "id": 501,
+        "name": "Alice"
+      },
+      "chat": {
+        "id": 501,
+        "name": "Alice Tester",
+        "type": "private",
+        "username": "alice_tester"
+      },
+      "date": "2025-12-02T10:10:00Z",
+      "in": false,
+      "new": "kicked",
+      "old": "member",
+      "update_id": 880000204
+    },
+    "subject": {
+      "id": "880000204",
+      "type": "telegram.update"
+    },
+    "time": "2025-12-02T10:10:00Z",
+    "type": "membership.changed",
+    "version": "880000204"
+  },
+  {
+    "actor": {
+      "id": "503",
+      "name": "Carol"
+    },
+    "changes": [
+      "status"
+    ],
+    "item": {
+      "by": {
+        "id": 503,
+        "name": "Carol"
+      },
+      "chat": {
+        "id": -1001000000077,
+        "title": "Widgets Releases",
+        "type": "channel"
+      },
+      "date": "2025-12-02T10:11:40Z",
+      "in": false,
+      "new": "left",
+      "old": "administrator",
+      "update_id": 880000205
+    },
+    "subject": {
+      "id": "880000205",
+      "title": "Widgets Releases",
+      "type": "telegram.update"
+    },
+    "time": "2025-12-02T10:11:40Z",
+    "type": "membership.changed",
+    "version": "880000205"
+  },
+  {
+    "actor": {
+      "id": "503",
+      "name": "Carol"
+    },
+    "changes": [
+      "status"
+    ],
+    "item": {
+      "by": {
+        "id": 503,
+        "name": "Carol"
+      },
+      "chat": {
+        "id": -4000000099,
+        "title": "Kelso Board",
+        "type": "group"
+      },
+      "date": "2025-12-02T10:13:20Z",
+      "in": true,
+      "new": "restricted",
+      "old": "member",
+      "update_id": 880000206
+    },
+    "subject": {
+      "id": "880000206",
+      "title": "Kelso Board",
+      "type": "telegram.update"
+    },
+    "time": "2025-12-02T10:13:20Z",
+    "type": "membership.changed",
+    "version": "880000206"
+  }
+]

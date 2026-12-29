@@ -1,0 +1,106 @@
+{
+  "args": {
+    "body": "Please keep the old stylesheet as a fallback.",
+    "commit_id": "4444444444444444444444444444444444444444",
+    "event": "REQUEST_CHANGES",
+    "name": "site",
+    "number": 2,
+    "owner": "kelso-test"
+  },
+  "input": {
+    "body": "Please keep the old stylesheet as a fallback.",
+    "commit_id": "4444444444444444444444444444444444444444",
+    "event": "REQUEST_CHANGES",
+    "name": "site",
+    "number": 2,
+    "owner": "kelso-test"
+  },
+  "op": "github.pull.review.create@1",
+  "outputs": [
+    {
+      "author": "kelso-octo",
+      "body": "Please keep the old stylesheet as a fallback.",
+      "commit_id": "4444444444444444444444444444444444444444",
+      "id": 9000007,
+      "repo": "kelso-test/site",
+      "state": "CHANGES_REQUESTED",
+      "submitted_at": "2026-01-15T09:30:00Z",
+      "url": "https://github.com/kelso-test/site/pull/2#pullrequestreview-9000007"
+    }
+  ],
+  "preview": {
+    "after": "Please keep the old stylesheet as a fallback.",
+    "risk_notes": [
+      "Visible to everyone who can read the repository; GitHub notifies the author and the reviewers."
+    ],
+    "text": "Request changes on pull request kelso-test/site#2 at head 444444444444\nTitle (the author's text): \"Speed up the landing page\"\nFrom: branch \"fast-landing\" into \"main\"\nAuthor: kelso-other\nSize: 0 commits, 0 files changed, +0 −0\nAuto-merge: on"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/pulls/2"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/pulls/2"
+    },
+    {
+      "body": {
+        "body": "Please keep the old stylesheet as a fallback.",
+        "commit_id": "4444444444444444444444444444444444444444",
+        "event": "REQUEST_CHANGES"
+      },
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/pulls/2/reviews"
+    }
+  ],
+  "summary": "REQUEST_CHANGES on pull request kelso-test/site#2 at 4444444444444444444444444444444444444444",
+  "targets": {
+    "commit_id": [
+      "4444444444444444444444444444444444444444"
+    ],
+    "event": [
+      "REQUEST_CHANGES"
+    ],
+    "name": [
+      "site"
+    ],
+    "number": [
+      "2"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/site"
+    ],
+    "repo_id": [
+      "7710002"
+    ]
+  }
+}

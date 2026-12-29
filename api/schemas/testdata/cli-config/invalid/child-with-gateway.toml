@@ -1,0 +1,4 @@
+[profile.ro]
+kind = "child"
+parent = "home"
+gateway = "https://x.example"

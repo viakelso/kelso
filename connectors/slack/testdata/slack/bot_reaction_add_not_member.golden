@@ -1,0 +1,50 @@
+{
+  "args": {
+    "channel": "C0KELSOFIN",
+    "name": "eyes",
+    "timestamp": "1768469400.000500"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "channel_not_found",
+    "status": 200
+  },
+  "input": {
+    "channel": "C0KELSOFIN",
+    "name": "eyes",
+    "timestamp": "1768469400.000500"
+  },
+  "op": "slack.reaction.add@1",
+  "preview": {
+    "after": ":eyes:",
+    "risk_notes": [
+      "Every member of the conversation sees the reaction, and Slack may notify the message's author."
+    ],
+    "text": "React with :eyes: to message 1768469400.000500 in Slack channel C0KELSOFIN"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "C0KELSOFIN",
+        "name": "eyes",
+        "timestamp": "1768469400.000500"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/reactions.add"
+    }
+  ],
+  "summary": "React :eyes: to message 1768469400.000500 in Slack channel C0KELSOFIN",
+  "targets": {
+    "channel": [
+      "C0KELSOFIN"
+    ],
+    "timestamp": [
+      "1768469400.000500"
+    ]
+  }
+}

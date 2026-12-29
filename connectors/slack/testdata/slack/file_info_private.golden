@@ -1,0 +1,45 @@
+{
+  "args": {
+    "channel": "C0KELSOFIN",
+    "file": "F0KELSOBDG"
+  },
+  "input": {
+    "channel": "C0KELSOFIN",
+    "file": "F0KELSOBDG"
+  },
+  "op": "slack.file.info@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOFIN",
+      "created": "1768469400",
+      "download": {
+        "args": {
+          "channel": "C0KELSOFIN",
+          "file": "F0KELSOBDG"
+        },
+        "op": "slack.file.download"
+      },
+      "download_name": "budget.pdf",
+      "file_ref": "T0KELSO01-F0KELSOBDG",
+      "id": "F0KELSOBDG",
+      "name": "budget.pdf",
+      "size": 17,
+      "title": "Budget",
+      "type": "application/pdf",
+      "user": "U0KELSOUSR"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/files.info?file=F0KELSOBDG"
+    }
+  ],
+  "summary": "Read details of Slack file F0KELSOBDG in channel C0KELSOFIN",
+  "targets": {
+    "channel": [
+      "C0KELSOFIN"
+    ]
+  }
+}

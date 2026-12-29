@@ -1,0 +1,18 @@
+{
+  "input": {},
+  "op": "example.user.get@1",
+  "outputs": [
+    {
+      "id": 583231,
+      "login": "kelso-octo"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/user"
+    }
+  ],
+  "summary": "Read the account of work"
+}

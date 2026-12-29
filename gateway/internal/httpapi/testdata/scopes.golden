@@ -1,0 +1,186 @@
+# The scopes each operation that needs a principal takes (one of them; -: the handler checks).
+# KELSO_UPDATE_GOLDEN=1 go test -run TestScopeTableGolden ./internal/httpapi rewrites it.
+AckSubscription events:read
+ActivatePolicyVersion admin:policy
+AddMyAppConnection -
+AddMyAppRule -
+AddPasskey -
+AddPasskeyOptions -
+AdoptConnection admin:connections admin:personal_connections
+ApproveBroker admin:brokers
+BeginConnectionOAuth admin:connections admin:personal_connections
+BuildApprovalStatement approvals:decide
+BuildClientApprovalStatement approvals:decide
+CallGraphQL -
+CallHTTP -
+CallMCPTool -
+CallOp -
+CallOpAny -
+CancelApproval -
+CheckAppReturn -
+CheckApprovalReturn -
+CheckConnection admin:connections admin:personal_connections
+CheckPolicy admin:policy
+CloseSession -
+CompleteConnectionConfirmation -
+CompleteStepUpHandOff -
+ConfirmChangeSet -
+ConfirmWithPasskey -
+CreateAgent -
+CreateAgentLogin -
+CreateBrokerGroup admin:brokers
+CreateConfirmation -
+CreateConnection admin:connections admin:personal_connections
+CreateIdentityProvider admin:users
+CreateInvite admin:users
+CreateJoinToken admin:brokers
+CreatePolicyVersion admin:policy
+CreateSession -
+CreateStage ops:write
+CreateSubscription events:read
+CreateUser admin:users
+CreateWatch events:watch
+DecideApproval approvals:decide
+DecideApprovalBatch approvals:decide
+DecideApprovalByClient approvals:decide
+DecideAuthorization -
+DecideDeviceAuthorization -
+DeleteAgent -
+DeleteIdentityProvider admin:users
+DeleteNotificationSettings -
+DeleteSubscription events:read admin:connections
+DeleteWatch events:watch admin:connections events:read
+DenyChangeSet -
+DenyStepUpHandOff -
+DescribeAuthorization -
+DisableApp admin:apps
+DisableConnection admin:connections admin:personal_connections
+DraftPolicyRule admin:policy
+DropHeldMail admin:connections admin:personal_connections
+EndSetupMode -
+EraseAuditEntry admin:audit
+ExplainPolicy admin:policy ops:read
+ExtendSetupMode -
+FetchFile -
+GetActivePolicy admin:policy
+GetApp admin:apps
+GetApproval -
+GetApprovalEvidence audit:read
+GetBroker admin:brokers
+GetCatalog catalog:read ops:read
+GetChangeSet admin:propose admin:policy admin:connections admin:personal_connections admin:brokers admin:users admin:apps admin:audit
+GetConfirmation -
+GetConfirmationSettings admin:users
+GetConnection catalog:read ops:read
+GetConnectionConfirmation -
+GetConnectionConfirmationHandOff -
+GetConnectionHealth admin:connections admin:personal_connections
+GetConnectionMembers admin:connections admin:personal_connections
+GetConnectionOAuthFlow admin:connections admin:personal_connections
+GetConnectionRefresh admin:connections admin:personal_connections
+GetConsistencyProof audit:read
+GetDeviceAuthorization -
+GetIdempotencyKey ops:read ops:write events:watch events:read
+GetIdentityProvider admin:users
+GetInclusionProof audit:read
+GetLatestCheckpoint audit:read
+GetMe -
+GetNotificationSettings -
+GetPermissions admin:policy
+GetPersonalPolicy admin:connections admin:personal_connections
+GetPolicyVersion admin:policy
+GetRecoveryKey admin:users
+GetSealTarget admin:connections admin:personal_connections
+GetSession -
+GetSetupMode -
+GetStepUp -
+GetStepUpHandOff -
+GetSubscription events:read admin:connections
+GetTeamSettings admin:users
+GetUser admin:users
+GetWatch events:watch events:read admin:connections
+GetWorkspaceSettings admin:connections admin:personal_connections
+GrantUserRole admin:users
+LeaveWorkspace -
+ListAgents -
+ListApprovals -
+ListApps admin:apps
+ListAuditEntries audit:read
+ListBrokerGroups admin:brokers
+ListBrokers admin:brokers
+ListChangeSets admin:propose admin:policy admin:connections admin:personal_connections admin:brokers admin:users admin:apps admin:audit
+ListConnectionHealth admin:connections admin:personal_connections
+ListConnections catalog:read ops:read
+ListConnectors catalog:read ops:read
+ListDeadLetters events:read
+ListHeldMail admin:connections admin:personal_connections
+ListIdentities -
+ListIdentityProviders admin:users
+ListInvites admin:users
+ListMCPTools -
+ListMyApps -
+ListPasskeys -
+ListPolicyVersions admin:policy
+ListSignedInDevices -
+ListSubscriptionEvents events:read
+ListSubscriptions events:read admin:connections
+ListTokenFamilies -
+ListUsers admin:users
+ListWatchKinds events:watch admin:connections
+ListWatches events:watch events:read admin:connections
+MoveBroker admin:brokers
+NarrowBrokerSettings admin:brokers
+NarrowChangeSet -
+NarrowConnectionCeiling admin:connections admin:personal_connections
+OpenConnectionConfirmationHandOff -
+OpenHeldMail admin:connections admin:personal_connections
+OpenSetupMode -
+PauseWatch events:watch admin:connections events:read
+PolicyCoverage admin:policy
+PrepareConnectionConfirmation -
+PrepareConnectionRefreshConfirmation admin:connections admin:personal_connections
+PreviewPermissions admin:policy
+ProposeChangeSet admin:propose
+PutConfirmationSettings admin:users
+PutConnectionCredential admin:connections admin:personal_connections
+PutConnectionMembers admin:connections admin:personal_connections
+PutNotificationSettings -
+PutPermissions admin:policy
+PutPersonalPolicy admin:connections admin:personal_connections
+PutTeamSettings admin:users
+RefreshConnection admin:connections admin:personal_connections
+RegisterApp admin:apps
+ReleaseHeldMail admin:connections admin:personal_connections
+RemoveConnection admin:connections admin:personal_connections
+RemoveMyAppConnection -
+RemoveMyAppRule -
+RemovePasskey -
+RemoveUser admin:users
+RenameBroker admin:brokers
+RenameConnection admin:connections admin:personal_connections
+RequestContentRelease content:release
+ResumeWatch events:watch
+RevokeBroker admin:brokers
+RevokeInvite admin:users
+RevokeMyApp -
+RevokeSignedInDevice -
+RevokeTokenFamily -
+RevokeUserRole admin:users
+SetRecoveryKey admin:users
+SignOut -
+StageNotificationDestination -
+StartRemoteSignIn -
+StepUpOptions -
+StreamSubscription events:read
+TestNotification -
+TestPolicy admin:policy
+UndoChangeSet -
+UnlinkIdentity -
+UpdateApp admin:apps
+UpdateBrokerGroup admin:brokers
+UpdateIdentityProvider admin:users
+UpdateSubscription events:read
+UpdateUser admin:users
+UpdateWatch events:watch
+UpdateWorkspaceSettings admin:connections
+WaitApproval approvals:wait ops:read ops:write

@@ -1,0 +1,180 @@
+package opruntime_test
+
+import (
+	"sync/atomic"
+	"testing"
+	"time"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/opruntime"
+	"viakelso.com/kelso/pkg/grant"
+)
+
+// An op run of many requests (google.message.search reads every listed message) can outrun the connection's ceiling
+// rate (5 rps, burst 20 by default): the broker then refuses a request mid-run with rate_limited, which would fail the
+// whole call. A request the broker refuses for the rate, with a short wait, was never sent: the run waits that long and
+// sends it again under a new grant, so the run keeps to the ceiling's pace.
+func TestRunPacesOnBrokerRateRefusal(t *testing.T) {
+	e := newEnv(t)
+	ok := e.receiptFor(nil)
+	var n, gids atomic.Int32
+	seen := map[string]bool{}
+	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		g, _ := grant.Verify(req.Exec.GetGrant(), grant.Keyset{V: 1, Wsp: "wsp_t",
+			Keys: []grant.KeysetKey{{Kid: "key_g", Alg: grant.AlgEd25519, Pub: e.gpub}}})
+		if !seen[string(g.Gid)] {
+			seen[string(g.Gid)] = true
+			gids.Add(1)
+		}
+		if n.Add(1) <= 2 { // two refusals in a row, then the request fits
+			return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(),
+				Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalRateLimited, RetryAfterMs: 5}}, nil
+		}
+		return ok(req)
+	}
+	if _, err := e.run(t, "github.repo.get", `{"owner":"acme","name":"api"}`); err != nil {
+		t.Fatal(err)
+	}
+	if n.Load() != 3 || gids.Load() != 3 {
+		t.Fatalf("sent %d, grants %d: want the refused request sent again under a fresh grant", n.Load(), gids.Load())
+	}
+}
+
+// A wait longer than a run should hold its request (a rate group's long refusal) is the caller's: rate_limited with
+// the wait, nothing sent again.
+func TestRunDoesNotPaceLongWaits(t *testing.T) {
+	e := newEnv(t)
+	var n atomic.Int32
+	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		n.Add(1)
+		return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(),
+			Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalRateLimited, RetryAfterMs: 60000}}, nil
+	}
+	_, err := e.run(t, "github.repo.get", `{"owner":"acme","name":"api"}`)
+	if kelso.CodeOf(err) != problem.RateLimited || n.Load() != 1 {
+		t.Fatalf("err %v, sent %d", err, n.Load())
+	}
+}
+
+// A burst of 26 reads on one Jira connection. The ceiling serves 4 at a time (concurrency 4), and the broker refuses
+// the rest with a short busy wait; a call queued behind the others waits longer than 8 such waits. A busy refusal is
+// paced for as long as the request's and the run's pace budget allows, not a fixed number of times.
+func TestRunPacesBehindABusyConnection(t *testing.T) {
+	e := newEnv(t)
+	ok := e.receiptFor(nil)
+	var n atomic.Int32
+	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		if n.Add(1) <= 20 { // twenty busy refusals in a row: the other calls hold the connection's slots
+			return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(),
+				Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalRateLimited, RetryAfterMs: 1}}, nil
+		}
+		return ok(req)
+	}
+	if _, err := e.run(t, "github.repo.get", `{"owner":"acme","name":"api"}`); err != nil {
+		t.Fatal(err)
+	}
+	if n.Load() != 21 {
+		t.Fatalf("sent %d, want 21", n.Load())
+	}
+}
+
+// The gateway's own in-flight limit on the broker's tunnel refuses before anything is sent: it is paced too.
+func TestRunPacesOnTheGatewayInflightLimit(t *testing.T) {
+	e := newEnv(t)
+	ok := e.receiptFor(nil)
+	var n atomic.Int32
+	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		if n.Add(1) <= 3 {
+			return core.ExecResult{}, &kelso.Error{Code: problem.RateLimited, Detail: "the broker is at its in-flight limit",
+				RetryAfter: time.Millisecond}
+		}
+		return ok(req)
+	}
+	if _, err := e.run(t, "github.repo.get", `{"owner":"acme","name":"api"}`); err != nil {
+		t.Fatal(err)
+	}
+	if n.Load() != 4 {
+		t.Fatalf("sent %d, want 4", n.Load())
+	}
+}
+
+// A rate group's refusal carries its bucket's real wait, longer than the busy wait: paced for the whole budget, a
+// drained group would never refuse a caller (conformance TestPollBudgets). It is sent again at most 8 times.
+func TestRunPacesARateRefusalOnlyAFewTimes(t *testing.T) {
+	e := newEnv(t)
+	var n atomic.Int32
+	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		n.Add(1)
+		return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(),
+			Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalRateLimited, RetryAfterMs: 300}}, nil
+	}
+	_, err := e.run(t, "github.repo.get", `{"owner":"acme","name":"api"}`)
+	if kelso.CodeOf(err) != problem.RateLimited || n.Load() != 9 {
+		t.Fatalf("err %v, sent %d, want 9", err, n.Load())
+	}
+}
+
+// 06 Held requests, the http path: an approved run's request refused rate_limited gives its grant back only when the
+// frame proves it (no receipt: the broker's unsigned busy refusal; a receipt: signed by the broker for this grant and
+// request, out "refused", ref rate_limited). A receipt of an earlier attempt (another grant), one for another request,
+// or one that says the request ran keeps the grant counted, and the paced retry then needs a grant of its own.
+func TestApprovedRunReturnsOnlyAProvedRefusal(t *testing.T) {
+	for name, tc := range map[string]struct {
+		receipt  bool
+		mutate   func(*grant.Receipt)
+		earlier  bool // the refusal carries the receipt the broker signed for the previous attempt's grant
+		returned bool
+	}{
+		"unsigned busy":   {returned: true},
+		"signed":          {receipt: true, returned: true},
+		"earlier attempt": {receipt: true, earlier: true},
+		"other request":   {receipt: true, mutate: func(r *grant.Receipt) { r.RH = make([]byte, 32) }},
+		"ran":             {receipt: true, mutate: func(r *grant.Receipt) { r.Out, r.Ref = "ok", "" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := &statement{n: 3}
+			var kept []string
+			e := newEnvWith(t, func(c *opruntime.Config) {
+				c.Approvals = st
+				c.OnGrantKept = func(_ core.WorkspaceID, _ core.BrokerID, _ core.CallID, refusal string, err error) {
+					kept = append(kept, refusal+": "+err.Error())
+				}
+			})
+			ok := e.receiptFor(nil)
+			var n atomic.Int32
+			var prev []byte // the receipt signed for the previous attempt's grant
+			e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+				k := n.Add(1)
+				if k > 2 {
+					return ok(req)
+				}
+				res := &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_REFUSED,
+					Refusal: grant.RefusalRateLimited, RetryAfterMs: 5}
+				if tc.receipt {
+					signed := e.refusalReceipt(t, req, grant.RefusalRateLimited, tc.mutate)
+					res.Receipt = signed
+					if tc.earlier && k == 2 {
+						res.Receipt = prev
+					}
+					prev = signed
+				}
+				return core.ExecResult{Result: res}, nil
+			}
+			if _, err := e.runApproved(t, "github.repo.get", `{"owner":"acme","name":"api"}`); err != nil {
+				t.Fatal(err)
+			}
+			want := 2 // both refusals
+			if tc.earlier {
+				want = 1 // the first refusal's own receipt proves it; the second's is the first grant's
+			} else if !tc.returned {
+				want = 0
+			}
+			if st.used != 3 || st.returned != want || len(kept) != 2-want {
+				t.Fatalf("%d used, %d returned, want %d (kept %v)", st.used, st.returned, want, kept)
+			}
+		})
+	}
+}

@@ -1,0 +1,239 @@
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+
+import { ApiError, type Schemas } from "@kelso/sdk-ts";
+
+import { looksNarrowing, sameCeiling } from "./ceiling";
+import { describe as describeError } from "./errors";
+import { describeOutcome, flowOutcome, isMessage, outcomeOf } from "./oauth";
+import { formatLabels, meetsAssurance, parseLabels, sameLabels } from "./groups";
+import { cachedCheck, countStates, fixTarget, hasWatches, rateLimited, sortReports } from "./health";
+import { opsByTier, presetOutcomes, presets, tierOf } from "./presets";
+import { match, p, safePath } from "./router";
+
+type Ceiling = Schemas["Ceiling"];
+const base: Ceiling = { access: "read_write", ops: ["a.*", "b.*"], raw: "read", mcp: "allow", rate: { rps: 10, burst: 20, concurrency: 4 } };
+
+describe("router", () => {
+  it.each([
+    ["/approvals/:id", "/approvals/apr_x", { id: "apr_x" }],
+    ["/approvals/:id", "/approvals/apr_x/", { id: "apr_x" }],
+    ["/approvals/:id", "/approvals/a%2Fb", { id: "a/b" }],
+    ["/approvals/:id", "/approvals", null],
+    ["/approvals/:id", "/approvals/a/b", null],
+    ["/approvals/:id", "/approvals/%E0%A4%A", null],
+    ["/", "/", {}],
+    ["/brokers", "/connections", null],
+  ])("match(%s, %s)", (pattern, path, want) => {
+    expect(match(pattern, path)).toEqual(want);
+  });
+
+  it("p encodes every id so it stays one segment", () => {
+    fc.assert(
+      fc.property(fc.string(), (id) => {
+        expect(match("/connections/:id", p`/connections/${id}`)).toEqual(id === "" ? null : { id });
+      }),
+    );
+  });
+
+  it.each(["https://evil.example/", "//evil.example/", "javascript:alert(1)", "/\\evil.example", "approvals", ""])("safePath refuses %j", (to) => {
+    expect(() => safePath(to)).toThrow();
+  });
+  it("safePath keeps app paths", () => {
+    expect(safePath("/approvals?x=1")).toBe("/approvals?x=1");
+  });
+});
+
+describe("ceiling", () => {
+  it.each<[string, Partial<Ceiling>, boolean]>([
+    ["equal", {}, true],
+    ["fewer ops", { ops: ["a.*"] }, true],
+    ["lower access", { access: "read" }, true],
+    ["lower tier", { raw: "deny", mcp: "read" }, true],
+    ["lower rate", { rate: { rps: 1, burst: 1, concurrency: 1 } }, true],
+    ["a new op", { ops: ["a.*", "c.*"] }, false],
+    ["higher tier", { raw: "allow" }, false],
+    ["higher rate", { rate: { rps: 11, burst: 20, concurrency: 4 } }, false],
+  ])("looksNarrowing: %s", (_, change, want) => {
+    expect(looksNarrowing(base, { ...base, ...change })).toBe(want);
+  });
+
+  it("sameCeiling ignores op order", () => {
+    expect(sameCeiling(base, { ...base, ops: ["b.*", "a.*"] })).toBe(true);
+    expect(sameCeiling(base, { ...base, ops: ["a.*"] })).toBe(false);
+  });
+
+  it("removing any subset of ops narrows", () => {
+    fc.assert(
+      fc.property(fc.subarray(base.ops), (ops) => {
+        expect(looksNarrowing(base, { ...base, ops })).toBe(true);
+      }),
+    );
+  });
+});
+
+describe("errors", () => {
+  it("explains a broker refusal code and keeps the code", () => {
+    const e = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "request_mismatch" } as Schemas["Problem"]);
+    expect(describeError(e)).toMatch(/^The broker refused the change: the request doesn't match .* \(request_mismatch\)\.$/);
+    const other = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "something_new" } as Schemas["Problem"]);
+    expect(describeError(other)).toBe("The broker refused the change. (something_new)");
+  });
+
+  it("says what a conflict with a detail is about, and keeps the generic text without one", () => {
+    const e = new ApiError(409, { type: "about:blank", title: "Conflict", status: 409, code: "conflict", detail: "a connection with this label exists" } as Schemas["Problem"]);
+    expect(describeError(e)).toBe("A connection with this label exists.");
+    const bare = new ApiError(409, { type: "about:blank", title: "Conflict", status: 409, code: "conflict" } as Schemas["Problem"]);
+    expect(describeError(bare)).toBe("Someone changed this in the meantime. Reload and try again.");
+  });
+
+  it("says what a transient failure with a detail waits for", () => {
+    const e = new ApiError(503, { type: "about:blank", title: "Temporary service error", status: 503, code: "transient", detail: "this passkey was registered moments ago and can't be used here until the workspace's audit log records it; try again in a minute" } as Schemas["Problem"]);
+    expect(describeError(e)).toBe("This passkey was registered moments ago and can't be used here until the workspace's audit log records it; try again in a minute.");
+  });
+
+  it("adds what to do to a pinned-account refusal: the gateway names the connection that holds it", () => {
+    const e = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "account_pinned_elsewhere", detail: "Held by work-github (con_x); remove that connection first." } as Schemas["Problem"]);
+    expect(describeError(e)).toBe("The broker refused the change: that account is already connected on another connection of this broker (account_pinned_elsewhere). Held by work-github (con_x); remove that connection first.");
+  });
+
+  it("names the server a credential's check couldn't reach: the network, not the password", () => {
+    const e = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "endpoint_unreachable", detail: "The broker could not reach submission://smtp.example.com:465: connect timeout (no answer in 8s); check the host, the port and the broker host's network" } as Schemas["Problem"]);
+    // The code once, the broker's detail as the explanation, not a second sentence saying the same.
+    const text = describeError(e);
+    expect(text).toBe("The broker refused the change (endpoint_unreachable): the broker could not reach submission://smtp.example.com:465: connect timeout (no answer in 8s); check the host, the port and the broker host's network. The credential wasn't checked.");
+    expect(text.split("endpoint_unreachable").length - 1).toBe(1);
+    // Without a detail of its own (the gateway's detail is then the code), the code's explanation, the code once.
+    for (const detail of [undefined, "endpoint_unreachable"]) {
+      const bare = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "endpoint_unreachable", detail } as Schemas["Problem"]);
+      expect(describeError(bare)).toBe("The broker refused the change: the broker couldn't connect to the connection's server, so the credential wasn't checked (endpoint_unreachable).");
+    }
+    // A mail op's refusal says nothing was sent, not that a credential wasn't checked.
+    const op = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "endpoint_unreachable", detail: "Nothing was sent: the broker could not reach imap://imap.example.com:993: connection refused; check the host, the port and the broker host's network" } as Schemas["Problem"]);
+    expect(describeError(op)).toBe("The broker refused the change (endpoint_unreachable): nothing was sent: the broker could not reach imap://imap.example.com:993: connection refused; check the host, the port and the broker host's network.");
+  });
+});
+
+describe("oauth outcome", () => {
+  it("reads only known results, connection ids and codes from the query", () => {
+    expect(outcomeOf(new URLSearchParams("result=connected&connection=con_abc"))).toEqual({ result: "connected", connection: "con_abc" });
+    expect(outcomeOf(new URLSearchParams("result=refused&reason=account_pinned_elsewhere&connection=../x"))).toEqual({ result: "refused", reason: "account_pinned_elsewhere" });
+    expect(outcomeOf(new URLSearchParams("result=error&reason=%3Cb%3E"))).toEqual({ result: "error" });
+    expect(outcomeOf(new URLSearchParams("result=owned"))).toBeNull();
+  });
+  it("accepts only well-formed channel messages", () => {
+    expect(isMessage({ type: "ack", id: "x" })).toBe(true);
+    expect(isMessage({ type: "result", id: "x", result: "connected", connection: "con_a" })).toBe(true);
+    expect(isMessage({ type: "result", id: "x", result: "connected", connection: "/evil" })).toBe(false);
+    expect(isMessage({ type: "result", id: "x", result: "error", reason: "<b>" })).toBe(false);
+    expect(isMessage({ type: "result", result: "connected" })).toBe(false);
+    expect(isMessage("result")).toBe(false);
+  });
+  it("explains known codes and never shows unknown text", () => {
+    expect(describeOutcome({ result: "denied" }).retry).toBe(true);
+    expect(describeOutcome({ result: "refused", reason: "account_mismatch" }).detail).toContain("pinned to");
+    expect(describeOutcome({ result: "error", reason: "internal" }).retry).toBe(false);
+    expect(describeOutcome({ result: "error", reason: "made_up" }).detail).toBe("The gateway could not finish the sign-in. (made_up)");
+  });
+  it("takes the gateway's record of a sign-in only when it is done, with codes only", () => {
+    expect(flowOutcome({ status: "done", result: "denied", reason: "redirect_uri_mismatch" })).toEqual({ result: "denied", reason: "redirect_uri_mismatch" });
+    expect(flowOutcome({ status: "done", result: "connected" })).toEqual({ result: "connected" });
+    expect(flowOutcome({ status: "done", result: "error", reason: "<b>" })).toEqual({ result: "error" });
+    expect(flowOutcome({ status: "pending" })).toBeNull();
+    expect(flowOutcome({ status: "expired" })).toBeNull();
+    expect(flowOutcome({ status: "done", result: "owned" })).toBeNull();
+    expect(flowOutcome(null)).toBeNull();
+  });
+});
+
+describe("permission shortcuts", () => {
+  it("places ops in their strictest category, explicit ops apart", () => {
+    expect(tierOf({ kind: "read", risk: 1, critical: false, categories: ["read"] })).toBe("read");
+    expect(tierOf({ kind: "write", risk: 2, critical: false, categories: ["write"] })).toBe("write");
+    expect(tierOf({ kind: "write", risk: 3, critical: false, categories: ["outward"] })).toBe("outward");
+    expect(tierOf({ kind: "write", risk: 4, critical: true, categories: ["outward", "high_risk"] })).toBe("high_risk");
+    expect(tierOf({ kind: "read", risk: 1, critical: false, categories: ["read"], explicit: true })).toBe("explicit");
+    // Without categories (an older gateway): kind, risk and critical.
+    expect(tierOf({ kind: "write", risk: 2, critical: true })).toBe("high_risk");
+    const g = opsByTier([
+      { id: "a.get", title: "Get", kind: "read", risk: 1, critical: false, categories: ["read"] },
+      { id: "a.delete", title: "Delete", kind: "write", risk: 2, critical: true, categories: ["high_risk"] },
+    ]);
+    expect(g.read.map((o) => o.id)).toEqual(["a.get"]);
+    expect(g.high_risk.map((o) => o.id)).toEqual(["a.delete"]);
+  });
+  it("match 30 Shortcuts: reads always run, risky actions ask a person unless full-access", () => {
+    for (const p of presets) {
+      expect(presetOutcomes[p].read).toBe("allow");
+      expect(["ask_person", "deny", "allow"]).toContain(presetOutcomes[p].high_risk);
+      // No shortcut allows an explicit op.
+      expect(presetOutcomes[p].explicit).toBe("needs_rule");
+    }
+    expect(presetOutcomes["trusted-writes"].write).toBe("allow");
+    expect(presetOutcomes["trusted-writes"].outward).toBe("ask");
+    expect(presetOutcomes["read-only"].write).toBe("deny");
+    expect(presetOutcomes["full-access"].high_risk).toBe("allow");
+  });
+});
+
+describe("broker group labels", () => {
+  it("round-trip and refuse bad lines", () => {
+    expect(parseLabels("network=corp\n\n region = eu ")).toEqual({ labels: { network: "corp", region: "eu" } });
+    expect(formatLabels({ region: "eu", network: "corp" })).toBe("network=corp\nregion=eu");
+    expect(parseLabels("Network=corp").error).toMatch(/Line 1/);
+    expect(parseLabels("a=1\na=2").error).toMatch(/given twice/);
+    expect(parseLabels("novalue").error).toMatch(/key=value/);
+    expect(sameLabels({ a: "1" }, { a: "1" })).toBe(true);
+    expect(meetsAssurance("self-reported", "platform-attested")).toBe(false);
+    expect(meetsAssurance("platform-attested", "none")).toBe(true);
+  });
+});
+
+describe("health", () => {
+  type Issue = Schemas["ConnectionHealthIssue"];
+  const issue = (action: Issue["fix"]["action"], command?: string): Issue => ({ code: "pending", severity: "error", summary: "s", fix: { action, label: "Do it", ...(command ? { command } : {}) } });
+  const r = { connection: "con_a/b", label: "work", broker: { online: false, id: "brk_x" }, calls: { last_error: { at: "2026-01-01T00:00:00Z", code: "policy_denied" as const, op: "github.pull.merge@1" } } };
+
+  it("maps each fix to where it is carried out", () => {
+    for (const a of ["reauth", "repaste", "add_credential", "workspace_setting"] as const) expect(fixTarget(r, issue(a))).toEqual({ kind: "link", to: "/connections/con_a%2Fb", label: "Do it" });
+    expect(fixTarget(r, issue("adopt"))).toEqual({ kind: "link", to: "/connections", label: "Do it" });
+    expect(fixTarget(r, issue("loosen_watches"))).toEqual({ kind: "link", to: "/watches", label: "Open watches" });
+    expect(fixTarget(r, issue("broker_online"))).toEqual({ kind: "link", to: "/brokers/brk_x", label: "Open the broker" });
+    expect(fixTarget({ ...r, broker: { online: false } }, issue("broker_online"))).toEqual({ kind: "link", to: "/brokers", label: "Open brokers" });
+    expect(fixTarget(r, issue("check_now"))).toEqual({ kind: "check" });
+    for (const a of ["enable", "widen_ceiling", "wait", "none"] as const) expect(fixTarget(r, issue(a, "kelso-broker status"))).toEqual({ kind: "none" });
+    expect(fixTarget(r, { ...issue("policy_rule"), code: "policy_denied" })).toEqual({ kind: "link", to: "/policy?draft=allow_op&connection=work&op=github.pull.merge", label: "Draft the rule" });
+    expect(fixTarget(r, { ...issue("policy_rule"), code: "watches_paused_by_policy" })).toEqual({ kind: "link", to: "/policy", label: "Open the policy" });
+  });
+
+
+  it("lists broken connections first, then by label, and counts every state", () => {
+    const rs = [
+      { state: "ok", label: "b" },
+      { state: "inactive", label: "a" },
+      { state: "failing", label: "z" },
+      { state: "ok", label: "a" },
+      { state: "attention", label: "c" },
+    ] as const;
+    expect(sortReports(rs).map((x) => `${x.state}:${x.label}`)).toEqual(["failing:z", "attention:c", "ok:a", "ok:b", "inactive:a"]);
+    expect(rs[0].label).toBe("b");
+    expect(countStates(rs)).toEqual({ failing: 1, attention: 1, unknown: 0, ok: 2, inactive: 1 });
+  });
+
+  it("tells a fresh check from the earlier result the gateway returned", () => {
+    const pressed = Date.parse("2026-01-01T00:00:10Z");
+    expect(cachedCheck("2026-01-01T00:00:02Z", pressed)).toBe(true);
+    expect(cachedCheck("2026-01-01T00:00:10.500Z", pressed)).toBe(false);
+    expect(cachedCheck(undefined, pressed)).toBe(false);
+  });
+
+  it("knows when a rate limit still holds and when there are watches", () => {
+    const now = Date.parse("2026-01-01T00:00:00Z");
+    expect(rateLimited({ calls: { rate_limited_until: "2026-01-01T00:01:00Z" } }, now)).toBe(true);
+    expect(rateLimited({ calls: { rate_limited_until: "2025-12-31T23:59:00Z" } }, now)).toBe(false);
+    expect(rateLimited({ calls: {} }, now)).toBe(false);
+    const w = { active: 0, paused: 0, paused_by_policy: 0, sources_active: 0, sources_degraded: 0, sources_failing: 0 };
+    expect(hasWatches({ watches: w })).toBe(false);
+    expect(hasWatches({ watches: { ...w, sources_failing: 1 } })).toBe(true);
+  });
+});

@@ -1,0 +1,40 @@
+{
+  "args": {
+    "iid": 1,
+    "project": 45
+  },
+  "input": {
+    "iid": 1,
+    "project": 45
+  },
+  "op": "gitlab.mr.approvals.get@1",
+  "outputs": [
+    {
+      "approvals_left": 1,
+      "approvals_required": 1,
+      "approved": false,
+      "approved_by": [],
+      "id": 6101,
+      "iid": 1,
+      "project_id": 45,
+      "user_can_approve": true,
+      "user_has_approved": false
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/45/merge_requests/1/approvals"
+    }
+  ],
+  "summary": "Read the approvals of merge request !1 of GitLab project 45",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "45"
+    ]
+  }
+}

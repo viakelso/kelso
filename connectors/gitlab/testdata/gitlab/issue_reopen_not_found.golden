@@ -1,0 +1,45 @@
+{
+  "args": {
+    "iid": 999,
+    "project": 42
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "404 Issue Not Found",
+    "status": 404
+  },
+  "input": {
+    "iid": 999,
+    "project": 42
+  },
+  "op": "gitlab.issue.reopen@1",
+  "preview": {
+    "risk_notes": [
+      "GitLab notifies the issue's participants; it can be undone by closing it again."
+    ],
+    "text": "Reopen issue #999 of project 42"
+  },
+  "requests": [
+    {
+      "body": {
+        "state_event": "reopen"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "PUT",
+      "status": 404,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/999"
+    }
+  ],
+  "summary": "Reopen issue #999 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "999"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

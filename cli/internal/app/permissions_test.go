@@ -1,0 +1,190 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestPermissionsShowAndSet(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	h.g.StepUpAfter = 1
+
+	r := h.run("permissions", "show", "--locale", "de")
+	if r.code != 0 || r.json(t)["version"] != float64(1) || r.json(t)["shortcut"] != "trusted-writes" ||
+		h.g.Perms.Locales[0] != "de" {
+		t.Fatalf("show: %d %s %s", r.code, r.out, r.err)
+	}
+	settings, _ := r.json(t)["settings"].(map[string]any)
+	if settings["outward"] != "ask" {
+		t.Fatalf("settings: %v", settings)
+	}
+
+	// Tightening saves at once over the version read, without a step-up.
+	r = h.run("permissions", "set", "--shortcut", "approve-writes")
+	if r.code != 0 || r.json(t)["version"] != float64(2) || r.json(t)["shortcut"] != "approve-writes" ||
+		len(h.g.StepUpRequests) != 0 || !strings.Contains(r.err, "Saved as policy version 2") {
+		t.Fatalf("tighten: %d %s %s", r.code, r.out, r.err)
+	}
+	put := h.g.Perms.Puts[0]
+	if put.Shortcut == nil || *put.Shortcut != "approve-writes" || put.Read != nil || put.Write != nil {
+		t.Fatalf("a shortcut replaces the four: %+v", put)
+	}
+
+	// A dry run of a loosening previews it and changes nothing.
+	r = h.run("permissions", "set", "--outward", "allow", "--dry-run")
+	if r.code != 0 || r.json(t)["widening"] != true || len(h.g.Perms.Puts) != 1 ||
+		!strings.Contains(r.err, "This loosens what agents may do: permissions.outward is looser") {
+		t.Fatalf("dry run: %d %s %s", r.code, r.out, r.err)
+	}
+
+	// Loosening takes a step-up in the browser, bound to the PUT, its body and the version read.
+	r = h.run("permissions", "set", "--outward", "allow")
+	if r.code != 0 || r.json(t)["version"] != float64(3) || r.json(t)["widening"] != true {
+		t.Fatalf("loosen: %d %s %s", r.code, r.out, r.err)
+	}
+	if !strings.Contains(r.err, h.g.URL()+"/step-up/cch_") || len(h.g.StepUpRequests) != 1 {
+		t.Fatalf("no step-up link:\n%s", r.err)
+	}
+	sr := h.g.StepUpRequests[0]
+	if sr.Method != "PUT" || sr.Route != "/v1/admin/permissions" || sr.ExpectedVersion == nil || *sr.ExpectedVersion != `"p2"` {
+		t.Fatalf("step-up bound to %+v", sr)
+	}
+
+	// With --locale the PUT carries ?locale=, and the step-up is bound to it too.
+	r = h.run("permissions", "set", "--write", "allow", "--locale", "de")
+	if r.code != 0 || r.json(t)["widening"] != true || len(h.g.StepUpRequests) != 2 {
+		t.Fatalf("loosen with --locale: %d %s %s", r.code, r.out, r.err)
+	}
+	if sr := h.g.StepUpRequests[1]; sr.Params == nil || (*sr.Params)["locale"] != "de" {
+		t.Fatalf("step-up bound to %+v", sr)
+	}
+
+	// One connection: a per-action override (a loosening when it allows), and back to the workspace's.
+	r = h.run("permissions", "set", "--connection", "github-org", "--op", "github.repo.delete=allow", "--op", "github.issue.list=deny")
+	if r.code != 0 || len(h.g.StepUpRequests) != 3 {
+		t.Fatalf("override: %d %s %s", r.code, r.out, r.err)
+	}
+	last := h.g.Perms.Puts[len(h.g.Perms.Puts)-1]
+	ops := (*last.Services)["github-org"].Ops
+	if ops == nil || (*ops)["github.repo.delete"].Permission != "allow" || (*ops)["github.repo.delete"].Categories != nil ||
+		(*ops)["github.issue.list"].Permission != "deny" {
+		t.Fatalf("overrides sent: %+v", last.Services)
+	}
+	r = h.run("permissions", "set", "--connection", "github-org", "--inherit")
+	if r.code != 0 || len(h.g.StepUpRequests) != 3 {
+		t.Fatalf("inherit: %d %s %s", r.code, r.out, r.err)
+	}
+	if last := h.g.Perms.Puts[len(h.g.Perms.Puts)-1]; last.Services != nil && len(*last.Services) != 0 {
+		t.Fatalf("inherit kept the entry: %+v", last.Services)
+	}
+
+	// The protection against steering: turning it on is a tightening, off again a loosening.
+	r = h.run("permissions", "set", "--steering", "ask")
+	if r.code != 0 || r.json(t)["steering"] != "ask" || len(h.g.StepUpRequests) != 3 {
+		t.Fatalf("steering on: %d %s %s", r.code, r.out, r.err)
+	}
+	if last := h.g.Perms.Puts[len(h.g.Perms.Puts)-1]; last.Steering == nil || *last.Steering != "ask" {
+		t.Fatalf("steering sent: %+v", last)
+	}
+	r = h.run("permissions", "set", "--steering", "off")
+	if r.code != 0 || r.json(t)["steering"] != "off" || len(h.g.StepUpRequests) != 4 {
+		t.Fatalf("steering off: %d %s %s", r.code, r.out, r.err)
+	}
+	r = h.run("permissions", "set", "--connection", "github-org", "--steering", "ask")
+	if last := h.g.Perms.Puts[len(h.g.Perms.Puts)-1]; r.code != 0 || last.Services == nil ||
+		(*last.Services)["github-org"].Steering == nil || *(*last.Services)["github-org"].Steering != "ask" {
+		t.Fatalf("service steering: %d %s %s", r.code, r.out, r.err)
+	}
+
+	// "Send as you": allowing it is a loosening (a step-up), asking again isn't.
+	steps := len(h.g.StepUpRequests)
+	r = h.run("permissions", "set", "--send-as-you", "allow")
+	if last := h.g.Perms.Puts[len(h.g.Perms.Puts)-1]; r.code != 0 || r.json(t)["send_as_you"] != "allow" ||
+		len(h.g.StepUpRequests) != steps+1 || last.SendAsYou == nil || *last.SendAsYou != "allow" {
+		t.Fatalf("send as you: %d %s %s", r.code, r.out, r.err)
+	}
+	r = h.run("permissions", "set", "--connection", "github-org", "--send-as-you", "ask")
+	if last := h.g.Perms.Puts[len(h.g.Perms.Puts)-1]; r.code != 0 || len(h.g.StepUpRequests) != steps+1 ||
+		(*last.Services)["github-org"].SendAsYou == nil || *(*last.Services)["github-org"].SendAsYou != "ask" {
+		t.Fatalf("service send as you: %d %s %s", r.code, r.out, r.err)
+	}
+
+	// Usage errors change nothing.
+	puts := len(h.g.Perms.Puts)
+	for _, args := range [][]string{
+		{"permissions", "set"},
+		{"permissions", "set", "--op", "github.repo.delete=allow"},
+		{"permissions", "set", "--connection", "github-org"},
+		{"permissions", "set", "--connection", "github-org", "--op", "github.repo.delete"},
+		{"permissions", "set", "--connection", "github-org", "--inherit", "--read", "deny"},
+		{"permissions", "set", "--connection", "github-org", "--high-risk-touch", "group"},
+		{"permissions", "set", "--outward", "sometimes"},
+		{"permissions", "set", "--steering", "sometimes"},
+		{"permissions", "set", "--connection", "github-org", "--inherit", "--steering", "ask"},
+	} {
+		if r := h.run(args...); r.code != 2 {
+			t.Errorf("%v: exit %d %s", args, r.code, r.err)
+		}
+	}
+	if len(h.g.Perms.Puts) != puts {
+		t.Fatal("a usage error saved settings")
+	}
+}
+
+func TestPermissionsShowTable(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	h.tty = true
+	r := h.run("permissions", "show")
+	if r.code != 0 || !strings.Contains(r.out, "RISKY ACTIONS") || !strings.Contains(r.out, "STEERING") || !strings.Contains(r.out, "workspace") ||
+		!strings.Contains(r.out, "trusted-writes") {
+		t.Fatalf("table: %d %s %s", r.code, r.out, r.err)
+	}
+}
+
+func TestConnectionCreateShortcut(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	h.g.StepUpAfter = 1
+	r := h.run("connections", "create", "--group", "bgr_home", "--connector", "github", "--label", "gh", "--shortcut", "full-access")
+	if r.code != 0 || len(h.g.Creates) != 1 || h.g.Creates[0].Shortcut == nil || *h.g.Creates[0].Shortcut != "full-access" {
+		t.Fatalf("create: %d %s %s", r.code, r.out, r.err)
+	}
+	if r := h.run("connections", "create", "--group", "bgr_home", "--connector", "github", "--label", "gh2", "--preset", "read-only"); r.code != 2 {
+		t.Fatalf("--preset is gone: exit %d", r.code)
+	}
+}
+
+// The passkey prompt prints everything the change loosens, however long: nothing is cut at the 500 characters the
+// step-up options request carries.
+func TestPermissionsSetPrintsEveryLooseningReason(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	h.g.StepUpAfter = 1
+	args := []string{"permissions", "set", "--connection", "github-org"}
+	var ids []string
+	for i := range 12 {
+		id := fmt.Sprintf("github.issue.op-%02d-%s", i, strings.Repeat("x", 40))
+		ids = append(ids, id)
+		args = append(args, "--op", id+"=allow")
+	}
+	r := h.run(args...)
+	if r.code != 0 {
+		t.Fatalf("set: %d %s %s", r.code, r.out, r.err)
+	}
+	_, prompt, ok := strings.Cut(r.err, "Confirm with your passkey: ")
+	if !ok {
+		t.Fatalf("no passkey prompt:\n%s", r.err)
+	}
+	prompt, _, _ = strings.Cut(prompt, "\n")
+	if len([]rune(prompt)) <= 500 {
+		t.Fatalf("the test needs a prompt over 500 characters: %d", len([]rune(prompt)))
+	}
+	for _, id := range ids {
+		if !strings.Contains(prompt, "permissions for github-org: "+id+" is allowed") {
+			t.Fatalf("prompt leaves out %s:\n%s", id, prompt)
+		}
+	}
+}

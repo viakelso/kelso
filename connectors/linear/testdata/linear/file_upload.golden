@@ -1,0 +1,108 @@
+{
+  "args": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "issue": "ENG-1"
+  },
+  "input": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "issue": "ENG-1"
+  },
+  "op": "linear.file.upload@1",
+  "outputs": [
+    {
+      "asset_url": "https://uploads.linear.app/00000000-0000-4000-8001-000000000001/00000000-0000-4000-8009-000000000066/report.txt",
+      "attachment": {
+        "created_at": "2026-01-15T09:30:00.000Z",
+        "id": "00000000-0000-4000-8008-000000000067",
+        "title": "report.txt",
+        "url": "https://uploads.linear.app/00000000-0000-4000-8001-000000000001/00000000-0000-4000-8009-000000000066/report.txt"
+      },
+      "issue": "ENG-1"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Everyone who can see the issue can open the file; Linear notifies the issue's subscribers."
+    ],
+    "text": "Attach a file to Linear issue ENG-1: \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "ENG-1"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "FileUpload",
+        "query": "mutation FileUpload($contentType: String!, $filename: String!, $size: Int!) {\nfileUpload(contentType: $contentType, filename: $filename, size: $size) { success\nuploadFile { uploadUrl assetUrl contentType filename size headers { key value } } } }",
+        "variables": {
+          "contentType": "text/plain",
+          "filename": "report.txt",
+          "size": 26
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": "nightly report: all green\n",
+      "header": {
+        "Cache-Control": "public, max-age=31536000",
+        "Content-Disposition": "attachment; filename=\"report.txt\"",
+        "Content-Type": "text/plain",
+        "X-Goog-Content-Length-Range": "26,26"
+      },
+      "method": "PUT",
+      "status": 200,
+      "url": "https://storage.googleapis.com/linear-uploads-test/00000000-0000-4000-8001-000000000001/00000000-0000-4000-8009-000000000066/report.txt?X-Goog-Algorithm=GOOG4-HMAC-SHA256&X-Goog-Signature=e37c4d23ab8f4224f31e07353b86b8c2a1692b1fa3f58f817aa93bac1679f43a"
+    },
+    {
+      "body": {
+        "operationName": "AttachmentCreate",
+        "query": "mutation AttachmentCreate($issue: String!, $url: String!, $title: String!) {\nattachmentCreate(input: {issueId: $issue, url: $url, title: $title}) { success attachment { id title url createdAt } } }",
+        "variables": {
+          "issue": "00000000-0000-4000-8006-000000000001",
+          "title": "report.txt",
+          "url": "https://uploads.linear.app/00000000-0000-4000-8001-000000000001/00000000-0000-4000-8009-000000000066/report.txt"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Upload a file to Linear issue ENG-1",
+  "targets": {
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

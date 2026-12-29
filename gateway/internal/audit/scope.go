@@ -1,0 +1,222 @@
+package audit
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/pkg/evidence"
+)
+
+// Member-scoped views of the audit log (14 Shared and personal connections, Audit visibility). The log itself is
+// unchanged; what a reader is shown of it depends on who reads:
+//
+//   - an entry on a personal connection is shown to everyone but the connection's owner, admins and auditors too, as
+//     metadata only (what happened, on which connection, when, by which chain, with what outcome); its summary,
+//     arguments, results and every other member are redacted, and the entry says so ("redacted": true);
+//   - so is a decision about such a connection in the approval evidence, without its statement, evidence and
+//     credential. An auditor who has to verify it uses an export, which the gateway operator writes on the host;
+//   - the evidence of a decision confirmed at the identity provider holds the approver's ID token, and appears in no
+//     view: only exports and the approval evidence a person reads carry it, for offline verification
+//     (WithoutIDTokens is the approval evidence for agents and apps). It is signed bytes, so it is left out whole;
+//     evidence of passkeys alone is shown;
+//   - a record whose body either rule changed says so (core.AuditRecord.Redacted) and its salt is withheld: the shown
+//     body no longer matches the commitment, and the salt would let a reader test guesses of what is hidden. The
+//     commitment, leaf and chain value stay, so the reader still verifies the log's consistency and that the entry is
+//     in it, and can tell a withheld body from a missing one;
+//   - a member who reads only their own calls is limited to them before this view (the route's own rule); this view
+//     applies the same redaction to whatever reaches it.
+//
+// When a connection's owner can't be looked up, the read fails: showing its entries whole could show another member's
+// content, and showing them redacted would say something of the connection that isn't known, which
+// `kelso audit reconcile` reports as a gateway that contradicts itself (redacted_not_personal).
+
+// metadataKeys are the members of an entry shown on another member's personal connection.
+var metadataKeys = map[string]bool{
+	"v": true, "kind": true, "event": true, "time": true, "workspace": true, "seq": true,
+	"chain": true, "call": true, "session": true, "client_id": true, "connection": true, "connector": true,
+	"tier": true, "op": true, "approval": true, "status": true, "state": true, "outcome": true, "code": true,
+}
+
+// scoped is an AuditReader whose List and ApprovalEvidence apply the member-scoped views.
+type scoped struct {
+	core.AuditReader
+	members core.Membership
+}
+
+// Scoped returns r with the member-scoped views applied to List and ApprovalEvidence, using m to find a
+// connection's owner. The reader is the principal in the request's context (core.PrincipalFrom); with none, every
+// personal connection's entries are redacted.
+func Scoped(r core.AuditReader, m core.Membership) core.AuditReader {
+	return scoped{AuditReader: r, members: m}
+}
+
+// List implements core.AuditReader.
+func (s scoped) List(ctx context.Context, wsp core.WorkspaceID, q core.AuditQuery) (core.AuditPage, error) {
+	pg, err := s.AuditReader.List(ctx, wsp, q)
+	if err != nil {
+		return pg, err
+	}
+	p, _ := core.PrincipalFrom(ctx)
+	theirs := map[string]bool{}
+	for i := range pg.Items {
+		if pg.Items[i], err = s.view(ctx, wsp, p, pg.Items[i], theirs); err != nil {
+			return core.AuditPage{}, err
+		}
+	}
+	return pg, nil
+}
+
+// ApprovalEvidence implements core.AuditReader. The evidence of a decision about another member's personal connection
+// is metadata only. A person's ID token in the other decisions is left to the caller (WithoutIDTokens).
+func (s scoped) ApprovalEvidence(ctx context.Context, wsp core.WorkspaceID, apr core.ApprovalID) (core.ApprovalEvidence, error) {
+	ev, err := s.AuditReader.ApprovalEvidence(ctx, wsp, apr)
+	if err != nil {
+		return ev, err
+	}
+	p, _ := core.PrincipalFrom(ctx)
+	theirs := map[string]bool{}
+	withheld := false
+	for i := range ev.Decisions {
+		d := &ev.Decisions[i]
+		var e map[string]any
+		if json.Unmarshal(d.Entry.Entry, &e) != nil {
+			// Without its body nothing says whose connection the decision is about.
+			e = map[string]any{}
+		} else if other, err := s.othersPersonal(ctx, wsp, p, e, theirs); err != nil {
+			return core.ApprovalEvidence{}, err
+		} else if !other {
+			continue
+		}
+		d.Statement, d.Evidence, d.CredentialID = nil, nil, nil
+		d.Entry = redacted(d.Entry, metadataOnly(e))
+		withheld = true
+	}
+	if withheld {
+		// An approval is about one connection, so nothing is left for the deciders' keys to verify.
+		ev.Passkeys, ev.AppKeys = []core.AuditRecord{}, []core.AuditRecord{}
+	}
+	return ev, nil
+}
+
+var errNoMembers = errors.New("audit: no membership to resolve connections with")
+
+// othersPersonal reports whether the entry e is on a personal connection of someone other than p. cache holds the
+// answers of one read, by connection.
+func (s scoped) othersPersonal(ctx context.Context, wsp core.WorkspaceID, p core.Principal, e map[string]any, cache map[string]bool) (bool, error) {
+	con, _ := e["connection"].(string)
+	if con == "" {
+		return false, nil
+	}
+	if other, ok := cache[con]; ok {
+		return other, nil
+	}
+	if s.members == nil {
+		return false, errNoMembers
+	}
+	owner, personal, err := s.members.Personal(ctx, wsp, core.ConnectionID(con))
+	if err != nil {
+		return false, fmt.Errorf("audit: whose connection an entry is on: %w", err)
+	}
+	cache[con] = personal && (p.Root() == "" || core.PrincipalID(owner) != p.Root())
+	return cache[con], nil
+}
+
+// view returns the record as p may see it.
+func (s scoped) view(ctx context.Context, wsp core.WorkspaceID, p core.Principal, r core.AuditRecord, cache map[string]bool) (core.AuditRecord, error) {
+	if len(r.Entry) == 0 {
+		return r, nil
+	}
+	var e map[string]any
+	if json.Unmarshal(r.Entry, &e) != nil {
+		return r, nil
+	}
+	changed := dropUpstreamEvidence(e)
+	other, err := s.othersPersonal(ctx, wsp, p, e, cache)
+	if err != nil {
+		return core.AuditRecord{}, err
+	}
+	if other {
+		e = metadataOnly(e)
+		changed = true
+	}
+	if !changed {
+		return r, nil
+	}
+	return redacted(r, e), nil
+}
+
+// metadataOnly keeps the metadata of an entry, and of its decision only the outcome.
+func metadataOnly(e map[string]any) map[string]any {
+	out := map[string]any{"redacted": true}
+	for k, v := range e {
+		if metadataKeys[k] {
+			out[k] = v
+		}
+	}
+	if d, ok := e["decision"].(map[string]any); ok {
+		if o, ok := d["outcome"]; ok {
+			out["decision"] = map[string]any{"outcome": o}
+		}
+	}
+	return out
+}
+
+// WithoutIDTokens is ev without the evidence that holds an approver's ID token: such a decision's Evidence is empty and
+// its entry is redacted as the list redacts it.
+func WithoutIDTokens(ev core.ApprovalEvidence) core.ApprovalEvidence {
+	ev.Decisions = slices.Clone(ev.Decisions)
+	for i := range ev.Decisions {
+		d := &ev.Decisions[i]
+		var e map[string]any
+		if json.Unmarshal(d.Entry.Entry, &e) != nil {
+			// No body to show the evidence of, or one that can't be judged.
+			d.Evidence, d.Entry.Entry, d.Entry.Salt, d.Entry.Redacted = nil, nil, nil, true
+			continue
+		}
+		if dropUpstreamEvidence(e) {
+			d.Evidence, d.Entry = nil, redacted(d.Entry, e)
+		}
+	}
+	return ev
+}
+
+// redacted is r shown as e, which leaves out some of its body.
+func redacted(r core.AuditRecord, e map[string]any) core.AuditRecord {
+	b, err := json.Marshal(e)
+	if err != nil {
+		b = nil
+	}
+	r.Entry, r.Salt, r.Redacted = b, nil, true
+	return r
+}
+
+// dropUpstreamEvidence removes the evidence of an entry (ApprovalDecided's: base64 of an encoded
+// evidence.DecisionEvidence) unless it is known to hold no ID token, and reports whether it did. What doesn't decode is
+// removed too (fail closed); a deny has no evidence.
+func dropUpstreamEvidence(e map[string]any) bool {
+	v, ok := e["evidence"]
+	if !ok || v == nil || v == "" || passkeyEvidence(v) {
+		return false
+	}
+	delete(e, "evidence")
+	return true
+}
+
+// passkeyEvidence reports whether v is a decision's evidence made of passkey assertions alone.
+func passkeyEvidence(v any) bool {
+	s, ok := v.(string)
+	if !ok {
+		return false
+	}
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return false
+	}
+	set, err := evidence.DecodeDecisionEvidence(b)
+	return err == nil && !slices.ContainsFunc(set, func(it evidence.EvidenceItem) bool { return it.WebAuthn == nil || it.Upstream != nil })
+}

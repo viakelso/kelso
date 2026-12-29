@@ -1,0 +1,145 @@
+package verify
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// Keys is the broker's pinned grant keyset (06 Gateway keys).
+type Keys interface {
+	// Keyset returns the pinned keyset.
+	Keyset() grant.Keyset
+	// Refresh asks the gateway once for its current keyset (KeysetRequest) after a grant named an unknown kid, and
+	// reports whether a new keyset was accepted. The implementation accepts only a keyset a pinned key signed.
+	Refresh(ctx context.Context, kid string) bool
+}
+
+// StaticKeys is a fixed keyset that never refreshes.
+type StaticKeys grant.Keyset
+
+// Keyset implements Keys.
+func (k StaticKeys) Keyset() grant.Keyset { return grant.Keyset(k) }
+
+// Refresh implements Keys.
+func (StaticKeys) Refresh(context.Context, string) bool { return false }
+
+// Call is one outbound HTTP request that passed steps 1–9. The broker's outbound package performs steps 10 and 11
+// with it: the URL inside the slot's resolved fence of Record (never anything else), resolve and check the
+// addresses, connect to the checked address, inject the slot's credential per the manifest's auth spec, follow no
+// cross-host redirects.
+type Call struct {
+	Grant    grant.Grant
+	Record   brokerlocal.ConnectionRecord
+	Manifest *state.Manifest
+	Route    *manifest.RouteMatch // the matched route of a typed op; nil for raw requests
+	Slot     string
+	Method   string
+	URL      string // normalised, exactly as hashed into rh
+	Header   http.Header
+	Body     []byte
+	// Write is the class the broker checked. After a write was sent, a lost answer is UNKNOWN_OUTCOME.
+	Write bool
+	// MaxResponseBytes caps the body the outbound reads (the smaller of the grant's lim.maxb, the manifest's
+	// limit and 20 MiB). The outbound stops reading beyond it and sets Response.Truncated.
+	MaxResponseBytes int64
+	// Redirects is the number of same-host redirects allowed (lim.redir, default 0).
+	Redirects uint64
+
+	// A request to the connector's remote MCP server (tier 2r, mcp.go) differs in four ways: the broker built its
+	// headers itself (Protocol: sent as they are, without the manifest's request allow-list or fixed headers, which
+	// are its API's), the credential goes in as Inject says when the variant is a header variant, only a credential
+	// of Variants (when set) is sent, and KeepResponse names response headers kept beside the baseline.
+	Protocol     bool
+	Inject       *manifest.HeaderAuth
+	Variants     []string
+	KeepResponse []string
+}
+
+// Response is what the service answered, before step 12.
+type Response struct {
+	Status    int
+	Header    http.Header
+	Body      []byte
+	Truncated bool // the body was larger than Call.MaxResponseBytes
+	// Injected lists every secret value the outbound injected into the request (after any refresh) and every other
+	// secret value of the call's connection (its other slots, a live socket ticket), so step 12 can replace echoes
+	// of them. The executor clears it after the scan.
+	Injected [][]byte
+	// Account is the account the credential belongs to, where the outbound knows it (receipt acct).
+	Account string
+}
+
+// OutboundError is a failure of steps 10 or 11.
+type OutboundError struct {
+	Code string // grant.RefusalFenceViolation, grant.RefusalSSRFBlocked or grant.RefusalUpstreamError
+	// Sent reports whether any request byte may have reached the service. A write that was sent and then failed
+	// has an unknown outcome.
+	Sent bool
+	Err  error // the cause; never carries the credential or the request body
+	// Detail is an endpoint_unreachable refusal's refusal_detail: the endpoint as the fence names it and how the
+	// connect failed, built by the broker from the connection's config and its own dial, never from a server's answer
+	// or the credential. Empty otherwise.
+	Detail string
+}
+
+func (e *OutboundError) Error() string {
+	if e.Err != nil {
+		return "outbound: " + e.Code + ": " + e.Err.Error()
+	}
+	return "outbound: " + e.Code
+}
+
+func (e *OutboundError) Unwrap() error { return e.Err }
+
+// Outbound performs steps 10 and 11 (06 Outbound).
+type Outbound interface {
+	Do(ctx context.Context, c Call) (*Response, error)
+}
+
+// Scanner is the leak scan of step 12: it replaces every injected secret, in raw, base64, base64url, hex and
+// URL-encoded forms, in the response headers and body, and returns the count of replacements.
+type Scanner interface {
+	Scan(secrets [][]byte, h http.Header, body []byte) (http.Header, []byte, int)
+}
+
+// Credentials runs credential actions after steps 1–9 (state.State for put, rotate and check; the broker's OAuth
+// package wraps it for oauth.begin and oauth.complete). Errors are *grant.Error with the refusal code.
+type Credentials interface {
+	ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.CredentialAction) (*brokerv1.CredentialResult, error)
+}
+
+// LocalFlows is implemented by Credentials that run OAuth flows: LocalFlow reports whether st is a pending,
+// unexpired authorization for con and slot that the broker's local operator began. Only such a flow's
+// oauth.complete may run on a personal connection under a chain not rooted at its owner (ceiling.Check).
+type LocalFlows interface {
+	LocalFlow(con, slot, st string) bool
+}
+
+// MCPResult is the answer of a tool call: the result JSON and every secret value the call injected, which the
+// executor's leak scan replaces in the result (and then clears) before it leaves the broker. An implementation must
+// list every secret value of the call's connection in Injected too, as Response.Injected does (the outbound's
+// ConnectionSecrets), not only what this call injected.
+type MCPResult struct {
+	Result   []byte
+	Injected [][]byte
+}
+
+// MCP hands a tier-2 tool call that passed steps 1–9 to kelso-sandboxd.
+type MCP interface {
+	Call(ctx context.Context, rec brokerlocal.ConnectionRecord, g grant.Grant, c *brokerv1.McpCall) (*MCPResult, error)
+}
+
+// Streams starts and stops push streams that passed steps 1–9.
+type Streams interface {
+	Control(ctx context.Context, rec brokerlocal.ConnectionRecord, g grant.Grant, c *brokerv1.StreamControl) error
+}
+
+// ErrUnavailable is returned by optional handlers (MCP, streams) that are not configured.
+var ErrUnavailable = errors.New("verify: handler not available on this broker")

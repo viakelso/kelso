@@ -1,0 +1,41 @@
+{
+  "args": {
+    "fields": {
+      "title": "x"
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "iid": 999,
+    "project": 42
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "404 Issue Not Found",
+    "status": 404
+  },
+  "input": {
+    "fields": {
+      "title": "x"
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "iid": 999,
+    "project": 42
+  },
+  "op": "gitlab.issue.update@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/999"
+    }
+  ],
+  "summary": "Update fields of issue #999 of GitLab project 42 (if unchanged since 2026-01-15T09:30:00.000Z)",
+  "targets": {
+    "iid": [
+      "999"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

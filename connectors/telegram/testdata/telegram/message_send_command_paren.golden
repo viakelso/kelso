@@ -1,0 +1,23 @@
+{
+  "args": {
+    "chat_id": -4001,
+    "text": "see (/help)"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "the text has a word starting with \"/\", which Telegram makes a tappable bot command; commands are refused: put a character before the slash or leave it out"
+  },
+  "input": {
+    "chat_id": -4001,
+    "text": "see (/help)"
+  },
+  "op": "telegram.message.send@1",
+  "requests": [],
+  "summary": "Send a message to Telegram chat -4001: \"see (/help)\"",
+  "targets": {
+    "chat_id": [
+      "-4001"
+    ]
+  }
+}

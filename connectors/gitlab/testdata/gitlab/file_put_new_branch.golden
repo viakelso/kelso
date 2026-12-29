@@ -1,0 +1,57 @@
+{
+  "args": {
+    "branch": "reports",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "Start reports",
+    "path": "notes.txt",
+    "project": 42,
+    "start_branch": "main"
+  },
+  "input": {
+    "branch": "reports",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "Start reports",
+    "path": "notes.txt",
+    "project": 42,
+    "start_branch": "main"
+  },
+  "op": "gitlab.file.put@1",
+  "outputs": [
+    {
+      "branch": "reports",
+      "commit": "6e4ebdc174ff89ae25faed238433d45a4511797a",
+      "path": "notes.txt",
+      "project_id": 42,
+      "title": "Start reports",
+      "web_url": "https://gitlab.com/kelso-test/widgets/-/commit/6e4ebdc174ff89ae25faed238433d45a4511797a"
+    }
+  ],
+  "preview": {
+    "after": "Start reports",
+    "risk_notes": [
+      "A commit everyone who can see the repository sees; it may start pipelines on the branch."
+    ],
+    "text": "Create \"notes.txt\" in project 42 on branch \"reports\" (a new branch from \"main\"): \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "body": "{\"branch\":\"reports\",\"commit_message\":\"Start reports\",\"start_branch\":\"main\",\"actions\":[{\"action\":\"create\",\"encoding\":\"base64\",\"file_path\":\"notes.txt\",\"content\":\"<file ec15c79bbab512ee base64>\"}]}",
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://gitlab.com/api/v4/projects/42/repository/commits"
+    }
+  ],
+  "summary": "Commit a file to GitLab project 42: notes.txt: \"Start reports\"",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

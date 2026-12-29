@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.team_id: does not match the pattern ^[a-z0-9]{26}$"
+  },
+  "input": {
+    "team_id": "kelso-test"
+  },
+  "op": "mattermost.channel.list@1",
+  "requests": []
+}

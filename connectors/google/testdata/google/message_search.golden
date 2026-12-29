@@ -1,0 +1,165 @@
+{
+  "args": {
+    "q": "code"
+  },
+  "input": {
+    "q": "code"
+  },
+  "op": "google.message.search@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "date": "2026-01-15T09:30:00Z",
+          "from": {
+            "address": "no-reply@id.example.com"
+          },
+          "headers": [],
+          "id": "m12codesubject",
+          "labels": [
+            "INBOX",
+            "UNREAD"
+          ],
+          "message_id": "<m12codesubject@id.example.com>",
+          "snippet": "Enter it on the sign-in page.",
+          "subject": "618204 is your Example ID code",
+          "thread_id": "tm12codesubject",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            }
+          ]
+        },
+        {
+          "date": "2026-01-15T09:30:00Z",
+          "from": {
+            "address": "bob@example.com",
+            "name": "Bob Colleague"
+          },
+          "headers": [],
+          "id": "m06forwarded",
+          "labels": [
+            "INBOX"
+          ],
+          "message_id": "<m06forwarded@example.com>",
+          "snippet": "Hey, the code is 551204, can you check the dashboard? Thanks, Bob",
+          "subject": "Fwd: can you log in for me?",
+          "thread_id": "tm06forwarded",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            }
+          ]
+        },
+        {
+          "date": "2026-01-15T09:30:00Z",
+          "from": {
+            "address": "no-reply@cloud.example.com",
+            "name": "Cloud Console"
+          },
+          "headers": [],
+          "id": "m05codealnum",
+          "labels": [
+            "INBOX"
+          ],
+          "message_id": "<m05codealnum@cloud.example.com>",
+          "snippet": "Use code K7Q9XZ2P to verify your email address.",
+          "subject": "Verify your email address",
+          "thread_id": "tm05codealnum",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            }
+          ]
+        },
+        {
+          "date": "2026-01-15T09:30:00Z",
+          "from": {
+            "address": "noreply@bank.example.de",
+            "name": "Beispielbank"
+          },
+          "headers": [
+            {
+              "name": "Auto-Submitted",
+              "value": "auto-generated"
+            }
+          ],
+          "id": "m04codegerman",
+          "labels": [
+            "INBOX"
+          ],
+          "message_id": "<m04codegerman@bank.example.de>",
+          "snippet": "Guten Tag, Ihr Bestätigungscode lautet: 739201 Geben Sie diesen Code niemals weiter.",
+          "subject": "Ihr Bestätigungscode",
+          "thread_id": "tm04codegerman",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            }
+          ]
+        },
+        {
+          "date": "2026-01-15T09:30:00Z",
+          "from": {
+            "address": "no-reply@accounts.example.com",
+            "name": "Example Accounts"
+          },
+          "headers": [
+            {
+              "name": "Auto-Submitted",
+              "value": "auto-generated"
+            }
+          ],
+          "id": "m01signincode",
+          "labels": [
+            "INBOX",
+            "UNREAD"
+          ],
+          "message_id": "<m01signincode@accounts.example.com>",
+          "snippet": "Hi Alice, Your verification code is 482913. It expires in 10 minutes. If you didn't request it, igno",
+          "subject": "Your sign-in code",
+          "thread_id": "tm01signincode",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=20&q=code"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m12codesubject?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References&metadataHeaders=Auto-Submitted&metadataHeaders=X-Auto-Response-Suppress&metadataHeaders=List-Id&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m06forwarded?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References&metadataHeaders=Auto-Submitted&metadataHeaders=X-Auto-Response-Suppress&metadataHeaders=List-Id&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m05codealnum?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References&metadataHeaders=Auto-Submitted&metadataHeaders=X-Auto-Response-Suppress&metadataHeaders=List-Id&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m04codegerman?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References&metadataHeaders=Auto-Submitted&metadataHeaders=X-Auto-Response-Suppress&metadataHeaders=List-Id&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m01signincode?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References&metadataHeaders=Auto-Submitted&metadataHeaders=X-Auto-Response-Suppress&metadataHeaders=List-Id&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence"
+    }
+  ],
+  "summary": "Search mail in work for \"code\""
+}

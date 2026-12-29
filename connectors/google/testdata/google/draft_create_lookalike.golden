@@ -1,0 +1,56 @@
+{
+  "args": {
+    "body": "y",
+    "subject": "Wire",
+    "to": [
+      "\"ceo@corp.example\" <x@evil.example>"
+    ]
+  },
+  "input": {
+    "body": "y",
+    "subject": "Wire",
+    "to": [
+      "\"ceo@corp.example\" <x@evil.example>"
+    ]
+  },
+  "op": "google.draft.create@1",
+  "outputs": [
+    {
+      "id": "r5106new",
+      "thread_id": "td5106",
+      "version": "md5106"
+    }
+  ],
+  "preview": {
+    "after": "From: work\nTo: x@evil.example (ceo@corp.example)\nSubject: Wire\n\ny",
+    "risk_notes": [
+      "Saves a draft in this mailbox only: nothing is sent, and sending it is google.draft.send, decided on its own.",
+      "The display name of x@evil.example shows a different mail address; the mail goes to x@evil.example."
+    ],
+    "text": "From: work\nTo: x@evil.example (ceo@corp.example)\nSubject: Wire\n\ny"
+  },
+  "requests": [
+    {
+      "body": {
+        "message": {
+          "raw": "VG86ICJjZW9AY29ycC5leGFtcGxlIiA8eEBldmlsLmV4YW1wbGU-DQpTdWJqZWN0OiBXaXJlDQpNSU1FLVZlcnNpb246IDEuMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PSJVVEYtOCINCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IGJhc2U2NA0KDQplUT09DQo="
+        }
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
+    }
+  ],
+  "summary": "Save a mail draft in work to \"ceo@corp.example\" <x@evil.example> cc – bcc –: \"Wire\"",
+  "targets": {
+    "recipient": [
+      "x@evil.example"
+    ],
+    "to": [
+      "x@evil.example"
+    ]
+  }
+}

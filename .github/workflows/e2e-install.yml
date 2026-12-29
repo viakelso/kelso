@@ -1,0 +1,69 @@
+# make e2e-install: make dist's release installed for real, as root, on Ubuntu LTS and Debian stable containers with
+# systemd as PID 1 (deploy/e2e-install/README.md). It runs on every change to the installer, the host commands and
+# the hints that name them, and nightly for everything else. Actions are pinned by commit; the tag is in the comment.
+name: e2e-install
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - deploy/**
+      - scripts/dist.sh
+      - scripts/e2e-install.sh
+      - Makefile
+      - .github/workflows/e2e-install.yml
+      # the host commands
+      - gateway/cmd/**
+      - broker/cmd/**
+      - cli/cmd/**
+      - cli/internal/app/**
+      - cli/internal/clierr/**
+      - cli/internal/gwtrust/**
+      - pkg/hostenv/**
+      # the hints that name them (conformance/e2e TestEveryHostCommandHintRunsInInstallE2E finds them)
+      - gateway/internal/admin/**
+      - gateway/internal/system/**
+      - broker/internal/tunnel/**
+      - web/apps/admin/src/**
+      - web/apps/admin/e2e-install/**
+      - web/apps/admin/playwright.install.config.ts
+      - conformance/e2e/hosthints_test.go
+  pull_request:
+    paths: *paths
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# As in check.yml: only a pull request's new push cancels its older run; every other run has a group of its own.
+concurrency:
+  group: e2e-install-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [ubuntu, debian]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: make e2e-install DISTROS=${{ matrix.distro }}

@@ -1,0 +1,60 @@
+{
+  "args": {
+    "fields": "full",
+    "state": "done"
+  },
+  "input": {
+    "fields": "full",
+    "state": "done"
+  },
+  "op": "gitlab.todo.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "action": "review_requested",
+          "author": "alice-dev",
+          "created_at": "2026-01-14T09:00:00.000Z",
+          "id": 8003,
+          "project_id": 45,
+          "state": "done",
+          "target": {
+            "id": 6101,
+            "iid": 1,
+            "state": "opened",
+            "title": "Paginate the export endpoint"
+          },
+          "target_type": "MergeRequest",
+          "updated_at": "2026-01-15T09:30:00.000Z",
+          "url": "https://gitlab.com/kelso-test/api/-/merge_requests/1"
+        },
+        {
+          "action": "assigned",
+          "author": "alice-dev",
+          "created_at": "2026-01-09T10:00:00.000Z",
+          "id": 8001,
+          "project_id": 42,
+          "state": "done",
+          "target": {
+            "id": 5003,
+            "iid": 3,
+            "state": "closed",
+            "title": "Flaky upload test"
+          },
+          "target_type": "Issue",
+          "updated_at": "2026-01-09T16:00:00.000Z",
+          "url": "https://gitlab.com/kelso-test/widgets/-/issues/3"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/todos?per_page=20&state=done"
+    }
+  ],
+  "summary": "List the GitLab account's to-dos (state done, project –, action –)"
+}

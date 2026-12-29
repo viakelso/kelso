@@ -1,0 +1,46 @@
+{
+  "args": {
+    "comment": "00000000-0000-4000-8007-000000000003",
+    "issue": "ENG-1"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "the comment is not on the issue"
+  },
+  "input": {
+    "comment": "00000000-0000-4000-8007-000000000003",
+    "issue": "ENG-1"
+  },
+  "op": "linear.comment.get@1",
+  "requests": [
+    {
+      "body": {
+        "operationName": "Comment",
+        "query": "query Comment($id: String!) { comment(id: $id) { id body url createdAt updatedAt user { id name } issue { id identifier team { key } } } }",
+        "variables": {
+          "id": "00000000-0000-4000-8007-000000000003"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Read comment 00000000-0000-4000-8007-000000000003 on Linear issue ENG-1",
+  "targets": {
+    "comment": [
+      "00000000-0000-4000-8007-000000000003"
+    ],
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

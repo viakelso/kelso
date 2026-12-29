@@ -1,0 +1,395 @@
+package admin_test
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/routing"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
+	"viakelso.com/kelso/pkg/brokerlocal"
+)
+
+// aged makes connection id look created under an older connector version whose fence lacked the Confluence
+// roots: at the broker and at the gateway.
+func (w *confirmWorld) aged(id string) {
+	w.t.Helper()
+	w.broker.mu.Lock()
+	rec := w.broker.records[id]
+	fence := map[string][]brokerlocal.FenceEntry{}
+	for k, es := range rec.Fence {
+		fence[k] = slices.DeleteFunc(slices.Clone(es), func(e brokerlocal.FenceEntry) bool {
+			return strings.HasPrefix(e.PathPrefix, "/wiki/")
+		})
+	}
+	rec.Fence = fence
+	w.broker.records[id] = rec
+	w.broker.mu.Unlock()
+	obj, err := brokerlocal.Marshal(rec)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.q(func(q *store.Queries) error {
+		if err := routing.Reported(w.ctx, q, w.wsp, w.broker.brk, rec, obj, time.Now()); err != nil {
+			return err
+		}
+		return q.ConnectionSetConnectorVersion(w.ctx, "1.6.0", time.Now(), string(w.wsp), id)
+	})
+}
+
+func (w *confirmWorld) refreshPlan(id string) gen.ConnectionRefreshPlan {
+	w.t.Helper()
+	res, err := w.admin.GetConnectionRefresh(w.as(), gen.GetConnectionRefreshRequestObject{Connection: id})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return gen.ConnectionRefreshPlan(res.(gen.GetConnectionRefresh200JSONResponse))
+}
+
+// refresh refreshes id as planned now: with a step-up, the current plan's digest; with a confirmation, none.
+func (w *confirmWorld) refresh(id string, cf *gen.ConnectionConfirmationProof) (gen.Connection, error) {
+	if cf != nil {
+		return w.refreshAs(id, &gen.ConnectionRefresh{Confirmation: cf})
+	}
+	res, err := w.admin.GetConnectionRefresh(w.as(), gen.GetConnectionRefreshRequestObject{Connection: id})
+	if err != nil {
+		return gen.Connection{}, err
+	}
+	plan := res.(gen.GetConnectionRefresh200JSONResponse).Plan
+	return w.refreshAs(id, &gen.ConnectionRefresh{Plan: &plan})
+}
+
+// refreshAs refreshes id with body as sent.
+func (w *confirmWorld) refreshAs(id string, body *gen.ConnectionRefresh) (gen.Connection, error) {
+	res, err := w.admin.RefreshConnection(w.as(), gen.RefreshConnectionRequestObject{Connection: id, Body: body})
+	if err != nil {
+		return gen.Connection{}, err
+	}
+	return gen.Connection(res.(gen.RefreshConnection200JSONResponse)), nil
+}
+
+// A connection created before its connector's fence grew gets the current fence in place: same id and label.
+func TestRefreshConnection(t *testing.T) {
+	w := newConfirmWorld(t)
+	c, err := w.createJira(jiraBody("jira", cloudHost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.aged(c.Id)
+	wiki := "https://" + cloudHost + "/wiki/rest/api/"
+
+	pl := w.refreshPlan(c.Id)
+	if pl.UpToDate || !slices.Contains(pl.Added, wiki) || len(pl.Removed) != 0 || pl.Confirmation ||
+		pl.FromVersion == nil || *pl.FromVersion != "1.6.0" || pl.Label != "jira" || !slices.Contains(pl.Fence, wiki) {
+		t.Fatalf("plan %+v", pl)
+	}
+	if g := w.get(c.Id); g.Fence != nil && slices.Contains(*g.Fence, wiki) {
+		t.Fatal("the plan changed the connection")
+	}
+
+	// Only an owner refreshes.
+	adminCtx := core.WithPrincipal(w.ctx, core.Principal{Workspace: w.wsp, ID: w.owner, Kind: ids.KindUser, Roles: []string{"admin"}, Scopes: roleScopes("admin"),
+		Chain: core.Chain{IDs: []core.PrincipalID{w.owner}}})
+	if _, err := w.admin.RefreshConnection(adminCtx, gen.RefreshConnectionRequestObject{Connection: c.Id}); kelso.CodeOf(err) != problem.LevelRequired {
+		t.Fatalf("refresh as an admin: %v", err)
+	}
+	// A remote-mode broker takes no confirmation.
+	if _, err := w.refresh(c.Id, &gen.ConnectionConfirmationProof{Statement: "AA"}); kelso.CodeOf(err) != problem.InvalidInput {
+		t.Fatalf("a confirmation for a remote broker: %v", err)
+	}
+
+	got, err := w.refresh(c.Id, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Id != c.Id || got.Label != "jira" || got.Fence == nil || !slices.Contains(*got.Fence, wiki) {
+		t.Fatalf("refreshed %+v", got)
+	}
+	if rec := w.broker.records[c.Id]; !hasPrefix(rec, "/wiki/rest/api/") {
+		t.Fatal("the broker's record wasn't refreshed")
+	}
+	if n := len(w.broker.refreshes); n != 1 || w.broker.refreshes[0].GetConnectionId() != c.Id {
+		t.Fatalf("%d refreshes reached the broker", n)
+	}
+	entries := w.audit.Entries()
+	last := entries[len(entries)-1]
+	if last.Event != "connection.refreshed" || last.Fields["from_version"] != "1.6.0" || last.Fields["connection"] != c.Id {
+		t.Fatalf("audit %+v", last)
+	}
+	if pl := w.refreshPlan(c.Id); !pl.UpToDate || pl.FromVersion == nil || *pl.FromVersion != pl.ToVersion || pl.SignInAgain {
+		t.Fatalf("plan after the refresh %+v", pl)
+	}
+	// An up-to-date connection is refreshed without a change at the broker.
+	if _, err := w.refresh(c.Id, nil); err != nil || len(w.broker.refreshes) != 1 {
+		t.Fatalf("again: %v, %d proposals", err, len(w.broker.refreshes))
+	}
+}
+
+// A connection whose record has the current defaults but whose connector version kelso didn't record (one older than
+// the version column) is up to date: no earlier version, no new sign-in, and nothing for the broker. One recorded under
+// an earlier version is not, even with the same record: its scopes may differ.
+func TestRefreshPlanUnrecordedVersion(t *testing.T) {
+	w := newConfirmWorld(t)
+	c, err := w.createJira(jiraBody("jira", cloudHost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setVersion := func(v string) {
+		w.q(func(q *store.Queries) error {
+			return q.ConnectionSetConnectorVersion(w.ctx, v, time.Now(), string(w.wsp), c.Id)
+		})
+	}
+	setVersion("")
+	if pl := w.refreshPlan(c.Id); !pl.UpToDate || pl.FromVersion != nil || pl.SignInAgain {
+		t.Fatalf("plan %+v", pl)
+	}
+	if _, err := w.refresh(c.Id, nil); err != nil || len(w.broker.refreshes) != 0 {
+		t.Fatalf("refresh: %v, %d proposals", err, len(w.broker.refreshes))
+	}
+	if pl := w.refreshPlan(c.Id); !pl.UpToDate || pl.FromVersion == nil || *pl.FromVersion != pl.ToVersion {
+		t.Fatalf("plan after the refresh notes the version %+v", pl)
+	}
+	setVersion("1.6.0")
+	if pl := w.refreshPlan(c.Id); pl.UpToDate || len(pl.Added) != 0 {
+		t.Fatalf("plan from an earlier version %+v", pl)
+	}
+}
+
+// A broker in confirmed mode refreshes with the owner's confirmation of the exact record; local mode not at all.
+func TestRefreshConnectionModes(t *testing.T) {
+	w := newConfirmWorld(t)
+	c, err := w.createJira(jiraBody("jira", cloudHost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.aged(c.Id)
+
+	w.broker.mgmt = tunnelhub.Management{Mode: brokerlocal.ModeLocal}
+	if _, err := w.refresh(c.Id, nil); refusal(err) != brokerlocal.CodeModeLocal || !strings.Contains(err.Error(), "connection upgrade") {
+		t.Fatalf("local mode: %v", err)
+	}
+
+	w.broker.mgmt = tunnelhub.Management{Mode: brokerlocal.ModeConfirmed}
+	if !w.refreshPlan(c.Id).Confirmation {
+		t.Fatal("the plan doesn't ask for a confirmation")
+	}
+	if _, err := w.refresh(c.Id, nil); refusal(err) != brokerlocal.CodeConfirmationRequired {
+		t.Fatalf("confirmed mode without a confirmation: %v", err)
+	}
+	res, err := w.admin.PrepareConnectionRefreshConfirmation(w.as(), gen.PrepareConnectionRefreshConfirmationRequestObject{Connection: c.Id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc := gen.ConnectionConfirmation(res.(gen.PrepareConnectionRefreshConfirmation200JSONResponse))
+	st, _ := base64.RawURLEncoding.DecodeString(cc.Statement)
+	stmt, err := brokerlocal.DecodeStatement(st)
+	if err != nil || stmt.Label != "jira" || stmt.Brk != string(w.broker.brk) || cc.ConnectionId != c.Id {
+		t.Fatalf("statement %+v, %v", stmt, err)
+	}
+	// A confirmation of another record (a new connection) is refused before the broker.
+	cw, cst := w.prepare(jiraBody("jira-2", serverHost))
+	wrong := &gen.ConnectionConfirmationProof{Statement: cw.Statement, Credential: credential(w.key.Assert(brokerlocal.ConfirmationChallenge(cst)))}
+	if _, err := w.refresh(c.Id, wrong); refusal(err) != brokerlocal.CodeConfirmationInvalid || len(w.broker.refreshes) != 0 {
+		t.Fatalf("another record's confirmation: %v", err)
+	}
+	proof := &gen.ConnectionConfirmationProof{Statement: cc.Statement, Credential: credential(w.key.Assert(brokerlocal.ConfirmationChallenge(st)))}
+	got, err := w.refresh(c.Id, proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(*got.Fence, "https://"+cloudHost+"/wiki/rest/api/") {
+		t.Fatalf("refreshed %+v", got.Fence)
+	}
+	p := w.broker.refreshes[len(w.broker.refreshes)-1]
+	if len(p.GetStatement()) == 0 || len(p.GetEvidence()) == 0 {
+		t.Fatal("the proposal carries no confirmation")
+	}
+	last := w.audit.Entries()[len(w.audit.Entries())-1]
+	if last.Event != "connection.refreshed" || last.Fields["confirmed_with"] != brokerlocal.Fingerprint(w.key.COSEKey()) {
+		t.Fatalf("audit %+v", last)
+	}
+}
+
+func hasPrefix(rec brokerlocal.ConnectionRecord, prefix string) bool {
+	for _, es := range rec.Fence {
+		if slices.ContainsFunc(es, func(e brokerlocal.FenceEntry) bool { return e.PathPrefix == prefix }) {
+			return true
+		}
+	}
+	return false
+}
+
+// dropSlot makes connection id look created under a connector version without credential slot slot (and its fence),
+// at the broker and at the gateway.
+func (w *confirmWorld) dropSlot(id, slot string) {
+	w.t.Helper()
+	w.broker.mu.Lock()
+	rec := w.broker.records[id]
+	fence := map[string][]brokerlocal.FenceEntry{}
+	for k, es := range rec.Fence {
+		if k != slot {
+			fence[k] = es
+		}
+	}
+	rec.Fence = fence
+	rec.Slots = slices.DeleteFunc(slices.Clone(rec.Slots), func(s string) bool { return s == slot })
+	w.broker.records[id] = rec
+	w.broker.mu.Unlock()
+	obj, err := brokerlocal.Marshal(rec)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.q(func(q *store.Queries) error {
+		return routing.Reported(w.ctx, q, w.wsp, w.broker.brk, rec, obj, time.Now())
+	})
+}
+
+// refreshDetails is what the step-up screen of a refresh of id shows, beyond its summary, for body.
+func (w *confirmWorld) refreshDetails(id, body string) ([]string, error) {
+	ctx := w.as()
+	p, _ := core.PrincipalFrom(ctx)
+	return w.admin.RefreshStepUpDetails(ctx, p, core.StepUpRequest{Workspace: string(w.wsp), Method: "POST",
+		Route: "/v1/admin/connections/{connection}/refresh", Params: map[string]string{"connection": id}, Body: json.RawMessage(body)})
+}
+
+func planBody(plan string) string {
+	b, _ := json.Marshal(map[string]string{"plan": plan})
+	return string(b)
+}
+
+// mentions reports whether some line names every one of words.
+func mentions(lines []string, words ...string) bool {
+	return slices.ContainsFunc(lines, func(l string) bool {
+		for _, x := range words {
+			if !strings.Contains(l, x) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// What a passkey signs for a refresh names every widening of the plan it is bound to, from the same diff the CLI shows:
+// each URL a credential slot is newly sent to (with the slot), each new slot, the version moved to and the scopes a new
+// sign-in asks for; a slot dropped and a URL no longer reached are listed too.
+func TestRefreshStepUpStatement(t *testing.T) {
+	w := newConfirmWorld(t)
+	c, err := w.createJira(jiraBody("jira", cloudHost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := w.broker.records[c.Id]
+	if len(rec.Slots) < 2 {
+		t.Fatalf("the test wants a connector with two credential slots: %v", rec.Slots)
+	}
+	gone := rec.Slots[len(rec.Slots)-1]
+	var goneURLs []string
+	for _, e := range rec.Fence[gone] {
+		goneURLs = append(goneURLs, "https://"+e.Host+e.PathPrefix)
+	}
+	w.aged(c.Id)
+	w.dropSlot(c.Id, gone)
+
+	pl := w.refreshPlan(c.Id)
+	if pl.UpToDate || len(pl.Added) == 0 || !slices.Contains(pl.SlotsAdded, gone) || pl.Plan == "" {
+		t.Fatalf("plan %+v", pl)
+	}
+	lines, err := w.refreshDetails(c.Id, planBody(pl.Plan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s", strings.Join(lines, "\n"))
+	if !mentions(lines, "atlassian", "1.6.0", pl.ToVersion) {
+		t.Fatalf("no version line: %q", lines)
+	}
+	for _, u := range pl.Added {
+		if !mentions(lines, "+", u) {
+			t.Fatalf("the widening to %s isn't shown: %q", u, lines)
+		}
+	}
+	for _, u := range goneURLs {
+		if !mentions(lines, "+", strconv.Quote(gone), u) {
+			t.Fatalf("the new slot %s's %s isn't shown with its slot: %q", gone, u, lines)
+		}
+	}
+	if !mentions(lines, "new credential slot", strconv.Quote(gone)) {
+		t.Fatalf("the new slot isn't shown: %q", lines)
+	}
+	if pl.SignInAgain && pl.Scopes != nil {
+		for _, sc := range *pl.Scopes {
+			if !mentions(lines, strconv.Quote(sc)) {
+				t.Fatalf("scope %s isn't shown: %q", sc, lines)
+			}
+		}
+	}
+
+	// Bound to the plan: another digest, or none, gets no screen at all.
+	if _, err := w.refreshDetails(c.Id, planBody("AAAA")); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("a stale plan: %v", err)
+	}
+	if _, err := w.refreshDetails(c.Id, `{}`); kelso.CodeOf(err) != problem.InvalidInput {
+		t.Fatalf("no plan: %v", err)
+	}
+	// Any other route gets none from here.
+	ctx := w.as()
+	p, _ := core.PrincipalFrom(ctx)
+	if got, err := w.admin.RefreshStepUpDetails(ctx, p, core.StepUpRequest{Method: "POST",
+		Route: "/v1/admin/connections/{connection}/remove", Params: map[string]string{"connection": c.Id}}); got != nil || err != nil {
+		t.Fatalf("another route: %q, %v", got, err)
+	}
+
+	// Up to date: the screen says the refresh records the version only.
+	if _, err := w.refresh(c.Id, nil); err != nil {
+		t.Fatal(err)
+	}
+	pl = w.refreshPlan(c.Id)
+	lines, err = w.refreshDetails(c.Id, planBody(pl.Plan))
+	if err != nil || !mentions(lines, "changes nothing") {
+		t.Fatalf("up to date: %q, %v", lines, err)
+	}
+}
+
+// A refresh with a step-up applies only the plan it names, so what the passkey confirmed is what the broker gets: a
+// plan that changed since (another record now, a newer connector) or none is refused before the broker.
+func TestRefreshBindsPlan(t *testing.T) {
+	w := newConfirmWorld(t)
+	c, err := w.createJira(jiraBody("jira", cloudHost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.aged(c.Id)
+	before := w.refreshPlan(c.Id)
+	w.dropSlot(c.Id, w.broker.records[c.Id].Slots[0])
+	after := w.refreshPlan(c.Id)
+	if before.Plan == after.Plan {
+		t.Fatal("two plans share a digest")
+	}
+	if again := w.refreshPlan(c.Id); again.Plan != after.Plan {
+		t.Fatal("the digest of one plan changes")
+	}
+	if _, err := w.refreshAs(c.Id, &gen.ConnectionRefresh{Plan: &before.Plan}); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("a stale plan: %v", err)
+	}
+	if _, err := w.refreshAs(c.Id, nil); kelso.CodeOf(err) != problem.InvalidInput {
+		t.Fatalf("no plan: %v", err)
+	}
+	if n := len(w.broker.refreshes); n != 0 {
+		t.Fatalf("%d refreshes reached the broker", n)
+	}
+	if _, err := w.refreshAs(c.Id, &gen.ConnectionRefresh{Plan: &after.Plan}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(w.broker.refreshes); n != 1 {
+		t.Fatalf("%d refreshes reached the broker", n)
+	}
+}

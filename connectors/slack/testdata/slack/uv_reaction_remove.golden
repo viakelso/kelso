@@ -1,0 +1,51 @@
+{
+  "args": {
+    "channel": "D0KELSODM1",
+    "name": "white_check_mark",
+    "timestamp": "1768469700.000600"
+  },
+  "input": {
+    "channel": "D0KELSODM1",
+    "name": "white_check_mark",
+    "timestamp": "1768469700.000600"
+  },
+  "op": "slack.reaction.remove@1",
+  "outputs": [
+    {
+      "channel": "D0KELSODM1",
+      "reaction": "white_check_mark",
+      "timestamp": "1768469700.000600"
+    }
+  ],
+  "preview": {
+    "before": ":white_check_mark:",
+    "risk_notes": [
+      "Every member of the conversation sees the reaction disappear."
+    ],
+    "text": "Remove the reaction :white_check_mark: from message 1768469700.000600 in Slack direct message D0KELSODM1"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "D0KELSODM1",
+        "name": "white_check_mark",
+        "timestamp": "1768469700.000600"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/reactions.remove"
+    }
+  ],
+  "summary": "Remove :white_check_mark: from message 1768469700.000600 in Slack channel D0KELSODM1",
+  "targets": {
+    "channel": [
+      "D0KELSODM1"
+    ],
+    "timestamp": [
+      "1768469700.000600"
+    ]
+  }
+}

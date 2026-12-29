@@ -1,0 +1,16 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input: has an unknown field"
+  },
+  "input": {
+    "commit_id": "4444444444444444444444444444444444444444",
+    "event": "COMMENT",
+    "name": "site",
+    "number": 2,
+    "owner": "kelso-test"
+  },
+  "op": "github.pull.approve@1",
+  "requests": []
+}

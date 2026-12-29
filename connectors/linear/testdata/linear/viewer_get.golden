@@ -1,0 +1,33 @@
+{
+  "input": {},
+  "op": "linear.viewer.get@1",
+  "outputs": [
+    {
+      "display_name": "alice",
+      "email": "alice@example.com",
+      "id": "00000000-0000-4000-8002-000000000001",
+      "name": "Alice Tester",
+      "organization": {
+        "id": "00000000-0000-4000-8001-000000000001",
+        "name": "Kelso Test",
+        "url_key": "kelso-test"
+      }
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "Viewer",
+        "query": "query Viewer { viewer { id name displayName email active admin\norganization { id name urlKey } } }"
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Read the Linear user of work"
+}

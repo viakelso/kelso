@@ -1,0 +1,182 @@
+# Connecting Google (Gmail, Calendar and Drive)
+
+This guide connects a Google account through your own Google OAuth client, the `oauth_app` variant of the `google`
+connector (manifest [`api/manifests/google/v1.yaml`](../../api/manifests/google/v1.yaml)). The web admin's setup
+wizard on the connection's page and `kelso oauth-app setup google` show the same steps from the connector's setup
+guide ([`setup.yaml`](../../api/manifests/google/setup.yaml)), with this gateway's exact callback URL filled in. This
+page adds why each setting is what it is. Google's console and rules were checked in 2026-12.
+
+## What the connection can do, and the scopes it asks for
+
+The connector asks for these scopes, and no wider ones (no `https://mail.google.com/`, no full `calendar`):
+
+| Scope | Google's category | Used by |
+| --- | --- | --- |
+| `gmail.readonly` | restricted | reading mail: `google.message.list`, `search`, `get`, `google.thread.get`, `google.label.list`, `google.history.list`, attachments, the mail watches |
+| `gmail.send` | sensitive | `google.message.send`, `google.message.attach.send` (mail with staged attachments) |
+| `gmail.modify` | restricted | `google.message.labels.update` (archive, mark read, label), `google.message.trash` and `untrash`, the drafts: `google.draft.list`, `get`, `create`, `attach.create`, `update`, `delete`, `send`; it also covers reading and sending |
+| `calendar.events` | sensitive | `google.calendar.event.list`, `get`, `create`, `update`, `respond`, `delete`, the calendar watch |
+| `calendar.calendarlist.readonly` | sensitive | `google.calendar.list` |
+| `drive.readonly` | restricted | raw requests to Drive that read (`kelso http <connection> GET /drive/v3/files ...`); kelso has no Drive ops |
+| `drive` | restricted | raw requests to Drive that write (create, update, copy, upload, delete, share); each needs the raw tier and, unless a pattern classifies it, a person |
+| `openid`, `email` | basic | the account's address for a credential without a mail read scope (the identity probe's fallback) |
+
+Drive (google 1.7.0) is used by raw requests only, under the connection ceiling's raw tier
+([09 Raw tiers per connector](../design/09-connectors.md#raw-tiers-per-connector)): enable the Google Drive API in the
+project and tick the Drive permissions you want at sign-in (leaving them unticked makes the sign-in report
+`scopes_missing`, which only Drive requests feel). A connection created before 1.7.0 lacks Drive's fence
+entries: an owner updates it (the connection's page, Connector updates, or `kelso connections refresh <connection>`)
+and signs in again with the Drive permissions.
+
+`gmail.modify` covers `gmail.readonly` and `gmail.send`. The narrower scopes are still asked for because Google's
+consent screen has a box for each permission: someone who unticks "label mail" keeps reading and sending, and the
+sign-in reports `scopes_missing` for the label op only.
+
+**What an app that shows mail and calendars needs.** It reads them and acts through approvals:
+
+- *Read:* every read op above, under `gmail.readonly` and `calendar.events` / `calendar.calendarlist.readonly`.
+- *Draft and send through approvals:* the agent or app writes the message, and `google.message.send` (risk 3)
+  holds it for an approval that shows the request the broker will send. Nothing is sent before the approval. The
+  same goes for calendar writes (`create`, `update`, `respond`: risk 3, and `respond` mails the organizer).
+- *Gmail drafts* (`users.drafts`, under `gmail.modify`): `google.draft.create` and `google.draft.update` save a
+  draft in the mailbox without sending it (risk 2, so `trusted-writes` runs them at once); the owner can finish and
+  send it in Gmail. `google.draft.send` sends a draft at the risk of `google.message.send` (risk 3, outward): its
+  input names the draft's version (`version`, from `google.draft.get` or the save) and every recipient, the approval
+  shows the recipients, subject and text, and the send is refused (`conflict`) if the draft changed since or its
+  recipients differ. The send reads the draft's raw message (`google.draft.raw.get`), checks it, and sends exactly
+  those bytes, so a change saved after the check is replaced by the approved version, never sent. While a
+  `google.draft.send` is approved and hasn't run, `google.draft.update` and `google.draft.delete` of that draft are
+  refused (`conflict`). `google.draft.update` replaces only a draft as kelso writes one (plain text, no
+  attachments): a draft with attachments or HTML, such as one composed in Gmail, is refused (`conflict`) rather than
+  replaced, since the replacement would drop them. `google.draft.delete` deletes a draft for good (Gmail keeps no
+  deleted draft), so it is a floor op that a person approves.
+- *Attachments are staged files.* `google.message.attach.send` and `google.draft.attach.create` take the mail's
+  fields and `files`, a list of staged files (`kelso call google.message.attach.send to=… subject=… body=…
+  files@=report.pdf files@=chart.png`). The approval lists every file with its name, size and hash, and the broker
+  sends the staged bytes it verified. Gmail takes at most 35 MB a request, after base64 (about 26 MB of files): it
+  refuses a larger mail, which fails with `file_too_large`. The connection's ceiling must allow files.
+- *Recipient rules cover each send op separately:* `google.draft.send` and `google.message.attach.send` are not
+  `google.message.send`, so a rule scoped to `google.message.send` doesn't hold for drafts or mail with
+  attachments. Every op that saves or sends mail names all its recipients (to, cc and bcc) in the rule field
+  `recipient`, so scope one rule to all of them:
+
+  ```yaml
+  rules:
+    - id: no-outside-mail
+      match: { op: { id: ["google.message.send", "google.message.attach.send", "google.draft.*"] }, targets: { recipient: ["partner@outside.example.net"] } }
+      outcome: deny
+  ```
+
+  Keep the op scope: a call without the target counts as every value, so an unscoped recipient deny would refuse
+  every Google op that names no recipient (`google.draft.list`, the reads).
+- *Trash, never delete:* `google.message.trash` and `google.message.untrash` (risk 3, like a label change) move a
+  message to the trash and back; Gmail deletes mail in the trash after 30 days. No op deletes mail permanently
+  (that would need the full `https://mail.google.com/` scope).
+- *Deleting events:* `google.calendar.event.delete` is a floor op (a person approves it, seeing the event's title
+  and time). It mails nobody by default (`send_updates` `none`); to mail a cancellation, set `send_updates` and
+  name every attendee in `attendees`, which policy decides on and the delete checks against the event. `none`
+  only skips the mail: an event this account organizes is still cancelled, and removed from the guests'
+  calendars. With `external_only` Google mails only the guests who don't use Google Calendar; the approval lists
+  the attendees who may get it (not Gmail addresses or the account's own domain).
+
+## The mailbox lock in your policy
+
+When the connection is added, kelso writes one line into the workspace policy, from the connector's defaults:
+
+```yaml
+masking:
+  locks:
+    - { connection: <label>, scope: { mailbox: "*" }, never_pass: [otp, auth_link, auth_mail] }
+```
+
+Under it, sign-in codes, sign-in and reset links and whole sign-in mails never reach an agent, whatever other rule
+would keep them; what the filter can't read there (an attachment's bytes, a message read without its sender or
+subject) is withheld too (`[kelso:withheld unreadable]`, `[kelso:withheld unclassified]`). It is an ordinary entry:
+`kelso policy show` and the admin's policy page show it, and you may remove it (a loosening, confirmed with a passkey).
+A connection added before this release gets the line once, when the upgraded gateway first starts.
+
+## The Google Cloud project and its consent screen
+
+1. **Project and APIs.** Create a project (or pick one) and enable the **Gmail API** and the **Google Calendar
+   API** in it. Without the Calendar API every calendar op fails; without the Gmail API the sign-in ends with
+   `account_probe_failed`.
+2. **Audience.** Open Google Auth Platform and choose Get started.
+   - **Internal**, if the account belongs to your Google Workspace organization: no test users, no verification
+     and no 7-day limit. An account outside the organization is refused (`app_blocked`).
+   - **External**, for a personal Gmail account or another organization's account. The app starts with publishing
+     status **Testing**: add the account to connect under Audience > Test users. Anyone else gets "Access blocked"
+     (`access_denied`).
+   - **Personal**, if Google offers it and the account to connect is the one that created the app: only that
+     account can sign in (any other gets `client_user_mismatch`), with no verification, no unverified-app warning
+     and no 7-day limit. The choice is final: a Personal app can't become Internal or External, nor the reverse
+     ([Manage App Audience](https://support.google.com/cloud/answer/15549945)).
+3. **Data access.** Add the scopes above (the wizard lists them exactly). Google marks the Gmail scopes as
+   restricted and the Calendar scopes as sensitive. An app that only you and people you know use doesn't need
+   Google's verification for them. Google shows its "Google hasn't verified this app" warning at sign-in instead:
+   choose Advanced, then Go to the app. Until the project's brand is verified, the consent screen names the app by
+   its domain, not by the app name you gave it
+   ([support.google.com/cloud/answer/15549049](https://support.google.com/cloud/answer/15549049)). That is the
+   Google Cloud project's configuration, not something kelso sets.
+4. **The 7-day limit in Testing.** While an External app's publishing status is Testing, Google ends every sign-in
+   7 days after it began: the refresh token stops working, whatever the access token's age. To avoid it, open
+   Audience and choose **Publish app** (In production). The app stays unverified. The warning stays, and at most 100
+   people can ever sign in with it over the project's lifetime. Google's verification requests for the Gmail scopes
+   concern apps offered to the public. Staying in Testing works too, if you sign in again each week.
+
+## The OAuth client and its redirect URI
+
+Create the client under Clients: Application type **Web application**. Under Authorized redirect URIs, add this
+gateway's callback URL **exactly as the wizard shows it**: its public origin (`KELSO_ORIGIN`, the issuer in
+discovery) followed by `/oauth/callback`. The URL keeps the port when the origin has one, and has no trailing slash:
+
+| Gateway origin | Redirect URI to register |
+| --- | --- |
+| `https://kelso.example.org` | `https://kelso.example.org/oauth/callback` |
+| `https://kelso.example.org:443` (same origin) | `https://kelso.example.org/oauth/callback` |
+| `https://kelso.example.org:8443` | `https://kelso.example.org:8443/oauth/callback` |
+| `https://gw.tailnet-name.ts.net` | `https://gw.tailnet-name.ts.net/oauth/callback` |
+
+Google accepts https addresses on a public domain name (or `localhost`) only. An IP address or a `.local` name is
+refused when the client is saved.
+
+**Brokers that dial their own tunnel origin.** With `kelso-gateway serve --tunnel-listen … --tunnel-origin
+https://kelso.example.org:8444`, brokers reach the gateway at the tunnel origin, but Google must send the browser to
+the public origin. The gateway names its callback to every broker when the tunnel opens (`Welcome.oauth_callback`).
+The broker sends that URL as `redirect_uri` and keeps it in `broker.json` (`oauth_callback`). Register the public
+callback only. A broker older than this change sends its tunnel origin's callback instead, and Google answers
+`redirect_uri_mismatch`: upgrade the broker.
+
+Then give the broker the client ID and secret, as the wizard's step 2 says: sealed from the web admin, or
+`kelso-broker credential set --connection <id> --slot app --client-id <client id>` on the broker host.
+
+## Signing in, and signing in again
+
+Sign in from the connection's page (Test the sign-in), or from a terminal with `kelso connections oauth
+<connection>` (it prints the address and a QR code to open on any device). Google lists each permission with its own
+box: tick every one. A sign-in with some unticked still connects, with the warning `scopes_missing`, and the ops
+that need the missing scopes fail.
+
+**Incremental scopes.** kelso asks for the full set it needs on every sign-in (`prompt=consent`, so Google shows
+every box and issues a new refresh token), and doesn't use Google's `include_granted_scopes`. So:
+
+- to add a permission you left out, sign in again and tick it. The new credential replaces the old one, and the
+  account stays the same (the connection is pinned to it);
+- `--scopes` narrows a sign-in for real: the token holds only what was asked and granted, not what an earlier
+  sign-in granted. With `include_granted_scopes`, Google would add back every scope the account ever granted to the
+  client, and a narrowed connection would quietly widen again.
+
+## When the sign-in stops working
+
+The broker renews the hour-long access token with the refresh token before a call, and before **Check now**. When
+Google refuses the renewal (`invalid_grant`), the broker refuses calls and checks with `oauth_refresh_rejected`
+without sending them. The connection's health shows **`sign_in_expired`**, with the fix `kelso connections oauth
+<connection>` and this explanation from the setup guide:
+
+- the app's publishing status is Testing, and 7 days have passed since the sign-in: sign in again, and publish the
+  app to stop it recurring (see above);
+- the access was removed at myaccount.google.com/connections;
+- the account's password changed (Google ends sign-ins holding Gmail scopes then);
+- the sign-in went unused for 6 months.
+
+A renewal refused for the client (`invalid_client`: the client secret was reset or deleted) shows as
+`credential_rejected`, and the fix is to give the broker the client's current secret.

@@ -1,0 +1,35 @@
+{
+  "description": "Short authentication string v2 (pkg/sas.Derive, tag kelso-sas-v2, over the broker identity and sealing keys, the gateway identity hash the broker joined under and the join token id) and the identity key's signature over the sealing key (SealingKeyMessage, Ed25519). Binary values are hex.",
+  "vectors": [
+    {
+      "name": "basic",
+      "identity_pub": "b13a24c3b28c851ee4d43d0c98ba61eaaa8ffae411691c532cde3909228a5862",
+      "sealing_pub": "b3a2b5fafa998f60e30b17eae9647a0e6234a32824d96e10b84a5f9b8b896b79",
+      "gateway_identity_sha256": "41c0d469bdb4b0dadc3b1d53b8b71a4e6382ec63c33a3a3b8a6968442801993e",
+      "join_token_id": "jti_01JD8Z0000000000000000000",
+      "sealing_key_message": "6b656c736f2d7365616c696e672d6b65792d763100000020b3a2b5fafa998f60e30b17eae9647a0e6234a32824d96e10b84a5f9b8b896b79",
+      "sealing_pub_sig": "4bb4ec8e706696971f940b8e377aa95a1e7cff8ed6ac6a3566c0bae70f816d036935549fe8d9921e8628d87a403ccbd350e2deb957f3b20a0486051079778309",
+      "sas": "4H2NV-JP0Y4-F0CN4-Y8HJ8"
+    },
+    {
+      "name": "short-token-id",
+      "identity_pub": "18803fee28a4f21a8bcbed59ace657c0b67b06a3920e96306a28ebc61acf2aa0",
+      "sealing_pub": "88b3220446891a80cc274db510f7d95f3d6d94f71084533106242cc9b5c1d962",
+      "gateway_identity_sha256": "0ae548c278caccebfe555d4b5e721ff62601cea2345c9709e98b77cce9263116",
+      "join_token_id": "jti_x",
+      "sealing_key_message": "6b656c736f2d7365616c696e672d6b65792d76310000002088b3220446891a80cc274db510f7d95f3d6d94f71084533106242cc9b5c1d962",
+      "sealing_pub_sig": "99d030a75c4cae697be96899b7780cad4bca1d991a819a24c1a465ea052f5568dedeb3491cb055fe562cb750bd624751c1e36dc280bae858d1d46132ff3d4700",
+      "sas": "05Q8J-DZQZS-4VGTK-8XT8X"
+    },
+    {
+      "name": "unicode-token-id",
+      "identity_pub": "43edce53bf538c69eeba695e63523b67ab1f5a79f731654e5f52ac07f478db0f",
+      "sealing_pub": "bac25382bfe77fa84a25a1c8a26bce4ef2776e4c512bdc7a4ac28865618a8107",
+      "gateway_identity_sha256": "c4824a20c2f847d7f1801ce8e1ec50ab3daa2eb5aa9817d24a64f6b4d97379e5",
+      "join_token_id": "jti_ü-unicode",
+      "sealing_key_message": "6b656c736f2d7365616c696e672d6b65792d763100000020bac25382bfe77fa84a25a1c8a26bce4ef2776e4c512bdc7a4ac28865618a8107",
+      "sealing_pub_sig": "ca631d49433f4f492c55ed97af935ebfb9c643efc96e2f6388330c80fac1ffd23694faf9a312e48b78868f76390b2a5c16df186afda738d1fa85c7ee9e89db01",
+      "sas": "8ZQ7S-ECFZV-18EJW-WM0T4"
+    }
+  ]
+}

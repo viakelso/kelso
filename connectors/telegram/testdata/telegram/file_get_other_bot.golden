@@ -1,0 +1,23 @@
+{
+  "args": {
+    "file_id": "BQACAgIAAxkBAAIBZmfakeOtherBot01"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "service",
+    "message": "Telegram refused the request (status 400)",
+    "status": 400
+  },
+  "input": {
+    "file_id": "BQACAgIAAxkBAAIBZmfakeOtherBot01"
+  },
+  "op": "telegram.file.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 400,
+      "url": "https://api.telegram.org/getFile?file_id=BQACAgIAAxkBAAIBZmfakeOtherBot01"
+    }
+  ],
+  "summary": "Read Telegram file BQACAgIAAxkBAAIBZmfakeOtherBot01"
+}

@@ -1,0 +1,28 @@
+{
+  "args": {
+    "team_id": "kelsoteam00000000000000002"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "You do not have the appropriate permissions.",
+    "status": 403
+  },
+  "input": {
+    "team_id": "kelsoteam00000000000000002"
+  },
+  "op": "mattermost.channel.list@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 403,
+      "url": "https://chat.mattermost.test/api/v4/users/me/teams/kelsoteam00000000000000002/channels"
+    }
+  ],
+  "summary": "List my channels of Mattermost team kelsoteam00000000000000002",
+  "targets": {
+    "team_id": [
+      "kelsoteam00000000000000002"
+    ]
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "args": {
+    "database": "d8000000-0000-4000-8000-000000000002",
+    "index": 1,
+    "page": "7a5c0000-0000-4000-8000-000000000004",
+    "property": "ot%3Aat"
+  },
+  "error": {
+    "class": "file_external",
+    "kind": "kit",
+    "message": "the file is not hosted by Notion's file storage"
+  },
+  "input": {
+    "database": "d8000000-0000-4000-8000-000000000002",
+    "index": 1,
+    "page": "7a5c0000-0000-4000-8000-000000000004",
+    "property": "ot%3Aat"
+  },
+  "op": "notion.file.download@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000004"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000004"
+    }
+  ],
+  "summary": "Download a file of Notion page 7a5c0000-0000-4000-8000-000000000004 (database d8000000-0000-4000-8000-000000000002, block –, property ot%3Aat #1)",
+  "targets": {
+    "database": [
+      "d8000000-0000-4000-8000-000000000002"
+    ],
+    "page": [
+      "7a5c0000-0000-4000-8000-000000000004"
+    ]
+  }
+}

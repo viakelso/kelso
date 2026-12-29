@@ -1,0 +1,29 @@
+{
+  "args": {
+    "involvement": "assignee",
+    "state": "closed"
+  },
+  "input": {
+    "involvement": "assignee",
+    "state": "closed"
+  },
+  "op": "github.search.issues@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": []
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/search/issues?order=desc&per_page=30&q=assignee%3A%40me+is%3Aclosed&sort=updated"
+    }
+  ],
+  "summary": "Search GitHub issues and pull requests (assignee) of work"
+}

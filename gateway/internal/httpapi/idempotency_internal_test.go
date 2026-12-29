@@ -1,0 +1,64 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+)
+
+// A key is kept only once a request may have been sent (kelso.Error.Sent), the outcome is unknown, or an approval
+// names the call: a retry then never runs it twice. Any failure before anything was sent (a refusal, an internal
+// or transient error, an error that isn't a kelso one, the client going away) frees it, so a retry re-decides it
+// against the current state. What is kept names the problem's code, ids, rule and refusal, never its detail.
+func TestIdempotencyOutcome(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  error
+		keep bool
+	}{
+		{"internal, nothing sent", &kelso.Error{Code: problem.Internal, Call: "call_1"}, false},
+		{"transient, nothing sent", &kelso.Error{Code: problem.Transient, Call: "call_1"}, false},
+		{"not a kelso error", errors.New("boom"), false},
+		{"context cancelled", context.Canceled, false},
+		{"rate limited, nothing sent", kelso.New(problem.RateLimited, ""), false},
+		{"broker unavailable, nothing sent", kelso.New(problem.BrokerUnavailable, ""), false},
+		{"denied", &kelso.Error{Code: problem.PolicyDenied, Rule: "no-writes", Detail: "secret value"}, false},
+		{"consent required", kelso.New(problem.ConsentRequired, ""), false},
+		{"internal after sending", &kelso.Error{Code: problem.Internal, Call: "call_1", Sent: true}, true},
+		{"transient after sending", &kelso.Error{Code: problem.Transient, Call: "call_1", Sent: true}, true},
+		{"rate limited after a request was sent", &kelso.Error{Code: problem.RateLimited, Call: "call_1", Sent: true,
+			Detail: "secret value"}, true},
+		{"broker unavailable after a request was sent", &kelso.Error{Code: problem.BrokerUnavailable, Call: "call_1",
+			Sent: true}, true},
+		{"unknown outcome", &kelso.Error{Code: problem.UnknownOutcome, Call: "call_1"}, true},
+		{"an approval's call", &kelso.Error{Code: problem.ApprovalClosed, Approval: "apr_1"}, true},
+	} {
+		o, keep := outcomeOf(nil, c.err)
+		if keep != c.keep {
+			t.Errorf("%s: keep %v", c.name, keep)
+		}
+		if !keep {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal(o.Meta, &m); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := m["detail"]; ok {
+			t.Errorf("%s: detail kept: %s", c.name, o.Meta)
+		}
+		// The replay names the same call and approval, each as what it is, with a generic detail.
+		_, err := (&Server{}).replay(context.Background(), core.Principal{}, o)
+		var want, got *kelso.Error
+		errors.As(c.err, &want)
+		if !errors.As(err, &got) || got.Code != want.Code || got.Call != want.Call || got.Approval != want.Approval ||
+			got.Detail != replayedDetail {
+			t.Errorf("%s: replay %+v", c.name, err)
+		}
+	}
+}

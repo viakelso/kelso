@@ -1,0 +1,885 @@
+{
+  "account": {
+    "id": [
+      "/data/viewer/organization/id",
+      "/data/viewer/id"
+    ],
+    "label": "/data/viewer/organization/name",
+    "probe": {
+      "body": {
+        "operationName": "KelsoViewer",
+        "query": "query KelsoViewer { viewer { id name organization { id name } } }"
+      },
+      "method": "POST",
+      "path": "/graphql"
+    }
+  },
+  "auth": {
+    "variants": [
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "oauth_app",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_url": "https://linear.app/oauth/authorize",
+          "client_auth": "post",
+          "pkce": "S256",
+          "refresh": true,
+          "scopes": [
+            "read",
+            "read,write"
+          ],
+          "token_url": "https://api.linear.app/oauth/token"
+        }
+      },
+      {
+        "header": {
+          "name": "Authorization"
+        },
+        "id": "api_key",
+        "kind": "header"
+      }
+    ]
+  },
+  "contract": 1,
+  "fence": {
+    "default": [
+      "https://api.linear.app/"
+    ],
+    "oauth": [
+      "https://api.linear.app/oauth/token"
+    ]
+  },
+  "files": {
+    "hosts": [
+      {
+        "cred": "inject",
+        "host": "uploads.linear.app",
+        "id": "linear-uploads",
+        "note": "Linear's own file storage; Linear documents sending the API's Authorization header there",
+        "slot": "default"
+      }
+    ],
+    "max_bytes": 26214400,
+    "max_hops": 0
+  },
+  "headers": {
+    "request": [
+      "Accept"
+    ],
+    "response": [
+      "Retry-After",
+      "X-RateLimit-Requests-Limit",
+      "X-RateLimit-Requests-Remaining",
+      "X-RateLimit-Requests-Reset",
+      "X-Complexity"
+    ]
+  },
+  "id": "linear",
+  "limits": {
+    "max_request_bytes": 262144,
+    "max_response_bytes": 4194304
+  },
+  "ops": [
+    {
+      "content": {
+        "free_text": [
+          "items[*].name",
+          "items[*].description"
+        ],
+        "scope": {
+          "team": "items[*].key"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "linear.team.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "linear.team"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "documents": [
+            "sha256:1631bf00dbe84aa661e413ff6fd9c14de4a78293a57f84f198bd24ae197ccd14"
+          ],
+          "method": "POST",
+          "path": "/graphql",
+          "read_post": true
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].name"
+        ],
+        "scope": {
+          "team": "team"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "linear.state.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "linear.state"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "documents": [
+            "sha256:250707896b5c16e162d8e003bc27b110f3802d35b3ee7d85cde7859585e27786"
+          ],
+          "method": "POST",
+          "path": "/graphql",
+          "read_post": true
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].name"
+        ],
+        "scope": {
+          "team": "team"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "linear.label.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "linear.label"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "documents": [
+            "sha256:8dc80830e7ecaf4f7ca68764a8833ebec099eb380416155cb8c3807ef920632d"
+          ],
+          "method": "POST",
+          "path": "/graphql",
+          "read_post": true
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].name",
+          "items[*].display_name"
+        ],
+        "pii": {
+          "items[*].display_name": "person",
+          "items[*].email": "email",
+          "items[*].name": "person"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "linear.user.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "linear.user"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "documents": [
+            "sha256:602ef33e05962b4ec9408217245254783ba251c72fe0908cb9030393fe29966f"
+          ],
+          "method": "POST",
+          "path": "/graphql",
+          "read_post": true
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].description": "items[*].creator.id",
+          "items[*].title": "items[*].creator.id"
+        },
+        "free_text": [
+          "items[*].title",
+          "items[*].description",
+          "items[*].state.name",
+          "items[*].labels[*].name"
+        ],
+        "pii": {
+          "items[*].assignee.name": "person",
+          "items[*].creator.name": "person"
+        },
+        "scope": {
+          "team": "team"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "linear.issue.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "linear.issue"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "documents": [
+            "sha256:5b5ff16b5076815e55626951f95e105efb94014158a8791e6218bbc28e926259",
+            "sha256:daae5a47d070d1eeb8796dd105c91a8bfd0d7077b2002fa5f49220abaad5d920"
+          ],
+          "method": "POST",
+          "path": "/graphql",
+          "read_post": true
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "description": "creator.id",
+          "title": "creator.id"
+        },
+        "free_text": [
+          "title",
+          "description",
+          "state.name",
+          "labels[*].name"
+        ],
+        "pii": {
+          "assignee.name": "person",
+          "creator.name": "person"
+        },
+        "scope": {
+          "team": "team"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "linear.issue.get",
+      "identity": {
+        "id": "/id",
+        "type": "linear.issue"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "documents": [
+            "sha256:5b6470742a476218ad47f733ac973c6e53f7efd7cc53e725a7c6b2cc81133a0b"
+          ],
+          "method": "POST",
+          "path": "/graphql",
+          "read_post": true
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].body": "items[*].user.id"
+        },
+        "free_text": [
+          "items[*].body"
+        ],
+        "pii": {
+          "items[*].user.name": "person"
+        },
+        "scope": {
+          "team": "items[*].team"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "linear.comment.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "linear.comment"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "documents": [
+            "sha256:f8b3d3e5881976df66d700b5ef6fdd458b3167ffedcf1ff40c4b3f42539a8c46",
+            "sha256:0c12e8a0117b7a76d68b7f260ad35e58d138f75f90e35ad24f897514ddfc69d6",
+            "sha256:6cf9a4ee3dfb3958a64c1a3d3f58550addafaac8de284e0bd1410fa79c8e9eee"
+          ],
+          "method": "POST",
+          "path": "/graphql",
+          "read_post": true
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "display_name": "id",
+          "name": "id"
+        },
+        "free_text": [
+          "name",
+          "display_name",
+          "organization.name"
+        ],
+        "pii": {
+          "display_name": "person",
+          "email": "email",
+          "name": "person"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "linear.viewer.get",
+      "identity": {
+        "id": "/id",
+        "type": "linear.user"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "documents": [
+            "sha256:f1c4bbf52969a2b20fcc9f47d27da21fbcc399d50cd26c442c7b24041538b3cb"
+          ],
+          "method": "POST",
+          "path": "/graphql",
+          "read_post": true
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].comment.body": "items[*].comment.user",
+          "items[*].title": "items[*].creator"
+        },
+        "free_text": [
+          "items[*].title",
+          "items[*].comment.body"
+        ],
+        "pii": {
+          "items[*].actor.name": "person"
+        },
+        "scope": {
+          "team": "items[*].team"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "linear.notification.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "linear.notification"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "documents": [
+            "sha256:b1b74c2ae0a800194555fdec960d3766d1b0e84389b32867be49f9c1bd873e9e",
+            "sha256:0925f29620a27f2e1fe81e98ae620d0f47f39ee2570ffce22b15619b1b8a5473"
+          ],
+          "method": "POST",
+          "path": "/graphql",
+          "read_post": true
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "issue"
+      ],
+      "content": {
+        "authors": {
+          "body": "user.id"
+        },
+        "free_text": [
+          "body"
+        ]
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "linear.comment.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "documents": [
+            "sha256:38cb466d37bfc4d4693903aee3cb3c07d8dab12c1a898127081059f960135561",
+            "sha256:a209a25be79a3e9dd3a968751b15179d8191d3872943053dfb7d5a25d545c5ac"
+          ],
+          "method": "POST",
+          "path": "/graphql"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "issue",
+        "state"
+      ],
+      "content": {
+        "authors": {
+          "title": "creator.id"
+        },
+        "free_text": [
+          "title",
+          "state.name",
+          "labels[*].name"
+        ]
+      },
+      "covers": [
+        "linear.issue.get"
+      ],
+      "effects": [],
+      "id": "linear.issue.state.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "documents": [
+            "sha256:a209a25be79a3e9dd3a968751b15179d8191d3872943053dfb7d5a25d545c5ac",
+            "sha256:a56bdfdd10fcc90f0f048b0c9f04d66fbf472f3df79ea3399fd293d93b88122e"
+          ],
+          "method": "POST",
+          "path": "/graphql"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "issue",
+        "assignee"
+      ],
+      "content": {
+        "authors": {
+          "title": "creator.id"
+        },
+        "free_text": [
+          "title",
+          "state.name",
+          "labels[*].name"
+        ]
+      },
+      "covers": [
+        "linear.issue.get"
+      ],
+      "effects": [],
+      "id": "linear.issue.assignee.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "documents": [
+            "sha256:a209a25be79a3e9dd3a968751b15179d8191d3872943053dfb7d5a25d545c5ac",
+            "sha256:5678f9d9df838425a6e97229201013c2cf21f2b88bd7f21fce903e990c4accba"
+          ],
+          "method": "POST",
+          "path": "/graphql"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "issue"
+      ],
+      "content": {
+        "authors": {
+          "title": "creator.id"
+        },
+        "free_text": [
+          "title",
+          "state.name",
+          "labels[*].name"
+        ]
+      },
+      "covers": [
+        "linear.issue.get"
+      ],
+      "effects": [],
+      "id": "linear.issue.labels.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "documents": [
+            "sha256:a209a25be79a3e9dd3a968751b15179d8191d3872943053dfb7d5a25d545c5ac",
+            "sha256:26c6b88bb8fe8b07a606c16b823e586ad4064a2fafc97d9e37dece7c47b0538c"
+          ],
+          "method": "POST",
+          "path": "/graphql"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "issue",
+        "comment"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "id": "linear.reaction.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "documents": [
+            "sha256:3060024371fe4b46f77cd7115cb45f0e820763563d626f7f07b103b191f6d206",
+            "sha256:a209a25be79a3e9dd3a968751b15179d8191d3872943053dfb7d5a25d545c5ac",
+            "sha256:5c360d47b56a4c20b71798683cf555127be195c07b5d2c6b63a7acafbc656a81"
+          ],
+          "method": "POST",
+          "path": "/graphql"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "uploads[*].name": "uploads[*].author"
+        },
+        "free_text": [
+          "uploads[*].name"
+        ],
+        "scope": {
+          "team": "team"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "linear.issue.uploads",
+      "identity": {
+        "id": "/id",
+        "type": "linear.issue"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "documents": [
+            "sha256:6d2dbb1b79a6b8bd283c88776fcab28da65d3fe8117ebe76ccfba1d6f40a49e5"
+          ],
+          "method": "POST",
+          "path": "/graphql",
+          "read_post": true
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "org",
+        "file",
+        "name"
+      ],
+      "content": {
+        "authors": {
+          "content.text": "file.author",
+          "file.name": "file.author"
+        },
+        "free_text": [
+          "file.name",
+          "content.text"
+        ],
+        "scope": {
+          "team": "target.team"
+        }
+      },
+      "effects": [],
+      "file": {
+        "binding": "metadata"
+      },
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "linear.upload.download",
+      "identity": {
+        "id": "/file/item/id",
+        "type": "linear.issue"
+      },
+      "kind": "read",
+      "reads": [
+        "linear.issue.uploads"
+      ],
+      "risk": 1,
+      "routes": [
+        {
+          "file": true,
+          "host": "linear-uploads",
+          "method": "GET",
+          "path": "/{org}/{file}/{name+}"
+        }
+      ],
+      "transfer": "download",
+      "version": 1
+    }
+  ],
+  "partitions": {
+    "field": "team"
+  },
+  "rate_groups": {
+    "api": {
+      "assumption": "Linear's documented limits (linear.app/developers/rate-limiting, 2026-12): an OAuth application acting for a user gets 5 000 requests and 2 000 000 complexity points an hour, an API key 2 500 requests and 3 000 000 points. 0.33 requests per second is 1 188 an hour, below both request limits. Complexity: the issue poll (50 issues with 10 labels and one history entry) is about 1 400 points a page and the comment poll (100 comments) about 500, so polls at the full poll share (594 requests an hour) stay under 850 000 points. A busy poll makes 2 requests (the page and the empty one after it), so four sources at their caps (12 issue polls or 60 comment or notification polls an hour each, 2 requests a poll) fit the poll share and need under 250 000 points (a notification page of 100, each with its issue, team, actor and comment, is about 600 points, close to a comment page's). The inbox takes no arguments, but sources are per chain root: on a shared connection every chain root that watches the inbox has its own source polling the same inbox, and each counts against sources_at_cap like a team source. The heaviest op page (linear.issue.list, up to 100 issues with 50 labels) is about 7 000 points, so calls alone at the full rate could reach the complexity budget before the request limit: then Linear answers RATELIMITED and calls and polls back off; complexity, not requests, is the binding limit for heavy issue listings.",
+      "poll_share": 0.5,
+      "rps": 0.33,
+      "sources_at_cap": 4
+    }
+  },
+  "title": "Linear",
+  "version": "1.2.0",
+  "watches": {
+    "linear.comment.created": {
+      "cadence": {
+        "default_s": 30,
+        "max_s": 60,
+        "min_s": 20
+      },
+      "cursor": {
+        "exclusive": true,
+        "from": "/data/comments/nodes/*/createdAt",
+        "kind": "since",
+        "overlap_s": 5,
+        "start_s": 60
+      },
+      "events": {
+        "issue.commented": "comment"
+      },
+      "item": {
+        "id": "/id",
+        "list": "/data/comments/nodes",
+        "version": "/createdAt"
+      },
+      "op": "linear.comment.list@1",
+      "pages": {
+        "max": 4,
+        "next": "/data/comments/pageInfo/startCursor",
+        "style": "cursor"
+      },
+      "rate_group": "api",
+      "request": {
+        "body": {
+          "operationName": "KelsoCommentsCreated",
+          "query": "query KelsoCommentsCreated($team: String!, $since: DateTimeOrDuration!, $before: String) { comments(filter: {issue: {team: {key: {eq: $team}}}, createdAt: {gt: $since}}, last: 100, before: $before, orderBy: createdAt) { nodes { id body url createdAt updatedAt user { id name } issue { id identifier team { key } } } pageInfo { hasPreviousPage startCursor } } }",
+          "variables": {
+            "before": "{cursor.page}",
+            "since": "{cursor.since}",
+            "team": "{args.team}"
+          }
+        },
+        "method": "POST",
+        "path": "/graphql"
+      },
+      "requests_per_poll": 2,
+      "subject": {
+        "args": {
+          "comment": "/id",
+          "issue": "/issue"
+        },
+        "id": "Linear's comment UUID (id)",
+        "ops": [
+          "linear.reaction.create"
+        ]
+      }
+    },
+    "linear.issue.changed": {
+      "cadence": {
+        "default_s": 120,
+        "max_s": 300,
+        "min_s": 30
+      },
+      "cursor": {
+        "exclusive": true,
+        "from": "/data/issues/nodes/*/updatedAt",
+        "kind": "since",
+        "overlap_s": 5,
+        "start_s": 60
+      },
+      "deletions": true,
+      "events": {
+        "issue.closed": "activity",
+        "issue.created": "activity",
+        "issue.deleted": "activity",
+        "issue.reopened": "activity",
+        "issue.updated": "activity"
+      },
+      "item": {
+        "deleted": "/trashed",
+        "id": "/id",
+        "list": "/data/issues/nodes",
+        "version": "/updatedAt"
+      },
+      "op": "linear.issue.list@1",
+      "pages": {
+        "max": 8,
+        "next": "/data/issues/pageInfo/endCursor",
+        "style": "cursor"
+      },
+      "rate_group": "api",
+      "request": {
+        "body": {
+          "operationName": "KelsoIssuesChanged",
+          "query": "query KelsoIssuesChanged($team: String!, $since: DateTimeOrDuration!, $after: String) { issues(filter: {team: {key: {eq: $team}}, updatedAt: {gt: $since}}, first: 50, after: $after, includeArchived: true, sort: [{updatedAt: {order: Ascending}}]) { nodes { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt archivedAt trashed team { key } state { id name type } assignee { id name } creator { id name } labels(first: 10) { nodes { id name } } history(first: 1) { nodes { createdAt actor { id name } fromState { type } toState { type } fromStateId toStateId fromAssigneeId toAssigneeId fromTitle toTitle updatedDescription fromPriority toPriority fromDueDate toDueDate fromEstimate toEstimate fromProjectId toProjectId fromCycleId toCycleId fromParentId toParentId addedLabelIds removedLabelIds archived trashed } } } pageInfo { hasNextPage endCursor } } }",
+          "variables": {
+            "after": "{cursor.page}",
+            "since": "{cursor.since}",
+            "team": "{args.team}"
+          }
+        },
+        "method": "POST",
+        "path": "/graphql"
+      },
+      "requests_per_poll": 2,
+      "subject": {
+        "args": {
+          "issue": "/identifier"
+        },
+        "id": "Linear's issue UUID (id), not the identifier",
+        "ops": [
+          "linear.issue.get",
+          "linear.comment.list",
+          "linear.comment.create",
+          "linear.issue.state.update",
+          "linear.issue.assignee.update",
+          "linear.issue.labels.update",
+          "linear.reaction.create"
+        ]
+      }
+    },
+    "linear.notification.received": {
+      "cadence": {
+        "default_s": 30,
+        "max_s": 60,
+        "min_s": 20
+      },
+      "cursor": {
+        "exclusive": true,
+        "from": "/data/notifications/nodes/*/createdAt",
+        "kind": "since",
+        "overlap_s": 5,
+        "start_s": 60
+      },
+      "events": {
+        "notification.mentioned": "comment",
+        "notification.updated": "activity"
+      },
+      "item": {
+        "id": "/id",
+        "list": "/data/notifications/nodes",
+        "version": "/createdAt"
+      },
+      "op": "linear.notification.list@1",
+      "pages": {
+        "max": 4,
+        "next": "/data/notifications/pageInfo/startCursor",
+        "style": "cursor"
+      },
+      "rate_group": "api",
+      "request": {
+        "body": {
+          "operationName": "KelsoNotificationsReceived",
+          "query": "query KelsoNotificationsReceived($since: DateTimeOrDuration!, $before: String) { notifications(filter: {createdAt: {gt: $since}}, last: 100, before: $before, includeArchived: true, orderBy: createdAt) { nodes { id type category createdAt updatedAt readAt archivedAt snoozedUntilAt actor { id name } ... on IssueNotification { reactionEmoji issue { id identifier title url team { key } creator { id } } comment { id body user { id } } } } pageInfo { hasPreviousPage startCursor } } }",
+          "variables": {
+            "before": "{cursor.page}",
+            "since": "{cursor.since}"
+          }
+        },
+        "method": "POST",
+        "path": "/graphql"
+      },
+      "requests_per_poll": 2,
+      "subject": {
+        "args": {
+          "issue": "/issue"
+        },
+        "id": "Linear's notification UUID (id); the args address the issue it is about",
+        "ops": [
+          "linear.issue.get",
+          "linear.comment.list",
+          "linear.comment.create",
+          "linear.issue.state.update",
+          "linear.issue.assignee.update",
+          "linear.issue.labels.update",
+          "linear.reaction.create"
+        ]
+      }
+    }
+  }
+}

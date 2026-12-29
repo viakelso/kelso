@@ -1,0 +1,49 @@
+{
+  "args": {
+    "iid": 2,
+    "project": 45
+  },
+  "input": {
+    "iid": 2,
+    "project": 45
+  },
+  "op": "gitlab.mr.closing_issue.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "iid": 2,
+      "incomplete": [
+        "withheld"
+      ],
+      "items": [
+        {
+          "author": "alice-dev",
+          "id": 5101,
+          "iid": 1,
+          "project_id": 45,
+          "state": "opened",
+          "title": "Document the export limits",
+          "url": "https://gitlab.com/kelso-test/api/-/issues/1"
+        }
+      ],
+      "omitted": 1,
+      "project": 45
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/45/merge_requests/2/closes_issues?per_page=20"
+    }
+  ],
+  "summary": "List issues closed by merge request !2 of GitLab project 45",
+  "targets": {
+    "iid": [
+      "2"
+    ],
+    "project": [
+      "45"
+    ]
+  }
+}

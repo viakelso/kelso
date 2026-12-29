@@ -1,0 +1,119 @@
+[
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "attendees": [
+        {
+          "email": "alice.tester@example.com",
+          "response": "needs_action",
+          "self": true
+        }
+      ],
+      "created": "2026-01-15T09:31:00Z",
+      "end": {
+        "date_time": "2026-01-21T11:00:00Z"
+      },
+      "etag": "\"3180000000000007\"",
+      "id": "evplanning06",
+      "link": "https://www.google.com/calendar/event?eid=evplanning06",
+      "organizer": {
+        "email": "bob@example.com",
+        "name": "Bob Colleague"
+      },
+      "start": {
+        "date_time": "2026-01-21T10:00:00Z"
+      },
+      "status": "confirmed",
+      "summary": "Planning",
+      "updated": "2026-01-15T09:31:00Z"
+    },
+    "Subject": {
+      "ID": "evplanning06",
+      "Title": "Planning",
+      "Type": "google.calendar.event",
+      "URL": "https://www.google.com/calendar/event?eid=evplanning06"
+    },
+    "Time": "2026-01-15T09:31:00Z",
+    "Type": "calendar.event.created",
+    "Variant": "",
+    "Version": "\"3180000000000007\""
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "attendees": [
+        {
+          "email": "alice.tester@example.com",
+          "response": "accepted",
+          "self": true
+        },
+        {
+          "email": "bob@example.com",
+          "name": "Bob Colleague",
+          "response": "needs_action"
+        }
+      ],
+      "created": "2026-01-13T09:30:00Z",
+      "end": {
+        "date_time": "2026-01-15T09:15:00+01:00",
+        "time_zone": "Europe/Berlin"
+      },
+      "etag": "\"3180000000000008\"",
+      "id": "evstandup01",
+      "link": "https://www.google.com/calendar/event?eid=evstandup01",
+      "location": "Room 4021",
+      "organizer": {
+        "email": "alice.tester@example.com",
+        "self": true
+      },
+      "start": {
+        "date_time": "2026-01-15T09:00:00+01:00",
+        "time_zone": "Europe/Berlin"
+      },
+      "status": "confirmed",
+      "summary": "Daily standup (moved)",
+      "updated": "2026-01-15T09:32:00Z"
+    },
+    "Subject": {
+      "ID": "evstandup01",
+      "Title": "Daily standup (moved)",
+      "Type": "google.calendar.event",
+      "URL": "https://www.google.com/calendar/event?eid=evstandup01"
+    },
+    "Time": "2026-01-15T09:32:00Z",
+    "Type": "calendar.event.updated",
+    "Variant": "",
+    "Version": "\"3180000000000008\""
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": true,
+    "Item": {
+      "created": "2026-01-13T09:30:00Z",
+      "end": {},
+      "etag": "\"3180000000000009\"",
+      "id": "evholiday04",
+      "link": "https://www.google.com/calendar/event?eid=evholiday04",
+      "organizer": {},
+      "start": {},
+      "status": "cancelled",
+      "summary": "",
+      "updated": "2026-01-15T09:33:00Z"
+    },
+    "Subject": {
+      "ID": "evholiday04",
+      "Title": "",
+      "Type": "google.calendar.event",
+      "URL": "https://www.google.com/calendar/event?eid=evholiday04"
+    },
+    "Time": "2026-01-15T09:33:00Z",
+    "Type": "calendar.event.cancelled",
+    "Variant": "",
+    "Version": "\"3180000000000009\""
+  }
+]

@@ -1,0 +1,21 @@
+{
+  "args": {
+    "user_id": "kelsouser00000000000000001"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "user_id is the connection's own account"
+  },
+  "input": {
+    "user_id": "kelsouser00000000000000001"
+  },
+  "op": "mattermost.dm.get@1",
+  "requests": [],
+  "summary": "Find the Mattermost direct channel with user kelsouser00000000000000001",
+  "targets": {
+    "user_id": [
+      "kelsouser00000000000000001"
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "error": {
+    "class": "target_unresolved",
+    "kind": "kit",
+    "message": "target path could not be resolved"
+  },
+  "input": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "x",
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "docs/../README.md"
+  },
+  "op": "github.file.put@1",
+  "requests": []
+}

@@ -1,0 +1,123 @@
+{
+  "args": {
+    "fields": "minimal",
+    "involvement": "involves",
+    "limit": 2
+  },
+  "input": {
+    "fields": "minimal",
+    "involvement": "involves",
+    "limit": 2
+  },
+  "op": "github.search.issues@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "author": "kelso-other",
+          "comments": 0,
+          "id": 8800102,
+          "kind": "pr",
+          "labels": [],
+          "number": 2,
+          "repo": "kelso-test/site",
+          "state": "open",
+          "title": "Speed up the landing page"
+        },
+        {
+          "author": "kelso-octo",
+          "comments": 3,
+          "id": 8800001,
+          "kind": "issue",
+          "labels": [
+            "P1",
+            "needs triage",
+            "area/api"
+          ],
+          "number": 1,
+          "repo": "kelso-test/widgets",
+          "state": "closed",
+          "title": "Crash on start when config is empty"
+        }
+      ],
+      "next": "kc1.ATJtbCI446RkP6Fw6p2L5Nq19hxrB3S_UgTQUfDd2SBBig"
+    },
+    {
+      "complete": false,
+      "items": [
+        {
+          "author": "kelso-octo",
+          "comments": 0,
+          "id": 8800003,
+          "kind": "pr",
+          "labels": [],
+          "number": 3,
+          "repo": "kelso-test/widgets",
+          "state": "closed",
+          "title": "Add retry to the uploader"
+        },
+        {
+          "author": "kelso-octo",
+          "comments": 0,
+          "id": 9000001,
+          "kind": "issue",
+          "labels": [
+            "bug"
+          ],
+          "number": 7,
+          "repo": "kelso-test/widgets",
+          "state": "open",
+          "title": "Uploader drops the last chunk"
+        }
+      ],
+      "next": "kc1.ATN465THDz5FUBPwV1pSee8oK44A70MJtLONrF6Lr_V71w"
+    },
+    {
+      "complete": true,
+      "items": [
+        {
+          "author": "kelso-octo",
+          "comments": 0,
+          "id": 9000002,
+          "kind": "issue",
+          "labels": [],
+          "number": 8,
+          "repo": "kelso-test/widgets",
+          "state": "open",
+          "title": "Follow-up"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/search/issues?order=desc&per_page=2&q=involves%3A%40me&sort=updated"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/search/issues?order=desc&page=2&per_page=2&q=involves%3A%40me&sort=updated"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/search/issues?order=desc&page=3&per_page=2&q=involves%3A%40me&sort=updated"
+    }
+  ],
+  "summary": "Search GitHub issues and pull requests (involves) of work"
+}

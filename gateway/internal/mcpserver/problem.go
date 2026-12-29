@@ -1,0 +1,164 @@
+package mcpserver
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+)
+
+// ProblemType is the type URI prefix of every problem (the REST API's).
+const ProblemType = "https://viakelso.com/errors/"
+
+// Problem is an RFC 9457 problem as the REST API renders it (13 Errors).
+type Problem struct {
+	Type       string  `json:"type"`
+	Title      string  `json:"title"`
+	Status     int     `json:"status"`
+	Code       string  `json:"code"`
+	Detail     *string `json:"detail,omitempty"`
+	Refusal    *string `json:"refusal,omitempty"`
+	Call       *string `json:"call,omitempty"`
+	Approval   *string `json:"approval,omitempty"`
+	RetryAfter *int    `json:"retry_after,omitempty"`
+	// Choices are the accounts that could run the op (account_ambiguous, account_unknown, outside_focus).
+	Choices []Choice `json:"choices,omitempty"`
+}
+
+// Choice is one account a refusal offers: Choice of the REST API.
+type Choice struct {
+	Ref      string `json:"ref"`
+	ID       string `json:"id,omitempty"`
+	Label    string `json:"label,omitempty"`
+	Identity string `json:"identity,omitempty"`
+}
+
+// problemOf renders err. Only the code, its registered title and the safe fields of a *kelso.Error are rendered; an
+// internal error carries no detail, and an error that isn't a *kelso.Error is internal.
+func problemOf(err error) Problem {
+	var ke *kelso.Error
+	if !errors.As(err, &ke) {
+		ke = kelso.New(problem.Internal, "")
+	}
+	code := ke.Code
+	inf, ok := problem.Lookup(code)
+	if !ok {
+		code = problem.Internal
+		inf, _ = problem.Lookup(code)
+	}
+	p := Problem{Type: ProblemType + string(code), Title: inf.Title, Status: inf.Status, Code: string(code)}
+	if code != problem.Internal {
+		p.Detail, p.Refusal = nonEmpty(ke.Detail), nonEmpty(ke.Refusal)
+	}
+	p.Call, p.Approval = nonEmpty(ke.Call), nonEmpty(ke.Approval)
+	for _, c := range ke.Choices {
+		p.Choices = append(p.Choices, Choice{Ref: c.Ref, ID: c.ID, Label: c.Label, Identity: cleanIdentity(c.Identity)})
+	}
+	if ke.RetryAfter > 0 {
+		n := int((ke.RetryAfter + 999_999_999) / 1_000_000_000)
+		p.RetryAfter = &n
+	}
+	return p
+}
+
+func nonEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// choices names a refusal's accounts: "github@oss (octo), github@work (octo-work)".
+func choices(cs []Choice) string {
+	parts := make([]string, 0, len(cs))
+	for _, c := range cs {
+		s := cleanText(c.Ref, maxTitle)
+		if id := cleanIdentity(c.Identity); id != "" {
+			s += " (" + id + ")"
+		}
+		parts = append(parts, s)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// line is the one-line actionable text of a refused tool call (13 Errors: "a one-line actionable text"). It names
+// the code and the safe detail only.
+func line(p Problem) string {
+	d := cleanText(deref(p.Detail), maxText)
+	with := func(s string) string {
+		if d == "" {
+			return s
+		}
+		return s + " (" + d + ")"
+	}
+	retry := "Retry later."
+	if p.RetryAfter != nil {
+		retry = "Retry in " + strconv.Itoa(*p.RetryAfter) + " s."
+	}
+	var s string
+	switch problem.Code(p.Code) {
+	case problem.InvalidInput, problem.TargetUnresolved:
+		s = with("Invalid input") + ". Fix the arguments and call again."
+	case problem.NotFound:
+		s = "Not found: the connection or operation doesn't exist or isn't visible to this agent."
+		if d != "" && d != "op" && d != "connection" {
+			s = with("Not found") + "."
+		}
+	case problem.InsufficientScope:
+		s = with("This agent's token lacks a scope") + ". Ask the user to grant it; don't retry."
+	case problem.LevelRequired:
+		s = with("This call needs a higher access level") + ". Ask the user; don't retry."
+	case problem.PolicyDenied, problem.FloorDenied, problem.TaintDenied, problem.NoEligibleApprover:
+		s = with(p.Title) + ". Don't retry; ask the user whether this should be allowed."
+	case problem.SourceForbidden:
+		s = "The service refused the request: the connected account lacks permission there"
+		if d != "" { // the service's code, as the connector knows it: missing_scope (needed: reactions:read)
+			s += " (" + d + ")"
+		}
+		s += "."
+	case problem.UnknownOutcome:
+		s = "The write may or may not have happened. Check its effect before retrying."
+	case problem.BrokerRefused:
+		s = "The broker refused the request"
+		r := cleanText(deref(p.Refusal), maxText)
+		switch {
+		case d != "" && d != r: // a detail past the code: a download's ceiling_denied names the fields and the command
+			s += " (" + d + ")"
+		case r != "":
+			s += " (" + r + ")"
+		}
+		s += ". Don't retry; tell the user."
+	case problem.RateLimited, problem.BrokerUnavailable, problem.BrokerStoreUnavailable, problem.Transient:
+		s = with(p.Title) + ". " + retry
+	case problem.TooManyPending:
+		s = "Too many approvals are pending. Wait for decisions (kelso_approval_wait) before asking again."
+	case problem.CursorInvalid:
+		s = "The cursor is no longer valid. Restart the listing without a cursor."
+	case problem.ApprovalExpired, problem.ApprovalClosed:
+		s = with(p.Title) + ". Don't retry the same approval; call the tool again to ask anew if still needed."
+	case problem.AccountAmbiguous, problem.AccountUnknown, problem.OutsideFocus:
+		s = with(p.Title) + "."
+		if c := choices(p.Choices); c != "" {
+			s += " Accounts that can run it: " + c + ". Call again with the account argument set to one of them."
+		} else if problem.Code(p.Code) == problem.OutsideFocus {
+			s += " This profile's focus doesn't include it; don't retry, tell the user."
+		}
+	case problem.Internal:
+		s = "Internal error in the gateway. " + retry
+	default:
+		s = with(p.Title) + "."
+	}
+	if c := deref(p.Call); c != "" {
+		s += " Call " + c + "."
+	}
+	return s
+}

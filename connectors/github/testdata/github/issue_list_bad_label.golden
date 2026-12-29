@@ -1,0 +1,16 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.labels[0]: does not match the pattern ^[^\\x2C]+$"
+  },
+  "input": {
+    "labels": [
+      "a,b"
+    ],
+    "name": "widgets",
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.list@1",
+  "requests": []
+}

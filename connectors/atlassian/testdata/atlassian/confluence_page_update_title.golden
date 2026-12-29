@@ -1,0 +1,85 @@
+{
+  "args": {
+    "page": "1002",
+    "space": "98305",
+    "title": "Release steps",
+    "version": 6
+  },
+  "input": {
+    "page": "1002",
+    "space": "98305",
+    "title": "Release steps",
+    "version": 6
+  },
+  "op": "atlassian.confluence.page.update@1",
+  "outputs": [
+    {
+      "author_id": "712020:00000000-0000-4000-8000-000000000002",
+      "created": "2026-01-10T09:00:00.000Z",
+      "id": "1002",
+      "parent_id": "1001",
+      "space_id": "98305",
+      "status": "current",
+      "title": "Release steps",
+      "updated": "2026-01-15T09:30:00.000Z",
+      "updated_by_id": "712020:00000000-0000-4000-8000-000000000001",
+      "url": "https://kelso-test.atlassian.net/wiki/spaces/ENG/pages/1002",
+      "version": 7
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Visible to everyone who can view the page; Confluence notifies its watchers. The old version stays in the page history, with the version note if there is one.",
+      "The body is Confluence storage format (XHTML): its links and images point wherever it says, and user mentions notify those people."
+    ],
+    "text": "Edit page \"Release process\" (1002) in space 98305, version 6 to 7; title \"Release process\" becomes \"Release steps\"; the body stays"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1002?body-format=storage"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1002?body-format=storage"
+    },
+    {
+      "body": {
+        "body": {
+          "representation": "storage",
+          "value": "<h2>Steps</h2><ol><li>Freeze.</li><li>Tag the release.</li></ol>"
+        },
+        "id": "1002",
+        "status": "current",
+        "title": "Release steps",
+        "version": {
+          "number": 7
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "PUT",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1002"
+    }
+  ],
+  "summary": "Edit Confluence page 1002 in space 98305 at version 6",
+  "targets": {
+    "page": [
+      "1002"
+    ],
+    "space": [
+      "98305"
+    ]
+  }
+}

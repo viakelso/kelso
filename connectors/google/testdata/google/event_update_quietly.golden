@@ -1,0 +1,80 @@
+{
+  "args": {
+    "calendar": "primary",
+    "event": "evstandup01",
+    "send_updates": "none",
+    "summary": "Standup"
+  },
+  "input": {
+    "calendar": "primary",
+    "event": "evstandup01",
+    "send_updates": "none",
+    "summary": "Standup"
+  },
+  "op": "google.calendar.event.update@1",
+  "outputs": [
+    {
+      "attendees": [
+        {
+          "email": "carol@example.com",
+          "response": "needs_action"
+        }
+      ],
+      "created": "2026-01-13T09:30:00Z",
+      "end": {
+        "date_time": "2026-01-15T09:10:00+01:00"
+      },
+      "etag": "\"3180000000000012\"",
+      "id": "evstandup01",
+      "link": "https://www.google.com/calendar/event?eid=evstandup01",
+      "location": "Room 4021",
+      "organizer": {
+        "email": "alice.tester@example.com",
+        "self": true
+      },
+      "start": {
+        "date_time": "2026-01-15T09:00:00+01:00"
+      },
+      "status": "confirmed",
+      "summary": "Standup",
+      "updated": "2026-01-15T09:30:00Z"
+    }
+  ],
+  "preview": {
+    "after": "Title: Standup\nWhen: 2026-01-15T09:00:00+01:00 to 2026-01-15T09:10:00+01:00\nWhere: Room 4021\nAttendees: carol@example.com\n",
+    "before": "Title: Daily standup (short)\nWhen: 2026-01-15T09:00:00+01:00 to 2026-01-15T09:10:00+01:00\nWhere: Room 4021\nAttendees: carol@example.com\n",
+    "risk_notes": [
+      "1 attendee(s) are listed but get no mail now; they see the event in their calendars."
+    ]
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evstandup01"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evstandup01"
+    },
+    {
+      "body": {
+        "summary": "Standup"
+      },
+      "header": {
+        "Content-Type": "application/json",
+        "If-Match": "\"3180000000000011\""
+      },
+      "method": "PATCH",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evstandup01?sendUpdates=none"
+    }
+  ],
+  "summary": "Change event evstandup01 of calendar primary in work: \"Standup\" – – attendees – removing –",
+  "targets": {
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

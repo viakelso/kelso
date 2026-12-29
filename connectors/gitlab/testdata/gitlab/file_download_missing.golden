@@ -1,0 +1,32 @@
+{
+  "args": {
+    "deliver": "handle",
+    "path": "nope.md",
+    "project": 42
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "file not found at that ref",
+    "status": 404
+  },
+  "input": {
+    "deliver": "handle",
+    "path": "nope.md",
+    "project": 42
+  },
+  "op": "gitlab.file.download@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/repository/tree?page=1&per_page=100"
+    }
+  ],
+  "summary": "Download file nope.md of project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

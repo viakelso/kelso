@@ -1,0 +1,3839 @@
+[
+  {
+    "id": "github.file.download",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Download file {path} of {owner}/{name}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "deliver": {
+          "description": "How to return the file: metadata (default) answers name, size and type only; inline returns small text files screened; handle returns a short-lived URL to fetch the bytes.",
+          "enum": [
+            "metadata",
+            "inline",
+            "handle"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "path": {
+          "description": "The file's path in the repository, relative to its root (docs/guide.md), at most 6 directories deep.",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "ref": {
+          "description": "A branch or tag name of the repository (not a commit sha); the default branch when absent.",
+          "maxLength": 255,
+          "pattern": "^[^\\s\\x00-\\x1f\\x7f~^:?*\\[\\\\]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "path"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "type": "string"
+            },
+            "deliver": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "fallback": {
+              "type": "string"
+            },
+            "handle": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "screened": {
+              "type": "boolean"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "deliver"
+          ],
+          "type": "object"
+        },
+        "file": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "item": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "id"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "size": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "target": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "file",
+        "content"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.file.get",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Read file {path} of {owner}/{name}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "path": {
+          "description": "The file's path in the repository, relative to its root (docs/guide.md), at most 6 directories deep.",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "ref": {
+          "description": "A branch or tag name of the repository (not a commit sha); the default branch when absent.",
+          "maxLength": 255,
+          "pattern": "^[^\\s\\x00-\\x1f\\x7f~^:?*\\[\\\\]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "path"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "repo",
+        "path",
+        "name",
+        "commit",
+        "sha",
+        "size"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.issue.assignee.add",
+    "version": 1,
+    "kind": "write",
+    "risk": 2,
+    "effects": [
+      "outward"
+    ],
+    "summary": "Assign people to {owner}/{name}#{number}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "description": "Logins, in lower case.",
+          "items": {
+            "maxLength": 39,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9-]*$",
+            "type": "string"
+          },
+          "maxItems": 10,
+          "minItems": 1,
+          "type": "array",
+          "x-kelso": [
+            "target"
+          ]
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number",
+        "assignees"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "author_association": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "comments": {
+          "type": "integer"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "state_reason": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "number",
+        "kind",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "comments"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.issue.assignee.remove",
+    "version": 1,
+    "kind": "write",
+    "risk": 2,
+    "summary": "Unassign people from {owner}/{name}#{number}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "description": "Logins, in lower case.",
+          "items": {
+            "maxLength": 39,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9-]*$",
+            "type": "string"
+          },
+          "maxItems": 10,
+          "minItems": 1,
+          "type": "array",
+          "x-kelso": [
+            "target"
+          ]
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number",
+        "assignees"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "author_association": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "comments": {
+          "type": "integer"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "state_reason": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "number",
+        "kind",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "comments"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.issue.close",
+    "version": 1,
+    "kind": "write",
+    "risk": 2,
+    "effects": [
+      "outward"
+    ],
+    "summary": "Close {owner}/{name}#{number}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "reason": {
+          "description": "Why: completed (default) or not_planned. Ignored for a pull request.",
+          "enum": [
+            "completed",
+            "not_planned"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "author_association": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "comments": {
+          "type": "integer"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "state_reason": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "number",
+        "kind",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "comments"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.issue.comment.create",
+    "version": 1,
+    "kind": "write",
+    "risk": 3,
+    "effects": [
+      "outward"
+    ],
+    "summary": "Comment on {owner}/{name}#{number}: \"{body|trim:60}\"",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "description": "Comment text (Markdown).",
+          "maxLength": 65536,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number",
+        "body"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "author_association": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "author",
+        "body"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.issue.comment.list",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "List comments on {owner}/{name}#{number}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "type": "string"
+              },
+              "author_association": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "repo",
+              "author",
+              "body"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.issue.comment.reaction.create",
+    "version": 1,
+    "kind": "write",
+    "risk": 2,
+    "effects": [
+      "outward"
+    ],
+    "summary": "React {content} to comment {comment_id} in {owner}/{name}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "comment_id": {
+          "description": "The comment's id (a comment's id field).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "content": {
+          "description": "The reaction: +1, -1, laugh, confused, heart, hooray, rocket or eyes.",
+          "enum": [
+            "+1",
+            "-1",
+            "laugh",
+            "confused",
+            "heart",
+            "hooray",
+            "rocket",
+            "eyes"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "comment_id",
+        "content"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "existed": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "content",
+        "author"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.issue.create",
+    "version": 1,
+    "kind": "write",
+    "risk": 3,
+    "effects": [
+      "outward"
+    ],
+    "summary": "Open an issue in {owner}/{name}: \"{title|trim:60}\"",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "description": "Logins to assign, in lower case; GitHub notifies them.",
+          "items": {
+            "maxLength": 39,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9-]*$",
+            "type": "string"
+          },
+          "maxItems": 10,
+          "type": "array"
+        },
+        "body": {
+          "description": "Issue text (Markdown).",
+          "maxLength": 65536,
+          "type": "string",
+          "x-kelso": [
+            "free_text"
+          ]
+        },
+        "labels": {
+          "description": "Labels to set; GitHub ignores labels the caller may not set.",
+          "items": {
+            "maxLength": 50,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "title": {
+          "description": "Issue title.",
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "title"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "author_association": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "comments": {
+          "type": "integer"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "state_reason": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "number",
+        "kind",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "comments"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.issue.get",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Read issue {owner}/{name}#{number}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "author_association": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "comments": {
+          "type": "integer"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "state_reason": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "number",
+        "kind",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "comments"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.issue.label.add",
+    "version": 1,
+    "kind": "write",
+    "risk": 2,
+    "effects": [
+      "outward"
+    ],
+    "summary": "Add labels to {owner}/{name}#{number}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "labels": {
+          "description": "Label names to add; GitHub creates a label that doesn't exist yet when the caller may.",
+          "items": {
+            "maxLength": 50,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "type": "array",
+          "x-kelso": [
+            "target"
+          ]
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number",
+        "labels"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "labels"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.issue.label.remove",
+    "version": 1,
+    "kind": "write",
+    "risk": 2,
+    "summary": "Remove a label from {owner}/{name}#{number}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "description": "The label name to remove; a name with /, \\, ; or %, or of dots only, can't be removed with this op.",
+          "maxLength": 50,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f/\\\\;%]*[^\\x00-\\x1f\\x7f/\\\\;%.][^\\x00-\\x1f\\x7f/\\\\;%]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number",
+        "label"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "labels"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.issue.list",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "List issues of {owner}/{name}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "labels": {
+          "description": "Only issues with all of these labels (no commas).",
+          "items": {
+            "maxLength": 50,
+            "minLength": 1,
+            "pattern": "^[^\\x2C]+$",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "state": {
+          "description": "open (default), closed or all.",
+          "enum": [
+            "open",
+            "closed",
+            "all"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              },
+              "comments": {
+                "type": "integer"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "labels": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "number": {
+                "type": "integer"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "repo",
+              "number",
+              "kind",
+              "title",
+              "state",
+              "author",
+              "labels",
+              "comments"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.issue.reaction.create",
+    "version": 1,
+    "kind": "write",
+    "risk": 2,
+    "effects": [
+      "outward"
+    ],
+    "summary": "React {content} to {owner}/{name}#{number}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "description": "The reaction: +1, -1, laugh, confused, heart, hooray, rocket or eyes.",
+          "enum": [
+            "+1",
+            "-1",
+            "laugh",
+            "confused",
+            "heart",
+            "hooray",
+            "rocket",
+            "eyes"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number",
+        "content"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "existed": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "content",
+        "author"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.issue.reopen",
+    "version": 1,
+    "kind": "write",
+    "risk": 2,
+    "effects": [
+      "outward"
+    ],
+    "summary": "Reopen {owner}/{name}#{number}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "author_association": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "comments": {
+          "type": "integer"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "state_reason": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "number",
+        "kind",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "comments"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.notification.list",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "List GitHub notifications of {connection}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "all": {
+          "description": "Include threads already read (default: unread only).",
+          "type": "boolean",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "participating": {
+          "description": "Only threads the account takes part in or is mentioned in.",
+          "type": "boolean",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "since": {
+          "description": "Only threads updated at or after this time (RFC 3339, UTC: 2026-01-15T09:30:00Z).",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "last_read_at": {
+                "type": "string"
+              },
+              "number": {
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "subject_type": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "unread": {
+                "type": "boolean"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "repo",
+              "reason",
+              "unread",
+              "subject_type",
+              "title",
+              "updated_at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.pull.approve",
+    "version": 1,
+    "kind": "write",
+    "risk": 3,
+    "effects": [
+      "outward",
+      "security"
+    ],
+    "summary": "Approve pull request {owner}/{name}#{number} at {commit_id}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "description": "Approval text (Markdown), optional.",
+          "maxLength": 65536,
+          "type": "string",
+          "x-kelso": [
+            "free_text"
+          ]
+        },
+        "commit_id": {
+          "description": "The pull request's head commit to approve (40 or 64 hex digits): the approval is refused if the head has moved.",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number",
+        "commit_id"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "author_association": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "commit_id": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "submitted_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "author",
+        "state"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.pull.checks.get",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Read the CI state of {owner}/{name}#{number}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "check_runs": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "app": {
+                "type": "string"
+              },
+              "completed_at": {
+                "type": "string"
+              },
+              "conclusion": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "status"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "ci": {
+          "additionalProperties": false,
+          "properties": {
+            "check_runs": {
+              "type": "integer"
+            },
+            "complete": {
+              "type": "boolean"
+            },
+            "failing": {
+              "type": "integer"
+            },
+            "pending": {
+              "type": "integer"
+            },
+            "state": {
+              "type": "string"
+            },
+            "statuses": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "state",
+            "statuses",
+            "check_runs",
+            "failing",
+            "pending",
+            "complete"
+          ],
+          "type": "object"
+        },
+        "head_sha": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "statuses": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "context": {
+                "type": "string"
+              },
+              "creator": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "context",
+              "state"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "head_sha",
+        "ci",
+        "statuses",
+        "check_runs"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.pull.get",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Read pull request {owner}/{name}#{number}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "ci": {
+          "description": "Also read the head commit's CI state: its combined status and check runs, folded into ci (two more requests; github.pull.checks.get lists them).",
+          "type": "boolean",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "additions": {
+          "type": "integer"
+        },
+        "author": {
+          "type": "string"
+        },
+        "author_association": {
+          "type": "string"
+        },
+        "auto_merge": {
+          "type": "boolean"
+        },
+        "base": {
+          "additionalProperties": false,
+          "properties": {
+            "ref": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "sha": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref",
+            "sha"
+          ],
+          "type": "object"
+        },
+        "body": {
+          "type": "string"
+        },
+        "changed_files": {
+          "type": "integer"
+        },
+        "ci": {
+          "additionalProperties": false,
+          "properties": {
+            "check_runs": {
+              "type": "integer"
+            },
+            "complete": {
+              "type": "boolean"
+            },
+            "failing": {
+              "type": "integer"
+            },
+            "pending": {
+              "type": "integer"
+            },
+            "state": {
+              "type": "string"
+            },
+            "statuses": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "state",
+            "statuses",
+            "check_runs",
+            "failing",
+            "pending",
+            "complete"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "commits": {
+          "type": "integer"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "deletions": {
+          "type": "integer"
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "head": {
+          "additionalProperties": false,
+          "properties": {
+            "ref": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "sha": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref",
+            "sha"
+          ],
+          "type": "object"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "merge_commit_sha": {
+          "type": "string"
+        },
+        "mergeable": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "mergeable_state": {
+          "type": "string"
+        },
+        "merged": {
+          "type": "boolean"
+        },
+        "merged_at": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "requested_reviewers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "number",
+        "title",
+        "state",
+        "draft",
+        "merged",
+        "author",
+        "head",
+        "base"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.pull.list",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "List pull requests of {owner}/{name}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "state": {
+          "description": "open (default), closed or all.",
+          "enum": [
+            "open",
+            "closed",
+            "all"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "type": "string"
+              },
+              "base_ref": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              },
+              "draft": {
+                "type": "boolean"
+              },
+              "head_ref": {
+                "type": "string"
+              },
+              "head_sha": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "merged": {
+                "type": "boolean"
+              },
+              "number": {
+                "type": "integer"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "repo",
+              "number",
+              "title",
+              "state",
+              "draft",
+              "author",
+              "head_ref",
+              "head_sha",
+              "base_ref"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.pull.merge",
+    "version": 1,
+    "kind": "write",
+    "risk": 4,
+    "effects": [
+      "outward",
+      "irreversible"
+    ],
+    "summary": "Merge pull request {owner}/{name}#{number} into {base} at {sha}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "base": {
+          "description": "The base branch to merge into, as the pull request names it: the merge is refused if the pull request's base is another branch.",
+          "maxLength": 255,
+          "minLength": 1,
+          "pattern": "^[^\\s\\x00-\\x1f\\x7f~^:?*\\[\\\\]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "commit_message": {
+          "description": "Message of the merge or squash commit (GitHub's default when empty).",
+          "maxLength": 65536,
+          "type": "string",
+          "x-kelso": [
+            "free_text"
+          ]
+        },
+        "commit_title": {
+          "description": "Title of the merge or squash commit (GitHub's default when empty).",
+          "maxLength": 256,
+          "type": "string",
+          "x-kelso": [
+            "free_text"
+          ]
+        },
+        "merge_method": {
+          "description": "merge (default), squash or rebase.",
+          "enum": [
+            "merge",
+            "squash",
+            "rebase"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "sha": {
+          "description": "The head commit to merge (40 or 64 hex digits): the merge is refused if the head has moved.",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number",
+        "base",
+        "sha"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "merged": {
+          "type": "boolean"
+        },
+        "sha": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "merged",
+        "changed"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.pull.review.create",
+    "version": 1,
+    "kind": "write",
+    "risk": 3,
+    "effects": [
+      "outward"
+    ],
+    "summary": "{event} on pull request {owner}/{name}#{number} at {commit_id}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "description": "Review text (Markdown).",
+          "maxLength": 65536,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text"
+          ]
+        },
+        "commit_id": {
+          "description": "The pull request's head commit the review is for (40 or 64 hex digits): the review is refused if the head has moved.",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "event": {
+          "description": "REQUEST_CHANGES or COMMENT (an approval is github.pull.approve).",
+          "enum": [
+            "REQUEST_CHANGES",
+            "COMMENT"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number",
+        "event",
+        "commit_id",
+        "body"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "author_association": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "commit_id": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "submitted_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "author",
+        "state"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.pull.review.list",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "List reviews of {owner}/{name}#{number}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "number": {
+          "description": "Issue or pull request number.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "number"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "type": "string"
+              },
+              "author_association": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              },
+              "commit_id": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "submitted_at": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "repo",
+              "author",
+              "state"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.release.asset.download",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Download release asset {asset} of {owner}/{name}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "asset": {
+          "description": "The release asset's numeric id (the id of an entry of a release's assets).",
+          "maxLength": 16,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "deliver": {
+          "description": "How to return the file: metadata (default) answers name, size and type only; inline returns small text files screened; handle returns a short-lived URL to fetch the bytes.",
+          "enum": [
+            "metadata",
+            "inline",
+            "handle"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "asset"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "type": "string"
+            },
+            "deliver": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "fallback": {
+              "type": "string"
+            },
+            "handle": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "screened": {
+              "type": "boolean"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "deliver"
+          ],
+          "type": "object"
+        },
+        "file": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "item": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "id"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "size": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "target": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "file",
+        "content"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.release.asset.get",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Read release asset {asset} of {owner}/{name}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "asset": {
+          "description": "The release asset's numeric id (the id of an entry of a release's assets).",
+          "maxLength": 16,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "asset"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "content_type": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "label": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "uploader": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "name",
+        "size",
+        "state"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.repo.delete",
+    "version": 1,
+    "kind": "write",
+    "risk": 4,
+    "effects": [
+      "destructive",
+      "irreversible"
+    ],
+    "summary": "Delete repository {owner}/{name}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "already_gone": {
+          "type": "boolean"
+        },
+        "deleted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.repo.get",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Read repository {owner}/{name}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "archived": {
+          "type": "boolean"
+        },
+        "default_branch": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "fork": {
+          "type": "boolean"
+        },
+        "full_name": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "permission": {
+          "type": "string"
+        },
+        "pushed_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "visibility": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "full_name",
+        "owner",
+        "name",
+        "visibility"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.repo.list",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "List the GitHub repositories of {connection}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sort": {
+          "description": "created, updated, pushed or full_name (default).",
+          "enum": [
+            "created",
+            "updated",
+            "pushed",
+            "full_name"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "visibility": {
+          "description": "all (default), public or private.",
+          "enum": [
+            "all",
+            "public",
+            "private"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "archived": {
+                "type": "boolean"
+              },
+              "default_branch": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "fork": {
+                "type": "boolean"
+              },
+              "full_name": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "owner": {
+                "type": "string"
+              },
+              "permission": {
+                "type": "string"
+              },
+              "pushed_at": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "visibility": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "full_name",
+              "owner",
+              "name",
+              "visibility"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.search.issues",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Search GitHub issues and pull requests ({involvement}) of {connection}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "involvement": {
+          "description": "The account's relation to the items: involves (author, assignee, mentioned or commenter), review-requested (pull requests whose review is requested from the account), author or assignee.",
+          "enum": [
+            "involves",
+            "review-requested",
+            "author",
+            "assignee"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "since": {
+          "description": "Only items updated at or after this time (RFC 3339, UTC: 2026-01-15T09:30:00Z).",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "state": {
+          "description": "open or closed; both when empty.",
+          "enum": [
+            "open",
+            "closed"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "type": {
+          "description": "issue or pr; both when empty.",
+          "enum": [
+            "issue",
+            "pr"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "involvement"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              },
+              "comments": {
+                "type": "integer"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "labels": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "number": {
+                "type": "integer"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "repo",
+              "number",
+              "kind",
+              "title",
+              "state",
+              "author",
+              "labels",
+              "comments"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "github.user.get",
+    "version": 1,
+    "kind": "read",
+    "risk": 1,
+    "summary": "Read the GitHub account of {connection}",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "login": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "token_expires": {
+          "type": "string"
+        },
+        "token_scopes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "login",
+        "type"
+      ],
+      "type": "object"
+    }
+  }
+]

@@ -1,0 +1,23 @@
+{
+  "broker": {
+    "broker": "brk_veyjl4yllhvfba2klxa5lzksmm",
+    "connection": "con_bbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "identity_pub": "YrccHwzHS3O8w0fTU31B9IZt9e8UmX-pBBD48y5dfLE",
+    "info": "a2Vsc28tc2VhbC12MQAAAB50ZW5fYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEAAAAeYnJrX3ZleWpsNHlsbGh2ZmJhMmtseGE1bHprc21tAAAAHmNvbl9iYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYgAAAAV0b2tlbg",
+    "plaintext": "KELSOCANARY_hpke_vector_0123456789abcdef",
+    "sealed": "DB10A6OK3LaDKmahqpBQNSQ3lxf3uN2_dgo2xMRPShs_K18DmR5vIDIIxDnNztef9fgqwTKDDAog7v46hWMj6sKZsv2QXcUt-ur_resFSHhgTLd5avAHog",
+    "sealing_key_message": "a2Vsc28tc2VhbGluZy1rZXktdjEAAAAgsbkNIohgLGGhJk7XxGmSv8qTSYU3vH5DbXK7fmsfyhs",
+    "sealing_priv": "VrF9SypDHAJqCzD1ajZnzw4mN4v0YgxkvnLgbYfZa-Q",
+    "sealing_pub": "sbkNIohgLGGhJk7XxGmSv8qTSYU3vH5DbXK7fmsfyhs",
+    "sealing_pub_sig": "YKpVNojdidr-vjpztQvXA0bej-SFmdmxMrzUWlMHxTZkABJ6wweAYJ6734tfq_hNtX3EyhSibXeZkFVL3mp3Cw",
+    "slot": "token",
+    "tenant": "ten_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "statement": {
+    "batch": "omF2AmVpdGVtc4KxYW4BYXYCYmNoWCD4TKT4isIFgnCzMAb16Bt1FhV8jpWL-YsZRlnN9ZOnHWJkaFggx3qvq9QXIkd2rQANOijJw9n7qIORtCDyx5cvKb2CHPdib3BzZ2l0aHViLnB1bGwubWVyZ2VAMWJyaFggGZmDBzAdRUz3n717PHPnHmeKemgMOB0V02bFCjBTtXxjYWlkeB5hcHJfY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYnJreB5icmtfdmV5amw0eWxsaHZmYmEya2x4YTVsemtzbW1jY29ueB5jb25fYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJjZGVjZ2FwcHJvdmVjZWZmgmdvdXR3YXJkbGlycmV2ZXJzaWJsZWNleHAaaxSn2GNpYXQaaxSlgGN0ZW54HnRlbl9hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWRiaW5ko2RyZXBvY2FwaWVvd25lcmRhY21lZm51bWJlcmM0MTJkcm9vdHgedXNyX2RkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZW5vbmNlUO_sLO5cxsEswvaTEQkFtUSxYW4BYXYCYmJooWUvYm9keVggJenseLrgd--IunWo_eDLxauV15lDn0romO6_AF0wgZRiY2hYIPhMpPiKwgWCcLMwBvXoG3UWFXyOlYv5ixlGWc31k6cdYmRoWCDHeq-r1BciR3atAA06KMnD2fuog5G0IPLHly8pvYIc92JvcHNnaXRodWIucHVsbC5tZXJnZUAxY2FpZHgeYXByX2VlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlY2Jya3geYnJrX3ZleWpsNHlsbGh2ZmJhMmtseGE1bHprc21tY2NvbngeY29uX2JiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiY2RlY2dhcHByb3ZlY2VmZoBjZXhwGmsUp9hjaWF0GmsUpYBjdGVueB50ZW5fYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFkYmluZKBkcm9vdHgedXNyX2RkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZW5vbmNlUO_sLO5cxsEswvaTEQkFtUQ",
+    "batch_challenge": "bTbA9LHifvvYSyBIf2Ai_DA8oLeRvBCR0GvUJLnfb4c",
+    "challenge": "tQ2onxgoAsCxqJGEXxsYwbYQ7p9TF7GZbIVEXWHZRI0",
+    "st": "sWFuAWF2AmJjaFgg-Eyk-IrCBYJwszAG9egbdRYVfI6Vi_mLGUZZzfWTpx1iZGhYIMd6r6vUFyJHdq0ADTooycPZ-6iDkbQg8seXLym9ghz3Ym9wc2dpdGh1Yi5wdWxsLm1lcmdlQDFicmhYIBmZgwcwHUVM95-9ezxz5x5ninpoDDgdFdNmxQowU7V8Y2FpZHgeYXByX2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2Jya3geYnJrX3ZleWpsNHlsbGh2ZmJhMmtseGE1bHprc21tY2NvbngeY29uX2JiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiY2RlY2dhcHByb3ZlY2VmZoJnb3V0d2FyZGxpcnJldmVyc2libGVjZXhwGmsUp9hjaWF0GmsUpYBjdGVueB50ZW5fYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFkYmluZKNkcmVwb2NhcGllb3duZXJkYWNtZWZudW1iZXJjNDEyZHJvb3R4HnVzcl9kZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGVub25jZVDv7CzuXMbBLML2kxEJBbVE"
+  },
+  "_source": "Generated with Go 1.27 crypto/hpke (Seal: enc || ct), crypto/ed25519, pkg/hpke.Info, pkg/sas.SealingKeyMessage, and fxamacker/cbor CoreDetEncOptions with NilContainerAsEmpty over pkg/evidence types. Covers what the shared vectors in api/testvectors, which the TypeScript tests also run, don't."
+}

@@ -1,0 +1,47 @@
+{
+  "args": {
+    "id": "m01signincode"
+  },
+  "input": {
+    "id": "m01signincode"
+  },
+  "op": "google.message.get@1",
+  "outputs": [
+    {
+      "body": "Hi Alice,\n\nYour verification code is 482913. It expires in 10 minutes.\n\nIf you didn't request it, ignore this email.",
+      "date": "2026-01-15T09:30:00Z",
+      "from": {
+        "address": "no-reply@accounts.example.com",
+        "name": "Example Accounts"
+      },
+      "headers": [
+        {
+          "name": "Auto-Submitted",
+          "value": "auto-generated"
+        }
+      ],
+      "id": "m01signincode",
+      "labels": [
+        "INBOX",
+        "UNREAD"
+      ],
+      "message_id": "<m01signincode@accounts.example.com>",
+      "snippet": "Hi Alice, Your verification code is 482913. It expires in 10 minutes. If you didn't request it, igno",
+      "subject": "Your sign-in code",
+      "thread_id": "tm01signincode",
+      "to": [
+        {
+          "address": "alice.tester@example.com"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m01signincode?format=full"
+    }
+  ],
+  "summary": "Read mail message m01signincode in work"
+}

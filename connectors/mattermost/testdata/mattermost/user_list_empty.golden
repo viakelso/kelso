@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.ids: needs at least 1 items"
+  },
+  "input": {
+    "ids": []
+  },
+  "op": "mattermost.user.list@1",
+  "requests": []
+}

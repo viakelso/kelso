@@ -1,0 +1,84 @@
+{
+  "args": {
+    "labels": [
+      "area/api"
+    ],
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "input": {
+    "labels": [
+      "area/api"
+    ],
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.label.add@1",
+  "outputs": [
+    {
+      "labels": [
+        "P1",
+        "needs triage",
+        "area/api"
+      ],
+      "number": 1,
+      "repo": "kelso-test/widgets"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "A label that doesn't exist yet is created in the repository.",
+      "Labels, assignments and state changes can start the repository's automation (workflows, bots)."
+    ],
+    "text": "Add labels to kelso-test/widgets#1: \"area/api\""
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets"
+    },
+    {
+      "body": {
+        "labels": [
+          "area/api"
+        ]
+      },
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues/1/labels"
+    }
+  ],
+  "summary": "Add labels to kelso-test/widgets#1",
+  "targets": {
+    "labels": [
+      "area/api"
+    ],
+    "name": [
+      "widgets"
+    ],
+    "number": [
+      "1"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ],
+    "repo_id": [
+      "7710001"
+    ]
+  }
+}

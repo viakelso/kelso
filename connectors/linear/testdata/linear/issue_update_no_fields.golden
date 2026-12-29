@@ -1,0 +1,28 @@
+{
+  "args": {
+    "fields": {},
+    "if_updated_at": "2026-01-15T09:30:00Z",
+    "issue": "ENG-3"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.fields: name at least one field to set or clear"
+  },
+  "input": {
+    "fields": {},
+    "if_updated_at": "2026-01-15T09:30:00Z",
+    "issue": "ENG-3"
+  },
+  "op": "linear.issue.update@1",
+  "requests": [],
+  "summary": "Update fields of Linear issue ENG-3 (if unchanged since 2026-01-15T09:30:00Z)",
+  "targets": {
+    "issue": [
+      "ENG-3"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

@@ -1,0 +1,129 @@
+package admin
+
+import "viakelso.com/kelso/gateway/internal/policy"
+
+// The health view's words for people (22 Screens: Health), one set per locale: each issue's summary and its fix
+// label. Codes, actions, commands, op names and the connector's setup guide help stay as they are.
+
+type healthWords struct {
+	pending, adopt             string
+	disabled, enable           string
+	unassigned, startBroker    string
+	offline, checkBroker       string
+	signInExpired, signInAgain string
+	clientRejected, giveSecret string
+	missing, addCredential     string
+	mismatch                   string
+	forPinned                  func(label string) string
+	rejected, pasteNew         string
+	unchecked, checkNow        string
+	watchFailing               func(n int) string
+	checkCredential            string
+	budgetShared               func(sources, others int) string // others 0: unknown
+	loosen                     string
+	watchDegraded              func(n int) string
+	nothingToDo                string
+	pausedByPolicy             func(n int) string
+	allowReadOp                string
+	policyDenied               func(op string) string
+	addRule                    string
+	floorDenied                func(op string) string
+	nothingOnConnection        string
+	taintDenied                func(op string) string
+	newSession                 string
+	ceilingDenied              func(op string) string
+	widenCeiling               string
+	inflight, waitInflight     string
+	rateLimited, waitRetry     string
+	brokerUnreachable          func(op string) string
+	callFailed                 func(op, code, refusal string) string
+	personShared, ownOrAllow   string
+	kindUnknownShared          string
+}
+
+var healthEn = healthWords{ //nolint:gosec // G101: words for people, not a credential
+	pending:        "A broker's operator created this connection on the broker host; it takes no calls until it is adopted.",
+	adopt:          "Adopt it",
+	disabled:       "The connection is disabled; only the broker host can enable it again.",
+	enable:         "Enable it on the broker host",
+	unassigned:     "No broker holds this connection yet: none of its group's brokers has recorded it.",
+	startBroker:    "Start a broker in its group",
+	offline:        "The broker that holds this connection isn't connected to the gateway, so no call can reach the service.",
+	checkBroker:    "Check the broker is running",
+	signInExpired:  "The service no longer renews this connection's sign-in: its refresh token expired or was revoked, so every call fails until you sign in again.",
+	signInAgain:    "Sign in to the service again",
+	clientRejected: "The service refused the OAuth app's client ID or secret when the broker renewed the sign-in: the secret was reset or deleted.",
+	giveSecret:     "Give the broker the app's current client secret",
+	missing:        "The connection has no credential, so the broker can't call the service.",
+	addCredential:  "Add a credential",
+	mismatch:       "The credential belongs to another account than the one the connection is pinned to.",
+	forPinned:      func(label string) string { return label + " for the pinned account" },
+	rejected:       "The service refused the credential: it expired, was revoked, or lost access.",
+	pasteNew:       "Paste a new credential",
+	unchecked:      "The credential hasn't been checked through the gateway yet.",
+	checkNow:       "Check it now",
+	watchFailing: func(n int) string {
+		return plural(n, "event source", "event sources") + " can't poll the service; their watches pause if it lasts."
+	},
+	checkCredential: "Check the credential",
+	budgetShared: func(sources, others int) string {
+		o := "other connections of the same app"
+		if others > 0 {
+			o = plural(others, "other connection", "other connections") + " of the same app"
+		}
+		return plural(sources, "event source delivers", "event sources deliver") + " events later than the watches allow: " +
+			"the connection shares its app's poll budget with " + o + ", and their watches together need " +
+			"more polls than the service allows the app."
+	},
+	loosen: "Accept a looser latency on some watches, or remove some",
+	watchDegraded: func(n int) string {
+		return plural(n, "event source", "event sources") + " deliver events later than usual (the service limits or slows the polls)."
+	},
+	nothingToDo: "Nothing to do; it recovers on its own",
+	pausedByPolicy: func(n int) string {
+		return plural(n, "watch is", "watches are") + " paused because the policy no longer allows their read op."
+	},
+	allowReadOp: "Allow the read op in the policy",
+	policyDenied: func(op string) string {
+		return "The policy denied the last call" + onOp(op) + ". If agents should be able to make it, a rule must allow it."
+	},
+	addRule: "Add a policy rule",
+	floorDenied: func(op string) string {
+		return "The gateway's floor denied the last call" + onOp(op) + "; no policy rule can allow it."
+	},
+	nothingOnConnection: "Nothing to change on the connection",
+	taintDenied: func(op string) string {
+		return "The last call" + onOp(op) + " was denied in a work session that had read untrusted content."
+	},
+	newSession: "Start the task in a new work session",
+	ceilingDenied: func(op string) string {
+		return "The broker's ceiling refused the last call" + onOp(op) + ": the connection may not do this at the broker."
+	},
+	widenCeiling:      "Widen the ceiling on the broker host",
+	inflight:          "The broker had as many calls in flight as it allows (its own limit, not the service's); calls work again as those finish.",
+	waitInflight:      "Wait for the calls in flight to finish",
+	rateLimited:       "The service or the broker's budget limited the calls; they work again after the retry time.",
+	waitRetry:         "Wait for the retry time",
+	brokerUnreachable: func(op string) string { return "The last call" + onOp(op) + " couldn't reach the broker." },
+	callFailed: func(op, code, refusal string) string {
+		return "The last call" + onOp(op) + " failed (" + code + suffix(refusal) + ")."
+	},
+	personShared: "This shared connection holds a person's token, which reads their direct messages and posts as them; " +
+		"the workspace doesn't allow that, so its calls and events are refused.",
+	ownOrAllow: "Connect it as the person's own, or allow shared person accounts",
+	kindUnknownShared: "This shared connection's account hasn't been probed for whether it is a person or a bot; " +
+		"until it is known to be a bot it counts as a person's token, which the workspace doesn't allow shared, so " +
+		"its calls and events are refused.",
+}
+
+// healthTexts holds the words per locale; a locale manifest.Locales lists without an entry gets English.
+var healthTexts = map[string]*healthWords{"en": &healthEn}
+
+// healthText is the words for a requested locale (a language tag, or ""): its language when kelso ships it, else
+// English.
+func healthText(locale string) *healthWords {
+	if w, ok := healthTexts[policy.Locale(locale)]; ok {
+		return w
+	}
+	return &healthEn
+}

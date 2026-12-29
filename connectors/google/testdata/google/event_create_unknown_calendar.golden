@@ -1,0 +1,53 @@
+{
+  "args": {
+    "calendar": "nobody@example.com",
+    "end": "2026-02-03",
+    "start": "2026-02-02",
+    "summary": "x"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Not Found",
+    "status": 404
+  },
+  "input": {
+    "calendar": "nobody@example.com",
+    "end": "2026-02-03",
+    "start": "2026-02-02",
+    "summary": "x"
+  },
+  "op": "google.calendar.event.create@1",
+  "preview": {
+    "after": "Calendar: nobody@example.com\nTitle: x\nWhen: 2026-02-02 (all day) to 2026-02-03 (all day)\n",
+    "risk_notes": [
+      "Changes this account's calendar only; nobody is invited."
+    ],
+    "text": "Calendar: nobody@example.com\nTitle: x\nWhen: 2026-02-02 (all day) to 2026-02-03 (all day)\n"
+  },
+  "requests": [
+    {
+      "body": {
+        "end": {
+          "date": "2026-02-03"
+        },
+        "start": {
+          "date": "2026-02-02"
+        },
+        "summary": "x"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 404,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/nobody@example.com/events?sendUpdates=all"
+    }
+  ],
+  "summary": "Create event \"x\" in calendar nobody@example.com of work from 2026-02-02 to 2026-02-03 with –",
+  "targets": {
+    "calendar": [
+      "nobody@example.com"
+    ]
+  }
+}

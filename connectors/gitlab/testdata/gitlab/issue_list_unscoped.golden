@@ -1,0 +1,11 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "name a project, an involvement, or both"
+  },
+  "input": {},
+  "op": "gitlab.issue.list@1",
+  "requests": [],
+  "summary": "List GitLab issues (project –, involvement –)"
+}

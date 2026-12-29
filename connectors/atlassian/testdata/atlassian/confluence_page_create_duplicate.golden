@@ -1,0 +1,86 @@
+{
+  "args": {
+    "body": "<p>again</p>",
+    "space": "98305",
+    "title": "Release process"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "service",
+    "message": "A page with this title already exists: A page already exists with the same TITLE in this space",
+    "status": 400
+  },
+  "input": {
+    "body": "<p>again</p>",
+    "space": "98305",
+    "title": "Release process"
+  },
+  "op": "atlassian.confluence.page.create@1",
+  "preview": {
+    "after": "<p>again</p>",
+    "risk_notes": [
+      "Published at once: visible to everyone who can view the space, and Confluence notifies the space's watchers.",
+      "The body is Confluence storage format (XHTML): its links and images point wherever it says, and user mentions notify those people."
+    ],
+    "text": "Create page \"Release process\" in space \"Engineering\" (\"ENG\", 98305), under the space's homepage, page \"Engineering home\" (1001)"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/spaces/98305?description-format=plain"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1001"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/spaces/98305?description-format=plain"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1001"
+    },
+    {
+      "body": {
+        "body": {
+          "representation": "storage",
+          "value": "<p>again</p>"
+        },
+        "parentId": "1001",
+        "spaceId": "98305",
+        "status": "current",
+        "title": "Release process"
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 400,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages"
+    }
+  ],
+  "summary": "Create Confluence page \"Release process\" in space 98305",
+  "targets": {
+    "space": [
+      "98305"
+    ]
+  }
+}

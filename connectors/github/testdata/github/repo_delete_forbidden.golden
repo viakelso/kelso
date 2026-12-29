@@ -1,0 +1,58 @@
+{
+  "args": {
+    "name": "site",
+    "owner": "kelso-test"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "Must have admin rights to Repository.",
+    "status": 403
+  },
+  "input": {
+    "name": "site",
+    "owner": "kelso-test"
+  },
+  "op": "github.repo.delete@1",
+  "preview": {
+    "risk_notes": [
+      "Irreversible: GitHub can restore a deleted repository only in some cases, for a limited time."
+    ],
+    "text": "Delete the repository kelso-test/site with its code, issues, pull requests, wiki and releases."
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "DELETE",
+      "status": 403,
+      "url": "https://api.github.com/repos/kelso-test/site"
+    }
+  ],
+  "summary": "Delete repository kelso-test/site",
+  "targets": {
+    "name": [
+      "site"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/site"
+    ],
+    "repo_id": [
+      "7710002"
+    ]
+  }
+}

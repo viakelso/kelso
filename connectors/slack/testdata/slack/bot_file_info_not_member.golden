@@ -1,0 +1,30 @@
+{
+  "args": {
+    "channel": "C0KELSOFIN",
+    "file": "F0KELSOBDG"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "file_not_found",
+    "status": 200
+  },
+  "input": {
+    "channel": "C0KELSOFIN",
+    "file": "F0KELSOBDG"
+  },
+  "op": "slack.file.info@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/files.info?file=F0KELSOBDG"
+    }
+  ],
+  "summary": "Read details of Slack file F0KELSOBDG in channel C0KELSOFIN",
+  "targets": {
+    "channel": [
+      "C0KELSOFIN"
+    ]
+  }
+}

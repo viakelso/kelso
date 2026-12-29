@@ -1,0 +1,45 @@
+{
+  "args": {
+    "database": "d8000000-0000-4000-8000-000000000002",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "page": "7a5c0000-0000-4000-8000-000000000001"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "page not found in that database",
+    "status": 404
+  },
+  "input": {
+    "database": "d8000000-0000-4000-8000-000000000002",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "page": "7a5c0000-0000-4000-8000-000000000001"
+  },
+  "op": "notion.file.upload@1",
+  "preview": {
+    "risk_notes": [
+      "Everyone who can see the page can download the file, on the web too if the page is published."
+    ],
+    "text": "Add a file block \"report.txt\" (26 bytes, text/plain) to Notion page 7a5c0000-0000-4000-8000-000000000001 in database d8000000-0000-4000-8000-000000000002"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000001"
+    }
+  ],
+  "summary": "Add a file to Notion page 7a5c0000-0000-4000-8000-000000000001",
+  "targets": {
+    "database": [
+      "d8000000-0000-4000-8000-000000000002"
+    ],
+    "page": [
+      "7a5c0000-0000-4000-8000-000000000001"
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "args": {
+    "caption": "  ",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "page": "7a5c0000-0000-4000-8000-000000000005"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "caption: text, not blank, without control characters other than newline and tab"
+  },
+  "input": {
+    "caption": "  ",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "page": "7a5c0000-0000-4000-8000-000000000005"
+  },
+  "op": "notion.file.upload@1",
+  "requests": [],
+  "summary": "Add a file to Notion page 7a5c0000-0000-4000-8000-000000000005",
+  "targets": {
+    "page": [
+      "7a5c0000-0000-4000-8000-000000000005"
+    ]
+  }
+}

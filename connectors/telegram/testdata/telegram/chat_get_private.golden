@@ -1,0 +1,30 @@
+{
+  "args": {
+    "chat_id": 501
+  },
+  "input": {
+    "chat_id": 501
+  },
+  "op": "telegram.chat.get@1",
+  "outputs": [
+    {
+      "id": 501,
+      "name": "Alice Tester",
+      "type": "private",
+      "username": "alice_tester"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.telegram.org/getChat?chat_id=501"
+    }
+  ],
+  "summary": "Read Telegram chat 501",
+  "targets": {
+    "chat_id": [
+      "501"
+    ]
+  }
+}

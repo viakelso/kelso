@@ -1,0 +1,26 @@
+{
+  "args": {
+    "issue": "10101",
+    "project": "10000"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "assignee: give a user or unassign, not both"
+  },
+  "input": {
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.assign@1",
+  "requests": [],
+  "summary": "Set the assignee of Jira issue 10101 in project 10000 to \"–\" (unassign: –)",
+  "targets": {
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000003",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "You do not have the appropriate permissions.",
+    "status": 403
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000003",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "op": "mattermost.file.upload@1",
+  "preview": {
+    "risk_notes": [
+      "Visible to every member of the channel; Mattermost notifies the people it mentions.",
+      "Every member of the channel can download the file."
+    ],
+    "text": "Post a file in channel kelsochan00000000000000003: \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=report.txt; name=files\r\nContent-Type: text/plain\r\n\r\nnightly report: all green\n\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/form-data; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 403,
+      "url": "https://chat.mattermost.test/api/v4/files?channel_id=kelsochan00000000000000003"
+    }
+  ],
+  "summary": "Post a file in Mattermost channel kelsochan00000000000000003",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000003"
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "args": {
+    "id": "m07plain"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input: give labels to add or remove"
+  },
+  "input": {
+    "id": "m07plain"
+  },
+  "op": "google.message.labels.update@1",
+  "requests": [],
+  "summary": "Change labels of mail message m07plain in work: add –, remove –",
+  "targets": {
+    "id": [
+      "m07plain"
+    ]
+  }
+}

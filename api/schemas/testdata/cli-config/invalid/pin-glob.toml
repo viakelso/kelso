@@ -1,0 +1,4 @@
+[[folder]]
+path = "~/a"
+profiles = ["home"]
+pin = ["github.*"]

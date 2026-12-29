@@ -1,0 +1,21 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.as: must be one of media, document"
+  },
+  "input": {
+    "as": "photo",
+    "chat_id": -1001000000042,
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ]
+  },
+  "op": "telegram.media.group.send@1",
+  "requests": []
+}

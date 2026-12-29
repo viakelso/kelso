@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.emoji: does not match the pattern ^[a-z0-9_+-]+$"
+  },
+  "input": {
+    "emoji": ":tada:",
+    "issue": "ENG-1"
+  },
+  "op": "linear.reaction.create@1",
+  "requests": []
+}

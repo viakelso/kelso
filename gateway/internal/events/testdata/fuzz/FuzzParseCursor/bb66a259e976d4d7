@@ -1,0 +1,2 @@
+go test fuzz v1
+string("cur_c3ViX2FhYW\rFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhAAAAAgAAAABWeIxG8JGdt8dyu59wUmqp")

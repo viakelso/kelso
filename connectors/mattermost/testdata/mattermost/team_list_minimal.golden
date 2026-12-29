@@ -1,0 +1,30 @@
+{
+  "args": {
+    "fields": "minimal"
+  },
+  "input": {
+    "fields": "minimal"
+  },
+  "op": "mattermost.team.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "display_name": "Kelso Test",
+          "id": "kelsoteam00000000000000001",
+          "name": "kelso-test",
+          "type": "open"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/users/me/teams"
+    }
+  ],
+  "summary": "List the Mattermost teams of work"
+}

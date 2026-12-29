@@ -1,0 +1,1004 @@
+# GitHub connector manifest, major 1 (09 Manifest). The Go side is connectors/github.
+# Schema: api/manifests/manifest.schema.json; Go types: pkg/manifest. `make generate` writes v1.json, which is what the
+# gateway and the broker load.
+#
+# Repository routes name the repository {owner}/{name}: every route placeholder is an input field of the same name,
+# so `bind` pins exactly the route parameters the broker sees. Inputs take owners and names in lower case (their
+# canonical form), and policies match the computed target `repo` ("owner/name"), as in 07 Rules.
+#
+# Field maps: free text, with authors where the output names them. Labels and branch names are short but chosen by
+# people with triage or push access (or a fork's owner), so they are free text too. github.user.get maps nothing:
+# it returns the credential's own account. `scope: { repo: … }` names the output field that holds the item's
+# repository ("owner/name", lower case), so data rules and locks scoped to a repository apply to events too, which
+# have no call input to take the repository from.
+#
+# Item identity: items are keyed by GitHub's numeric id, which is unique across GitHub and survives renames
+# and transfers. Issue numbers are unique only within one repository, so they are not identities. A pull request
+# read as an issue (github.issue.*) is the item github.issue with the issue's id; read as a pull request
+# (github.pull.*) it is the item github.pull with the pull request's id.
+#
+# Watches (23 Per connector): github.issue.changed polls the issue list with `since`, github.pull.changed and
+# github.notification.received poll conditionally (ETag, If-Modified-Since), and the notification list's
+# X-Poll-Interval is a hint the broker honours. A listing can't tell a new comment from another edit, so
+# issue.updated and pull.updated carry the comment class's 60 s cap.
+#
+# Renames (1.2.0): every write that takes a repository lists github.repo.get in its reads. Its
+# canonicaliser resolves owner/name to the repository's numeric id with that declared read before the policy
+# decision, as the implied target repo_id, so a rule on targets.repo_id holds under any name the repository has
+# had. The lookup is its own audited read of github.repo.get, decided by policy as the caller's read and checked by
+# the broker against that op (its ceiling must allow github.repo.get for the writes to run); an old name (a
+# redirect) or a refused lookup refuses the write with target_unresolved.
+# Product change (upgrade note): a GitHub write is refused (target_unresolved), not held for approval, while the
+# lookup can't run, and the refusal names the layer: the token lacks ops:read or its constraints leave out
+# github.repo.get (an agent token minted with --ops github.issue.*); the broker ceiling's op list leaves it out, the
+# broker holds no credential yet or is offline, or the service doesn't answer 2xx; or policy denies or asks
+# github.repo.get for the caller. Until then nothing reaches the service; once held, only the lookup has. A lookup
+# refused by the read rate limit is rate_limited with a retry delay. Each write costs one more request (rate limit,
+# ceiling rate, API quota), twice for an approved one (it is described again before it runs).
+# Policy: scope a repo_id rule to writes (match: {op: {kind: write}, targets: {repo_id: [...]}}). Reads have no
+# repo_id and a missing target counts as every value, so an unscoped repo_id deny denies every GitHub read,
+# github.repo.get included, and so every GitHub write too (docs/design/07, GitHub repo_id).
+# Residual window: writes still address /repos/{owner}/{name}/..., so a name moved to another repository between the
+# lookup and the request reaches a repository the policy didn't decide on (moving names takes admin rights on both;
+# /repositories/{id}/... would close it). Policy explain and dry runs of a GitHub write send the lookup too.
+# github.repo.delete of a name that no longer resolves is target_unresolved for a new call (a retry of the same call
+# still gets already_gone).
+#
+# Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
+# slots and fence entries with `kelso connections refresh`)
+#   1.14.0 Item versions (23 Item versions): item.version_order on every watch kind, identity.version on the item reads.
+#   1.13.0 Field updates (09 Field updates): github.issue.update, github.milestone.get and github.assignee.get.
+#   1.12.0 A page's incomplete lists every reason (09 Catalog conventions); github.user.get says when token_scopes is cut.
+#   1.11.0 Links between items: github.pull.closing_issue.list.
+#   1.10.0 Trusted authors (10 Source trust): github.repo.collaborator.permission.
+#   1.9.0  Sub-issues: github.issue.sub_issue.list and github.issue.parent.get; issues carry parent and sub_issues.
+#   1.8.0  Connection settings (09 Connection settings): max_items.
+#   1.7.0  Uploads: github.release.asset.upload (new file host uploads.github.com) and github.file.put. Needs brokers with
+#          file_protocol 3. GitHub's API can't attach files to issue or pull request comments.
+#   1.6.0  Tier 2r: GitHub's hosted MCP server, with the connection's own token.
+#   1.5.0  Raw GraphQL: graphql.queries pins the viewer query (31 The broker classifies too).
+#   1.4.2  github.issue.changed starts 300 s back, not at the repository's whole history.
+#   1.4.1  Watch cadence max_s and sources_at_cap leave room under the caps (lint watch_cadence_cap).
+#   1.4.0  Rate groups of calls: every op names the group it draws from. The gateway and the broker upgrade together.
+#   1.2.0  Writes resolve the repository's numeric id (Renames, above).
+id: github
+version: 1.14.0
+contract: 1
+title: GitHub
+
+auth:
+  variants:
+    # OAuth app, authorised at the broker. Its tokens don't expire unless the app has "Expire user access tokens" on;
+    # then they last 8 hours and come with a refresh token, which the broker uses (it refreshes whenever the token
+    # answer carries one, so `refresh` stays unset: GitHub doesn't always issue them). Only `repo` is requested: no
+    # op reads org data, and delete_repo is left out on purpose (github.repo.delete needs a personal access token
+    # that has it).
+    - id: oauth_app
+      kind: oauth2
+      oauth:
+        authorize_url: https://github.com/login/oauth/authorize
+        token_url: https://github.com/login/oauth/access_token
+        client_auth: post
+        pkce: S256
+        scopes: [repo] # repo also reads notifications
+      header: { name: Authorization, scheme: Bearer }
+    # Personal access token (fine-grained or classic), entered sealed.
+    - id: pat
+      kind: bearer
+      header: { name: Authorization, scheme: Bearer }
+
+# Identity probe for the broker's account pin (06 Identity probe): the numeric user id, which survives renames.
+account:
+  probe: { method: GET, path: /user }
+  id: /id
+  label: /login
+
+fence:
+  default: ["https://api.github.com/", "https://api.githubcopilot.com/mcp/"]
+  oauth: ["https://github.com/login/oauth/access_token"]
+
+# Partitions constrain the ops that take an owner; github.user.get and github.repo.list have none.
+partitions: { field: owner }
+
+# "/user" holds /user and /user/…, never /users (pkg/manifest raw prefix rule).
+raw:
+  base: https://api.github.com
+  prefixes: ["/repos/", "/orgs/", "/user", "/search/"]
+  # Raw requests that match no op route draw from core, those under /search/ from search (GitHub counts them there).
+  rate_group: core
+  prefix_rate_groups: { "/search/": search }
+
+# GitHub's GraphQL API has its own points-based limit (5,000 points an hour); kelso doesn't model points, so a raw
+# GraphQL request charges one request of core, the closer hourly budget.
+# Pinned queries: the broker runs a raw GraphQL request carrying one of them as that read (DocumentHash of
+# "query Viewer { viewer { login } }"); other queries are reads at the broker when it can tell (manifest.QueryOnly).
+graphql:
+  path: /graphql
+  sensitive_roots: []
+  rate_group: core
+  queries:
+    - { id: github.graphql.viewer, document: "sha256:9cfe9cf37d218bb81c6690144fd3f204b301d434faa053ed54e6bb5dd9466365" }
+
+# Tier 2r (31 Custom MCP servers): GitHub's remote MCP server, on the connection's own token. The patterns below name
+# its tools' classes; a tool runs only once the owner pinned its definition (permissions.services.<label>.tools).
+mcp:
+  url: https://api.githubcopilot.com/mcp/
+
+# Classes of the MCP server's tools by name (the first match wins; everything else is an unknown write). GitHub's
+# reads are get_*, list_*, search_* and the consolidated *_read tools; writes that others see are outward, as the
+# typed ops that create issues and comments are.
+patterns:
+  - { id: github.mcp.delete, match: { mcp: { tool: ["delete_*"] } },
+      as: { kind: write, risk: 4, effects: [destructive, irreversible] } }
+  - { id: github.mcp.merge, match: { mcp: { tool: ["merge_*"] } }, as: { kind: write, risk: 3, effects: [outward] } }
+  # mark_all_notifications_read changes the notifications' state: a write, though its name ends in _read.
+  - { id: github.mcp.mark, match: { mcp: { tool: ["mark_*"] } }, as: write }
+  # ui_get fetches a UI resource the server describes (a read).
+  - { id: github.mcp.read, match: { mcp: { tool: ["get_*", "list_*", "search_*", "*_read", "ui_get"] } }, as: read }
+  - { id: github.mcp.write, match: { mcp: { tool: ["create_*", "add_*", "update_*", "push_*", "fork_*", "*_write"] } },
+      as: outward }
+
+webhooks: { scheme: github-hmac-sha256 }
+
+# GitHub's primary limit for a user's token (an OAuth app's token or a personal access token) is 5,000 requests
+# an hour, shared by every client of that user; 1.38 rps stays under it. Watches poll at most half of it (the default
+# poll share): 37 sources at the 60 s cap, each polled every 54.5 s, need 0.67 rps. Conditional requests answered 304 don't count against the
+# limit, so the budget is the worst case.
+rate_groups:
+  core:
+    rps: 1.38
+    assumption: "GitHub's primary rate limit of 5,000 REST requests per hour for a user's OAuth app token or personal access token"
+    poll_share: 0.5
+    sources_at_cap: 37
+    # The hourly quota allows bursts: the bucket calls and polls share at the broker holds 300 requests (about 3.6
+    # minutes of the rate), below GitHub's secondary limit of 900 points a minute for REST.
+    burst: 300
+  # GitHub's search limit (30 requests a minute for a user), which github.search.issues draws from; it doesn't count
+  # against core. Every op names its group (rate_group): calls draw from it at the broker, polls of the group share
+  # it (23 Cadence, budgets and backoff).
+  search:
+    rps: 0.5
+    assumption: "GitHub's search API limit of 30 requests a minute for an authenticated user"
+    burst: 30
+
+headers:
+  request: [Accept, X-GitHub-Api-Version, If-None-Match, If-Modified-Since]
+  response:
+    - Link
+    - ETag
+    - Last-Modified
+    - X-Poll-Interval
+    - Retry-After
+    - X-RateLimit-Limit
+    - X-RateLimit-Remaining
+    - X-RateLimit-Reset
+    - X-RateLimit-Resource
+    - X-OAuth-Scopes
+    - GitHub-Authentication-Token-Expiration
+    - X-GitHub-Request-Id
+
+# Sizing setting (09 Connection settings): a count from 1 up with a plain default and no upper bound; a change is
+# a widening (config no fence template uses).
+config:
+  - name: max_items
+    description: "The most labels one op names (an issue list's label filter, a new issue's labels, one label add), from 1 up. Assignees stay at GitHub's own 10 per request."
+    pattern: "^[1-9][0-9]*$"
+    default: "20"
+
+limits:
+  max_request_bytes: 1048576
+  max_response_bytes: 4194304
+
+# File downloads (connectors/github/download.go). A release asset's download answers 302 to a
+# short-lived signed URL on GitHub's release asset host (release-assets.githubusercontent.com; assets from before
+# GitHub's move, objects.githubusercontent.com), which the broker follows once, without the credential (cred: none).
+# Repository blobs are answered by the API host itself. Hosts checked in 2026-12 (setup.yaml).
+files:
+  hosts:
+    - { id: release-assets, host: release-assets.githubusercontent.com, cred: none }
+    - { id: objects, host: objects.githubusercontent.com, cred: none }
+    # Uploads (1.7.0): release assets go to GitHub's upload host with the connection's token.
+    - { id: github-uploads, host: uploads.github.com, cred: inject,
+        note: "GitHub's release asset upload endpoint, the same service as api.github.com; takes the same token" }
+  max_hops: 1 # the one 302 to the asset host
+  max_upload_bytes: 104857600 # the gateway's ceiling for any file; GitHub takes release assets up to 2 GiB
+
+ops:
+  # --- account ---
+  - id: github.user.get
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    routes: [{ method: GET, path: /user }]
+
+  # --- repositories ---
+  - id: github.repo.list
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: /user/repos }]
+    content:
+      free_text: ["items[*].description"]
+      scope: { repo: "items[*].full_name" }
+    identity: { type: github.repo, list: /items, id: /id }
+
+  - id: github.repo.get
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/repos/{owner}/{name}" }]
+    content:
+      free_text: [description]
+      conf: { from_field: visibility, map: { public: public, private: private, internal: org } }
+      scope: { repo: full_name }
+    identity: { type: github.repo, id: /id }
+
+  - id: github.repo.collaborator.permission
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    routes: [{ method: GET, path: "/repos/{owner}/{name}/collaborators/{username}/permission" }]
+
+  - id: github.repo.delete
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 4
+    effects: [destructive, irreversible]
+    wire: single
+    idempotency: natural
+    typed_only: true
+    bind: [owner, name]
+    reads: [github.repo.get]
+    routes: [{ method: DELETE, path: "/repos/{owner}/{name}" }]
+
+  # --- issues ---
+  - id: github.issue.list
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    covers: [github.pull.list] # pull requests are listed as issues
+    routes: [{ method: GET, path: "/repos/{owner}/{name}/issues" }]
+    content:
+      free_text: ["items[*].title", "items[*].body", "items[*].labels[*]"]
+      authors: { "items[*].title": "items[*].author", "items[*].body": "items[*].author" }
+      scope: { repo: "items[*].repo" }
+    identity: { type: github.issue, list: /items, id: /id }
+
+  - id: github.issue.get
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    covers: [github.pull.get] # a pull request's number reads the pull request
+    routes: [{ method: GET, path: "/repos/{owner}/{name}/issues/{number}" }]
+    content:
+      free_text: [title, body, "labels[*]"]
+      authors: { title: author, body: author }
+      scope: { repo: repo }
+    identity: { type: github.issue, id: /id, version: /updated_at, version_order: time }
+
+  # Sub-issues (1.9.0): an issue's children and its parent in the asked repository. Either may be in another
+  # repository of the same owner, which the policy did not decide on (the targets name the asked one): a sub-issue
+  # there is withheld (omitted) and a parent there is not_found, as Linear and Jira leave out children of another
+  # team or project. The child's parent field names such a parent for github.issue.get on its own repository.
+  - id: github.issue.sub_issue.list
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/repos/{owner}/{name}/issues/{number}/sub_issues" }]
+    content:
+      free_text: ["items[*].title", "items[*].body", "items[*].labels[*]"]
+      authors: { "items[*].title": "items[*].author", "items[*].body": "items[*].author" }
+      scope: { repo: "items[*].repo" }
+    identity: { type: github.issue, list: /items, id: /id }
+
+  - id: github.issue.parent.get
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/repos/{owner}/{name}/issues/{number}/parent" }]
+    content:
+      free_text: [title, body, "labels[*]"]
+      authors: { title: author, body: author }
+      scope: { repo: repo }
+    identity: { type: github.issue, id: /id, version: /updated_at, version_order: time }
+
+  - id: github.issue.create
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    bind: [owner, name]
+    reads: [github.repo.get]
+    routes: [{ method: POST, path: "/repos/{owner}/{name}/issues" }]
+    content:
+      free_text: [title, body, "labels[*]"]
+      authors: { title: author, body: author }
+      scope: { repo: repo }
+
+  - id: github.issue.comment.list
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/repos/{owner}/{name}/issues/{number}/comments" }]
+    content:
+      free_text: ["items[*].body"]
+      authors: { "items[*].body": "items[*].author" }
+      scope: { repo: "items[*].repo" }
+    identity: { type: github.comment, list: /items, id: /id }
+
+  - id: github.issue.comment.create
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    bind: [owner, name, number]
+    reads: [github.repo.get]
+    routes: [{ method: POST, path: "/repos/{owner}/{name}/issues/{number}/comments" }]
+    content:
+      free_text: [body]
+      authors: { body: author }
+      scope: { repo: repo }
+
+  # --- pull requests ---
+  - id: github.pull.list
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/repos/{owner}/{name}/pulls" }]
+    content:
+      free_text: ["items[*].title", "items[*].body", "items[*].head_ref", "items[*].base_ref"]
+      authors:
+        "items[*].title": "items[*].author"
+        "items[*].body": "items[*].author"
+        "items[*].head_ref": "items[*].author"
+      scope: { repo: "items[*].repo" }
+    identity: { type: github.pull, list: /items, id: /id }
+
+  - id: github.pull.get
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    # With ci: true it also reads the head commit's combined status and check runs and returns their folded state
+    # (ci: state and counts, no text), which github.pull.checks.get lists in detail. No covers: only ci: true reaches
+    # that content, and a static covers would close every pull read (the merge's and the reviews' declared reads too).
+    routes:
+      - { method: GET, path: "/repos/{owner}/{name}/pulls/{number}" }
+      - { method: GET, path: "/repos/{owner}/{name}/commits/{ref}/status" }
+      - { method: GET, path: "/repos/{owner}/{name}/commits/{ref}/check-runs" }
+    content:
+      free_text: [title, body, head.ref, base.ref]
+      authors: { title: author, body: author, head.ref: author }
+      scope: { repo: repo }
+    identity: { type: github.pull, id: /id, version: /updated_at, version_order: time }
+
+  # Links between items (1.11.0): the issues a pull request closes on merge, over GraphQL with the one query pinned.
+  # Only an issue of the pull request's repository carries text (its title, by the issue's author); one of another
+  # repository is named by repo and number, so the page is scoped to the pull request's repository.
+  - id: github.pull.closing_issue.list
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - method: POST
+        path: /graphql
+        read_post: true
+        documents:
+          - sha256:5e3e81f2e4bf60f9e92f534d8f8cbe088f86f704e0c5701847dec0e521adf343 # KelsoPullClosingIssues
+    content:
+      free_text: ["items[*].title"]
+      authors: { "items[*].title": "items[*].author" }
+      scope: { repo: repo }
+    identity: { type: github.issue, list: /items, id: /id }
+
+  - id: github.pull.review.list
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/repos/{owner}/{name}/pulls/{number}/reviews" }]
+    content:
+      free_text: ["items[*].body"]
+      authors: { "items[*].body": "items[*].author" }
+      scope: { repo: "items[*].repo" }
+    identity: { type: github.review, list: /items, id: /id }
+
+  # --- notifications ---
+  # The account's notification threads across every repository it can see. It takes no owner or repository, so it
+  # has no targets: a policy that allows by owner or repository doesn't allow it (07: a target rule fails closed),
+  # and allowing it shows the notification titles of every repository the account follows. Repo-scoped data rules
+  # and locks apply to its items through scope.repo; a thread without a valid repository is withheld, never
+  # returned unscoped. Fine-grained personal access tokens can't read notifications; the OAuth app's repo scope and
+  # a classic token's repo or notifications scope can.
+  - id: github.notification.list
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: /notifications }]
+    content:
+      free_text: ["items[*].title"]
+      scope: { repo: "items[*].repo" }
+    identity: { type: github.notification, list: /items, id: /id }
+
+  # A repository's milestone by its number (1.12.0): github.issue.update's approval statement names the milestone it
+  # sets by its title.
+  - id: github.milestone.get
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/repos/{owner}/{name}/milestones/{number}" }]
+    content:
+      free_text: [title]
+      scope: { repo: repo }
+
+  # Whether a login can be assigned in a repository (1.13.0): github.issue.update's preview refuses an assignee GitHub
+  # can't assign. GitHub answers 204, or 404 for a login without access or that names no user.
+  - id: github.assignee.get
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    routes: [{ method: GET, path: "/repos/{owner}/{name}/assignees/{login}" }]
+    content:
+      scope: { repo: repo }
+
+  # --- common writes on issues and pull requests (a pull request's number works for each) ---
+  # Nothing before the policy decision tells a pull request's number from an issue's, and writes have no covers, so
+  # rules for github.pull.* don't cover these writes on pull requests: a policy guarding pull requests names the
+  # github.issue.* writes too. Labels, assignments and state changes can start a repository's automation, so labels
+  # and assignees are policy targets.
+  # Close and reopen change the state only: one PATCH whose body the op fixes ({"state": …}), so the approval's
+  # request hash pins it. They notify the participants. Closing a pull request this way doesn't merge it.
+  - id: github.issue.close
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: single
+    idempotency: natural
+    bind: [owner, name, number]
+    reads: [github.repo.get]
+    routes: [{ method: PATCH, path: "/repos/{owner}/{name}/issues/{number}" }]
+    content:
+      free_text: [title, body, "labels[*]"]
+      authors: { title: author, body: author }
+      scope: { repo: repo }
+
+  - id: github.issue.reopen
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: single
+    idempotency: natural
+    bind: [owner, name, number]
+    reads: [github.repo.get]
+    routes: [{ method: PATCH, path: "/repos/{owner}/{name}/issues/{number}" }]
+    content:
+      free_text: [title, body, "labels[*]"]
+      authors: { title: author, body: author }
+      scope: { repo: repo }
+
+  # The field update (1.12.0): one PATCH of only the fields that differ from the issue as github.issue.get reads it,
+  # in the preview (each field's value then and the value it gets) and again in Run (if_updated_at, and fields that
+  # already hold the value are left out; nothing is sent when none differs). The body binds by the approval's
+  # descriptor; the PATCH's members differ per call, so bind names the route parameters only.
+  # Risk 3, as a comment: the title and the body are free text everyone who can see the issue reads, and a mention
+  # in them notifies people.
+  - id: github.issue.update
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink, untrusted_content]
+    wire: multi
+    idempotency: natural
+    bind: [owner, name, number]
+    reads: [github.repo.get, github.issue.get, github.milestone.get, github.assignee.get]
+    routes: [{ method: PATCH, path: "/repos/{owner}/{name}/issues/{number}" }]
+    content:
+      free_text: [issue.title, issue.body, "issue.labels[*]", issue.milestone.title]
+      authors: { issue.title: issue.author, issue.body: issue.author }
+      scope: { repo: issue.repo }
+
+  # Adding a label that doesn't exist yet creates it (with push access), so label names carry the caller's text out.
+  # Labels are a policy target (targets.labels), because labels start a repository's automation (workflows, bots).
+  # label.remove names the label in the path, so a label with "/", "\" or ";" is refused at Describe.
+  - id: github.issue.label.add
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 2
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: natural
+    bind: [owner, name, number, labels]
+    reads: [github.repo.get]
+    routes: [{ method: POST, path: "/repos/{owner}/{name}/issues/{number}/labels" }]
+    content:
+      free_text: ["labels[*]"]
+      scope: { repo: repo }
+
+  - id: github.issue.label.remove
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 2
+    effects: []
+    wire: single
+    idempotency: natural
+    bind: [owner, name, number, label]
+    reads: [github.repo.get]
+    routes: [{ method: DELETE, path: "/repos/{owner}/{name}/issues/{number}/labels/{label}" }]
+    content:
+      free_text: ["labels[*]"]
+      scope: { repo: repo }
+
+  # GitHub notifies the people assigned. Logins it can't assign are ignored, not refused.
+  - id: github.issue.assignee.add
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: single
+    idempotency: natural
+    bind: [owner, name, number, assignees]
+    reads: [github.repo.get]
+    routes: [{ method: POST, path: "/repos/{owner}/{name}/issues/{number}/assignees" }]
+    content:
+      free_text: [title, body, "labels[*]"]
+      authors: { title: author, body: author }
+      scope: { repo: repo }
+
+  # GitHub's unassign is a DELETE whose JSON body names the logins (delete_body): one request, so the approval's
+  # request hash pins the logins and nobody else can be unassigned or re-assigned.
+  - id: github.issue.assignee.remove
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 2
+    effects: []
+    wire: single
+    idempotency: natural
+    bind: [owner, name, number, assignees]
+    reads: [github.repo.get]
+    routes: [{ method: DELETE, path: "/repos/{owner}/{name}/issues/{number}/assignees", delete_body: true }]
+    content:
+      free_text: [title, body, "labels[*]"]
+      authors: { title: author, body: author }
+      scope: { repo: repo }
+
+  # Reactions are one of GitHub's eight fixed emoji; GitHub answers an existing reaction of the same user with 200.
+  - id: github.issue.reaction.create
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: single
+    idempotency: natural
+    bind: [owner, name, number]
+    reads: [github.repo.get]
+    routes: [{ method: POST, path: "/repos/{owner}/{name}/issues/{number}/reactions" }]
+
+  - id: github.issue.comment.reaction.create
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: single
+    idempotency: natural
+    bind: [owner, name, comment_id]
+    reads: [github.repo.get]
+    routes: [{ method: POST, path: "/repos/{owner}/{name}/issues/comments/{comment_id}/reactions" }]
+
+  # Reads the pull request first (pinned head sha and base branch, state, draft, mergeability), then merges. The
+  # read is a declared read of github.pull.get: its own audited read, for the preview, the
+  # plan and the check before the merge, never part of the call's execution plan, so the merge is the op's only
+  # route and the plan an approver signs holds the merge itself. wire stays multi. bind lists the route
+  # parameters (owner, name, number), the body fields of the merge request (sha, merge_method; the approval's bh
+  # pins them, 06 Approval statement) and the base branch, which no request carries: op code checks it against the
+  # read before the merge is sent. typed_only: a raw merge would skip those checks.
+  - id: github.pull.merge
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 4
+    effects: [outward, irreversible]
+    wire: multi
+    idempotency: natural
+    typed_only: true
+    bind: [owner, name, number, base, sha, merge_method]
+    covers: [github.pull.get]
+    reads: [github.pull.get, github.repo.get]
+    routes:
+      - { method: PUT, path: "/repos/{owner}/{name}/pulls/{number}/merge" }
+
+  # --- the account's work across repositories, CI state, reviews ---
+  # The account's issues and pull requests through GitHub's issue search. The query is built from fixed arguments
+  # only (involves:@me, review-requested:@me, author:@me or assignee:@me; is:open|closed; is:issue|pr;
+  # updated:>=<RFC 3339>), never from caller text. Like the notification list it takes no owner or repository, so it
+  # has no targets: a policy that allows by owner or repository doesn't allow it, and allowing it shows the titles
+  # of the account's issues in every repository it can read. Repo-scoped data rules and locks apply to its items
+  # through scope.repo; an item without a valid repository is withheld. It reaches across every repository, so it
+  # is outside github.issue.* (globs written for issue ops don't widen to it), declares no covers (a deny of
+  # github.issue.list or github.pull.list doesn't reach it: deny it by name), and is explicit: no preset allows it,
+  # only a rule the admin writes (any that matches it: its id, a glob such as github.* or *, or a kind-only rule). GitHub's search has its own limit (30 requests a minute), the
+  # rate group search its calls draw from; the op also bounds each query: at most 50 items a page and 10 pages, and
+  # a limit GitHub answers is rate_limited with GitHub's wait.
+  - id: github.search.issues
+    version: 1
+    rate_group: search
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    explicit: true
+    # Typed only: a raw GET of /search/issues (the raw prefix /search/) would carry a free q (repo:, org:, other
+    # people), past the fixed qualifiers.
+    typed_only: true
+    routes: [{ method: GET, path: /search/issues }]
+    content:
+      free_text: ["items[*].title", "items[*].body", "items[*].labels[*]"]
+      authors: { "items[*].title": "items[*].author", "items[*].body": "items[*].author" }
+      scope: { repo: "items[*].repo" }
+    identity: { type: github.issue, list: /items, id: /id }
+
+  # A pull request's CI state: the pull request (for its head sha), then the head commit's combined status and
+  # check runs, folded into one state. Statuses and check runs are set by integrations and apps: their contexts,
+  # names, descriptions, titles and the links a status points at are free text, authored by the status's creator or
+  # the check's app.
+  - id: github.pull.checks.get
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: "/repos/{owner}/{name}/pulls/{number}" }
+      - { method: GET, path: "/repos/{owner}/{name}/commits/{ref}/status" }
+      - { method: GET, path: "/repos/{owner}/{name}/commits/{ref}/check-runs" }
+    content:
+      free_text:
+        - "statuses[*].context"
+        - "statuses[*].description"
+        - "statuses[*].url"
+        - "check_runs[*].name"
+        - "check_runs[*].title"
+      authors:
+        "statuses[*].context": "statuses[*].creator"
+        "statuses[*].description": "statuses[*].creator"
+        "statuses[*].url": "statuses[*].creator"
+        "check_runs[*].name": "check_runs[*].app"
+        "check_runs[*].title": "check_runs[*].app"
+      scope: { repo: repo }
+    identity: { type: github.check_run, list: /check_runs, id: /id }
+
+  # Request changes on or comment in a review of a pull request, at a pinned head (approvals are github.pull.approve).
+  # Reads the pull request first as a declared read of github.pull.get (the preview through it, screened as its
+  # output; the run to refuse a moved head before sending), so the review is the op's only route. A push between
+  # that read and the review lands it on commit_id, an older commit of the pull request: the check narrows the
+  # window, it can't close it. bind lists the route parameters and the bound body members (event, commit_id; the
+  # approval's bh pins them).
+  - id: github.pull.review.create
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    bind: [owner, name, number, event, commit_id]
+    reads: [github.pull.get, github.repo.get]
+    routes: [{ method: POST, path: "/repos/{owner}/{name}/pulls/{number}/reviews" }]
+    content:
+      free_text: [body]
+      authors: { body: author }
+      scope: { repo: repo }
+
+  # Approve a pull request at a pinned head. An approval is what a repository's required reviews count, and with
+  # auto-merge on it can merge the pull request at once, so it is treated as the merge is: the security effect puts
+  # it under the floor (a human decides, with a passkey; never a reviewer agent, whatever the preset) and it is typed
+  # only. Its risk stays 3: the manifest lint reserves 4 for irreversible ops, and an approval can be dismissed; the
+  # floor, not the risk, is what keeps it with a human (a raw POST to
+  # the reviews route matches it too, so the raw tier can't approve). Its preview shows the size of the change, the
+  # draft state and whether auto-merge is on; its run refuses a moved head before sending, with the same window as
+  # github.pull.review.create. bind: the route parameters and the pinned head (the body's event is fixed by the op).
+  - id: github.pull.approve
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 3
+    effects: [outward, security]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    typed_only: true
+    bind: [owner, name, number, commit_id]
+    reads: [github.pull.get, github.repo.get]
+    routes: [{ method: POST, path: "/repos/{owner}/{name}/pulls/{number}/reviews" }]
+    content:
+      free_text: [body]
+      authors: { body: author }
+      scope: { repo: repo }
+
+  # --- files ---
+  # A release asset's metadata. Names and labels are the uploader's free text.
+  - id: github.release.asset.get
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/repos/{owner}/{name}/releases/assets/{asset}" }]
+    identity: { type: github.release.asset, id: /id, version: /updated_at, version_order: time }
+    content:
+      free_text: [name, label]
+      authors: { name: uploader, label: uploader }
+      scope: { repo: repo }
+
+  # Binding "route": the repository and the asset id are in the file step's path (the same route, asked for
+  # application/octet-stream). bind is the file route's parameters, every one an input target.
+  - id: github.release.asset.download
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    transfer: download
+    reads: [github.release.asset.get]
+    routes:
+      - { method: GET, path: "/repos/{owner}/{name}/releases/assets/{asset}", file: true }
+    bind: [owner, name, asset]
+    file: { binding: route }
+    content:
+      free_text: [file.name, file.author, content.text]
+      authors: { file.name: file.author, content.text: file.author }
+      scope: { repo: target.repo } # the call's repo target (kit.FileResult.target)
+
+  # A repository file's blob at a ref: the ref is a branch or tag name, resolved through the repository's own refs
+  # (matching-refs by the name's first segment, so a name with slashes stays one parameter; a commit sha could name a
+  # commit of the fork network and is refused), then the commit's tree one directory at a time (the contents API
+  # takes the path as several segments, which routes can't carry). No ref: the default branch's head (commits).
+  # Paths are chosen by whoever pushes: free text.
+  - id: github.file.get
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: "/repos/{owner}/{name}/commits" }
+      - { method: GET, path: "/repos/{owner}/{name}/git/matching-refs/heads/{prefix}" }
+      - { method: GET, path: "/repos/{owner}/{name}/git/matching-refs/tags/{prefix}" }
+      - { method: GET, path: "/repos/{owner}/{name}/git/tags/{sha}" }
+      - { method: GET, path: "/repos/{owner}/{name}/git/commits/{sha}" }
+      - { method: GET, path: "/repos/{owner}/{name}/git/trees/{sha}" }
+    identity: { type: github.blob, id: /sha }
+    content:
+      free_text: [path, name, ref]
+      scope: { repo: repo }
+
+  # Binding "route": the blob is fetched under the repository by the sha the metadata step found (a content hash, so
+  # the bytes are the ones the decision saw). bind is the file route's parameters; sha comes from the metadata step.
+  - id: github.file.download
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    transfer: download
+    reads: [github.file.get]
+    routes:
+      - { method: GET, path: "/repos/{owner}/{name}/git/blobs/{sha}", file: true }
+    bind: [owner, name, sha]
+    file: { binding: route }
+    content:
+      free_text: [file.name, content.text]
+      scope: { repo: target.repo } # the call's repo target (kit.FileResult.target)
+
+  # --- uploads (1.7.0; docs/design/25-files.md, Uploads; connectors/github/upload.go) ---
+  # A staged file as a new release asset: the raw body on the upload host with the token. bind: the route's
+  # parameters (the repository and the release); the asset's name and label are in the query, bound by dh.
+  - id: github.release.asset.upload
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    bind: [owner, name, release]
+    reads: [github.repo.get]
+    routes:
+      - { method: POST, path: "/repos/{owner}/{name}/releases/{release}/assets", host: github-uploads, upload: true }
+    content:
+      free_text: [name, label]
+      authors: { name: uploader, label: uploader }
+      scope: { repo: repo }
+
+  # A staged file as a repository file's content, one commit (the contents API; the broker base64-encodes the file
+  # into the JSON body). The path ends the route ({path+}, one or more segments). bind: the route's parameters.
+  - id: github.file.put
+    version: 1
+    rate_group: core
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    bind: [owner, name, path]
+    reads: [github.repo.get]
+    routes:
+      - { method: PUT, path: "/repos/{owner}/{name}/contents/{path+}", upload: true }
+    content:
+      free_text: [path]
+      scope: { repo: repo }
+
+# --- watches (09 Watch specs, 23 Per connector) ---
+# Every poll is a call of the named read op at the broker: its route, the ceiling and the fence apply. Items are keyed
+# by GitHub's numeric id and versioned by updated_at, which every change of an issue, a pull request or a thread
+# moves; GitHub reports no deletions in these listings, so none are emitted.
+watches:
+  # Issues updated since the cursor, oldest first. The listing includes pull requests, which this kind skips: they
+  # come from github.pull.changed. GitHub's since is inclusive and has whole seconds, so a 5 s overlap re-reads the
+  # edge and the broker's seen-set drops what it already delivered.
+  # A new source starts start_s back from its first poll, so a new watch reports no history.
+  github.issue.changed:
+    op: github.issue.list@1
+    subject:
+      id: "GitHub's global numeric issue id (id), not the issue number"
+      args: { owner: "{args.owner}", name: "{args.name}", number: /number }
+      ops:
+        - github.issue.get
+        - github.issue.comment.list
+        - github.issue.comment.create
+        - github.issue.update
+        - github.issue.close
+        - github.issue.reopen
+        - github.issue.label.add
+        - github.issue.label.remove
+        - github.issue.assignee.add
+        - github.issue.assignee.remove
+        - github.issue.reaction.create
+    request:
+      method: GET
+      path: "/repos/{args.owner}/{args.name}/issues"
+      query: { state: all, sort: updated, direction: asc, since: "{cursor.since}", per_page: "100" }
+    cursor: { kind: since, from: "/*/updated_at", overlap_s: 5, start_s: 300 }
+    item: { id: /id, version: /updated_at, version_order: time }
+    pages: { style: link-header, max: 10 }
+    cadence: { min_s: 30, default_s: 60, max_s: 294 }
+    events:
+      issue.created: activity
+      issue.updated: comment # a new comment moves updated_at and shows only as an update
+      issue.closed: activity
+    requests_per_poll: 1
+    rate_group: core
+
+  # The pull request listing has no since filter: the 50 most recently updated, polled conditionally (a 304 costs no
+  # rate limit). More than 50 pull requests changing between two polls would be a gap the cursor can't see. A new
+  # source primes on its first listing and reports none of it (doc 23).
+  github.pull.changed:
+    op: github.pull.list@1
+    subject:
+      id: "GitHub's global numeric pull request id (id), not the pull request number"
+      args: { owner: "{args.owner}", name: "{args.name}", number: /number }
+      ops:
+        - github.pull.get
+        - github.pull.review.list
+        - github.pull.merge
+        - github.issue.comment.list
+        - github.issue.comment.create
+        - github.issue.update
+        - github.issue.label.add
+        - github.issue.label.remove
+        - github.issue.assignee.add
+        - github.issue.assignee.remove
+        - github.issue.reaction.create
+    request:
+      method: GET
+      path: "/repos/{args.owner}/{args.name}/pulls"
+      query: { state: all, sort: updated, direction: desc, per_page: "50" }
+    cursor: { kind: etag }
+    item: { id: /id, version: /updated_at, version_order: time }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 30, default_s: 60, max_s: 294 }
+    events:
+      pull.created: activity
+      pull.updated: comment # reviews and comments move updated_at and show only as an update
+      pull.closed: activity
+      pull.merged: activity
+    requests_per_poll: 1
+    rate_group: core
+
+  # The account's unread notification threads, polled conditionally (Last-Modified, If-Modified-Since) at the
+  # interval GitHub asks for in X-Poll-Interval (usually 60 s, the comment cap; the source follows a longer one and
+  # stays ok, doc 23). Mentions and review requests are comments; every other reason is an update, with the reason in
+  # changes. A new source primes on the threads unread when it starts and reports none of them (doc 23).
+  github.notification.received:
+    op: github.notification.list@1
+    subject:
+      id: "GitHub's notification thread id (id); no op takes it"
+    request: { method: GET, path: /notifications, query: { per_page: "50" } }
+    cursor: { kind: etag }
+    item: { id: /id, version: /updated_at, version_order: time }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 30, default_s: 60, max_s: 294 }
+    events:
+      notification.mentioned: comment
+      notification.review_requested: comment
+      notification.updated: activity
+    requests_per_poll: 1
+    rate_group: core
+    hints: [X-Poll-Interval]

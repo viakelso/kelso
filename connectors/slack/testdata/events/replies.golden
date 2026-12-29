@@ -1,0 +1,75 @@
+[
+  {
+    "actor": {
+      "ID": "U0OUTSIDER",
+      "Name": ""
+    },
+    "id": "evt_gowwjt2flddufoblple7o5v6ce",
+    "item": {
+      "channel": "C0KELSOGEN",
+      "text": "can we move it to 16:00?",
+      "thread_ts": "1768469400.000100",
+      "time": "2026-01-15T09:40:00Z",
+      "ts": "1768470000.000200",
+      "user": "U0OUTSIDER"
+    },
+    "subject": {
+      "ID": "C0KELSOGEN:1768469400.000100",
+      "Title": "can we move it to 16:00?",
+      "Type": "slack.thread",
+      "URL": ""
+    },
+    "time": "2026-01-15T09:40:00.0002Z",
+    "type": "message.created",
+    "version": "1768470000.000200"
+  },
+  {
+    "actor": {
+      "ID": "U0KELSOUSR",
+      "Name": ""
+    },
+    "id": "evt_vvpvhqi7z7lfydygcye5tj6fwa",
+    "item": {
+      "channel": "C0KELSOGEN",
+      "subtype": "thread_broadcast",
+      "text": "moved to 16:00",
+      "thread_ts": "1768469400.000100",
+      "time": "2026-01-15T09:41:40Z",
+      "ts": "1768470100.000300",
+      "user": "U0KELSOUSR"
+    },
+    "subject": {
+      "ID": "C0KELSOGEN:1768469400.000100",
+      "Title": "moved to 16:00",
+      "Type": "slack.thread",
+      "URL": ""
+    },
+    "time": "2026-01-15T09:41:40.0003Z",
+    "type": "message.created",
+    "version": "1768470100.000300"
+  },
+  {
+    "actor": {
+      "ID": "B0CIBOT001",
+      "Name": ""
+    },
+    "id": "evt_qakemdgjkn7p6j5xczpbq5e4cq",
+    "item": {
+      "bot_id": "B0CIBOT001",
+      "channel": "C0KELSOGEN",
+      "text": "reminder posted",
+      "thread_ts": "1768469400.000100",
+      "time": "2026-01-15T09:43:20Z",
+      "ts": "1768470200.000400"
+    },
+    "subject": {
+      "ID": "C0KELSOGEN:1768469400.000100",
+      "Title": "reminder posted",
+      "Type": "slack.thread",
+      "URL": ""
+    },
+    "time": "2026-01-15T09:43:20.0004Z",
+    "type": "message.created",
+    "version": "1768470200.000400"
+  }
+]

@@ -1,0 +1,37 @@
+{
+  "connector": "telegram",
+  "variants": [
+    {
+      "after": "The broker checks the token with getMe and the connection shows the bot's username as its account. Policies and watches name chats by their numeric id (a user's id for a private chat, a negative id for groups and channels), which telegram.chat.get and the watch's events show; a chat's @username is not accepted, because a username can move to another chat. When Telegram upgrades a group to a supergroup (as a group grows, or when some settings change), the chat gets a new id starting with -100 and rules and watches naming the old id no longer match it: update them to the new id, which a call to the old one reports.",
+      "secret": {
+        "asks": "a Telegram bot token (digits, a colon and a long secret)",
+        "link": {
+          "label": "t.me/BotFather",
+          "url": "https://t.me/BotFather"
+        },
+        "where": "Telegram's @BotFather: /newbot for a new bot, or /mybots > your bot > API Token"
+      },
+      "steps": [
+        {
+          "link": {
+            "label": "core.telegram.org/bots/features#botfather",
+            "url": "https://core.telegram.org/bots/features#botfather"
+          },
+          "text": "In Telegram, open a chat with @BotFather, send /newbot and follow its questions: a display name and a username ending in bot. It answers with the bot's token (digits, a colon and a long secret). A bot you already have works too: /mybots, choose it, API Token."
+        },
+        {
+          "text": "A bot sees only chats with the bot: private chats people start with it, and the groups and channels you add it to. It never sees your own conversations, and the Bot API keeps no history: the watch reports what arrived after the bot joined and while it ran. In groups, privacy mode (on by default) shows the bot only commands, replies to it and mentions of it; turn it off with /setprivacy, then remove the bot from the group and add it again, to see every message. Reactions arrive only where the bot is an administrator."
+        },
+        {
+          "text": "One program at a time may read a bot's updates. If another program uses this token (another bot framework, or a webhook set for it), the watch reports that another program uses this bot token; give kelso a bot of its own."
+        },
+        {
+          "show": "token_command",
+          "text": "Paste the token below, or set it on the broker host with this command (the token on standard input), which is safer."
+        }
+      ],
+      "title": "Paste a Telegram bot token",
+      "variant": "bot_token"
+    }
+  ]
+}

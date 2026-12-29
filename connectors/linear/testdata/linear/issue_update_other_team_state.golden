@@ -1,0 +1,69 @@
+{
+  "args": {
+    "fields": {
+      "stateId": "00000000-0000-4000-8004-000000000007"
+    },
+    "if_updated_at": "2026-01-15T09:30:00Z",
+    "issue": "ENG-3"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.fields.stateId: not a workflow state of the issue's team (linear.state.list)"
+  },
+  "input": {
+    "fields": {
+      "stateId": "00000000-0000-4000-8004-000000000007"
+    },
+    "if_updated_at": "2026-01-15T09:30:00Z",
+    "issue": "ENG-3"
+  },
+  "op": "linear.issue.update@1",
+  "requests": [
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "ENG-3"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "WorkflowStates",
+        "query": "query WorkflowStates($team: String!, $first: Int!, $after: String) {\nworkflowStates(filter: {team: {key: {eq: $team}}}, first: $first, after: $after) {\nnodes { id name type color position team { key } } pageInfo { hasNextPage endCursor } } }",
+        "variables": {
+          "first": 100,
+          "team": "ENG"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Update fields of Linear issue ENG-3 (if unchanged since 2026-01-15T09:30:00Z)",
+  "targets": {
+    "issue": [
+      "ENG-3"
+    ],
+    "state": [
+      "00000000-0000-4000-8004-000000000007"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

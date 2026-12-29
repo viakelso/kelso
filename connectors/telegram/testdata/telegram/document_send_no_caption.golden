@@ -1,0 +1,64 @@
+{
+  "args": {
+    "chat_id": -1001000000077,
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "input": {
+    "chat_id": -1001000000077,
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "op": "telegram.document.send@1",
+  "outputs": [
+    {
+      "chat": {
+        "id": -1001000000077,
+        "title": "Kelso News",
+        "type": "channel",
+        "username": "kelso_news"
+      },
+      "date": "2026-01-15T09:30:00Z",
+      "file": {
+        "args": {
+          "file_id": "BQACAgIAAxkBAAI7BXHm7q1Eu6u5gTp",
+          "file_name": "report.txt"
+        },
+        "op": "telegram.file.download"
+      },
+      "media": "document",
+      "message_id": 33,
+      "sender_chat": {
+        "id": -1001000000077,
+        "title": "Kelso News",
+        "type": "channel",
+        "username": "kelso_news"
+      }
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Everyone in the chat can download the file, and Telegram notifies them."
+    ],
+    "text": "Send a file to Telegram chat -1001000000077: \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=report.txt; name=document\r\nContent-Type: text/plain\r\n\r\nnightly report: all green\n\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/form-data; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.telegram.org/sendDocument?chat_id=-1001000000077"
+    }
+  ],
+  "summary": "Send a file to Telegram chat -1001000000077",
+  "targets": {
+    "chat_id": [
+      "-1001000000077"
+    ]
+  }
+}

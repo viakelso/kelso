@@ -1,0 +1,76 @@
+{
+  "args": {
+    "comment": "The log from last night.",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "iid": 1,
+    "on": "issue",
+    "project": 42
+  },
+  "input": {
+    "comment": "The log from last night.",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "iid": 1,
+    "on": "issue",
+    "project": 42
+  },
+  "op": "gitlab.upload.create@1",
+  "outputs": [
+    {
+      "alt": "report.txt",
+      "full_path": "/-/project/42/uploads/333a7ec5a0776d84f2fdfd2c41ae3a02/report.txt",
+      "markdown": "[report.txt](/uploads/333a7ec5a0776d84f2fdfd2c41ae3a02/report.txt)",
+      "note": {
+        "author": "kelso-gl",
+        "body": "The log from last night.\n\n[report.txt](/uploads/333a7ec5a0776d84f2fdfd2c41ae3a02/report.txt)",
+        "created_at": "2026-01-15T09:30:00.000Z",
+        "id": 9100014,
+        "iid": 1,
+        "on": "issue",
+        "project_id": 42,
+        "updated_at": "2026-01-15T09:30:00.000Z"
+      },
+      "project_id": 42,
+      "url": "/uploads/333a7ec5a0776d84f2fdfd2c41ae3a02/report.txt"
+    }
+  ],
+  "preview": {
+    "after": "The log from last night.",
+    "risk_notes": [
+      "Anyone who has the upload's link and can see the project can download it.",
+      "The comment is visible to everyone who can see the issue; GitLab notifies its participants."
+    ],
+    "text": "Upload a file to project 42: \"report.txt\" (26 bytes, text/plain)\nand post it in a comment on issue #1 of project 42"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=report.txt; name=file\r\nContent-Type: text/plain\r\n\r\nnightly report: all green\n\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/form-data; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://gitlab.com/api/v4/projects/42/uploads"
+    },
+    {
+      "body": {
+        "body": "The log from last night.\n\n[report.txt](/uploads/333a7ec5a0776d84f2fdfd2c41ae3a02/report.txt)"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/1/notes"
+    }
+  ],
+  "summary": "Upload a file to GitLab project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

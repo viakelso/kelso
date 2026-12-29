@@ -1,0 +1,32 @@
+{
+  "args": {
+    "body": "y",
+    "subject": "hi\r\nBcc: mallory@outside.example.net",
+    "to": [
+      "ann@example.com"
+    ]
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.subject: subject must be one line without control or format characters"
+  },
+  "input": {
+    "body": "y",
+    "subject": "hi\r\nBcc: mallory@outside.example.net",
+    "to": [
+      "ann@example.com"
+    ]
+  },
+  "op": "google.draft.create@1",
+  "requests": [],
+  "summary": "Save a mail draft in work to ann@example.com cc – bcc –: \"hi Bcc: mallory@outside.example.net\"",
+  "targets": {
+    "recipient": [
+      "ann@example.com"
+    ],
+    "to": [
+      "ann@example.com"
+    ]
+  }
+}

@@ -1,0 +1,2058 @@
+[
+  {
+    "id": "mattermost.account.post.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channels": {
+          "description": "Which channels: direct (direct and group messages, the default) or all (every channel of every team of the account)",
+          "enum": [
+            "direct",
+            "all"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "since": {
+          "description": "Only posts created or changed after this time, in Unix milliseconds (Mattermost's update_at)",
+          "maxLength": 15,
+          "pattern": "^[0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "since"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "channel_id": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "edited_at": {
+                "type": "string"
+              },
+              "files": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "args": {
+                      "additionalProperties": {},
+                      "type": "object"
+                    },
+                    "op": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "args"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "id": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "reply_count": {
+                "type": "integer"
+              },
+              "root_id": {
+                "type": "string"
+              },
+              "truncated": {
+                "additionalProperties": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+                "type": "object"
+              },
+              "type": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "user_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "channel_id",
+              "user_id",
+              "message",
+              "created_at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        },
+        "partial": {
+          "description": "Channels of this page whose posts since the time Mattermost cut at its own limit (1,000): read them with mattermost.post.list.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read recent Mattermost posts of {connection} since {since}",
+    "version": 1
+  },
+  {
+    "id": "mattermost.channel.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "description": "The channel's 26-character id (mattermost.channel.list shows it); names are not resolved.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel_id"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "archived": {
+          "type": "boolean"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "header": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_post_at": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "team_id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "name"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read Mattermost channel {channel_id}",
+    "version": 1
+  },
+  {
+    "id": "mattermost.channel.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "team_id": {
+          "description": "The team's 26-character id (mattermost.team.list shows it); names are not resolved.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "team_id"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "archived": {
+                "type": "boolean"
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "header": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_post_at": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": "string"
+              },
+              "team_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List my channels of Mattermost team {team_id}",
+    "version": 1
+  },
+  {
+    "id": "mattermost.dm.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "user_id": {
+          "description": "The user's 26-character id, as posts and channel members name them",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "user_id"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "user_id"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Find the Mattermost direct channel with user {user_id}",
+    "version": 1
+  },
+  {
+    "id": "mattermost.dm.open",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "user_id": {
+          "description": "The user's 26-character id, as posts and channel members name them",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "user_id"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "user_id"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "Open a Mattermost direct channel with user {user_id}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "mattermost.dm.post.create",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "description": "The message (Markdown).",
+          "maxLength": 16383,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "user_id": {
+          "description": "The user's 26-character id, as posts and channel members name them",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "user_id",
+        "message"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "edited_at": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "args": {
+                "additionalProperties": {},
+                "type": "object"
+              },
+              "op": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "op",
+              "args"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "reply_count": {
+          "type": "integer"
+        },
+        "root_id": {
+          "type": "string"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        },
+        "type": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "channel_id",
+        "user_id",
+        "message",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Send a Mattermost direct message to user {user_id}: \"{message|trim:60}\"",
+    "version": 1
+  },
+  {
+    "id": "mattermost.file.download",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "description": "The channel's 26-character id (mattermost.channel.list shows it); names are not resolved.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "deliver": {
+          "description": "How to return the file: metadata (default) answers name, size and type only; inline returns small text files screened; handle returns a short-lived URL to fetch the bytes.",
+          "enum": [
+            "metadata",
+            "inline",
+            "handle"
+          ],
+          "type": "string"
+        },
+        "file_id": {
+          "description": "The file's 26-character id, as a post's file_ids name it. A file of another channel than channel_id is refused (file_not_in_target).",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "channel_id",
+        "file_id"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "type": "string"
+            },
+            "deliver": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "fallback": {
+              "type": "string"
+            },
+            "handle": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "screened": {
+              "type": "boolean"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "deliver"
+          ],
+          "type": "object"
+        },
+        "file": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "item": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "id"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "size": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "target": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "file",
+        "content"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Download file {file_id} of Mattermost channel {channel_id}",
+    "version": 1
+  },
+  {
+    "id": "mattermost.file.info",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "description": "The channel's 26-character id (mattermost.channel.list shows it); names are not resolved.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "file_id": {
+          "description": "The file's 26-character id, as a post's file_ids name it. A file of another channel than channel_id is refused (file_not_in_target).",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "channel_id",
+        "file_id"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "extension": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "mime_type": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "post_id": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "update_at": {
+          "type": "integer"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "channel_id",
+        "user_id",
+        "name",
+        "size",
+        "update_at"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read the info of file {file_id} in Mattermost channel {channel_id}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "mattermost.file.upload",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "description": "The channel's 26-character id (mattermost.channel.list shows it); names are not resolved.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "file": {
+          "additionalProperties": false,
+          "description": "The file to upload, staged first: {\"stage\": \"stg_…\"}. The CLI stages file@=path (or file@=- for stdin) itself.",
+          "properties": {
+            "sha256": {
+              "description": "The staged file's SHA-256 (lower-case hex). Optional: kelso fills it from the stage, and refuses a different one.",
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "stage": {
+              "description": "A staged file: the stage id that kelso file stage or POST /v1/stages answered (stg_…).",
+              "pattern": "^stg_[a-z2-7]{26}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "stage"
+          ],
+          "type": "object",
+          "x-kelso": [
+            "stage"
+          ]
+        },
+        "message": {
+          "description": "A message posted with the file (Markdown). @channel, @all and @here notify every member of the channel.",
+          "maxLength": 16383,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "root_id": {
+          "description": "Reply in this thread: its root post (the post that started the thread), in channel_id. Empty posts a new message.",
+          "pattern": "^([a-z0-9]{26})?$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel_id",
+        "file"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "edited_at": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "args": {
+                "additionalProperties": {},
+                "type": "object"
+              },
+              "op": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "op",
+              "args"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "reply_count": {
+          "type": "integer"
+        },
+        "root_id": {
+          "type": "string"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        },
+        "type": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "channel_id",
+        "user_id",
+        "message",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Post a file in Mattermost channel {channel_id}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "mattermost.post.create",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "description": "The channel's 26-character id (mattermost.channel.list shows it); names are not resolved.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "message": {
+          "description": "The message (Markdown). @channel, @all and @here notify every member of the channel.",
+          "maxLength": 16383,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "channel_id",
+        "message"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "edited_at": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "args": {
+                "additionalProperties": {},
+                "type": "object"
+              },
+              "op": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "op",
+              "args"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "reply_count": {
+          "type": "integer"
+        },
+        "root_id": {
+          "type": "string"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        },
+        "type": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "channel_id",
+        "user_id",
+        "message",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Post in Mattermost channel {channel_id}: \"{message|trim:60}\"",
+    "version": 1
+  },
+  {
+    "id": "mattermost.post.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "description": "The channel's 26-character id (mattermost.channel.list shows it); names are not resolved.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "post_id": {
+          "description": "The post's 26-character id. A post of another channel than channel_id is not found.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "channel_id",
+        "post_id"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "edited_at": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "args": {
+                "additionalProperties": {},
+                "type": "object"
+              },
+              "op": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "op",
+              "args"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "reply_count": {
+          "type": "integer"
+        },
+        "root_id": {
+          "type": "string"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        },
+        "type": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "channel_id",
+        "user_id",
+        "message",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read post {post_id} in Mattermost channel {channel_id}",
+    "version": 1
+  },
+  {
+    "id": "mattermost.post.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "description": "The channel's 26-character id (mattermost.channel.list shows it); names are not resolved.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "channel_id"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "channel_id": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "edited_at": {
+                "type": "string"
+              },
+              "files": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "args": {
+                      "additionalProperties": {},
+                      "type": "object"
+                    },
+                    "op": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "args"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "id": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "reply_count": {
+                "type": "integer"
+              },
+              "root_id": {
+                "type": "string"
+              },
+              "truncated": {
+                "additionalProperties": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+                "type": "object"
+              },
+              "type": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "user_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "channel_id",
+              "user_id",
+              "message",
+              "created_at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List posts in Mattermost channel {channel_id}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "mattermost.post.react",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "description": "The channel's 26-character id (mattermost.channel.list shows it); names are not resolved.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "emoji_name": {
+          "description": "The emoji's name without colons: thumbsup, +1, white_check_mark, or a custom emoji's name.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9_+-]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "post_id": {
+          "description": "The post's 26-character id. A post of another channel than channel_id is not found.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "channel_id",
+        "post_id",
+        "emoji_name"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "type": "string"
+        },
+        "emoji_name": {
+          "type": "string"
+        },
+        "post_id": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "user_id",
+        "post_id",
+        "emoji_name"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "React with :{emoji_name}: to post {post_id} in Mattermost channel {channel_id}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "mattermost.post.reply",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "description": "The channel's 26-character id (mattermost.channel.list shows it); names are not resolved.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "message": {
+          "description": "The reply (Markdown). @channel, @all and @here notify every member of the channel.",
+          "maxLength": 16383,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "root_id": {
+          "description": "The thread's root post (the post that started the thread, not a reply), in channel_id.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "channel_id",
+        "root_id",
+        "message"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "edited_at": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "args": {
+                "additionalProperties": {},
+                "type": "object"
+              },
+              "op": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "op",
+              "args"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "reply_count": {
+          "type": "integer"
+        },
+        "root_id": {
+          "type": "string"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        },
+        "type": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "channel_id",
+        "user_id",
+        "message",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Reply to post {root_id} in Mattermost channel {channel_id}: \"{message|trim:60}\"",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "mattermost.post.update",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "description": "The channel's 26-character id (mattermost.channel.list shows it); names are not resolved.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "message": {
+          "description": "The post's new message (Markdown); it replaces the whole message.",
+          "maxLength": 16383,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary",
+            "target"
+          ]
+        },
+        "post_id": {
+          "description": "The post's 26-character id. A post of another channel than channel_id is not found.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "channel_id",
+        "post_id",
+        "message"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "edited_at": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "args": {
+                "additionalProperties": {},
+                "type": "object"
+              },
+              "op": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "op",
+              "args"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "reply_count": {
+          "type": "integer"
+        },
+        "root_id": {
+          "type": "string"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        },
+        "type": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "channel_id",
+        "user_id",
+        "message",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Edit own post {post_id} in Mattermost channel {channel_id}: \"{message|trim:60}\"",
+    "version": 1
+  },
+  {
+    "id": "mattermost.team.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "display_name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List the Mattermost teams of {connection}",
+    "version": 1
+  },
+  {
+    "id": "mattermost.thread.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "description": "The channel's 26-character id (mattermost.channel.list shows it); names are not resolved.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "post_id": {
+          "description": "The post's 26-character id. A post of another channel than channel_id is not found.",
+          "pattern": "^[a-z0-9]{26}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "channel_id",
+        "post_id"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "channel_id": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "edited_at": {
+                "type": "string"
+              },
+              "files": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "args": {
+                      "additionalProperties": {},
+                      "type": "object"
+                    },
+                    "op": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "args"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "id": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "reply_count": {
+                "type": "integer"
+              },
+              "root_id": {
+                "type": "string"
+              },
+              "truncated": {
+                "additionalProperties": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+                "type": "object"
+              },
+              "type": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "user_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "channel_id",
+              "user_id",
+              "message",
+              "created_at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "root_id": {
+          "type": "string"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "root_id",
+        "items"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read the thread of post {post_id} in Mattermost channel {channel_id}",
+    "version": 1
+  },
+  {
+    "id": "mattermost.user.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "bot": {
+          "type": "boolean"
+        },
+        "deactivated": {
+          "type": "boolean"
+        },
+        "first_name": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_name": {
+          "type": "string"
+        },
+        "nickname": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "username"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read the Mattermost account of {connection}",
+    "version": 1
+  },
+  {
+    "id": "mattermost.user.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "ids": {
+          "description": "User ids (26 characters each, as posts, channels and reactions name them), at most the connection's max_items; a repeated id is read once",
+          "items": {
+            "pattern": "^[a-z0-9]{26}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bot": {
+                "type": "boolean"
+              },
+              "deactivated": {
+                "type": "boolean"
+              },
+              "first_name": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_name": {
+                "type": "string"
+              },
+              "nickname": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "missing": {
+          "description": "The ids the server answered no user for: no such user, or one the account may not see.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read Mattermost users {ids}",
+    "version": 1
+  }
+]

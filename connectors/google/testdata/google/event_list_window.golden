@@ -1,0 +1,54 @@
+{
+  "args": {
+    "calendar": "Team.Kelso@group.calendar.google.com",
+    "single_events": true,
+    "time_max": "2026-01-16T00:00:00Z",
+    "time_min": "2026-01-15T00:00:00Z"
+  },
+  "input": {
+    "calendar": "Team.Kelso@group.calendar.google.com",
+    "single_events": true,
+    "time_max": "2026-01-16T00:00:00Z",
+    "time_min": "2026-01-15T00:00:00Z"
+  },
+  "op": "google.calendar.event.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "created": "2026-01-13T09:30:00Z",
+          "end": {
+            "date_time": "2026-01-15T16:30:00Z"
+          },
+          "etag": "\"3180000000000005\"",
+          "id": "evteamsync05",
+          "link": "https://www.google.com/calendar/event?eid=evteamsync05",
+          "organizer": {
+            "email": "team.kelso@group.calendar.google.com",
+            "name": "Team"
+          },
+          "start": {
+            "date_time": "2026-01-15T16:00:00Z"
+          },
+          "status": "confirmed",
+          "summary": "Team sync",
+          "updated": "2026-01-13T10:30:00Z"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/team.kelso@group.calendar.google.com/events?maxResults=50&orderBy=startTime&singleEvents=true&timeMax=2026-01-16T00%3A00%3A00Z&timeMin=2026-01-15T00%3A00%3A00Z"
+    }
+  ],
+  "summary": "List events of calendar Team.Kelso@group.calendar.google.com in work from 2026-01-15T00:00:00Z to 2026-01-16T00:00:00Z",
+  "targets": {
+    "calendar": [
+      "team.kelso@group.calendar.google.com"
+    ]
+  }
+}

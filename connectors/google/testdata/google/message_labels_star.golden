@@ -1,0 +1,70 @@
+{
+  "args": {
+    "add": [
+      "STARRED",
+      "Label_12"
+    ],
+    "id": "m08invoice"
+  },
+  "input": {
+    "add": [
+      "STARRED",
+      "Label_12"
+    ],
+    "id": "m08invoice"
+  },
+  "op": "google.message.labels.update@1",
+  "outputs": [
+    {
+      "id": "m08invoice",
+      "labels": [
+        "INBOX",
+        "STARRED",
+        "Label_12"
+      ],
+      "thread_id": "tm08invoice"
+    }
+  ],
+  "preview": {
+    "after": "INBOX, STARRED, Label_12",
+    "before": "INBOX",
+    "risk_notes": [
+      "Changes labels in this mailbox only; it can be undone.",
+      "Data rules can be scoped to labels: after this change, rules for STARRED, Label_12 may apply to this message differently (a removed label no longer withholds it)."
+    ],
+    "text": "Message: m08invoice\nFrom: \"Billing\" <billing@vendor.example.com>\nSubject: Invoice 839201 for January\nChange: star, add label Label_12\nAdds labels: STARRED, Label_12\n"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m08invoice?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References&metadataHeaders=Auto-Submitted&metadataHeaders=X-Auto-Response-Suppress&metadataHeaders=List-Id&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m08invoice?format=full"
+    },
+    {
+      "body": {
+        "addLabelIds": [
+          "STARRED",
+          "Label_12"
+        ],
+        "removeLabelIds": []
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m08invoice/modify"
+    }
+  ],
+  "summary": "Change labels of mail message m08invoice in work: add STARRED, Label_12, remove –",
+  "targets": {
+    "id": [
+      "m08invoice"
+    ]
+  }
+}

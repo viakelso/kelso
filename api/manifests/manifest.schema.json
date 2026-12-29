@@ -1,0 +1,2738 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://viakelso.com/schemas/manifest-v1.json",
+  "title": "kelso connector manifest, contract 1",
+  "description": "Public contract (docs/design/36-contracts.md): additive changes only. Mirrors pkg/manifest. Spec: docs/design/09-connectors.md#manifest, 06 Identity probe. Watches, streams and rate groups: pkg/manifest/watch.go. Files, download and upload ops: pkg/manifest/files.go and upload.go.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "contract": {
+      "const": 1
+    },
+    "title": {
+      "type": "string"
+    },
+    "auth": {
+      "type": "object",
+      "properties": {
+        "variants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "oauth2",
+                  "bearer",
+                  "header",
+                  "query",
+                  "basic",
+                  "path",
+                  "password"
+                ]
+              },
+              "oauth": {
+                "type": "object",
+                "properties": {
+                  "authorize_url": {
+                    "type": "string",
+                    "pattern": "^https://"
+                  },
+                  "token_url": {
+                    "type": "string",
+                    "pattern": "^https://"
+                  },
+                  "userinfo_url": {
+                    "type": "string",
+                    "pattern": "^https://"
+                  },
+                  "client_auth": {
+                    "type": "string",
+                    "enum": [
+                      "post",
+                      "basic"
+                    ]
+                  },
+                  "pkce": {
+                    "type": "string",
+                    "enum": [
+                      "S256"
+                    ]
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "refresh": {
+                    "type": "boolean"
+                  },
+                  "authorize_params": {
+                    "type": "object",
+                    "properties": {
+                      "access_type": {
+                        "type": "string",
+                        "enum": [
+                          "offline",
+                          "online"
+                        ]
+                      },
+                      "prompt": {
+                        "type": "string",
+                        "enum": [
+                          "consent",
+                          "select_account",
+                          "login",
+                          "none"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "scope_param": {
+                    "type": "string",
+                    "description": "the authorization parameter the scopes go in",
+                    "enum": [
+                      "scope",
+                      "user_scope"
+                    ]
+                  },
+                  "token_at": {
+                    "type": "string",
+                    "description": "where the code exchange's answer holds the kept token",
+                    "enum": [
+                      "",
+                      "/authed_user"
+                    ]
+                  }
+                },
+                "required": [
+                  "authorize_url",
+                  "token_url",
+                  "client_auth",
+                  "pkce",
+                  "scopes"
+                ],
+                "additionalProperties": false
+              },
+              "header": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "scheme": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              "query": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              "path": {
+                "type": "object",
+                "properties": {
+                  "prefix": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{0,16}$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "variants"
+      ],
+      "additionalProperties": false
+    },
+    "account": {
+      "type": "object",
+      "properties": {
+        "probe": {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "enum": [
+                "GET",
+                "POST",
+                "HEAD"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^https://"
+            },
+            "body": {
+              "type": "object"
+            },
+            "mail": {
+              "type": "boolean",
+              "description": "ADR-0060: the mail connector's probe (IMAP and SMTP authentication); no method, path or url"
+            }
+          },
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": [
+                "method"
+              ],
+              "not": {
+                "required": [
+                  "mail"
+                ]
+              }
+            },
+            {
+              "required": [
+                "mail"
+              ],
+              "properties": {
+                "mail": {
+                  "const": true
+                }
+              },
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "method"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "path"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "url"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "ok": {
+          "type": "object",
+          "properties": {
+            "pointer": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "equals": {}
+          },
+          "required": [
+            "pointer",
+            "equals"
+          ],
+          "additionalProperties": false
+        },
+        "id": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^/"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "label": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "lower": {
+          "type": "boolean"
+        },
+        "kind": {
+          "description": "Chat actors: the account is a bot when the value at bot_when is true or a non-empty string, a person otherwise; or every account is of the constant kind (pkg/manifest.AccountKind). Exactly one of the two.",
+          "type": "object",
+          "properties": {
+            "bot_when": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "constant": {
+              "type": "string",
+              "enum": [
+                "bot",
+                "person"
+              ]
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "bot_when"
+              ]
+            },
+            {
+              "required": [
+                "constant"
+              ]
+            }
+          ],
+          "additionalProperties": false
+        },
+        "context": {
+          "description": "Chat actors: a JSON pointer to where the account is, for display (Slack's workspace).",
+          "type": "string",
+          "pattern": "^/"
+        },
+        "admin": {
+          "description": "Chat actors: the account administers the service when the string at pointer lists word among its space-separated words (Mattermost's roles); display only, a warning (pkg/manifest.AccountAdmin).",
+          "type": "object",
+          "properties": {
+            "pointer": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "word": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            }
+          },
+          "required": [
+            "pointer",
+            "word"
+          ],
+          "additionalProperties": false
+        },
+        "alt": {
+          "type": "object",
+          "properties": {
+            "probe": {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "GET",
+                    "POST",
+                    "HEAD"
+                  ]
+                },
+                "path": {
+                  "type": "string",
+                  "pattern": "^/"
+                },
+                "url": {
+                  "type": "string",
+                  "pattern": "^https://"
+                },
+                "body": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            "ok": {
+              "type": "object",
+              "properties": {
+                "pointer": {
+                  "type": "string",
+                  "pattern": "^/"
+                },
+                "equals": {}
+              },
+              "required": [
+                "pointer",
+                "equals"
+              ],
+              "additionalProperties": false
+            },
+            "id": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^/"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^/"
+                  },
+                  "minItems": 1
+                }
+              ]
+            },
+            "label": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "when_scopes_lack": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "probe",
+            "id",
+            "when_scopes_lack"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "probe"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "id"
+          ]
+        },
+        {
+          "description": "ADR-0060: the mail probe names the account itself (lower(login)@imap_host)",
+          "properties": {
+            "probe": {
+              "required": [
+                "mail"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "fence": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^(https|imap|submission)://"
+        },
+        "minItems": 1
+      },
+      "required": [
+        "default"
+      ]
+    },
+    "config": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "description": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "well_known": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(\\*\\.)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+            }
+          },
+          "optional": {
+            "type": "boolean",
+            "description": "ADR-0060: a fence entry using the field is left out when it has no value"
+          },
+          "default": {
+            "type": "string",
+            "description": "ADR-0060: the value a connection without one uses"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "properties": {
+        "locks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "never_pass": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "enum": [
+                    "otp",
+                    "auth_link",
+                    "auth_mail"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "never_pass"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "surfaces": {
+      "description": "API surfaces: the products one sign-in serves. Ops, patterns, watch kinds and item types name theirs as the second segment of their ids.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "bases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "bases"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "partitions": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "additionalProperties": false
+    },
+    "raw": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "string",
+          "pattern": "^https://"
+        },
+        "prefixes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^/"
+          }
+        },
+        "rate_group": {
+          "type": "string",
+          "description": "the rate group raw requests that match no op route draw from"
+        },
+        "prefix_rate_groups": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "the rate group of raw requests under one of the prefixes, overriding rate_group"
+        },
+        "bases": {
+          "type": "array",
+          "description": "further raw bases, each with its own prefixes; a raw path picks its base by the prefix that holds it, and every base+prefix lies inside a prefix entry of the default fence",
+          "items": {
+            "type": "object",
+            "properties": {
+              "base": {
+                "type": "string",
+                "pattern": "^https://"
+              },
+              "prefixes": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^/"
+                }
+              }
+            },
+            "required": [
+              "base",
+              "prefixes"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "encoded": {
+          "type": "array",
+          "description": "response fields sent encoded (every string under key, at any depth, of a response to a raw request under prefix); the content filter decodes and screens them",
+          "items": {
+            "type": "object",
+            "properties": {
+              "prefix": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "encoding": {
+                "type": "string",
+                "enum": [
+                  "base64url",
+                  "base64"
+                ]
+              }
+            },
+            "required": [
+              "prefix",
+              "key",
+              "encoding"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "content": {
+          "type": "array",
+          "description": "field maps of the raw responses a match selects (paths relative to the response body); the first match wins",
+          "items": {
+            "type": "object",
+            "properties": {
+              "match": {
+                "type": "object",
+                "properties": {
+                  "methods": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "GET",
+                        "HEAD",
+                        "POST",
+                        "PUT",
+                        "PATCH",
+                        "DELETE"
+                      ]
+                    }
+                  },
+                  "path": {
+                    "type": "string",
+                    "pattern": "^/"
+                  }
+                },
+                "required": [
+                  "methods",
+                  "path"
+                ],
+                "additionalProperties": false
+              },
+              "content": {
+                "type": "object",
+                "properties": {
+                  "free_text": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "authors": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "pii": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "conf": {
+                    "type": "object",
+                    "properties": {
+                      "from_field": {
+                        "type": "string"
+                      },
+                      "fixed": {
+                        "type": "string",
+                        "enum": [
+                          "public",
+                          "org",
+                          "private",
+                          "restricted"
+                        ]
+                      },
+                      "map": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string",
+                          "enum": [
+                            "public",
+                            "org",
+                            "private",
+                            "restricted"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
+                  "item": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "sender": {
+                        "type": "string"
+                      },
+                      "subject": {
+                        "type": "string"
+                      },
+                      "headers": {
+                        "type": "string"
+                      },
+                      "keep": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "fields": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "path"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "encoded": {
+                    "type": "array",
+                    "description": "keys whose string values are encoded text, screened decoded and given back encoded",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "encoding": {
+                          "type": "string",
+                          "enum": [
+                            "base64url",
+                            "base64"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "encoding"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "match",
+              "content"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "base",
+        "prefixes"
+      ],
+      "additionalProperties": false
+    },
+    "classify": {
+      "type": "object",
+      "description": "get_reads false makes GET and HEAD unknown writes unless an op or a pattern names them (RPC-style APIs) (31 Classify)",
+      "properties": {
+        "get_reads": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "patterns": {
+      "type": "array",
+      "description": "coarse actions for raw requests no op route matches and for tool calls on the remote MCP server; the first match wins (31 Ops, patterns, defaults)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)+$"
+          },
+          "typed_only": {
+            "description": "slack 1.23.0: a typed_only op of this connector whose work a raw HTTP request this pattern matches does: it is refused as the op's own route is",
+            "type": "string"
+          },
+          "match": {
+            "type": "object",
+            "properties": {
+              "http": {
+                "type": "object",
+                "properties": {
+                  "methods": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "GET",
+                        "HEAD",
+                        "POST",
+                        "PUT",
+                        "PATCH",
+                        "DELETE"
+                      ]
+                    }
+                  },
+                  "path": {
+                    "type": "string",
+                    "pattern": "^/"
+                  }
+                },
+                "required": [
+                  "methods",
+                  "path"
+                ],
+                "additionalProperties": false
+              },
+              "graphql": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "query",
+                      "mutation"
+                    ]
+                  },
+                  "roots": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              "mcp": {
+                "type": "object",
+                "description": "tier 2r: tool calls on the connector's remote MCP server, by tool name glob (* any run of characters)",
+                "properties": {
+                  "tool": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_.*-]{1,128}$"
+                    }
+                  }
+                },
+                "required": [
+                  "tool"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          "as": {
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "write",
+                  "outward",
+                  "high_risk"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "read",
+                      "write"
+                    ]
+                  },
+                  "risk": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4
+                  },
+                  "effects": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "risk"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "match",
+          "as"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "graphql": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^https://",
+          "description": "the URL template path is relative to; base+path is an entry of the default fence or lies inside a prefix entry; absent means the first prefix entry"
+        },
+        "sensitive_roots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rate_group": {
+          "type": "string",
+          "description": "the rate group raw GraphQL requests draw from"
+        },
+        "queries": {
+          "type": "array",
+          "description": "pinned query documents (DocumentHash) a raw GraphQL request may carry as a read",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "document": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "id",
+              "document"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "path",
+        "sensitive_roots"
+      ],
+      "additionalProperties": false
+    },
+    "mcp": {
+      "type": "object",
+      "description": "tier 2r (31 Custom MCP servers): the vendor's remote MCP server; the broker is its MCP client over Streamable HTTP and holds the credential",
+      "properties": {
+        "url": {
+          "type": "string",
+          "pattern": "^https://",
+          "description": "the Streamable HTTP endpoint, inside the fence of slot"
+        },
+        "slot": {
+          "type": "string",
+          "description": "the credential slot the server takes; default"
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "auth variants whose credential the server accepts; empty: all"
+        },
+        "header": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "scheme": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "how the credential goes to the server when not as its variant says"
+        },
+        "account": {
+          "type": "string",
+          "enum": [
+            "org"
+          ],
+          "description": "the slot's credential acts as the organisation: no identity probe runs with it"
+        },
+        "client": {
+          "type": "string",
+          "enum": [
+            "app"
+          ],
+          "description": "the server's sign-in uses the connection's app client instead of registering one (no dynamic client registration)"
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "the scopes the server's sign-in asks for when the owner names none; empty: every scope the server lists"
+        },
+        "actor": {
+          "type": "string",
+          "enum": [
+            "person"
+          ],
+          "description": "every tool call on the server speaks as a person, whatever the connection's account (Send as you applies)"
+        },
+        "identity": {
+          "description": "slack 1.23.0: who signed in to the server, by JSON pointers into its sign-in's token answer, one per account.id pointer and in its order; the broker refuses a sign-in that isn't the connection's pinned account.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^/"
+          }
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "webhooks": {
+      "type": "object",
+      "properties": {
+        "scheme": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scheme"
+      ],
+      "additionalProperties": false
+    },
+    "streams": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "slot": {
+            "type": "string"
+          },
+          "mechanism": {
+            "type": "string",
+            "enum": [
+              "websocket",
+              "socket_mode",
+              "long_poll"
+            ]
+          },
+          "connect": {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "GET",
+                  "POST"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "query": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "url_pointer": {
+                "type": "string",
+                "pattern": "^(/([^/~]|~[01])*)*$"
+              }
+            },
+            "required": [
+              "method",
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          "reconcile_s": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 3600
+          },
+          "timeout_s": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "targets": {
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^(/([^/~]|~[01])*)*$"
+            }
+          },
+          "ack": {
+            "type": "string",
+            "pattern": "^(/([^/~]|~[01])*)*$"
+          },
+          "resume": {
+            "type": "string",
+            "pattern": "^(/([^/~]|~[01])*)*$"
+          },
+          "events": {
+            "type": "object",
+            "properties": {
+              "pointer": {
+                "type": "string",
+                "pattern": "^(/([^/~]|~[01])*)+$"
+              },
+              "types": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "pointer",
+              "types"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "rate_groups": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "rps": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "assumption": {
+            "type": "string",
+            "minLength": 1
+          },
+          "poll_share": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1
+          },
+          "sources_at_cap": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "burst": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "how many requests the service allows at once, the bucket calls and polls of the group share; default 10 s of rps"
+          },
+          "ceiling_rate": {
+            "type": "boolean",
+            "description": "ADR-0060: the service publishes no rate, so the group runs at each connection's ceiling rate (rps and burst); rps and burst are the assumption lint and admission use where no connection is at hand"
+          }
+        },
+        "required": [
+          "rps"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "headers": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "response": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fixed": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "max_request_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_response_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "decompress": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "files": {
+      "type": "object",
+      "description": "file hosts and download limits (docs/design/25-files.md#the-manifest-file-hosts-and-download-routes, pkg/manifest/files.go)",
+      "properties": {
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,31}$"
+              },
+              "host": {
+                "type": "string",
+                "description": "exact, lower case; {config.*} placeholders allowed"
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "path_prefix": {
+                "type": "string",
+                "pattern": "^/(.*/)?$"
+              },
+              "slot": {
+                "type": "string"
+              },
+              "cred": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "inject"
+                ]
+              },
+              "note": {
+                "type": "string",
+                "description": "required for inject: why this host is the same service"
+              }
+            },
+            "required": [
+              "id",
+              "host",
+              "cred"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "max_hops": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "description": "redirects after the first hop; absent: 2"
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 104857600,
+          "description": "decoded; absent or 0: 25 MiB"
+        },
+        "max_upload_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 104857600,
+          "description": "the service's limit on one uploaded file; absent or 0: 25 MiB"
+        },
+        "path": {
+          "type": "object",
+          "properties": {
+            "prefix": {
+              "type": "string",
+              "pattern": "^([A-Za-z0-9_-]{1,16}/){0,2}[A-Za-z0-9_-]{0,16}$"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "x": {
+      "type": "object"
+    },
+    "ops": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write"
+            ]
+          },
+          "risk": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "effects": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "outward",
+                "money",
+                "cost",
+                "destructive",
+                "security",
+                "irreversible"
+              ]
+            },
+            "uniqueItems": true
+          },
+          "flow": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "untrusted_content",
+                "private_data",
+                "public_sink"
+              ]
+            },
+            "uniqueItems": true
+          },
+          "wire": {
+            "type": "string",
+            "enum": [
+              "single",
+              "multi"
+            ]
+          },
+          "idempotency": {
+            "type": "string",
+            "enum": [
+              "key",
+              "natural",
+              "at_most_once"
+            ]
+          },
+          "routes": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "GET",
+                    "HEAD",
+                    "POST",
+                    "PUT",
+                    "PATCH",
+                    "DELETE"
+                  ]
+                },
+                "path": {
+                  "type": "string",
+                  "pattern": "^/"
+                },
+                "slot": {
+                  "type": "string"
+                },
+                "base": {
+                  "type": "string",
+                  "description": "the fence prefix entry of the route's slot that path is relative to, as written in the fence; empty means the slot's first prefix entry. A base may also stand beside an exact entry (no trailing slash, the exact entry one segment under it), base and path then spelling that entry",
+                  "pattern": "^https://"
+                },
+                "read_post": {
+                  "type": "boolean"
+                },
+                "delete_body": {
+                  "type": "boolean"
+                },
+                "account": {
+                  "type": "string",
+                  "pattern": "^/"
+                },
+                "documents": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$"
+                  },
+                  "uniqueItems": true
+                },
+                "file": {
+                  "type": "boolean",
+                  "description": "the file step's route of a download op"
+                },
+                "host": {
+                  "type": "string",
+                  "description": "a files.hosts id; the path is matched on that host (file routes only)"
+                },
+                "query": {
+                  "type": "string",
+                  "enum": [
+                    "signed"
+                  ],
+                  "description": "the service's signed query is carried unchanged (file routes only)"
+                },
+                "upload": {
+                  "type": "boolean",
+                  "description": "the upload step's route of an upload op; its body carries the staged file"
+                },
+                "rate_group": {
+                  "type": "string",
+                  "description": "the rate group requests on this route draw from, overriding the op's"
+                },
+                "verb": {
+                  "type": "string",
+                  "pattern": "^(imap|smtp)\\.[a-z_]+$",
+                  "description": "ADR-0060: a mail verb of pkg/mailwire; a route has either a verb or a method and a path"
+                }
+              },
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "method",
+                    "path"
+                  ],
+                  "not": {
+                    "required": [
+                      "verb"
+                    ]
+                  }
+                },
+                {
+                  "required": [
+                    "verb"
+                  ],
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "method"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "path"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "rate_group": {
+            "type": "string",
+            "description": "the rate group the op's calls draw from; a manifest with one rate group binds every op to it by default"
+          },
+          "bind": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "resolve": {
+            "description": "path parameters of a download op's file route the op resolves from bound values on every run; never bound.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "covers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reads": {
+            "description": "read ops of this manifest whose requests op code may send as declared reads (kit.Read): lookups, preview state, checks before a write (pkg/manifest reads.go).",
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          },
+          "locks": {
+            "description": "google 1.6.0: locks keeping writes to one service resource apart while one is approved and not yet run (pkg/manifest locks.go). A lock with hold is held by approved and executing calls on the values of its target field; an op with a lock without hold is refused while it is held on the same value.",
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "field"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+                },
+                "field": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "hold": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "keep": {
+            "description": "slack 1.23.0: the gateway keeps what a successful call made alive (pkg/manifest keep.go): from the time in output field at on, it runs the renew op on the item with the input its output fields input make, until a renewal succeeds. The renew op keeps what it makes through itself and ends what it renewed (unkeep).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "renew",
+              "id",
+              "input",
+              "at"
+            ],
+            "properties": {
+              "renew": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "input": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]*$"
+                }
+              },
+              "at": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "released": {
+                "description": "The output field that, set (a reason), says a renewal released the item instead of renewing it: the gateway drops it and tells the owner why.",
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              }
+            }
+          },
+          "unkeep": {
+            "description": "slack 1.23.0: the renew op whose kept item this op ends (pkg/manifest keep.go): after a successful call, or one that finds the item gone, the gateway stops keeping the item the input names.",
+            "type": "string"
+          },
+          "transfer": {
+            "description": "marks a read op as a download op; \"download\" is shorthand for {download: body}. \"upload\" marks a write op as an upload op ({upload: body})",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "download",
+                  "upload"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "upload": {
+                    "type": "string",
+                    "enum": [
+                      "body"
+                    ]
+                  }
+                },
+                "required": [
+                  "upload"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "download": {
+                    "type": "string",
+                    "enum": [
+                      "body",
+                      "json_base64",
+                      "mime_part"
+                    ]
+                  },
+                  "pointer": {
+                    "type": "string",
+                    "pattern": "^/"
+                  }
+                },
+                "required": [
+                  "download"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "file": {
+            "type": "object",
+            "description": "binding of a download op's file to its target, and pointers into the metadata step's answer",
+            "properties": {
+              "binding": {
+                "type": "string",
+                "enum": [
+                  "route",
+                  "metadata",
+                  "connection"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "size": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "type": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "author": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "version": {
+                "type": "string",
+                "pattern": "^/"
+              }
+            },
+            "required": [
+              "binding"
+            ],
+            "additionalProperties": false
+          },
+          "typed_only": {
+            "type": "boolean"
+          },
+          "actors": {
+            "description": "Chat actors: the account kinds that can run the op (pkg/manifest.Op.Actors); absent: every kind.",
+            "type": "array",
+            "items": {
+              "enum": [
+                "person",
+                "bot"
+              ]
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "explicit": {
+            "description": "no preset rule matches the op; only a rule the admin writes allows it (pkg/manifest.Op.Explicit).",
+            "type": "boolean"
+          },
+          "identity": {
+            "description": "where a read op's items are and what identifies each (pkg/manifest.ItemIdentity).",
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+              },
+              "list": {
+                "type": "string",
+                "pattern": "^(/([^/~]|~[01])*)*$"
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^(/([^/~]|~[01])+)+$"
+              },
+              "scope": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              "version": {
+                "type": "string",
+                "description": "JSON pointer to the item's version, relative to an item",
+                "pattern": "^(/([^/~]|~[01])+)+$"
+              },
+              "version_order": {
+                "type": "string",
+                "description": "How two versions of one item compare (23 Item versions): as times, as numbers, only for equality, or fixed at creation",
+                "enum": [
+                  "time",
+                  "number",
+                  "equality",
+                  "fixed"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ],
+            "dependentRequired": {
+              "version": [
+                "version_order"
+              ],
+              "version_order": [
+                "version"
+              ]
+            },
+            "additionalProperties": false
+          },
+          "content": {
+            "type": "object",
+            "properties": {
+              "free_text": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "authors": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "pii": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "conf": {
+                "type": "object",
+                "properties": {
+                  "from_field": {
+                    "type": "string"
+                  },
+                  "fixed": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "org",
+                      "private",
+                      "restricted"
+                    ]
+                  },
+                  "map": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string",
+                      "enum": [
+                        "public",
+                        "org",
+                        "private",
+                        "restricted"
+                      ]
+                    }
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              },
+              "item": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "sender": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  },
+                  "headers": {
+                    "type": "string"
+                  },
+                  "keep": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "fields": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "additionalProperties": false
+              },
+              "scope": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "encoded": {
+                "type": "array",
+                "description": "keys whose string values are encoded text, screened decoded and given back encoded",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "encoding": {
+                      "type": "string",
+                      "enum": [
+                        "base64url",
+                        "base64"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "encoding"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "cache_ttl": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60
+          },
+          "deprecated": {
+            "type": "string"
+          },
+          "replaced_by": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "kind",
+          "risk",
+          "effects",
+          "routes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "watches": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_]*){2,}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "description": "A watch kind: a declarative poll spec (09 Watch specs, 23 Poll specs).",
+        "properties": {
+          "op": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_]*)+@[1-9][0-9]*$"
+          },
+          "request": {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "GET",
+                  "HEAD",
+                  "POST"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "query": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "body": {},
+              "slot": {
+                "type": "string"
+              },
+              "base": {
+                "type": "string",
+                "description": "the fence base path is relative to; it equals the matched route's base",
+                "pattern": "/$"
+              },
+              "verb": {
+                "type": "string",
+                "description": "ADR-0060: a mail poll's read verb (in place of method and path); query holds its arguments",
+                "pattern": "^imap\\.[a-z_]+$"
+              }
+            },
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "method",
+                  "path"
+                ]
+              },
+              {
+                "required": [
+                  "verb"
+                ],
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "method"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "path"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "cursor": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "since",
+                  "token",
+                  "offset",
+                  "etag",
+                  "stream"
+                ]
+              },
+              "from": {
+                "type": "string",
+                "description": "JSON pointer; '*' as a segment ranges over the items",
+                "pattern": "^(/([^/~]|~[01])*)*$"
+              },
+              "overlap_s": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3600
+              },
+              "expired": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 400,
+                  "maximum": 599
+                }
+              },
+              "render": {
+                "type": "string",
+                "description": "since only; how {cursor.since} is sent",
+                "enum": [
+                  "absolute",
+                  "relative_minutes",
+                  "unix",
+                  "unix_ms"
+                ]
+              },
+              "start_s": {
+                "type": "integer",
+                "description": "since only; how far back a source's first poll reads",
+                "minimum": 0,
+                "maximum": 2592000
+              },
+              "order": {
+                "type": "string",
+                "description": "since only; the listing's order by the cursor's field",
+                "enum": [
+                  "ascending",
+                  "descending"
+                ]
+              },
+              "exclusive": {
+                "type": "boolean",
+                "description": "since only; the service's since filter excludes the value sent"
+              },
+              "floor": {
+                "type": "boolean",
+                "description": "since only; items below the value asked from are neither delivered nor counted"
+              },
+              "start": {
+                "type": "object",
+                "description": "token cursors only; the request that gets a source's first token (sent when it has none, emits no events)",
+                "properties": {
+                  "request": {
+                    "type": "object",
+                    "properties": {
+                      "method": {
+                        "type": "string",
+                        "enum": [
+                          "GET",
+                          "HEAD",
+                          "POST"
+                        ]
+                      },
+                      "path": {
+                        "type": "string",
+                        "pattern": "^/"
+                      },
+                      "query": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      },
+                      "body": {},
+                      "slot": {
+                        "type": "string"
+                      },
+                      "base": {
+                        "type": "string",
+                        "description": "the fence base path is relative to; it equals the matched route's base",
+                        "pattern": "/$"
+                      },
+                      "verb": {
+                        "type": "string",
+                        "description": "ADR-0060: a mail poll's read verb (in place of method and path); query holds its arguments",
+                        "pattern": "^imap\\.[a-z_]+$"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "oneOf": [
+                      {
+                        "required": [
+                          "method",
+                          "path"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "verb"
+                        ],
+                        "not": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "method"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "path"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "from": {
+                    "type": "string",
+                    "description": "JSON pointer to the first token",
+                    "pattern": "^(/([^/~]|~[01])*)*$"
+                  }
+                },
+                "required": [
+                  "request",
+                  "from"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "item": {
+            "type": "object",
+            "properties": {
+              "list": {
+                "type": "string",
+                "pattern": "^(/([^/~]|~[01])*)*$"
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^(/([^/~]|~[01])*)*$"
+              },
+              "version": {
+                "type": "string",
+                "pattern": "^(/([^/~]|~[01])*)*$"
+              },
+              "version_order": {
+                "type": "string",
+                "description": "How two versions of one item compare (23 Item versions): as times, as numbers, only for equality, or fixed at creation",
+                "enum": [
+                  "time",
+                  "number",
+                  "equality",
+                  "fixed"
+                ]
+              },
+              "deleted": {
+                "type": "string",
+                "pattern": "^(/([^/~]|~[01])*)*$"
+              },
+              "order": {
+                "type": "string",
+                "description": "list names an object whose members are the items; order points at an array of their keys, in the listing's order",
+                "pattern": "^(/([^/~]|~[01])*)+$"
+              },
+              "scope": {
+                "type": "string",
+                "description": "Chat actors: the item's container, relative to an item, for a listing across containers whose ids are unique only within one; the seen-set qualifies ids by it",
+                "pattern": "^(/([^/~]|~[01])*)+$"
+              }
+            },
+            "required": [
+              "id",
+              "version",
+              "version_order"
+            ],
+            "additionalProperties": false
+          },
+          "pages": {
+            "type": "object",
+            "properties": {
+              "style": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "link-header",
+                  "cursor",
+                  "offset"
+                ]
+              },
+              "max": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64
+              },
+              "next": {
+                "type": "string",
+                "pattern": "^(/([^/~]|~[01])*)*$"
+              },
+              "param": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "style",
+              "max"
+            ],
+            "additionalProperties": false
+          },
+          "cadence": {
+            "type": "object",
+            "properties": {
+              "min_s": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "default_s": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "max_s": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "min_s",
+              "default_s",
+              "max_s"
+            ],
+            "additionalProperties": false
+          },
+          "events": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {
+              "pattern": "^[a-z][a-z_]*(\\.[a-z][a-z_]*)+$"
+            },
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "chat",
+                    "comment",
+                    "mail",
+                    "activity",
+                    "document"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "class": {
+                      "type": "string",
+                      "enum": [
+                        "chat",
+                        "comment",
+                        "mail",
+                        "activity",
+                        "document"
+                      ]
+                    },
+                    "cap_s": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "class"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "deletions": {
+            "type": "boolean"
+          },
+          "requests_per_poll": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64
+          },
+          "rate_group": {
+            "type": "string"
+          },
+          "hints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stream": {
+            "type": "string"
+          },
+          "stream_match": {
+            "type": "object",
+            "description": "matches the stream's messages to this kind's sources in place of the stream's targets",
+            "properties": {
+              "targets": {
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^[a-z][a-z0-9_]*$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^(/([^/~]|~[01])*)*$"
+                }
+              },
+              "account": {
+                "type": "string",
+                "pattern": "^(/([^/~]|~[01])*)+$"
+              },
+              "where": {
+                "type": "object",
+                "properties": {
+                  "pointer": {
+                    "type": "string",
+                    "pattern": "^(/([^/~]|~[01])*)+$"
+                  },
+                  "types": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "pointer",
+                  "types"
+                ],
+                "additionalProperties": false
+              },
+              "keep_cadence": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "targets"
+            ],
+            "additionalProperties": false
+          },
+          "each": {
+            "type": "object",
+            "description": "a fan-out poll; the listing request, then the kind's request once per listed container",
+            "properties": {
+              "request": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "GET",
+                      "HEAD",
+                      "POST"
+                    ]
+                  },
+                  "path": {
+                    "type": "string",
+                    "pattern": "^/"
+                  },
+                  "query": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "body": {},
+                  "slot": {
+                    "type": "string"
+                  },
+                  "base": {
+                    "type": "string",
+                    "pattern": "/$"
+                  }
+                },
+                "required": [
+                  "method",
+                  "path"
+                ],
+                "additionalProperties": false
+              },
+              "list": {
+                "type": "string",
+                "pattern": "^(/([^/~]|~[01])*)*$"
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^(/([^/~]|~[01])*)*$"
+              },
+              "arg": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              "into": {
+                "type": "string",
+                "pattern": "^/[a-z][a-z0-9_]{0,63}$"
+              },
+              "max": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64
+              },
+              "pages": {
+                "type": "object",
+                "properties": {
+                  "style": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "cursor"
+                    ]
+                  },
+                  "max": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 64
+                  },
+                  "next": {
+                    "type": "string",
+                    "pattern": "^(/([^/~]|~[01])*)*$"
+                  },
+                  "param": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "style",
+                  "max"
+                ],
+                "additionalProperties": false
+              },
+              "where": {
+                "type": "object",
+                "description": "Chat actors: only the listed containers whose value at pointer is one of types are read",
+                "properties": {
+                  "pointer": {
+                    "type": "string",
+                    "pattern": "^(/([^/~]|~[01])*)+$"
+                  },
+                  "types": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "pointer",
+                  "types"
+                ],
+                "additionalProperties": false
+              },
+              "at": {
+                "type": "string",
+                "description": "Chat actors: a listed container's latest activity, in the cursor's since form; a container with news is read out of its turn",
+                "pattern": "^(/([^/~]|~[01])*)+$"
+              },
+              "first": {
+                "type": "object",
+                "description": "a recency request whose recent items pick the containers a poll reads first",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_]*)+@[1-9][0-9]*$"
+                  },
+                  "request": {
+                    "type": "object",
+                    "properties": {
+                      "method": {
+                        "type": "string",
+                        "enum": [
+                          "GET",
+                          "HEAD",
+                          "POST"
+                        ]
+                      },
+                      "path": {
+                        "type": "string",
+                        "pattern": "^/"
+                      },
+                      "query": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      },
+                      "body": {},
+                      "slot": {
+                        "type": "string"
+                      },
+                      "base": {
+                        "type": "string",
+                        "pattern": "/$"
+                      }
+                    },
+                    "required": [
+                      "method",
+                      "path"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "list": {
+                    "type": "string",
+                    "pattern": "^(/([^/~]|~[01])*)*$"
+                  },
+                  "id": {
+                    "type": "string",
+                    "pattern": "^(/([^/~]|~[01])*)*$"
+                  },
+                  "item": {
+                    "type": "string",
+                    "pattern": "^(/([^/~]|~[01])*)*$"
+                  },
+                  "at": {
+                    "type": "string",
+                    "pattern": "^(/([^/~]|~[01])*)*$"
+                  },
+                  "rate_group": {
+                    "type": "string",
+                    "description": "the rate group the recency request draws from instead of the kind's"
+                  }
+                },
+                "required": [
+                  "op",
+                  "request",
+                  "list",
+                  "id",
+                  "item",
+                  "at"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "request",
+              "list",
+              "id",
+              "arg",
+              "into",
+              "max",
+              "pages"
+            ],
+            "additionalProperties": false
+          },
+          "variants": {
+            "type": "array",
+            "description": "alternative poll requests, each for sources whose canonical arguments are exactly those it names; method, slot, base and cursor placeholders as the kind's request",
+            "items": {
+              "type": "object",
+              "properties": {
+                "when": {
+                  "type": "object",
+                  "description": "every argument of a matching source, with its value as text or \"*\" for any value",
+                  "minProperties": 1,
+                  "maxProperties": 8,
+                  "propertyNames": {
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "request": {
+                  "type": "object",
+                  "properties": {
+                    "method": {
+                      "type": "string",
+                      "enum": [
+                        "GET",
+                        "HEAD",
+                        "POST"
+                      ]
+                    },
+                    "path": {
+                      "type": "string",
+                      "pattern": "^/"
+                    },
+                    "query": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "body": {},
+                    "slot": {
+                      "type": "string"
+                    },
+                    "base": {
+                      "type": "string",
+                      "pattern": "/$"
+                    }
+                  },
+                  "required": [
+                    "method",
+                    "path"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "when",
+                "request"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "subject": {
+            "type": "object",
+            "description": "how an app addresses the kind's item in the connector's ops (subject.args) and the grammar of subject.id",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              },
+              "args": {
+                "type": "object",
+                "maxProperties": 8,
+                "propertyNames": {
+                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "description": "{args.<name>} (a canonical watch argument) or a JSON pointer into the event's item",
+                  "pattern": "^(\\{args\\.[a-z][a-z0-9_]{0,63}\\}|(/([^/~]|~[01])*)+)$"
+                }
+              },
+              "ops": {
+                "type": "array",
+                "maxItems": 32,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_]*)+(@[1-9][0-9]{0,5})?$",
+                  "description": "An op id (every version) or <id>@<version> (that version only)"
+                }
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "op",
+          "request",
+          "cursor",
+          "item",
+          "pages",
+          "cadence",
+          "events"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "id",
+    "version",
+    "contract",
+    "auth",
+    "fence",
+    "ops"
+  ],
+  "additionalProperties": false
+}

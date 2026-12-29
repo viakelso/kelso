@@ -1,0 +1,48 @@
+package google_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"slices"
+	"testing"
+
+	"viakelso.com/kelso/api/manifests"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// TestCompatWithPrevious: this major's manifest is a compatible successor (manifest.CompatFindings) of the last one
+// before the SENT mail watch (testdata/compat/v1.4.0.json, the manifest as of version 1.4.0).
+func TestCompatWithPrevious(t *testing.T) {
+	decode := func(b []byte) manifest.Manifest {
+		t.Helper()
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.DisallowUnknownFields()
+		var m manifest.Manifest
+		if err := dec.Decode(&m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	b, err := os.ReadFile("testdata/compat/v1.4.0.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mf, err := manifests.Get("google", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var codes []string
+	for _, f := range manifest.CompatFindings(decode(b), decode(mf.JSON)) {
+		codes = append(codes, f.Code)
+		t.Log(f)
+	}
+	// 1.7.0 widens the OAuth scopes (Drive) and the fence (Drive's two roots) within major 1, which 06 asks a new
+	// major for; kelso has no release to stay compatible with, so the widening stays in major 1 and reaches new
+	// connections only (as for the raw tiers). 1.8.0 adds Gmail's media upload path to the fence
+	// and raises max_upload_bytes to Gmail's 35 MB for the attachment ops, on the same terms.
+	want := []string{"compat_auth_scopes", "compat_fence_widened", "compat_fence_widened", "compat_fence_widened", "compat_files_limit"}
+	if !slices.Equal(codes, want) {
+		t.Errorf("compat findings %v, want %v", codes, want)
+	}
+}

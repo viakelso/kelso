@@ -1,0 +1,49 @@
+; Gateway identity key statements, version 1. Spec: docs/design/06-broker-protocol-and-grants.md#gateway-identity-and-tls
+; and ADR-0025. Go: pkg/gatewayid. Vectors: api/testvectors/gatewayid.json.
+;
+; Both statements are COSE_Sign1 (RFC 9052, tag 18) signed with pure Ed25519 by a gateway identity key, in the profile
+; of pkg/grant/cose: protected header {1: alg (-19 emitted, -8 accepted), 3: content type, 4: kid}, empty
+; unprotected header, deterministically encoded CBOR payload (RFC 8949 §4.2.1). Unknown fields are refused.
+;
+; kid is the raw 32-byte Ed25519 identity public key of the signer, so a verifier that pins only
+; gid = SHA-256(identity_pub) can check any statement: SHA-256(kid) must be the pinned (or prev) gid.
+;
+; Fingerprint shown to people: "kelso-gw:" ‖ lower-case base32 (RFC 4648, no padding) of the 32-byte gid.
+
+; Content type: application/kelso-tls-binding+cbor. Signed by the current identity key; served as tls_binding in
+; /.well-known/kelso. Re-signed daily and whenever the TLS key set changes.
+tls-binding = {
+  v: 1,
+  origin: tstr,                 ; canonical https origin: lower-case host, no default port, no path, e.g. "https://kelso.example.org"
+  spki: [1*8 bstr .size 32],    ; SHA-256 of each SubjectPublicKeyInfo the gateway's TLS may present (current, next); no duplicates
+  iat: uint, exp: uint,         ; seconds; iat < exp, exp - iat <= 30 days (2592000)
+}
+
+; Content type: application/kelso-identity-rotation+cbor. Signed by the OLD identity key (kid = old identity_pub).
+identity-rotation = {
+  v: 1,
+  prev: bstr .size 32,          ; gid of the old (signing) identity key
+  next: bstr .size 32,          ; the new Ed25519 identity public key; SHA-256(next) != prev
+  iat: uint,                    ; seconds; non-decreasing along a chain; not compared with the clock
+}
+
+; /.well-known/kelso identity_chain: every identity-rotation from the first identity key on, in order. A client that
+; pinned key k accepts the gateway's current key only if a statement with prev = gid(k) exists, each later
+; statement's prev is SHA-256 of the previous statement's next, no key repeats, and the last next is the current key.
+identity-chain = [* bstr]       ; each a COSE_Sign1(identity-rotation), at most 64
+
+; Content type: application/kelso-audit-keys+cbor. Signed by the current identity key; served as audit_keys_statement in
+; /.well-known/kelso. Re-signed whenever the workspace's pinned log keys change. A client that pinned the identity pins
+; the log keys through it: the keys must be exactly those discovery lists in public_keys.audit_log for audit_origin.
+audit-keys = {
+  v: 1,
+  origin: tstr,                 ; the gateway's canonical https origin
+  log: tstr,                    ; the workspace audit log's checkpoint origin (discovery audit_origin)
+  keys: [1*64 audit-key],       ; no vkey twice
+  iat: uint,                    ; seconds; not compared with the clock
+}
+audit-key = {
+  vkey: tstr,                   ; C2SP note verifier key "<origin>+<key hash>+<base64 Ed25519 key>", at most 1024 bytes
+  from: uint,                   ; the smallest checkpoint size the key may sign
+  until: uint,                  ; the largest checkpoint size it may sign; 0 while in use; else >= from
+}

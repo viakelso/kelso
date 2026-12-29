@@ -1,0 +1,56 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Is it a security problem?** Don't open an issue. Use "Report a vulnerability" under the Security tab (see SECURITY.md).
+
+        Remove tokens, credentials, private host names and message content from everything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands or requests, from a working state to the problem.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      multiple: true
+      options:
+        - gateway
+        - broker
+        - CLI (kelso, kelso mcp)
+        - web admin
+        - connector (name it above)
+        - SDK (Go or TypeScript)
+        - installer or deployment
+        - documentation
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: The output of `kelso version`, or the commit you built.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system and architecture, install mode (compose or binary), Postgres version, browser if it matters.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and error output
+      render: text

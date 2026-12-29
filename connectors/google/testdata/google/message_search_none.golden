@@ -1,0 +1,23 @@
+{
+  "args": {
+    "q": "no-such-words-anywhere"
+  },
+  "input": {
+    "q": "no-such-words-anywhere"
+  },
+  "op": "google.message.search@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": []
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=20&q=no-such-words-anywhere"
+    }
+  ],
+  "summary": "Search mail in work for \"no-such-words-anywhere\""
+}

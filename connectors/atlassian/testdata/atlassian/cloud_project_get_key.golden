@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.project: does not match the pattern ^[1-9][0-9]*$"
+  },
+  "input": {
+    "project": "KEL"
+  },
+  "op": "atlassian.jira.project.get@1",
+  "requests": []
+}

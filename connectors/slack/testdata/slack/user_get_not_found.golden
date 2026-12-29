@@ -1,0 +1,23 @@
+{
+  "args": {
+    "user": "U0NOSUCHUS"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "user_not_found",
+    "status": 200
+  },
+  "input": {
+    "user": "U0NOSUCHUS"
+  },
+  "op": "slack.user.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/users.info?user=U0NOSUCHUS"
+    }
+  ],
+  "summary": "Read Slack user U0NOSUCHUS"
+}

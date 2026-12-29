@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input: has an unknown field"
+  },
+  "input": {
+    "involvement": "involves",
+    "q": "repo:other/repo"
+  },
+  "op": "github.search.issues@1",
+  "requests": []
+}

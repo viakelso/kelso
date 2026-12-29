@@ -1,0 +1,74 @@
+{
+  "args": {
+    "fields": "full",
+    "limit": 1,
+    "project": 42
+  },
+  "input": {
+    "fields": "full",
+    "limit": 1,
+    "project": 42
+  },
+  "op": "gitlab.note.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "note": {
+            "author": "kelso-gl",
+            "body": "Addressed the nit, please take another look.",
+            "created_at": "2026-01-15T09:30:00.000Z",
+            "id": 9100011,
+            "iid": 1,
+            "on": "merge_request",
+            "project_id": 42,
+            "updated_at": "2026-01-15T09:30:00.000Z"
+          },
+          "project_id": 42,
+          "title": "Add retry to the uploader"
+        }
+      ],
+      "next": "kc1.ATJFoCYuBZRbJgT-87AFUdQ0YREceW-k-4wOuxz2E4PB-w"
+    },
+    {
+      "complete": false,
+      "items": [
+        {
+          "note": {
+            "author": "kelso-gl",
+            "body": "Root cause is in the loader.",
+            "created_at": "2026-01-15T09:30:00.000Z",
+            "id": 9100008,
+            "iid": 1,
+            "internal": true,
+            "on": "issue",
+            "project_id": 42,
+            "updated_at": "2026-01-15T09:30:00.000Z"
+          },
+          "project_id": 42,
+          "title": "Crash on start when config is empty"
+        }
+      ],
+      "next": "kc1.ATNNATBE7jN5gZ1ccTtNeE-9Bh1GNcwQUc7QAYY-Fip14Q"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/events?action=commented&per_page=1&sort=desc&target_type=note"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/events?action=commented&page=2&per_page=1&sort=desc&target_type=note"
+    }
+  ],
+  "summary": "List recent notes in GitLab project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

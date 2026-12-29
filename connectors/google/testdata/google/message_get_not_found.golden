@@ -1,0 +1,23 @@
+{
+  "args": {
+    "id": "nosuchmessage"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Requested entity was not found.",
+    "status": 404
+  },
+  "input": {
+    "id": "nosuchmessage"
+  },
+  "op": "google.message.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/nosuchmessage?format=full"
+    }
+  ],
+  "summary": "Read mail message nosuchmessage in work"
+}

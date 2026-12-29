@@ -1,0 +1,49 @@
+{
+  "args": {
+    "iid": 2,
+    "project": 45,
+    "sha": "3333333333333333333333333333333333333333"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "service",
+    "message": "the merge request has conflicts"
+  },
+  "input": {
+    "iid": 2,
+    "project": 45,
+    "sha": "3333333333333333333333333333333333333333"
+  },
+  "op": "gitlab.mr.merge@1",
+  "preview": {
+    "risk_notes": [
+      "Irreversible: a merge can only be reverted by a new commit.",
+      "Will be refused: the merge request has conflicts (now: head 333333333333, state \"opened\")."
+    ],
+    "text": "Merge merge request !2 of project 45 (merge) at head 333333333333\nTitle (the author's text): \"Rename the client package\"\nFrom \"rename-client\" into \"main\", by \"alice-dev\"\nHead 333333333333: no pipeline; merge status \"conflict\", has conflicts\nAuto-merge: off"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/45/merge_requests/2"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/45/merge_requests/2"
+    }
+  ],
+  "summary": "Merge merge request !2 of GitLab project 45 at 3333333333333333333333333333333333333333 (squash –)",
+  "targets": {
+    "iid": [
+      "2"
+    ],
+    "project": [
+      "45"
+    ],
+    "sha": [
+      "3333333333333333333333333333333333333333"
+    ]
+  }
+}

@@ -1,0 +1,110 @@
+{
+  "args": {
+    "fields": {
+      "description": null,
+      "duedate": "2027-01-15",
+      "labels": [
+        "board",
+        "triage"
+      ],
+      "priority": {
+        "name": "Highest"
+      },
+      "summary": "Crash on start with an empty config"
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000+0000",
+    "issue": "10101",
+    "project": "10000"
+  },
+  "input": {
+    "fields": {
+      "description": null,
+      "duedate": "2027-01-15",
+      "labels": [
+        "board",
+        "triage"
+      ],
+      "priority": {
+        "name": "Highest"
+      },
+      "summary": "Crash on start with an empty config"
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000+0000",
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.update@1",
+  "outputs": [
+    {
+      "changed": [
+        "description",
+        "duedate",
+        "labels",
+        "priority",
+        "summary"
+      ],
+      "issue_id": "10101",
+      "key": "KEL-1",
+      "project_id": "10000"
+    }
+  ],
+  "preview": {
+    "after": "description: none\nduedate: \"2027-01-15\"\nlabels: [\"board\", \"triage\"]\npriority: name \"Highest\" (id \"1\")\nsummary: \"Crash on start with an empty config\"",
+    "before": "description: \"Steps: run the service with an empty config file.\\nExpected: a clear error.\\nActual: a crash.\\ncc [~accountid:712020:00000000-0000-4000-8000-000000000002]\"\nduedate: \"2026-01-30\"\nlabels: [\"board\", \"p1\"]\npriority: id \"2\" (\"High\")\nsummary: \"Crash on start when the config is empty\"",
+    "risk_notes": [
+      "Visible to everyone who can browse the issue; Jira notifies its watchers and a new assignee, and automation rules may run.",
+      "Text fields are wiki markup: [~…] mentions notify those users. Array fields (labels, components, versions) are replaced as a whole."
+    ],
+    "text": "Update KEL-1 \"Crash on start when the config is empty\" (issue 10101 in project KEL, 10000), as read at its update 2026-01-15T09:30:00.000+0000"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101?expand=editmeta&fields=%2Aall%2C-comment%2C-attachment%2C-worklog%2C-issuelinks"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101?expand=editmeta&fields=%2Aall%2C-comment%2C-attachment%2C-worklog%2C-issuelinks"
+    },
+    {
+      "body": {
+        "fields": {
+          "description": null,
+          "duedate": "2027-01-15",
+          "labels": [
+            "board",
+            "triage"
+          ],
+          "priority": {
+            "name": "Highest"
+          },
+          "summary": "Crash on start with an empty config"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "PUT",
+      "status": 204,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101"
+    }
+  ],
+  "summary": "Update fields of Jira issue 10101 in project 10000 (if unchanged since 2026-01-15T09:30:00.000+0000)",
+  "targets": {
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

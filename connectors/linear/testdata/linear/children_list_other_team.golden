@@ -1,0 +1,49 @@
+{
+  "args": {
+    "issue": "ENG-3"
+  },
+  "input": {
+    "issue": "ENG-3"
+  },
+  "op": "linear.issue.children.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "incomplete": [
+        "withheld"
+      ],
+      "issue": "ENG-3",
+      "items": [],
+      "omitted": 1,
+      "team": "ENG"
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "IssueChildren",
+        "query": "query IssueChildren($id: String!, $first: Int!, $after: String) {\nissue(id: $id) { id identifier team { key } children(first: $first, after: $after) { nodes { id identifier title url priority dueDate createdAt updatedAt completedAt canceledAt archivedAt\ntrashed team { key } state { id name type } assignee { id name } creator { id name } parent { id identifier team { key } } } pageInfo { hasNextPage endCursor } } } }",
+        "variables": {
+          "first": 50,
+          "id": "ENG-3"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "List sub-issues of Linear issue ENG-3",
+  "targets": {
+    "issue": [
+      "ENG-3"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

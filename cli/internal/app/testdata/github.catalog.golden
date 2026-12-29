@@ -1,0 +1,31 @@
+# profile home · accounts: github@github-main
+github file download  owner=<str> name=<str> path=<str> [deliver=metadata|inline|handle] [ref=<str>]  read
+github file get  owner=<str> name=<str> path=<str> [ref=<str>]  read
+github issue assignee add  owner=<str> name=<str> number=<int> assignees=<str>...  write·ask
+github issue assignee remove  owner=<str> name=<str> number=<int> assignees=<str>...  write·ask
+github issue close  owner=<str> name=<str> number=<int> [reason=completed|not_planned]  write·ask
+github issue comment create  owner=<str> name=<str> number=<int> body=<str>  write·ask
+github issue comment list  owner=<str> name=<str> number=<int> [cursor=<str>] [fields=minimal|standard|full] [limit=<int>]  read
+github issue comment reaction create  owner=<str> name=<str> comment_id=<int> content=+1|-1|laugh|confused|heart|hooray|rocket|eyes  write·ask
+github issue create  owner=<str> name=<str> title=<str> [assignees=<str>...] [body=<str>] [labels=<str>...]  write·ask
+github issue get  owner=<str> name=<str> number=<int> [fields=minimal|standard|full]  read
+github issue label add  owner=<str> name=<str> number=<int> labels=<str>...  write·ask
+github issue label remove  owner=<str> name=<str> number=<int> label=<str>  write·ask
+github issue list  owner=<str> name=<str> [cursor=<str>] [fields=minimal|standard|full] [labels=<str>...] [limit=<int>] [state=open|closed|all]  read
+github issue reaction create  owner=<str> name=<str> number=<int> content=+1|-1|laugh|confused|heart|hooray|rocket|eyes  write·ask
+github issue reopen  owner=<str> name=<str> number=<int>  write·ask
+github notification list  [all=<bool>] [cursor=<str>] [fields=minimal|standard|full] [limit=<int>] [participating=<bool>] [since=<str>]  read
+github pull approve  owner=<str> name=<str> number=<int> commit_id=<str> [body=<str>]  write·critical·ask
+github pull checks get  owner=<str> name=<str> number=<int> [fields=minimal|standard|full]  read
+github pull get  owner=<str> name=<str> number=<int> [ci=<bool>] [fields=minimal|standard|full]  read
+github pull list  owner=<str> name=<str> [cursor=<str>] [fields=minimal|standard|full] [limit=<int>] [state=open|closed|all]  read
+github pull merge  owner=<str> name=<str> number=<int> base=<str> sha=<str> [commit_message=<str>] [commit_title=<str>] [merge_method=merge|squash|rebase]  write·critical·ask
+github pull review create  owner=<str> name=<str> number=<int> event=REQUEST_CHANGES|COMMENT commit_id=<str> body=<str>  write·ask
+github pull review list  owner=<str> name=<str> number=<int> [cursor=<str>] [fields=minimal|standard|full] [limit=<int>]  read
+github release asset download  owner=<str> name=<str> asset=<str> [deliver=metadata|inline|handle]  read
+github release asset get  owner=<str> name=<str> asset=<str>  read
+github repo delete  owner=<str> name=<str>  write·critical·ask
+github repo get  owner=<str> name=<str> [fields=minimal|standard|full]  read
+github repo list  [cursor=<str>] [fields=minimal|standard|full] [limit=<int>] [sort=created|updated|pushed|full_name] [visibility=all|public|private]  read
+github search issues  involvement=involves|review-requested|author|assignee [cursor=<str>] [fields=minimal|standard|full] [limit=<int>] [since=<str>] [state=open|closed] [type=issue|pr]  read
+github user get  -  read

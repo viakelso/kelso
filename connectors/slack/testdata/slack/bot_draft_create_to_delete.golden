@@ -1,0 +1,52 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "text": "Never mind."
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "text": "Never mind."
+  },
+  "op": "slack.draft.create@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "digest": "7bb8184155cd76aac891661b02183a4e0882bc1605194ba600e5bf0aff58b846",
+      "id": "Q0KELSO0003",
+      "posts_at": "2026-05-14T09:25:09Z",
+      "renews_at": "2026-05-07T09:25:09Z"
+    }
+  ],
+  "preview": {
+    "after": "Never mind.",
+    "risk_notes": [
+      "Nothing is sent now. Slack keeps the draft in the account's scheduled messages (slack.draft.list shows it), scheduled for 2026-05-14T09:25:09Z; kelso renews it from 7 days before, so it doesn't post by itself while kelso runs."
+    ],
+    "text": "Save a draft in Slack channel C0KELSOGEN, scheduled for 2026-05-14T09:25:09Z"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "link_names": false,
+        "parse": "none",
+        "post_at": 1778750709,
+        "text": "Never mind.",
+        "unfurl_links": false,
+        "unfurl_media": false
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduleMessage"
+    }
+  ],
+  "summary": "Save a Slack draft in channel C0KELSOGEN: \"Never mind.\"",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

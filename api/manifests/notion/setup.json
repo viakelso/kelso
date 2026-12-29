@@ -1,0 +1,40 @@
+{
+  "connector": "notion",
+  "variants": [
+    {
+      "after": "The broker checks the secret with Notion's /users/me and the connection shows your workspace as its account. A watch on the connection reports pages created or edited in what is shared with the integration, each within 15 minutes; comments and deletions are not reported. File downloads come from Notion's storage host prod-files-secure.s3.us-west-2.amazonaws.com with the signed link Notion gives for each read, without the secret; if the broker host's outbound traffic is restricted, allow that host.",
+      "secret": {
+        "asks": "a Notion internal integration secret (ntn_…)",
+        "link": {
+          "label": "www.notion.so/profile/integrations",
+          "url": "https://www.notion.so/profile/integrations"
+        },
+        "where": "Notion Settings > Integrations (developers: My integrations) > your internal integration > Configuration > Internal Integration Secret"
+      },
+      "steps": [
+        {
+          "link": {
+            "label": "www.notion.so/profile/integrations",
+            "url": "https://www.notion.so/profile/integrations"
+          },
+          "text": "In Notion, open the integrations page and create a new internal integration for your workspace. Give it a name; people see it as the author of comments and changes it makes."
+        },
+        {
+          "text": "Under Capabilities, tick what the connection's ceiling needs: Read content alone for a read-only connection (Notion itself then refuses every change); Update content and Insert content for status changes and appended blocks; Read comments and Insert comments for comments. Leave user information off unless people properties should show names."
+        },
+        {
+          "text": "Copy the integration's secret (ntn_…)."
+        },
+        {
+          "show": "token_command",
+          "text": "Paste the secret below, or set it on the broker host with this command (the secret on standard input), which is safer."
+        },
+        {
+          "text": "Share the pages and databases the connection may reach with the integration: on each, open ••• > Connections and add it. The integration sees nothing else, and a subpage is shared with its parent."
+        }
+      ],
+      "title": "Paste a Notion internal integration secret",
+      "variant": "integration_token"
+    }
+  ]
+}

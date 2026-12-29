@@ -1,0 +1,28 @@
+{
+  "args": {
+    "issue_type": "10002",
+    "project": "10000",
+    "summary": "x\ny"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.summary: one line, not blank"
+  },
+  "input": {
+    "issue_type": "10002",
+    "project": "10000",
+    "summary": "x\ny"
+  },
+  "op": "atlassian.jira.issue.create@1",
+  "requests": [],
+  "summary": "Create a Jira issue in project 10000: \"x y\"",
+  "targets": {
+    "issue_type": [
+      "10002"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

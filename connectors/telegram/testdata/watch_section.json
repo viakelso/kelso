@@ -1,0 +1,75 @@
+{
+  "streams": [
+    {
+      "kind": "telegram.updates",
+      "mechanism": "long_poll",
+      "connect": {
+        "method": "GET",
+        "path": "/getUpdates",
+        "query": {
+          "offset": "{cursor.offset}",
+          "timeout": "50",
+          "limit": "100",
+          "allowed_updates": "[\"message\",\"edited_message\",\"channel_post\",\"edited_channel_post\",\"message_reaction\",\"my_chat_member\"]"
+        }
+      },
+      "timeout_s": 50,
+      "targets": { "chat_id": "/*/chat/id" },
+      "resume": "/update_id"
+    }
+  ],
+  "watches": {
+    "telegram.update.received": {
+      "op": "telegram.update.list@1",
+      "subject": { "id": "the update's update_id, in decimal" },
+      "request": {
+        "method": "GET",
+        "path": "/getUpdates",
+        "query": {
+          "offset": "{cursor.offset}",
+          "timeout": "50",
+          "limit": "100",
+          "allowed_updates": "[\"message\",\"edited_message\",\"channel_post\",\"edited_channel_post\",\"message_reaction\",\"my_chat_member\"]"
+        }
+      },
+      "cursor": { "kind": "offset", "from": "/result/*/update_id" },
+      "item": { "list": "/result", "id": "/update_id", "version": "/update_id", "version_order": "fixed" },
+      "pages": { "style": "none", "max": 1 },
+      "cadence": { "min_s": 1, "default_s": 1, "max_s": 24 },
+      "events": {
+        "message.created": "chat",
+        "message.edited": "chat",
+        "message.reacted": "chat"
+      },
+      "requests_per_poll": 1,
+      "rate_group": "api",
+      "stream": "telegram.updates"
+    },
+    "telegram.update.membership_changed": {
+      "op": "telegram.bot.membership.list@1",
+      "subject": { "id": "the update's update_id, in decimal" },
+      "request": {
+        "method": "GET",
+        "path": "/getUpdates",
+        "query": {
+          "offset": "{cursor.offset}",
+          "timeout": "50",
+          "limit": "100",
+          "allowed_updates": "[\"message\",\"edited_message\",\"channel_post\",\"edited_channel_post\",\"message_reaction\",\"my_chat_member\"]"
+        }
+      },
+      "cursor": { "kind": "offset", "from": "/result/*/update_id" },
+      "item": { "list": "/result", "id": "/update_id", "version": "/update_id", "version_order": "fixed" },
+      "pages": { "style": "none", "max": 1 },
+      "cadence": { "min_s": 1, "default_s": 1, "max_s": 24 },
+      "events": { "membership.changed": "activity" },
+      "requests_per_poll": 1,
+      "rate_group": "api",
+      "stream": "telegram.updates",
+      "stream_match": {
+        "targets": {},
+        "where": { "pointer": "/my_chat_member/chat/type", "types": ["private", "group", "supergroup", "channel"] }
+      }
+    }
+  }
+}

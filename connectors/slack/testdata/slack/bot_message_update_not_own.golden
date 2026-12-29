@@ -1,0 +1,53 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "text": "rewritten",
+    "ts": "1768469400.000100"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "cant_update_message",
+    "status": 200
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "text": "rewritten",
+    "ts": "1768469400.000100"
+  },
+  "op": "slack.message.update@1",
+  "preview": {
+    "after": "rewritten",
+    "risk_notes": [
+      "The message's current text is not shown: it can't be read before the decision yet. Read it with slack.message.list (this channel; the ts is the message) to compare.",
+      "Replaces the message's text for every member of the conversation; Slack marks it as edited and notifies people the new text mentions."
+    ],
+    "text": "Edit message 1768469400.000100 in Slack channel C0KELSOGEN (current text not shown)"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "link_names": false,
+        "parse": "none",
+        "text": "rewritten",
+        "ts": "1768469400.000100"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.update"
+    }
+  ],
+  "summary": "Edit message 1768469400.000100 in Slack channel C0KELSOGEN: \"rewritten\"",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ],
+    "ts": [
+      "1768469400.000100"
+    ]
+  }
+}

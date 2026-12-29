@@ -1,0 +1,28 @@
+{
+  "args": {
+    "chat_id": -1001000000042,
+    "emoji": "🦀",
+    "message_id": 10
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "not an emoji Telegram accepts as a reaction"
+  },
+  "input": {
+    "chat_id": -1001000000042,
+    "emoji": "🦀",
+    "message_id": 10
+  },
+  "op": "telegram.message.react@1",
+  "requests": [],
+  "summary": "React 🦀 to message 10 in Telegram chat -1001000000042",
+  "targets": {
+    "chat_id": [
+      "-1001000000042"
+    ],
+    "message_id": [
+      "10"
+    ]
+  }
+}

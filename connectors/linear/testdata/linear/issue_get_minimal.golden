@@ -1,0 +1,58 @@
+{
+  "args": {
+    "fields": "minimal",
+    "issue": "OPS-1"
+  },
+  "input": {
+    "fields": "minimal",
+    "issue": "OPS-1"
+  },
+  "op": "linear.issue.get@1",
+  "outputs": [
+    {
+      "id": "00000000-0000-4000-8006-000000000004",
+      "identifier": "OPS-1",
+      "parent": {
+        "id": "00000000-0000-4000-8006-000000000003",
+        "identifier": "ENG-3",
+        "team": "ENG"
+      },
+      "priority": 1,
+      "state": {
+        "id": "00000000-0000-4000-8004-000000000006",
+        "name": "Todo",
+        "type": "unstarted"
+      },
+      "team": "OPS",
+      "title": "Rotate the database password",
+      "updated_at": "2026-01-15T04:30:00Z"
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "OPS-1"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Read Linear issue OPS-1",
+  "targets": {
+    "issue": [
+      "OPS-1"
+    ],
+    "team": [
+      "OPS"
+    ]
+  }
+}

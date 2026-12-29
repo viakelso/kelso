@@ -1,0 +1,52 @@
+{
+  "args": {
+    "calendar": "team.kelso@group.calendar.google.com",
+    "event": "evseries06"
+  },
+  "input": {
+    "calendar": "team.kelso@group.calendar.google.com",
+    "event": "evseries06"
+  },
+  "op": "google.calendar.event.delete@1",
+  "outputs": [
+    {
+      "deleted": true
+    }
+  ],
+  "preview": {
+    "before": "Title: Weekly planning\nWhen: 2026-02-02T10:00:00+01:00 to 2026-02-02T10:30:00+01:00\nRepeats: RRULE:FREQ=WEEKLY;BYDAY=MO\n",
+    "risk_notes": [
+      "Mails nobody.",
+      "Deletes every occurrence of the series, past and future.",
+      "This account is not the organizer (team.kelso@group.calendar.google.com): the event leaves this calendar; the organizer's event stays.",
+      "The calendar keeps deleted events in its bin for 30 days, where they can be restored."
+    ],
+    "text": "Deletes this event:\nTitle: Weekly planning\nWhen: 2026-02-02T10:00:00+01:00 to 2026-02-02T10:30:00+01:00\nRepeats: RRULE:FREQ=WEEKLY;BYDAY=MO\n"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/team.kelso@group.calendar.google.com/events/evseries06"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/team.kelso@group.calendar.google.com/events/evseries06"
+    },
+    {
+      "header": {
+        "If-Match": "\"3180000000000013\""
+      },
+      "method": "DELETE",
+      "status": 204,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/team.kelso@group.calendar.google.com/events/evseries06?sendUpdates=none"
+    }
+  ],
+  "summary": "Delete event evseries06 of calendar team.kelso@group.calendar.google.com in work (cancellation mail: –, to –)",
+  "targets": {
+    "calendar": [
+      "team.kelso@group.calendar.google.com"
+    ]
+  }
+}

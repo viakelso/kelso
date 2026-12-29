@@ -1,0 +1,12 @@
+# oapi-codegen config for the Go SDK's API types (api/openapi/kelso.v1.yaml); oapi-codegen.client.yaml makes the
+# client beside them. Two files rather than one: together they are past the 2 MiB a tracked file may have
+# (scripts/nobinaries.sh). Regenerate with `go generate ./...` in sdk/go (see generate.go); a test checks both.
+package: api
+generate:
+  models: true
+output: types.gen.go
+output-options:
+  skip-prune: true
+compatibility:
+  # A required readOnly property (a response's) stays a plain field: readOnly only says requests omit it.
+  disable-required-readonly-as-pointer: true

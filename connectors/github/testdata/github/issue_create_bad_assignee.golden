@@ -1,0 +1,17 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.assignees[0]: does not match the pattern ^[a-z0-9][a-z0-9-]*$"
+  },
+  "input": {
+    "assignees": [
+      "-bad"
+    ],
+    "name": "widgets",
+    "owner": "kelso-test",
+    "title": "x"
+  },
+  "op": "github.issue.create@1",
+  "requests": []
+}

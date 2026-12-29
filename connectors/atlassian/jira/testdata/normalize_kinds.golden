@@ -1,0 +1,321 @@
+[
+  {
+    "Actor": {
+      "ID": "712020:00000000-0000-4000-8000-000000000002",
+      "Name": "Bob Other"
+    },
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "created": "2026-01-15T10:00:00.000+0000",
+      "description": "For [~accountid:712020:00000000-0000-4000-8000-000000000001], due Friday.",
+      "due_date": "2026-01-23",
+      "id": "10201",
+      "key": "KEL-11",
+      "labels": [],
+      "mentions": [
+        "712020:00000000-0000-4000-8000-000000000001"
+      ],
+      "priority": "Medium",
+      "project_id": "10000",
+      "reporter": {
+        "id": "712020:00000000-0000-4000-8000-000000000002",
+        "name": "Bob Other"
+      },
+      "status": "To Do",
+      "status_category": "new",
+      "subtasks": [
+        {
+          "id": "10209",
+          "key": "KEL-19",
+          "status": "To Do",
+          "status_category": "new",
+          "summary": "First step"
+        }
+      ],
+      "summary": "A new issue",
+      "truncated": {
+        "subtasks": 2
+      },
+      "type": "Task",
+      "updated": "2026-01-15T10:00:00.120+0000",
+      "url": "https://kelso-test.atlassian.net/browse/KEL-11"
+    },
+    "Subject": {
+      "ID": "10201",
+      "Title": "A new issue",
+      "Type": "atlassian.jira.issue",
+      "URL": "https://kelso-test.atlassian.net/browse/KEL-11"
+    },
+    "Time": "2026-01-15T10:00:00.12Z",
+    "Type": "issue.created",
+    "Variant": "",
+    "Version": "2026-01-15T10:00:00.120+0000"
+  },
+  {
+    "Actor": {
+      "ID": "712020:bbb",
+      "Name": "Renamer"
+    },
+    "Changes": [
+      "labels",
+      "summary"
+    ],
+    "Deleted": false,
+    "Item": {
+      "created": "2026-01-14T10:00:00.000+0000",
+      "id": "10202",
+      "key": "KEL-12",
+      "labels": [
+        "bug"
+      ],
+      "project_id": "10000",
+      "status": "In Progress",
+      "status_category": "indeterminate",
+      "summary": "Renamed issue",
+      "type": "Bug",
+      "updated": "2026-01-15T10:01:00.000+0000",
+      "url": "https://kelso-test.atlassian.net/browse/KEL-12"
+    },
+    "Subject": {
+      "ID": "10202",
+      "Title": "Renamed issue",
+      "Type": "atlassian.jira.issue",
+      "URL": "https://kelso-test.atlassian.net/browse/KEL-12"
+    },
+    "Time": "2026-01-15T10:01:00Z",
+    "Type": "issue.updated",
+    "Variant": "",
+    "Version": "2026-01-15T10:01:00.000+0000"
+  },
+  {
+    "Actor": {
+      "ID": "alice",
+      "Name": "Alice Tester"
+    },
+    "Changes": [
+      "resolution",
+      "status"
+    ],
+    "Deleted": false,
+    "Item": {
+      "created": "2026-01-14T10:00:00.000+0000",
+      "id": "10203",
+      "key": "KEL-13",
+      "labels": [],
+      "project_id": "10000",
+      "resolution": "Done",
+      "resolved": "2026-01-15T10:02:00.000+0000",
+      "status": "Done",
+      "status_category": "done",
+      "summary": "Closed issue",
+      "updated": "2026-01-15T10:02:00.000+0000",
+      "url": "https://kelso-test.atlassian.net/browse/KEL-13"
+    },
+    "Subject": {
+      "ID": "10203",
+      "Title": "Closed issue",
+      "Type": "atlassian.jira.issue",
+      "URL": "https://kelso-test.atlassian.net/browse/KEL-13"
+    },
+    "Time": "2026-01-15T10:02:00Z",
+    "Type": "issue.closed",
+    "Variant": "",
+    "Version": "2026-01-15T10:02:00.000+0000"
+  },
+  {
+    "Actor": {
+      "ID": "712020:ccc",
+      "Name": "Reopener"
+    },
+    "Changes": [
+      "resolution",
+      "status"
+    ],
+    "Deleted": false,
+    "Item": {
+      "created": "2026-01-14T10:00:00.000+0000",
+      "id": "10204",
+      "key": "KEL-14",
+      "labels": [],
+      "project_id": "10000",
+      "status": "To Do",
+      "status_category": "new",
+      "summary": "Reopened issue",
+      "updated": "2026-01-15T10:03:00.000+0000",
+      "url": "https://kelso-test.atlassian.net/browse/KEL-14"
+    },
+    "Subject": {
+      "ID": "10204",
+      "Title": "Reopened issue",
+      "Type": "atlassian.jira.issue",
+      "URL": "https://kelso-test.atlassian.net/browse/KEL-14"
+    },
+    "Time": "2026-01-15T10:03:00Z",
+    "Type": "issue.reopened",
+    "Variant": "",
+    "Version": "2026-01-15T10:03:00.000+0000"
+  },
+  {
+    "Actor": {
+      "ID": "712020:eee",
+      "Name": "Commenter"
+    },
+    "Changes": [
+      "comment"
+    ],
+    "Deleted": false,
+    "Item": {
+      "comments": 2,
+      "created": "2026-01-14T10:00:00.000+0000",
+      "id": "10205",
+      "key": "KEL-15",
+      "labels": [],
+      "project_id": "10000",
+      "status": "To Do",
+      "status_category": "new",
+      "summary": "Commented issue",
+      "updated": "2026-01-15T10:04:00.000+0000",
+      "url": "https://kelso-test.atlassian.net/browse/KEL-15"
+    },
+    "Subject": {
+      "ID": "10205",
+      "Title": "Commented issue",
+      "Type": "atlassian.jira.issue",
+      "URL": "https://kelso-test.atlassian.net/browse/KEL-15"
+    },
+    "Time": "2026-01-15T10:04:00Z",
+    "Type": "issue.commented",
+    "Variant": "",
+    "Version": "2026-01-15T10:04:00.000+0000"
+  },
+  {
+    "Actor": {
+      "ID": "712020:fff",
+      "Name": "Editor"
+    },
+    "Changes": [
+      "comment"
+    ],
+    "Deleted": false,
+    "Item": {
+      "comments": 1,
+      "created": "2026-01-14T10:00:00.000+0000",
+      "id": "10206",
+      "key": "KEL-16",
+      "labels": [],
+      "project_id": "10000",
+      "status": "To Do",
+      "status_category": "new",
+      "summary": "Comment edited",
+      "updated": "2026-01-15T10:05:00.000+0000",
+      "url": "https://kelso-test.atlassian.net/browse/KEL-16"
+    },
+    "Subject": {
+      "ID": "10206",
+      "Title": "Comment edited",
+      "Type": "atlassian.jira.issue",
+      "URL": "https://kelso-test.atlassian.net/browse/KEL-16"
+    },
+    "Time": "2026-01-15T10:05:00Z",
+    "Type": "issue.updated",
+    "Variant": "",
+    "Version": "2026-01-15T10:05:00.000+0000"
+  },
+  {
+    "Actor": {
+      "ID": "712020:ggg",
+      "Name": "Planner"
+    },
+    "Changes": [
+      "sprint",
+      "story points"
+    ],
+    "Deleted": false,
+    "Item": {
+      "created": "2026-01-14T10:00:00.000+0000",
+      "id": "10207",
+      "key": "KEL-17",
+      "labels": [],
+      "project_id": "10000",
+      "status": "In Progress",
+      "status_category": "indeterminate",
+      "summary": "Custom fields changed",
+      "updated": "2026-01-15T10:06:00.000+0000",
+      "url": "https://kelso-test.atlassian.net/browse/KEL-17"
+    },
+    "Subject": {
+      "ID": "10207",
+      "Title": "Custom fields changed",
+      "Type": "atlassian.jira.issue",
+      "URL": "https://kelso-test.atlassian.net/browse/KEL-17"
+    },
+    "Time": "2026-01-15T10:06:00Z",
+    "Type": "issue.updated",
+    "Variant": "",
+    "Version": "2026-01-15T10:06:00.000+0000"
+  },
+  {
+    "Actor": {
+      "ID": "712020:hhh",
+      "Name": "Closer"
+    },
+    "Changes": [
+      "comment",
+      "resolution",
+      "status"
+    ],
+    "Deleted": false,
+    "Item": {
+      "comments": 1,
+      "created": "2026-01-14T10:00:00.000+0000",
+      "id": "10208",
+      "key": "KEL-18",
+      "labels": [],
+      "project_id": "10000",
+      "resolution": "Won't Do",
+      "status": "Done",
+      "status_category": "done",
+      "summary": "Closed with a comment",
+      "updated": "2026-01-15T10:07:00.000+0000",
+      "url": "https://kelso-test.atlassian.net/browse/KEL-18"
+    },
+    "Subject": {
+      "ID": "10208",
+      "Title": "Closed with a comment",
+      "Type": "atlassian.jira.issue",
+      "URL": "https://kelso-test.atlassian.net/browse/KEL-18"
+    },
+    "Time": "2026-01-15T10:07:00Z",
+    "Type": "issue.closed",
+    "Variant": "",
+    "Version": "2026-01-15T10:07:00.000+0000"
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "created": "2026-01-14T10:00:00.000+0000",
+      "id": "10209",
+      "key": "KEL-19",
+      "labels": [],
+      "project_id": "10000",
+      "status": "To Do",
+      "status_category": "new",
+      "summary": "Updated with no record",
+      "updated": "2026-01-15T10:08:00.000+0000",
+      "url": "https://kelso-test.atlassian.net/browse/KEL-19"
+    },
+    "Subject": {
+      "ID": "10209",
+      "Title": "Updated with no record",
+      "Type": "atlassian.jira.issue",
+      "URL": "https://kelso-test.atlassian.net/browse/KEL-19"
+    },
+    "Time": "2026-01-15T10:08:00Z",
+    "Type": "issue.updated",
+    "Variant": "",
+    "Version": "2026-01-15T10:08:00.000+0000"
+  }
+]

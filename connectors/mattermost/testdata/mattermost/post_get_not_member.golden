@@ -1,0 +1,33 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000005",
+    "post_id": "kelsopost00000000000000009"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "You do not have the appropriate permissions.",
+    "status": 403
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000005",
+    "post_id": "kelsopost00000000000000009"
+  },
+  "op": "mattermost.post.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 403,
+      "url": "https://chat.mattermost.test/api/v4/posts/kelsopost00000000000000009"
+    }
+  ],
+  "summary": "Read post kelsopost00000000000000009 in Mattermost channel kelsochan00000000000000005",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000005"
+    ],
+    "post_id": [
+      "kelsopost00000000000000009"
+    ]
+  }
+}

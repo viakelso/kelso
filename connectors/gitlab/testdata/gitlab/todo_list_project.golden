@@ -1,0 +1,49 @@
+{
+  "args": {
+    "action": "review_requested",
+    "project": 45,
+    "state": "done"
+  },
+  "input": {
+    "action": "review_requested",
+    "project": 45,
+    "state": "done"
+  },
+  "op": "gitlab.todo.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "action": "review_requested",
+          "author": "alice-dev",
+          "created_at": "2026-01-14T09:00:00.000Z",
+          "id": 8003,
+          "project_id": 45,
+          "state": "done",
+          "target": {
+            "id": 6101,
+            "iid": 1,
+            "state": "opened",
+            "title": "Paginate the export endpoint"
+          },
+          "target_type": "MergeRequest",
+          "updated_at": "2026-01-15T09:30:00.000Z"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/todos?action=review_requested&per_page=20&project_id=45&state=done"
+    }
+  ],
+  "summary": "List the GitLab account's to-dos (state done, project 45, action review_requested)",
+  "targets": {
+    "project": [
+      "45"
+    ]
+  }
+}

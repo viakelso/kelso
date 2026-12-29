@@ -1,0 +1,648 @@
+package tokens
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/authn"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
+)
+
+// accessClaims are the claims of an access token (RFC 9068; 05 Access tokens).
+type accessClaims struct {
+	Iss      string      `json:"iss"`
+	Sub      string      `json:"sub"`
+	Aud      string      `json:"aud"`
+	Exp      int64       `json:"exp"`
+	Iat      int64       `json:"iat"`
+	Jti      string      `json:"jti"`
+	ClientID string      `json:"client_id,omitempty"`
+	Scope    string      `json:"scope"`
+	Cnf      *cnfClaim   `json:"cnf,omitempty"`
+	Act      *actClaim   `json:"act,omitempty"`
+	Kelso    kelsoClaims `json:"kelso"`
+}
+
+type cnfClaim struct {
+	JKT string `json:"jkt"`
+}
+
+// actClaim nests from the immediate actor outward (RFC 8693 §4.1).
+type actClaim struct {
+	Sub string    `json:"sub"`
+	Act *actClaim `json:"act,omitempty"`
+}
+
+type kelsoClaims struct {
+	Wsp  string `json:"wsp"`
+	Lvl  string `json:"lvl"`
+	Fam  string `json:"fam"`
+	Wsid string `json:"wsid,omitempty"`
+	Cv   int32  `json:"cv"`
+}
+
+const accessTyp = "at+jwt"
+
+// actOf builds the act claim of a chain (root first): the actors above the leaf, immediate actor outermost.
+func actOf(chain []core.PrincipalID) *actClaim {
+	var act *actClaim
+	for i := 0; i < len(chain)-1; i++ {
+		act = &actClaim{Sub: string(chain[i]), Act: act}
+	}
+	return act
+}
+
+// chainOfAct rebuilds the chain (root first) from sub and act, or nil if act is deeper than MaxChainLen.
+func chainOfAct(sub string, act *actClaim) []core.PrincipalID {
+	out := []core.PrincipalID{core.PrincipalID(sub)}
+	for a := act; a != nil; a = a.Act {
+		if len(out) >= MaxChainLen {
+			return nil
+		}
+		out = append(out, core.PrincipalID(a.Sub))
+	}
+	slices.Reverse(out)
+	return out
+}
+
+// issue describes an access token to sign for a family.
+type issue struct {
+	wsp      ids.WorkspaceID
+	family   string
+	chain    []core.PrincipalID
+	aud      string
+	scopes   []string
+	level    core.Level
+	wsid     string
+	cv       int32
+	jkt      string // "" for a bearer token
+	clientID string
+	notAfter *time.Time
+	ttl      time.Duration
+}
+
+// mintAccess signs an access token. Its lifetime is ttl, capped by the family's ceiling.
+func (s *Service) mintAccess(ctx context.Context, in issue) (token string, expiresIn int, err error) {
+	now := s.now()
+	exp := minTime(now.Add(in.ttl), in.notAfter)
+	if !exp.After(now) {
+		return "", 0, kelso.New(problem.Unauthenticated, "expired")
+	}
+	c := accessClaims{
+		Iss: s.issuer, Sub: string(in.chain[len(in.chain)-1]), Aud: in.aud, Exp: exp.Unix(), Iat: now.Unix(),
+		Jti: ids.New("at_"), ClientID: in.clientID, Scope: strings.Join(in.scopes, " "), Act: actOf(in.chain),
+		Kelso: kelsoClaims{Wsp: string(in.wsp), Lvl: string(in.level), Fam: in.family, Wsid: in.wsid, Cv: in.cv},
+	}
+	if in.jkt != "" {
+		c.Cnf = &cnfClaim{JKT: in.jkt}
+	}
+	tok, err := s.sign(ctx, in.wsp, accessTyp, c)
+	if err != nil {
+		return "", 0, err
+	}
+	return tok, int(exp.Sub(now) / time.Second), nil
+}
+
+var errAccess = kelso.New(problem.Unauthenticated, "")
+
+// parseAccess verifies an access token's signature, issuer and shape. It doesn't check expiry, audience or the
+// family: callers do, as their use requires.
+func (s *Service) parseAccess(ctx context.Context, token string) (accessClaims, error) {
+	j, err := parseJWS(token)
+	if err != nil {
+		return accessClaims{}, errAccess
+	}
+	if !strings.EqualFold(j.header.Typ, accessTyp) && !strings.EqualFold(j.header.Typ, "application/"+accessTyp) {
+		return accessClaims{}, errAccess
+	}
+	if j.header.Kid == "" || len(j.header.Kid) > 64 || j.header.JWK != nil {
+		return accessClaims{}, errAccess
+	}
+	var c accessClaims
+	if err := strictJSON(j.payload, &c); err != nil {
+		return accessClaims{}, errAccess
+	}
+	wsp := ids.WorkspaceID(c.Kelso.Wsp)
+	if ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
+		return accessClaims{}, errAccess
+	}
+	key, fresh, err := s.verifier(ctx, wsp, j.header.Kid)
+	if err != nil {
+		if errors.Is(err, errJWSSig) {
+			return accessClaims{}, errAccess
+		}
+		return accessClaims{}, kelso.Wrap(problem.Internal, err, "")
+	}
+	if err := j.verify(key); err != nil {
+		return accessClaims{}, errAccess
+	}
+	s.vkeys.store(wsp, fresh)
+	if c.Iss != s.issuer || ids.Check(ids.PrefixFamily, c.Kelso.Fam) != nil || c.Jti == "" {
+		return accessClaims{}, errAccess
+	}
+	chain := chainOfAct(c.Sub, c.Act)
+	if chain == nil {
+		return accessClaims{}, errAccess
+	}
+	for _, id := range chain {
+		if id.Kind() == "" {
+			return accessClaims{}, errAccess
+		}
+	}
+	if c.Cnf != nil && !validJKT(c.Cnf.JKT) {
+		return accessClaims{}, errAccess
+	}
+	return c, nil
+}
+
+// checkLive checks expiry and issue time.
+func (s *Service) checkLive(c accessClaims) error {
+	now := s.now()
+	if now.Unix() >= c.Exp || c.Iat > now.Add(proofFutureMax).Unix() {
+		return kelso.New(problem.Unauthenticated, "expired")
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Lineage
+// ---------------------------------------------------------------------------------------------------------------
+
+// lineage is a verified family chain.
+type lineage struct {
+	wsp      ids.WorkspaceID
+	fams     []store.GetTokenFamilyChainRow // leaf first
+	chain    []core.PrincipalID             // root first
+	root     core.UserID
+	eff      constraintSet
+	scopes   []string
+	notAfter *time.Time // the earliest ceiling in the chain
+}
+
+func (l *lineage) leaf() store.GetTokenFamilyChainRow { return l.fams[0] }
+
+// app returns the registered app the lineage acts with: the nearest family's app_id ("" for none).
+func (l *lineage) app() core.AppID {
+	for _, f := range l.fams {
+		if f.AppID != nil {
+			return core.AppID(*f.AppID)
+		}
+	}
+	return ""
+}
+
+func (l *lineage) leafKind() ids.PrincipalKind { return core.PrincipalID(l.leaf().PrincipalID).Kind() }
+
+// familyIDs returns the ids of every family in the lineage.
+func (l *lineage) familyIDs() []string {
+	out := make([]string, len(l.fams))
+	for i, f := range l.fams {
+		out[i] = f.ID
+	}
+	return out
+}
+
+var (
+	errRevoked = kelso.New(problem.Unauthenticated, "revoked")
+	errExpired = kelso.New(problem.Unauthenticated, "expired")
+	// errNothingLeft is a lineage whose effective constraints allow nothing.
+	errNothingLeft = kelso.New(problem.Unauthenticated, "constraints allow nothing")
+)
+
+// loadLineage reads a family and its ancestors and checks every member: not revoked, not past its idle expiry or
+// its ceiling, its principal and the root user active, one root throughout, and a chain that ends at a root family.
+// A missing ancestor, a parent cycle or an over-long chain fails closed (revoked).
+func (s *Service) loadLineage(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, fam string) (*lineage, error) {
+	rows, err := q.GetTokenFamilyChain(ctx, string(wsp), fam)
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	if len(rows) == 0 {
+		return nil, errRevoked
+	}
+	now := s.now()
+	root := deref(rows[0].RootPrincipalID)
+	if core.PrincipalID(root).Kind() != ids.KindUser {
+		return nil, errRevoked
+	}
+	l := &lineage{wsp: wsp, fams: rows, root: core.UserID(root)}
+	for i, f := range rows {
+		if int(f.Hop) != i || deref(f.RootPrincipalID) != root {
+			return nil, errRevoked
+		}
+		last := i == len(rows)-1
+		if last != (f.ParentFamilyID == nil) || (!last && *f.ParentFamilyID != rows[i+1].ID) {
+			return nil, errRevoked
+		}
+		if f.RevokedAt != nil || f.PrincipalStatus != "active" || f.RootStatus != "active" {
+			return nil, errRevoked
+		}
+		if !now.Before(f.ExpiresAt) || (f.NotAfter != nil && !now.Before(*f.NotAfter)) {
+			return nil, errExpired
+		}
+		var cs constraintSet
+		if err := json.Unmarshal(f.Constraints, &cs); err != nil {
+			return nil, errRevoked
+		}
+		if i == 0 {
+			l.eff, l.scopes = cs, f.Scopes
+		} else {
+			l.eff, l.scopes = intersect(l.eff, cs), intersectScopes(l.scopes, f.Scopes)
+		}
+		if f.NotAfter != nil && (l.notAfter == nil || f.NotAfter.Before(*l.notAfter)) {
+			t := *f.NotAfter
+			l.notAfter = &t
+		}
+	}
+	if len(rows) > MaxChainLen {
+		return nil, errRevoked
+	}
+	// The chain: the root user, then each family's principal from the rootmost family down, without repeats.
+	l.chain = []core.PrincipalID{core.PrincipalID(root)}
+	for i := len(rows) - 1; i >= 0; i-- {
+		p := core.PrincipalID(rows[i].PrincipalID)
+		if p != l.chain[len(l.chain)-1] {
+			if slices.Contains(l.chain, p) {
+				return nil, errRevoked
+			}
+			l.chain = append(l.chain, p)
+		}
+	}
+	if len(l.chain) > MaxChainLen {
+		return nil, errRevoked
+	}
+	// The intersection along the chain allows nothing (an ancestor was narrowed away from this family): the
+	// family can't do anything, and core.Constraints can't say so, so it is refused like a revoked one.
+	if l.eff.empty() {
+		return nil, errNothingLeft
+	}
+	return l, nil
+}
+
+// tokenMatchesFamily reports whether an access token is its family's: same subject, chain, level, session and key.
+func tokenMatchesFamily(c accessClaims, l *lineage) bool {
+	leaf := l.leaf()
+	return c.Sub == leaf.PrincipalID && slices.Equal(chainOfAct(c.Sub, c.Act), l.chain) && c.Kelso.Lvl == leaf.Level &&
+		c.Kelso.Wsid == deref(leaf.Wsid) && (c.Cnf == nil) == (leaf.DpopJkt == nil) &&
+		(c.Cnf == nil || c.Cnf.JKT == *leaf.DpopJkt)
+}
+
+// sessionUsable checks a work session for use by a lineage: open, inside its lifetime and idle limit, and rooted at
+// the same user.
+func (s *Service) sessionUsable(ws store.WorkSession, root core.UserID) bool {
+	now := s.now()
+	return ws.ClosedAt == nil && now.Before(ws.ExpiresAt) && now.Before(ws.LastActiveAt.Add(s.cfg.SessionIdle)) &&
+		ws.RootPrincipalID == string(root)
+}
+
+// userBound returns the workspace role names of user and the scopes a token family rooted at them may hold: what
+// those roles allow (05 rule 1). Connection-scoped roles act through connection membership, not scopes.
+func userBound(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, user string) (names, scopes []string, err error) {
+	roles, err := q.ListUserRoles(ctx, string(wsp), user)
+	if err != nil {
+		return nil, nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	var perms []string
+	for _, r := range roles {
+		if r.Scope != "workspace" {
+			continue
+		}
+		if !slices.Contains(names, r.Name) {
+			names = append(names, r.Name)
+		}
+		perms = append(perms, r.Permissions...)
+	}
+	return names, authn.TokenScopesFor(perms), nil
+}
+
+// withinRoles bounds a lineage's scopes by what its root user's roles allow now, as principalOf does, so that a
+// token minted from it (refresh, exchange) never carries a scope the user lost (05 rule 1).
+func (l *lineage) withinRoles(ctx context.Context, q *store.Queries) error {
+	_, bound, err := userBound(ctx, q, l.wsp, string(l.root))
+	if err != nil {
+		return err
+	}
+	l.scopes = intersectScopes(l.scopes, bound)
+	return nil
+}
+
+// principalOf builds the principal of a verified lineage. Its scopes are the lineage's, bounded by what the root
+// user's roles allow now: a role taken away narrows every token of theirs on its next use.
+func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage) (core.Principal, error) {
+	leaf := l.leaf()
+	names, bound, err := userBound(ctx, q, l.wsp, string(l.root))
+	if err != nil {
+		return core.Principal{}, err
+	}
+	p := core.Principal{
+		Workspace:   l.wsp,
+		ID:          core.PrincipalID(leaf.PrincipalID),
+		Kind:        core.PrincipalID(leaf.PrincipalID).Kind(),
+		Level:       core.Level(leaf.Level),
+		Roles:       names,
+		Scopes:      intersectScopes(l.scopes, bound),
+		Chain:       core.Chain{IDs: slices.Clone(l.chain)},
+		Family:      core.FamilyID(leaf.ID),
+		Session:     core.SessionID(deref(leaf.Wsid)),
+		ClientID:    deref(leaf.ClientID),
+		App:         string(l.app()),
+		DPoP:        leaf.DpopJkt != nil,
+		Constraints: l.eff.toCore(s.now(), l.notAfter),
+	}
+	if leaf.AuthTime != nil {
+		p.AuthTime = *leaf.AuthTime
+	}
+	return p, nil
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// core.TokenService
+// ---------------------------------------------------------------------------------------------------------------
+
+// VerifyAccess implements core.TokenService: the signature, issuer, audience and lifetime of the access token, its
+// DPoP binding (RFC 9449 §7: htm, htu, ath, jti replay, nonce), then the family chain (revocation is immediate:
+// it's read on every call), the work session, and the effective constraints and scopes along the chain.
+func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (core.Principal, error) {
+	c, err := s.parseAccess(ctx, req.Token)
+	if err != nil {
+		return core.Principal{}, err
+	}
+	if err := s.checkLive(c); err != nil {
+		return core.Principal{}, err
+	}
+	aud, ok := s.audience(req.Resource)
+	if !ok || c.Aud != aud {
+		return core.Principal{}, kelso.New(problem.Unauthenticated, "audience")
+	}
+	wsp := ids.WorkspaceID(c.Kelso.Wsp)
+	scheme := strings.ToLower(req.Scheme)
+	switch {
+	case c.Cnf != nil:
+		// A DPoP-bound token is accepted only with the DPoP scheme and a proof by its key (no downgrade to Bearer).
+		if scheme != "dpop" || req.DPoP == "" {
+			return core.Principal{}, kelso.New(problem.InvalidDPoP, "proof required")
+		}
+		pr, err := s.verifyProof(ctx, proofInput{wsp: wsp, proof: req.DPoP, method: req.Method, url: req.URL, accessToken: req.Token})
+		if err != nil {
+			return core.Principal{}, dpopKelsoErr(err)
+		}
+		if pr.jkt != c.Cnf.JKT {
+			return core.Principal{}, kelso.New(problem.InvalidDPoP, "key mismatch")
+		}
+		if err := s.spend(&pr); err != nil {
+			return core.Principal{}, dpopKelsoErr(err)
+		}
+	case scheme != "bearer":
+		return core.Principal{}, kelso.New(problem.InvalidDPoP, "token is not DPoP-bound")
+	}
+	var p core.Principal
+	err = s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		l, err := s.loadLineage(ctx, q, wsp, c.Kelso.Fam)
+		if err != nil {
+			return err
+		}
+		leaf := l.leaf()
+		if !tokenMatchesFamily(c, l) {
+			return errRevoked
+		}
+		if leaf.Wsid != nil {
+			ws, err := q.GetWorkSession(ctx, string(wsp), *leaf.Wsid)
+			if err != nil {
+				if store.IsNotFound(err) {
+					return errRevoked
+				}
+				return kelso.Wrap(problem.Internal, err, "")
+			}
+			if !s.sessionUsable(ws, l.root) {
+				return kelso.New(problem.Unauthenticated, "session ended")
+			}
+			now := s.now()
+			if err := q.TouchWorkSession(ctx, now, string(wsp), ws.ID, now.Add(-sessionTouchMin)); err != nil {
+				return kelso.Wrap(problem.Internal, err, "")
+			}
+		}
+		p, err = s.principalOf(ctx, q, l)
+		if err != nil {
+			return err
+		}
+		// The token's scope can be narrower than the family's (refresh with a narrower scope), never wider.
+		p.Scopes = intersectScopes(p.Scopes, strings.Fields(c.Scope))
+		// ip_allow: an unknown address never passes a restricted family.
+		if len(p.Constraints.IPAllow) > 0 && (!req.ClientAddr.IsValid() || !IPAllowed(p.Constraints, req.ClientAddr)) {
+			return kelso.New(problem.PolicyDenied, "client address outside ip_allow")
+		}
+		return nil
+	})
+	if err != nil {
+		return core.Principal{}, asKelso(err)
+	}
+	return p, nil
+}
+
+func asKelso(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ke *kelso.Error
+	if errors.As(err, &ke) {
+		return ke
+	}
+	return kelso.Wrap(problem.Internal, err, "")
+}
+
+func dpopKelsoErr(err error) error {
+	switch {
+	case errors.Is(err, errUseNonce):
+		return kelso.New(problem.InvalidDPoP, "use_dpop_nonce")
+	case errors.Is(err, errReplay):
+		return kelso.New(problem.InvalidDPoP, "replayed")
+	case errors.Is(err, errProof):
+		return kelso.New(problem.InvalidDPoP, "")
+	}
+	return kelso.Wrap(problem.Internal, err, "")
+}
+
+// scopeFor is the scope a descriptor's action needs (05 Scopes): ops:read for read ops, ops:write for every other op
+// (an unknown kind counts as a write), and the raw doors' own scopes, whatever op class a raw request has. MCP tool
+// calls are left to the caller.
+func scopeFor(d core.Descriptor) string {
+	switch {
+	case d.Tier == core.TierHTTP:
+		return core.ScopeHTTPRaw
+	case d.Tier == core.TierGraphQL:
+		return core.ScopeGraphQLRaw
+	case d.Op != nil && d.Op.Kind == "read":
+		return core.ScopeOpsRead
+	case d.Op != nil:
+		return core.ScopeOpsWrite
+	case d.HTTP != nil:
+		return core.ScopeHTTPRaw
+	case d.GraphQL != nil:
+		return core.ScopeGraphQLRaw
+	}
+	return ""
+}
+
+// CheckLineage implements core.TokenService: at approval execution (08 rule 3) the family and every ancestor must
+// still be valid, and the stored request must still be inside the family's current effective constraints. It
+// returns the requester with the session's current taint (read by the caller through the descriptor).
+func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family core.FamilyID, d core.Descriptor) (core.Principal, error) {
+	var p core.Principal
+	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		l, err := s.loadLineage(ctx, q, wsp, string(family))
+		if err != nil {
+			return err
+		}
+		p, err = s.principalOf(ctx, q, l)
+		if err != nil {
+			return err
+		}
+		if !ConnectionAllowed(p.Constraints, d.Connection.ID, d.Connection.Label) {
+			return kelso.New(problem.PolicyDenied, "constraints: connection")
+		}
+		switch {
+		case d.Tier == core.TierHTTP || d.Tier == core.TierGraphQL:
+			// A raw request is the tier's grant op to a token's constraints (catalog.RawConnection), whatever class it has.
+			if !OpAllowed(p.Constraints, string(d.Tier)+".raw", 0) {
+				return kelso.New(problem.PolicyDenied, "constraints: op")
+			}
+		case d.Op != nil && !OpAllowed(p.Constraints, d.Op.ID, d.Op.Version):
+			return kelso.New(problem.PolicyDenied, "constraints: op")
+		}
+		// The family may have been narrowed since the request: its scopes must still cover the action.
+		if sc := scopeFor(d); sc != "" && !slices.Contains(p.Scopes, sc) {
+			return kelso.New(problem.InsufficientScope, sc)
+		}
+		if p.Session != "" {
+			ws, err := q.GetWorkSession(ctx, string(wsp), string(p.Session))
+			if err != nil {
+				if store.IsNotFound(err) {
+					return errRevoked
+				}
+				return kelso.Wrap(problem.Internal, err, "")
+			}
+			if !s.sessionUsable(ws, l.root) {
+				return kelso.New(problem.Unauthenticated, "session ended")
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return core.Principal{}, asKelso(err)
+	}
+	return p, nil
+}
+
+// RevokeFamily implements core.TokenService: the family and its subtree are revoked in one statement, the sessions
+// they created end, and the next verification of any of their tokens fails on every gateway instance.
+func (s *Service) RevokeFamily(ctx context.Context, wsp core.WorkspaceID, family core.FamilyID, reason string) error {
+	if ids.Check(ids.PrefixFamily, string(family)) != nil {
+		return kelso.New(problem.NotFound, "family")
+	}
+	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		_, err := s.revokeTree(ctx, q, wsp, string(family), reason)
+		return err
+	})
+	return asKelso(err)
+}
+
+// revokeTree revokes a family subtree, closes the sessions those families created, and writes the audit entry.
+func (s *Service) revokeTree(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, family, reason string) ([]string, error) {
+	reason = safeReason(reason)
+	now := s.now()
+	revoked, err := q.RevokeTokenFamilyTree(ctx, &now, &reason, string(wsp), family)
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	return revoked, s.afterRevoke(ctx, q, wsp, revoked, reason)
+}
+
+func (s *Service) afterRevoke(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, revoked []string, reason string) error {
+	return audit.FamiliesRevoked(ctx, q, s.audit, wsp, s.now(), revoked, reason)
+}
+
+// safeReason keeps a revocation reason short and printable: it is stored and audited, and reasons come from code,
+// not from users, but a caller could pass anything.
+func safeReason(r string) string {
+	if len(r) > 64 {
+		r = r[:64]
+	}
+	return strings.Map(func(c rune) rune {
+		if c < 0x20 || c > 0x7e {
+			return '?'
+		}
+		return c
+	}, r)
+}
+
+// NarrowFamily narrows a family's own constraints and scopes in place (05 Act chains: "cv is the constraints
+// version, so a narrowing takes effect at once"). It never widens: req and scopes must be inside the family's
+// current set (nil scopes keep them). Descendants narrow with it at their next verification, because effective
+// rights are recomputed along the chain on every use.
+func (s *Service) NarrowFamily(ctx context.Context, wsp core.WorkspaceID, family core.FamilyID, req ConstraintRequest, scopes []string) error {
+	if ids.Check(ids.PrefixFamily, string(family)) != nil {
+		return kelso.New(problem.NotFound, "family")
+	}
+	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		f, err := q.GetTokenFamily(ctx, string(wsp), string(family))
+		if err != nil {
+			if store.IsNotFound(err) {
+				return kelso.New(problem.NotFound, "family")
+			}
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		var cur constraintSet
+		if err := json.Unmarshal(f.Constraints, &cur); err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		next, err := narrow(cur, req)
+		if err != nil {
+			return kelso.New(problem.InvalidInput, "constraints: "+fieldOf(err))
+		}
+		// Narrowing to nothing along the chain is a revocation in disguise: refuse it, the caller revokes instead.
+		l, err := s.loadLineage(ctx, q, wsp, f.ID)
+		if err != nil {
+			return err
+		}
+		if next.empty() || intersect(l.eff, next).empty() {
+			return kelso.New(problem.InvalidInput, "constraints: nothing left; revoke the family instead")
+		}
+		if req.TTL != 0 {
+			return kelso.New(problem.InvalidInput, "constraints: ttl")
+		}
+		if scopes == nil {
+			scopes = f.Scopes
+		} else {
+			// Narrowed to what the family holds and its root user's roles still allow.
+			_, bound, err := userBound(ctx, q, wsp, deref(f.RootPrincipalID))
+			if err != nil {
+				return err
+			}
+			if !subsetScopes(scopes, intersectScopes(f.Scopes, bound)) {
+				return kelso.New(problem.InsufficientScope, "scopes")
+			}
+		}
+		raw, err := json.Marshal(next)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		n, err := q.NarrowTokenFamily(ctx, raw, scopes, string(wsp), f.ID)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		if n == 0 {
+			return kelso.New(problem.NotFound, "family")
+		}
+		return s.appendAudit(ctx, q, wsp, "token.family_narrowed", map[string]any{"family": f.ID, "scopes": scopes})
+	})
+	return asKelso(err)
+}

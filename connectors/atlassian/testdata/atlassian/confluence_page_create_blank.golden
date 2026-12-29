@@ -1,0 +1,50 @@
+{
+  "args": {
+    "body": "   ",
+    "space": "98305",
+    "title": "Blank"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "title and body must not be blank"
+  },
+  "input": {
+    "body": "   ",
+    "space": "98305",
+    "title": "Blank"
+  },
+  "op": "atlassian.confluence.page.create@1",
+  "preview": {
+    "after": "   ",
+    "risk_notes": [
+      "Published at once: visible to everyone who can view the space, and Confluence notifies the space's watchers.",
+      "The body is Confluence storage format (XHTML): its links and images point wherever it says, and user mentions notify those people."
+    ],
+    "text": "Create page \"Blank\" in space \"Engineering\" (\"ENG\", 98305), under the space's homepage, page \"Engineering home\" (1001)"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/spaces/98305?description-format=plain"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1001"
+    }
+  ],
+  "summary": "Create Confluence page \"Blank\" in space 98305",
+  "targets": {
+    "space": [
+      "98305"
+    ]
+  }
+}

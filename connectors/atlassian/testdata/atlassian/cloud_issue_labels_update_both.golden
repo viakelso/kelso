@@ -1,0 +1,57 @@
+{
+  "args": {
+    "add": [
+      "x"
+    ],
+    "issue": "10101",
+    "project": "10000",
+    "remove": [
+      "x"
+    ]
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "labels: a label can't be both added and removed"
+  },
+  "input": {
+    "add": [
+      "x"
+    ],
+    "issue": "10101",
+    "project": "10000",
+    "remove": [
+      "x"
+    ]
+  },
+  "op": "atlassian.jira.issue.labels.update@1",
+  "preview": {
+    "before": "\"board\" \"p1\"",
+    "text": "Labels of KEL-1 \"Crash on start when the config is empty\" (issue 10101 in project KEL, 10000)\nAdd: x\nRemove: x"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent"
+    }
+  ],
+  "summary": "Update labels of Jira issue 10101 in project 10000: +x -x",
+  "targets": {
+    "add": [
+      "x"
+    ],
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10000"
+    ],
+    "remove": [
+      "x"
+    ]
+  }
+}

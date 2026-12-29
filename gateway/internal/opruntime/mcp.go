@@ -1,0 +1,191 @@
+package opruntime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// runMCP sends an allowed (or approved) call of a vendor MCP tool, or a listing of the tools, as one mcp action to
+// the broker (tier 2r; 31 Custom MCP servers). The broker is the MCP client: it opens the session, checks the
+// tool's definition still hashes to the grant's tdh and calls it. The output is the broker's answer after its leak
+// scan: {"result": …} or {"error": …} for a call, {"tools": […]} for a listing.
+func (r *Runtime) runMCP(ctx context.Context, call core.RunRequest) (core.RunResult, error) {
+	d := call.Descriptor
+	switch call.Decision.Outcome {
+	case core.OutcomeAllow, core.OutcomeAsk, core.OutcomeAskJudge:
+	default:
+		return core.RunResult{}, kelso.New(problem.PolicyDenied, "")
+	}
+	if call.Decision.Outcome != core.OutcomeAllow && call.Approval == "" {
+		return core.RunResult{}, kelso.New(problem.PolicyDenied, "not approved")
+	}
+	mc := call.MCP
+	if d.Op == nil || len(d.Principal.Chain.IDs) == 0 || len(mc.TDH) != 32 || len(mc.AH) != 32 {
+		return core.RunResult{}, kelso.New(problem.Internal, "tool call without a class")
+	}
+	conn, m, _, err := r.rawEntry(ctx, d.Workspace, d.Connection.ID)
+	if err != nil {
+		return core.RunResult{}, err
+	}
+	if m.MCP == nil {
+		return core.RunResult{}, kelso.New(problem.NotFound, "the connector has no MCP server")
+	}
+	brk := call.Broker
+	if brk == "" {
+		if brk, err = r.cfg.Router.Pick(ctx, d.Workspace, conn.Ref.ID); err != nil {
+			return core.RunResult{}, err
+		}
+	}
+	signer, err := r.cfg.Signer.GrantSigner(ctx, d.Workspace)
+	if err != nil {
+		return core.RunResult{}, kelso.Wrap(problem.Internal, err, "")
+	}
+	chainIDs := make([]string, len(d.Principal.Chain.IDs))
+	for i, id := range d.Principal.Chain.IDs {
+		chainIDs[i] = string(id)
+	}
+	ch, err := grant.ChainHash(chainIDs...)
+	if err != nil {
+		return core.RunResult{}, kelso.Wrap(problem.Internal, err, "chain")
+	}
+	rc := &runCtx{
+		describeCtx: describeCtx{Context: ctx, conn: kitConnection(conn), now: r.cfg.Clock.Now()},
+		rt:          r, call: call, conn: conn, m: m, broker: brk, signer: signer,
+		chain: grant.Chain{Root: chainIDs[0], Leaf: chainIDs[len(chainIDs)-1], H: ch},
+	}
+	// The broker checks egress against the class kind and refuses a read grant for a tool its manifest classes
+	// as a write; an unknown tool is a write.
+	egress := d.Op.Kind
+	out, err := rc.sendMCP(&brokerv1.McpCall{Server: m.ID, Tool: mc.Tool, Arguments: mc.Arguments,
+		ToolDefinitionHash: mc.TDH, Egress: egress}, mc.AH)
+	grants, receipts := rc.executions()
+	res := core.RunResult{Grants: grants, Receipts: receipts, Broker: brk, Status: rc.status}
+	if err != nil {
+		slot := m.MCPSignInSlot() // the server's own sign-in, where it has one: what fills the empty slot
+		if slot == "" {
+			slot = m.MCPSlot()
+		}
+		return res, emptySlot(ErrorFor(err), conn.Ref.Label, slot)
+	}
+	res.Output = out
+	if mc.Tool != manifest.ToolsList {
+		res.Output = r.checkMCPBinaries(ctx, d, out)
+	}
+	return res, nil
+}
+
+// emptySlot names what to do about a refusal for an empty credential slot (credential_missing): the connection's MCP
+// server takes a credential no one has put in yet, so retrying is pointless and only an admin fills it.
+func emptySlot(err error, label, slot string) error {
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Refusal != grant.RefusalCredentialMissing {
+		return err
+	}
+	return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Detail: "the " + slot + " credential slot of connection " +
+		label + " is empty: an admin signs in to the MCP server (kelso connections oauth " + label + " --slot " + slot +
+		") or puts its token in (kelso connections credential " + label + " --slot " + slot +
+		"), or does either on the connection's page in the admin"}
+}
+
+// checkMCPBinaries runs the files tier's binary check on the binaries of a tool's answer (manifest.MCPAnswerEncoded:
+// every blob, the data of image and audio content or of a block with a mimeType), as on a raw response's encoded
+// fields (checkEncoded): text the check decodes is screened, a binary the files rules refuse is emptied and named in the answer's withheld_fields with the
+// problem code, and one they let through is left for the content filter, which withholds it under a never_pass lock
+// and otherwise lists it unscreened (the session's taint goes high). With no files policy the filter alone decides.
+func (r *Runtime) checkMCPBinaries(ctx context.Context, d core.Descriptor, out []byte) []byte {
+	f := r.cfg.Files
+	if f == nil || f.Policy == nil {
+		return out
+	}
+	check := func(mt string, b []byte) (string, bool, error) {
+		return f.Policy.CheckBinary(ctx, d.Workspace, d.Connection, mt, b)
+	}
+	checked, withheld := checkEncoded(out, manifest.MCPAnswerEncoded(), check, "")
+	if len(withheld) == 0 {
+		return checked
+	}
+	var o map[string]json.RawMessage
+	if err := json.Unmarshal(checked, &o); err != nil {
+		return checked
+	}
+	w, err := json.Marshal(withheld)
+	if err != nil {
+		return checked
+	}
+	o["withheld_fields"] = w
+	next, err := json.Marshal(o)
+	if err != nil {
+		return checked
+	}
+	return next
+}
+
+// sendMCP signs a grant for one mcp action and sends it; a refusal or failure becomes the caller's error.
+func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte) ([]byte, error) {
+	wsp := c.call.Descriptor.Workspace
+	if c.call.Approval != "" {
+		if err := c.rt.cfg.Approvals.UseGrant(c, wsp, c.call.Approval); err != nil {
+			return nil, err
+		}
+	}
+	signed, gid, err := c.signAction("", nil, func(act *grant.Action) {
+		*act = grant.Action{K: grant.ActionMCP, Srv: a.GetServer(), Tool: a.GetTool(),
+			TDH: append([]byte(nil), a.GetToolDefinitionHash()...), AH: append([]byte(nil), ah...), Egress: a.GetEgress()}
+	})
+	if err != nil {
+		return nil, err
+	}
+	now := c.rt.cfg.Clock.Now()
+	hold := c.hold()
+	ex := &brokerv1.ExecRequest{ExecId: string(c.call.Call) + ".1", Grant: signed,
+		HoldMs:         uint32(hold.Milliseconds()), //nolint:gosec // G115: approvedHold
+		DeadlineUnixMs: now.Add(c.rt.cfg.Timeout + hold).UnixMilli(), Action: &brokerv1.ExecRequest_Mcp{Mcp: a}}
+	ctx, cancel := context.WithTimeout(c, c.rt.cfg.Timeout+hold)
+	defer cancel()
+	res, err := c.rt.cfg.Router.Execute(ctx, core.ExecRequest{Workspace: wsp, Broker: c.broker, Exec: ex})
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			c.addGrant(gid)
+			return nil, kelso.Wrap(problem.UnknownOutcome, err, "broker timeout")
+		}
+		c.unexecuted(true, nil, nil, nil)
+		return nil, err
+	}
+	c.addGrant(gid)
+	c.unexecuted(false, res.Result, gid, ah)
+	r := res.Result
+	if r == nil {
+		return nil, kelso.New(problem.UnknownOutcome, "no result")
+	}
+	if len(r.GetReceipt()) > 0 {
+		c.receipt(r.GetReceipt(), gid, ah)
+	}
+	switch r.GetStatus() {
+	case brokerv1.ExecResult_OK:
+	case brokerv1.ExecResult_REFUSED:
+		return nil, refusalOf(r)
+	case brokerv1.ExecResult_FAILED:
+		return nil, &kelso.Error{Code: problem.Transient, Detail: "broker: request failed", Refusal: r.GetRefusal()}
+	default:
+		return nil, &kelso.Error{Code: problem.UnknownOutcome, Detail: "broker", Refusal: r.GetRefusal()}
+	}
+	m := r.GetMcp()
+	if m == nil || len(m.GetResult()) == 0 {
+		return nil, kelso.New(problem.UnknownOutcome, "no mcp result")
+	}
+	return m.GetResult(), nil
+}
+
+// MCPManifest returns the manifest of a connection's connector, for its MCP server and tool patterns.
+func (r *Runtime) MCPManifest(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) (*manifest.Manifest, error) {
+	_, m, _, err := r.rawEntry(ctx, wsp, con)
+	return m, err
+}

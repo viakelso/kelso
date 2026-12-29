@@ -1,0 +1,434 @@
+{
+  "description": "The agent catalog's input (24 Discovery; docs/design/36-contracts.md): a catalog as GET /v1/catalog returns it, the profile's connections and aliases and the view's defaults. `kelso catalog` must print exactly agent-catalog.golden from it.",
+  "profile": "home",
+  "folder": "~/src/api",
+  "aliases": {
+    "github": {
+      "oss": "con_3m9qaaaaaaaaaaaaaaaaaaaaaa",
+      "work": "con_7h2kaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "defaults": {
+    "github": "con_3m9qaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "connections": [
+    {
+      "id": "con_7h2kaaaaaaaaaaaaaaaaaaaaaa",
+      "service": "github",
+      "label": "github-work",
+      "identity": "octo-work"
+    },
+    {
+      "id": "con_3m9qaaaaaaaaaaaaaaaaaaaaaa",
+      "service": "github",
+      "label": "github-oss",
+      "identity": "octo"
+    },
+    {
+      "id": "con_jiraaaaaaaaaaaaaaaaaaaaaaa",
+      "service": "atlassian",
+      "label": "jira-main"
+    },
+    {
+      "id": "con_slackaaaaaaaaaaaaaaaaaaaaa",
+      "service": "slack",
+      "label": "slack-main"
+    }
+  ],
+  "catalog": {
+    "ops": [
+      {
+        "id": "github.pull.merge",
+        "version": 1,
+        "hash": "h-github.pull.merge-1",
+        "title": "github.pull.merge",
+        "kind": "write",
+        "risk": 3,
+        "effects": [
+          "irreversible"
+        ],
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "owner",
+            "name",
+            "number"
+          ],
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "number": {
+              "type": "integer"
+            }
+          }
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "connections": [
+          {
+            "connection": "con_7h2kaaaaaaaaaaaaaaaaaaaaaa",
+            "outcome": "allow"
+          },
+          {
+            "connection": "con_3m9qaaaaaaaaaaaaaaaaaaaaaa",
+            "outcome": "allow"
+          }
+        ]
+      },
+      {
+        "id": "github.pull.merge",
+        "version": 2,
+        "hash": "h-github.pull.merge-2",
+        "title": "github.pull.merge",
+        "kind": "write",
+        "risk": 3,
+        "effects": [
+          "irreversible"
+        ],
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "owner",
+            "name",
+            "number",
+            "sha"
+          ],
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "number": {
+              "type": "integer"
+            },
+            "sha": {
+              "type": "string"
+            },
+            "method": {
+              "type": "string",
+              "enum": [
+                "merge",
+                "squash",
+                "rebase"
+              ]
+            }
+          }
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "connections": [
+          {
+            "connection": "con_7h2kaaaaaaaaaaaaaaaaaaaaaa",
+            "outcome": "allow"
+          },
+          {
+            "connection": "con_3m9qaaaaaaaaaaaaaaaaaaaaaa",
+            "outcome": "allow"
+          }
+        ]
+      },
+      {
+        "id": "github.issue.get",
+        "version": 1,
+        "hash": "h-github.issue.get-1",
+        "title": "github.issue.get",
+        "kind": "read",
+        "risk": 1,
+        "effects": [],
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "owner",
+            "name",
+            "number"
+          ],
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "number": {
+              "type": "integer"
+            },
+            "fields": {
+              "type": "string",
+              "enum": [
+                "minimal",
+                "standard",
+                "full"
+              ]
+            }
+          }
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "connections": [
+          {
+            "connection": "con_7h2kaaaaaaaaaaaaaaaaaaaaaa",
+            "outcome": "allow"
+          },
+          {
+            "connection": "con_3m9qaaaaaaaaaaaaaaaaaaaaaa",
+            "outcome": "allow"
+          }
+        ]
+      },
+      {
+        "id": "github.issue.comment.create",
+        "version": 1,
+        "hash": "h-github.issue.comment.create-1",
+        "title": "github.issue.comment.create",
+        "kind": "write",
+        "risk": 2,
+        "effects": [
+          "notify"
+        ],
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "owner",
+            "name",
+            "number",
+            "body"
+          ],
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "number": {
+              "type": "integer"
+            },
+            "body": {
+              "type": "string"
+            }
+          }
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "connections": [
+          {
+            "connection": "con_7h2kaaaaaaaaaaaaaaaaaaaaaa",
+            "outcome": "ask"
+          },
+          {
+            "connection": "con_3m9qaaaaaaaaaaaaaaaaaaaaaa",
+            "outcome": "allow"
+          }
+        ]
+      },
+      {
+        "id": "github.issue.create",
+        "version": 1,
+        "hash": "h-github.issue.create-1",
+        "title": "github.issue.create",
+        "kind": "write",
+        "risk": 2,
+        "effects": [
+          "notify"
+        ],
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "owner",
+            "name",
+            "title"
+          ],
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "body": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "draft": {
+              "type": "boolean"
+            },
+            "milestone": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "connections": [
+          {
+            "connection": "con_7h2kaaaaaaaaaaaaaaaaaaaaaa",
+            "outcome": "deny"
+          },
+          {
+            "connection": "con_3m9qaaaaaaaaaaaaaaaaaaaaaa",
+            "outcome": "deny"
+          }
+        ]
+      },
+      {
+        "id": "atlassian.jira.issue.transition",
+        "version": 1,
+        "hash": "h-atlassian.jira.issue.transition-1",
+        "title": "atlassian.jira.issue.transition",
+        "kind": "write",
+        "risk": 2,
+        "effects": [],
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "key",
+            "to"
+          ],
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          }
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "connections": [
+          {
+            "connection": "con_jiraaaaaaaaaaaaaaaaaaaaaaa",
+            "outcome": "allow"
+          }
+        ]
+      },
+      {
+        "id": "atlassian.jira.issue.search",
+        "version": 1,
+        "hash": "h-atlassian.jira.issue.search-1",
+        "title": "atlassian.jira.issue.search",
+        "kind": "read",
+        "risk": 1,
+        "effects": [],
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "jql"
+          ],
+          "properties": {
+            "jql": {
+              "type": "string"
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "fields": {
+              "type": "object"
+            }
+          }
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "connections": [
+          {
+            "connection": "con_jiraaaaaaaaaaaaaaaaaaaaaaa",
+            "outcome": "allow"
+          }
+        ]
+      },
+      {
+        "id": "slack.chat.post",
+        "version": 1,
+        "hash": "h-slack.chat.post-1",
+        "title": "slack.chat.post",
+        "kind": "write",
+        "risk": 2,
+        "effects": [
+          "notify"
+        ],
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "channel",
+            "text"
+          ],
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "blocks": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "connections": [
+          {
+            "connection": "con_slackaaaaaaaaaaaaaaaaaaaaa",
+            "outcome": "ask"
+          }
+        ]
+      },
+      {
+        "id": "slack.conversations.list",
+        "version": 1,
+        "hash": "h-slack.conversations.list-1",
+        "title": "slack.conversations.list",
+        "kind": "read",
+        "risk": 1,
+        "effects": [],
+        "input_schema": {
+          "type": "object",
+          "required": [],
+          "properties": {}
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "connections": [
+          {
+            "connection": "con_slackaaaaaaaaaaaaaaaaaaaaa",
+            "outcome": "allow"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "args": {
+    "attendees": [],
+    "calendar": "primary",
+    "event": "evreview02"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "kit",
+    "message": "removed_attendees must name exactly the attendees the new list drops: partner@outside.example.net"
+  },
+  "input": {
+    "attendees": [],
+    "calendar": "primary",
+    "event": "evreview02"
+  },
+  "op": "google.calendar.event.update@1",
+  "preview": {
+    "after": "Title: Design review\nWhen: 2026-01-16T14:00:00Z to 2026-01-16T15:00:00Z\n\nAgenda:\n1. Watches\n2. Taint",
+    "before": "Title: Design review\nWhen: 2026-01-16T14:00:00Z to 2026-01-16T15:00:00Z\nAttendees: partner@outside.example.net, alice.tester@example.com\n\nAgenda:\n1. Watches\n2. Taint",
+    "risk_notes": [
+      "Mails the change to 1 attendee(s) as this account; sent mail can't be recalled.",
+      "As the event reads now, the change is refused: removed_attendees must name exactly the attendees the new list drops: partner@outside.example.net.",
+      "Removes partner@outside.example.net; they get a cancellation by mail."
+    ]
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evreview02"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evreview02"
+    }
+  ],
+  "summary": "Change event evreview02 of calendar primary in work: \"–\" – – attendees – removing –",
+  "targets": {
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

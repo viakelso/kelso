@@ -1,0 +1,51 @@
+{
+  "args": {
+    "space": "98305",
+    "text": "release"
+  },
+  "input": {
+    "space": "98305",
+    "text": "release"
+  },
+  "op": "atlassian.confluence.page.search@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "author": {
+            "id": "712020:00000000-0000-4000-8000-000000000002",
+            "name": "Bob Other"
+          },
+          "created": "2026-01-10T09:00:00.000Z",
+          "id": "1002",
+          "space_id": "98305",
+          "space_key": "ENG",
+          "title": "Release process",
+          "updated": "2026-01-13T11:30:00.000Z",
+          "updated_by": {
+            "id": "712020:00000000-0000-4000-8000-000000000001",
+            "name": "Alice Tester"
+          },
+          "version": 5
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/rest/api/content/search?cql=type+%3D+page+AND+space.id+%3D+98305+AND+text+~+%22release%22+ORDER+BY+lastmodified+DESC&expand=space%2Cversion%2Chistory&limit=25"
+    }
+  ],
+  "summary": "Search Confluence pages in space 98305, text \"release\"",
+  "targets": {
+    "space": [
+      "98305"
+    ]
+  }
+}

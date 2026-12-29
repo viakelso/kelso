@@ -1,0 +1,354 @@
+package httpapi_test
+
+import (
+	"context"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/catalog"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/view"
+	sdkview "viakelso.com/kelso/sdk/go/view"
+)
+
+// addConnection adds a github connection to the world; owner "" makes it shared.
+func (w *world) addConnection(label string, owner core.PrincipalID) core.ConnectionID {
+	w.t.Helper()
+	id := core.ConnectionID(ids.New(ids.PrefixConnection))
+	ref := core.ConnectionRef{ID: id, Label: label, Connector: "github", Scope: "shared",
+		Broker: core.BrokerRef{Group: core.BrokerGroupID(ids.New(ids.PrefixBrokerGroup)), Assurance: "none"}}
+	if owner != "" {
+		ref.Scope, ref.Owner = "personal", core.UserID(owner)
+	}
+	w.conns.list = append(w.conns.list, catalog.Connection{Ref: ref, Major: 1, Status: catalog.StatusActive,
+		Config: map[string]string{}})
+	return id
+}
+
+// connectionID is the id of a connection of the world by label.
+func (w *world) connectionID(label string) core.ConnectionID {
+	for _, c := range w.conns.list {
+		if c.Ref.Label == label {
+			return c.Ref.ID
+		}
+	}
+	w.t.Fatalf("no connection %s", label)
+	return ""
+}
+
+func encodeView(t *testing.T, v sdkview.View) string {
+	t.Helper()
+	h, err := v.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+var repoInput = map[string]any{"owner": "acme", "name": "api"}
+
+func callAny(input any, connection string) map[string]any {
+	body := map[string]any{"input": input}
+	if connection != "" {
+		body["connection"] = connection
+	}
+	return body
+}
+
+func wantAccount(t *testing.T, r resp, ref string, by gen.CallAccountChosenBy) gen.CallAccount {
+	t.Helper()
+	if r.code != http.StatusOK && r.code != http.StatusAccepted {
+		t.Fatalf("%d %s", r.code, r.body)
+	}
+	var out struct {
+		Account *gen.CallAccount `json:"account"`
+	}
+	r.json(&out)
+	if out.Account == nil || out.Account.Ref != ref || out.Account.ChosenBy != by || out.Account.Id == "" {
+		t.Fatalf("account in %s, want %s by %s", r.body, ref, by)
+	}
+	return *out.Account
+}
+
+func wantChoices(t *testing.T, r resp, code problem.Code, refs ...string) {
+	t.Helper()
+	pr := r.problem()
+	if pr["code"] != string(code) {
+		t.Fatalf("%d %s, want %s", r.code, r.body, code)
+	}
+	var got []string
+	list, _ := pr["choices"].([]any)
+	for _, c := range list {
+		got = append(got, c.(map[string]any)["ref"].(string))
+	}
+	if strings.Join(got, ",") != strings.Join(refs, ",") {
+		t.Fatalf("%s choices %v, want %v", code, got, refs)
+	}
+}
+
+// POST /v1/ops/{op} with 0, 1 and 2 visible accounts; another user's personal connection is never counted or
+// listed; policy outcomes never count.
+func TestCallOpAnyChoosesTheAccount(t *testing.T) {
+	w := newWorld(t)
+	w.router.Func = okRepo
+	me := w.principal()
+	const path = "/v1/ops/github.repo.get"
+
+	// 1 visible account (another user's personal connection doesn't count): rule 5.
+	other := core.PrincipalID(ids.New(ids.PrefixUser))
+	theirs := w.addConnection("theirs", other)
+	r := w.send(me, http.MethodPost, path, callAny(repoInput, ""))
+	a := wantAccount(t, r, "github@work-github", gen.Only)
+	if a.Id != string(w.connectionID("work-github")) || a.Label == nil || *a.Label != "work-github" {
+		t.Fatalf("account %+v", a)
+	}
+	if !strings.Contains(string(r.body), `"full_name":"acme/api"`) {
+		t.Fatalf("result %s", r.body)
+	}
+
+	// 2 visible accounts: account_ambiguous, the choices without the invisible one, nothing sent.
+	oss := w.addConnection("oss", "")
+	sent := len(w.router.Requests)
+	r = w.send(me, http.MethodPost, path, callAny(repoInput, ""))
+	if r.code != http.StatusConflict {
+		t.Fatalf("%d %s", r.code, r.body)
+	}
+	wantChoices(t, r, problem.AccountAmbiguous, "github@oss", "github@work-github")
+	if strings.Contains(string(r.body), string(theirs)) || strings.Contains(string(r.body), "theirs") {
+		t.Fatalf("an invisible connection is listed: %s", r.body)
+	}
+	if len(w.router.Requests) != sent {
+		t.Fatal("an ambiguous call was sent")
+	}
+
+	// A second account that policy denies still makes the call ambiguous, whichever of the two is denied: policy
+	// never moves a call.
+	for _, denied := range []core.ConnectionID{oss, w.connectionID("work-github")} {
+		w.policy.Func = func(d core.Descriptor, _ core.DecisionContext) core.Decision {
+			if d.Connection.ID == denied {
+				return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"no"}, DenyCode: string(problem.PolicyDenied)}
+			}
+			return core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"yes"}}
+		}
+		r = w.send(me, http.MethodPost, path, callAny(repoInput, ""))
+		wantChoices(t, r, problem.AccountAmbiguous, "github@oss", "github@work-github")
+		// Named, the denied one is refused visibly, never switched.
+		r = w.send(me, http.MethodPost, path, callAny(repoInput, string(denied)))
+		if r.problem()["code"] != string(problem.PolicyDenied) {
+			t.Fatalf("denied account: %d %s", r.code, r.body)
+		}
+	}
+	w.policy.Func = nil
+
+	// Rule 1: the body names it, by label or id.
+	wantAccount(t, w.send(me, http.MethodPost, path, callAny(repoInput, "oss")), "github@oss", gen.Explicit)
+	wantAccount(t, w.send(me, http.MethodPost, path, callAny(repoInput, string(oss))), "github@oss", gen.Explicit)
+	// An invisible or unknown connection is account_unknown with the choices, never a fallback.
+	for _, named := range []string{string(theirs), "theirs", "nope"} {
+		r = w.send(me, http.MethodPost, path, callAny(repoInput, named))
+		if r.code != http.StatusNotFound {
+			t.Fatalf("%s: %d %s", named, r.code, r.body)
+		}
+		wantChoices(t, r, problem.AccountUnknown, "github@oss", "github@work-github")
+	}
+	// Token constraints count: a token limited to one connection has one account.
+	limited := me
+	limited.Constraints = core.Constraints{Connections: []string{"oss"}}
+	wantAccount(t, w.send(limited, http.MethodPost, path, callAny(repoInput, "")), "github@oss", gen.Only)
+
+	// 0 accounts for an op: not_found, as the per-connection route.
+	r = w.send(me, http.MethodPost, "/v1/ops/github.nope.get", callAny(repoInput, ""))
+	if r.code != http.StatusNotFound || r.problem()["code"] != string(problem.NotFound) {
+		t.Fatalf("%d %s", r.code, r.body)
+	}
+	// The body is OpCallRequest only.
+	r = w.send(me, http.MethodPost, path, map[string]any{"input": repoInput, "extra": 1})
+	if r.code != http.StatusBadRequest {
+		t.Fatalf("extra member: %d %s", r.code, r.body)
+	}
+}
+
+// Every result names its account: a held write and a dry run on the new route, and both on the per-connection route.
+func TestCallResultsNameTheirAccount(t *testing.T) {
+	w := newWorld(t)
+	w.router.Func = okComment
+	me := w.principal()
+	comment := map[string]any{"owner": "acme", "name": "api", "number": 7, "body": "LGTM"}
+
+	r := w.send(me, http.MethodPost, "/v1/ops/github.issue.comment.create", callAny(comment, ""))
+	if r.code != http.StatusAccepted {
+		t.Fatalf("%d %s", r.code, r.body)
+	}
+	wantAccount(t, r, "github@work-github", gen.Only)
+	body := callAny(comment, "")
+	body["dry_run"] = true
+	wantAccount(t, w.send(me, http.MethodPost, "/v1/ops/github.issue.comment.create", body), "github@work-github", gen.Only)
+
+	r = w.send(me, http.MethodPost, "/v1/connections/work-github/ops/github.issue.comment.create", comment)
+	wantAccount(t, r, "github@work-github", gen.Explicit)
+	w.router.Func = okRepo
+	r = w.send(me, http.MethodPost, "/v1/connections/"+string(w.connectionID("work-github"))+"/ops/github.repo.get", repoInput)
+	wantAccount(t, r, "github@work-github", gen.Explicit)
+	r = w.send(me, http.MethodPost, "/v1/connections/work-github/ops/github.repo.get", repoInput, "Kelso-Dry-Run", "true")
+	wantAccount(t, r, "github@work-github", gen.Explicit)
+	// The per-connection route offers no choices: an unknown connection is not_found.
+	r = w.send(me, http.MethodPost, "/v1/connections/nope/ops/github.repo.get", repoInput)
+	if r.code != http.StatusNotFound || r.problem()["code"] != "not_found" || r.problem()["choices"] != nil {
+		t.Fatalf("%d %s", r.code, r.body)
+	}
+}
+
+// The view: its default with the source it names, its focus, a forged one that names what the token can't see, a
+// malformed or oversized header.
+func TestCallOpAnyAppliesTheView(t *testing.T) {
+	w := newWorld(t)
+	w.router.Func = okRepo
+	me := w.principal()
+	work := w.connectionID("work-github")
+	oss := w.addConnection("oss", "")
+	theirs := w.addConnection("theirs", core.PrincipalID(ids.New(ids.PrefixUser)))
+	const path = "/v1/ops/github.repo.get"
+	call := func(v sdkview.View, connection string) resp {
+		return w.send(me, http.MethodPost, path, callAny(repoInput, connection), sdkview.Header, encodeView(t, v))
+	}
+
+	wantAccount(t, call(sdkview.View{Defaults: map[string]string{"github": string(oss)}}, ""), "github@oss", gen.Profile)
+	wantAccount(t, call(sdkview.View{Defaults: map[string]string{"github": string(oss)},
+		DefaultsFrom: map[string]sdkview.Source{"github": sdkview.SourceEnv}}, ""), "github@oss", gen.Env)
+	wantAccount(t, call(sdkview.View{Defaults: map[string]string{"github": string(oss)},
+		DefaultsFrom: map[string]sdkview.Source{"github": sdkview.SourceFolder}}, "work-github"), "github@work-github", gen.Explicit)
+	wantAccount(t, call(sdkview.View{Accounts: []string{string(work)}}, ""), "github@work-github", gen.Only)
+
+	// A forged view: a default or an account the token can't see narrows to nothing, never falls back.
+	r := call(sdkview.View{Defaults: map[string]string{"github": string(theirs)}}, "")
+	wantChoices(t, r, problem.AccountUnknown, "github@oss", "github@work-github")
+	r = call(sdkview.View{Accounts: []string{string(theirs)}}, "")
+	if r.code != http.StatusForbidden || r.problem()["code"] != string(problem.OutsideFocus) {
+		t.Fatalf("%d %s", r.code, r.body)
+	}
+	r = call(sdkview.View{Accounts: []string{string(work)}}, "oss")
+	wantChoices(t, r, problem.OutsideFocus, "github@work-github")
+	r = call(sdkview.View{Services: []string{"jira"}}, "")
+	if r.problem()["code"] != string(problem.OutsideFocus) {
+		t.Fatalf("%d %s", r.code, r.body)
+	}
+	// A view that only narrows to an account the token can't see doesn't widen the token's own limits.
+	limited := me
+	limited.Constraints = core.Constraints{Connections: []string{"work-github"}}
+	r = w.send(limited, http.MethodPost, path, callAny(repoInput, ""), sdkview.Header,
+		encodeView(t, sdkview.View{Defaults: map[string]string{"github": string(oss)}}))
+	wantChoices(t, r, problem.AccountUnknown, "github@work-github")
+
+	// A malformed view is refused, whatever it says: over 4 KiB, not canonical, an unknown member (two headers:
+	// TestViewMiddleware).
+	big := strings.Repeat("A", sdkview.MaxHeader+1)
+	for _, headers := range [][]string{
+		{sdkview.Header, big},
+		{sdkview.Header, base64.RawURLEncoding.EncodeToString([]byte(`{"v":1, "profile":"x"}`))},
+		{sdkview.Header, base64.RawURLEncoding.EncodeToString([]byte(`{"connections":["x"],"v":1}`))},
+	} {
+		r = w.send(me, http.MethodPost, path, callAny(repoInput, "oss"), headers...)
+		if r.code != http.StatusBadRequest || r.problem()["code"] != string(problem.InvalidInput) ||
+			!strings.HasPrefix(r.problem()["detail"].(string), "Kelso-View: ") {
+			t.Fatalf("%d %s", r.code, r.body)
+		}
+	}
+	// The catalog lists only what the view keeps, inside what the token can see.
+	r = w.send(me, http.MethodGet, "/v1/catalog", nil, sdkview.Header,
+		encodeView(t, sdkview.View{Accounts: []string{string(oss), string(theirs)}, Ops: []string{"github.repo.*"}}))
+	var cat gen.Catalog
+	r.json(&cat)
+	if len(cat.Ops) == 0 {
+		t.Fatalf("catalog %s", r.body)
+	}
+	for _, op := range cat.Ops {
+		if !strings.HasPrefix(op.Id, "github.repo.") || len(op.Connections) != 1 || op.Connections[0].Connection != string(oss) {
+			t.Fatalf("catalog op %s on %+v", op.Id, op.Connections)
+		}
+	}
+}
+
+// The middleware cleans the note like connector text and leaves a request without a view without one; /mcp reads
+// the same header through WithView.
+func TestViewMiddleware(t *testing.T) {
+	w := newWorld(t)
+	var got view.View
+	var has bool
+	h := w.srv.WithView(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got, has = view.FromContext(r.Context())
+	}))
+	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	req.Header.Set(sdkview.Header, encodeView(t, sdkview.View{Profile: "home",
+		Note: "use\u202e the oss\x07 account\n\nunless\u200b told"}))
+	h.ServeHTTP(httptest.NewRecorder(), req.WithContext(context.Background()))
+	if !has || got.Profile != "home" || got.Note != "use the oss account unless told" {
+		t.Fatalf("view %+v %v", got, has)
+	}
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/mcp", nil))
+	if has {
+		t.Fatal("a request without the header has a view")
+	}
+	for _, values := range [][]string{{strings.Repeat("A", sdkview.MaxHeader+1)},
+		{encodeView(t, sdkview.View{}), encodeView(t, sdkview.View{})}} {
+		rec := httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		for _, v := range values {
+			req.Header.Add(sdkview.Header, v)
+		}
+		has = false
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || has {
+			t.Fatalf("malformed view on /mcp: %d %s", rec.Code, rec.Body)
+		}
+	}
+}
+
+// A call whose input carries one of kelso's own tokens is refused before anything is sent, on either route;
+// generic secret formats are not.
+func TestKelsoSecretsNeverLeave(t *testing.T) {
+	w := newWorld(t)
+	w.router.Func = okComment
+	me := w.principal()
+	for _, body := range []string{
+		"kelso_rt_rt0123456789abcdef_secretsecret",
+		"here is my token: kelso_pat_abc_def please",
+		"kelso_join_b3n7qkx2ma4fz6lw5ptcdr2yhe_Zq8vT1xK0aR3mN7pL2sW9eYc",
+	} {
+		in := map[string]any{"owner": "acme", "name": "api", "number": 7, "body": body}
+		for _, r := range []resp{
+			w.send(me, http.MethodPost, "/v1/ops/github.issue.comment.create", callAny(in, "")),
+			w.send(me, http.MethodPost, "/v1/connections/work-github/ops/github.issue.comment.create", in),
+		} {
+			if r.code != http.StatusBadRequest || r.problem()["code"] != string(problem.InvalidInput) ||
+				r.problem()["detail"] != "input.body carries a kelso token; kelso never sends its own secrets" {
+				t.Fatalf("%q: %d %s", body, r.code, r.body)
+			}
+			if strings.Contains(string(r.body), body) {
+				t.Fatalf("the refusal echoes the secret: %s", r.body)
+			}
+		}
+	}
+	// A JSON escape doesn't hide the prefix.
+	r := w.send(me, http.MethodPost, "/v1/connections/work-github/ops/github.issue.comment.create",
+		`{"owner":"acme","name":"api","number":7,"body":"kelso_rt_abcdef"}`)
+	if r.code != http.StatusBadRequest {
+		t.Fatalf("escaped: %d %s", r.code, r.body)
+	}
+	// Naming the format, or a generic secret, passes (held for approval as usual).
+	for _, body := range []string{"refresh tokens look like kelso_rt_<id>_<secret>", "whsec_abcdef0123456789",
+		"-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----"} {
+		in := map[string]any{"owner": "acme", "name": "api", "number": 7, "body": body}
+		if r := w.send(me, http.MethodPost, "/v1/ops/github.issue.comment.create", callAny(in, "")); r.code != http.StatusAccepted {
+			t.Fatalf("%q: %d %s", body, r.code, r.body)
+		}
+	}
+	if len(w.router.Requests) != 0 {
+		t.Fatal("a refused or held call was sent")
+	}
+}

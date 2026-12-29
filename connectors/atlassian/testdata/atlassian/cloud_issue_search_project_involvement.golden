@@ -1,0 +1,63 @@
+{
+  "args": {
+    "involvement": "reporter",
+    "jql": "labels = board",
+    "project": "10000"
+  },
+  "input": {
+    "involvement": "reporter",
+    "jql": "labels = board",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.search@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "assignee": {
+            "id": "712020:00000000-0000-4000-8000-000000000002",
+            "name": "Bob Other"
+          },
+          "id": "10103",
+          "key": "KEL-3",
+          "labels": [
+            "board"
+          ],
+          "parent": {
+            "id": "10101",
+            "key": "KEL-1"
+          },
+          "priority": "Medium",
+          "project_id": "10000",
+          "reporter": {
+            "id": "712020:00000000-0000-4000-8000-000000000001",
+            "name": "Alice Tester"
+          },
+          "resolution": "Done",
+          "status": "Done",
+          "status_category": "done",
+          "summary": "Add retry to the uploader",
+          "type": "Task",
+          "updated": "2026-01-14T16:00:00.000+0000"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/search/jql?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent&jql=project+%3D+10000+AND+reporter+%3D+currentUser%28%29+AND+%28labels+%3D+board%29+ORDER+BY+updated+DESC&maxResults=50"
+    }
+  ],
+  "summary": "Search Jira issues (project 10000, involvement reporter): \"labels = board\"",
+  "targets": {
+    "project": [
+      "10000"
+    ]
+  }
+}

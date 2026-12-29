@@ -1,0 +1,75 @@
+{
+  "description": "Stable event ids (pkg/eventref.EventID; docs/design/23-events-and-watches.md, Normalisation): evt_ + lower-case base32 without padding of SHA-256(\"kelso-event-v1\" || lp(connection) || lp(item type) || lp(item id) || lp(item version))[:16], lp = 4-byte big-endian length then the bytes. preimage and sha256 are hex.",
+  "vectors": [
+    {
+      "name": "gitlab issue",
+      "connection": "con_gitlab_main",
+      "item_type": "gitlab.issue",
+      "item_id": "gitlab:42#118",
+      "item_version": "2026-12-06T09:12:03Z",
+      "preimage": "6b656c736f2d6576656e742d76310000000f636f6e5f6769746c61625f6d61696e0000000c6769746c61622e69737375650000000d6769746c61623a34322331313800000014323032362d31322d30365430393a31323a30335a",
+      "sha256": "0bbf76de406d263511dd4b67ca96561a9627f983b26d6638cdad408db1545301",
+      "ref": "evt_bo7xnxsanutdkeo5jnt4vfswdi"
+    },
+    {
+      "name": "same issue, next version",
+      "connection": "con_gitlab_main",
+      "item_type": "gitlab.issue",
+      "item_id": "gitlab:42#118",
+      "item_version": "2026-12-06T09:14:41Z",
+      "preimage": "6b656c736f2d6576656e742d76310000000f636f6e5f6769746c61625f6d61696e0000000c6769746c61622e69737375650000000d6769746c61623a34322331313800000014323032362d31322d30365430393a31343a34315a",
+      "sha256": "35e460a5a7343c60fa63db2b88368bc323822687001a0a9b1b42da1cae7f30c9",
+      "ref": "evt_gxsgbjnhgq6gb6td3mvyqnulym"
+    },
+    {
+      "name": "same id on another connection",
+      "connection": "con_gitlab_other",
+      "item_type": "gitlab.issue",
+      "item_id": "gitlab:42#118",
+      "item_version": "2026-12-06T09:12:03Z",
+      "preimage": "6b656c736f2d6576656e742d763100000010636f6e5f6769746c61625f6f746865720000000c6769746c61622e69737375650000000d6769746c61623a34322331313800000014323032362d31322d30365430393a31323a30335a",
+      "sha256": "fc18a506eb18659543229a3d6883886c7d223341cb257711b2115afe595efdd5",
+      "ref": "evt_7qmkkbxldbszkqzcti6wra4inq"
+    },
+    {
+      "name": "mail message, history id",
+      "connection": "con_mail",
+      "item_type": "google.mail.message",
+      "item_id": "18c2f0a9b1d2e3f4",
+      "item_version": "987654",
+      "preimage": "6b656c736f2d6576656e742d763100000008636f6e5f6d61696c00000013676f6f676c652e6d61696c2e6d657373616765000000103138633266306139623164326533663400000006393837363534",
+      "sha256": "0a5764cb5bb5cddab468e68ed45becd8dec2578d17dce3455506182637dfcf1c",
+      "ref": "evt_bjlwjs23wxg5vndi42hniw7m3a"
+    },
+    {
+      "name": "non-ASCII id",
+      "connection": "con_notion",
+      "item_type": "notion.page",
+      "item_id": "seite-ü-1",
+      "item_version": "1",
+      "preimage": "6b656c736f2d6576656e742d76310000000a636f6e5f6e6f74696f6e0000000b6e6f74696f6e2e706167650000000a73656974652dc3bc2d310000000131",
+      "sha256": "e1ab70507f2b4ac5c56d117ed499cd94d5364b24fea8db2c56c83eec0a85033b",
+      "ref": "evt_4gvxaud7fnfmlrlncf7njgonsq"
+    },
+    {
+      "name": "field boundary a",
+      "connection": "con_a",
+      "item_type": "x.yz",
+      "item_id": "1",
+      "item_version": "1",
+      "preimage": "6b656c736f2d6576656e742d763100000005636f6e5f6100000004782e797a00000001310000000131",
+      "sha256": "e714bf13f5650b094bcece556a0343a71b3b313f3e427e564f3c5e037b187db7",
+      "ref": "evt_44kl6e7vmufqss6ozzkwua2du4"
+    },
+    {
+      "name": "field boundary b",
+      "connection": "con_a",
+      "item_type": "x.y",
+      "item_id": "z1",
+      "item_version": "1",
+      "preimage": "6b656c736f2d6576656e742d763100000005636f6e5f6100000003782e79000000027a310000000131",
+      "sha256": "fe8b21be9443619a41f0a7db959e3e20d8685bbc2255d91ecccd13d053bf0a8b",
+      "ref": "evt_72fsdpuuinqzuqpqu7nzlhr6ea"
+    }
+  ]
+}

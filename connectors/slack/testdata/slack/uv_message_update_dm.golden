@@ -1,0 +1,53 @@
+{
+  "args": {
+    "channel": "D0KELSODM1",
+    "text": "on it now",
+    "ts": "1768469760.000700"
+  },
+  "input": {
+    "channel": "D0KELSODM1",
+    "text": "on it now",
+    "ts": "1768469760.000700"
+  },
+  "op": "slack.message.update@1",
+  "outputs": [
+    {
+      "channel": "D0KELSODM1",
+      "ts": "1768469760.000700"
+    }
+  ],
+  "preview": {
+    "after": "on it now",
+    "risk_notes": [
+      "The message's current text is not shown: it can't be read before the decision yet. Read it with slack.message.list (this channel; the ts is the message) to compare.",
+      "Replaces the message's text for every member of the conversation; Slack marks it as edited and notifies people the new text mentions."
+    ],
+    "text": "Edit message 1768469760.000700 in Slack direct message D0KELSODM1 (current text not shown)"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "D0KELSODM1",
+        "link_names": false,
+        "parse": "none",
+        "text": "on it now",
+        "ts": "1768469760.000700"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.update"
+    }
+  ],
+  "summary": "Edit message 1768469760.000700 in Slack channel D0KELSODM1: \"on it now\"",
+  "targets": {
+    "channel": [
+      "D0KELSODM1"
+    ],
+    "ts": [
+      "1768469760.000700"
+    ]
+  }
+}

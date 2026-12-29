@@ -1,0 +1,94 @@
+{
+  "file_step": {
+    "header": {
+      "Accept": [
+        "application/vnd.github.raw+json"
+      ],
+      "X-Github-Api-Version": [
+        "2022-11-28"
+      ]
+    },
+    "method": "GET",
+    "params": {
+      "name": "widgets",
+      "owner": "kelso-test",
+      "sha": "3854b12238218a56b5f594b27178ef695d425966"
+    },
+    "path": "/repos/{owner}/{name}/git/blobs/{sha}"
+  },
+  "fingerprint": {
+    "size": 40,
+    "version": "3854b12238218a56b5f594b27178ef695d425966"
+  },
+  "meta": {
+    "Author": "",
+    "Item": {
+      "id": "3854b12238218a56b5f594b27178ef695d425966",
+      "key": "kelso-test/widgets",
+      "type": "github.blob"
+    },
+    "Name": "guide.md",
+    "Size": 40,
+    "Type": "",
+    "Version": "3854b12238218a56b5f594b27178ef695d425966"
+  },
+  "output": {
+    "content": {
+      "deliver": "metadata"
+    },
+    "file": {
+      "item": {
+        "id": "3854b12238218a56b5f594b27178ef695d425966",
+        "key": "kelso-test/widgets",
+        "type": "github.blob"
+      },
+      "name": "guide.md",
+      "size": 40
+    }
+  },
+  "reads": [
+    "github.file.get GET /repos/{owner}/{name}/commits",
+    "github.file.get GET /repos/{owner}/{name}/git/trees/{sha}",
+    "github.file.get GET /repos/{owner}/{name}/git/trees/{sha}"
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/commits?per_page=1"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/git/trees/535d8a8330de2370eaab3111b3a6856a9a383651"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/git/trees/a7139a73261be20eee3441af01311af33c85691b"
+    }
+  ],
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

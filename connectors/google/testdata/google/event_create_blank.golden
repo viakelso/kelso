@@ -1,0 +1,27 @@
+{
+  "args": {
+    "calendar": "primary",
+    "end": "2026-02-03",
+    "start": "2026-02-02",
+    "summary": "  "
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.summary: must not be blank"
+  },
+  "input": {
+    "calendar": "primary",
+    "end": "2026-02-03",
+    "start": "2026-02-02",
+    "summary": "  "
+  },
+  "op": "google.calendar.event.create@1",
+  "requests": [],
+  "summary": "Create event \"–\" in calendar primary of work from 2026-02-02 to 2026-02-03 with –",
+  "targets": {
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

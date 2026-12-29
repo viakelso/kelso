@@ -1,0 +1,42 @@
+{
+  "args": {
+    "issue": "ENG-999"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "entity not found",
+    "status": 200
+  },
+  "input": {
+    "issue": "ENG-999"
+  },
+  "op": "linear.issue.uploads@1",
+  "requests": [
+    {
+      "body": {
+        "operationName": "IssueUploads",
+        "query": "query IssueUploads($id: String!) { issue(id: $id) { id identifier\nteam { key } creator { id } description attachments(first: 50, orderBy: createdAt) { nodes { url creator { id } } pageInfo { hasNextPage } }\ncomments(first: 100, orderBy: createdAt) { nodes { body user { id } } pageInfo { hasNextPage } } } }",
+        "variables": {
+          "id": "ENG-999"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "List files uploaded to Linear issue ENG-999",
+  "targets": {
+    "issue": [
+      "ENG-999"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

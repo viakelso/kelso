@@ -1,0 +1,150 @@
+/* kelso design tokens (shadcn/ui neutral), light and dark. The admin imports this after Tailwind; components read the
+   tokens through Tailwind's theme, so the whole UI is one static stylesheet (style-src 'self'). The theme follows
+   the system unless the html element carries .light or .dark (a UI preference the user may store). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light dark;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.48 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.5 0.22 27);
+  --destructive-foreground: oklch(0.985 0 0);
+  --warning: oklch(0.93 0.09 85);
+  --warning-foreground: oklch(0.3 0.07 60);
+  --success: oklch(0.45 0.12 150);
+  --border: oklch(0.88 0 0);
+  --input: oklch(0.75 0 0);
+  --ring: oklch(0.45 0.15 260);
+  --radius: 0.625rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    color-scheme: dark;
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.75 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.7 0.19 22);
+    --destructive-foreground: oklch(0.145 0 0);
+    --warning: oklch(0.35 0.07 70);
+    --warning-foreground: oklch(0.95 0.05 90);
+    --success: oklch(0.75 0.14 150);
+    --border: oklch(1 0 0 / 15%);
+    --input: oklch(1 0 0 / 35%);
+    --ring: oklch(0.7 0.13 260);
+  }
+}
+
+:root.dark {
+  color-scheme: dark;
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.75 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.7 0.19 22);
+  --destructive-foreground: oklch(0.145 0 0);
+  --warning: oklch(0.35 0.07 70);
+  --warning-foreground: oklch(0.95 0.05 90);
+  --success: oklch(0.75 0.14 150);
+  --border: oklch(1 0 0 / 15%);
+  --input: oklch(1 0 0 / 35%);
+  --ring: oklch(0.7 0.13 260);
+}
+
+:root.light {
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-success: var(--success);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: ui-sans-serif, system-ui, sans-serif;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  dialog::backdrop {
+    background: oklch(0 0 0 / 50%);
+  }
+  /* A value in a description list (ids, URLs, hashes) wraps inside its column instead of widening the page. */
+  dd {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  /* Native check boxes and radios: a larger target and the theme's colour. */
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--primary);
+    flex-shrink: 0;
+  }
+  /* A check box or radio's label is its target: at least 24 px tall (WCAG 2.5.8), so a row can be hit with a finger. */
+  label:has(> input[type="checkbox"]),
+  label:has(> input[type="radio"]) {
+    min-height: 1.5rem;
+  }
+  /* A disclosure's summary is a control: give it a target a finger can hit. */
+  summary {
+    min-height: 1.5rem;
+  }
+}

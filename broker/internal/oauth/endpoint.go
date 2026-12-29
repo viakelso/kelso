@@ -1,0 +1,231 @@
+package oauth
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"viakelso.com/kelso/broker/internal/verify"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/netguard"
+)
+
+// MaxTokenResponse bounds a token endpoint's answer.
+const MaxTokenResponse = 64 << 10
+
+// Errors of a token request. They carry an OAuth error code at most, never a token, a code or a secret.
+var (
+	// ErrRefused: the authorization server refused (an OAuth error answer, HTTP 200 with an error field as GitHub
+	// sends, Slack's ok:false, or no access token). The refresh token or code is spent or invalid; retrying the same
+	// request is pointless.
+	ErrRefused = errors.New("oauth: the authorization server refused")
+	// ErrTransport: the request may or may not have reached the server, or its answer was lost or malformed. A
+	// single-use refresh token may be spent; it is not retried.
+	ErrTransport = errors.New("oauth: token request failed")
+	// ErrFence: the token URL is not inside the connection's "oauth" fence; nothing was sent.
+	ErrFence = errors.New("oauth: token url outside the connection's oauth fence")
+)
+
+// refusedError is ErrRefused with the server's error code (a short ASCII token, never echoed content) and, for an
+// answer without one, its HTTP status (400 or 401; 0 otherwise).
+type refusedError struct {
+	code   string
+	status int
+}
+
+func (e *refusedError) Error() string {
+	if e.code == "" {
+		return ErrRefused.Error()
+	}
+	return ErrRefused.Error() + ": " + e.code
+}
+
+func (e *refusedError) Unwrap() error { return ErrRefused }
+
+// tokenAnswer is a token endpoint answer, decoded leniently: providers differ in field types.
+type tokenAnswer struct {
+	AccessToken  string          `json:"access_token"`
+	TokenType    string          `json:"token_type"`
+	RefreshToken string          `json:"refresh_token"`
+	ExpiresIn    json.RawMessage `json:"expires_in"`
+	Scope        string          `json:"scope"`
+	Error        string          `json:"error"`
+	OK           *bool           `json:"ok"` // Slack: HTTP 200 with ok:false on errors
+}
+
+// issued is a successful token answer.
+type issued struct {
+	tokens  Tokens
+	expires time.Time // zero when the server named no lifetime
+	scopes  []string  // nil when the server named none
+	account string    // the account the answer names at the asked pointers (identity); "" when none was asked or found
+}
+
+// identity asks a token answer who signed in: JSON pointers into it, one per account.id pointer (manifest
+// mcp.identity), read as the account probe reads its answer (verify.AccountID).
+type identity struct {
+	pointers []string
+	lower    bool
+}
+
+// app is the OAuth client: id and secret from the connection's "app" slot.
+type app struct {
+	id     string
+	secret []byte
+}
+
+// tokenRequest posts a form to the variant's token URL after checking it against the record's "oauth" fence, and
+// decodes the answer. The client secret goes in the body or a Basic header as the manifest says.
+func (m *Manager) tokenRequest(ctx context.Context, rec brokerlocal.ConnectionRecord, o *manifest.OAuth, a app, form url.Values) (issued, error) {
+	t, err := netguard.ParseURL(o.TokenURL)
+	if err != nil || !brokerlocal.InFence(rec.Fence[brokerlocal.SlotOAuth], t) {
+		return issued{}, ErrFence
+	}
+	return m.postToken(ctx, t, o, a, form, identity{})
+}
+
+// postToken posts a token request to t, whose fence the caller checked. ClientAuth "none" (a public client, whose
+// client_id the form already holds) sends no secret.
+func (m *Manager) postToken(ctx context.Context, t netguard.Target, o *manifest.OAuth, a app, form url.Values, who identity) (issued, error) {
+	switch o.ClientAuth {
+	case "basic", "none":
+	default: // "post"
+		form.Set("client_id", a.id)
+		form.Set("client_secret", string(a.secret))
+	}
+	body := form.Encode()
+	defer clearString(&body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.String(), strings.NewReader(body))
+	if err != nil {
+		return issued{}, ErrTransport
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", m.c.UserAgent)
+	if o.ClientAuth == "basic" {
+		// RFC 6749 2.3.1: both parts form-urlencoded before Basic encoding.
+		req.SetBasicAuth(url.QueryEscape(a.id), url.QueryEscape(string(a.secret)))
+	}
+	resp, err := m.c.HTTP.Do(req)
+	if err != nil {
+		return issued{}, ErrTransport
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxTokenResponse+1))
+	if err != nil || len(raw) > MaxTokenResponse {
+		return issued{}, ErrTransport
+	}
+	defer clear(raw)
+	ans, jerr := decodeAnswer(raw, o, form.Get("grant_type") == "authorization_code")
+	defer clearString(&ans.AccessToken)
+	defer clearString(&ans.RefreshToken)
+	switch {
+	case jerr == nil && ans.Error != "":
+		return issued{}, &refusedError{code: errorCode(ans.Error)}
+	case jerr == nil && ans.OK != nil && !*ans.OK:
+		return issued{}, &refusedError{}
+	case resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized:
+		return issued{}, &refusedError{status: resp.StatusCode}
+	case resp.StatusCode < 200 || resp.StatusCode > 299 || jerr != nil:
+		return issued{}, ErrTransport
+	case ans.AccessToken == "":
+		return issued{}, &refusedError{code: "no_access_token"}
+	}
+	out := issued{tokens: Tokens{Access: []byte(ans.AccessToken), Type: plain(ans.TokenType, 32)}}
+	if ans.RefreshToken != "" {
+		out.tokens.Refresh = []byte(ans.RefreshToken)
+	}
+	if secs, ok := expiresIn(ans.ExpiresIn); ok {
+		out.expires = m.c.Now().Add(time.Duration(secs) * time.Second).Truncate(time.Second)
+	}
+	if ans.Scope != "" {
+		out.scopes = splitScopes(ans.Scope)
+	}
+	if len(who.pointers) > 0 {
+		if id, ok := verify.AccountID(raw, who.pointers, who.lower); ok && !strings.Contains(id, ans.AccessToken) &&
+			(ans.RefreshToken == "" || !strings.Contains(id, ans.RefreshToken)) {
+			out.account = id
+		}
+	}
+	return out, nil
+}
+
+// expiresIn reads expires_in as a JSON number or a numeric string, 1 s to 10 years.
+func expiresIn(raw json.RawMessage) (int64, bool) {
+	s := strings.Trim(string(bytes.TrimSpace(raw)), `"`)
+	if s == "" || s == "null" {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n <= 0 || n > 10*365*24*3600 {
+		return 0, false
+	}
+	return n, true
+}
+
+// splitScopes splits a scope string on spaces (RFC 6749) and commas (GitHub), dropping empties and duplicates.
+func splitScopes(s string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for f := range strings.FieldsFuncSeq(s, func(r rune) bool { return r == ' ' || r == ',' }) {
+		if f = plain(f, 256); f != "" && !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+		if len(out) >= 64 {
+			break
+		}
+	}
+	return out
+}
+
+// errorCode keeps an OAuth error code if it is a short token of the RFC 6749 charset, so a hostile server can't put
+// content into logs or results through it.
+func errorCode(s string) string {
+	if len(s) > 64 {
+		return "error"
+	}
+	for _, c := range s {
+		if c < 0x20 || c > 0x7e || c == '"' || c == '\\' {
+			return "error"
+		}
+	}
+	return s
+}
+
+// plain keeps printable ASCII up to n bytes and drops the value otherwise.
+func plain(s string, n int) string {
+	if len(s) > n {
+		return ""
+	}
+	for _, c := range s {
+		if c < 0x21 || c > 0x7e {
+			return ""
+		}
+	}
+	return s
+}
+
+// clearString drops the reference to a string holding a secret. Go strings are immutable, so the bytes can't be
+// zeroed; dropping the reference lets the collector reclaim them sooner and keeps them out of later accidental
+// use.
+func clearString(s *string) { *s = "" }
+
+// variantOAuth returns the manifest's OAuth 2 variant.
+func variantOAuth(m manifest.Manifest) (*manifest.OAuth, error) {
+	for _, v := range m.Auth.Variants {
+		if v.Kind == manifest.AuthOAuth2 && v.OAuth != nil {
+			return v.OAuth, nil
+		}
+	}
+	return nil, fmt.Errorf("oauth: connector %q has no oauth2 variant", m.ID)
+}

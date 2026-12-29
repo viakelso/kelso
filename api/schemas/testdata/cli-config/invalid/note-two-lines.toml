@@ -1,0 +1,4 @@
+[[folder]]
+path = "~/a"
+profiles = ["home"]
+note = "line one\nline two"

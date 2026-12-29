@@ -1,0 +1,40 @@
+{
+  "args": {
+    "attachment": "30003",
+    "issue": "10101",
+    "project": "10000"
+  },
+  "error": {
+    "class": "file_not_in_target",
+    "kind": "kit",
+    "message": "the file does not belong to the target issue"
+  },
+  "input": {
+    "attachment": "30003",
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.attachment.download@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101?fields=attachment%2Cproject"
+    }
+  ],
+  "summary": "Download attachment 30003 of Jira issue 10101 in project 10000",
+  "targets": {
+    "attachment": [
+      "30003"
+    ],
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

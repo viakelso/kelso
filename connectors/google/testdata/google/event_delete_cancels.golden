@@ -1,0 +1,64 @@
+{
+  "args": {
+    "attendees": [
+      "Carol@Example.com"
+    ],
+    "calendar": "primary",
+    "event": "evstandup01",
+    "send_updates": "all"
+  },
+  "input": {
+    "attendees": [
+      "Carol@Example.com"
+    ],
+    "calendar": "primary",
+    "event": "evstandup01",
+    "send_updates": "all"
+  },
+  "op": "google.calendar.event.delete@1",
+  "outputs": [
+    {
+      "deleted": true
+    }
+  ],
+  "preview": {
+    "before": "Title: Standup\nWhen: 2026-01-15T09:00:00+01:00 to 2026-01-15T09:10:00+01:00\nWhere: Room 4021\nAttendees: carol@example.com\n",
+    "risk_notes": [
+      "Mails a cancellation to 1 attendee(s) as this account: carol@example.com; sent mail can't be recalled.",
+      "The calendar keeps deleted events in its bin for 30 days, where they can be restored."
+    ],
+    "text": "Deletes this event:\nTitle: Standup\nWhen: 2026-01-15T09:00:00+01:00 to 2026-01-15T09:10:00+01:00\nWhere: Room 4021\nAttendees: carol@example.com\n"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evstandup01"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evstandup01"
+    },
+    {
+      "header": {
+        "If-Match": "\"3180000000000012\""
+      },
+      "method": "DELETE",
+      "status": 204,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evstandup01?sendUpdates=all"
+    }
+  ],
+  "summary": "Delete event evstandup01 of calendar primary in work (cancellation mail: all, to Carol@Example.com)",
+  "targets": {
+    "attendee": [
+      "carol@example.com"
+    ],
+    "attendees": [
+      "carol@example.com"
+    ],
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

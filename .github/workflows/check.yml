@@ -1,0 +1,102 @@
+# The merge gate is `make check`, run locally (CONTRIBUTING.md). CI runs the same target on a clean checkout.
+# Actions are pinned by commit; the tag is in the comment.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A pull request's new push cancels its older run. Every push to main has a group of its own: in a shared one, a newer
+# push would replace a run that still waits, and that commit would stay unchecked.
+concurrency:
+  group: check-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+        env:
+          POSTGRES_PASSWORD: kelso-test-only # throwaway CI database, not a secret
+          POSTGRES_DB: kelso_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d kelso_test"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      KELSO_TEST_PG: postgres://postgres:kelso-test-only@127.0.0.1:5432/kelso_test?sslmode=disable
+    steps:
+      # The service's Postgres as scripts/pg.sh runs it locally: room for the end-to-end tests' parallel
+      # installations (max_connections) and no durability a throwaway database doesn't need. A service container
+      # takes no server flags, so they are set with ALTER SYSTEM and the container restarted.
+      - name: Configure the test Postgres
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          for setting in max_connections=300 fsync=off synchronous_commit=off full_page_writes=off; do
+            docker exec "$PG_CONTAINER" psql -q -U postgres -d kelso_test \
+              -c "ALTER SYSTEM SET ${setting%%=*} = '${setting#*=}'"
+          done
+          docker restart "$PG_CONTAINER" >/dev/null
+          # Not the health status: right after the restart it may still read the old "healthy".
+          for _ in $(seq 60); do
+            docker exec "$PG_CONTAINER" pg_isready -q -U postgres -d kelso_test && break
+            sleep 1
+          done
+          docker exec "$PG_CONTAINER" psql -q -U postgres -d kelso_test -tAc 'SHOW max_connections' | grep -qx 300
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # check-secrets reads the full history
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Pull the Dovecot test image
+        run: docker pull dovecot/dovecot@sha256:547d28f9a893c93a1d2f6dc164880cd7bfa74009106dfa46b36a6a2ee636d921
+      - run: make check
+        env:
+          KELSO_TEST_DOVECOT: "1"
+
+  # Private names and secrets, in a job of their own: done in minutes whatever happens to the check job, and the private
+  # list is never in a job that runs dependencies' code.
+  leaks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # check-secrets reads the full history
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: make check-secrets
+      # A pull request from a fork gets no secrets: the check then skips with a notice. Elsewhere the list must be there.
+      - name: make check-names
+        if: ${{ !cancelled() }}
+        env:
+          KELSO_BANNED_NAMES: ${{ secrets.KELSO_BANNED_NAMES }}
+          KELSO_REQUIRE_BANNED_NAMES: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && '1' || '0' }}
+        run: |
+          if [[ -n $KELSO_BANNED_NAMES ]]; then
+            umask 077
+            printf '%s\n' "$KELSO_BANNED_NAMES" >"$RUNNER_TEMP/banned-names"
+            export KELSO_BANNED_NAMES_FILE=$RUNNER_TEMP/banned-names
+          fi
+          make check-names

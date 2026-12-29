@@ -1,0 +1,1220 @@
+# Slack connector, major 1 (09 Manifest). Go side: connectors/slack. Schema: api/manifests/manifest.schema.json.
+#
+# Slack's Web API answers most errors with HTTP 200 and {"ok": false, "error": …}; the identity probe therefore
+# checks /ok (06 Identity probe) and the connector maps ok:false itself. Reads are GET with the arguments in the
+# query; no route is a read_post (slack.dm.get's conversations.open was one from 1.16.0 to 1.18.0). The probe is
+# a POST, as Slack documents auth.test; probes are broker-internal and not subject to the ceiling's access level.
+#
+# Field maps: message text, channel topics and purposes, and channel names are free text (any member can create a
+# channel and name it). Every op that returns channel data is scoped to the channel. Messages whose content is only
+# in blocks or attachments come back with Slack's fallback text; ops project nothing else of blocks or attachments
+# but their links (1.22.0: links, free text by the message's user; attachment_links, an attachment's title_link,
+# free text without an author), so nothing outside the field map reaches the caller. slack.message.list projects a message's files as id, name and a
+# slack.file.download reference (1.3.0), never a URL; other message projections (the watch kinds, search, threads)
+# carry no files. A user's real and display names are free text by that user and
+# PII (person); the handle is PII.
+#
+# Since 1.1.0: item identities on every read (23 Taint), the users reads, the common writes (edit own
+# message, react; reply in thread is slack.message.post with thread_ts), the socket-mode stream with its stream
+# slot, the history rate group and the slack.message.created watch kind (at the end of this file).
+#
+# Since 1.2.0, a user's view of Slack: the oauth_user_read and oauth_user
+# variants (a user token, user_scope and authed_user), the ops slack.auth.get, slack.search.messages,
+# slack.reaction.list, slack.reaction.remove, slack.conversation.mark, slack.dm.message.list and slack.thread.get,
+# and the watch kinds slack.dm.message.created (every direct conversation of the account, a fan-out poll in the
+# history group) and slack.thread.changed (one thread's replies, the replies group).
+#
+# Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
+# slots and fence entries with `kelso connections refresh`)
+#   1.26.0 Edits, deletions and reactions, over the stream only: slack.message.changed and slack.message.reacted (one
+#          conversation), slack.message.account_changed and slack.message.account_reacted (every conversation of the
+#          person). oauth_app also needs the scope reactions:read: an existing connection reinstalls the app (signs in
+#          again).
+#   1.25.0 Item versions (23 Item versions): item.version_order on every watch kind, identity.version on the user and file
+#          reads. A message's ts is fixed: an edit keeps it.
+#   1.24.0 Cut lists say so (09 Catalog conventions): slack.dm.message.list's truncated is renamed partial.
+#          slack.search.messages pages by Slack's cursormark, so a search reads past Slack's page 100.
+#   1.23.0 Tier 2r: Slack's remote MCP server in its own slot, mcp; its tools speak as the person. Drafts (09 Items kelso
+#          keeps alive): slack.draft.create, list, delete, send and renew; only the gateway's keeper runs renew. Raw
+#          chat.scheduleMessage and chat.deleteScheduledMessage are refused.
+#   1.22.0 Links between items: message projections carry links and attachment_links.
+#   1.21.0 Connection settings (09 Connection settings): max_items.
+#   1.20.0 slack.files.upload shares several staged files in one message.
+#   1.19.0 slack.dm.get finds the conversation with conversations.list, not conversations.open: the broker can't check a
+#          body's prevent_creation, so a read grant could have opened a conversation. It needs im:read.
+#   1.18.0 Raw tier (31 Classify).
+#   1.17.0 Uploads: slack.file.upload, over the new file host slack-upload. Needs the scope files:write: an existing
+#          connection reinstalls the app (signs in again).
+#   1.16.0 Direct messages to a user: slack.dm.get, slack.dm.open and slack.dm.message.post (covers slack.message.post).
+#          They need im:write, which the bot install doesn't have.
+#   1.15.0 The recency search of slack.dm.message.created draws on the search group, where Slack counts it.
+#   1.14.0 slack.message.mention_created: every mention of the person, in any conversation (a person's token only).
+#   1.13.0 slack.message.mentioned: the messages of one channel that mention the account. It keeps its poll cadence while
+#          the stream is up, as the app may subscribe to neither event.
+#   1.12.0 The identity probe says who the account is and of which kind (06 Identity probe). slack.search.messages takes a
+#          person's token only (actor_mismatch).
+#   1.11.0 Sizing for the app's shared poll budget (23 Cadence, budgets and backoff): replies sources_at_cap 9.
+#   1.10.0 slack.dm.message.created gets the socket-mode stream (23 Real-time direct messages for a Slack user); connections
+#          of one Slack app share a socket. The DM poll stays the backstop: the broker can't see the app's subscriptions.
+#   1.9.0  slack.dm.message.created reads the conversations with news first (each.first), 4 a poll.
+#   1.8.0  slack.reaction.add and slack.reaction.remove take ts as another name for timestamp.
+#   1.7.0  slack.dm.message.created reads fewer conversations a poll, so channel watches fit beside it.
+#   1.6.0  slack.search.messages: permalink and thread_ts, so an app tells a thread reply from a channel message.
+#   1.5.0  slack.search.messages takes mentions; slack.reaction.list names who reacted; slack.auth.get gives the address.
+#   1.4.0  Rate groups of calls: every op names the group it draws from. The gateway and the broker upgrade together.
+#   1.3.0  Files (25 Files): slack.file.info and slack.file.download. Needs the scope files:read: an existing connection
+#          reinstalls the app (signs in again).
+#   1.2.0  A user's view of Slack, as above.
+#   1.1.0  Item identities, users, common writes and the stream, as above.
+#   1.0.0  Conversations and messages: list, read, post.
+id: slack
+version: 1.26.0
+contract: 1
+title: "Slack"
+auth:
+  variants:
+    # A Slack app installed through the broker's OAuth flow. The bot token (xoxb-) is the one kept.
+    - id: oauth_app
+      kind: oauth2
+      oauth:
+        authorize_url: https://slack.com/oauth/v2/authorize
+        token_url: https://slack.com/api/oauth.v2.access
+        client_auth: post
+        pkce: S256
+        scopes: [channels:read, groups:read, channels:history, groups:history, chat:write, reactions:read,
+          reactions:write, users:read, files:read, files:write]
+        # The broker always sends a PKCE challenge. Whether Slack's v2 authorize endpoint enforces it is not
+        # verified, so the flow's security must not rely on PKCE for Slack (state and the exact redirect do).
+      header: { name: Authorization, scheme: Bearer }
+    # A bot (xoxb-) or user (xoxp-) token pasted into the broker. Bot and user tokens of one workspace are
+    # different accounts (the probe's user_id differs).
+    - id: token
+      kind: bearer
+      header: { name: Authorization, scheme: Bearer }
+    # The same flow for a user token (xoxp-), the account's own view: its direct conversations, search,
+    # reactions and read state. Slack asks for user scopes in user_scope and answers the user token under
+    # authed_user; the broker keeps that token only (a bot token in the same answer, if the app also asks for bot
+    # scopes, is neither stored nor logged). Two variants: oauth_user_read asks only for read scopes (Slack adds
+    # scopes the app and user were granted before to each new user token; Complete refuses a token holding scopes
+    # beyond the variant, and the ceiling is what enforces read only);
+    # oauth_user also writes as the user: chat:write (post, update), reactions:write (add, remove) and im:write and
+    # mpim:write, which conversations.mark needs for direct conversations. It asks for no channels:write or
+    # groups:write (on a user token they also allow archive, rename, invite and kick), so marking a channel read
+    # answers missing_scope. The admin picks the variant on Begin; without one, the first variant whose scopes
+    # hold every requested scope runs (a request naming only read scopes runs oauth_app, im:history runs
+    # oauth_user_read).
+    - id: oauth_user_read
+      kind: oauth2
+      oauth:
+        authorize_url: https://slack.com/oauth/v2/authorize
+        token_url: https://slack.com/api/oauth.v2.access
+        client_auth: post
+        pkce: S256
+        scope_param: user_scope
+        token_at: /authed_user
+        scopes: [channels:read, groups:read, im:read, mpim:read, channels:history, groups:history, im:history,
+          mpim:history, search:read, reactions:read, users:read, files:read]
+      header: { name: Authorization, scheme: Bearer }
+    - id: oauth_user
+      kind: oauth2
+      oauth:
+        authorize_url: https://slack.com/oauth/v2/authorize
+        token_url: https://slack.com/api/oauth.v2.access
+        client_auth: post
+        pkce: S256
+        scope_param: user_scope
+        token_at: /authed_user
+        scopes: [channels:read, groups:read, im:read, mpim:read, channels:history, groups:history, im:history,
+          mpim:history, search:read, reactions:read, users:read, chat:write, reactions:write, im:write, mpim:write,
+          files:read, files:write]
+      header: { name: Authorization, scheme: Bearer }
+account:
+  probe: { method: POST, path: /auth.test }
+  ok: { pointer: /ok, equals: true }
+  id: [/team_id, /user_id]
+  label: /user
+  context: /team
+  kind: { bot_when: /bot_id }
+fence:
+  default: ["https://slack.com/api/"]
+  oauth: ["https://slack.com/api/oauth.v2.access"]
+  # 1.23.0: Slack's MCP server and the token endpoint of its sign-in (its authorization server's metadata, issuer
+  # https://mcp.slack.com, checked 2026-12). The authorize endpoint (slack.com/oauth/v2_user/authorize) is only
+  # shown to the person signing in.
+  mcp: ["https://mcp.slack.com/mcp", "https://slack.com/api/oauth.v2.user.access"]
+  # The stream slot holds an app-level token (xapp-, scope connections:write). It may open a socket-mode connection
+  # and nothing else: apps.connections.open, then the WebSocket URL it returns, which Slack serves from these hosts
+  # (wss://wss-primary.slack.com/link/?ticket=…; wss-backup when Slack fails over). The fence lists them as https
+  # URLs, as every fence entry is. Before dialing, the broker checks the URL apps.connections.open returned: it must
+  # be wss:// (never ws://), and its https form (same host and path) must lie inside this slot's fence and not be
+  # the connect call's own URL, else the stream fails (source.failing) and nothing is dialed. The URL's query is a single-use ticket: it is never logged,
+  # audited or put in a receipt or an error.
+  stream:
+    - "https://slack.com/api/apps.connections.open"
+    - "https://wss-primary.slack.com/link/"
+    - "https://wss-backup.slack.com/link/"
+partitions: { field: channel }
+headers:
+  response: [Retry-After]
+
+# Socket mode (23 Near real time): Slack delivers each event of a Slack app to one of the app's open sockets, chosen
+# by Slack, whatever connection opened it; it doesn't fan out. So the broker keeps one socket per Slack app: the
+# first connection that streams with the app opens it, and the others whose app-level token's hello names the same
+# app (connection_info.app_id) attach to it (1.10.0; before, they were refused with stream_app_in_use). Every
+# envelope's /payload/api_app_id must be that app. An app installed in several workspaces sends all of them down that one socket,
+# and in a Slack Connect channel /payload/team_id may be the host workspace, not the connected one; the
+# installation an event was delivered for is /payload/authorizations (one entry in socket mode). The broker passes
+# a message on only to a connection whose account /payload/authorizations/0 names (team_id and user_id), and there
+# only to the sources the kind's stream_match matches (a channel source: /payload/authorizations/0/team_id is its
+# workspace, /payload/event/channel its channel and channel_type channel or group; and the ceiling's target rules
+# allow it); an envelope without authorizations is dropped. The watch kinds check the account again (an envelope
+# for another workspace or account is dropped with a counted reason). The broker acknowledges each envelope by its
+# envelope_id and reconnects with backoff when Slack sends a disconnect or the socket drops. Slack keeps no resume
+# point for a socket client: while the stream is missing (no stream credential) or down, its sources are polled at
+# their cap (30 s), the first batch after it is back is marked as a gap, and while it works the reconcile poll
+# catches what a broken socket missed every reconcile_s. Thread replies come only over the stream (see the watch
+# kind below), so a gap may have lost some.
+streams:
+  - kind: slack.socket_mode
+    slot: stream
+    mechanism: socket_mode
+    connect: { method: POST, path: /apps.connections.open, url_pointer: /url }
+    reconcile_s: 300
+    targets: { channel: /payload/event/channel, team: /payload/authorizations/0/team_id }
+    ack: /envelope_id
+    # 1.10.0: the connections of one Slack app on the broker share its socket (the first to open it holds it; the
+    # others attach once their own app-level token's hello names the same app). The stream's targets are not used
+    # for matching: every kind on a socket-mode stream has a stream_match with an account (lint watch_stream_match;
+    # the broker gives a source without one nothing), and an envelope reaches a connection's sources only when
+    # /payload/authorizations/0 names the connection's account (team and user, the auth.test probe). Slack names one
+    # installation an event is visible to; listing the others (apps.event.authorizations.list) would widen this
+    # slot's fence, a new major, so a connection Slack doesn't name gets the message from its own poll: a channel
+    # source a message was for reports a gap once and is polled at its cadence until the socket next drops, and a
+    # DM source's fan-out poll keeps its cadence anyway (keep_cadence below).
+
+# Rate groups (23 Cadence, budgets and backoff). conversations.history is a Tier 3 method: about 50 requests per
+# minute per workspace and app. The assumption is the app type self-hosters register, an internal app (built for
+# its own workspace, not distributed): Slack's lower limit for history reads (1 request per minute, 15 messages per
+# page) applies to commercially distributed apps outside its marketplace, not to internal ones, as Slack's rate
+# limit documentation states as of 2026-12. At 50 per minute, polls may use half (0.42 requests per second); a
+# source at its 30 s cap is polled every 24.5 s (cap less the scheduler's 5 s margin and the poll's own time,
+# taken as 0.5 s a request) and needs 1/24.5, so 10 sources fit at their caps. A distributed app needs a much smaller
+# sources_at_cap and can't meet the chat cap without the stream; setup repeats this. The budget is per Slack app and
+# workspace, not per connection: connections that share a Slack app (several credentials of one app, a user and a
+# bot token of one app) share it, so their watched channels together must stay within 10. Calls of
+# conversations.history and conversations.replies draw from the same groups (rate_group on the op or the route), so
+# polls and calls of these methods share one budget; Slack's other tiers aren't modelled and their calls draw from none.
+rate_groups:
+  history:
+    rps: 0.83
+    assumption: "conversations.history is Tier 3 (about 50 requests per minute per workspace) for an internal app, which self-hosters register; Slack's 1-per-minute limit applies only to commercially distributed apps outside its marketplace"
+    poll_share: 0.5
+    # The bucket calls and polls share at the broker holds a minute of the rate: slack.dm.message.list sends up to
+    # 33 requests (the list, then one history read per conversation, at most 32), and a DM poll 6.
+    burst: 50
+    # slack.dm.message.created's fan-out polls draw on this group too (conversations.list, then
+    # conversations.history per direct conversation, the same Slack limit): a DM source at its 30 s cap is polled
+    # every 22 s with 6 requests a poll (the listing, the recency search and 4 reads), 5 of them from this group
+    # (1.15.0: the recency search is the search group's), and needs 0.23 requests a second here, so
+    # sources_at_cap counts that kind (1 fits in 0.415). The gateway's admission adds each source's own
+    # need, as the broker polls an idle source (requests_per_poll every min(cap - 5 - 0.5 x requests_per_poll, max_s),
+    # latency.SourcePollRate), over every connection of the app (they share its budget): 9 channel watches (1/24
+    # each) fit when the app has no DM watch, and 4 fit beside one DM watch (5/22 + 4/24 = 0.39). Up to 1.6.0, a DM poll read
+    # 11 conversations (12 requests, 0.48), more than the share alone: its polls waited for budget and DMs
+    # arrived after 31-32 s.
+    sources_at_cap: 1
+  # slack.thread.changed's polls of conversations.replies, a Tier 3 method with its own limit (about 50 a
+  # minute per workspace and app): 9 threads at their 30 s caps (polled every 24 s, max_s) fit in half of it.
+  replies:
+    rps: 0.83
+    assumption: "conversations.replies is Tier 3 (about 50 requests per minute per workspace and app) for an internal app"
+    poll_share: 0.5
+    sources_at_cap: 9
+    burst: 50
+  # 1.14.0: search.messages, a Tier 2 method (about 20 requests per minute per workspace and app), which
+  # slack.message.mention_created polls (one request a poll). A source at its 30 s cap is polled every 24 s and needs
+  # 1/24 a second. 1.15.0: slack.dm.message.created's recency search draws on this group too (each.first.rate_group,
+  # one request of its 6 a poll, every 22 s at its cap: 1/22 a second), so every search user of the app counts here:
+  # 3 sources of either kind fit in half the group (3/22 = 0.14 of 0.165), and the gateway's admission sums them.
+  # Calls of slack.search.messages draw from it as well (rate_group on the op).
+  search:
+    rps: 0.33
+    assumption: "search.messages is Tier 2 (about 20 requests per minute per workspace and app) for an internal app"
+    poll_share: 0.5
+    sources_at_cap: 3
+    burst: 20
+  # conversations.list, a Tier 2 method (about 20 requests per minute), which slack.dm.message.list
+  # calls before its history reads. No watch kind draws from it (the DM fan-out poll charges its list request to
+  # history).
+  lists:
+    rps: 0.33
+    assumption: "conversations.list is Tier 2 (about 20 requests per minute per workspace and app) for an internal app"
+    burst: 20
+  # 1.18.0: raw requests to methods no op models. Slack's tiers differ per method; Tier 2 (about 20 requests per
+  # minute) is the lowest a read method of the families above has, so it is the assumption.
+  web:
+    rps: 0.33
+    assumption: "Slack Web API Tier 2 (about 20 requests per minute per workspace and app), the lowest tier of the methods raw requests reach"
+    burst: 20
+# Raw tier (1.18.0; 31 Classify). Raw requests reach the Web API's method families below, with the connection's
+# bot or user token injected as for every op (Authorization: Bearer). Left out: admin.*, apps.* (the stream slot's
+# socket), oauth.*, openid.*, auth.revoke (it would end the token) and the methods Slack deprecated (rtm, channels,
+# groups, im, mpim). Slack's Web API takes most methods over GET or POST, a write too, so GET is no read by default
+# (get_reads false): a request is a read only when an op route or one of the read patterns below names it, and every
+# other method is an unknown write (the unknown-requests setting and the floor: never without a person) unless a
+# write pattern classifies it. Slack answers errors with HTTP 200 and {"ok": false, "error": ...}; the response is
+# screened like any raw response (every long string is free text). Search methods need a user token.
+raw:
+  base: https://slack.com/api
+  prefixes: ["/auth.test", "/conversations.", "/chat.", "/reactions.", "/users.", "/files.", "/search.", "/pins.",
+    "/bookmarks.", "/stars.", "/team.", "/usergroups.", "/emoji.", "/dnd.", "/reminders.", "/bots."]
+  # Methods kelso doesn't model draw from the web group; a request an op route matches draws from the op's group.
+  rate_group: web
+  prefix_rate_groups: { "/search.": search }
+classify: { get_reads: false }
+# Tier 2r (1.23.0; 31 Custom MCP servers): Slack's remote MCP server. It takes only user tokens of its own sign-in,
+# which fill the slot mcp (never the connection's REST credential); the sign-in uses the connection's app client
+# (Slack offers no dynamic client registration) and asks for the scopes below by default: reading, and chat:write
+# for drafts (and sends, which the policy holds). Each must be a user token scope of the app.
+mcp:
+  url: https://mcp.slack.com/mcp
+  slot: mcp
+  client: app
+  actor: person
+  # Who signed in (oauth.v2.user.access answers team.id and user_id beside the token, docs read 2026-12): the
+  # connection's own account (auth.test's team_id and user_id), the same Slack user in the same workspace, or the
+  # sign-in is refused. A bot connection's account is the bot, so a person's sign-in is refused there.
+  identity: [/team/id, /user_id]
+  scopes: [search:read.public, search:read.private, search:read.mpim, search:read.im, search:read.files,
+    search:read.users, channels:history, groups:history, mpim:history, im:history, channels:read, groups:read,
+    im:read, mpim:read, users:read, files:read, reactions:read, canvases:read, chat:write]
+patterns:
+  # Tier 2r: tools of Slack's MCP server, by name (third-party listings name them; Slack's docs don't, so a tool
+  # named otherwise is unknown and the owner sees it when pinning). The draft tool saves a draft in the person's
+  # Drafts & Sent and sends nothing: a write of risk 1. Its exact name only: a glob would also match a tool that
+  # sends a draft. It comes before the send pattern, which would match it too.
+  - { id: slack.mcp.draft, match: { mcp: { tool: ["slack_send_message_draft"] } }, as: { kind: write, risk: 1 } }
+  - { id: slack.mcp.send, match: { mcp: { tool: ["slack_send_*", "slack_schedule_*"] } }, as: outward }
+  # Reads by their exact names (third-party listings, 2026-12): a glob would class a future tool that writes, named
+  # slack_read_… or slack_search_…, as a read. A read tool not named here is an unknown write, asked by default.
+  - { id: slack.mcp.read, match: { mcp: { tool: ["slack_search_public", "slack_search_public_and_private",
+      "slack_search_channels", "slack_search_users", "slack_read_channel", "slack_read_thread", "slack_read_canvas",
+      "slack_read_user_profile"] } }, as: read }
+  # Reads: Slack's read methods, over GET or POST.
+  - { id: slack.read.auth_test, match: { http: { methods: [GET, POST], path: /auth.test } }, as: read }
+  - { id: slack.read.conversations_history, match: { http: { methods: [GET, POST], path: /conversations.history } }, as: read }
+  - { id: slack.read.conversations_replies, match: { http: { methods: [GET, POST], path: /conversations.replies } }, as: read }
+  - { id: slack.read.conversations_info, match: { http: { methods: [GET, POST], path: /conversations.info } }, as: read }
+  - { id: slack.read.conversations_list, match: { http: { methods: [GET, POST], path: /conversations.list } }, as: read }
+  - { id: slack.read.conversations_members, match: { http: { methods: [GET, POST], path: /conversations.members } }, as: read }
+  - { id: slack.read.users_info, match: { http: { methods: [GET, POST], path: /users.info } }, as: read }
+  - { id: slack.read.users_list, match: { http: { methods: [GET, POST], path: /users.list } }, as: read }
+  - { id: slack.read.users_lookup_by_email, match: { http: { methods: [GET, POST], path: /users.lookupByEmail } }, as: read }
+  - { id: slack.read.users_get_presence, match: { http: { methods: [GET, POST], path: /users.getPresence } }, as: read }
+  - { id: slack.read.users_conversations, match: { http: { methods: [GET, POST], path: /users.conversations } }, as: read }
+  - { id: slack.read.users_profile_get, match: { http: { methods: [GET, POST], path: /users.profile.get } }, as: read }
+  - { id: slack.read.reactions_get, match: { http: { methods: [GET, POST], path: /reactions.get } }, as: read }
+  - { id: slack.read.reactions_list, match: { http: { methods: [GET, POST], path: /reactions.list } }, as: read }
+  - { id: slack.read.search_messages, match: { http: { methods: [GET, POST], path: /search.messages } }, as: read }
+  - { id: slack.read.search_files, match: { http: { methods: [GET, POST], path: /search.files } }, as: read }
+  - { id: slack.read.search_all, match: { http: { methods: [GET, POST], path: /search.all } }, as: read }
+  - { id: slack.read.files_info, match: { http: { methods: [GET, POST], path: /files.info } }, as: read }
+  - { id: slack.read.files_list, match: { http: { methods: [GET, POST], path: /files.list } }, as: read }
+  - { id: slack.read.pins_list, match: { http: { methods: [GET, POST], path: /pins.list } }, as: read }
+  - { id: slack.read.bookmarks_list, match: { http: { methods: [GET, POST], path: /bookmarks.list } }, as: read }
+  - { id: slack.read.stars_list, match: { http: { methods: [GET, POST], path: /stars.list } }, as: read }
+  - { id: slack.read.team_info, match: { http: { methods: [GET, POST], path: /team.info } }, as: read }
+  - { id: slack.read.team_profile_get, match: { http: { methods: [GET, POST], path: /team.profile.get } }, as: read }
+  - { id: slack.read.usergroups_list, match: { http: { methods: [GET, POST], path: /usergroups.list } }, as: read }
+  - { id: slack.read.usergroups_users_list, match: { http: { methods: [GET, POST], path: /usergroups.users.list } }, as: read }
+  - { id: slack.read.emoji_list, match: { http: { methods: [GET, POST], path: /emoji.list } }, as: read }
+  - { id: slack.read.dnd_info, match: { http: { methods: [GET, POST], path: /dnd.info } }, as: read }
+  - { id: slack.read.dnd_team_info, match: { http: { methods: [GET, POST], path: /dnd.teamInfo } }, as: read }
+  - { id: slack.read.reminders_info, match: { http: { methods: [GET, POST], path: /reminders.info } }, as: read }
+  - { id: slack.read.reminders_list, match: { http: { methods: [GET, POST], path: /reminders.list } }, as: read }
+  - { id: slack.read.bots_info, match: { http: { methods: [GET, POST], path: /bots.info } }, as: read }
+  - { id: slack.read.chat_get_permalink, match: { http: { methods: [GET, POST], path: /chat.getPermalink } }, as: read }
+  - { id: slack.read.chat_scheduled_messages_list, match: { http: { methods: [GET, POST], path: /chat.scheduledMessages.list } }, as: read }
+  # Writes without an op: posts are outward; deletions are irreversible.
+  - { id: slack.write.chat_post_ephemeral, match: { http: { methods: [GET, POST], path: /chat.postEphemeral } }, as: outward }
+  # 1.23.0: the draft ops' methods, refused raw over GET as over POST (their routes): Slack takes a method's
+  # arguments in the query too, and a message scheduled or deleted raw would be outside kelso's keeping.
+  - { id: slack.write.chat_schedule_message, match: { http: { methods: [GET, POST], path: /chat.scheduleMessage } }, as: outward, typed_only: slack.draft.create }
+  - { id: slack.write.chat_me_message, match: { http: { methods: [GET, POST], path: /chat.meMessage } }, as: outward }
+  - { id: slack.write.pins_add, match: { http: { methods: [GET, POST], path: /pins.add } }, as: write }
+  - { id: slack.write.pins_remove, match: { http: { methods: [GET, POST], path: /pins.remove } }, as: write }
+  - { id: slack.write.stars_add, match: { http: { methods: [GET, POST], path: /stars.add } }, as: write }
+  - { id: slack.write.stars_remove, match: { http: { methods: [GET, POST], path: /stars.remove } }, as: write }
+  - { id: slack.write.reminders_add, match: { http: { methods: [GET, POST], path: /reminders.add } }, as: write }
+  - { id: slack.write.reminders_complete, match: { http: { methods: [GET, POST], path: /reminders.complete } }, as: write }
+  - { id: slack.write.reminders_delete, match: { http: { methods: [GET, POST], path: /reminders.delete } }, as: write }
+  - { id: slack.write.bookmarks_add, match: { http: { methods: [GET, POST], path: /bookmarks.add } }, as: write }
+  - { id: slack.write.bookmarks_edit, match: { http: { methods: [GET, POST], path: /bookmarks.edit } }, as: write }
+  - { id: slack.write.bookmarks_remove, match: { http: { methods: [GET, POST], path: /bookmarks.remove } }, as: write }
+  - { id: slack.write.dnd_set_snooze, match: { http: { methods: [GET, POST], path: /dnd.setSnooze } }, as: write }
+  - { id: slack.write.dnd_end_snooze, match: { http: { methods: [GET, POST], path: /dnd.endSnooze } }, as: write }
+  - { id: slack.write.dnd_end_dnd, match: { http: { methods: [GET, POST], path: /dnd.endDnd } }, as: write }
+  - { id: slack.write.users_set_presence, match: { http: { methods: [GET, POST], path: /users.setPresence } }, as: write }
+  - { id: slack.write.conversations_join, match: { http: { methods: [GET, POST], path: /conversations.join } }, as: write }
+  - { id: slack.write.chat_delete, match: { http: { methods: [GET, POST], path: /chat.delete } }, as: { kind: write, risk: 3, effects: [destructive, irreversible] } }
+  - { id: slack.write.chat_delete_scheduled_message, match: { http: { methods: [GET, POST], path: /chat.deleteScheduledMessage } }, as: { kind: write, risk: 3, effects: [destructive, irreversible] }, typed_only: slack.draft.delete }
+  - { id: slack.write.files_delete, match: { http: { methods: [GET, POST], path: /files.delete } }, as: { kind: write, risk: 3, effects: [destructive, irreversible] } }
+
+# Sizing setting (09 Connection settings): a count from 1 up with a plain default and no upper bound; a change is
+# a widening (config no fence template uses).
+config:
+  - name: max_items
+    description: "The most users one reaction list lists per reaction, from 1 up. A reaction's count always says how many reacted."
+    pattern: "^[1-9][0-9]*$"
+    default: "50"
+  # 1.23.0: how many days ahead slack.draft.create schedules a draft, from 1 to 120 (Slack's bound for
+  # chat.scheduleMessage's post_at; the pattern refuses more). The default is a day under Slack's bound, so clock skew
+  # can't push a draft past it. A draft posts by itself at that time unless sent or deleted first.
+  - name: draft_days
+    description: "How many days ahead a draft is scheduled (1 to 120, Slack's limit). Slack posts a draft by itself then unless it is sent or deleted first."
+    pattern: "^([1-9]|[1-9][0-9]|1[01][0-9]|120)$"
+    default: "119"
+  # 1.23.0: how many days before a draft would post the gateway starts renewing it (slack.draft.renew; manifest keep),
+  # retrying and notifying the owner until a renewal succeeds. Fewer than draft_days, or the draft ops refuse
+  # (conflict).
+  - name: draft_renew_days
+    description: "How many days before a draft would post kelso starts renewing it (1 to 119, fewer than draft_days). A failing renewal is retried and the owner notified."
+    pattern: "^([1-9]|[1-9][0-9]|1[01][0-9])$"
+    default: "7"
+
+limits:
+  max_request_bytes: 262144
+  max_response_bytes: 4194304
+
+# File downloads (25 Files). Slack serves the bytes of a Slack-hosted file at its url_private_download
+# on files.slack.com, which needs the token in an Authorization header (Slack's file object and "Working with
+# files" docs, checked 2026-12): the download's first hop is on that host with the credential (cred: inject).
+# A remote file (is_external) has another app's URL as its url_private on any host; the connector refuses it
+# (file_external) and the token never goes there. Slack answers a download without a valid token with an HTML
+# sign-in page, not an error. max_hops 1 allows the one redirect Slack may send within its file host.
+files:
+  hosts:
+    - { id: slack-files, host: files.slack.com, slot: default, cred: inject,
+        note: "Slack's own file host; Slack documents sending the bot or user token there for url_private_download" }
+    - { id: slack-upload, host: files.slack.com, path_prefix: /upload/, slot: default, cred: none,
+        note: "Slack's upload URLs (files.getUploadURLExternal): signed for one file, so no token is sent there" }
+  max_hops: 1
+  max_bytes: 26214400
+ops:
+  - id: slack.channel.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: /conversations.list }
+    identity: { type: slack.channel, list: /items, id: /id }
+    content:
+      free_text: ["items[*].name", "items[*].topic", "items[*].purpose"]
+      authors:
+        "items[*].name": "items[*].creator"
+        "items[*].topic": "items[*].topic_by"
+        "items[*].purpose": "items[*].purpose_by"
+      scope: { channel: "items[*].id" }
+
+  - id: slack.channel.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: /conversations.info }
+    identity: { type: slack.channel, id: /id }
+    content:
+      free_text: [name, topic, purpose]
+      authors: { name: creator, topic: topic_by, purpose: purpose_by }
+      # The scope is the id Slack returns, which conversations.info answers for the requested channel only.
+      scope: { channel: id }
+
+  - id: slack.message.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: /conversations.history, rate_group: history }
+      - { method: GET, path: /conversations.replies, rate_group: replies }
+    # A message's ts is unique only within its channel: the item key is the channel and the ts (manifest.ItemKey),
+    # so a message read here and the same message in a slack.message.created event have one item reference.
+    identity: { type: slack.message, list: /items, id: /ts, scope: channel }
+    content:
+      free_text: ["items[*].text", "items[*].files[*].name", "items[*].links[*]", "items[*].attachment_links[*]"]
+      authors: { "items[*].text": "items[*].user", "items[*].files[*].name": "items[*].user", "items[*].links[*]": "items[*].user" }
+      # Each item is a message; an event's item carries its channel, which scope reads
+      # item-relative first, so a rule scoped to a conversation applies to its events too. A call's result
+      # names the channel at the top.
+      item: { path: "items[*]" }
+      scope: { channel: channel }
+
+  - id: slack.message.post
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    # A post makes text readable by everyone in the channel: an outward sink, so the taint gate (07) asks before
+    # a post in a session that read untrusted content.
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    # channel is a field of the JSON body, not of the path or query. In v1 the broker binds the exact request
+    # through rh (wire: single); the gateway builds bh from bind (bh {/channel: SHA-256(JCS(value))}), and the
+    # approval card shows and signs the channel.
+    bind: [channel]
+    routes:
+      - { method: POST, path: /chat.postMessage }
+
+  # --- users ---
+  # A user's real and display names are chosen by that user: free text authored by them, and PII (person). The
+  # handle (name) is PII. Profiles' status, title and email are not projected.
+  - id: slack.user.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: /users.list }
+    identity: { type: slack.user, list: /items, id: /id }
+    content:
+      free_text: ["items[*].real_name", "items[*].display_name"]
+      authors: { "items[*].real_name": "items[*].id", "items[*].display_name": "items[*].id" }
+      pii: { "items[*].name": person, "items[*].real_name": person, "items[*].display_name": person, "items[*].tz": person }
+
+  - id: slack.user.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: /users.info }
+    identity: { type: slack.user, id: /id, version: /updated, version_order: time }
+    content:
+      free_text: [real_name, display_name]
+      authors: { real_name: id, display_name: id }
+      pii: { name: person, real_name: person, display_name: person, tz: person }
+
+  # --- common writes ---
+  # Editing replaces text others read: an outward sink like a post. Slack lets a token edit only the messages it
+  # posted (cant_update_message otherwise), so "own message" is the service's rule as well as the op's title. The
+  # same edit twice leaves the same text: natural.
+  - id: slack.message.update
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: natural
+    bind: [channel, ts]
+    routes:
+      - { method: POST, path: /chat.update }
+
+  # A reaction is visible to the channel and notifies the message's author. Its name is an emoji name (a fixed
+  # charset, at most 100 characters), but a workspace's custom emoji can be any word, so a reaction still carries a
+  # little text out: public_sink, like every outward write of this connector. Slack refuses the same reaction twice
+  # (already_reacted, a conflict), so a retry can't duplicate it.
+  - id: slack.reaction.add
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: natural
+    bind: [channel, timestamp]
+    routes:
+      - { method: POST, path: /reactions.add }
+
+  # --- a user's view ---
+  # Who the credential is: the workspace and user ids auth.test answers (the account probe's POST; the op reads
+  # with GET). No names are projected.
+  - id: slack.auth.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    routes:
+      - { method: GET, path: /auth.test }
+    identity: { type: slack.user, id: /user_id }
+    content:
+      pii: { user_id: person }
+
+  # Search with fixed arguments: plain words (no operators), and in: and from: built by the connector from
+  # validated ids. Matches span every conversation the account can read, so the op is scoped per match.
+  - id: slack.search.messages
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    # search:read is a user-token scope: a bot token can't search (1.12.0). Calls draw from the search group, which
+    # the watch kinds' searches use too (1.15.0).
+    actors: [person]
+    flow: [untrusted_content, private_data]
+    rate_group: search
+    routes:
+      - { method: GET, path: /search.messages }
+    identity: { type: slack.message, list: /items, id: /ts, scope: channel }
+    content:
+      free_text: ["items[*].text", "items[*].files[*].name", "items[*].links[*]", "items[*].attachment_links[*]"]
+      authors: { "items[*].text": "items[*].user", "items[*].files[*].name": "items[*].user", "items[*].links[*]": "items[*].user" }
+      scope: { channel: "items[*].channel" }
+
+  # The messages a user (by default the account) reacted to.
+  - id: slack.reaction.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: /reactions.list }
+    identity: { type: slack.message, list: /items, id: /ts, scope: channel }
+    content:
+      free_text: ["items[*].text", "items[*].files[*].name", "items[*].links[*]", "items[*].attachment_links[*]"]
+      authors: { "items[*].text": "items[*].user", "items[*].files[*].name": "items[*].user", "items[*].links[*]": "items[*].user" }
+      scope: { channel: "items[*].channel" }
+
+  # Taking back a reaction is visible to the conversation like adding one. Slack answers no_reaction (conflict)
+  # when the account has no such reaction, so a retry removes nothing else.
+  - id: slack.reaction.remove
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: natural
+    bind: [channel, timestamp]
+    routes:
+      - { method: POST, path: /reactions.remove }
+
+  # Marking read changes only the account's own read state: no effect on others, no content out.
+  - id: slack.conversation.mark
+    version: 1
+    kind: write
+    risk: 2
+    effects: []
+    flow: []
+    wire: single
+    idempotency: natural
+    bind: [channel, ts]
+    routes:
+      - { method: POST, path: /conversations.mark }
+
+  # The account's direct conversations (IMs and group DMs) and their messages since a ts: the listing, then one
+  # history read per conversation. Its item type is slack.dm.message, the item type of slack.dm.message.created.
+  - id: slack.dm.message.list
+    version: 1
+    rate_group: history
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: /conversations.list, rate_group: lists }
+      - { method: GET, path: /conversations.history }
+    identity: { type: slack.dm.message, list: /items, id: /ts, scope: channel }
+    content:
+      free_text: ["items[*].text", "items[*].files[*].name", "items[*].links[*]", "items[*].attachment_links[*]"]
+      authors: { "items[*].text": "items[*].user", "items[*].files[*].name": "items[*].user", "items[*].links[*]": "items[*].user" }
+      scope: { channel: "items[*].channel" }
+
+  # --- direct messages to a user (1.16.0; 09 Direct messages to a user) ---
+  # The direct conversation between the connection's account and one user, found without creating it: the
+  # account's IMs (conversations.list, types im; im:read), page by page until one is with the user. Since 1.19.0 it
+  # never sends conversations.open, which is slack.dm.open's route alone: a read grant can't open a conversation. A
+  # user the account has no direct conversation with answers an empty channel, so the DM post refuses with not_found itself (a failed declared read is the gateway's upstream_error).
+  # It is the declared read of slack.dm.message.post, so the DM post's plan, and the request an approver signs,
+  # name the conversation.
+  - id: slack.dm.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    routes:
+      - { method: GET, path: /conversations.list, rate_group: lists }
+    identity: { type: slack.channel, id: /channel }
+    content:
+      pii: { user: person }
+
+  # Open (or resume) the direct conversation with a user. Nothing reaches the user until a message is posted; the
+  # conversation may show in the account's own sidebar. Slack answers the existing conversation when there is one:
+  # natural. wire: single binds the exact request (the users member), so no bind field is needed.
+  - id: slack.dm.open
+    version: 1
+    kind: write
+    risk: 2
+    effects: []
+    flow: []
+    wire: single
+    idempotency: natural
+    routes:
+      - { method: POST, path: /conversations.open }
+    content:
+      pii: { user: person }
+
+  # Post a direct message to a user: the conversation is read first (a declared read of slack.dm.get), then the
+  # message is posted there with chat.postMessage, never to the user id itself (which Slack may deliver to the
+  # user's conversation with Slackbot or the app's home). wire: single: the plan, and rh, is the post with the
+  # conversation the read found. A policy that denies slack.message.post closes this op too (covers).
+  - id: slack.dm.message.post
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    covers: [slack.message.post]
+    reads: [slack.dm.get]
+    routes:
+      - { method: POST, path: /chat.postMessage }
+
+  # One thread: the parent and its replies. Every item is a part of the thread item (slack.thread, keyed by the
+  # channel and the parent's ts), the item type of slack.thread.changed.
+  - id: slack.thread.get
+    version: 1
+    rate_group: replies
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: /conversations.replies }
+    identity: { type: slack.thread, list: /items, id: /thread_ts, scope: channel }
+    content:
+      free_text: ["items[*].text", "items[*].files[*].name", "items[*].links[*]", "items[*].attachment_links[*]"]
+      authors: { "items[*].text": "items[*].user", "items[*].files[*].name": "items[*].user", "items[*].links[*]": "items[*].user" }
+      # Each item is a message; an event's item carries its channel, which scope reads
+      # item-relative first, so a rule scoped to a conversation applies to its events too. A call's result
+      # names the channel at the top.
+      item: { path: "items[*]" }
+      scope: { channel: channel }
+
+  # --- files ---
+  # The metadata step of slack.file.download, also a read of its own: files.info for a file shared in the channel
+  # (any other is file_not_in_target). Name and title are free text by the uploader.
+  - id: slack.file.info
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: /files.info }
+    identity: { type: slack.file, id: /id, version: /updated, version_order: number }
+    content:
+      free_text: [name, title, download_name]
+      authors: { name: user, title: user, download_name: user }
+      scope: { channel: channel }
+
+  # Downloads a Slack-hosted file shared in the channel (25 Per connector). Metadata step: slack.file.info, which
+  # binds the file to the channel. File step: url_private_download's path on files.slack.com, with the token.
+  - id: slack.file.download
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    transfer: download
+    reads: [slack.file.info]
+    routes:
+      - { method: GET, path: "/files-pri/{file_ref}/download/{name+}", host: slack-files, file: true }
+    bind: [file_ref, name]
+    file:
+      binding: metadata
+      name: /name
+      size: /size
+      type: /type
+      author: /user
+      version: /updated
+    identity: { type: slack.file, id: /file/item/id }
+    content:
+      free_text: [file.name, content.text]
+      authors: { file.name: file.author, content.text: file.author }
+      # The call's channel (kit.FileResult.target, filled by the gateway from the descriptor), so a data rule or
+      # injection mode scoped to the conversation applies to the file's name and text.
+      scope: { channel: target.channel }
+
+  # Shares a staged file in a conversation (1.17.0). Three requests: files.getUploadURLExternal (the
+  # file's name and length) answers an upload URL and a file id; the bytes go to the URL, on the file host
+  # slack-upload without a token (its path is the signed path Slack gave, passed unchanged); and
+  # files.completeUploadExternal shares the file in the channel, with its title, the comment and the thread. The
+  # channel is a member of the last request's JSON body only, so the statement binds it through the held input.
+  - id: slack.file.upload
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    bind: [channel]
+    routes:
+      - { method: POST, path: /files.getUploadURLExternal }
+      - { method: POST, path: "/v1/{ticket}", host: slack-upload, upload: true, query: signed }
+      - { method: POST, path: /files.completeUploadExternal }
+    content:
+      # The title is the caller's own input (or the staged file's name), echoed back by Slack.
+      free_text: [title]
+      scope: { channel: channel }
+  # 1.19.0: several staged files in one message: for each file an upload URL and its upload step, then one
+  # files.completeUploadExternal shares them all (the statement's n is three requests per file).
+  - id: slack.files.upload
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    bind: [channel]
+    routes:
+      - { method: POST, path: /files.getUploadURLExternal }
+      - { method: POST, path: "/v1/{ticket}", host: slack-upload, upload: true, query: signed }
+      - { method: POST, path: /files.completeUploadExternal }
+    content:
+      free_text: ["files[*].title"]
+      scope: { channel: channel }
+
+  # --- 1.23.0: pseudo-drafts (connectors/slack/draft.go; 09 Items kelso keeps alive) ---
+  # A draft is a message scheduled draft_days ahead: nothing reaches anyone now, so saving one is a write of risk 2
+  # whose only effect is outward (Slack posts it by itself at its time unless it is sent or deleted first). Its
+  # route would classify raw chat.scheduleMessage requests (a post minutes ahead) as a draft, so it is typed_only:
+  # raw requests to chat.scheduleMessage and chat.deleteScheduledMessage are refused, the draft ops cover them.
+  - id: slack.draft.create
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    typed_only: true
+    bind: [channel]
+    reads: [slack.draft.list]
+    keep: { renew: slack.draft.renew, id: id, input: [channel, id, thread_ts, posts_at, digest], at: renews_at, released: released }
+    routes:
+      - { method: POST, path: /chat.scheduleMessage }
+
+  # The account's scheduled messages, drafts marked; the text is the account's own, read like any message.
+  - id: slack.draft.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: /chat.scheduledMessages.list }
+    identity: { type: slack.draft, list: /items, id: /id }
+    content:
+      free_text: ["items[*].text"]
+      scope: { channel: "items[*].channel" }
+
+  # One scheduled message, found in its conversation's listing (Slack's pages, followed by the op).
+  - id: slack.draft.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: /chat.scheduledMessages.list }
+    identity: { type: slack.draft, id: /id }
+    content:
+      free_text: [text]
+      scope: { channel: channel }
+
+  # Deleting a draft reaches no one, but its text is gone: destructive, as every delete verb is (Risky actions: asked
+  # by default). A message scheduled sooner is refused (it reads the draft first). typed_only for the same reason as
+  # create: raw chat.deleteScheduledMessage stays refused rather than taking this op's class.
+  - id: slack.draft.delete
+    version: 1
+    kind: write
+    risk: 2
+    effects: [destructive]
+    wire: multi
+    idempotency: natural
+    typed_only: true
+    bind: [channel]
+    reads: [slack.draft.get]
+    unkeep: slack.draft.renew
+    routes:
+      - { method: POST, path: /chat.deleteScheduledMessage }
+
+  # Sending a draft now posts its text, as slack.message.post does: outward. It deletes the draft first (so it
+  # can't post twice) and then posts.
+  - id: slack.draft.send
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    bind: [channel]
+    covers: [slack.message.post]
+    reads: [slack.draft.get]
+    unkeep: slack.draft.renew
+    routes:
+      - { method: POST, path: /chat.deleteScheduledMessage }
+      - { method: POST, path: /chat.postMessage }
+
+  # Renewing a draft (the gateway keeps drafts made through kelso alive: keep above): a copy scheduled draft_days
+  # ahead, then the old one deleted. Like saving one, nothing is sent now. typed_only as create and delete. The
+  # keeper's alone (its keep renews through itself): never listed, and resolved only for a renewal, so its input is
+  # always kelso's record (channel, id, thread_ts, posts_at, digest, and pending_at, the post time of a copy a
+  # renewal asked for), never an agent's.
+  - id: slack.draft.renew
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    typed_only: true
+    bind: [channel]
+    reads: [slack.draft.list]
+    keep: { renew: slack.draft.renew, id: id, input: [channel, id, thread_ts, posts_at, digest], at: renews_at, released: released }
+    unkeep: slack.draft.renew
+    routes:
+      - { method: POST, path: /chat.scheduleMessage }
+      - { method: POST, path: /chat.deleteScheduledMessage }
+
+# Watch kinds (09 Watch specs, 23 Per connector). slack.message.created (connectors/slack, MessageCreated) polls a
+# channel's history with a since cursor on the messages' ts and is fed in near real time by the socket-mode stream.
+# Slack's ts is decimal Unix seconds ("1768469400.000100"), which oldest takes back (render: unix; the first poll
+# starts start_s before now, as decimal seconds). oldest is exclusive (inclusive defaults to false), so the cursor
+# says exclusive: true.
+watches:
+  slack.message.created:
+    op: slack.message.list@1
+    subject:
+      id: "the channel id and the message ts joined with ':', each with '%' and ':' percent-encoded"
+      args: { channel: "{args.channel}", ts: /ts }
+      ops:
+        - slack.message.update
+        - slack.reaction.add
+        - slack.reaction.remove
+    request:
+      method: GET
+      path: /conversations.history
+      query: { channel: "{args.channel}", oldest: "{cursor.since}", limit: "200" }
+    cursor: { kind: since, from: "/messages/*/ts", overlap_s: 5, render: unix, start_s: 300, exclusive: true }
+    item: { list: /messages, id: /ts, version: /ts, version_order: fixed }
+    pages: { style: cursor, max: 5, next: /response_metadata/next_cursor, param: cursor }
+    cadence: { min_s: 10, default_s: 20, max_s: 24 }
+    events:
+      message.created: chat
+    requests_per_poll: 1
+    rate_group: history
+    stream: slack.socket_mode
+    # 1.10.0: the socket is shared by the app's connections and carries every installation's events, so a message
+    # reaches a source only when /payload/authorizations/0 names the source's connection's account, and only from a
+    # channel or private channel (channel_type channel or group): a direct conversation's events are the DM kind's,
+    # never a channel source's, whatever id the source names. A message for a source's channel that Slack named
+    # another connection's account for reaches it by its poll: the source is then polled at its cadence (not
+    # reconcile_s) until the socket next drops, and reports a gap once (thread replies come only over the stream).
+    stream_match:
+      account: /payload/authorizations/0
+      targets: { channel: /payload/event/channel, team: /payload/authorizations/0/team_id }
+      where: { pointer: /payload/event/channel_type, types: [channel, group] }
+
+# slack.message.mentioned (1.13.0; connectors/slack, MentionCreated): slack.message.created's poll filtered by the
+# connector to the messages mentioning the connection's account (<@U…>). The stream match names no channel_type:
+# an app_mention event (what a bot gets when mentioned) has none, so a message event of a direct conversation on a
+# source's channel id (a source never names a D… id) would pass to the normaliser, which keeps only channels and
+# private channels, and app_mention. keep_cadence: the stream carries mentions only when the app subscribes to
+# app_mention or to the channel's messages, which the broker can't see.
+  slack.message.mentioned:
+    op: slack.message.list@1
+    subject:
+      id: "the channel id and the message ts joined with ':', each with '%' and ':' percent-encoded"
+      args: { channel: "{args.channel}", ts: /ts }
+      ops:
+        - slack.message.update
+        - slack.reaction.add
+        - slack.reaction.remove
+    request:
+      method: GET
+      path: /conversations.history
+      query: { channel: "{args.channel}", oldest: "{cursor.since}", limit: "200" }
+    cursor: { kind: since, from: "/messages/*/ts", overlap_s: 5, render: unix, start_s: 300, exclusive: true }
+    item: { list: /messages, id: /ts, version: /ts, version_order: fixed }
+    pages: { style: cursor, max: 5, next: /response_metadata/next_cursor, param: cursor }
+    cadence: { min_s: 10, default_s: 20, max_s: 24 }
+    events:
+      message.created: chat
+    requests_per_poll: 1
+    rate_group: history
+    stream: slack.socket_mode
+    stream_match:
+      account: /payload/authorizations/0
+      targets: { channel: /payload/event/channel, team: /payload/authorizations/0/team_id }
+      keep_cadence: true
+
+# slack.message.mention_created (1.14.0; connectors/slack, AccountMentionCreated): every message of any conversation
+# that mentions the connection's person, from the account's search (search.messages, "<@U…>", newest first; Slack's
+# own query for the person's mentions, as slack.search.messages builds it with mentions). The canonical arguments
+# are the connection's workspace and user, filled in from the connection. Search lists matches of every channel, and a
+# ts is unique only within its channel, so the seen-set keys a match by its channel (item.scope). The listing has no
+# since filter: the cursor is a descending since cursor (it reads the newest 100 down to the committed value less
+# the overlap). The overlap is 300 s, more than Slack's search index usually lags, so a mention indexed after a newer
+# one was delivered is still read; the seen-set absorbs the repeats. A poll is one request from the search group
+# (Tier 2, about 20 a minute): a source at its 30 s cap needs 1/24 a second, and 3 fit in half the group. More than
+# 100 mentions between two polls is a gap. The socket brings a mention within about a second when the app subscribes
+# to the conversations' message events on behalf of users (message.channels, message.groups, message.im,
+# message.mpim); the match is the connection's account (installation) and the normaliser keeps the messages that
+# mention it. keep_cadence: the broker can't see what the app subscribes to.
+  slack.message.mention_created:
+    op: slack.search.messages@1
+    subject:
+      id: "the channel id and the message ts joined with ':', each with '%' and ':' percent-encoded"
+      args: { channel: /channel, ts: /ts }
+      ops:
+        - slack.message.update
+        - slack.reaction.add
+        - slack.reaction.remove
+    request:
+      method: GET
+      path: /search.messages
+      query: { query: "<@{args.user}>", sort: timestamp, sort_dir: desc, count: "100", highlight: "false" }
+    cursor: { kind: since, from: "/messages/matches/*/ts", overlap_s: 300, render: unix, start_s: 300, order: descending }
+    item: { list: /messages/matches, id: /ts, version: /ts, version_order: fixed, scope: /channel/id }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 10, default_s: 20, max_s: 24 }
+    events:
+      message.created: chat
+    requests_per_poll: 1
+    rate_group: search
+    stream: slack.socket_mode
+    stream_match:
+      account: /payload/authorizations/0
+      targets: { team: /payload/authorizations/0/team_id, user: /payload/authorizations/0/user_id }
+      keep_cadence: true
+
+# History lists top-level messages (and replies also sent to the channel); thread replies of slack.message.created
+# arrive over the stream only, and only while it is up: without the stream credential, or during an outage, they are
+# never reported (the first batch after an outage is a gap). A watch of one thread (slack.thread.changed, below) polls
+# its replies. Edits and deletions are not reported (version is the ts; deletions: false): slack.message.changed,
+# below, does.
+
+# slack.dm.message.created (connectors/slack, DMMessageCreated) is a fan-out poll: each poll lists the
+# account's IMs and group DMs, then reads each one's history from the source's one since cursor, so a new direct
+# conversation joins at the next poll. The broker writes the conversation it asked for into every page it delivers
+# (into: /channel), replacing any member the service sent, and the normaliser keys messages by it. At most 4
+# conversations are read per poll (requests_per_poll 6 budgets for them, the listing and the recency search, which
+# draws on the search group, 1.15.0); with
+# more they take turns in id order, so each is read every ceil(n / 4) polls, later but without loss. Recency
+# (1.9.0, each.first): each poll also searches the account's direct messages to it ("to:me", newest first, a
+# route of slack.search.messages, which the connection's ceiling must allow for the source's root, else the poll
+# keeps to the turns). A conversation with a message newer than the cycle's since value that the source hasn't
+# delivered is read in that poll, out of its turn: up to 3 a poll, the turns take the rest (at least 1). So a DM
+# with a new message arrives within a poll or two (30-60 s) once Slack's index has it, however many direct
+# conversations there are; the turns still read every one and catch what search misses (messages the owner sent,
+# a lagging index, a refused or rate-limited search). The search answer only orders the reads; none of it is
+# delivered. Real time (1.10.0): the socket-mode stream delivers the account's direct messages (message.im and
+# message.mpim, which the Slack app subscribes to on behalf of users) to the source within about a second, thread
+# replies in DMs too; stream_match matches an envelope by the installation it is routed under (the broker routes
+# by the connection's own account, so a DM source gets only what Slack names its account for) and by its
+# channel_type. The poll above stays the backstop at its cadence (keep_cadence): it catches what the stream
+# missed and is all the kind has when the app doesn't subscribe to user events. The listing stops at 5
+# pages of 200 (1000 conversations, in Slack's order): with more, the rest are never read and every poll is a gap.
+# History pages hold 100 messages, which keeps a page under the 4 MiB page cap unless they are very long; a
+# conversation whose history can't be delivered is skipped with a gap until its next turn.
+  slack.dm.message.created:
+    op: slack.dm.message.list@1
+    subject:
+      id: "the conversation id and the message ts joined with ':', each with '%' and ':' percent-encoded"
+      args: { channel: /channel, ts: /ts }
+      ops:
+        - slack.message.update
+        - slack.reaction.add
+        - slack.reaction.remove
+    request:
+      method: GET
+      path: /conversations.history
+      query: { channel: "{args.channel}", oldest: "{cursor.since}", limit: "100" }
+    each:
+      request:
+        method: GET
+        path: /conversations.list
+        query: { types: "im,mpim", exclude_archived: "true", limit: "200" }
+      list: /channels
+      id: /id
+      arg: channel
+      into: /channel
+      max: 4
+      pages: { style: cursor, max: 5, next: /response_metadata/next_cursor, param: cursor }
+      first:
+        op: slack.search.messages@1
+        request:
+          method: GET
+          path: /search.messages
+          query: { query: "to:me", sort: timestamp, sort_dir: desc, count: "100", highlight: "false" }
+        list: /messages/matches
+        id: /channel/id
+        item: /ts
+        at: /ts
+        rate_group: search
+    cursor: { kind: since, from: "/messages/*/ts", overlap_s: 5, render: unix, start_s: 300, exclusive: true }
+    item: { list: /messages, id: /ts, version: /ts, version_order: fixed }
+    pages: { style: cursor, max: 3, next: /response_metadata/next_cursor, param: cursor }
+    cadence: { min_s: 10, default_s: 20, max_s: 22 }
+    events:
+      message.created: chat
+    requests_per_poll: 6
+    rate_group: history
+    stream: slack.socket_mode
+    stream_match:
+      account: /payload/authorizations/0
+      targets: { team: /payload/authorizations/0/team_id }
+      where: { pointer: /payload/event/channel_type, types: [im, mpim] }
+      keep_cadence: true
+
+# slack.thread.changed (ThreadChanged) polls one thread's replies after its since cursor. Slack lists the parent
+# first on every page whatever oldest says; floor drops it, so it neither sets the cursor back nor comes again.
+# Items are keyed by the thread (id /thread_ts) and versioned by the reply's ts.
+  slack.thread.changed:
+    op: slack.thread.get@1
+    subject:
+      id: "the thread: its conversation id and its parent message's ts joined with ':', each with '%' and ':' percent-encoded"
+      args: { channel: "{args.channel}", ts: "{args.ts}" }
+      ops:
+        - slack.thread.get
+        - slack.reaction.add
+        - slack.reaction.remove
+    request:
+      method: GET
+      path: /conversations.replies
+      query: { channel: "{args.channel}", ts: "{args.ts}", oldest: "{cursor.since}", limit: "200" }
+    cursor: { kind: since, from: "/messages/*/ts", overlap_s: 5, render: unix, start_s: 300, exclusive: true, floor: true }
+    item: { list: /messages, id: /thread_ts, version: /ts, version_order: number }
+    pages: { style: cursor, max: 3, next: /response_metadata/next_cursor, param: cursor }
+    cadence: { min_s: 10, default_s: 20, max_s: 24 }
+    events:
+      message.created: chat
+    requests_per_poll: 1
+    rate_group: replies
+
+# Changes to messages that exist already (1.26.0; connectors/slack, watch_change.go): edits and deletions
+# (message_changed, message_deleted) and reactions (reaction_added, reaction_removed), in one conversation or in every
+# one Slack reports to the connection's person. Only the stream carries them (cursor stream): conversations.history has
+# no filter for what changed, so the kinds are never polled. request, pages and cadence are never used; the request
+# names the read a source stands for, which the ceiling must allow. What the socket doesn't bring is lost: a source
+# reports a gap on every (re)connect, is failing (stream_unavailable) without a stream credential, and is degraded
+# (stream_shared) from the first change for its targets that Slack named another connection of the app for until the
+# socket next reconnects. The app subscribes to the conversations' message events (message.channels, message.groups,
+# message.im, message.mpim: the history scopes) and to reaction_added and reaction_removed (reactions:read), for the bot
+# or on behalf of users; the broker can't see whether it does. The version is the event's own ts.
+  slack.message.changed:
+    op: slack.message.list@1
+    subject:
+      id: "the channel id and the message ts joined with ':', each with '%' and ':' percent-encoded"
+      args: { channel: "{args.channel}", ts: /ts }
+      ops:
+        - slack.message.update
+        - slack.reaction.add
+        - slack.reaction.remove
+    request:
+      method: GET
+      path: /conversations.history
+      query: { channel: "{args.channel}" }
+    cursor: { kind: stream }
+    item: { list: /messages, id: /ts, version: /event_ts, version_order: number }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 10, default_s: 20, max_s: 24 }
+    events:
+      message.edited: chat
+      message.deleted: chat
+    deletions: true
+    stream: slack.socket_mode
+    stream_match:
+      account: /payload/authorizations/0
+      targets: { channel: /payload/event/channel, team: /payload/authorizations/0/team_id }
+      where: { pointer: /payload/event/subtype, types: [message_changed, message_deleted] }
+
+  slack.message.reacted:
+    op: slack.message.list@1
+    subject:
+      id: "the channel id and the message ts joined with ':', each with '%' and ':' percent-encoded"
+      args: { channel: "{args.channel}", ts: /ts }
+      ops:
+        - slack.message.update
+        - slack.reaction.add
+        - slack.reaction.remove
+    request:
+      method: GET
+      path: /conversations.history
+      query: { channel: "{args.channel}" }
+    cursor: { kind: stream }
+    item: { list: /messages, id: /ts, version: /event_ts, version_order: number }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 10, default_s: 20, max_s: 24 }
+    events:
+      message.reacted: chat
+    stream: slack.socket_mode
+    stream_match:
+      account: /payload/authorizations/0
+      targets: { channel: /payload/event/item/channel, team: /payload/authorizations/0/team_id }
+      where: { pointer: /payload/event/type, types: [reaction_added, reaction_removed] }
+
+  slack.message.account_changed:
+    op: slack.search.messages@1
+    subject:
+      id: "the channel id and the message ts joined with ':', each with '%' and ':' percent-encoded"
+      args: { channel: /channel, ts: /ts }
+      ops:
+        - slack.message.update
+        - slack.reaction.add
+        - slack.reaction.remove
+    request: { method: GET, path: /search.messages }
+    cursor: { kind: stream }
+    item: { list: /messages/matches, id: /ts, version: /event_ts, version_order: number, scope: /channel/id }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 10, default_s: 20, max_s: 24 }
+    events:
+      message.edited: chat
+      message.deleted: chat
+    deletions: true
+    stream: slack.socket_mode
+    stream_match:
+      account: /payload/authorizations/0
+      targets: { team: /payload/authorizations/0/team_id }
+      where: { pointer: /payload/event/subtype, types: [message_changed, message_deleted] }
+
+  slack.message.account_reacted:
+    op: slack.search.messages@1
+    subject:
+      id: "the channel id and the message ts joined with ':', each with '%' and ':' percent-encoded"
+      args: { channel: /channel, ts: /ts }
+      ops:
+        - slack.message.update
+        - slack.reaction.add
+        - slack.reaction.remove
+    request: { method: GET, path: /search.messages }
+    cursor: { kind: stream }
+    item: { list: /messages/matches, id: /ts, version: /event_ts, version_order: number, scope: /channel/id }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 10, default_s: 20, max_s: 24 }
+    events:
+      message.reacted: chat
+    stream: slack.socket_mode
+    stream_match:
+      account: /payload/authorizations/0
+      targets: { team: /payload/authorizations/0/team_id }
+      where: { pointer: /payload/event/type, types: [reaction_added, reaction_removed] }

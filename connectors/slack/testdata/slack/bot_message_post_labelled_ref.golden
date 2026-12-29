@@ -1,0 +1,49 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "text": "Moved to <#C0KELSOFIN|general>, from <!date^1768469400^{date}|today>"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "text": "Moved to <#C0KELSOFIN|general>, from <!date^1768469400^{date}|today>"
+  },
+  "op": "slack.message.post@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "ts": "1768470000.000105"
+    }
+  ],
+  "preview": {
+    "after": "Moved to <#C0KELSOFIN|general>, from <!date^1768469400^{date}|today>",
+    "risk_notes": [
+      "Every member of the conversation can read it, and Slack notifies those it mentions.",
+      "Contains a channel reference or date shown under a label: readers see the label, not what it points to."
+    ],
+    "text": "Post in Slack channel C0KELSOGEN"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "link_names": false,
+        "parse": "none",
+        "text": "Moved to <#C0KELSOFIN|general>, from <!date^1768469400^{date}|today>",
+        "unfurl_links": false,
+        "unfurl_media": false
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.postMessage"
+    }
+  ],
+  "summary": "Post to Slack channel C0KELSOGEN: \"Moved to <#C0KELSOFIN|general>, from <!date^1768469400^{dat…\"",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

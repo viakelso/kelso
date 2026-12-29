@@ -1,0 +1,106 @@
+{
+  "args": {
+    "base": "main",
+    "commit_title": "Add retry to the uploader (#3)",
+    "merge_method": "squash",
+    "name": "widgets",
+    "number": 3,
+    "owner": "kelso-test",
+    "sha": "1111111111111111111111111111111111111111"
+  },
+  "input": {
+    "base": "main",
+    "commit_title": "Add retry to the uploader (#3)",
+    "merge_method": "squash",
+    "name": "widgets",
+    "number": 3,
+    "owner": "kelso-test",
+    "sha": "1111111111111111111111111111111111111111"
+  },
+  "op": "github.pull.merge@1",
+  "outputs": [
+    {
+      "changed": true,
+      "merged": true,
+      "sha": "f00dfeedf00dfeedf00dfeedf00dfeedf00dfeed"
+    }
+  ],
+  "preview": {
+    "after": "Add retry to the uploader (#3)",
+    "risk_notes": [
+      "Irreversible: a merge can only be reverted by a new commit."
+    ],
+    "text": "Merge kelso-test/widgets#3 into \"main\" by squash at head 111111111111\nTitle (the author's text): \"Add retry to the uploader\"\nFrom: branch \"retry\"\nAuthor: kelso-octo\nSize: 0 commits, 0 files changed, +0 −0"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/pulls/3"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/pulls/3"
+    },
+    {
+      "body": {
+        "commit_title": "Add retry to the uploader (#3)",
+        "merge_method": "squash",
+        "sha": "1111111111111111111111111111111111111111"
+      },
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "PUT",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/pulls/3/merge"
+    }
+  ],
+  "summary": "Merge pull request kelso-test/widgets#3 into main at 1111111111111111111111111111111111111111",
+  "targets": {
+    "base": [
+      "main"
+    ],
+    "merge_method": [
+      "squash"
+    ],
+    "name": [
+      "widgets"
+    ],
+    "number": [
+      "3"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ],
+    "repo_id": [
+      "7710001"
+    ],
+    "sha": [
+      "1111111111111111111111111111111111111111"
+    ]
+  }
+}

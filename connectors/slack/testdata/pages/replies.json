@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "messages": [
+    {"type": "message", "user": "U0KELSOUSR", "text": "Deploy is at 15:00 today.", "ts": "1768469400.000100", "thread_ts": "1768469400.000100", "reply_count": 4, "latest_reply": "1768470200.000400"},
+    {"type": "message", "user": "U0OUTSIDER", "text": "can we move it to 16:00?", "ts": "1768470000.000200", "thread_ts": "1768469400.000100", "parent_user_id": "U0KELSOUSR"},
+    {"type": "message", "subtype": "thread_broadcast", "user": "U0KELSOUSR", "text": "moved to 16:00", "ts": "1768470100.000300", "thread_ts": "1768469400.000100"},
+    {"type": "message", "user": "U0OUTSIDER", "text": "a message of another thread", "ts": "1768470150.000350", "thread_ts": "1768469999.000001"},
+    {"type": "message", "user": "U0OUTSIDER", "text": "bad ts", "ts": "1768470160", "thread_ts": "1768469400.000100"},
+    {"type": "message", "bot_id": "B0CIBOT001", "text": "reminder posted", "ts": "1768470200.000400", "thread_ts": "1768469400.000100"}
+  ],
+  "has_more": false,
+  "response_metadata": {"next_cursor": ""}
+}

@@ -1,0 +1,15 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.channel: does not match the pattern ^[CGD][A-Z0-9]+$"
+  },
+  "input": {
+    "channel": "#general",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "op": "slack.file.upload@1",
+  "requests": []
+}

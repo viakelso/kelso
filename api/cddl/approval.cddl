@@ -1,0 +1,60 @@
+; Approval statement, version 2. Spec: docs/design/06-broker-protocol-and-grants.md#approval-statement.
+; Public contract (docs/design/36-contracts.md): additive changes only. Go types: pkg/evidence/types.go.
+;
+; Challenge: SHA-256("kelso-approval-v2" || st), where st is the dCBOR statement (or batch).
+; For a batch, each item's evidence carries its index i.
+
+effect = "outward" / "money" / "destructive" / "security" / "irreversible" / "cost"
+
+approval-statement = {
+  v: 2,
+  ten: tstr, aid: tstr,           ; workspace, approval id
+  nonce: bstr .size 16,           ; fresh per statement; consumed as (aid, nonce)
+  iat: uint, exp: uint,           ; exp - iat <= 600: built when the approver is asked
+  brk: tstr,                      ; the one broker that may execute, chosen when the statement is built
+  con: tstr, op: tstr,            ; connection, op@version
+  eff: [* effect],                ; effects as classified, shown to the approver
+  root: tstr, ch: bstr .size 32,  ; requester chain root and chain hash, equal to the grant's chain
+  dh: bstr .size 32,              ; descriptor hash
+  ? rh: bstr .size 32,            ; exact write request, for wire:single ops
+  bind: { * tstr => tstr },       ; route parameters (path, query) every request must carry
+  ? bh: { * tstr => bstr .size 32 },  ; JSON pointer into the request body => SHA-256(JCS(value))
+  n: uint,                        ; grants this approval may authorise (1 for wire:single)
+  ? floor: true,                  ; ADR-0027 §7: a floor action; absent otherwise, never false
+  dec: "approve"
+}
+
+approval-batch = { v: 2, items: [+ approval-statement] }
+
+; ADR-0027 §5: evidence is a WebAuthn assertion or an upstream confirmation.
+; A decision carries a list of evidences; one taken under the floor passkey (ADR-0027 §7) carries both kinds over the
+; same statement and challenge. A WebAuthn evidence has no kind member (its shape is the one without upstream evidence).
+evidence = webauthn-evidence / upstream-evidence
+decision-evidence = [+ evidence]  ; what a decision submits: one evidence, or both kinds for a floor action
+
+; WebAuthn assertion over the challenge. st is the exact dCBOR statement or batch bytes that were signed.
+webauthn-evidence = {
+  st: bstr,
+  ? i: uint,                      ; index into a batch
+  who: tstr,                      ; "usr_…" of the decider
+  cred: bstr,                     ; passkey credential id
+  wa: {
+    ad: bstr,                     ; authenticatorData
+    cdj: bstr,                    ; clientDataJSON
+    sig: bstr                     ; signature
+  }
+}
+
+; An upstream confirmation: a fresh sign-in at the workspace's provider whose ID token's nonce is derived from the
+; statement and the challenge (pkg/evidence UpstreamNonceTag, "kelso-upstream-confirm-v1"). Verified offline with
+; the provider key the audit log recorded (upstream.key_seen) before the decision, and the link (upstream.linked).
+upstream-evidence = {
+  v: 1,
+  kind: "upstream",
+  st: bstr,                       ; exact dCBOR statement or batch bytes confirmed
+  ? i: uint,                      ; index into a batch
+  who: tstr,                      ; "usr_…" of the decider
+  cid: tstr,                      ; the confirmation challenge ("cch_…")
+  iss: tstr, sub: tstr,           ; the link the token was checked against
+  idt: tstr                       ; the compact ID token as received (JWS)
+}

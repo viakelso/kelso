@@ -1,0 +1,41 @@
+{
+  "args": {
+    "team": "ENG"
+  },
+  "input": {
+    "team": "ENG"
+  },
+  "op": "linear.team.get@1",
+  "outputs": [
+    {
+      "description": "Product engineering.",
+      "id": "00000000-0000-4000-8003-000000000001",
+      "key": "ENG",
+      "name": "Engineering"
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "Team",
+        "query": "query Team($team: String!) {\nteams(filter: {key: {eq: $team}}, first: 1) { nodes { id key name description } } }",
+        "variables": {
+          "team": "ENG"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Read Linear team ENG",
+  "targets": {
+    "team": [
+      "ENG"
+    ]
+  }
+}

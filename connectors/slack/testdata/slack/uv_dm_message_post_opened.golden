@@ -1,0 +1,59 @@
+{
+  "args": {
+    "text": "hi",
+    "user": "U0KELSOBOT"
+  },
+  "input": {
+    "text": "hi",
+    "user": "U0KELSOBOT"
+  },
+  "op": "slack.dm.message.post@1",
+  "outputs": [
+    {
+      "channel": "D0KELSONW1",
+      "ts": "1768470000.000105",
+      "user": "U0KELSOBOT"
+    }
+  ],
+  "preview": {
+    "after": "hi",
+    "risk_notes": [
+      "Slack notifies the user; only the two of you can read it."
+    ],
+    "text": "Send a direct message to Slack user U0KELSOBOT (conversation D0KELSONW1)"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.list?limit=1000&types=im"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.list?limit=1000&types=im"
+    },
+    {
+      "body": {
+        "channel": "D0KELSONW1",
+        "link_names": false,
+        "parse": "none",
+        "text": "hi",
+        "unfurl_links": false,
+        "unfurl_media": false
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.postMessage"
+    }
+  ],
+  "summary": "Send a Slack direct message to user U0KELSOBOT: \"hi\"",
+  "targets": {
+    "user": [
+      "U0KELSOBOT"
+    ]
+  }
+}

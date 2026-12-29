@@ -1,0 +1,38 @@
+github issue comment list — github.issue.comment.list: List comments on {owner}/{name}#{number}
+read, risk 1, effects none; op github.issue.comment.list@1; class read
+
+Usage:
+  kelso github[@<account>] issue comment list owner=<str> name=<str> number=<int> [cursor=<str>] [fields=minimal|standard|full] [limit=<int>] [flags]
+  kelso call github.issue.comment.list [field=value…] [--account <ref>] [--input JSON|@file|-]
+
+Accounts: github@github-main
+
+Fields:
+  owner=<str>                   (required, min length 1, max length 39, pattern ^[a-z0-9][a-z0-9-]*$) Repository owner: a user or organisation login, in lower case.
+  name=<str>                    (required, min length 1, max length 100, pattern ^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$) Repository name without the owner, in lower case.
+  number=<int>                  (required, min 1, max 2147483647) Issue or pull request number.
+  cursor=<str>                  (max length 4096) The next value of the previous page; omit for the first page.
+  fields=minimal|standard|full  How much of each object to return: minimal, standard (default) or full.
+  limit=<int>                   (min 0) Items per page; the op picks a default and a maximum.
+
+Flags:
+  --account VALUE             the account: an alias, a connection label or id, or me (your own account) or bot, optionally service@ (else the default, else the only one)
+  -c, --connection VALUE      the same as --account
+  --dry-run                   show the decision and the account without executing or creating an approval
+  --wait                      if held for approval, wait for the decision and print the result
+  --timeout VALUE             how long --wait waits (Go duration, default 10m)
+  --idempotency-key VALUE     idempotency key (default: random per call)
+  --envelope                  print the whole call response: data, screening, decision and account
+  --cursor VALUE              The next value of the previous page; omit for the first page.
+  --in-fields minimal|standard|full  How much of each object to return: minimal, standard (default) or full.
+  --limit N                   Items per page; the op picks a default and a maximum.
+  --name VALUE                Repository name without the owner, in lower case.
+  --number N                  Issue or pull request number.
+  --owner VALUE               Repository owner: a user or organisation login, in lower case.
+  --input JSON|-|@file        the whole input as a JSON object; fields and flags override its fields
+
+Output: complete, items, next (--fields a,b.c keeps some; --envelope adds screening, decision, account)
+
+Examples:
+  kelso github issue comment list owner=OWNER name=NAME number=1
+  kelso call github.issue.comment.list --input @input.json

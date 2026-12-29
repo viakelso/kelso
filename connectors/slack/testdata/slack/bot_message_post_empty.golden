@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.text: shorter than 1 characters"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "text": ""
+  },
+  "op": "slack.message.post@1",
+  "requests": []
+}

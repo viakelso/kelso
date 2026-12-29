@@ -1,0 +1,80 @@
+{
+  "args": {
+    "fields": {
+      "state_event": "reopen"
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "iid": 3,
+    "project": 42
+  },
+  "input": {
+    "fields": {
+      "state_event": "reopen"
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "iid": 3,
+    "project": 42
+  },
+  "op": "gitlab.issue.update@1",
+  "outputs": [
+    {
+      "changed": [
+        "state_event"
+      ],
+      "issue": {
+        "assignees": [],
+        "author": "kelso-gl",
+        "created_at": "2026-01-05T09:00:00.000Z",
+        "id": 5003,
+        "iid": 3,
+        "labels": [],
+        "notes": 0,
+        "project_id": 42,
+        "state": "opened",
+        "title": "Retry uploads with backoff",
+        "updated_at": "2026-01-15T09:30:00.000Z",
+        "url": "https://gitlab.com/kelso-test/widgets/-/issues/3"
+      }
+    }
+  ],
+  "preview": {
+    "after": "state_event: reopen (state opened)",
+    "before": "state_event: closed",
+    "risk_notes": [
+      "GitLab notifies the issue's participants and new assignees."
+    ],
+    "text": "Update issue #3 of project 42 \"Retry uploads with backoff\", as read at its update 2026-01-15T09:30:00.000Z"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/3"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/3"
+    },
+    {
+      "body": {
+        "state_event": "reopen"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "PUT",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/3"
+    }
+  ],
+  "summary": "Update fields of issue #3 of GitLab project 42 (if unchanged since 2026-01-15T09:30:00.000Z)",
+  "targets": {
+    "iid": [
+      "3"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

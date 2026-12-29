@@ -1,0 +1,31 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "deliver": "handle",
+    "file": "F0KELSOEXT"
+  },
+  "error": {
+    "class": "file_external",
+    "kind": "kit",
+    "message": "the file is not hosted by Slack (a remote file, or a download URL off files.slack.com), or its name holds a character kelso doesn't put in a download path (';', '\\', a %XX escape); kelso fetches Slack-hosted files only"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "deliver": "handle",
+    "file": "F0KELSOEXT"
+  },
+  "op": "slack.file.download@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/files.info?file=F0KELSOEXT"
+    }
+  ],
+  "summary": "Download Slack file F0KELSOEXT from channel C0KELSOGEN",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

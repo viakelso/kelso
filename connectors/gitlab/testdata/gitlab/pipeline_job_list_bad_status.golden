@@ -1,0 +1,16 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.status[0]: must be one of created, pending, running, failed, success, canceled, skipped, waiting_for_resource, manual"
+  },
+  "input": {
+    "pipeline": 9001,
+    "project": 42,
+    "status": [
+      "broken"
+    ]
+  },
+  "op": "gitlab.pipeline.job.list@1",
+  "requests": []
+}

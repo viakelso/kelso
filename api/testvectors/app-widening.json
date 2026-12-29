@@ -1,0 +1,1029 @@
+{
+  "description": "App changes and whether they widen the app (ADR-0031 \u00a71): the gateway's widening() over apply(old, patch), and the web admin's form (edit applied to formOf(old), through checkForm and patchOf, must give exactly patch) and its widening(). A case with error is a patch the gateway refuses and the form must not send.",
+  "cases": [
+    {
+      "name": "grant agents:mint with floor none",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {
+        "scopes": [
+          "events:read",
+          "ops:read",
+          "agents:mint"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:token-exchange"
+        ],
+        "floor": "none"
+      },
+      "patch": {
+        "grants": [
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:token-exchange"
+        ],
+        "scopes": [
+          "agents:mint",
+          "events:read",
+          "ops:read"
+        ],
+        "mint_taint_floor": "none"
+      },
+      "reasons": [
+        "scopes added",
+        "grants added"
+      ]
+    },
+    {
+      "name": "grant agents:mint with floor high",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {
+        "scopes": [
+          "events:read",
+          "ops:read",
+          "agents:mint"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:token-exchange"
+        ],
+        "floor": "high"
+      },
+      "patch": {
+        "grants": [
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:token-exchange"
+        ],
+        "scopes": [
+          "agents:mint",
+          "events:read",
+          "ops:read"
+        ],
+        "mint_taint_floor": "high"
+      },
+      "reasons": [
+        "scopes added",
+        "grants added"
+      ]
+    },
+    {
+      "name": "grant agents:mint without a floor",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {
+        "scopes": [
+          "events:read",
+          "ops:read",
+          "agents:mint"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:token-exchange"
+        ]
+      },
+      "patch": {
+        "grants": [
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:token-exchange"
+        ],
+        "scopes": [
+          "agents:mint",
+          "events:read",
+          "ops:read"
+        ]
+      },
+      "error": "mint_taint_floor is required when agents:mint is granted"
+    },
+    {
+      "name": "lower the floor",
+      "old": {
+        "id": "app_boardboardboardboardboard",
+        "client_id": "app_boardboardboardboardboard",
+        "name": "Board",
+        "redirect_uris": [
+          "https://board.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:token-exchange"
+        ],
+        "scopes": [
+          "agents:mint",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "base",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://board.example/jwks.json"
+      },
+      "edit": {
+        "floor": "none"
+      },
+      "patch": {
+        "mint_taint_floor": "none"
+      },
+      "reasons": [
+        "mint_taint_floor lowered"
+      ]
+    },
+    {
+      "name": "raise the floor",
+      "old": {
+        "id": "app_boardboardboardboardboard",
+        "client_id": "app_boardboardboardboardboard",
+        "name": "Board",
+        "redirect_uris": [
+          "https://board.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:token-exchange"
+        ],
+        "scopes": [
+          "agents:mint",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "base",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://board.example/jwks.json"
+      },
+      "edit": {
+        "floor": "high"
+      },
+      "patch": {
+        "mint_taint_floor": "high"
+      },
+      "reasons": []
+    },
+    {
+      "name": "drop agents:mint",
+      "old": {
+        "id": "app_boardboardboardboardboard",
+        "client_id": "app_boardboardboardboardboard",
+        "name": "Board",
+        "redirect_uris": [
+          "https://board.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:token-exchange"
+        ],
+        "scopes": [
+          "agents:mint",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "base",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://board.example/jwks.json"
+      },
+      "edit": {
+        "scopes": [
+          "ops:read"
+        ]
+      },
+      "patch": {
+        "scopes": [
+          "ops:read"
+        ]
+      },
+      "reasons": []
+    },
+    {
+      "name": "automated to interactive",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {
+        "automation": "interactive"
+      },
+      "patch": {
+        "automation": "interactive"
+      },
+      "reasons": [
+        "automation: automated to interactive"
+      ]
+    },
+    {
+      "name": "interactive to automated",
+      "old": {
+        "id": "app_chatchatchatchatchatchat",
+        "client_id": "app_chatchatchatchatchatchat",
+        "name": "Chat",
+        "redirect_uris": [
+          "https://chat.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "interactive",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://chat.example/jwks.json"
+      },
+      "edit": {
+        "automation": "automated"
+      },
+      "patch": {
+        "automation": "automated"
+      },
+      "reasons": []
+    },
+    {
+      "name": "interactive and a lower floor",
+      "old": {
+        "id": "app_boardboardboardboardboard",
+        "client_id": "app_boardboardboardboardboard",
+        "name": "Board",
+        "redirect_uris": [
+          "https://board.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:token-exchange"
+        ],
+        "scopes": [
+          "agents:mint",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "base",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://board.example/jwks.json"
+      },
+      "edit": {
+        "automation": "interactive",
+        "floor": "none"
+      },
+      "patch": {
+        "automation": "interactive",
+        "mint_taint_floor": "none"
+      },
+      "reasons": [
+        "automation: automated to interactive",
+        "mint_taint_floor lowered"
+      ]
+    },
+    {
+      "name": "drop a scope",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {
+        "scopes": [
+          "events:read"
+        ]
+      },
+      "patch": {
+        "scopes": [
+          "events:read"
+        ]
+      },
+      "reasons": []
+    },
+    {
+      "name": "add a scope",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {
+        "scopes": [
+          "events:read",
+          "ops:read",
+          "catalog:read"
+        ]
+      },
+      "patch": {
+        "scopes": [
+          "catalog:read",
+          "events:read",
+          "ops:read"
+        ]
+      },
+      "reasons": [
+        "scopes added"
+      ]
+    },
+    {
+      "name": "drop a grant",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {
+        "grants": [
+          "authorization_code"
+        ]
+      },
+      "patch": {
+        "grants": [
+          "authorization_code"
+        ]
+      },
+      "reasons": []
+    },
+    {
+      "name": "add a redirect URI",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {
+        "redirects": "https://digest.example/cb\nhttps://digest.example/cb2"
+      },
+      "patch": {
+        "redirect_uris": [
+          "https://digest.example/cb",
+          "https://digest.example/cb2"
+        ]
+      },
+      "reasons": [
+        "redirect_uris added"
+      ]
+    },
+    {
+      "name": "replace a redirect URI",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {
+        "redirects": "https://digest.example/new"
+      },
+      "patch": {
+        "redirect_uris": [
+          "https://digest.example/new"
+        ]
+      },
+      "reasons": [
+        "redirect_uris added"
+      ]
+    },
+    {
+      "name": "drop a redirect URI",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb",
+          "https://digest.example/cb2"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {
+        "redirects": "https://digest.example/cb"
+      },
+      "patch": {
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ]
+      },
+      "reasons": []
+    },
+    {
+      "name": "a new key set URL",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {
+        "keys": "url",
+        "jwksURL": "https://digest.example/keys2.json"
+      },
+      "patch": {
+        "jwks_url": "https://digest.example/keys2.json"
+      },
+      "reasons": [
+        "keys changed"
+      ]
+    },
+    {
+      "name": "enable again",
+      "old": {
+        "id": "app_draftdraftdraftdraftdraft",
+        "client_id": "app_draftdraftdraftdraftdraft",
+        "name": "Draft",
+        "redirect_uris": [
+          "https://draft.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "disabled",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://draft.example/jwks.json"
+      },
+      "edit": {
+        "status": "active"
+      },
+      "patch": {
+        "status": "active"
+      },
+      "reasons": [
+        "re-enabled"
+      ]
+    },
+    {
+      "name": "disable",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {
+        "status": "disabled"
+      },
+      "patch": {
+        "status": "disabled"
+      },
+      "reasons": []
+    },
+    {
+      "name": "rename",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {
+        "name": "Digest two"
+      },
+      "patch": {
+        "name": "Digest two"
+      },
+      "reasons": []
+    },
+    {
+      "name": "no change",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {},
+      "patch": {},
+      "reasons": []
+    },
+    {
+      "name": "turn client approvals on",
+      "old": {
+        "id": "app_boardboardboardboardboard",
+        "client_id": "app_boardboardboardboardboard",
+        "name": "Board",
+        "redirect_uris": [
+          "https://board.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "ops:read",
+          "ops:write"
+        ],
+        "automation": "interactive",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://board.example/jwks.json",
+        "signed_approval_decisions": false,
+        "approval_max_age": 300
+      },
+      "edit": {
+        "signed": true
+      },
+      "patch": {
+        "scopes": [
+          "approvals:decide",
+          "ops:read",
+          "ops:write"
+        ],
+        "signed_approval_decisions": true
+      },
+      "reasons": [
+        "scopes added",
+        "signed_approval_decisions turned on"
+      ]
+    },
+    {
+      "name": "let a client app read all its person may decide",
+      "old": {
+        "id": "app_boardboardboardboardboard",
+        "client_id": "app_boardboardboardboardboard",
+        "name": "Board",
+        "redirect_uris": [
+          "https://board.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "approvals:decide",
+          "ops:read",
+          "ops:write"
+        ],
+        "automation": "interactive",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://board.example/jwks.json",
+        "signed_approval_decisions": true,
+        "approval_max_age": 300
+      },
+      "edit": {
+        "readAll": true
+      },
+      "patch": {
+        "scopes": [
+          "approvals:decide",
+          "approvals:read_all",
+          "ops:read",
+          "ops:write"
+        ]
+      },
+      "reasons": [
+        "scopes added"
+      ]
+    },
+    {
+      "name": "turning client approvals off drops approvals:read_all",
+      "old": {
+        "id": "app_boardboardboardboardboard",
+        "client_id": "app_boardboardboardboardboard",
+        "name": "Board",
+        "redirect_uris": [
+          "https://board.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "approvals:decide",
+          "approvals:read_all",
+          "ops:read",
+          "ops:write"
+        ],
+        "automation": "interactive",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://board.example/jwks.json",
+        "signed_approval_decisions": true,
+        "approval_max_age": 300
+      },
+      "edit": {
+        "signed": false
+      },
+      "patch": {
+        "scopes": [
+          "ops:read",
+          "ops:write"
+        ],
+        "signed_approval_decisions": false
+      },
+      "reasons": []
+    },
+    {
+      "name": "raise the approval age",
+      "old": {
+        "id": "app_boardboardboardboardboard",
+        "client_id": "app_boardboardboardboardboard",
+        "name": "Board",
+        "redirect_uris": [
+          "https://board.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "approvals:decide",
+          "ops:read",
+          "ops:write"
+        ],
+        "automation": "interactive",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://board.example/jwks.json",
+        "signed_approval_decisions": true,
+        "approval_max_age": 120
+      },
+      "edit": {
+        "maxAge": "600"
+      },
+      "patch": {
+        "approval_max_age": 600
+      },
+      "reasons": [
+        "approval_max_age raised"
+      ]
+    },
+    {
+      "name": "the default approval age is longer",
+      "old": {
+        "id": "app_boardboardboardboardboard",
+        "client_id": "app_boardboardboardboardboard",
+        "name": "Board",
+        "redirect_uris": [
+          "https://board.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "approvals:decide",
+          "ops:read",
+          "ops:write"
+        ],
+        "automation": "interactive",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://board.example/jwks.json",
+        "signed_approval_decisions": true,
+        "approval_max_age": 120
+      },
+      "edit": {
+        "maxAge": ""
+      },
+      "patch": {
+        "approval_max_age": 0
+      },
+      "reasons": [
+        "approval_max_age raised"
+      ]
+    },
+    {
+      "name": "lower the approval age",
+      "old": {
+        "id": "app_boardboardboardboardboard",
+        "client_id": "app_boardboardboardboardboard",
+        "name": "Board",
+        "redirect_uris": [
+          "https://board.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "approvals:decide",
+          "ops:read",
+          "ops:write"
+        ],
+        "automation": "interactive",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://board.example/jwks.json",
+        "signed_approval_decisions": true,
+        "approval_max_age": 120
+      },
+      "edit": {
+        "maxAge": "60"
+      },
+      "patch": {
+        "approval_max_age": 60
+      },
+      "reasons": []
+    },
+    {
+      "name": "turn client approvals off",
+      "old": {
+        "id": "app_boardboardboardboardboard",
+        "client_id": "app_boardboardboardboardboard",
+        "name": "Board",
+        "redirect_uris": [
+          "https://board.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "approvals:decide",
+          "ops:read",
+          "ops:write"
+        ],
+        "automation": "interactive",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://board.example/jwks.json",
+        "signed_approval_decisions": true,
+        "approval_max_age": 120
+      },
+      "edit": {
+        "signed": false
+      },
+      "patch": {
+        "scopes": [
+          "ops:read",
+          "ops:write"
+        ],
+        "signed_approval_decisions": false
+      },
+      "reasons": []
+    }
+  ]
+}

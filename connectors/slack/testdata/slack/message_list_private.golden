@@ -1,0 +1,36 @@
+{
+  "args": {
+    "channel": "C0KELSOFIN"
+  },
+  "input": {
+    "channel": "C0KELSOFIN"
+  },
+  "op": "slack.message.list@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOFIN",
+      "complete": true,
+      "items": [
+        {
+          "text": "Q1 budget draft attached.",
+          "time": "2026-01-15T09:30:00Z",
+          "ts": "1768469400.000500",
+          "user": "U0KELSOUSR"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.history?channel=C0KELSOFIN&limit=50"
+    }
+  ],
+  "summary": "Read messages in Slack channel C0KELSOFIN",
+  "targets": {
+    "channel": [
+      "C0KELSOFIN"
+    ]
+  }
+}

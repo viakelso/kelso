@@ -1,0 +1,140 @@
+{
+  "args": {
+    "fields": "minimal",
+    "limit": 2,
+    "team": "ENG"
+  },
+  "input": {
+    "fields": "minimal",
+    "limit": 2,
+    "team": "ENG"
+  },
+  "op": "linear.issue.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "id": "00000000-0000-4000-8006-000000000002",
+          "identifier": "ENG-2",
+          "parent": {
+            "id": "00000000-0000-4000-8006-000000000001",
+            "identifier": "ENG-1",
+            "team": "ENG"
+          },
+          "priority": 0,
+          "state": {
+            "id": "00000000-0000-4000-8004-000000000001",
+            "name": "Backlog",
+            "type": "backlog"
+          },
+          "team": "ENG",
+          "title": "Docs: setup guide",
+          "updated_at": "2026-01-14T08:30:00Z"
+        },
+        {
+          "assignee": {
+            "id": "00000000-0000-4000-8002-000000000001",
+            "name": "Alice Tester"
+          },
+          "id": "00000000-0000-4000-8006-000000000001",
+          "identifier": "ENG-1",
+          "priority": 2,
+          "state": {
+            "id": "00000000-0000-4000-8004-000000000002",
+            "name": "Todo",
+            "type": "unstarted"
+          },
+          "team": "ENG",
+          "title": "Uploader drops the last chunk",
+          "updated_at": "2026-01-14T07:30:00Z"
+        }
+      ],
+      "next": "kc1.AWMySMt1bbwOYLE0Gix-xFsdhR5F2bTA4oxGQCXvZCIatrI",
+      "team": "ENG"
+    },
+    {
+      "complete": true,
+      "items": [
+        {
+          "assignee": {
+            "id": "00000000-0000-4000-8002-000000000002",
+            "name": "Bob Builder"
+          },
+          "id": "00000000-0000-4000-8006-000000000003",
+          "identifier": "ENG-3",
+          "parent": {
+            "id": "00000000-0000-4000-8006-000000000001",
+            "identifier": "ENG-1",
+            "team": "ENG"
+          },
+          "priority": 3,
+          "state": {
+            "id": "00000000-0000-4000-8004-000000000004",
+            "name": "Done",
+            "type": "completed"
+          },
+          "team": "ENG",
+          "title": "Retry on 503",
+          "updated_at": "2026-01-12T09:30:00Z"
+        }
+      ],
+      "team": "ENG"
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "Issues",
+        "query": "query Issues($filter: IssueFilter!, $first: Int!, $after: String) {\nissues(filter: $filter, first: $first, after: $after, orderBy: updatedAt) { nodes { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } pageInfo { hasNextPage endCursor } } }",
+        "variables": {
+          "filter": {
+            "team": {
+              "key": {
+                "eq": "ENG"
+              }
+            }
+          },
+          "first": 2
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "Issues",
+        "query": "query Issues($filter: IssueFilter!, $first: Int!, $after: String) {\nissues(filter: $filter, first: $first, after: $after, orderBy: updatedAt) { nodes { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } pageInfo { hasNextPage endCursor } } }",
+        "variables": {
+          "after": "c2",
+          "filter": {
+            "team": {
+              "key": {
+                "eq": "ENG"
+              }
+            }
+          },
+          "first": 2
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "List issues of Linear team ENG",
+  "targets": {
+    "team": [
+      "ENG"
+    ]
+  }
+}

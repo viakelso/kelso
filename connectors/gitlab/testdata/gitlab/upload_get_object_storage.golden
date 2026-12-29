@@ -1,0 +1,39 @@
+{
+  "args": {
+    "filename": "large.bin",
+    "project": 42,
+    "secret": "abcdefabcdefabcdefabcdefabcdef01"
+  },
+  "input": {
+    "filename": "large.bin",
+    "project": 42,
+    "secret": "abcdefabcdefabcdefabcdefabcdef01"
+  },
+  "op": "gitlab.upload.get@1",
+  "outputs": [
+    {
+      "filename": "large.bin",
+      "project_id": 42,
+      "secret": "abcdefabcdefabcdefabcdefabcdef01"
+    }
+  ],
+  "requests": [
+    {
+      "method": "HEAD",
+      "status": 302,
+      "url": "https://gitlab.com/api/v4/projects/42/uploads/abcdefabcdefabcdefabcdefabcdef01/large.bin"
+    }
+  ],
+  "summary": "Read upload large.bin of project 42",
+  "targets": {
+    "filename": [
+      "large.bin"
+    ],
+    "project": [
+      "42"
+    ],
+    "secret": [
+      "abcdefabcdefabcdefabcdefabcdef01"
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000002"
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000002"
+  },
+  "op": "mattermost.channel.get@1",
+  "outputs": [
+    {
+      "display_name": "Ops (private)",
+      "id": "kelsochan00000000000000002",
+      "name": "ops-private",
+      "purpose": "Incidents",
+      "team_id": "kelsoteam00000000000000001",
+      "type": "private"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/channels/kelsochan00000000000000002"
+    }
+  ],
+  "summary": "Read Mattermost channel kelsochan00000000000000002",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000002"
+    ]
+  }
+}

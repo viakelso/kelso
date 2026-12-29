@@ -1,0 +1,26 @@
+{
+  "args": {
+    "user": "U0KELSOBOT"
+  },
+  "input": {
+    "user": "U0KELSOBOT"
+  },
+  "op": "slack.user.get@1",
+  "outputs": [
+    {
+      "id": "U0KELSOBOT",
+      "is_bot": true,
+      "name": "kelso-bot",
+      "real_name": "kelso",
+      "updated": "2026-01-14T14:15:00Z"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/users.info?user=U0KELSOBOT"
+    }
+  ],
+  "summary": "Read Slack user U0KELSOBOT"
+}

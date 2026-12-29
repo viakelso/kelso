@@ -1,0 +1,2802 @@
+[
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "notion.block.append",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "blocks": {
+          "description": "The texts to append, one block each, in order, sent as plain text: Notion renders no Markdown, mentions or links in them. At most the connection's max_items, and at most 100 (Notion's limit for one request); each at most 2000 characters (Notion's limit for one text).",
+          "items": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "type": "array",
+          "x-kelso": [
+            "free_text"
+          ]
+        },
+        "database": {
+          "description": "The database the page must be in (its parent), when a policy allows only some databases; the call is not_found otherwise.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "page": {
+          "description": "Page id (a UUID, lower case with hyphens, as the search and query ops return it).",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "type": {
+          "description": "The kind of block each text becomes: paragraph (default), bulleted_list_item, numbered_list_item or to_do (unchecked).",
+          "enum": [
+            "paragraph",
+            "bulleted_list_item",
+            "numbered_list_item",
+            "to_do"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "page",
+        "blocks"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "blocks": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "archived": {
+                "type": "boolean"
+              },
+              "checked": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "created_time": {
+                "type": "string"
+              },
+              "file": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "additionalProperties": {},
+                    "type": "object"
+                  },
+                  "op": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "args"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "has_children": {
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_edited_by": {
+                "type": "string"
+              },
+              "last_edited_time": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "database": {
+          "type": "string"
+        },
+        "page_id": {
+          "type": "string"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "page_id",
+        "blocks"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Append blocks to Notion page {page}",
+    "version": 1
+  },
+  {
+    "id": "notion.block.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "block": {
+          "description": "Block id (a UUID, lower case with hyphens, as notion.block.list returns it).",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "database": {
+          "description": "The database the page must be in (needs page); the call is not_found otherwise.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "page": {
+          "description": "The page the block must lie within (below no other page or database); the call is not_found otherwise.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "block"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "archived": {
+          "type": "boolean"
+        },
+        "checked": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "created_time": {
+          "type": "string"
+        },
+        "database": {
+          "type": "string"
+        },
+        "file": {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "additionalProperties": {},
+              "type": "object"
+            },
+            "op": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "args"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "has_children": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_edited_by": {
+          "type": "string"
+        },
+        "last_edited_time": {
+          "type": "string"
+        },
+        "page_id": {
+          "type": "string"
+        },
+        "parent": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "parent"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read Notion block {block} (page {page})",
+    "version": 1
+  },
+  {
+    "id": "notion.block.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "block": {
+          "description": "A block of the page whose children to list (one with has_children); empty lists the page's own blocks. It must lie within the page and not be a subpage or a database: list a subpage's content through the subpage.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "database": {
+          "description": "The database the page must be in (its parent), when a policy allows only some databases; the call is not_found otherwise.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "page": {
+          "description": "Page id (a UUID, lower case with hyphens, as the search and query ops return it).",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "page"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "block_id": {
+          "type": "string"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "database": {
+          "type": "string"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "archived": {
+                "type": "boolean"
+              },
+              "checked": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "created_time": {
+                "type": "string"
+              },
+              "file": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "additionalProperties": {},
+                    "type": "object"
+                  },
+                  "op": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "args"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "has_children": {
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_edited_by": {
+                "type": "string"
+              },
+              "last_edited_time": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        },
+        "page_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_id",
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read the content of Notion page {page} (block {block})",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "notion.comment.create",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "description": "Comment text, sent as plain text: Notion renders no Markdown, mentions or links in it.",
+          "maxLength": 8000,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "database": {
+          "description": "The database the page must be in (its parent), when a policy allows only some databases; the call is not_found otherwise.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "discussion": {
+          "description": "Reply in this discussion of the page (a discussion id from notion.comment.list) instead of starting a new one.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "page": {
+          "description": "Page id (a UUID, lower case with hyphens, as the search and query ops return it).",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "page",
+        "body"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "created_time": {
+          "type": "string"
+        },
+        "database": {
+          "type": "string"
+        },
+        "discussion": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_edited_time": {
+          "type": "string"
+        },
+        "parent": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "discussion",
+        "text",
+        "created_time",
+        "parent"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Comment on Notion page {page}: \"{body|trim:60}\"",
+    "version": 1
+  },
+  {
+    "id": "notion.comment.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "database": {
+          "description": "The database the page must be in (its parent), when a policy allows only some databases; the call is not_found otherwise.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "page": {
+          "description": "Page id (a UUID, lower case with hyphens, as the search and query ops return it).",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "page"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "database": {
+          "type": "string"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "type": "string"
+              },
+              "created_time": {
+                "type": "string"
+              },
+              "discussion": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_edited_time": {
+                "type": "string"
+              },
+              "parent": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "discussion",
+              "text",
+              "created_time",
+              "parent"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        },
+        "page_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_id",
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read comments on Notion page {page}",
+    "version": 1
+  },
+  {
+    "id": "notion.database.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "database": {
+          "description": "Database id (a UUID, lower case with hyphens, as notion.database.search returns it).",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "database"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "archived": {
+          "type": "boolean"
+        },
+        "created_time": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "inline": {
+          "type": "boolean"
+        },
+        "last_edited_time": {
+          "type": "string"
+        },
+        "parent": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        "properties": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "database": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "options": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "id",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "parent",
+        "created_time",
+        "last_edited_time"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read Notion database {database}",
+    "version": 1
+  },
+  {
+    "id": "notion.database.query",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "database": {
+          "description": "Database id (a UUID, lower case with hyphens, as notion.database.search returns it).",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "edited_after": {
+          "description": "Only pages edited after this time (RFC 3339). Notion keeps edit times to the minute.",
+          "maxLength": 40,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "description": "Only pages whose status property (the database's property of type status) is this option, by name; see notion.database.get.",
+          "maxLength": 100,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "database"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "archived": {
+                "type": "boolean"
+              },
+              "created_by": {
+                "type": "string"
+              },
+              "created_time": {
+                "type": "string"
+              },
+              "database": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_edited_by": {
+                "type": "string"
+              },
+              "last_edited_time": {
+                "type": "string"
+              },
+              "parent": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              "properties": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checkbox": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "date": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "end": {
+                          "type": "string"
+                        },
+                        "start": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "start"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "email": {
+                      "type": "string"
+                    },
+                    "files": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "external": {
+                            "type": "boolean"
+                          },
+                          "file": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "args": {
+                                "additionalProperties": {},
+                                "type": "object"
+                              },
+                              "op": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "args"
+                            ],
+                            "type": [
+                              "object",
+                              "null"
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "number": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "options": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "people": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "phone": {
+                      "type": "string"
+                    },
+                    "relations": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "time": {
+                      "type": "string"
+                    },
+                    "truncated": {
+                      "additionalProperties": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+                      "type": "object"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "id",
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "parent",
+              "created_time",
+              "last_edited_time"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List pages of Notion database {database} (status \"{status}\", edited after {edited_after})",
+    "version": 1
+  },
+  {
+    "id": "notion.database.search",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "query": {
+          "description": "Text the title contains; empty lists everything shared with the integration.",
+          "maxLength": 200,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "archived": {
+                "type": "boolean"
+              },
+              "created_time": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "inline": {
+                "type": "boolean"
+              },
+              "last_edited_time": {
+                "type": "string"
+              },
+              "parent": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              "properties": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "database": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "options": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "id",
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "parent",
+              "created_time",
+              "last_edited_time"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Search Notion databases: \"{query|trim:80}\"",
+    "version": 1
+  },
+  {
+    "id": "notion.discussion.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "database": {
+          "description": "The database the page must be in (its parent), when a policy allows only some databases; the call is not_found otherwise.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "discussion": {
+          "description": "Discussion id (from notion.comment.list).",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "page": {
+          "description": "Page id (a UUID, lower case with hyphens, as the search and query ops return it).",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "page",
+        "discussion"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "database": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "type": "string"
+              },
+              "created_time": {
+                "type": "string"
+              },
+              "discussion": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_edited_time": {
+                "type": "string"
+              },
+              "parent": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "discussion",
+              "text",
+              "created_time",
+              "parent"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        },
+        "page_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "page_id",
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read discussion {discussion} on Notion page {page}",
+    "version": 1
+  },
+  {
+    "id": "notion.file.download",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "block": {
+          "description": "A file, image, pdf, video or audio block of the page (a block's file reference names it). Name the block or the property, not both.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "database": {
+          "description": "The database the page must be in (its parent), when a policy allows only some databases; the call is not_found otherwise.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "deliver": {
+          "description": "How to return the file: metadata (default) answers name, size and type only; inline returns small text files screened; handle returns a short-lived URL to fetch the bytes.",
+          "enum": [
+            "metadata",
+            "inline",
+            "handle"
+          ],
+          "type": "string"
+        },
+        "index": {
+          "description": "Which file of the property, from 0.",
+          "maximum": 99,
+          "minimum": 0,
+          "type": "integer",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "page": {
+          "description": "Page id (a UUID, lower case with hyphens, as the search and query ops return it).",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "property": {
+          "description": "A files property of the page, by its property id (the page's properties[].id; a property file's reference names it).",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[!-~]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "page"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "type": "string"
+            },
+            "deliver": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "fallback": {
+              "type": "string"
+            },
+            "handle": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "screened": {
+              "type": "boolean"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "deliver"
+          ],
+          "type": "object"
+        },
+        "file": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "item": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "id"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "size": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "target": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "file",
+        "content"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Download a file of Notion page {page} (database {database}, block {block}, property {property} #{index})",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "notion.file.upload",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "caption": {
+          "description": "A caption under the file, plain text, up to 2000 characters.",
+          "maxLength": 2000,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "database": {
+          "description": "The database the page must be in (its parent), when a policy allows only some databases; the call is not_found otherwise.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "file": {
+          "additionalProperties": false,
+          "description": "The file to upload, staged first: {\"stage\": \"stg_…\"}. The CLI stages file@=path (or file@=- for stdin) itself.",
+          "properties": {
+            "sha256": {
+              "description": "The staged file's SHA-256 (lower-case hex). Optional: kelso fills it from the stage, and refuses a different one.",
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "stage": {
+              "description": "A staged file: the stage id that kelso file stage or POST /v1/stages answered (stg_…).",
+              "pattern": "^stg_[a-z2-7]{26}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "stage"
+          ],
+          "type": "object",
+          "x-kelso": [
+            "stage"
+          ]
+        },
+        "page": {
+          "description": "Page id (a UUID, lower case with hyphens, as the search and query ops return it).",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "page",
+        "file"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "blocks": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "archived": {
+                "type": "boolean"
+              },
+              "checked": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "created_time": {
+                "type": "string"
+              },
+              "file": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "additionalProperties": {},
+                    "type": "object"
+                  },
+                  "op": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "args"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "has_children": {
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_edited_by": {
+                "type": "string"
+              },
+              "last_edited_time": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "database": {
+          "type": "string"
+        },
+        "page_id": {
+          "type": "string"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "page_id",
+        "blocks"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Add a file to Notion page {page}",
+    "version": 1
+  },
+  {
+    "id": "notion.page.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "database": {
+          "description": "The database the page must be in (its parent), when a policy allows only some databases; the call is not_found otherwise.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "page": {
+          "description": "Page id (a UUID, lower case with hyphens, as the search and query ops return it).",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "page"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "archived": {
+          "type": "boolean"
+        },
+        "created_by": {
+          "type": "string"
+        },
+        "created_time": {
+          "type": "string"
+        },
+        "database": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_edited_by": {
+          "type": "string"
+        },
+        "last_edited_time": {
+          "type": "string"
+        },
+        "parent": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        "properties": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "checkbox": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "date": {
+                "additionalProperties": false,
+                "properties": {
+                  "end": {
+                    "type": "string"
+                  },
+                  "start": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "start"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "email": {
+                "type": "string"
+              },
+              "files": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "external": {
+                      "type": "boolean"
+                    },
+                    "file": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "args": {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        "op": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "op",
+                        "args"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "number": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "options": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "people": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "phone": {
+                "type": "string"
+              },
+              "relations": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "text": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string"
+              },
+              "truncated": {
+                "additionalProperties": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+                "type": "object"
+              },
+              "type": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "id",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "parent",
+        "created_time",
+        "last_edited_time"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read Notion page {page} (database {database})",
+    "version": 1
+  },
+  {
+    "id": "notion.page.search",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "query": {
+          "description": "Text the title contains; empty lists everything shared with the integration.",
+          "maxLength": 200,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "archived": {
+                "type": "boolean"
+              },
+              "created_by": {
+                "type": "string"
+              },
+              "created_time": {
+                "type": "string"
+              },
+              "database": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_edited_by": {
+                "type": "string"
+              },
+              "last_edited_time": {
+                "type": "string"
+              },
+              "parent": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              "properties": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checkbox": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "date": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "end": {
+                          "type": "string"
+                        },
+                        "start": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "start"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "email": {
+                      "type": "string"
+                    },
+                    "files": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "external": {
+                            "type": "boolean"
+                          },
+                          "file": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "args": {
+                                "additionalProperties": {},
+                                "type": "object"
+                              },
+                              "op": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "args"
+                            ],
+                            "type": [
+                              "object",
+                              "null"
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "number": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "options": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "people": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "phone": {
+                      "type": "string"
+                    },
+                    "relations": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "time": {
+                      "type": "string"
+                    },
+                    "truncated": {
+                      "additionalProperties": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+                      "type": "object"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "id",
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "parent",
+              "created_time",
+              "last_edited_time"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Search Notion pages: \"{query|trim:80}\"",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "notion.page.status.update",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "database": {
+          "description": "The database the page must be in (its parent), when a policy allows only some databases; the call is not_found otherwise.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "page": {
+          "description": "Page id (a UUID, lower case with hyphens, as the search and query ops return it).",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "property": {
+          "description": "The name of the page's status property (as notion.page.get lists it), or of a select property named Status in a database that predates status properties.",
+          "maxLength": 100,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "status": {
+          "description": "The option to set, by its exact name (notion.database.get lists the options). It must exist: no option is created.",
+          "maxLength": 100,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "page",
+        "property",
+        "status"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "database": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "page_id": {
+          "type": "string"
+        },
+        "property": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_id",
+        "database",
+        "property",
+        "from",
+        "status",
+        "changed"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "Set \"{property}\" of Notion page {page} to \"{status}\"",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "notion.page.update",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "database": {
+          "description": "The database the page must be in (its parent), when a policy allows only some databases; the call is not_found otherwise.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "fields": {
+          "additionalProperties": {},
+          "description": "The properties to set, each by its name or its id (as notion.page.get lists them), with a plain value by the property's type: title, rich_text, url, email, phone_number: text; number: a number; checkbox: true or false; select, status: an option's name; multi_select: option names (the whole set); date: \"2026-12-31\", a date-time, or {\"start\": …, \"end\": …}; people: user ids; relation: page ids (the whole list). Options must exist in the database: none is created. null clears a property (not a checkbox). Computed properties (formula, rollup, created_time, unique_id, …) and files can't be set.",
+          "type": "object",
+          "x-kelso": [
+            "free_text"
+          ]
+        },
+        "if_updated_at": {
+          "description": "The page's last_edited_time as you read it, required: the approval statement carries it, and the update is refused with conflict, nothing sent, if the page changed since (unless every property already has its value: then nothing is sent and the update succeeds). Notion keeps that time to the minute, so a change within the minute of your read isn't seen.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "page": {
+          "description": "Page id (a UUID, lower case with hyphens, as the search and query ops return it).",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "page",
+        "fields",
+        "if_updated_at"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "not_applied": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "page": {
+          "additionalProperties": false,
+          "properties": {
+            "archived": {
+              "type": "boolean"
+            },
+            "created_by": {
+              "type": "string"
+            },
+            "created_time": {
+              "type": "string"
+            },
+            "database": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "last_edited_by": {
+              "type": "string"
+            },
+            "last_edited_time": {
+              "type": "string"
+            },
+            "parent": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "checkbox": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "date": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "type": "string"
+                      },
+                      "start": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "files": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "external": {
+                          "type": "boolean"
+                        },
+                        "file": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "args": {
+                              "additionalProperties": {},
+                              "type": "object"
+                            },
+                            "op": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "op",
+                            "args"
+                          ],
+                          "type": [
+                            "object",
+                            "null"
+                          ]
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "options": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "people": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "phone": {
+                    "type": "string"
+                  },
+                  "relations": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "time": {
+                    "type": "string"
+                  },
+                  "truncated": {
+                    "additionalProperties": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+                    "type": "object"
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "id",
+                  "type"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "parent",
+            "created_time",
+            "last_edited_time"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "page",
+        "changed"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Update properties of Notion page {page} (if unchanged since {if_updated_at})",
+    "version": 1
+  },
+  {
+    "id": "notion.user.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "user": {
+          "description": "User id (a UUID, lower case with hyphens), as a people property or a comment names it.",
+          "maxLength": 36,
+          "minLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "user"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read Notion user {user}",
+    "version": 1
+  }
+]

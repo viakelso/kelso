@@ -1,0 +1,74 @@
+{
+  "args": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "Replace the readme",
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "README.md"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "service",
+    "message": "Invalid request. \"sha\" wasn't supplied.",
+    "status": 422
+  },
+  "input": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "Replace the readme",
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "README.md"
+  },
+  "op": "github.file.put@1",
+  "preview": {
+    "after": "Replace the readme",
+    "risk_notes": [
+      "A commit everyone who can read the repository sees; it may start workflows on the branch."
+    ],
+    "text": "Create \"README.md\" in kelso-test/widgets on the default branch: \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets"
+    },
+    {
+      "body": "{\"message\":\"Replace the readme\",\"content\":\"<file ec15c79bbab512ee base64>\"}",
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "PUT",
+      "status": 422,
+      "url": "https://api.github.com/repos/kelso-test/widgets/contents/README.md"
+    }
+  ],
+  "summary": "Commit a file to kelso-test/widgets: README.md: \"Replace the readme\"",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "path": [
+      "README.md"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ],
+    "repo_id": [
+      "7710001"
+    ]
+  }
+}

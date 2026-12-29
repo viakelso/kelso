@@ -1,0 +1,50 @@
+{
+  "args": {
+    "fields": {
+      "title": "x"
+    },
+    "if_updated_at": "2026-01-15T09:30:00Z",
+    "issue": "ENG-99"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "entity not found",
+    "status": 200
+  },
+  "input": {
+    "fields": {
+      "title": "x"
+    },
+    "if_updated_at": "2026-01-15T09:30:00Z",
+    "issue": "ENG-99"
+  },
+  "op": "linear.issue.update@1",
+  "requests": [
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "ENG-99"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Update fields of Linear issue ENG-99 (if unchanged since 2026-01-15T09:30:00Z)",
+  "targets": {
+    "issue": [
+      "ENG-99"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

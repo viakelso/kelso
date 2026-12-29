@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input: has an unknown field"
+  },
+  "input": {
+    "format": "raw",
+    "id": "x"
+  },
+  "op": "google.message.get@1",
+  "requests": []
+}

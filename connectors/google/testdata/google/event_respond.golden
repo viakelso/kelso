@@ -1,0 +1,99 @@
+{
+  "args": {
+    "calendar": "primary",
+    "event": "evreview02",
+    "organizer": "Partner@Outside.example.net",
+    "response": "accepted"
+  },
+  "input": {
+    "calendar": "primary",
+    "event": "evreview02",
+    "organizer": "Partner@Outside.example.net",
+    "response": "accepted"
+  },
+  "op": "google.calendar.event.respond@1",
+  "outputs": [
+    {
+      "attendees": [
+        {
+          "email": "partner@outside.example.net",
+          "response": "accepted"
+        },
+        {
+          "email": "alice.tester@example.com",
+          "response": "accepted",
+          "self": true
+        }
+      ],
+      "created": "2026-01-13T09:30:00Z",
+      "description": "Agenda:\n1. Watches\n2. Taint",
+      "end": {
+        "date_time": "2026-01-16T15:00:00Z"
+      },
+      "etag": "\"3180000000000015\"",
+      "id": "evreview02",
+      "link": "https://www.google.com/calendar/event?eid=evreview02",
+      "organizer": {
+        "email": "partner@outside.example.net",
+        "name": "Partner"
+      },
+      "start": {
+        "date_time": "2026-01-16T14:00:00Z"
+      },
+      "status": "confirmed",
+      "summary": "Design review",
+      "updated": "2026-01-15T09:30:00Z"
+    }
+  ],
+  "preview": {
+    "after": "accepted",
+    "before": "needs_action",
+    "risk_notes": [
+      "The organizer partner@outside.example.net sees the answer.",
+      "Mails the answer to the organizer partner@outside.example.net as this account."
+    ],
+    "text": "Title: Design review\nWhen: 2026-01-16T14:00:00Z to 2026-01-16T15:00:00Z\nAttendees: partner@outside.example.net, alice.tester@example.com\n\nAgenda:\n1. Watches\n2. Taint"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evreview02"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evreview02"
+    },
+    {
+      "body": {
+        "attendees": [
+          {
+            "email": "alice.tester@example.com",
+            "responseStatus": "accepted"
+          }
+        ],
+        "attendeesOmitted": true
+      },
+      "header": {
+        "Content-Type": "application/json",
+        "If-Match": "\"3180000000000002\""
+      },
+      "method": "PATCH",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evreview02?sendUpdates=all"
+    }
+  ],
+  "summary": "Answer accepted to event evreview02 of calendar primary in work, organized by Partner@Outside.example.net",
+  "targets": {
+    "attendee": [
+      "partner@outside.example.net"
+    ],
+    "calendar": [
+      "alice.tester@example.com"
+    ],
+    "organizer": [
+      "partner@outside.example.net"
+    ]
+  }
+}

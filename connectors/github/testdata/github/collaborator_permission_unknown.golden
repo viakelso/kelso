@@ -1,0 +1,45 @@
+{
+  "args": {
+    "name": "widgets",
+    "owner": "kelso-test",
+    "username": "nobody-here"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Not Found",
+    "status": 404
+  },
+  "input": {
+    "name": "widgets",
+    "owner": "kelso-test",
+    "username": "nobody-here"
+  },
+  "op": "github.repo.collaborator.permission@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 404,
+      "url": "https://api.github.com/repos/kelso-test/widgets/collaborators/nobody-here/permission"
+    }
+  ],
+  "summary": "Read the permission of nobody-here on repository kelso-test/widgets",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ],
+    "username": [
+      "nobody-here"
+    ]
+  }
+}

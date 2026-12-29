@@ -1,0 +1,29 @@
+{
+  "id": "feed",
+  "version": "1.0.0",
+  "contract": 1,
+  "title": "Watch conformance self-test: the fakes' change feed",
+  "auth": { "variants": [ { "id": "token", "kind": "bearer", "header": { "name": "Authorization", "scheme": "Bearer" } } ] },
+  "account": { "probe": { "method": "GET", "path": "/me" }, "id": "/id" },
+  "fence": { "default": ["https://api.github.com/_script/"] },
+  "headers": { "response": ["ETag"] },
+  "rate_groups": { "rest": { "rps": 5, "assumption": "fake service", "poll_share": 0.5 } },
+  "ops": [
+    {
+      "id": "feed.change.list", "version": 1, "kind": "read", "risk": 1, "effects": [],
+      "routes": [ { "method": "GET", "path": "/changes" } ],
+      "identity": { "type": "feed.change", "list": "/changes", "id": "/id" }
+    }
+  ],
+  "watches": {
+    "feed.change.synced": {
+      "op": "feed.change.list@1",
+      "request": { "method": "GET", "path": "/changes", "query": { "sync": "{cursor.token}" } },
+      "cursor": { "kind": "token", "from": "/sync", "expired": [410] },
+      "item": { "list": "/changes", "id": "/id", "version": "/seq", "version_order": "number" },
+      "cadence": { "min_s": 5, "default_s": 10, "max_s": 60 },
+      "events": { "message.created": "chat", "issue.commented": "comment" },
+      "rate_group": "rest"
+    }
+  }
+}

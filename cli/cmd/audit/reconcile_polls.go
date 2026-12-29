@@ -1,0 +1,115 @@
+package audit
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"time"
+
+	"viakelso.com/kelso/pkg/brokerlog"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/tlog"
+)
+
+// Poll reconciliation (23 Audit, 12 Reconciliation): the broker's poll receipts against the gateway's watch.batch,
+// watch.batch_rejected and watch.polls entries for the same broker (tlog.ReconcilePolls).
+
+// isPoll reports whether a verified receipt is a poll's (receipt v2 with call "poll" and a source).
+func isPoll(r brokerlog.Receipt) bool {
+	return r.V >= grant.ReceiptV2 && r.Call == grant.ReceiptCallPoll && r.Src != ""
+}
+
+func pollReceipt(r brokerlog.Receipt) tlog.PollReceipt {
+	h := sha256.Sum256(r.Signed)
+	return tlog.PollReceipt{Pos: r.Seq, At: r.At, Poll: r.Gid, Source: r.Src, Con: r.Con, Signed: r.Signed, Hash: h[:],
+		SentBatch: tlog.SentBatch(r.Out, r.RespD)}
+}
+
+// pollWindow is what decides which poll receipts and entries are compared.
+type pollWindow struct {
+	lower    uint64 // ms: receipts before it are not compared (not in the export, or before --since)
+	complete bool   // the export holds every receipt the broker logged
+	minPos   uint64 // the first receipt log position compared
+	maxPos   uint64 // the last receipt log position in the export
+	last     uint64 // ms: the export's last entry
+	head     uint64 // ms: the gateway log's last entry
+	grace    time.Duration
+}
+
+// reconcilePolls compares the export's poll receipts with the gateway's watch entries and adds the result to res.
+// all holds every receipt in the export, in log order.
+func reconcilePolls(res *ReconcileResult, all []brokerlog.Receipt, batches []tlog.BatchEntry, summaries []tlog.PollsEntry, hidden redactedEntries, w pollWindow) {
+	graceMs := uint64(max(w.grace.Milliseconds(), 0))
+	var polls []tlog.PollReceipt
+	inExport := map[string]bool{} // poll receipt hashes in the export, compared or not
+	for _, r := range all {
+		if !isPoll(r) {
+			continue
+		}
+		p := pollReceipt(r)
+		inExport[string(p.Hash)] = true
+		if r.At >= w.lower {
+			polls = append(polls, p)
+		}
+	}
+	compared := map[string]bool{}
+	for _, p := range polls {
+		compared[string(p.Hash)] = true
+	}
+	kept := batches[:0:0]
+	for _, b := range batches {
+		switch {
+		case compared[string(b.Receipt)]:
+		case inExport[string(b.Receipt)], !w.complete, b.At < w.lower+graceMs:
+			// A poll from before the window. With a partial export, a batch re-sent after a long outage may be
+			// logged long after its poll, whose receipt is then before the export.
+			res.NotInExport++
+			continue
+		case b.At > w.last:
+			res.AfterExport++ // logged after the export's last receipt: its receipt can't be in it, whatever the grace
+			continue
+		}
+		kept = append(kept, b)
+	}
+	for i := range summaries {
+		s := &summaries[i]
+		if s.Polls == 0 && s.First == 0 && s.Last == 0 {
+			continue
+		}
+		// A range from position 0 is never the broker's (positions start at 1): it stays checked in full, and fails.
+		if (s.First != 0 && s.First < w.minPos) || s.Last > w.maxPos {
+			s.Outside = true
+			res.SummariesOutside++
+		}
+	}
+	f, left := tlog.ReconcilePolls(polls, kept, summaries, tlog.PollOptions{Grace: w.grace})
+	res.Polls, res.Batches, res.Summaries = len(polls), len(kept), len(summaries)
+	res.Findings = append(res.Findings, f...)
+	const summaryMs = uint64(tlog.PollSummaryEvery / time.Millisecond)
+	for _, p := range left {
+		switch {
+		case hidden.watched[p.Con]:
+			res.WithheldReceipts = append(res.WithheldReceipts, WithheldReceipt{Grant: hex.EncodeToString(p.Poll), Source: p.Source, Connection: p.Con})
+		case p.SentBatch && p.At+graceMs > w.head:
+			// A batch is logged when the gateway commits it; this one may not be yet.
+			res.Pending++
+			res.PendingGrants = append(res.PendingGrants, hex.EncodeToString(p.Poll))
+		case !p.SentBatch && p.At+summaryMs+graceMs > w.head && p.At+summaryMs+graceMs < w.last:
+			// Its summary was due before the broker's last receipt, but the gateway's log stops before then: the
+			// gateway hasn't caught up (or stopped logging), so the result can't be ok.
+			res.Pending++
+			res.PendingGrants = append(res.PendingGrants, hex.EncodeToString(p.Poll))
+		case !p.SentBatch && p.At+summaryMs+graceMs > w.head:
+			// A poll without a batch waits up to PollSummaryEvery for its summary.
+			res.OpenPolls++
+		default:
+			res.Findings = append(res.Findings, tlog.PollUnlogged(p))
+		}
+	}
+	if res.OpenPolls > 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("%d poll(s) without a batch are from the last %s and may sit in a summary the broker hasn't sent yet: not compared", res.OpenPolls, tlog.PollSummaryEvery))
+	}
+	if res.SummariesOutside > 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("%d poll summary(ies) reach outside the export: their polls were counted but their hashes not checked", res.SummariesOutside))
+	}
+}

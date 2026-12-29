@@ -1,0 +1,165 @@
+; Grant format, version 1. Spec: docs/design/06-broker-protocol-and-grants.md#grant-format.
+; Public contract (docs/design/36-contracts.md): additive changes only. Go types: pkg/grant/types.go.
+;
+; A grant is COSE_Sign1 (RFC 9052) signed with Ed25519. Gateways emit alg Ed25519 (-19, RFC 9864); brokers also
+; accept EdDSA (-8). The payload is deterministically encoded CBOR (RFC 8949 §4.2.1).
+; Content type: application/kelso-grant+cbor. The kid is also in the protected header.
+;
+; Block 0 additions to the design text (plan check C3): credential-action carries the slot and, for
+; oauth.complete, the hash of the OAuth state. appr items are evidence maps inline (design 06); Go keeps each item as
+; raw CBOR (cbor.RawMessage) so pkg/grant never imports pkg/evidence.
+
+grant = {
+  v: 1,
+  kid: tstr,                     ; grant-key id (also in the protected header)
+  iss: tstr,                     ; gateway origin, e.g. "https://kelso.example.org"
+  aud: tstr,                     ; broker id "brk_…"
+  ten: tstr,                     ; workspace id
+  gid: bstr .size 16,            ; grant id, random; single use
+  iat: uint, exp: uint,          ; seconds; exp - iat <= 60
+  call: tstr,                    ; gateway call id (audit correlation)
+  con: tstr,                     ; connection id
+  act: action,                   ; what the broker may do
+  cls: class,                    ; classification the gateway decided
+  chain: chain,                  ; delegation chain
+  dec: decision,                 ; which policy decided
+  ? appr: [+ evidence],          ; reserved: evidence per approval.cddl, inline maps; v1 brokers refuse a grant with appr
+  ? lim: limits
+}
+
+action = http-action / mcp-action / credential-action / stream-action / mail-action
+
+http-action = {
+  k: "http",
+  op: tstr,                      ; "github.issue.comment.create@1", or "http.raw", or "graphql.raw"
+  slot: tstr,                    ; credential slot
+  rh: bstr .size 32,             ; request hash, see below
+  ? dh: bstr .size 32            ; descriptor hash (op call); set on every op call. Whether the call was
+                                 ; approved is in the gateway's audit entry (approval), not here; the broker
+                                 ; ignores dh in v1
+  ? xfer: "body" / "json_base64" / "upload" ; this request is a file step (a file: true route of a transfer: download
+                                 ; op); then lim.maxb is required and is the decoded file cap (the broker derives
+                                 ; the encoded cap for json_base64 as ceil(maxb / 3) * 4 + 4096), and lim.redir is
+                                 ; the number of redirects after the first hop (absent: 0); where the metadata gives
+                                 ; the exact size, maxb is that size and the gateway requires body_size == maxb.
+                                 ; Sent only to brokers whose Hello.file_protocol is 1: a broker before file support
+                                 ; decodes grants strictly and refuses it as grant_invalid (25 Grant and verification)
+                                 ; xfer "upload" marks an upload step (an upload: true route of a transfer:
+                                 ; upload op), with up; then rh covers the upload digest (below), not SHA-256(body).
+                                 ; Sent only to brokers whose Hello.file_protocol is 2 (25 Uploads)
+  ? up: upload
+}
+
+; Uploads (25 Grant and broker): the body is prefix ‖ file ‖ suffix. rh's body element is
+; SHA-256(dCBOR(["kelso-upload-v1", ph, psz, fh, fsz, enc, sh, ssz])) with enc "" when absent.
+upload = {
+  stg: tstr,                     ; the stage id
+  fh: bstr .size 32,             ; SHA-256 of the staged bytes
+  fsz: uint,                     ; their size, at most 100 MiB
+  ? enc: "base64" / "base64_mime", ; the broker encodes the file part as it forwards it: base64 without line
+                                 ; breaks (a JSON string), or MIME base64 in CRLF-separated 76-character lines;
+                                 ; fh and fsz stay the raw file's, and the body sent is psz + encoded + ssz bytes
+  ph: bstr .size 32, psz: uint,  ; SHA-256 and size of the prefix (at most 64 KiB)
+  sh: bstr .size 32, ssz: uint,  ; SHA-256 and size of the suffix (at most 64 KiB)
+  ? more: [+ upload-part]        ; further staged files of the step, in body order: prefix ‖ file ‖ (gap ‖ file)* ‖
+                                 ; suffix. rh's body element is then SHA-256(dCBOR(["kelso-upload-v2", ph, psz, fh,
+                                 ; fsz, enc, [[gh, gsz, fh, fsz, enc], …], sh, ssz])). Each stage at most once. Sent
+                                 ; only to brokers whose Hello.file_protocol is 4
+}
+
+upload-part = {
+  gh: bstr .size 32, gsz: uint,  ; SHA-256 and size of the gap before the file (at most 64 KiB)
+  stg: tstr,                     ; the stage id
+  fh: bstr .size 32,             ; SHA-256 of the staged bytes
+  fsz: uint,                     ; their size, at most 100 MiB
+  ? enc: "base64" / "base64_mime" ; as upload's enc
+}
+
+; Tier 2r (remote vendor MCP): srv is the connection's connector id, the broker is the server's MCP client, and
+; egress is the call's class. tool "tools/list" lists the server's tools (a read, tdh all zero, ah of {}); for any
+; other tool the broker lists the tools first and refuses the call (definition_changed) unless the tool hashes to tdh.
+mcp-action = {
+  k: "mcp",
+  srv: tstr, tool: tstr,
+  tdh: bstr .size 32,            ; tool definition hash (pinned)
+  ah: bstr .size 32,             ; SHA-256 of the canonical (JCS) arguments
+  egress: "read" / "write"       ; what the sandbox's outbound requests may do for this call (2r: the class)
+}
+
+credential-action = {
+  k: "credential",
+  op: "put" / "rotate" / "delete" / "disable" / "check" / "oauth.begin" / "oauth.complete",
+  ? slot: tstr,                  ; credential slot ("default", "app", …); required for put, rotate, oauth.*
+  ? change: tstr,                ; change id of the ChangeProposal that carries the sealed blob (put/rotate)
+  ? sh: bstr .size 32            ; oauth.complete: SHA-256 of the exact state string
+}
+
+stream-action = { k: "stream", op: "start" / "stop", kind: tstr }
+
+; ADR-0060: one IMAP or SMTP verb of pkg/mailwire. rh = SHA-256(dCBOR(["kelso-mail-v1", verb, JCS(args), SHA-256(body)])).
+mail-action = {
+  k: "mail",
+  op: tstr,                      ; "mail.message.get@1"
+  slot: tstr,                    ; credential slot
+  verb: tstr,                    ; "imap.fetch_meta", "smtp.submit", ...
+  rh: bstr .size 32,
+  ? dh: bstr .size 32
+}
+
+effect = "outward" / "money" / "destructive" / "security" / "irreversible" / "cost"
+
+class = {
+  kind: "read" / "write",
+  eff: [* effect],
+  crit: bool                     ; floor applies
+}
+
+chain = {
+  root: tstr,                    ; principal on whose authority it acts ("usr_…")
+  leaf: tstr,                    ; immediate caller ("agt_…")
+  h: bstr .size 32               ; SHA-256 over dCBOR of the list of all chain ids, root first
+}
+
+decision = {
+  out: "allow" / "ask" / "ask_judge",
+  pv: bstr .size 32,             ; policy version hash
+  rules: [* tstr]                ; ids of the deciding rules
+}
+
+limits = { ? tmo: uint, ? maxb: uint, ? redir: uint }   ; timeout ms, max response bytes, redirects (default 0)
+
+; Request hash (06 Request hash):
+;   rh = SHA-256(dCBOR(["kelso-req-v1", method, url, [* [name, value]], body_sha256]))
+; method upper case; url scheme://host[:port]/path?query exactly as sent, host lower-cased, default port removed,
+; no fragment; headers names lower-cased, sorted by name then value; body_sha256 = SHA-256 of the exact body bytes.
+request-hash-input = ["kelso-req-v1", tstr, tstr, [* [tstr, tstr]], bstr .size 32]
+
+; Descriptor hash (06 Descriptor hash):
+;   dh = SHA-256(dCBOR(["kelso-op-v1", workspace, connection, op_id_at_version, JCS(input)]))
+descriptor-hash-input = ["kelso-op-v1", tstr, tstr, tstr, bstr]
+
+; Keyset (06 Gateway keys): COSE_Sign1 signed by the previous grant key, or pinned locally.
+keyset = {
+  v: 1,
+  ten: tstr,
+  seq: uint,                     ; strictly increasing per workspace
+  iat: uint,
+  keys: [+ keyset-key]
+}
+keyset-key = {
+  kid: tstr,
+  alg: -19 / -8,
+  pub: bstr .size 32,            ; Ed25519 public key
+  nbf: uint,
+  ? exp: uint
+}
+
+; Trust bundle (06 Registration): what the broker pins at join. Its hash (SHA-256 of the dCBOR bytes) is carried
+; in the join token, so the broker knows which gateway keys to expect before it connects.
+trust-bundle = {
+  v: 1,
+  ten: tstr,
+  keyset: bstr,                  ; COSE_Sign1(keyset)
+  broker_ca: bstr,               ; DER certificate of the workspace broker CA
+  gateway_identity: bstr .size 32 ; gid = SHA-256 of the gateway identity public key (ADR-0025), not a TLS key
+}

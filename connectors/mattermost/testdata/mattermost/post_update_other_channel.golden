@@ -1,0 +1,47 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000002",
+    "message": "x",
+    "post_id": "kelsopost00000000000000006"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "no such post in this channel",
+    "status": 404
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000002",
+    "message": "x",
+    "post_id": "kelsopost00000000000000006"
+  },
+  "op": "mattermost.post.update@1",
+  "preview": {
+    "after": "x",
+    "risk_notes": [
+      "Visible to every member of the channel; Mattermost notifies the people it mentions.",
+      "The post's current text is not shown: it can't be read before the decision yet. Read it with mattermost.post.get to compare.",
+      "Only a post of the connection's own account is edited; another author's post is refused."
+    ],
+    "text": "Edit own post kelsopost00000000000000006 in channel kelsochan00000000000000002 (current text not shown)"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/posts/kelsopost00000000000000006"
+    }
+  ],
+  "summary": "Edit own post kelsopost00000000000000006 in Mattermost channel kelsochan00000000000000002: \"x\"",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000002"
+    ],
+    "message": [
+      "x"
+    ],
+    "post_id": [
+      "kelsopost00000000000000006"
+    ]
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "args": {
+    "name": "site",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Not Found",
+    "status": 404
+  },
+  "input": {
+    "name": "site",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.get@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 404,
+      "url": "https://api.github.com/repos/kelso-test/site/issues/1"
+    }
+  ],
+  "summary": "Read issue kelso-test/site#1",
+  "targets": {
+    "name": [
+      "site"
+    ],
+    "number": [
+      "1"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/site"
+    ]
+  }
+}

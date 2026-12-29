@@ -1,0 +1,387 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://viakelso.com/schemas/event-v1.json",
+  "title": "kelso event, version 1",
+  "description": "An event as a subscription delivers it (docs/design/23-events-and-watches.md, Normalisation; 13 Events). Public contract (docs/design/36-contracts.md): additive changes only. A service event carries the item as the subscriber's own read op would return it, after the content pipeline; in a subscription with content: none it is thin: id, type, source, subject (type, id and version only), time, seen and taint, nothing else. A system event is one of kelso's own (13 Events): ids, a summary already masked for the subscriber, never service content. Event types and latency classes: api/schemas/latency-classes.json.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/service_event"
+    },
+    {
+      "$ref": "#/$defs/system_event"
+    }
+  ],
+  "$defs": {
+    "event_id": {
+      "type": "string",
+      "pattern": "^evt_[a-z2-7]{26}$",
+      "description": "Service events: stable per (connection, item type, item id, item version), pkg/eventref.EventID (api/testvectors/event-ids.json). System events: random."
+    },
+    "item_ref": {
+      "type": "string",
+      "pattern": "^itm_[a-z2-7]{26}$",
+      "description": "pkg/eventref.ItemRef (api/testvectors/item-refs.json)."
+    },
+    "item_version": {
+      "type": "string",
+      "pattern": "^[!-~]{1,256}$",
+      "description": "An item's version as the service gives it, a time in RFC 3339 form. How two versions of one item compare (as times, as numbers, only for equality, or not at all because it is fixed at creation) depends on the item type: docs/design/23-events-and-watches.md, Item versions."
+    },
+    "time": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "taint": {
+      "type": "string",
+      "enum": [
+        "none",
+        "base",
+        "high"
+      ]
+    },
+    "service_type": {
+      "type": "string",
+      "enum": [
+        "calendar.event.cancelled",
+        "calendar.event.created",
+        "calendar.event.deleted",
+        "calendar.event.updated",
+        "database.updated",
+        "issue.closed",
+        "issue.commented",
+        "issue.created",
+        "issue.deleted",
+        "issue.reopened",
+        "issue.updated",
+        "mail.received",
+        "mail.sent",
+        "membership.changed",
+        "message.created",
+        "message.deleted",
+        "message.edited",
+        "message.reacted",
+        "notification.mentioned",
+        "notification.review_requested",
+        "notification.updated",
+        "page.commented",
+        "page.created",
+        "page.deleted",
+        "page.updated",
+        "pull.closed",
+        "pull.commented",
+        "pull.created",
+        "pull.merged",
+        "pull.reopened",
+        "pull.updated"
+      ]
+    },
+    "system_type": {
+      "type": "string",
+      "enum": [
+        "approval.cancelled",
+        "approval.decided",
+        "approval.executed",
+        "approval.expired",
+        "approval.failed",
+        "approval.requested",
+        "audit.checkpoint",
+        "broker.connected",
+        "broker.disconnected",
+        "broker.pending_approval",
+        "call.completed",
+        "change_set.confirmed",
+        "change_set.proposed",
+        "connection.granted",
+        "connection.state.changed",
+        "content.withheld",
+        "policy.published",
+        "session.closed",
+        "setup_mode.ended",
+        "setup_mode.opened",
+        "subscription.gap",
+        "token.revoked",
+        "watch.paused",
+        "watch.resumed"
+      ]
+    },
+    "screening": {
+      "type": "object",
+      "description": "The screening block of 10, as in call results (OpenAPI Screening), for the subscriber's principal. items names each item's reference.",
+      "required": [
+        "pipeline",
+        "fields",
+        "unscreened",
+        "escaped_markers"
+      ],
+      "properties": {
+        "pipeline": {
+          "type": "string"
+        },
+        "session": {
+          "type": "object",
+          "required": [
+            "id",
+            "taint"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "taint": {
+              "$ref": "#/$defs/taint"
+            },
+            "conf_max": {
+              "type": "string",
+              "enum": [
+                "public",
+                "org",
+                "private",
+                "restricted"
+              ]
+            }
+          }
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "path"
+            ]
+          }
+        },
+        "unscreened": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "escaped_markers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "note": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "ref"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "ref": {
+                "$ref": "#/$defs/item_ref"
+              },
+              "version": {
+                "$ref": "#/$defs/item_version"
+              }
+            }
+          }
+        }
+      }
+    },
+    "service_event": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "source",
+        "subject",
+        "time",
+        "seen",
+        "taint"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/event_id"
+        },
+        "type": {
+          "$ref": "#/$defs/service_type"
+        },
+        "source": {
+          "type": "object",
+          "required": [
+            "connection",
+            "kind"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "connection": {
+              "type": "string",
+              "pattern": "^con_"
+            },
+            "kind": {
+              "type": "string",
+              "description": "The watch kind, e.g. gitlab.issue.changed."
+            },
+            "watch": {
+              "type": "string",
+              "pattern": "^wat_",
+              "description": "A watch of this subscription that asked for it (one, when several did)."
+            },
+            "as": {
+              "type": "string",
+              "enum": [
+                "person",
+                "bot"
+              ],
+              "description": "Chat actors (06 Identity probe): who the connection acts as, from its identity probe: a person's token or a bot's. Absent when the connector doesn't tell people from bots. An app tells a mention or a direct message of the person from one of its bot."
+            }
+          }
+        },
+        "subject": {
+          "type": "object",
+          "required": [
+            "type",
+            "id"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "description": "The item type, e.g. gitlab.issue."
+            },
+            "id": {
+              "type": "string",
+              "description": "The service's id of the item, e.g. gitlab:42#118."
+            },
+            "ref": {
+              "$ref": "#/$defs/item_ref"
+            },
+            "version": {
+              "$ref": "#/$defs/item_version",
+              "description": "The version of the item this event is about, as the service gives it; in thin events too."
+            },
+            "url": {
+              "type": "string",
+              "description": "Absent in thin events: a URL can carry a title."
+            },
+            "title": {
+              "type": "string",
+              "description": "Screened like the item; absent in thin events."
+            },
+            "args": {
+              "type": "object",
+              "description": "The op input fields that address the item in the connector's ops, as the watch kind's subject declares them (GET /v1/connections/{c}/watch-kinds: subject.args and subject.ops), e.g. {\"project\": 42, \"iid\": 118}. Present only when every value is known and, where it comes from the item, unchanged by the subscriber's screening; absent in thin events.",
+              "maxProperties": 8,
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "integer",
+                  "boolean"
+                ]
+              }
+            }
+          }
+        },
+        "time": {
+          "$ref": "#/$defs/time",
+          "description": "The service's change time."
+        },
+        "seen": {
+          "$ref": "#/$defs/time",
+          "description": "When kelso saw the change."
+        },
+        "actor": {
+          "type": "object",
+          "required": [
+            "trusted",
+            "self"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "trusted": {
+              "type": "boolean",
+              "description": "Whether the workspace's trust rules count the author as trusted (10 Source trust)."
+            },
+            "self": {
+              "type": "boolean",
+              "description": "The service names the connection's own account (the account the broker pinned) as the actor. It is derived from the actor's id, so it is true only when id is present: when the subscriber's screening masked or withheld the id, self is false and via absent."
+            },
+            "via": {
+              "type": "object",
+              "description": "Present when kelso executed a write on this item within two minutes of the change, for a chain of the subscriber's own user other than the subscriber's: an app, an agent (with the app that minted it, if any), a device or a personal access token. Only with self; metadata only. It says that kelso wrote this item near the change's time, not that this change is that write: a change the user made by hand within the window is reported with the same via. Its absence means kelso knows of no such write, not that the user made the change by hand. Writes from the user's own web session and from a user chain of a first-party OAuth client that is neither an app nor a personal access token (the CLI's sign-in) record nothing, so they never give via.",
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "app",
+                    "agent",
+                    "device",
+                    "pat"
+                  ]
+                },
+                "app": {
+                  "type": "string",
+                  "pattern": "^app_"
+                }
+              }
+            }
+          }
+        },
+        "item": {
+          "description": "The read op's projection of the item after the pipeline. Absent in thin events and in deletions the service doesn't describe."
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Fields that differ from the version kelso last saw, when known; service-specific changes the vocabulary doesn't name."
+        },
+        "screening": {
+          "$ref": "#/$defs/screening"
+        },
+        "taint": {
+          "$ref": "#/$defs/taint",
+          "description": "The event's taint for this subscriber, recorded at intake; delivery raises the subscription's reader session to it (23 Taint)."
+        }
+      }
+    },
+    "system_event": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "time",
+        "subject",
+        "data"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/event_id"
+        },
+        "type": {
+          "$ref": "#/$defs/system_type"
+        },
+        "time": {
+          "$ref": "#/$defs/time"
+        },
+        "subject": {
+          "type": "string",
+          "description": "The id the event is about: apr_…, con_…, brk_…, wat_…, sub_…"
+        },
+        "data": {
+          "type": "object",
+          "description": "Ids and masked summaries only (13 Events). subscription.gap: {sources: [{source, kind, from, to}], dropped}. watch.paused and watch.resumed: {watch, reason}."
+        }
+      }
+    }
+  }
+}

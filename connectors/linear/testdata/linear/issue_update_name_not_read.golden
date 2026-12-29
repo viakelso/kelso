@@ -1,0 +1,88 @@
+{
+  "args": {
+    "fields": {
+      "assigneeId": "00000000-0000-4000-8002-000000000001",
+      "labelIds": [
+        "00000000-0000-4000-8005-000000000001"
+      ],
+      "stateId": "00000000-0000-4000-8004-000000000003"
+    },
+    "if_updated_at": "2020-01-01T00:00:00Z",
+    "issue": "ENG-3"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "service",
+    "message": "the item changed since if_updated_at; read it again"
+  },
+  "input": {
+    "fields": {
+      "assigneeId": "00000000-0000-4000-8002-000000000001",
+      "labelIds": [
+        "00000000-0000-4000-8005-000000000001"
+      ],
+      "stateId": "00000000-0000-4000-8004-000000000003"
+    },
+    "if_updated_at": "2020-01-01T00:00:00Z",
+    "issue": "ENG-3"
+  },
+  "op": "linear.issue.update@1",
+  "preview": {
+    "after": "stateId: 00000000-0000-4000-8004-000000000003 (name not read)\nassigneeId: 00000000-0000-4000-8002-000000000001 (name not read)\nlabelIds: 00000000-0000-4000-8005-000000000001 (name not read)",
+    "before": "stateId: 00000000-0000-4000-8004-000000000003 \"In Progress\"\nassigneeId: (none)\nlabelIds: (none)",
+    "risk_notes": [
+      "A completed or canceled state closes the issue; labels replace the current ones.",
+      "Linear notifies the issue's subscribers of the change."
+    ],
+    "text": "Update Linear issue ENG-3 \"Retry on 503 and 429\", as read at its update 2026-01-15T09:30:00Z; it changed since the caller read it (if_updated_at 2020-01-01T00:00:00Z), so the update will be refused unless every field already has its value"
+  },
+  "requests": [
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "ENG-3"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "ENG-3"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Update fields of Linear issue ENG-3 (if unchanged since 2020-01-01T00:00:00Z)",
+  "targets": {
+    "assignee": [
+      "00000000-0000-4000-8002-000000000001"
+    ],
+    "issue": [
+      "ENG-3"
+    ],
+    "state": [
+      "00000000-0000-4000-8004-000000000003"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

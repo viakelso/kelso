@@ -1,0 +1,550 @@
+package tokens
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
+)
+
+// Signed-in devices and agents (22 Screens: Account). A user sees, in the web admin, every device they approved and
+// every agent registered under them or their devices that still holds a live token family: what it may do (the
+// scopes, level and connections of its families), when it signed in, and when and from where it was last used. A
+// device or agent is "used" when it signs in or refreshes a family; access tokens live minutes, so that is accurate
+// to about their lifetime without a database write per request. Signing one out revokes every family it holds
+// with their subtrees (narrowing: the session suffices).
+//
+// A user can also give an agent a login from the web admin, as `kelso agent token` does from the CLI: the page
+// generates the agent's key, registers the agent under the user with its thumbprint, and asks for a login with a
+// passkey step-up. The gateway mints a refreshable family per resource bound to that key, rooted at the user (chain
+// user → agent), within the user's roles and never with an admin or deciding scope.
+
+var _ core.DeviceAdmin = (*Service)(nil)
+
+// touchEvery limits last-use writes to one per device or agent per interval.
+const touchEvery = time.Minute
+
+// Agent logins from the web admin.
+const (
+	maxAgentLoginTTL = 30 * 24 * time.Hour
+	minAgentLoginTTL = time.Minute
+)
+
+// agentDefaultScopes is what an agent gets unless the request narrows it (the CLI's `kelso agent token` default).
+var agentDefaultScopes = []string{core.ScopeOpsRead, core.ScopeOpsWrite, core.ScopeCatalogRead, core.ScopeApprovalsWait}
+
+// touch records that principal signed in or refreshed from addr.
+func (s *Service) touch(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, principal, addr string) error {
+	now := s.now()
+	before := now.Add(-touchEvery)
+	var err error
+	switch core.PrincipalID(principal).Kind() {
+	case ids.KindDevice:
+		err = q.TouchDevice(ctx, store.TouchDeviceParams{Now: &now, Address: addr, WorkspaceID: string(wsp), ID: principal, Before: &before})
+	case ids.KindAgent:
+		err = q.TouchAgent(ctx, store.TouchAgentParams{Now: &now, Address: addr, WorkspaceID: string(wsp), ID: principal, Before: &before})
+	}
+	if err != nil {
+		return oauthInternal(err)
+	}
+	return nil
+}
+
+// accountUser is the user whose devices p may list and sign out: the user of a web session, or of a device's
+// top-level family (`kelso login --admin`, a fresh passkey). A device's or agent's ordinary token may not: the list
+// shows where the user's tokens are, and signing out other devices is account management.
+func accountUser(p core.Principal) (string, error) {
+	if webUser(p) == nil {
+		return string(p.ID), nil
+	}
+	// The top level acts as the user itself (05 Access levels): chain [user].
+	if p.Family != "" && p.Level == core.LevelTop && p.Kind == ids.KindUser && len(p.Chain.IDs) == 1 && p.Chain.IDs[0] == p.ID &&
+		ids.Check(ids.PrefixUser, string(p.ID)) == nil {
+		return string(p.ID), nil
+	}
+	return "", kelso.New(problem.InsufficientScope, "devices are managed from the web admin or after kelso login --admin")
+}
+
+// ListSignedIn implements core.DeviceAdmin.
+func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.SignedInDevice, error) {
+	user, err := accountUser(p)
+	if err != nil {
+		return nil, err
+	}
+	var out []core.SignedInDevice
+	err = s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		fams, err := q.ListLiveTokenFamiliesByRoot(ctx, string(p.Workspace), &user, s.now())
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		byPrincipal := map[string][]store.TokenFamily{}
+		for _, f := range fams {
+			byPrincipal[f.PrincipalID] = append(byPrincipal[f.PrincipalID], f)
+		}
+		devices, err := q.ListUserDevices(ctx, string(p.Workspace), user)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		for _, d := range devices {
+			live := byPrincipal[d.ID]
+			if len(live) == 0 {
+				continue
+			}
+			v := core.SignedInDevice{ID: core.PrincipalID(d.ID), Kind: "device", Name: d.Name, CreatedAt: d.CreatedAt,
+				LastUsedAt: d.LastSeenAt, LastAddress: d.LastSeenAddress}
+			if da, err := q.GetDeviceAuthorizationByDevice(ctx, string(p.Workspace), &d.ID); err == nil {
+				v.ClientID, v.ClientName = da.ClientID, s.clients[da.ClientID].Name
+				if v.LastAddress == "" {
+					v.LastAddress = da.ClientAddress
+				}
+			} else if !store.IsNotFound(err) {
+				return kelso.Wrap(problem.Internal, err, "")
+			}
+			summarise(&v, live)
+			out = append(out, v)
+		}
+		agents, err := q.ListUserAgents(ctx, string(p.Workspace), user)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		for _, a := range agents {
+			live := byPrincipal[a.ID]
+			if len(live) == 0 {
+				continue
+			}
+			v := core.SignedInDevice{ID: core.PrincipalID(a.ID), Kind: "agent", Name: a.Name, Parent: core.PrincipalID(a.ParentID),
+				CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}
+			summarise(&v, live)
+			out = append(out, v)
+		}
+		return nil
+	})
+	return out, asKelso(err)
+}
+
+// summarise fills what a principal's live families allow, together: the union of their scopes, the highest level,
+// the union of their connection lists (nil when one family is unrestricted) and the latest expiry.
+func summarise(v *core.SignedInDevice, fams []store.TokenFamily) {
+	scopes := map[string]bool{}
+	conns := map[string]bool{}
+	unrestricted := false
+	v.Level = core.LevelStandard
+	for _, f := range fams {
+		for _, sc := range f.Scopes {
+			scopes[sc] = true
+		}
+		if f.Level == string(core.LevelTop) || (f.Level == string(core.LevelReviewer) && v.Level == core.LevelStandard) {
+			v.Level = core.Level(f.Level)
+		}
+		cs := familyView(f).Constraints
+		if len(cs.Connections) == 0 {
+			unrestricted = true
+		}
+		for _, c := range cs.Connections {
+			conns[c] = true
+		}
+		exp := minTime(f.ExpiresAt, f.NotAfter)
+		if v.ExpiresAt == nil || exp.After(*v.ExpiresAt) {
+			v.ExpiresAt = &exp
+		}
+		if v.ClientID == "" {
+			v.ClientID = deref(f.ClientID)
+		}
+	}
+	v.Scopes = slices.Sorted(maps.Keys(scopes))
+	if !unrestricted {
+		v.Connections = slices.Sorted(maps.Keys(conns))
+	}
+	v.Families = len(fams)
+}
+
+// RevokeSignedIn implements core.DeviceAdmin.
+func (s *Service) RevokeSignedIn(ctx context.Context, p core.Principal, id core.PrincipalID) error {
+	user, err := accountUser(p)
+	if err != nil {
+		return err
+	}
+	kind := id.Kind()
+	if (kind != ids.KindDevice || ids.Check(ids.PrefixDevice, string(id)) != nil) &&
+		(kind != ids.KindAgent || ids.Check(ids.PrefixAgent, string(id)) != nil) {
+		return errNotFound("device")
+	}
+	err = s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		now := s.now()
+		reason := "signed out by " + string(p.ID)
+		var targets []string
+		switch kind {
+		case ids.KindDevice:
+			d, err := q.GetDevice(ctx, string(p.Workspace), string(id))
+			if err != nil || d.UserID != user || d.Status != "active" {
+				if err != nil && !store.IsNotFound(err) {
+					return kelso.Wrap(problem.Internal, err, "")
+				}
+				return errNotFound("device")
+			}
+			t, err := retireDevice(ctx, q, p.Workspace, d.ID)
+			if err != nil {
+				return err
+			}
+			targets = append(targets, t...)
+		default:
+			a, err := q.GetAgent(ctx, string(p.Workspace), string(id))
+			if err != nil || a.OwnerUserID != user || a.Status != "active" {
+				if err != nil && !store.IsNotFound(err) {
+					return kelso.Wrap(problem.Internal, err, "")
+				}
+				return errNotFound("device")
+			}
+			if _, err := q.RevokeAgent(ctx, string(p.Workspace), a.ID); err != nil {
+				return kelso.Wrap(problem.Internal, err, "")
+			}
+			targets = append(targets, a.ID)
+		}
+		var revoked []string
+		for _, t := range targets {
+			r, err := q.RevokePrincipalFamilyTrees(ctx, &now, &reason, string(p.Workspace), t)
+			if err != nil {
+				return kelso.Wrap(problem.Internal, err, "")
+			}
+			revoked = append(revoked, r...)
+		}
+		if err := s.afterRevoke(ctx, q, p.Workspace, revoked, reason); err != nil {
+			return err
+		}
+		event := "device.signed_out"
+		if kind == ids.KindAgent {
+			event = "agent.deleted"
+		}
+		return s.appendAudit(ctx, q, p.Workspace, event, map[string]any{"principal": string(id), "by": string(p.ID), "user": user,
+			"revoked_principals": targets, "families": revoked})
+	})
+	return asKelso(err)
+}
+
+// retireDevice marks a device signed out, and its agents with it (their keys were handed out from it), and returns
+// their ids. The caller revokes their token families.
+func retireDevice(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, device string) ([]string, error) {
+	if _, err := q.RevokeDevice(ctx, string(wsp), device); err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	targets := []string{device}
+	for after := ""; ; {
+		agents, err := q.ListAgentsByParent(ctx, string(wsp), device, after, maxPageSize)
+		if err != nil {
+			return nil, kelso.Wrap(problem.Internal, err, "")
+		}
+		for _, a := range agents {
+			if _, err := q.RevokeAgent(ctx, string(wsp), a.ID); err != nil {
+				return nil, kelso.Wrap(problem.Internal, err, "")
+			}
+			targets = append(targets, a.ID)
+		}
+		if len(agents) < maxPageSize {
+			return targets, nil
+		}
+		after = agents[len(agents)-1].ID
+	}
+}
+
+// signOutDevice is the holder's revocation of a device's own sign-in family (kelso logout, kelso profile remove): the
+// device is signed out as the admin's sign-out does it (RevokeSignedIn), so it no longer lists as active. fam is the
+// revoked family; any other family (a top-level session, a child, an agent's) leaves the device as it is. Callers hold
+// the workspace transaction.
+func (s *Service) signOutDevice(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, fam, reason string) error {
+	f, err := q.GetTokenFamily(ctx, string(wsp), fam)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	if f.ParentFamilyID != nil || ids.PrincipalID(f.PrincipalID).Kind() != ids.KindDevice {
+		return nil
+	}
+	d, err := q.GetDevice(ctx, string(wsp), f.PrincipalID)
+	if err != nil {
+		if store.IsNotFound(err) {
+			return nil
+		}
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	if d.Status != "active" {
+		return nil
+	}
+	return s.retireSignedOut(ctx, q, wsp, d, d.ID, reason)
+}
+
+// signOutAgent is the holder's revocation of an agent's family by its refresh token (kelso logout in the agent's config
+// directory): when the agent holds no live family after it, the agent itself is removed, as `kelso agent remove`
+// removes it, so it no longer lists and its name is free again; agent.deleted is audited by the agent. The agents it
+// registered keep their registrations: the person signed out this agent only. fam is the revoked family; a family of
+// any other principal, or an agent with another live family (its /mcp family, a second login), changes nothing here.
+func (s *Service) signOutAgent(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, fam string) error {
+	f, err := q.GetTokenFamily(ctx, string(wsp), fam)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	if ids.PrincipalID(f.PrincipalID).Kind() != ids.KindAgent {
+		return nil
+	}
+	a, err := q.GetAgent(ctx, string(wsp), f.PrincipalID)
+	if err != nil {
+		if store.IsNotFound(err) {
+			return nil
+		}
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	if a.Status != "active" {
+		return nil
+	}
+	// Locked as a refresh takes them, so a refresh in flight is waited for and its slid expiry read.
+	fams, err := q.LockPrincipalFamilies(ctx, string(wsp), a.ID)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	now := s.now()
+	for _, f := range fams {
+		if now.Before(minTime(f.ExpiresAt, f.NotAfter)) {
+			return nil
+		}
+	}
+	if _, err := q.RevokeAgent(ctx, string(wsp), a.ID); err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	return s.appendAudit(ctx, q, wsp, "agent.deleted", map[string]any{"agent": a.ID, "by": a.ID, "user": a.OwnerUserID,
+		"reason": "signed out by holder"})
+}
+
+// retireSignedOut signs device d out, its agents with it, revokes every family they hold with their subtrees, and
+// audits device.signed_out by by. Callers hold the workspace transaction and checked d is active.
+func (s *Service) retireSignedOut(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, d store.Device, by, reason string) error {
+	targets, err := retireDevice(ctx, q, wsp, d.ID)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	var revoked []string
+	for _, t := range targets {
+		r, err := q.RevokePrincipalFamilyTrees(ctx, &now, &reason, string(wsp), t)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		revoked = append(revoked, r...)
+	}
+	if err := s.afterRevoke(ctx, q, wsp, revoked, reason); err != nil {
+		return err
+	}
+	return s.appendAudit(ctx, q, wsp, "device.signed_out", map[string]any{"principal": d.ID, "by": by, "user": d.UserID,
+		"revoked_principals": targets, "families": revoked})
+}
+
+// lapsedReason is the revocation reason the sweep records for a device it signs out.
+const lapsedReason = "signed out: no live sign-in"
+
+// SweepSignedOut signs out every active device that holds no live token family of its own, as a sign-out does (its
+// agents with it, device.signed_out audited by "system"), and returns how many. Such a device can never mint again: its
+// sign-in lapsed, or was revoked before a holder's revocation signed devices out. Devices lists only devices with a
+// live family, so this keeps the stored status, and what reads it, in step with that list. A gateway runs it in its
+// minute sweep.
+//
+// The candidates are read without locks; each is then checked again, and signed out, in a transaction of its own on
+// locked rows (sweepDevice), so a refresh that slid a family's expiry as the sweep read it keeps the device.
+func (s *Service) SweepSignedOut(ctx context.Context, wsp core.WorkspaceID) (int, error) {
+	total := 0
+	for after := ""; ; {
+		var lapsed []store.Device
+		err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+			var err error
+			lapsed, err = q.ListLapsedDevices(ctx, string(wsp), after, s.now(), maxPageSize)
+			return err
+		})
+		if err != nil {
+			return total, kelso.Wrap(problem.Internal, err, "")
+		}
+		for _, d := range lapsed {
+			done, err := s.sweepDevice(ctx, wsp, d.ID)
+			if err != nil {
+				return total, err
+			}
+			if done {
+				total++
+			}
+		}
+		if len(lapsed) < maxPageSize {
+			return total, nil
+		}
+		after = lapsed[len(lapsed)-1].ID
+	}
+}
+
+// sweepDevice signs device out if, on its locked rows, it is active and holds no live family, and reports whether it
+// did. The families are locked first, as a refresh takes them (it slides its family, then touches the device): a
+// refresh in flight is waited for and its slid expiry read, and the two can't deadlock. The device row is skipped when
+// another transaction holds it (a sign-out, another gateway's sweep); a later sweep takes it.
+func (s *Service) sweepDevice(ctx context.Context, wsp core.WorkspaceID, device string) (bool, error) {
+	done := false
+	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		fams, err := q.LockPrincipalFamilies(ctx, string(wsp), device)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		now := s.now()
+		for _, f := range fams {
+			if now.Before(minTime(f.ExpiresAt, f.NotAfter)) {
+				return nil
+			}
+		}
+		d, err := q.LockActiveDevice(ctx, string(wsp), device)
+		if err != nil {
+			if store.IsNotFound(err) {
+				return nil
+			}
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		done = true
+		return s.retireSignedOut(ctx, q, wsp, d, "system", lapsedReason)
+	})
+	if err != nil {
+		return false, asKelso(err)
+	}
+	return done, nil
+}
+
+// CreateAgentLogin implements core.DeviceAdmin. The HTTP layer has verified the step-up over the exact request.
+func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentLoginRequest) (core.AgentLogin, error) {
+	if err := webUser(p); err != nil {
+		return core.AgentLogin{}, err
+	}
+	if ids.Check(ids.PrefixAgent, string(agent)) != nil {
+		return core.AgentLogin{}, errNotFound("agent")
+	}
+	if req.TTL < minAgentLoginTTL || req.TTL > maxAgentLoginTTL {
+		return core.AgentLogin{}, kelso.New(problem.InvalidInput, "ttl: 1m to 720h")
+	}
+	resources := map[string]bool{}
+	for _, r := range req.Resources {
+		if r != "api" && r != "mcp" {
+			return core.AgentLogin{}, kelso.New(problem.InvalidInput, "resources")
+		}
+		resources[r] = true
+	}
+	if len(resources) == 0 {
+		resources = map[string]bool{"api": true, "mcp": true}
+	}
+	if req.Connections != nil {
+		if len(req.Connections) == 0 || len(req.Connections) > maxConstraintItems {
+			return core.AgentLogin{}, kelso.New(problem.InvalidInput, "connections")
+		}
+		for _, c := range req.Connections {
+			if !connectionLabel(c) {
+				return core.AgentLogin{}, kelso.New(problem.InvalidInput, "connections")
+			}
+		}
+		req.Connections = slices.Compact(slices.Sorted(slices.Values(req.Connections)))
+	}
+	if req.Scopes != nil {
+		if _, ok := parseScope(strings.Join(req.Scopes, " ")); !ok || len(req.Scopes) == 0 {
+			return core.AgentLogin{}, kelso.New(problem.InvalidInput, "scopes")
+		}
+	}
+	var out core.AgentLogin
+	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		a, err := q.GetAgent(ctx, string(p.Workspace), string(agent))
+		if err != nil {
+			if store.IsNotFound(err) {
+				return errNotFound("agent")
+			}
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		// Only an agent the user registered from the web session: one a device registered belongs to that device's
+		// login, whose families are the ones to delegate from (05 Act chains).
+		if a.OwnerUserID != string(p.ID) || a.ParentID != string(p.ID) || a.Status != "active" {
+			return errNotFound("agent")
+		}
+		_, bound, err := userBound(ctx, q, p.Workspace, string(p.ID))
+		if err != nil {
+			return err
+		}
+		scopes := req.Scopes
+		if scopes == nil {
+			scopes = intersectScopes(agentDefaultScopes, bound)
+		} else if !subsetScopes(scopes, bound) || slices.ContainsFunc(scopes, agentForbidden) {
+			return kelso.New(problem.InsufficientScope, "scopes beyond what you may give an agent")
+		}
+		if len(scopes) == 0 {
+			return kelso.New(problem.InsufficientScope, "your roles allow an agent no scope")
+		}
+		cons := constraintSet{Connections: req.Connections}
+		notAfter := s.now().Add(req.TTL)
+		root := core.UserID(p.ID)
+		var parent *lineage
+		out = core.AgentLogin{Agent: agentView(a), Scopes: scopes, Connections: req.Connections, ExpiresAt: notAfter,
+			RefreshTokens: map[string]string{}}
+		for _, res := range []string{"api", "mcp"} {
+			if !resources[res] {
+				continue
+			}
+			aud := s.issuer + "/v1"
+			famScopes := scopes
+			if res == "mcp" {
+				aud = s.issuer + "/mcp"
+				famScopes = intersectScopes(scopes, core.MCPScopes)
+				if len(famScopes) == 0 {
+					return kelso.New(problem.InvalidInput, "no scope the MCP endpoint serves")
+				}
+			}
+			famID := ids.New(ids.PrefixFamily)
+			wsid := ""
+			if parent == nil {
+				// The first family starts the agent's work session, as kelso_session=new does for a device's agent.
+				if wsid, err = s.resolveSession(ctx, q, sessionReq{wsp: p.Workspace, minter: ids.KindUser, newFamily: famID,
+					root: root, session: "new"}); err != nil {
+					return err
+				}
+			} else {
+				wsid = deref(parent.leaf().Wsid)
+			}
+			m, err := s.createFamily(ctx, q, familySpec{
+				wsp: p.Workspace, id: famID, principal: core.PrincipalID(a.ID), parent: parent, root: root,
+				level: core.LevelStandard, scopes: famScopes, cons: cons, wsid: wsid, jkt: a.Jkt, aud: aud,
+				notAfter: &notAfter, refreshable: true, grant: "web-agent-login",
+			})
+			if err != nil {
+				return err
+			}
+			out.RefreshTokens[map[string]string{"api": "/v1", "mcp": "/mcp"}[res]] = m.refresh
+			out.Session = core.SessionID(wsid)
+			// The /mcp family is a child of the /v1 one (05 Resource exchange): revoking the login revokes both.
+			if parent == nil {
+				if parent, err = s.loadLineage(ctx, q, p.Workspace, famID); err != nil {
+					return err
+				}
+			}
+		}
+		return s.appendAudit(ctx, q, p.Workspace, "agent.login_issued", map[string]any{"agent": a.ID, "by": string(p.ID),
+			"scopes": scopes, "connections": req.Connections, "not_after": notAfter.UTC().Format(time.RFC3339)})
+	})
+	if err != nil {
+		return core.AgentLogin{}, asKelso(err)
+	}
+	// No access token is returned: the agent refreshes with its own key.
+	return out, nil
+}
+
+// connectionLabel is the connection label rule (a-z, 0-9 and '-', at most 63, starting with a letter or digit).
+func connectionLabel(s string) bool {
+	if s == "" || len(s) > 63 || s[0] == '-' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
+}

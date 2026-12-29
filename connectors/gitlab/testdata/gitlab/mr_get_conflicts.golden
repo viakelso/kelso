@@ -1,0 +1,53 @@
+{
+  "args": {
+    "iid": 2,
+    "project": 45
+  },
+  "input": {
+    "iid": 2,
+    "project": 45
+  },
+  "op": "gitlab.mr.get@1",
+  "outputs": [
+    {
+      "assignees": [
+        {
+          "id": 7001,
+          "username": "kelso-gl"
+        }
+      ],
+      "author": "alice-dev",
+      "auto_merge": false,
+      "description": "Mechanical rename.",
+      "has_conflicts": true,
+      "id": 6102,
+      "iid": 2,
+      "labels": [],
+      "merge_status": "conflict",
+      "notes": 0,
+      "project_id": 45,
+      "sha": "3333333333333333333333333333333333333333",
+      "source_branch": "rename-client",
+      "state": "opened",
+      "target_branch": "main",
+      "title": "Rename the client package",
+      "updated_at": "2026-01-13T12:00:00.000Z"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/45/merge_requests/2"
+    }
+  ],
+  "summary": "Read merge request !2 of GitLab project 45",
+  "targets": {
+    "iid": [
+      "2"
+    ],
+    "project": [
+      "45"
+    ]
+  }
+}

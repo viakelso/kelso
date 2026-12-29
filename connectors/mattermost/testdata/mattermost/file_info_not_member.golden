@@ -1,0 +1,33 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000005",
+    "file_id": "kelsofile00000000000000003"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "You do not have the appropriate permissions.",
+    "status": 403
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000005",
+    "file_id": "kelsofile00000000000000003"
+  },
+  "op": "mattermost.file.info@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 403,
+      "url": "https://chat.mattermost.test/api/v4/files/kelsofile00000000000000003/info"
+    }
+  ],
+  "summary": "Read the info of file kelsofile00000000000000003 in Mattermost channel kelsochan00000000000000005",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000005"
+    ],
+    "file_id": [
+      "kelsofile00000000000000003"
+    ]
+  }
+}

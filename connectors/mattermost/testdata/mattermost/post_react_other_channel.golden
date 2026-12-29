@@ -1,0 +1,44 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000002",
+    "emoji_name": "eyes",
+    "post_id": "kelsopost00000000000000001"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "no such post in this channel",
+    "status": 404
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000002",
+    "emoji_name": "eyes",
+    "post_id": "kelsopost00000000000000001"
+  },
+  "op": "mattermost.post.react@1",
+  "preview": {
+    "risk_notes": [
+      "Visible to every member of the channel; the post's author may be notified."
+    ],
+    "text": "React with :eyes: to post kelsopost00000000000000001 in channel kelsochan00000000000000002"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/posts/kelsopost00000000000000001"
+    }
+  ],
+  "summary": "React with :eyes: to post kelsopost00000000000000001 in Mattermost channel kelsochan00000000000000002",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000002"
+    ],
+    "emoji_name": [
+      "eyes"
+    ],
+    "post_id": [
+      "kelsopost00000000000000001"
+    ]
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "args": {
+    "iid": 1,
+    "project": 42
+  },
+  "input": {
+    "iid": 1,
+    "project": 42
+  },
+  "op": "gitlab.mr.close@1",
+  "outputs": [
+    {
+      "assignees": [
+        {
+          "id": 7001,
+          "username": "kelso-gl"
+        }
+      ],
+      "author": "kelso-gl",
+      "auto_merge": false,
+      "closed_at": "2026-01-15T09:30:00.000Z",
+      "created_at": "2026-01-12T09:00:00.000Z",
+      "description": "Retries uploads three times with backoff.",
+      "has_conflicts": false,
+      "head_pipeline": {
+        "id": 9001,
+        "sha": "1111111111111111111111111111111111111111",
+        "status": "success",
+        "url": "https://gitlab.com/kelso-test/widgets/-/pipelines/9001"
+      },
+      "id": 6001,
+      "iid": 1,
+      "labels": [],
+      "merge_status": "mergeable",
+      "notes": 2,
+      "project_id": 42,
+      "reviewers": [
+        {
+          "id": 7003,
+          "username": "alice-dev"
+        }
+      ],
+      "sha": "1111111111111111111111111111111111111111",
+      "source_branch": "retry-uploader",
+      "state": "closed",
+      "target_branch": "main",
+      "title": "Add retry to the uploader",
+      "updated_at": "2026-01-15T09:30:00.000Z",
+      "url": "https://gitlab.com/kelso-test/widgets/-/merge_requests/1"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "GitLab notifies the merge request's participants; it can be undone by reopening it."
+    ],
+    "text": "Close merge request !1 of project 42"
+  },
+  "requests": [
+    {
+      "body": {
+        "state_event": "close"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "PUT",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1"
+    }
+  ],
+  "summary": "Close merge request !1 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

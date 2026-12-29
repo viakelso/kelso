@@ -1,0 +1,30 @@
+{
+  "args": {
+    "pipeline": 9101,
+    "project": 42
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "404 Not found",
+    "status": 404
+  },
+  "input": {
+    "pipeline": 9101,
+    "project": 42
+  },
+  "op": "gitlab.pipeline.job.list@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://gitlab.com/api/v4/projects/42/pipelines/9101/jobs?per_page=20"
+    }
+  ],
+  "summary": "List jobs of pipeline 9101 of GitLab project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

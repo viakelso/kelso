@@ -1,0 +1,285 @@
+// Package grant encodes, signs and verifies grants and receipts (06 Grant format, 06 Receipts).
+//
+// This file is a public contract (docs/design/36-contracts.md): additive changes only. The CBOR shape of
+// api/cddl/grant.cddl and api/cddl/receipt.cddl. It holds types only; encoding, signing and verification are
+// in the package's other files.
+//
+// pkg/grant must never import pkg/evidence: the broker imports pkg/grant and must not link a WebAuthn parser
+// (17 Module boundaries). Approval evidence therefore travels as raw CBOR in Grant.Appr: each item is an evidence
+// map inline (not wrapped in a byte string), exactly as api/cddl/grant.cddl and design 06 say.
+//
+// Encoding note: fields the CDDL requires but Go may leave nil (maps, slices such as Class.Eff) must encode
+// as empty containers, never CBOR null, or hashes and signatures differ between Go and TypeScript. The dCBOR
+// EncOptions therefore set NilContainers: cbor.NilContainerAsEmpty (with core deterministic sorting).
+package grant
+
+import "github.com/fxamacker/cbor/v2"
+
+// Version is the grant format version (the v field).
+const Version = 1
+
+// ContentType is the media type of an encoded grant.
+const ContentType = "application/kelso-grant+cbor"
+
+// COSE algorithm identifiers. Gateways emit AlgEd25519; brokers also accept AlgEdDSA.
+const (
+	AlgEd25519 = -19 // RFC 9864, fully specified Ed25519
+	AlgEdDSA   = -8  // deprecated polymorphic EdDSA, accepted from older gateways
+)
+
+// Limits on grant lifetimes and request hashing (06 Grant format, 06 Verification order).
+const (
+	MaxLifetimeSeconds = 60 // exp - iat
+	ClockSkewSeconds   = 30
+	RequestHashTag     = "kelso-req-v1"
+	MailHashTag        = "kelso-mail-v1"
+	DescriptorHashTag  = "kelso-op-v1"
+)
+
+// Action kinds (the k field).
+const (
+	ActionHTTP       = "http"
+	ActionMCP        = "mcp"
+	ActionCredential = "credential"
+	ActionStream     = "stream"
+	// ActionMail (ADR-0060) is one IMAP or SMTP verb of pkg/mailwire: Op, Slot, Verb, RH (MailRequestHash), DH.
+	ActionMail = "mail"
+)
+
+// Effect is an op effect as classified by the gateway.
+type Effect string
+
+// Effects (07 Request descriptor).
+const (
+	EffectOutward      Effect = "outward"
+	EffectMoney        Effect = "money"
+	EffectCost         Effect = "cost"
+	EffectDestructive  Effect = "destructive"
+	EffectSecurity     Effect = "security"
+	EffectIrreversible Effect = "irreversible"
+)
+
+// Grant is the signed payload of a COSE_Sign1 grant.
+type Grant struct {
+	V     uint     `cbor:"v"`
+	Kid   string   `cbor:"kid"`
+	Iss   string   `cbor:"iss"`
+	Aud   string   `cbor:"aud"` // broker id "brk_…"
+	Wsp   string   `cbor:"ten"`
+	Gid   []byte   `cbor:"gid"` // 16 random bytes; single use
+	Iat   uint64   `cbor:"iat"`
+	Exp   uint64   `cbor:"exp"`
+	Call  string   `cbor:"call"`
+	Con   string   `cbor:"con"`
+	Act   Action   `cbor:"act"`
+	Cls   Class    `cbor:"cls"`
+	Chain Chain    `cbor:"chain"`
+	Dec   Decision `cbor:"dec"`
+	// Appr is reserved for approval evidence the broker verifies (later). Each item is an evidence map of
+	// api/cddl/approval.cddl, kept raw so pkg/grant never imports pkg/evidence. A v1 broker refuses a grant that
+	// carries it (evidence_unsupported).
+	Appr []cbor.RawMessage `cbor:"appr,omitempty"`
+	Lim  *Limits           `cbor:"lim,omitempty"`
+}
+
+// Action is the union http-action / mcp-action / credential-action / stream-action / mail-action, discriminated by
+// K. Only the fields of the selected kind are set; encoders omit the others.
+type Action struct {
+	K string `cbor:"k"`
+
+	// http: Op, Slot, RH, DH. credential: Op ("put", "rotate", "delete", "disable", "check", "oauth.begin",
+	// "oauth.complete"), Slot, Change, SH. stream: Op ("start", "stop"), Kind.
+	Op   string `cbor:"op,omitempty"`
+	Slot string `cbor:"slot,omitempty"`
+	RH   []byte `cbor:"rh,omitempty"` // 32 bytes
+	DH   []byte `cbor:"dh,omitempty"` // 32 bytes
+	// Xfer marks an http action as a file step (xfer.go): XferBody or XferJSONBase64. Sent only to brokers
+	// whose Hello.file_protocol is 1; absent on every other action.
+	Xfer string `cbor:"xfer,omitempty"`
+	// Up is the upload step's spec (upload.go): set exactly when Xfer is XferUpload. Sent only to brokers whose
+	// Hello.file_protocol is UploadProtocol.
+	Up *Upload `cbor:"up,omitempty"`
+
+	// mcp.
+	Srv    string `cbor:"srv,omitempty"`
+	Tool   string `cbor:"tool,omitempty"`
+	TDH    []byte `cbor:"tdh,omitempty"` // 32 bytes
+	AH     []byte `cbor:"ah,omitempty"`  // 32 bytes
+	Egress string `cbor:"egress,omitempty"`
+
+	// credential.
+	Change string `cbor:"change,omitempty"`
+	SH     []byte `cbor:"sh,omitempty"` // SHA-256 of the OAuth state (oauth.complete)
+
+	// stream.
+	Kind string `cbor:"kind,omitempty"`
+
+	// mail (ADR-0060): the verb, with Op, Slot, RH and DH.
+	Verb string `cbor:"verb,omitempty"`
+}
+
+// Class is the classification the gateway decided.
+type Class struct {
+	Kind string   `cbor:"kind"` // "read" | "write"
+	Eff  []Effect `cbor:"eff"`
+	Crit bool     `cbor:"crit"`
+}
+
+// Chain is the delegation chain the grant acts for.
+type Chain struct {
+	Root string `cbor:"root"`
+	Leaf string `cbor:"leaf"`
+	H    []byte `cbor:"h"` // SHA-256(dCBOR([ids…])), root first
+}
+
+// Decision records which policy decided.
+type Decision struct {
+	Out   string   `cbor:"out"` // "allow" | "ask" | "ask_judge"
+	PV    []byte   `cbor:"pv"`  // policy version hash, 32 bytes
+	Rules []string `cbor:"rules"`
+}
+
+// Limits are per-grant execution limits.
+type Limits struct {
+	Tmo   *uint64 `cbor:"tmo,omitempty"`   // timeout ms (default 30 000, max 120 000)
+	MaxB  *uint64 `cbor:"maxb,omitempty"`  // max response bytes
+	Redir *uint64 `cbor:"redir,omitempty"` // same-host redirects (default 0)
+}
+
+// Keyset is the gateway grant keyset, signed as COSE_Sign1 by a previously pinned key.
+type Keyset struct {
+	V    uint        `cbor:"v"`
+	Wsp  string      `cbor:"ten"`
+	Seq  uint64      `cbor:"seq"`
+	Iat  uint64      `cbor:"iat"`
+	Keys []KeysetKey `cbor:"keys"`
+}
+
+// KeysetKey is one Ed25519 grant key.
+type KeysetKey struct {
+	Kid string  `cbor:"kid"`
+	Alg int     `cbor:"alg"`
+	Pub []byte  `cbor:"pub"` // 32 bytes
+	Nbf uint64  `cbor:"nbf"`
+	Exp *uint64 `cbor:"exp,omitempty"`
+}
+
+// TrustBundle is what a broker pins at join; its SHA-256 is carried in the join token.
+type TrustBundle struct {
+	V        uint   `cbor:"v"`
+	Wsp      string `cbor:"ten"`
+	Keyset   []byte `cbor:"keyset"`    // COSE_Sign1(Keyset)
+	BrokerCA []byte `cbor:"broker_ca"` // DER
+	// GatewayIdentity is the gateway identity hash gid = SHA-256 of the gateway identity public key (ADR-0025;
+	// pkg/gatewayid), not a TLS key, so certificate renewals don't change the bundle or its hash.
+	GatewayIdentity []byte `cbor:"gateway_identity"`
+}
+
+// Receipt is the broker-signed record of one execution (api/cddl/receipt.cddl). Version 1 has no Op, Con or Src;
+// version 2 binds the op and the connection, and names the source of a poll. The fields are omitempty, so a
+// v1 receipt encodes exactly as before.
+type Receipt struct {
+	V     uint   `cbor:"v"`
+	Brk   string `cbor:"brk"`
+	Gid   []byte `cbor:"gid"`
+	Call  string `cbor:"call"`
+	RH    []byte `cbor:"rh"`
+	St    uint   `cbor:"st"`  // upstream HTTP status, 0 if none
+	Out   string `cbor:"out"` // "ok" | "refused" | "failed" | "unknown"
+	Ref   string `cbor:"ref,omitempty"`
+	Aid   string `cbor:"aid,omitempty"`
+	Acct  string `cbor:"acct,omitempty"`
+	RespD []byte `cbor:"respd"` // SHA-256 of the response body as returned to the gateway
+	T0    uint64 `cbor:"t0"`
+	T1    uint64 `cbor:"t1"`
+	Scrub uint   `cbor:"scrub"`
+	// Op is the grant's op ("github.issue.get@1", or the tier "http" / "graphql"), or a poll's read op. v2 only.
+	Op string `cbor:"op,omitempty"`
+	// Con is the grant's connection, or the polled source's. v2 only.
+	Con string `cbor:"con,omitempty"`
+	// Src is the polled source ("src_…"); only on a v2 receipt of a poll, whose Call is ReceiptCallPoll.
+	Src string `cbor:"src,omitempty"`
+	// Hosts lists the host of every hop of a file step, in order (receipt_v3.go). v3 only.
+	Hosts []string `cbor:"hosts,omitempty"`
+}
+
+// Receipt versions, and the Call value of a poll's receipt (api/cddl/receipt.cddl).
+const (
+	ReceiptV1       = 1
+	ReceiptV2       = 2
+	ReceiptCallPoll = "poll"
+)
+
+// Refusal codes the broker returns in ExecResult.refusal (06 Verification order). They are part of the API: a
+// refusal reaches the caller as broker_refused with the code.
+const (
+	RefusalGrantInvalid        = "grant_invalid"
+	RefusalUnknownKid          = "unknown_kid"
+	RefusalWrongAudience       = "wrong_audience"
+	RefusalGrantExpired        = "grant_expired"
+	RefusalGrantReplayed       = "grant_replayed"
+	RefusalConnectionUnknown   = "connection_unknown"
+	RefusalStoreUnavailable    = "store_unavailable"
+	RefusalCeilingDenied       = "ceiling_denied"
+	RefusalRateLimited         = "rate_limited"
+	RefusalRequestMismatch     = "request_mismatch"
+	RefusalChangeRequired      = "change_required"
+	RefusalStateMismatch       = "state_mismatch"
+	RefusalRouteMismatch       = "route_mismatch"
+	RefusalEvidenceUnsupported = "evidence_unsupported"
+	RefusalFenceViolation      = "fence_violation"
+	RefusalSSRFBlocked         = "ssrf_blocked"
+	RefusalUpstreamError       = "upstream_error"
+	RefusalResponseTooLarge    = "response_too_large"
+	RefusalAccountMismatch     = "account_mismatch"
+	// Not in the verification table, used by OAuth and credential actions (06 OAuth apps, 06 Who can change it).
+	RefusalOAuthStateUnknown      = "oauth_state_unknown"
+	RefusalAccountPinnedElsewhere = "account_pinned_elsewhere"
+	RefusalAccountProbeFailed     = "account_probe_failed"
+	// RefusalEndpointUnreachable: the broker couldn't reach the connection's server (no address, connection
+	// refused, or no answer within the connect timeout), for an identity probe or a mail verb, whose connect fails
+	// before any byte of it leaves; the result's refusal_detail names the endpoint and how
+	// ("submission://smtp.example.com:465: connect timeout"). It is the network, not the credential.
+	RefusalEndpointUnreachable = "endpoint_unreachable"
+	RefusalLocalOnly           = "local_only"
+	RefusalSealMismatch        = "seal_mismatch"
+	// The service's token endpoint refused an OAuth code exchange (oauth.complete), by its error code (06 OAuth
+	// apps: Errors the setup wizard explains): the app's client id or secret (invalid_client and the services'
+	// own names for it), the redirect URI the code was issued for, or the code itself (expired, used, or its PKCE
+	// verifier). Any other refusal of the exchange stays upstream_error.
+	RefusalOAuthClientRejected   = "oauth_client_rejected"
+	RefusalOAuthRedirectMismatch = "oauth_redirect_mismatch"
+	RefusalOAuthCodeRejected     = "oauth_code_rejected"
+	// RefusalOAuthRefreshRejected: the service's token endpoint refused to renew a stored OAuth credential (its
+	// refresh token expired or was revoked: Google's invalid_grant after 7 days while the app's publishing status
+	// is Testing). Only a new sign-in fixes it; the broker doesn't post that refresh token again.
+	RefusalOAuthRefreshRejected = "oauth_refresh_rejected"
+	// RefusalConflict refuses, before sending, a call on a long-poll stream's connect route while
+	// the broker holds that stream for the bot (a bot's updates have one consumer: its watch).
+	RefusalConflict = "conflict"
+	// RefusalDefinitionChanged (tier 2r) refuses, before the call is sent, a tool call whose tool the remote MCP
+	// server now defines otherwise than the definition hash the grant pinned (tdh).
+	RefusalDefinitionChanged = "definition_changed"
+	// RefusalCredentialMissing refuses, before anything is sent, a call whose credential slot is empty (a connection
+	// whose MCP server takes its own credential that no one has put in yet). Only an admin filling the slot fixes
+	// it; retrying is pointless.
+	RefusalCredentialMissing = "credential_missing" //nolint:gosec // a refusal code, not a credential
+)
+
+// MaxRefusalDetail is the longest refusal_detail a gateway shows.
+const MaxRefusalDetail = 300
+
+// RefusalDetail is the detail of an endpoint_unreachable refusal (the endpoint and how the connect failed, which the
+// broker builds from the connection's config and its own dial) when it is short printable ASCII; "" for any other
+// refusal or detail.
+func RefusalDetail(refusal, detail string) string {
+	if refusal != RefusalEndpointUnreachable || detail == "" || len(detail) > MaxRefusalDetail {
+		return ""
+	}
+	for _, c := range detail {
+		if c < 0x20 || c > 0x7e {
+			return ""
+		}
+	}
+	return detail
+}

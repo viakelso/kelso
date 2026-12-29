@@ -1,0 +1,177 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"viakelso.com/kelso/cli/internal/argv"
+	"viakelso.com/kelso/cli/internal/clierr"
+	"viakelso.com/kelso/cli/internal/output"
+	"viakelso.com/kelso/sdk/go/api"
+)
+
+// Who may use a shared connection (14 Shared and personal connections), and the owner's own policy entry for a
+// personal connection (DP; the workspace-wide policy can only narrow it). Both routes ask for a step-up only when the
+// change widens, so the CLI sends without one first and gets one when the gateway asks. Each takes the connection's
+// id or label, which connectionID resolves like the other connection commands.
+
+var membersColumns = []output.Column{{Header: "EVERYONE", Path: "everyone"}, {Header: "USERS", Path: "users"}}
+
+func init() {
+	register(&command{
+		name: "connections members",
+		summary: "Show who may use a shared connection, or set it with --users or --everyone (a step-up when it " +
+			"widens); a personal connection's only member is its owner",
+		examples: []string{
+			"kelso connections members github-org",
+			"kelso connections members github-org --users usr_…,usr_…",
+			"kelso connections members github-org --everyone",
+		},
+		spec: argv.Spec{Args: []argv.Arg{{Name: "connection", Required: true}}, Flags: []argv.Flag{
+			{Name: "users", Kind: argv.List, Help: "the only users who may use it (usr_… ids, comma-separated)"},
+			{Name: "everyone", Kind: argv.Bool, Help: "every member of the workspace may use it"},
+			noBrowser,
+		}},
+		run: runConnectionMembers,
+	})
+	register(&command{
+		name:     "connections policy get",
+		summary:  "Show your own policy entry for your personal connection: its shortcut and rules, and its version (etag)",
+		examples: []string{"kelso connections policy get my-gmail", "kelso connections policy get my-gmail --json"},
+		spec:     argv.Spec{Args: []argv.Arg{{Name: "connection", Required: true}}},
+		run:      runConnectionPolicyGet,
+	})
+	register(&command{
+		name: "connections policy set",
+		summary: "Replace your own policy entry for your personal connection from a JSON file ({shortcut, rules}); " +
+			"a widening one needs your step-up. Admins can only narrow it through the workspace policy",
+		examples: []string{
+			"kelso connections policy set my-gmail --file entry.json",
+			`echo '{"shortcut":"read-only"}' | kelso connections policy set my-gmail --file -`,
+		},
+		spec: argv.Spec{Args: []argv.Arg{{Name: "connection", Required: true}}, Flags: []argv.Flag{
+			{Name: "file", Kind: argv.String, Required: true, Help: "the entry as JSON ({shortcut, rules}); - reads standard input"},
+			noBrowser,
+		}},
+		run: runConnectionPolicySet,
+	})
+}
+
+func runConnectionMembers(ctx context.Context, inv *invocation) error {
+	conn := inv.str("connection")
+	users, _ := inv.res.Values["users"].([]string)
+	setUsers, everyone := inv.res.Set["users"], inv.flag("everyone")
+	if setUsers && everyone {
+		return clierr.Usage("give either --users or --everyone")
+	}
+	s, err := inv.open()
+	if err != nil {
+		return err
+	}
+	id, err := inv.connectionID(ctx, s, conn)
+	if err != nil {
+		return err
+	}
+	if !setUsers && !everyone {
+		r, err := s.admin().GetConnectionMembersWithResponse(ctx, id)
+		if err := check(r, err, http.StatusOK); err != nil {
+			return err
+		}
+		return inv.print(r.JSON200, membersColumns)
+	}
+	body := api.ConnectionMembers{Everyone: everyone, Users: []string{}}
+	summary := "Let every member use " + conn
+	if setUsers {
+		body.Users = users
+		summary = "Let only " + strings.Join(users, ", ") + " use " + conn
+	}
+	var out *api.ConnectionMembers
+	err = inv.stepUpIfAsked(ctx, s, http.MethodPut, "/v1/admin/connections/{connection}/members",
+		map[string]string{"connection": id}, body, "", summary, func(hdr *string) error {
+			r, err := s.admin().PutConnectionMembersWithResponse(ctx, id, &api.PutConnectionMembersParams{KelsoStepUp: hdr}, body)
+			if err := check(r, err, http.StatusOK); err != nil {
+				return err
+			}
+			out = r.JSON200
+			return nil
+		})
+	if err != nil {
+		return err
+	}
+	return inv.print(out, membersColumns)
+}
+
+func runConnectionPolicyGet(ctx context.Context, inv *invocation) error {
+	s, err := inv.open()
+	if err != nil {
+		return err
+	}
+	id, err := inv.connectionID(ctx, s, inv.str("connection"))
+	if err != nil {
+		return err
+	}
+	r, err := s.admin().GetPersonalPolicyWithResponse(ctx, id)
+	if err := check(r, err, http.StatusOK); err != nil {
+		return err
+	}
+	return inv.print(r.JSON200, nil)
+}
+
+func runConnectionPolicySet(ctx context.Context, inv *invocation) error {
+	conn, file := inv.str("connection"), inv.str("file")
+	var raw []byte
+	var err error
+	if file == "-" {
+		raw, err = inv.stdin.Read("--file -")
+	} else {
+		raw, err = inv.readFile(file)
+	}
+	if err != nil {
+		return err
+	}
+	var body api.PersonalPolicy
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		return clierr.Usage("--file must hold the entry as a JSON object: {\"shortcut\": …, \"rules\": […]}")
+	}
+	body.Etag = nil // read-only: the version goes in If-Match
+	s, err := inv.open()
+	if err != nil {
+		return err
+	}
+	id, err := inv.connectionID(ctx, s, conn)
+	if err != nil {
+		return err
+	}
+	// The version the change replaces is the one read now; a change made meanwhile is a conflict, not overwritten.
+	cur, err := s.admin().GetPersonalPolicyWithResponse(ctx, id)
+	if err := check(cur, err, http.StatusOK); err != nil {
+		return err
+	}
+	etag := ""
+	if cur.JSON200.Etag != nil {
+		etag = *cur.JSON200.Etag
+	}
+	var out *api.PersonalPolicy
+	err = inv.stepUpIfAsked(ctx, s, http.MethodPut, "/v1/connections/{connection}/policy", map[string]string{"connection": id},
+		body, etag, "Change your permissions for "+conn, func(hdr *string) error {
+			params := &api.PutPersonalPolicyParams{KelsoStepUp: hdr}
+			if etag != "" {
+				params.IfMatch = &etag
+			}
+			r, err := s.admin().PutPersonalPolicyWithResponse(ctx, id, params, body)
+			if err := check(r, err, http.StatusOK); err != nil {
+				return err
+			}
+			out = r.JSON200
+			return nil
+		})
+	if err != nil {
+		return err
+	}
+	return inv.print(out, nil)
+}

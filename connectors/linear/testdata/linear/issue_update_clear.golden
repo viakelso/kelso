@@ -1,0 +1,129 @@
+{
+  "args": {
+    "fields": {
+      "assigneeId": null,
+      "description": null,
+      "dueDate": null,
+      "labelIds": null
+    },
+    "if_updated_at": "2026-01-15T09:30:00Z",
+    "issue": "ENG-3"
+  },
+  "input": {
+    "fields": {
+      "assigneeId": null,
+      "description": null,
+      "dueDate": null,
+      "labelIds": null
+    },
+    "if_updated_at": "2026-01-15T09:30:00Z",
+    "issue": "ENG-3"
+  },
+  "op": "linear.issue.update@1",
+  "outputs": [
+    {
+      "changed": [
+        "description",
+        "dueDate",
+        "assigneeId",
+        "labelIds"
+      ],
+      "issue": {
+        "created_at": "2026-01-06T09:30:00Z",
+        "creator": {
+          "id": "00000000-0000-4000-8002-000000000001",
+          "name": "Alice Tester"
+        },
+        "id": "00000000-0000-4000-8006-000000000003",
+        "identifier": "ENG-3",
+        "parent": {
+          "id": "00000000-0000-4000-8006-000000000001",
+          "identifier": "ENG-1",
+          "team": "ENG"
+        },
+        "priority": 1,
+        "state": {
+          "id": "00000000-0000-4000-8004-000000000003",
+          "name": "In Progress",
+          "type": "started"
+        },
+        "team": "ENG",
+        "title": "Retry on 503 and 429",
+        "updated_at": "2026-01-15T09:30:00Z",
+        "url": "https://linear.app/kelso-test/issue/eng-3"
+      }
+    }
+  ],
+  "preview": {
+    "after": "description: (empty)\ndueDate: (none)\nassigneeId: (none)\nlabelIds: (none)",
+    "before": "description: \"Done in the last release.\"\ndueDate: 2026-12-24\nassigneeId: 00000000-0000-4000-8002-000000000001 \"Alice Tester\"\nlabelIds: 00000000-0000-4000-8005-000000000001 \"bug\"",
+    "risk_notes": [
+      "A completed or canceled state closes the issue; labels replace the current ones.",
+      "Linear notifies the issue's subscribers of the change."
+    ],
+    "text": "Update Linear issue ENG-3 \"Retry on 503 and 429\", as read at its update 2026-01-15T09:30:00Z"
+  },
+  "requests": [
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "ENG-3"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "ENG-3"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "IssueUpdate",
+        "query": "mutation IssueUpdate($id: String!, $title: String, $description: String, $dueDate: TimelessDate, $stateId: String, $assigneeId: String, $priority: Int, $labelIds: [String!]) {\nissueUpdate(id: $id, input: {title: $title, description: $description, dueDate: $dueDate, stateId: $stateId, assigneeId: $assigneeId, priority: $priority, labelIds: $labelIds}) { success issue { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } } }",
+        "variables": {
+          "assigneeId": null,
+          "description": "",
+          "dueDate": null,
+          "id": "00000000-0000-4000-8006-000000000003",
+          "labelIds": []
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Update fields of Linear issue ENG-3 (if unchanged since 2026-01-15T09:30:00Z)",
+  "targets": {
+    "issue": [
+      "ENG-3"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

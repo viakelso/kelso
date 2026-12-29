@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.timestamp: is required (or input.ts)"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "name": "eyes"
+  },
+  "op": "slack.reaction.add@1",
+  "requests": []
+}

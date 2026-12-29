@@ -1,0 +1,25 @@
+{
+  "args": {
+    "path": "docs/guide.md",
+    "project": 42,
+    "ref": "bb56710eb7acee56e0b8e732ce4f59952e80c315"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "ref must be a branch or tag name of the project, not a commit sha"
+  },
+  "input": {
+    "path": "docs/guide.md",
+    "project": 42,
+    "ref": "bb56710eb7acee56e0b8e732ce4f59952e80c315"
+  },
+  "op": "gitlab.file.get@1",
+  "requests": [],
+  "summary": "Read file docs/guide.md of project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

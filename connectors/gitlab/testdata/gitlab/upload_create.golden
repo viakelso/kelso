@@ -1,0 +1,47 @@
+{
+  "args": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "project": 42
+  },
+  "input": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "project": 42
+  },
+  "op": "gitlab.upload.create@1",
+  "outputs": [
+    {
+      "alt": "report.txt",
+      "full_path": "/-/project/42/uploads/d8f77cfe0b8de6304aa25a397bb62b97/report.txt",
+      "markdown": "[report.txt](/uploads/d8f77cfe0b8de6304aa25a397bb62b97/report.txt)",
+      "project_id": 42,
+      "url": "/uploads/d8f77cfe0b8de6304aa25a397bb62b97/report.txt"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Anyone who has the upload's link and can see the project can download it."
+    ],
+    "text": "Upload a file to project 42: \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=report.txt; name=file\r\nContent-Type: text/plain\r\n\r\nnightly report: all green\n\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/form-data; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://gitlab.com/api/v4/projects/42/uploads"
+    }
+  ],
+  "summary": "Upload a file to GitLab project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

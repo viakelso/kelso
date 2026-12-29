@@ -1,0 +1,77 @@
+{
+  "args": {
+    "issue": "10102",
+    "project": "10000",
+    "to": "Done",
+    "transition": "21"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "service",
+    "message": "the transition no longer leads to the status that was approved"
+  },
+  "input": {
+    "issue": "10102",
+    "project": "10000",
+    "to": "Done",
+    "transition": "21"
+  },
+  "op": "atlassian.jira.issue.transition@1",
+  "preview": {
+    "after": "Done",
+    "before": "\"To Do\"",
+    "risk_notes": [
+      "A transition into a done status closes the issue; Jira notifies its watchers and may run workflow post-functions."
+    ],
+    "text": "Move KEL-2 \"Docs typo\" (issue 10102 in project KEL, 10000) from status \"To Do\" to \"Done\" (transition 21)"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/issue/10102?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/issue/10102?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/issue/10102?fields=project%2Cstatus%2Cassignee%2Clabels%2Csummary"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/issue/10102/transitions"
+    }
+  ],
+  "summary": "Move Jira issue 10102 in project 10000 to \"Done\"",
+  "targets": {
+    "issue": [
+      "10102"
+    ],
+    "project": [
+      "10000"
+    ],
+    "to": [
+      "Done"
+    ],
+    "transition": [
+      "21"
+    ]
+  }
+}

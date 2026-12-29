@@ -1,0 +1,31 @@
+{
+  "args": {
+    "project": "10002"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "No project could be found with key '10002'.",
+    "status": 404
+  },
+  "input": {
+    "project": "10002"
+  },
+  "op": "atlassian.jira.project.get@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 404,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/project/10002"
+    }
+  ],
+  "summary": "Read Jira project 10002",
+  "targets": {
+    "project": [
+      "10002"
+    ]
+  }
+}

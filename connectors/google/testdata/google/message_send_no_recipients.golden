@@ -1,0 +1,18 @@
+{
+  "args": {
+    "body": "y",
+    "subject": "x"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input: give at least one recipient in to, cc or bcc"
+  },
+  "input": {
+    "body": "y",
+    "subject": "x"
+  },
+  "op": "google.message.send@1",
+  "requests": [],
+  "summary": "Send mail from work to – cc – bcc –: \"x\""
+}

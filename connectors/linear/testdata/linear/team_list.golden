@@ -1,0 +1,42 @@
+{
+  "input": {},
+  "op": "linear.team.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "description": "Product engineering.",
+          "id": "00000000-0000-4000-8003-000000000001",
+          "key": "ENG",
+          "name": "Engineering"
+        },
+        {
+          "description": "Infrastructure and on-call.",
+          "id": "00000000-0000-4000-8003-000000000002",
+          "key": "OPS",
+          "name": "Operations"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "Teams",
+        "query": "query Teams($first: Int!, $after: String) {\nteams(first: $first, after: $after) { nodes { id key name description } pageInfo { hasNextPage endCursor } } }",
+        "variables": {
+          "first": 50
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "List Linear teams of work"
+}

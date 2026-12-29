@@ -1,0 +1,44 @@
+{
+  "args": {
+    "issue": "ENG-1"
+  },
+  "input": {
+    "issue": "ENG-1"
+  },
+  "op": "linear.issue.uploads@1",
+  "outputs": [
+    {
+      "id": "00000000-0000-4000-8006-000000000001",
+      "issue": "ENG-1",
+      "team": "ENG",
+      "uploads": []
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "IssueUploads",
+        "query": "query IssueUploads($id: String!) { issue(id: $id) { id identifier\nteam { key } creator { id } description attachments(first: 50, orderBy: createdAt) { nodes { url creator { id } } pageInfo { hasNextPage } }\ncomments(first: 100, orderBy: createdAt) { nodes { body user { id } } pageInfo { hasNextPage } } } }",
+        "variables": {
+          "id": "ENG-1"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "List files uploaded to Linear issue ENG-1",
+  "targets": {
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

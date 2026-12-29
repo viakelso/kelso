@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.name: does not match the pattern ^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$"
+  },
+  "input": {
+    "name": "..",
+    "owner": "kelso-test"
+  },
+  "op": "github.repo.get@1",
+  "requests": []
+}

@@ -1,0 +1,15 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.reason: must be one of completed, not_planned"
+  },
+  "input": {
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test",
+    "reason": "duplicate"
+  },
+  "op": "github.issue.close@1",
+  "requests": []
+}

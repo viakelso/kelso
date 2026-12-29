@@ -1,0 +1,70 @@
+{
+  "args": {
+    "issue": "ENG-1"
+  },
+  "input": {
+    "issue": "ENG-1"
+  },
+  "op": "linear.comment.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "body": "Working on a fix.",
+          "created_at": "2026-01-14T07:30:00Z",
+          "id": "00000000-0000-4000-8007-000000000002",
+          "issue": "ENG-1",
+          "team": "ENG",
+          "updated_at": "2026-01-14T07:30:00Z",
+          "url": "https://linear.app/kelso-test/issue/eng-1#comment-00000002",
+          "user": {
+            "id": "00000000-0000-4000-8002-000000000001",
+            "name": "Alice Tester"
+          }
+        },
+        {
+          "body": "Reproduced on main.",
+          "created_at": "2026-01-13T09:30:00Z",
+          "id": "00000000-0000-4000-8007-000000000001",
+          "issue": "ENG-1",
+          "team": "ENG",
+          "updated_at": "2026-01-13T09:30:00Z",
+          "url": "https://linear.app/kelso-test/issue/eng-1#comment-00000001",
+          "user": {
+            "id": "00000000-0000-4000-8002-000000000002",
+            "name": "Bob Builder"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "IssueComments",
+        "query": "query IssueComments($id: String!, $first: Int!, $after: String) {\nissue(id: $id) { id identifier team { key } comments(first: $first, after: $after) { nodes { id body url createdAt updatedAt user { id name } issue { id identifier team { key } } } pageInfo { hasNextPage endCursor } } } }",
+        "variables": {
+          "first": 50,
+          "id": "ENG-1"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "List Linear comments (issue ENG-1, team –)",
+  "targets": {
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

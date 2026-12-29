@@ -1,0 +1,710 @@
+# Mattermost connector manifest, major 1 (09 Manifest). The Go side is connectors/mattermost.
+# Schema: api/manifests/manifest.schema.json; Go types: pkg/manifest. `make generate` writes v1.json, which is what
+# the gateway and the broker load.
+#
+# Host. Mattermost is self-hosted (and offered hosted under each customer's own host name), so the fence takes the
+# host from the connection's config ({config.host}): the server's host name as its TLS certificate names it. No host
+# is well-known: a connection is created with the owner's confirmation verified by the broker, or by the broker's
+# local operator (06 Who can change it, 26 Owner-confirmed connections), and the broker keys its
+# account index per instance (broker/internal/store), so one user id on two servers is two accounts.
+# HTTPS on port 443 only; a server on another port needs a TLS proxy on 443 in front of it, and a server
+# served below a path (https://host/chat/) is not supported in v1. Plain HTTP is never allowed.
+#
+# Credentials. A personal access token of a user, or a bot account's token, sent as a Bearer token. Personal access
+# tokens must be enabled by the server's admin; a token has its user's full permissions, so a read-only connection
+# is enforced by the broker's ceiling, not by the token. There is no OAuth variant in v1: an OAuth app is registered
+# on one server, and a variant whose authorization server is fixed while the API host comes from config could send
+# one server's token to another.
+#
+# Ids. Teams, channels, posts and users are named by Mattermost's 26-character ids ([a-z0-9]{26}), unique on the
+# server; ids never change, while a channel's name and display name do. Inputs use Mattermost's own field names
+# (team_id, channel_id, post_id, root_id), so the bound fields of a write are the request's own members. Channel and
+# team names are not resolved: a rule or a watch names the id, which a read op (mattermost.channel.list) shows.
+# Ops that take a post also take its channel and refuse a post of another channel, so a rule on a channel holds for
+# every op that touches one of its posts.
+#
+# Field maps: messages are free text authored by the post's user; channel and team names, display names, headers
+# and purposes are free text without an author (any member with the permission can change them), so they are never
+# trusted. Usernames and people's names are pii (person). Every op whose output carries a channel id is scoped to the
+# channel (scope: channel).
+#
+# Writes. Posting, replying in a thread, editing the connection's own post and adding a reaction (09 Initial
+# connectors). Mattermost doesn't run slash commands from POST /posts (commands go through
+# /commands/execute, which no op routes to), so a message starting with "/" is posted as text. Channel-wide mentions
+# (@channel, @all, @here) notify every member: the preview says so. Editing checks first that the post is the
+# connection account's own (a system or team admin's token could edit anyone's post), and reacting that the post is
+# in the named channel: both read the post before they write (wire multi). The own-post check runs in the connector,
+# in the gateway, and is not a broker guarantee: the PUT that edits a post carries no author or channel, so a gateway
+# holding an admin's token could edit any post the ceiling's access reaches. Setup advises a bot that isn't an admin.
+# Approvals of an edit or a reaction bind the channel, the post and the new message or emoji (bind).
+#
+# Reads. A token reads every public channel of its account's teams without joining it (read_public_channel), the
+# private channels and direct messages the account is in, and, for a system admin, everything; the WebSocket pushes
+# only the channels the account is a member of.
+#
+# Watch kinds and the stream (09 Watch specs, 23 Per connector): mattermost.post.created (connectors/mattermost,
+# PostCreated) is fed in near real time by the server's WebSocket and reconciled by `since` polls of the channel's
+# posts (the watches section below). The since cursor is rendered as integer Unix milliseconds (render: unix_ms,
+# Mattermost's `since` and `update_at`), and the items are the members of the "posts" object in the order the
+# "order" array names (item.order: Mattermost's post lists are {"order": [ids, newest first], "posts": {id: post}}).
+#
+# The since listing returns every post of the channel created, edited or deleted after `since`, thread replies
+# included, so a reconcile poll after a stream outage misses nothing (unlike a socket stream without a resume point,
+# the first batch after an outage need not be a gap). Mattermost caps one since answer at 1 000 posts: a channel
+# with more changes than that between two polls loses the oldest, which the broker can't see (no page token); at a
+# 30 s cap that needs over 30 posts a second in one channel. Edits and deletions are not reported (the kind is
+# created only, mattermost.post.changed reports them; version is create_at, so a post edited after it was reported
+# gives the same event id).
+#
+# Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
+# slots and fence entries with `kelso connections refresh`)
+#   1.14.0 Edits, deletions and reactions: mattermost.post.changed (one channel) and mattermost.post.account_changed
+#          (every channel of the account). The kinds for new posts match posted only.
+#          The posts' content map marks who reacted (items[*].reaction.user_id) as a person.
+#   1.13.0 Item versions (23 Item versions): item.version_order on every watch kind, identity.version on the item reads.
+#   1.12.0 Cut lists say so (09 Catalog conventions): mattermost.account.post.list's truncated is renamed partial, so
+#          truncated means one thing on every object.
+#   1.11.0 Connection settings (09 Connection settings): max_items.
+#   1.10.0 Raw tier (31 Classify).
+#   1.9.0  mattermost.user.list reads users by id, so a caller can show names. mattermost.user.get still reads only the
+#          token's account: a rule allowing that read doesn't reach other users.
+#   1.8.0  Uploads: mattermost.file.upload.
+#   1.7.0  Direct messages: mattermost.dm.get (never creates the channel), mattermost.dm.open and
+#          mattermost.dm.post.create (covers mattermost.post.create; its request names the channel the read found).
+#   1.6.0  Account-wide reads: mattermost.account.post.list and the fan-out watch kinds mattermost.post.dm_created and
+#          mattermost.post.mention_created, which read the channels with news first.
+#   1.5.0  mattermost.post.mentioned; the identity probe says whether the account is a system admin (kelso shows a warning
+#          and doesn't refuse it).
+#   1.4.0  The identity probe says whether the account is a person or a bot (06 Identity probe).
+#   1.3.1  Watch cadence max_s leaves room under the caps (lint watch_cadence_cap).
+id: mattermost
+version: 1.14.0
+contract: 1
+title: Mattermost
+
+config:
+  - name: host
+    description: The Mattermost server's host name, as its TLS certificate names it (chat.example.com).
+    pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+  - name: max_items
+    description: "The most ids one user list names (its users are read in one request), from 1 up."
+    pattern: "^[1-9][0-9]*$"
+    default: "100"
+
+auth:
+  variants:
+    # A personal access token or a bot account's token, entered sealed.
+    - id: token
+      kind: bearer
+      header: { name: Authorization, scheme: Bearer }
+
+# Identity probe for the broker's account pin (06 Identity probe): the user id, which survives renames. A bot
+# token's user is the bot account, and /users/me says so (is_bot): the account's kind (1.4.0).
+account:
+  probe: { method: GET, path: /users/me }
+  id: /id
+  label: /username
+  kind: { bot_when: /is_bot }
+  admin: { pointer: /roles, word: system_admin }
+
+fence:
+  default: ["https://{config.host}/api/v4/"]
+
+# Partitions constrain the ops that take a channel; the account, team and channel-list reads have none.
+partitions: { field: channel_id }
+
+# The server's WebSocket (GET /api/v4/websocket, upgraded; the broker sends the token in the Authorization header of
+# the upgrade, as with any request of the default slot, so no separate stream credential is needed). It pushes
+# every event the account can see on the server: posts in every channel the account is a member of, on every team,
+# and typing, status and membership events. The broker passes a message on only if its broadcast channel matches a
+# source's channel_id and the ceiling's target rules; events without a channel (status, preferences) never pass.
+# A "posted" event carries the post as a JSON string in data.post; the watch kind parses it and checks that the
+# post's channel is the broadcast channel. The socket's seq is per connection: Mattermost can replay missed events
+# to a reconnecting client that names its connection id, but that is not the contract's resume pointer, so no
+# resume is declared and the reconcile poll catches up after an outage.
+streams:
+  - kind: mattermost.websocket
+    mechanism: websocket
+    connect: { method: GET, path: /websocket }
+    reconcile_s: 300
+    targets: { channel_id: /broadcast/channel_id }
+    events: { pointer: /event, types: [posted, post_edited, post_deleted, reaction_added, reaction_removed] }
+
+# The watch kind (see the comment at the top): new posts in one channel, thread replies included.
+watches:
+  mattermost.post.created:
+    op: mattermost.post.list@1
+    subject:
+      id: "the post's 26-character id"
+      args: { channel_id: "{args.channel_id}", post_id: /id }
+      ops:
+        - mattermost.post.get
+        - mattermost.post.react
+        - mattermost.post.update
+        - mattermost.thread.get
+    request:
+      method: GET
+      path: "/channels/{args.channel_id}/posts"
+      query: { since: "{cursor.since}" }
+    cursor: { kind: since, from: "/posts/*/update_at", overlap_s: 5, render: unix_ms, start_s: 300 }
+    item: { list: /posts, order: /order, id: /id, version: /create_at, version_order: fixed }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 10, default_s: 20, max_s: 24 }
+    events:
+      message.created: chat
+    requests_per_poll: 1
+    rate_group: rest
+    stream: mattermost.websocket
+    stream_match:
+      targets: { channel_id: /broadcast/channel_id }
+      where: { pointer: /event, types: [posted] }
+
+  # 1.5.0: the posts of one channel that mention the connection's account by its username (@name; chat actors).
+  # The same poll and stream as mattermost.post.created, filtered by the connector, so a post both report has one
+  # event id; it draws on the same rate group.
+  mattermost.post.mentioned:
+    op: mattermost.post.list@1
+    subject:
+      id: "the post's 26-character id"
+      args: { channel_id: "{args.channel_id}", post_id: /id }
+      ops:
+        - mattermost.post.get
+        - mattermost.post.react
+        - mattermost.post.update
+        - mattermost.thread.get
+    request:
+      method: GET
+      path: "/channels/{args.channel_id}/posts"
+      query: { since: "{cursor.since}" }
+    cursor: { kind: since, from: "/posts/*/update_at", overlap_s: 5, render: unix_ms, start_s: 300 }
+    item: { list: /posts, order: /order, id: /id, version: /create_at, version_order: fixed }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 10, default_s: 20, max_s: 24 }
+    events:
+      message.created: chat
+    requests_per_poll: 1
+    rate_group: rest
+    stream: mattermost.websocket
+    stream_match:
+      targets: { channel_id: /broadcast/channel_id }
+      where: { pointer: /event, types: [posted] }
+
+  # 1.6.0 (chat actors): every direct and group message of the account, across its teams: a fan-out poll
+  # (pkg/pollspec, each). A poll lists the account's channels (GET /users/me/channels), keeps the direct and group
+  # ones (each.where: type D or G), and reads up to 4 of them from the cycle's since value: those whose last_post_at
+  # is newer than what the source delivered first (each.at), the rest in turns, so a new conversation joins at the
+  # next poll and a message arrives within a poll or two however many conversations there are. A listing over the
+  # response limit (an account in thousands of channels) is read in part: the channels its first 4 MiB hold, the
+  # rest unlisted, and every such poll reports a gap (23 Fan-out polls). The broker writes
+  # the conversation it asked for into every page (into: /channel_id). The WebSocket pushes a direct message within
+  # about a second: the stream is the connection's own, so its match names no target, only the event's channel_type.
+  mattermost.post.dm_created:
+    op: mattermost.account.post.list@1
+    subject:
+      id: "the post's 26-character id"
+      args: { channel_id: /channel_id, post_id: /id }
+      ops:
+        - mattermost.post.get
+        - mattermost.post.react
+        - mattermost.post.update
+        - mattermost.thread.get
+    request:
+      method: GET
+      path: "/channels/{args.channel_id}/posts"
+      query: { since: "{cursor.since}" }
+    each:
+      request: { method: GET, path: /users/me/channels }
+      list: ""
+      id: /id
+      arg: channel_id
+      into: /channel_id
+      max: 4
+      pages: { style: none, max: 1 }
+      where: { pointer: /type, types: [D, G] }
+      at: /last_post_at
+    cursor: { kind: since, from: "/posts/*/update_at", overlap_s: 5, render: unix_ms, start_s: 300 }
+    item: { list: /posts, order: /order, id: /id, version: /create_at, version_order: fixed }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 10, default_s: 20, max_s: 22 }
+    events:
+      message.created: chat
+    requests_per_poll: 5
+    rate_group: rest
+    stream: mattermost.websocket
+    stream_match:
+      targets: {}
+      where: { pointer: /data/channel_type, types: [D, G] }
+
+  # 1.6.0 (chat actors): the posts of any of the account's channels, in every team, that mention the account by its
+  # username: mattermost.post.dm_created's fan-out over every channel (no where), filtered by the connector as
+  # mattermost.post.mentioned is. The WebSocket pushes every post of the channels the account is a member of, which
+  # are the channels the listing has.
+  mattermost.post.mention_created:
+    op: mattermost.account.post.list@1
+    subject:
+      id: "the post's 26-character id"
+      args: { channel_id: /channel_id, post_id: /id }
+      ops:
+        - mattermost.post.get
+        - mattermost.post.react
+        - mattermost.post.update
+        - mattermost.thread.get
+    request:
+      method: GET
+      path: "/channels/{args.channel_id}/posts"
+      query: { since: "{cursor.since}" }
+    each:
+      request: { method: GET, path: /users/me/channels }
+      list: ""
+      id: /id
+      arg: channel_id
+      into: /channel_id
+      max: 4
+      pages: { style: none, max: 1 }
+      at: /last_post_at
+    cursor: { kind: since, from: "/posts/*/update_at", overlap_s: 5, render: unix_ms, start_s: 300 }
+    item: { list: /posts, order: /order, id: /id, version: /create_at, version_order: fixed }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 10, default_s: 20, max_s: 22 }
+    events:
+      message.created: chat
+    requests_per_poll: 5
+    rate_group: rest
+    stream: mattermost.websocket
+    stream_match:
+      targets: {}
+      where: { pointer: /event, types: [posted] }
+
+  # 1.14.0: changes to posts that exist already: edits, deletions and reactions (connectors/mattermost,
+  # watch_change.go), in one channel or in every channel of the account. The polls are the created kinds' (the since
+  # listing returns a post again when any of these moves its update_at, which is what the seen-set compares); the
+  # WebSocket pushes them as post_edited, post_deleted, reaction_added and reaction_removed. The event's version is
+  # the change's own time (a deletion's: the deleted content's), so versions of different changes don't order.
+  # Not in the listing, so lost while the socket is down: a reaction taken back. A fan-out reads the channels with a
+  # newer last_post_at first; an edit moves it, a deletion or a reaction doesn't, so those come with the turns.
+  mattermost.post.changed:
+    op: mattermost.post.list@1
+    subject:
+      id: "the post's 26-character id"
+      args: { channel_id: "{args.channel_id}", post_id: /id }
+      ops:
+        - mattermost.post.get
+        - mattermost.post.react
+        - mattermost.post.update
+        - mattermost.thread.get
+    request:
+      method: GET
+      path: "/channels/{args.channel_id}/posts"
+      query: { since: "{cursor.since}" }
+    cursor: { kind: since, from: "/posts/*/update_at", overlap_s: 5, render: unix_ms, start_s: 300 }
+    item: { list: /posts, order: /order, id: /id, version: /update_at, version_order: equality }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 10, default_s: 20, max_s: 24 }
+    events:
+      message.edited: chat
+      message.deleted: chat
+      message.reacted: chat
+    deletions: true
+    requests_per_poll: 1
+    rate_group: rest
+    stream: mattermost.websocket
+    stream_match:
+      targets: { channel_id: /broadcast/channel_id }
+      where: { pointer: /event, types: [post_edited, post_deleted, reaction_added, reaction_removed] }
+
+  mattermost.post.account_changed:
+    op: mattermost.account.post.list@1
+    subject:
+      id: "the post's 26-character id"
+      args: { channel_id: /channel_id, post_id: /id }
+      ops:
+        - mattermost.post.get
+        - mattermost.post.react
+        - mattermost.post.update
+        - mattermost.thread.get
+    request:
+      method: GET
+      path: "/channels/{args.channel_id}/posts"
+      query: { since: "{cursor.since}" }
+    each:
+      request: { method: GET, path: /users/me/channels }
+      list: ""
+      id: /id
+      arg: channel_id
+      into: /channel_id
+      max: 4
+      pages: { style: none, max: 1 }
+      at: /last_post_at
+    cursor: { kind: since, from: "/posts/*/update_at", overlap_s: 5, render: unix_ms, start_s: 300 }
+    item: { list: /posts, order: /order, id: /id, version: /update_at, version_order: equality }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 10, default_s: 20, max_s: 22 }
+    events:
+      message.edited: chat
+      message.deleted: chat
+      message.reacted: chat
+    deletions: true
+    requests_per_poll: 5
+    rate_group: rest
+    stream: mattermost.websocket
+    stream_match:
+      targets: {}
+      where: { pointer: /event, types: [post_edited, post_deleted, reaction_added, reaction_removed] }
+
+# Mattermost's own API rate limiting is off by default; when a server's admin turns it on, its defaults are 10
+# requests per second per client address with a burst of 100 (RateLimitSettings), answered with 429, Retry-After and
+# X-Ratelimit-* headers. 10 rps is the assumption; polls may use half (5 rps). A channel source at the chat cap
+# (30 s) is polled every 24 s with 1 request; an account-wide source (1.6.0: the listing and up to 4 channels) every
+# 22 s with 5, 0.23 requests a second, so 20 sources of the costliest kind fit in the share (sources_at_cap counts
+# the costliest kind; 120 channel sources still fit, and the gateway's admission counts each source's own need).
+rate_groups:
+  rest:
+    rps: 10
+    assumption: "Mattermost's API rate limit is off by default; when enabled its defaults are 10 requests per second per client address with a burst of 100. A server limit under 10 requests per second needs a smaller sources_at_cap."
+    poll_share: 0.5
+    sources_at_cap: 20
+
+headers:
+  response:
+    - Retry-After
+    - X-Ratelimit-Limit
+    - X-Ratelimit-Remaining
+    - X-Ratelimit-Reset
+    - X-Request-Id
+
+# Raw tier (1.10.0; 31 Classify). Raw requests reach the server's REST API v4 under the resources below, with
+# the connection's token injected as for every op (Authorization: Bearer). Left out: the WebSocket (the stream's),
+# and the system console's resources (config, system, license, plugins, jobs, ldap, saml, compliance, cluster,
+# roles, schemes, hooks, commands, bots, oauth). GET is a read (the protocol default); Mattermost's searches and
+# lookups by id or name are POSTs, so the read patterns below name them; every other POST, PUT, PATCH and DELETE an
+# op doesn't classify is an unknown write. Creating a personal access token (POST /users/{id}/tokens) answers the
+# token: it is an unknown write, never run without a person, and the content filter screens the answer.
+raw:
+  base: https://{config.host}/api/v4
+  prefixes: ["/users", "/teams", "/channels", "/posts", "/files", "/reactions", "/emoji", "/preferences"]
+patterns:
+  - { id: mattermost.read.users_usernames, match: { http: { methods: [POST], path: /users/usernames } }, as: read }
+  - { id: mattermost.read.users_search, match: { http: { methods: [POST], path: /users/search } }, as: read }
+  - { id: mattermost.read.users_status, match: { http: { methods: [POST], path: /users/status/ids } }, as: read }
+  - { id: mattermost.read.posts_ids, match: { http: { methods: [POST], path: /posts/ids } }, as: read }
+  - { id: mattermost.read.posts_search, match: { http: { methods: [POST], path: /teams/*/posts/search } }, as: read }
+  - { id: mattermost.read.channels_search, match: { http: { methods: [POST], path: /teams/*/channels/search } }, as: read }
+  - { id: mattermost.read.channels_ids, match: { http: { methods: [POST], path: /teams/*/channels/ids } }, as: read }
+  - { id: mattermost.read.group_channels_search, match: { http: { methods: [POST], path: /channels/group/search } }, as: read }
+  - { id: mattermost.read.teams_search, match: { http: { methods: [POST], path: /teams/search } }, as: read }
+  # Writes without an op: deleting a post or a reaction is irreversible.
+  - { id: mattermost.write.post_delete, match: { http: { methods: [DELETE], path: /posts/* } },
+      as: { kind: write, risk: 3, effects: [destructive, irreversible] } }
+  - { id: mattermost.write.post_pin, match: { http: { methods: [POST], path: /posts/*/pin } }, as: write }
+  - { id: mattermost.write.post_unpin, match: { http: { methods: [POST], path: /posts/*/unpin } }, as: write }
+  - { id: mattermost.write.channel_view, match: { http: { methods: [POST], path: /channels/members/*/view } }, as: write }
+
+limits:
+  max_request_bytes: 262144
+  max_response_bytes: 4194304
+
+# Files (25 Files, Per connector). A file id is unique on the server, not per channel, so the download proves
+# the file belongs to the channel a rule decided on: its metadata step reads the file's info (mattermost.file.info,
+# GET /files/{file_id}/info) and refuses a file of another channel (file_not_in_target naming channel_id) before
+# any byte is asked for. The bytes come from the server itself (GET /files/{file_id}), with the token, which streams
+# them from its file store; a server whose store answers with a redirect to its own storage host needs that host as
+# a local extra file host on the broker (ceiling file_hosts, cred: none), and one redirect is followed at most.
+files:
+  max_hops: 1
+  max_upload_bytes: 104857600 # uploads (1.8.0): Mattermost's default MaxFileSize; a server may set another
+
+ops:
+  # --- account ---
+  - id: mattermost.user.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: /users/me }]
+    content:
+      free_text: [first_name, last_name, nickname]
+      authors: { first_name: id, last_name: id, nickname: id }
+      pii: { username: person, first_name: person, last_name: person, nickname: person }
+
+  # Users by id: names for the ids other ops carry. Every authenticated user may read users it can see on the
+  # server; one it may not see, or an id of no user, is left out (the op names it in missing). A POST that only
+  # reads: read_post.
+  - id: mattermost.user.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: POST, path: /users/ids, read_post: true }]
+    identity: { type: mattermost.user, list: /items, id: /id }
+    content:
+      free_text: ["items[*].first_name", "items[*].last_name", "items[*].nickname"]
+      authors: { "items[*].first_name": "items[*].id", "items[*].last_name": "items[*].id", "items[*].nickname": "items[*].id" }
+      pii: { "items[*].username": person, "items[*].first_name": person, "items[*].last_name": person, "items[*].nickname": person }
+
+  # --- teams and channels ---
+  - id: mattermost.team.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: /users/me/teams }]
+    identity: { type: mattermost.team, list: /items, id: /id }
+    content:
+      free_text: ["items[*].name", "items[*].display_name", "items[*].description"]
+
+  - id: mattermost.channel.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/users/me/teams/{team_id}/channels" }]
+    identity: { type: mattermost.channel, list: /items, id: /id }
+    content: &channel_list
+      free_text: ["items[*].name", "items[*].display_name", "items[*].header", "items[*].purpose"]
+      scope: { channel: "items[*].id" }
+
+  - id: mattermost.channel.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/channels/{channel_id}" }]
+    identity: { type: mattermost.channel, id: /id }
+    content:
+      free_text: [name, display_name, header, purpose]
+      scope: { channel: id }
+
+  # --- posts and threads ---
+  - id: mattermost.post.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/channels/{channel_id}/posts" }]
+    identity: { type: mattermost.post, list: /items, id: /id }
+    content: &post_list
+      free_text: ["items[*].message"]
+      authors: { "items[*].message": "items[*].user_id" }
+      # reaction: who reacted, in the events of the change kinds (mattermost.post.changed); a listed post has none.
+      pii: { "items[*].user_id": person, "items[*].reaction.user_id": person }
+      scope: { channel: "items[*].channel_id" }
+
+  - id: mattermost.post.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/posts/{post_id}" }]
+    identity: { type: mattermost.post, id: /id, version: /updated_at, version_order: time }
+    content: &post_one
+      free_text: [message]
+      authors: { message: user_id }
+      pii: { user_id: person }
+      scope: { channel: channel_id }
+
+  # A thread: its root post and every reply, oldest first. Any post of the thread names it.
+  - id: mattermost.thread.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/posts/{post_id}/thread" }]
+    identity: { type: mattermost.post, list: /items, id: /id }
+    content: *post_list
+
+  # The recent posts of the account's channels across all its teams (chat actors, 1.6.0): direct and group messages,
+  # or every channel. One listing of the account's channels, then one since listing a channel, the channels with
+  # the newest activity first. It is the read op of the account-wide watch kinds below.
+  - id: mattermost.account.post.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: /users/me/channels }
+      - { method: GET, path: "/channels/{channel_id}/posts" }
+    identity: { type: mattermost.post, list: /items, id: /id }
+    content: *post_list
+
+  # --- writes ---
+  # A post makes text readable by everyone in the channel: an outward sink, so the taint gate (07) asks before a post
+  # in a session that read untrusted content. channel_id is a member of the JSON body; wire single binds the exact
+  # request (rh), and bind signs the channel into the approval statement (bh).
+  - id: mattermost.post.create
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    bind: [channel_id]
+    routes: [{ method: POST, path: /posts }]
+    content: *post_one
+
+  # A reply in a thread: the same route with root_id. Mattermost refuses a root of another channel and a root that
+  # is itself a reply.
+  - id: mattermost.post.reply
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    bind: [channel_id, root_id]
+    routes: [{ method: POST, path: /posts }]
+    content: *post_one
+
+  # Edit the connection account's own post: read it (its author and channel) with a declared read of
+  # mattermost.post.get, then patch its message (1.3.0; before, the read was the edit's own route and used an
+  # approval's grant). Editing is natural: the same text twice leaves the same post.
+  - id: mattermost.post.update
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: natural
+    bind: [channel_id, post_id, message]
+    reads: [mattermost.post.get] # the author and channel check
+    routes:
+      - { method: PUT, path: "/posts/{post_id}/patch" }
+    content: *post_one
+
+  # Add a reaction as the connection's account: read the post (its channel) with a declared read of
+  # mattermost.post.get (1.3.0), then add the reaction. Mattermost keeps one reaction per user, post and emoji, so a
+  # retry can't duplicate it.
+  - id: mattermost.post.react
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: multi
+    idempotency: natural
+    bind: [channel_id, post_id, emoji_name]
+    reads: [mattermost.post.get] # the channel check
+    routes:
+      - { method: POST, path: /reactions }
+    content:
+      pii: { user_id: person }
+
+  # --- direct messages to a user (1.7.0) ---
+  # The direct channel between the connection's account and one user, found without creating it: the account's
+  # channels (GET /users/me/channels), the D channel named by the two ids. A user without one answers an empty
+  # channel_id, so the DM post refuses with not_found itself (a failed declared read is the gateway's upstream_error).
+  - id: mattermost.dm.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    routes: [{ method: GET, path: /users/me/channels }]
+    identity: { type: mattermost.channel, id: /channel_id }
+    content:
+      scope: { channel: channel_id }
+
+  # Open (or find) the direct channel with a user. Nothing reaches the user until a post; Mattermost answers the
+  # existing channel when there is one: natural. wire: single binds the exact request (the two user ids).
+  - id: mattermost.dm.open
+    version: 1
+    kind: write
+    risk: 2
+    effects: []
+    flow: []
+    wire: single
+    idempotency: natural
+    routes: [{ method: POST, path: /channels/direct }]
+    # The answer is the channel: no free text of a member's (a direct channel's display name is empty).
+    content:
+      scope: { channel: id }
+
+  # Post to a user: the direct channel is read first (a declared read of mattermost.dm.get), then POST /posts in it.
+  # wire: single: the plan, and rh, is the post with the channel the read found. A policy that denies
+  # mattermost.post.create closes this op too (covers).
+  - id: mattermost.dm.post.create
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    covers: [mattermost.post.create]
+    reads: [mattermost.dm.get]
+    routes: [{ method: POST, path: /posts }]
+    content: *post_one
+
+  # --- uploads (1.8.0; docs/design/25-files.md, Uploads) ---
+  # A staged file posted in a channel: POST /files with the channel in the query (in the request hash and the bind)
+  # and the file as the multipart part files, then POST /posts in the same channel naming the file id, with an
+  # optional message and thread root. The post is seen by every member of the channel: an outward sink.
+  - id: mattermost.file.upload
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    bind: [channel_id]
+    routes:
+      - { method: POST, path: /files, upload: true }
+      - { method: POST, path: /posts }
+    content: *post_one
+
+  # --- files ---
+  # One file's info: name, size, type, uploader, post and channel. A file of another channel than channel_id is
+  # refused (file_not_in_target), as a post of another channel is not found.
+  - id: mattermost.file.info
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/files/{file_id}/info" }]
+    identity: { type: mattermost.file, id: /id, version: /update_at, version_order: number }
+    content:
+      free_text: [name]
+      authors: { name: user_id }
+      pii: { user_id: person }
+      scope: { channel: channel_id }
+
+  # A file of a channel's post. Metadata step: a declared read of mattermost.file.info with the channel (binding
+  # metadata); the file step: GET /files/{file_id} on the server. Mattermost's size is the stored byte count, so the
+  # file step must return exactly that many bytes; its update_at is the version.
+  - id: mattermost.file.download
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    transfer: download
+    reads: [mattermost.file.info]
+    routes:
+      - { method: GET, path: "/files/{file_id}", file: true }
+    bind: [file_id]
+    # The scope partition is the call's channel target (kit.FileResult.target, filled by the gateway from the
+    # descriptor; the metadata step proves the file is the channel's).
+    content: &file_result
+      free_text: [file.name, file.author, content.text]
+      authors: { file.name: file.author, content.text: file.author }
+      scope: { channel: target.channel_id }
+    file:
+      binding: metadata
+      name: /name
+      size: /size
+      type: /mime_type
+      author: /user_id
+      version: /update_at

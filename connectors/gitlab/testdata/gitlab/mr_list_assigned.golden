@@ -1,0 +1,47 @@
+{
+  "args": {
+    "involvement": "assignee"
+  },
+  "input": {
+    "involvement": "assignee"
+  },
+  "op": "gitlab.mr.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "assignees": [
+            {
+              "id": 7001,
+              "username": "kelso-gl"
+            }
+          ],
+          "author": "alice-dev",
+          "auto_merge": false,
+          "has_conflicts": true,
+          "id": 6102,
+          "iid": 2,
+          "labels": [],
+          "merge_status": "conflict",
+          "notes": 0,
+          "project_id": 45,
+          "sha": "3333333333333333333333333333333333333333",
+          "source_branch": "rename-client",
+          "state": "opened",
+          "target_branch": "main",
+          "title": "Rename the client package",
+          "updated_at": "2026-01-13T12:00:00.000Z"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/merge_requests?per_page=20&scope=assigned_to_me&sort=desc&state=opened"
+    }
+  ],
+  "summary": "List GitLab merge requests (project –, involvement assignee)"
+}

@@ -1,0 +1,11 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "name a space, an involvement, a since time, text, a title or a label"
+  },
+  "input": {},
+  "op": "atlassian.confluence.page.search@1",
+  "requests": [],
+  "summary": "Search Confluence pages"
+}

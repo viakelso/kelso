@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.title: shorter than 1 characters"
+  },
+  "input": {
+    "project": 42,
+    "title": ""
+  },
+  "op": "gitlab.issue.create@1",
+  "requests": []
+}

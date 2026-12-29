@@ -1,0 +1,38 @@
+# Setup guide for the GitLab connector: what the admin's connection page (Credential) shows for each auth variant of
+# v<major>.yaml. Display only: it is not part of the manifest the broker enforces. See api/manifests/setup.go.
+connector: gitlab
+# File downloads, checked 2026-12 against GitLab's API documentation:
+#   - project uploads: GET /projects/:id/uploads lists them but needs the Maintainer role, so
+#     gitlab.upload.download takes its metadata from a HEAD of the file route itself,
+#     GET /projects/:id/uploads/:secret/:filename (GitLab 17.4 and later, Guest or above); the size is unknown
+#     (Content-Length is outside the response allowlist). An instance before 17.4 answers 404 (not_found).
+#   - upload secrets: the secret and the file name are the upload's route parameters, so they are targets and appear
+#     in the call's descriptor, its audit entry and its approval card. On a project that requires sign-in for
+#     uploads (the default for private and internal projects; "Enforce authorization for uploads") the secret alone
+#     opens nothing. On a project that doesn't (public projects, or the setting off) /uploads/<secret>/<name> is a
+#     link anyone can open: treat audit exports of such projects as carrying those links.
+#   - repository files: looked up with the tree API (the files API needs an encoded slash, which the broker
+#     refuses), fetched by blob id from /projects/:id/repository/blobs/:sha/raw on the API host. The ref is a branch
+#     or tag name of the project, resolved through its own branch and tag lists; a commit sha is refused
+#     (invalid_input), because a fork reads its network's shared object pool and a sha could name another project's
+#     commit. Symbolic links and submodules are not files (not_found).
+#   - storage hosts: none in the manifest. Repository blobs answer on the connection's own host. An instance with
+#     direct download from object storage answers uploads (the HEAD and the download) with a redirect to its storage
+#     host: the HEAD's redirect counts as found (type unknown), and the download's redirect is followed once,
+#     without the token, only when the operator added the storage host to the connection's file_hosts; otherwise
+#     the download fails at the broker.
+variants:
+  - variant: token
+    title: Paste a GitLab access token
+    secret:
+      asks: "a GitLab personal, project or group access token (glpat-…) with the api or read_api scope"
+      where: "GitLab user settings > Access tokens (or a project's or group's Settings > Access tokens)"
+      link: { label: "gitlab.com/-/user_settings/personal_access_tokens", url: "https://gitlab.com/-/user_settings/personal_access_tokens" }
+    steps:
+      - text: "The connection names its GitLab host: gitlab.com, or your instance's host name as its TLS certificate names it. Enter it in the admin's New connection form, which shows where the token will be sent. gitlab.com is created with your usual passkey check; for your own instance an owner confirms that exact host with a passkey, which the broker checks against the owner passkeys it pinned (or create it on the broker host with kelso-broker connection add). The host can't change later: another host is a new connection. The API is reached over HTTPS on port 443 only: an instance on another port needs a TLS proxy on 443 in front of it."
+      - text: Create a personal access token in your GitLab user settings, or a project or group access token in the project's or group's settings (it acts as a bot user of that project or group). Give it an expiry.
+        link: { label: "gitlab.com/-/user_settings/personal_access_tokens", url: "https://gitlab.com/-/user_settings/personal_access_tokens" }
+      - text: "Select the api scope, which reads and writes issues, merge requests and notes; read_api is enough for a read-only connection. A project or group access token needs at least the Reporter role to read and Developer to close, label and assign. Then create the token and copy it (glpat-…)."
+      - text: Paste the token below, or set it on the broker host with this command (the token on standard input), which is safer.
+        show: token_command
+    after: The broker checks the token with GitLab's /user and the connection shows the token's username as its account. A call outside the token's scope or role answers 403 or 404 from GitLab. Policies and watches name projects by their numeric id, shown on the project's overview page. Upload downloads need GitLab 17.4 or later.

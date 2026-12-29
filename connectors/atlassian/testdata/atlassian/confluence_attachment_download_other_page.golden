@@ -1,0 +1,49 @@
+{
+  "args": {
+    "attachment": "att3002",
+    "page": "1001",
+    "space": "98305"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "attachment not found on that page",
+    "status": 404
+  },
+  "input": {
+    "attachment": "att3002",
+    "page": "1001",
+    "space": "98305"
+  },
+  "op": "atlassian.confluence.attachment.download@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1001"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/attachments/att3002"
+    }
+  ],
+  "summary": "Download attachment att3002 of Confluence page 1001 in space 98305",
+  "targets": {
+    "attachment": [
+      "att3002"
+    ],
+    "page": [
+      "1001"
+    ],
+    "space": [
+      "98305"
+    ]
+  }
+}

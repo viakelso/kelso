@@ -1,0 +1,63 @@
+{
+  "args": {
+    "body": "hi",
+    "page": "7a5c0000-0000-4000-8000-000000000003"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "the integration lacks the capability for this request, or the page is not shared with it",
+    "status": 403
+  },
+  "input": {
+    "body": "hi",
+    "page": "7a5c0000-0000-4000-8000-000000000003"
+  },
+  "op": "notion.comment.create@1",
+  "preview": {
+    "after": "hi",
+    "risk_notes": [
+      "Visible to everyone who can see the page, on the web too if the page is published; the integration is shown as its author."
+    ],
+    "text": "Comment on \"Ship release\" (page 7a5c0000-0000-4000-8000-000000000003, in database d8000000-0000-4000-8000-000000000001)"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000003"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000003"
+    },
+    {
+      "body": {
+        "parent": {
+          "page_id": "7a5c0000-0000-4000-8000-000000000003"
+        },
+        "rich_text": [
+          {
+            "text": {
+              "content": "hi"
+            },
+            "type": "text"
+          }
+        ]
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 403,
+      "url": "https://api.notion.com/v1/comments"
+    }
+  ],
+  "summary": "Comment on Notion page 7a5c0000-0000-4000-8000-000000000003 (discussion –): \"hi\"",
+  "targets": {
+    "page": [
+      "7a5c0000-0000-4000-8000-000000000003"
+    ]
+  }
+}

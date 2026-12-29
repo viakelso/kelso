@@ -1,0 +1,39 @@
+{
+  "input": {},
+  "op": "atlassian.confluence.space.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "description": "How the engineering team works.",
+          "homepage_id": "1001",
+          "id": "98305",
+          "key": "ENG",
+          "name": "Engineering",
+          "status": "current",
+          "type": "global"
+        },
+        {
+          "homepage_id": "1004",
+          "id": "98306",
+          "key": "OPS",
+          "name": "Operations",
+          "status": "current",
+          "type": "global"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/spaces?description-format=plain&limit=25"
+    }
+  ],
+  "summary": "List Confluence spaces"
+}

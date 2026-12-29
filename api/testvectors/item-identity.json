@@ -1,0 +1,159 @@
+{
+  "description": "Item identity (pkg/manifest.ItemIdentity, PollItem, ItemIDs; 23 Taint): the items of a read op's output (identity: type, list, id) and the items of a watch kind's poll page (poll_item: list, id) are located by JSON pointers; an array is a list of items, an object one item; numbers keep their JSON spelling; an item without a usable id gets \"\" and no reference. The item type is fully qualified (\"\u003cconnector\u003e.\u003cnoun\u003e\"). refs are pkg/eventref.ItemRef over (connection, identity.type, the item key), the same for both paths. The item key is the id, or for a scoped identity (identity.scope names the canonical argument of the container; scope_value is its value) manifest.ItemKey: the scope value and the id joined with \":\", each with \"%\" and \":\" percent-encoded.",
+  "vectors": [
+    {
+      "name": "issue list: bare array, numeric ids",
+      "connection": "con_gitlab_main",
+      "identity": {
+        "type": "gitlab.issue",
+        "id": "/id"
+      },
+      "output": [
+        {
+          "id": 118,
+          "title": "Crash on start"
+        },
+        {
+          "id": 119,
+          "title": "Typo"
+        }
+      ],
+      "poll_item": {
+        "id": "/id",
+        "version": "/updated_at"
+      },
+      "page": [
+        {
+          "id": 118,
+          "updated_at": "2026-12-01T10:00:00Z"
+        },
+        {
+          "id": 119,
+          "updated_at": "2026-12-01T10:05:00Z"
+        }
+      ],
+      "ids": [
+        "118",
+        "119"
+      ],
+      "refs": [
+        "itm_lw7qjdh6lbc7o3odylhd6hm7ay",
+        "itm_f7mbjwejwa7mcoy2ycjzic3asy"
+      ]
+    },
+    {
+      "name": "messages under a member, string ids, one without",
+      "connection": "con_chat",
+      "identity": {
+        "type": "slack.message",
+        "list": "/messages",
+        "id": "/ts"
+      },
+      "output": {
+        "messages": [
+          {
+            "ts": "1733050000.000100",
+            "text": "hi"
+          },
+          {
+            "text": "no ts"
+          }
+        ]
+      },
+      "poll_item": {
+        "list": "/messages",
+        "id": "/ts",
+        "version": "/edited/ts"
+      },
+      "page": {
+        "messages": [
+          {
+            "ts": "1733050000.000100"
+          },
+          {
+            "subtype": "joined"
+          }
+        ],
+        "next_cursor": ""
+      },
+      "ids": [
+        "1733050000.000100",
+        ""
+      ],
+      "refs": [
+        "itm_zbxo2tupvguwhidzfmgjrpidvy",
+        ""
+      ]
+    },
+    {
+      "name": "one item read, the same item polled",
+      "connection": "con_mail",
+      "identity": {
+        "type": "google.mail.message",
+        "id": "/id"
+      },
+      "output": {
+        "id": "18c2f0a9b1d2e3f4",
+        "snippet": "…"
+      },
+      "poll_item": {
+        "list": "/history",
+        "id": "/message/id",
+        "version": "/id"
+      },
+      "page": {
+        "history": [
+          {
+            "id": "991",
+            "message": {
+              "id": "18c2f0a9b1d2e3f4"
+            }
+          }
+        ]
+      },
+      "ids": [
+        "18c2f0a9b1d2e3f4"
+      ],
+      "refs": [
+        "itm_g5wxo5yqkxpkt3bfpbig62iere"
+      ]
+    },
+    {
+      "name": "scoped ids: a message ts within its channel",
+      "connection": "con_chat",
+      "identity": {
+        "type": "slack.message",
+        "list": "/messages",
+        "id": "/ts",
+        "scope": "channel"
+      },
+      "scope_value": "C024BE91L",
+      "output": {
+        "messages": [
+          {
+            "ts": "1733050000.000100",
+            "text": "hi"
+          }
+        ]
+      },
+      "poll_item": {
+        "list": "/messages",
+        "id": "/ts",
+        "version": "/edited/ts"
+      },
+      "page": {
+        "messages": [
+          {
+            "ts": "1733050000.000100"
+          }
+        ]
+      },
+      "ids": [
+        "C024BE91L:1733050000.000100"
+      ],
+      "refs": [
+        "itm_vjwnwwz6s2mlpvukkrtpffegzq"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+package core
+
+import "context"
+
+// callKey carries the id of the call being run.
+type callKey struct{}
+
+// WithCall returns ctx carrying the id of the call the pipeline is running. The op runtime signs and audits the
+// call's declared reads (kit.Read) under it, so reconciliation finds each read's receipt on an entry of the same
+// call.
+func WithCall(ctx context.Context, id CallID) context.Context {
+	return context.WithValue(ctx, callKey{}, id)
+}
+
+// CallOf returns the call id WithCall attached, if any.
+func CallOf(ctx context.Context) (CallID, bool) {
+	id, ok := ctx.Value(callKey{}).(CallID)
+	return id, ok && id != ""
+}
+
+// intakeSourceKey carries the watch source whose batch intake is screening (23 Intake).
+type intakeSourceKey struct{}
+
+// IntakeSource is the watch source of the batch WatchIntake screens: its id, the user whose standing authority the
+// source is (its root principal, which the broker's ceiling checks for its polls) and the broker that holds it.
+// Screening at intake carries no principal; the content filter's author permission lookups (10 Source trust) run
+// for the source instead, with the gateway as their actor, so every subscriber of a batch gets the same answer.
+type IntakeSource struct {
+	ID     SourceID
+	Root   UserID
+	Broker BrokerID
+}
+
+// WithIntakeSource returns ctx carrying the watch source WatchIntake is screening a batch of.
+func WithIntakeSource(ctx context.Context, s IntakeSource) context.Context {
+	return context.WithValue(ctx, intakeSourceKey{}, s)
+}
+
+// IntakeSourceFrom returns the source WithIntakeSource attached, if any (with an id and a root).
+func IntakeSourceFrom(ctx context.Context) (IntakeSource, bool) {
+	s, ok := ctx.Value(intakeSourceKey{}).(IntakeSource)
+	return s, ok && s.ID != "" && s.Root != ""
+}
+
+// PermissionCeilingError is the error of an author permission lookup (10 Source trust) the broker refused with
+// ceiling_denied: the connection's ceiling doesn't allow Op, the connector's trust read op (its ops leave it out, or
+// its root principals the lookup's root). The author stays untrusted until the broker host widens the ceiling (a
+// change local to the broker host).
+type PermissionCeilingError struct{ Op string }
+
+func (e PermissionCeilingError) Error() string {
+	return "the connection's broker ceiling doesn't allow " + e.Op + ", so authors' push access can't be looked up"
+}
+
+// renewalKey marks the run of a kept item's renewal (pipeline.Renew).
+type renewalKey struct{}
+
+// WithRenewal returns ctx marked as the run of a renewal the keeper asked for. Only pipeline.Renew sets it: a renew
+// op (a manifest keep that renews through itself) resolves only under it, so its input is always the gateway's
+// record of the item, never a caller's.
+func WithRenewal(ctx context.Context) context.Context {
+	return context.WithValue(ctx, renewalKey{}, true)
+}
+
+// IsRenewal reports whether ctx runs a renewal (WithRenewal).
+func IsRenewal(ctx context.Context) bool { v, _ := ctx.Value(renewalKey{}).(bool); return v }

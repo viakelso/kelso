@@ -1,0 +1,34 @@
+{
+  "args": {
+    "fields": {
+      "description": "Steps.\n/close"
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "iid": 3,
+    "project": 42
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.fields.description: a line starts with \"/\", which GitLab runs as a quick action; put other text before the slash"
+  },
+  "input": {
+    "fields": {
+      "description": "Steps.\n/close"
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "iid": 3,
+    "project": 42
+  },
+  "op": "gitlab.issue.update@1",
+  "requests": [],
+  "summary": "Update fields of issue #3 of GitLab project 42 (if unchanged since 2026-01-15T09:30:00.000Z)",
+  "targets": {
+    "iid": [
+      "3"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

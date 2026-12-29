@@ -1,0 +1,44 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000003",
+    "message": "hello"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "You do not have the appropriate permissions.",
+    "status": 403
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000003",
+    "message": "hello"
+  },
+  "op": "mattermost.post.create@1",
+  "preview": {
+    "after": "hello",
+    "risk_notes": [
+      "Visible to every member of the channel; Mattermost notifies the people it mentions."
+    ],
+    "text": "Post in channel kelsochan00000000000000003"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel_id": "kelsochan00000000000000003",
+        "message": "hello"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 403,
+      "url": "https://chat.mattermost.test/api/v4/posts"
+    }
+  ],
+  "summary": "Post in Mattermost channel kelsochan00000000000000003: \"hello\"",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000003"
+    ]
+  }
+}

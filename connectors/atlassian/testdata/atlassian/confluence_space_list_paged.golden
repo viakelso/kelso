@@ -1,0 +1,62 @@
+{
+  "args": {
+    "fields": "full",
+    "limit": 1
+  },
+  "input": {
+    "fields": "full",
+    "limit": 1
+  },
+  "op": "atlassian.confluence.space.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "description": "How the engineering team works.",
+          "homepage_id": "1001",
+          "id": "98305",
+          "key": "ENG",
+          "name": "Engineering",
+          "status": "current",
+          "type": "global",
+          "url": "https://kelso-test.atlassian.net/wiki/spaces/ENG"
+        }
+      ],
+      "next": "kc1.AWN1ci0xx15K63KmNz_atg8Ine250eBlIH_-zbpshwkDHq3rmlY"
+    },
+    {
+      "complete": true,
+      "items": [
+        {
+          "homepage_id": "1004",
+          "id": "98306",
+          "key": "OPS",
+          "name": "Operations",
+          "status": "current",
+          "type": "global",
+          "url": "https://kelso-test.atlassian.net/wiki/spaces/OPS"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/spaces?description-format=plain&limit=1"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/spaces?cursor=cur-1&description-format=plain&limit=1"
+    }
+  ],
+  "summary": "List Confluence spaces"
+}

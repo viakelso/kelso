@@ -1,0 +1,48 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000001",
+    "message": "Release notes are up.\nSee the wiki."
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000001",
+    "message": "Release notes are up.\nSee the wiki."
+  },
+  "op": "mattermost.post.create@1",
+  "outputs": [
+    {
+      "channel_id": "kelsochan00000000000000001",
+      "created_at": "2026-01-15T09:30:00Z",
+      "id": "kelsonew000000000000000101",
+      "message": "Release notes are up.\nSee the wiki.",
+      "updated_at": "2026-01-15T09:30:00Z",
+      "user_id": "kelsouser00000000000000001"
+    }
+  ],
+  "preview": {
+    "after": "Release notes are up.\nSee the wiki.",
+    "risk_notes": [
+      "Visible to every member of the channel; Mattermost notifies the people it mentions."
+    ],
+    "text": "Post in channel kelsochan00000000000000001"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel_id": "kelsochan00000000000000001",
+        "message": "Release notes are up.\nSee the wiki."
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://chat.mattermost.test/api/v4/posts"
+    }
+  ],
+  "summary": "Post in Mattermost channel kelsochan00000000000000001: \"Release notes are up. See the wiki.\"",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000001"
+    ]
+  }
+}

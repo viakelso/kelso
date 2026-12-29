@@ -1,0 +1,91 @@
+[
+ {
+  "event": "hello",
+  "data": {
+   "server_version": "10.0.0",
+   "connection_id": "abc"
+  },
+  "broadcast": {
+   "user_id": "kelsouser00000000000000001"
+  },
+  "seq": 0
+ },
+ {
+  "event": "typing",
+  "data": {
+   "parent_id": "",
+   "user_id": "kelsouser00000000000000002"
+  },
+  "broadcast": {
+   "omit_users": {
+    "kelsouser00000000000000002": true
+   },
+   "user_id": "",
+   "channel_id": "kelsochan00000000000000001",
+   "team_id": ""
+  },
+  "seq": 1
+ },
+ {
+  "event": "posted",
+  "data": {
+   "channel_display_name": "Town Square",
+   "channel_name": "town-square",
+   "channel_type": "O",
+   "post": "{\"id\": \"kelsopost0000000000000000a\", \"create_at\": 1768469400000, \"update_at\": 1768469400000, \"edit_at\": 0, \"delete_at\": 0, \"is_pinned\": false, \"user_id\": \"kelsouser00000000000000002\", \"channel_id\": \"kelsochan00000000000000001\", \"root_id\": \"\", \"original_id\": \"\", \"message\": \"The search page is slow again.\", \"type\": \"\", \"props\": {}, \"hashtags\": \"\", \"reply_count\": 0}",
+   "sender_name": "@kelso-mm-other",
+   "team_id": "kelsoteam00000000000000001"
+  },
+  "broadcast": {
+   "omit_users": null,
+   "user_id": "",
+   "channel_id": "kelsochan00000000000000001",
+   "team_id": ""
+  },
+  "seq": 2
+ },
+ {
+  "event": "posted",
+  "data": {
+   "channel_type": "O",
+   "post": "{\"id\": \"kelsopost0000000000000000b\", \"create_at\": 1768469410000, \"update_at\": 1768469410000, \"edit_at\": 0, \"delete_at\": 0, \"is_pinned\": false, \"user_id\": \"kelsouser00000000000000001\", \"channel_id\": \"kelsochan00000000000000001\", \"root_id\": \"kelsopost0000000000000000a\", \"original_id\": \"\", \"message\": \"Looking.\\nOn it.\", \"type\": \"\", \"props\": {}, \"hashtags\": \"\", \"reply_count\": 0}"
+  },
+  "broadcast": {
+   "omit_users": null,
+   "user_id": "",
+   "channel_id": "kelsochan00000000000000001",
+   "team_id": ""
+  },
+  "seq": 3
+ },
+ {
+  "event": "post_edited",
+  "data": {
+   "post": "{\"id\": \"kelsopost0000000000000000a\", \"create_at\": 1768469400000, \"update_at\": 1768469400000, \"edit_at\": 0, \"delete_at\": 0, \"is_pinned\": false, \"user_id\": \"kelsouser00000000000000002\", \"channel_id\": \"kelsochan00000000000000001\", \"root_id\": \"\", \"original_id\": \"\", \"message\": \"edited\", \"type\": \"\", \"props\": {}, \"hashtags\": \"\", \"reply_count\": 0}"
+  },
+  "broadcast": {
+   "channel_id": "kelsochan00000000000000001"
+  },
+  "seq": 4
+ },
+ {
+  "event": "reaction_added",
+  "data": {
+   "reaction": "{}"
+  },
+  "broadcast": {
+   "channel_id": "kelsochan00000000000000001"
+  },
+  "seq": 5
+ },
+ {
+  "event": "posted",
+  "data": {
+   "post": "{not json"
+  },
+  "broadcast": {
+   "channel_id": "kelsochan00000000000000001"
+  },
+  "seq": 6
+ }
+]

@@ -1,0 +1,15 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.deliver: must be one of metadata, inline, handle"
+  },
+  "input": {
+    "attachment": "30001",
+    "deliver": "path",
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.attachment.download@1",
+  "requests": []
+}

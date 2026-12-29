@@ -1,0 +1,455 @@
+package state
+
+import (
+	"context"
+	"maps"
+	"slices"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// The Local* methods are the broker's local operator (`kelso-broker connection|ceiling|settings|credential …`,
+// 06 Who can change it). They may widen anything. Each change is logged with source "local" and reported to the
+// gateway in the next StateReport as applied_locally, with the stored object; errors are *ChangeError.
+
+// LocalConnection is `kelso-broker connection add`.
+type LocalConnection struct {
+	Connector          string
+	Major              uint
+	Config             map[string]string // fence-shaping values only
+	Scope              string            // "shared" (default) or "personal"
+	Owner              string            // "usr_…" for personal connections
+	Ceiling            *brokerlocal.Ceiling
+	AllowSharedAccount bool
+	Label              string // reported to the gateway for adoption
+	Preset             string // reported to the gateway as a hint
+}
+
+// LocalAddConnection creates a connection record with a fresh id. The fence and slots are derived from the
+// manifest and config; the ceiling is the operator's (the default creation cap when nil).
+func (s *State) LocalAddConnection(_ context.Context, lc LocalConnection) (brokerlocal.ConnectionRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.ms.Get(lc.Connector, lc.Major)
+	if !ok {
+		return brokerlocal.ConnectionRecord{}, refuse(brokerlocal.CodeManifestUnknown, "")
+	}
+	if err := manifest.CheckConfig(m.Manifest, lc.Config); err != nil {
+		return brokerlocal.ConnectionRecord{}, refuse(brokerlocal.CodeInvalidObject, "config")
+	}
+	fence, err := manifest.ResolveFence(m.Manifest, lc.Config)
+	if err != nil {
+		return brokerlocal.ConnectionRecord{}, refuse(brokerlocal.CodeInvalidObject, "config")
+	}
+	ceiling := brokerlocal.DefaultCreationCap()
+	if lc.Ceiling != nil {
+		ceiling = *lc.Ceiling
+	}
+	scope := lc.Scope
+	if scope == "" {
+		scope = brokerlocal.ScopeShared
+	}
+	if scope == brokerlocal.ScopePersonal && lc.Owner != "" {
+		// The personal binding shows in the ceiling too (14); ceiling.Check enforces it either way.
+		ceiling.RootPrincipals = []string{lc.Owner}
+	}
+	if err := s.fileFieldsAllowed(ceiling); err != nil {
+		return brokerlocal.ConnectionRecord{}, err
+	}
+	rec := brokerlocal.ConnectionRecord{V: brokerlocal.Version, Connector: lc.Connector, Major: lc.Major,
+		Config: maps.Clone(lc.Config), Fence: fence, Slots: manifest.Slots(m.Manifest), Scope: scope, Owner: lc.Owner,
+		Ceiling: ceiling, Status: brokerlocal.StatusActive}
+	if rec.Config == nil {
+		rec.Config = map[string]string{}
+	}
+	if lc.AllowSharedAccount {
+		t := true
+		rec.AllowSharedAccount = &t
+	}
+	err = s.update(func(tx *store.Tx) error {
+		for {
+			rec.ID = newConnectionID()
+			if !tx.IDUsed(rec.ID) {
+				break
+			}
+		}
+		if err := tx.PutRecord(rec); err != nil {
+			return refuse(brokerlocal.CodeInvalidObject, "record")
+		}
+		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindConnection,
+			ID: rec.ID, NewDigest: recordDigest(rec), Outcome: brokerlocal.OutcomeAppliedLocally})
+	})
+	if err != nil {
+		return brokerlocal.ConnectionRecord{}, err
+	}
+	s.queueLocal(KindCreate, rec, lc.Label, lc.Preset)
+	return rec, nil
+}
+
+// queueLocal reports a local record change. Callers hold s.mu.
+func (s *State) queueLocal(k brokerv1.ChangeProposal_Kind, rec brokerlocal.ConnectionRecord, label, preset string) {
+	obj, _ := brokerlocal.Marshal(rec)
+	s.queue(&brokerv1.ChangeOutcome{Status: brokerlocal.OutcomeAppliedLocally, Kind: k, Id: rec.ID, Object: obj,
+		Label: label, Preset: preset})
+}
+
+// LocalEdit is `kelso-broker connection set` and `ceiling apply`: every non-nil field replaces the stored one.
+type LocalEdit struct {
+	Config             map[string]string    // re-derives the fence
+	Ceiling            *brokerlocal.Ceiling // `ceiling apply`
+	Status             *string              // active | disabled
+	Account            *string              // move the account pin ("" removes it); `connection set --account`
+	AllowSharedAccount *bool
+	Scope              *string
+	Owner              *string
+	FileHosts          *[]brokerlocal.FenceEntry // `connection set --file-host`; replaces the ceiling's file_hosts
+}
+
+// LocalEditConnection changes a connection record as the local operator. Moving the account pin, or moving the
+// connection to another instance (a new host in its config), re-keys the account index; a pin on an account another
+// connection holds on that instance needs AllowSharedAccount on this connection.
+func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (brokerlocal.ConnectionRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var next brokerlocal.ConnectionRecord
+	err := s.update(func(tx *store.Tx) error {
+		prev, ok, err := tx.Record(id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return refuse(brokerlocal.CodeInvalidObject, "unknown connection")
+		}
+		next = prev
+		if e.Config != nil {
+			m, ok := s.ms.Get(prev.Connector, prev.Major)
+			if !ok {
+				return refuse(brokerlocal.CodeManifestUnknown, "")
+			}
+			if err := manifest.CheckConfig(m.Manifest, e.Config); err != nil {
+				return refuse(brokerlocal.CodeInvalidObject, "config")
+			}
+			fence, err := manifest.ResolveFence(m.Manifest, e.Config)
+			if err != nil {
+				return refuse(brokerlocal.CodeInvalidObject, "config")
+			}
+			next.Config, next.Fence = maps.Clone(e.Config), fence
+		}
+		if e.Ceiling != nil {
+			next.Ceiling = *e.Ceiling
+		}
+		if e.FileHosts != nil {
+			next.Ceiling.FileHosts = *e.FileHosts
+		}
+		if e.Status != nil {
+			next.Status = *e.Status
+		}
+		if e.Scope != nil {
+			next.Scope = *e.Scope
+		}
+		if e.Owner != nil {
+			next.Owner = *e.Owner
+		}
+		if e.AllowSharedAccount != nil {
+			v := *e.AllowSharedAccount
+			next.AllowSharedAccount = &v
+		}
+		if e.Account != nil {
+			next.Account = *e.Account
+		}
+		if err := s.fileFieldsAllowed(next.Ceiling); err != nil {
+			return err
+		}
+		if e.Ceiling != nil || e.FileHosts != nil {
+			// 27 Locks: the host too stays within a lock until it clears it, so the lock says what it promises.
+			m, err := managementIn(tx)
+			if err != nil {
+				return err
+			}
+			if l, ok := m.Lock(id); ok {
+				if ok, why := brokerlocal.WithinLock(l, next.Ceiling); !ok {
+					return refuse(brokerlocal.CodeCeilingLocked, why+": kelso-broker lock clear "+id+" first")
+				}
+			}
+		}
+		if err := s.rekeyAccount(tx, prev, next); err != nil {
+			return err
+		}
+		if err := tx.PutRecord(next); err != nil {
+			return refuse(brokerlocal.CodeInvalidObject, "record")
+		}
+		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindConnection,
+			ID: id, PrevDigest: recordDigest(prev), NewDigest: recordDigest(next), Outcome: brokerlocal.OutcomeAppliedLocally})
+	})
+	if err != nil {
+		return brokerlocal.ConnectionRecord{}, err
+	}
+	s.queueLocal(KindNarrow, next, "", "")
+	return next, nil
+}
+
+// LocalUpgradeConnection moves a connection to another major of its connector (`connection upgrade`), re-deriving
+// fence and slots. Credentials and the account pin stay; the pin is re-keyed if the new major puts the account on
+// another instance.
+func (s *State) LocalUpgradeConnection(_ context.Context, id string, major uint) (brokerlocal.ConnectionRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var next brokerlocal.ConnectionRecord
+	err := s.update(func(tx *store.Tx) error {
+		prev, ok, err := tx.Record(id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return refuse(brokerlocal.CodeInvalidObject, "unknown connection")
+		}
+		m, ok := s.ms.Get(prev.Connector, major)
+		if !ok {
+			return refuse(brokerlocal.CodeManifestUnknown, "")
+		}
+		fence, err := manifest.ResolveFence(m.Manifest, prev.Config)
+		if err != nil {
+			return refuse(brokerlocal.CodeInvalidObject, "config")
+		}
+		next = prev
+		next.Major, next.Fence, next.Slots = major, fence, manifest.Slots(m.Manifest)
+		if err := s.rekeyAccount(tx, prev, next); err != nil {
+			return err
+		}
+		if err := tx.PutRecord(next); err != nil {
+			return refuse(brokerlocal.CodeInvalidObject, "record")
+		}
+		for _, c := range tx.Credentials(id) {
+			if !slices.Contains(next.Slots, c.Slot) {
+				if _, err := tx.DeleteCredential(id, c.Slot); err != nil {
+					return err
+				}
+			}
+		}
+		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindConnection,
+			ID: id, PrevDigest: recordDigest(prev), NewDigest: recordDigest(next), Outcome: brokerlocal.OutcomeAppliedLocally})
+	})
+	if err != nil {
+		return brokerlocal.ConnectionRecord{}, err
+	}
+	s.queueLocal(KindNarrow, next, "", "")
+	return next, nil
+}
+
+// LocalDeleteConnection deletes a connection record, its credentials and its account index entry. Its id is never
+// reused. The gateway sees it disappear from the next StateReport.
+func (s *State) LocalDeleteConnection(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.update(func(tx *store.Tx) error {
+		prev, ok, err := tx.Record(id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return refuse(brokerlocal.CodeInvalidObject, "unknown connection")
+		}
+		if err := tx.DeleteRecord(id); err != nil {
+			return err
+		}
+		if err := unlockDeleted(tx, id); err != nil { // 27: a deleted connection leaves the locks
+			return err
+		}
+		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindConnection,
+			ID: id, PrevDigest: recordDigest(prev), Outcome: brokerlocal.OutcomeAppliedLocally})
+	})
+	if err != nil {
+		return err
+	}
+	s.queue(&brokerv1.ChangeOutcome{Status: brokerlocal.OutcomeAppliedLocally, Kind: KindNarrow, Id: id})
+	return nil
+}
+
+// LocalApplySettings replaces the broker settings (`settings apply`).
+func (s *State) LocalApplySettings(ctx context.Context, next brokerlocal.BrokerSettings) error {
+	_, err := s.LocalEditSettings(ctx, func(st *brokerlocal.BrokerSettings) bool {
+		*st = next
+		return true
+	})
+	return err
+}
+
+// LocalEditSettings changes the broker settings in place: edit gets the stored settings, inside the state's lock and
+// the store transaction, so no settings change applied in between (an operator's `settings apply`, a narrowing from
+// the gateway) is lost. edit returns false to leave them as they are; LocalEditSettings then reports false and logs
+// nothing. A change is checked, logged and reported to the gateway like LocalApplySettings'.
+func (s *State) LocalEditSettings(_ context.Context, edit func(*brokerlocal.BrokerSettings) bool) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var next brokerlocal.BrokerSettings
+	changed := false
+	err := s.update(func(tx *store.Tx) error {
+		prev, _, err := tx.Settings()
+		if err != nil {
+			return err
+		}
+		pd, _ := brokerlocal.SettingsDigest(prev) // before edit, which may change prev's slices through next
+		next = prev
+		if !edit(&next) {
+			return nil
+		}
+		if err := s.fileFieldsAllowed(next.CreationCap); err != nil {
+			return err
+		}
+		if err := tx.PutSettings(next); err != nil {
+			return refuse(brokerlocal.CodeInvalidObject, "settings")
+		}
+		changed = true
+		nd, _ := brokerlocal.SettingsDigest(next)
+		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindSettings,
+			ID: brokerlocal.SettingsID, PrevDigest: pd.SHA256[:], NewDigest: nd.SHA256[:],
+			Outcome: brokerlocal.OutcomeAppliedLocally})
+	})
+	if err != nil || !changed {
+		return false, err
+	}
+	obj, _ := brokerlocal.Marshal(next)
+	s.queue(&brokerv1.ChangeOutcome{Status: brokerlocal.OutcomeAppliedLocally, Kind: KindSettings,
+		Id: brokerlocal.SettingsID, Object: obj})
+	return true, nil
+}
+
+// LocalSetCredential is `kelso-broker credential set`: a credential typed on the broker host. Slot "app" takes the
+// OAuth client id and secret; other slots run the identity probe like any credential.
+func (s *State) LocalSetCredential(ctx context.Context, c Commit) (Committed, error) {
+	c.Source, c.ChangeID = SourceLocal, ""
+	return s.CommitCredential(ctx, c)
+}
+
+// LocalDeleteCredential destroys the secret in a slot (`credential delete`). The account pin stays.
+func (s *State) LocalDeleteCredential(_ context.Context, con, slot string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var existed bool
+	err := s.update(func(tx *store.Tx) error {
+		rec, ok, err := tx.Record(con)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return refuse(brokerlocal.CodeInvalidObject, "unknown connection")
+		}
+		if existed, err = tx.DeleteCredential(con, slot); err != nil || !existed {
+			return err
+		}
+		d := recordDigest(rec)
+		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindCredential,
+			ID: con, PrevDigest: d, NewDigest: d, Outcome: brokerlocal.OutcomeAppliedLocally})
+	})
+	if err != nil {
+		return err
+	}
+	if !existed {
+		return refuse(brokerlocal.CodeInvalidObject, "no credential in this slot")
+	}
+	s.queue(&brokerv1.ChangeOutcome{Status: brokerlocal.OutcomeAppliedLocally, Kind: KindCredential, Id: con})
+	return nil
+}
+
+// accountInstance is the instance a connection's account ids are numbered in (06 Account pin and the account index):
+// "" when its manifest's fence takes no config, otherwise store.FenceInstance of the fence its config resolves to.
+// It is derived from the config and the manifest, never from the stored fence, which the gateway may narrow.
+func (s *State) accountInstance(r brokerlocal.ConnectionRecord) (string, error) {
+	m, ok := s.ms.Get(r.Connector, r.Major)
+	if !ok {
+		return "", refuse(brokerlocal.CodeManifestUnknown, "")
+	}
+	if !manifest.TakesConfig(m.Manifest) {
+		return "", nil
+	}
+	fence, err := manifest.ResolveFence(m.Manifest, r.Config)
+	if err != nil {
+		return "", refuse(brokerlocal.CodeInvalidObject, "config")
+	}
+	return store.FenceInstance(fence), nil
+}
+
+// rekeyAccount keeps the account index in step with a record change: when the pinned account or the connection's
+// instance changes, the old entry goes and the new one is checked for another holder on the new instance (refused
+// with account_pinned_elsewhere unless next allows sharing) and indexed. An edit that changes neither config,
+// account nor major touches nothing and needs no manifest, so a connection whose manifest isn't loaded can still be
+// disabled or narrowed; when the previous major's manifest is gone, the old entries are found by connection id
+// (UnindexConnection) instead of by a recomputed key, so such a connection can still be upgraded.
+func (s *State) rekeyAccount(tx *store.Tx, prev, next brokerlocal.ConnectionRecord) error {
+	if prev.Account == next.Account && prev.Major == next.Major && maps.Equal(prev.Config, next.Config) {
+		return nil
+	}
+	var newI string
+	if next.Account != "" {
+		var err error
+		if newI, err = s.accountInstance(next); err != nil {
+			return err
+		}
+	}
+	oldI, oldErr := "", error(nil)
+	if prev.Account != "" {
+		oldI, oldErr = s.accountInstance(prev)
+		if oldErr == nil && oldI == newI && prev.Account == next.Account {
+			return nil
+		}
+		if oldErr != nil {
+			if err := tx.UnindexConnection(prev.ID); err != nil {
+				return err
+			}
+		} else if err := tx.UnindexAccountAt(prev.Connector, oldI, prev.Account, prev.ID); err != nil {
+			return err
+		}
+	}
+	if next.Account == "" {
+		return nil
+	}
+	shared := next.AllowSharedAccount != nil && *next.AllowSharedAccount
+	for _, h := range tx.AccountHoldersAt(next.Connector, newI, next.Account) {
+		if h != next.ID && !shared {
+			return refuse(brokerlocal.CodeAccountPinnedElsewhere, h)
+		}
+	}
+	if err := tx.IndexAccountAt(next.Connector, newI, next.Account, next.ID); err != nil {
+		return refuse(brokerlocal.CodeInvalidObject, "account")
+	}
+	return nil
+}
+
+// SetGatewayFileProtocol records the Welcome.file_protocol of the broker's current gateway session.
+func (s *State) SetGatewayFileProtocol(v uint32) { s.gwFileProtocol.Store(v) }
+
+// GatewayFileProtocol is the Welcome.file_protocol of the current gateway session (0 before the first Welcome).
+func (s *State) GatewayFileProtocol() uint32 { return s.gwFileProtocol.Load() }
+
+// gatewayDecodesFiles reports whether the gateway of the current session announced the file protocol.
+func (s *State) gatewayDecodesFiles() bool { return s.gwFileProtocol.Load() >= grant.FileProtocol }
+
+// fileFieldsAllowed refuses a local change whose resulting ceiling carries file fields while the gateway of the
+// current session doesn't announce Welcome.file_protocol: a gateway before file support decodes records strictly, so it
+// couldn't mirror the record, the connection couldn't be adopted, and the gateway's next narrowing, built from its
+// stale copy, would turn files off (25 Broker-local state; upgrade every gateway instance first). Before the first
+// Welcome of a run nothing is announced.
+func (s *State) fileFieldsAllowed(c brokerlocal.Ceiling) error {
+	if !brokerlocal.HasFileFields(c) || s.gatewayDecodesFiles() {
+		return nil
+	}
+	return refuse(brokerlocal.CodeGatewayUpgradeNeeded,
+		"file fields need a gateway that speaks the file protocol (upgrade every gateway instance first, then reconnect)")
+}
+
+// carriesFileFields reports whether a change outcome's object (a connection record or the settings) has file fields.
+func carriesFileFields(o *brokerv1.ChangeOutcome) bool {
+	if len(o.GetObject()) == 0 {
+		return false
+	}
+	if o.GetKind() == KindSettings {
+		st, err := brokerlocal.DecodeSettings(o.GetObject())
+		return err == nil && brokerlocal.HasFileFields(st.CreationCap)
+	}
+	r, err := brokerlocal.DecodeRecord(o.GetObject())
+	return err == nil && brokerlocal.HasFileFields(r.Ceiling)
+}

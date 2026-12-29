@@ -1,0 +1,60 @@
+{
+  "args": {
+    "chat_id": -4001,
+    "text": "Standup moved to 10:30, see 1/2 of the notes at https://example.org/a/b"
+  },
+  "input": {
+    "chat_id": -4001,
+    "text": "Standup moved to 10:30, see 1/2 of the notes at https://example.org/a/b"
+  },
+  "op": "telegram.message.send@1",
+  "outputs": [
+    {
+      "chat": {
+        "id": -4001,
+        "title": "Kelso Board",
+        "type": "group"
+      },
+      "date": "2026-01-15T09:30:00Z",
+      "from": {
+        "bot": true,
+        "id": 7000000001,
+        "name": "Kelso Test",
+        "username": "kelso_test_bot"
+      },
+      "message_id": 2,
+      "text": "Standup moved to 10:30, see 1/2 of the notes at https://example.org/a/b"
+    }
+  ],
+  "preview": {
+    "after": "Standup moved to 10:30, see 1/2 of the notes at https://example.org/a/b",
+    "risk_notes": [
+      "Everyone in the chat sees it, and Telegram notifies them.",
+      "Sent as plain text with link previews off."
+    ],
+    "text": "Send a message to Telegram chat -4001"
+  },
+  "requests": [
+    {
+      "body": {
+        "chat_id": -4001,
+        "link_preview_options": {
+          "is_disabled": true
+        },
+        "text": "Standup moved to 10:30, see 1/2 of the notes at https://example.org/a/b"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.telegram.org/sendMessage"
+    }
+  ],
+  "summary": "Send a message to Telegram chat -4001: \"Standup moved to 10:30, see 1/2 of the notes at https://exa…\"",
+  "targets": {
+    "chat_id": [
+      "-4001"
+    ]
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "args": {
+    "asset": "8800003",
+    "deliver": "handle",
+    "name": "widgets",
+    "owner": "kelso-test"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "the asset's upload isn't complete"
+  },
+  "input": {
+    "asset": "8800003",
+    "deliver": "handle",
+    "name": "widgets",
+    "owner": "kelso-test"
+  },
+  "op": "github.release.asset.download@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/releases/assets/8800003"
+    }
+  ],
+  "summary": "Download release asset 8800003 of kelso-test/widgets",
+  "targets": {
+    "asset": [
+      "8800003"
+    ],
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

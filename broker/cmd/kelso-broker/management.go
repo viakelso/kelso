@@ -1,0 +1,160 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/pkg/brokerlocal"
+)
+
+// Management modes and locks (27 Broker management modes and locks, ADR-0039): how much of this broker the gateway
+// may manage. Only these local commands change them; a running broker reports a change at once and enforces it on
+// every tunnel change.
+
+// modeAllows says what a mode lets the gateway do, for `manage show` and `manage set`.
+var modeAllows = map[string]string{
+	brokerlocal.ModeRemote: "the gateway creates connections within the creation cap (a self-hosted host with an owner " +
+		"confirmation) and puts credentials; it can only narrow ceilings",
+	brokerlocal.ModeConfirmed: "every connection the gateway creates needs an owner's passkey confirmation, which this " +
+		"broker verifies; credentials are put as in remote mode; ceilings only narrow",
+	brokerlocal.ModeLocal: "the gateway may only narrow, disable and re-authorise an account a connection already pins; " +
+		"connections and first credentials are added on this host (kelso-broker connection add, credential set)",
+}
+
+// lockNote is what a lock does, for people.
+const lockNote = "a lock is a maximum ceiling no change from the gateway exceeds; a full lock also keeps the " +
+	"credential as set on this host: the gateway may then only narrow or disable the connection. " +
+	"kelso-broker lock clear <connection> lifts it"
+
+type lockJSON struct {
+	ID        string      `json:"id"`
+	Connector string      `json:"connector,omitempty"`
+	Status    string      `json:"status,omitempty"`
+	Full      bool        `json:"full"`
+	Max       ceilingJSON `json:"max"`
+}
+
+type manageJSON struct {
+	Mode   string     `json:"mode"`
+	Allows string     `json:"allows"`
+	Locks  []lockJSON `json:"locks"`
+	Lock   string     `json:"lock"`
+}
+
+// unreadable turns an unreadable management object into the operator's next step.
+func unreadable(err error) error {
+	if errors.Is(err, state.ErrManagementUnreadable) {
+		return errors.New("the stored management object doesn't decode (damaged, or written by a newer broker); " +
+			"the gateway is held to local mode with every connection fully locked until you run " +
+			"kelso-broker manage reset --mode <remote|confirmed|local>, which also clears every lock")
+	}
+	return err
+}
+
+func manageShow(_ context.Context, a *app, raw json.RawMessage) (any, error) {
+	if err := decode(raw, &struct{}{}); err != nil {
+		return nil, err
+	}
+	m, err := a.state.Management()
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	out := manageJSON{Mode: m.Mode, Allows: modeAllows[m.Mode], Locks: []lockJSON{}, Lock: lockNote}
+	for _, id := range m.LockedIDs() {
+		l := m.Locks[id]
+		j := lockJSON{ID: id, Full: l.Full, Max: ceilingOut(l.Max)}
+		if rec, ok, err := a.state.Record(id); err == nil && ok {
+			j.Connector, j.Status = rec.Connector, rec.Status
+		}
+		out.Locks = append(out.Locks, j)
+	}
+	return out, nil
+}
+
+type modeArgs struct {
+	Mode string `json:"mode"`
+}
+
+func manageSet(_ context.Context, a *app, raw json.RawMessage) (any, error) {
+	var in modeArgs
+	if err := decode(raw, &in); err != nil {
+		return nil, err
+	}
+	if !brokerlocal.ValidMode(in.Mode) {
+		return nil, fmt.Errorf("mode %q: remote, confirmed or local", in.Mode)
+	}
+	changed, err := a.state.SetMode(in.Mode)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	a.notify()
+	if !changed {
+		return fmt.Sprintf("the management mode is already %s: %s", in.Mode, modeAllows[in.Mode]), nil
+	}
+	return fmt.Sprintf("management mode %s: %s", in.Mode, modeAllows[in.Mode]), nil
+}
+
+func manageReset(_ context.Context, a *app, raw json.RawMessage) (any, error) {
+	var in modeArgs
+	if err := decode(raw, &in); err != nil {
+		return nil, err
+	}
+	if err := a.state.ResetManagement(in.Mode); err != nil {
+		return nil, err
+	}
+	a.notify()
+	return fmt.Sprintf("management reset: mode %s, no locks: %s", in.Mode, modeAllows[in.Mode]), nil
+}
+
+type lockArgs struct {
+	Connection string `json:"connection"`
+	Access     string `json:"access,omitempty"`
+	Raw        string `json:"raw,omitempty"`
+	MCP        string `json:"mcp,omitempty"`
+	Full       bool   `json:"full,omitempty"`
+}
+
+func lockSet(_ context.Context, a *app, raw json.RawMessage) (any, error) {
+	var in lockArgs
+	if err := decode(raw, &in); err != nil {
+		return nil, err
+	}
+	if in.Connection == "" {
+		return nil, errors.New("a connection id is required")
+	}
+	l, changed, err := a.state.SetLock(in.Connection, state.LockOptions{Access: in.Access, Raw: in.Raw, MCP: in.MCP, Full: in.Full})
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	a.notify()
+	what := fmt.Sprintf("at most access %s, raw %s, mcp %s", l.Max.Access, l.Max.Raw, l.Max.MCP)
+	if l.Full {
+		what += ", the credential as set here (full)"
+	}
+	if !changed {
+		return fmt.Sprintf("connection %s was locked so already: %s", in.Connection, what), nil
+	}
+	return fmt.Sprintf("connection %s is locked: %s. %s", in.Connection, what, lockNote), nil
+}
+
+func lockClear(_ context.Context, a *app, raw json.RawMessage) (any, error) {
+	var in connectionArgs
+	if err := decode(raw, &in); err != nil {
+		return nil, err
+	}
+	if in.Connection == "" {
+		return nil, errors.New("a connection id is required")
+	}
+	changed, err := a.state.ClearLock(in.Connection)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	a.notify()
+	if !changed {
+		return fmt.Sprintf("connection %s was not locked", in.Connection), nil
+	}
+	return fmt.Sprintf("connection %s is unlocked: the broker's management mode applies to it again", in.Connection), nil
+}

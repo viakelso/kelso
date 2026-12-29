@@ -1,0 +1,73 @@
+{
+  "args": {
+    "add": [
+      "00000000-0000-4000-8005-000000000004"
+    ],
+    "issue": "ENG-1"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "entity not found",
+    "status": 200
+  },
+  "input": {
+    "add": [
+      "00000000-0000-4000-8005-000000000004"
+    ],
+    "issue": "ENG-1"
+  },
+  "op": "linear.issue.labels.update@1",
+  "preview": {
+    "risk_notes": [
+      "Linear notifies the issue's subscribers of the change."
+    ],
+    "text": "On Linear issue ENG-1: add the labels 00000000-0000-4000-8005-000000000004"
+  },
+  "requests": [
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "ENG-1"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "IssueSetLabels",
+        "query": "mutation IssueSetLabels($id: String!, $add: [String!], $remove: [String!]) {\nissueUpdate(id: $id, input: {addedLabelIds: $add, removedLabelIds: $remove}) { success issue { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } } }",
+        "variables": {
+          "add": [
+            "00000000-0000-4000-8005-000000000004"
+          ],
+          "id": "00000000-0000-4000-8006-000000000001"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Change labels of Linear issue ENG-1: add 00000000-0000-4000-8005-000000000004, remove –",
+  "targets": {
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

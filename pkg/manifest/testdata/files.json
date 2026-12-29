@@ -1,0 +1,30 @@
+{
+  "id": "chat",
+  "version": "1.0.0",
+  "contract": 1,
+  "auth": {"variants": [{"id": "token", "kind": "bearer", "header": {"name": "Authorization", "scheme": "Bearer"}}]},
+  "account": {"probe": {"method": "POST", "path": "/auth.test"}, "id": ["/team_id", "/user_id"]},
+  "fence": {"default": ["https://chat.example/api/"]},
+  "files": {
+    "hosts": [
+      {"id": "chat-files", "host": "files.chat.example", "cred": "inject", "note": "the service's own file host"},
+      {"id": "storage", "host": "objects.storage.example", "path_prefix": "/bucket/", "cred": "none"}
+    ],
+    "max_hops": 1,
+    "max_bytes": 26214400
+  },
+  "ops": [
+    {"id": "chat.file.info", "version": 1, "kind": "read", "risk": 1, "effects": [],
+     "routes": [{"method": "GET", "path": "/files.info"}]},
+    {"id": "chat.file.download", "version": 1, "kind": "read", "risk": 1, "effects": [], "flow": ["untrusted_content"],
+     "transfer": "download", "reads": ["chat.file.info"],
+     "routes": [{"method": "GET", "path": "/files-pri/{file_ref}/download/{name+}", "host": "chat-files", "file": true}],
+     "bind": ["file_ref", "name"],
+     "file": {"binding": "metadata", "name": "/file/name", "size": "/file/size", "type": "/file/mimetype",
+              "author": "/file/user", "version": "/file/updated"}},
+    {"id": "chat.export.download", "version": 1, "kind": "read", "risk": 1, "effects": [],
+     "transfer": {"download": "json_base64", "pointer": "/data"}, "reads": ["chat.file.info"],
+     "routes": [{"method": "GET", "path": "/exports/{id}", "file": true, "query": "signed"}], "bind": ["id"],
+     "file": {"binding": "route"}}
+  ]
+}

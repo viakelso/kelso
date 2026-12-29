@@ -1,0 +1,107 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "thread_ts": "1768469400.000100"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "thread_ts": "1768469400.000100"
+  },
+  "op": "slack.files.upload@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "files": [
+        {
+          "file_id": "F0UPLOAD0003",
+          "title": "a.log"
+        },
+        {
+          "file_id": "F0UPLOAD0004",
+          "title": "b.log"
+        }
+      ],
+      "thread_ts": "1768469400.000100"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Every member of the conversation can download the files, and Slack notifies those the comment mentions."
+    ],
+    "text": "Share 2 files in Slack channel C0KELSOGEN, in the thread of message 1768469400.000100:\n\"a.log\" (2 bytes, text/plain)\n\"b.log\" (2 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/files.getUploadURLExternal?filename=a.log&length=2"
+    },
+    {
+      "body": "a\n",
+      "header": {
+        "Content-Type": "text/plain"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://files.slack.com/upload/v1/CwABAAAAXAoAAZ0003-kelso-signed-canary-7f3a"
+    },
+    {
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/files.getUploadURLExternal?filename=b.log&length=2"
+    },
+    {
+      "body": "b\n",
+      "header": {
+        "Content-Type": "text/plain"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://files.slack.com/upload/v1/CwABAAAAXAoAAZ0004-kelso-signed-canary-7f3a"
+    },
+    {
+      "body": {
+        "channel_id": "C0KELSOGEN",
+        "files": [
+          {
+            "id": "F0UPLOAD0003",
+            "title": "a.log"
+          },
+          {
+            "id": "F0UPLOAD0004",
+            "title": "b.log"
+          }
+        ],
+        "thread_ts": "1768469400.000100"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/files.completeUploadExternal"
+    }
+  ],
+  "summary": "Share files in Slack channel C0KELSOGEN",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

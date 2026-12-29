@@ -1,0 +1,32 @@
+{
+  "args": {
+    "channel": "C0KELSOFIN",
+    "fields": "full"
+  },
+  "input": {
+    "channel": "C0KELSOFIN",
+    "fields": "full"
+  },
+  "op": "slack.channel.get@1",
+  "outputs": [
+    {
+      "id": "C0KELSOFIN",
+      "is_member": true,
+      "kind": "private",
+      "name": "finance"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.info?channel=C0KELSOFIN"
+    }
+  ],
+  "summary": "Read Slack channel C0KELSOFIN",
+  "targets": {
+    "channel": [
+      "C0KELSOFIN"
+    ]
+  }
+}

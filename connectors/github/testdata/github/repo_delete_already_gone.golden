@@ -1,0 +1,23 @@
+{
+  "error": {
+    "class": "target_unresolved",
+    "kind": "kit",
+    "message": "target repo_id could not be resolved"
+  },
+  "input": {
+    "name": "nope",
+    "owner": "kelso-test"
+  },
+  "op": "github.repo.delete@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 404,
+      "url": "https://api.github.com/repos/kelso-test/nope"
+    }
+  ]
+}

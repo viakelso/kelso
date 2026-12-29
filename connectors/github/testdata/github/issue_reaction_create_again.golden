@@ -1,0 +1,68 @@
+{
+  "args": {
+    "content": "+1",
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "input": {
+    "content": "+1",
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.reaction.create@1",
+  "outputs": [
+    {
+      "author": "kelso-octo",
+      "content": "+1",
+      "existed": true,
+      "id": 9000004
+    }
+  ],
+  "preview": {
+    "text": "React +1 to kelso-test/widgets#1."
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets"
+    },
+    {
+      "body": {
+        "content": "+1"
+      },
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues/1/reactions"
+    }
+  ],
+  "summary": "React +1 to kelso-test/widgets#1",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "number": [
+      "1"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ],
+    "repo_id": [
+      "7710001"
+    ]
+  }
+}

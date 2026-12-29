@@ -1,0 +1,72 @@
+# 2026/12/06 21:16:03.458048 [TestLockNeverWithholds] [rapid] draw items: 1
+# 2026/12/06 21:16:03.458052 [TestLockNeverWithholds] [rapid] draw words: []string{"pin 9876"}
+# 2026/12/06 21:16:03.458058 [TestLockNeverWithholds] [rapid] draw subject: []string{}
+# 2026/12/06 21:16:03.458059 [TestLockNeverWithholds] [rapid] draw from: "alice@corp.example"
+# 2026/12/06 21:16:03.458060 [TestLockNeverWithholds] [rapid] draw label: "inbox"
+# 2026/12/06 21:16:03.458138 [TestLockNeverWithholds] [rapid] draw r: 3
+# 2026/12/06 21:16:03.458139 [TestLockNeverWithholds] [rapid] draw r0-kind: 0
+# 2026/12/06 21:16:03.458140 [TestLockNeverWithholds] [rapid] draw r0-det: "email"
+# 2026/12/06 21:16:03.458141 [TestLockNeverWithholds] [rapid] draw r0-and-from: false
+# 2026/12/06 21:16:03.458142 [TestLockNeverWithholds] [rapid] draw r0-action: "drop"
+# 2026/12/06 21:16:03.458143 [TestLockNeverWithholds] [rapid] draw r0-unit: ""
+# 2026/12/06 21:16:03.458144 [TestLockNeverWithholds] [rapid] draw r0-kindonly: false
+# 2026/12/06 21:16:03.458145 [TestLockNeverWithholds] [rapid] draw r1-kind: 4
+# 2026/12/06 21:16:03.458145 [TestLockNeverWithholds] [rapid] draw r1-and-from: false
+# 2026/12/06 21:16:03.458148 [TestLockNeverWithholds] [rapid] draw r1-action: "drop"
+# 2026/12/06 21:16:03.458149 [TestLockNeverWithholds] [rapid] draw r1-unit: ""
+# 2026/12/06 21:16:03.458150 [TestLockNeverWithholds] [rapid] draw r1-kindonly: false
+# 2026/12/06 21:16:03.458150 [TestLockNeverWithholds] [rapid] draw r2-kind: 3
+# 2026/12/06 21:16:03.458152 [TestLockNeverWithholds] [rapid] draw r2-path: "items"
+# 2026/12/06 21:16:03.458152 [TestLockNeverWithholds] [rapid] draw r2-and-from: false
+# 2026/12/06 21:16:03.458153 [TestLockNeverWithholds] [rapid] draw r2-action: "withhold"
+# 2026/12/06 21:16:03.458154 [TestLockNeverWithholds] [rapid] draw r2-unit: ""
+# 2026/12/06 21:16:03.458154 [TestLockNeverWithholds] [rapid] draw r2-kindonly: false
+# 2026/12/06 21:16:03.458209 [TestLockNeverWithholds] "pin 9876", which the lock removes, was withheld at items (r2)
+# 
+v0.4.8#14581168797344510357
+0x0
+0x0
+0x0
+0x8000000000000
+0x9867f1f40f739
+0x9
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x38e38e38e38e4
+0x3
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x6b74f03291620
+0x4
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x38e38e38e38e4
+0x3
+0x38e38e38e38e4
+0x3
+0x0
+0x0
+0x1
+0x0
+0x0
+0x0

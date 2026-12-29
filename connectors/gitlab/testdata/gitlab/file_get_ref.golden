@@ -1,0 +1,42 @@
+{
+  "args": {
+    "path": "docs/guide.md",
+    "project": 42,
+    "ref": "release/1.0"
+  },
+  "input": {
+    "path": "docs/guide.md",
+    "project": 42,
+    "ref": "release/1.0"
+  },
+  "op": "gitlab.file.get@1",
+  "outputs": [
+    {
+      "blob_id": "3f9290957532dfb10ebc198de11df2746dd283a6",
+      "commit": "2d29906f6822416169d194a40844f69a4b1cdc80",
+      "mode": "100644",
+      "name": "guide.md",
+      "path": "docs/guide.md",
+      "project_id": 42,
+      "ref": "release/1.0"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/repository/branches?per_page=100&search=%5Erelease%2F1.0%24"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/repository/tree?page=1&path=docs&per_page=100&ref=2d29906f6822416169d194a40844f69a4b1cdc80"
+    }
+  ],
+  "summary": "Read file docs/guide.md of project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

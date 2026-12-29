@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.channel_id: does not match the pattern ^[a-z0-9]{26}$"
+  },
+  "input": {
+    "channel_id": "KELSOCHAN00000000000000001"
+  },
+  "op": "mattermost.channel.get@1",
+  "requests": []
+}

@@ -1,0 +1,17 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.labels[0]: does not match the pattern ^[^\\x00-\\x1f\\x7f]+$"
+  },
+  "input": {
+    "labels": [
+      "ok\nAssignees: root"
+    ],
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.label.add@1",
+  "requests": []
+}

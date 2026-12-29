@@ -1,0 +1,68 @@
+{
+  "args": {
+    "emoji": "+1",
+    "issue": "ENG-1"
+  },
+  "input": {
+    "emoji": "+1",
+    "issue": "ENG-1"
+  },
+  "op": "linear.reaction.create@1",
+  "outputs": [
+    {
+      "emoji": "+1",
+      "id": "00000000-0000-4000-8008-00000000006c",
+      "issue": "ENG-1"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "The reaction shows your name to everyone who can see the issue."
+    ],
+    "text": "React with :+1: to Linear issue ENG-1"
+  },
+  "requests": [
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "ENG-1"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "ReactionCreate",
+        "query": "mutation ReactionCreate($emoji: String!, $issue: String, $comment: String) {\nreactionCreate(input: {emoji: $emoji, issueId: $issue, commentId: $comment}) { success reaction { id emoji } } }",
+        "variables": {
+          "emoji": "+1",
+          "issue": "00000000-0000-4000-8006-000000000001"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "React :+1: on Linear issue ENG-1 (comment –)",
+  "targets": {
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "args": {
+    "fields": "full",
+    "project": 42,
+    "state": "closed"
+  },
+  "input": {
+    "fields": "full",
+    "project": 42,
+    "state": "closed"
+  },
+  "op": "gitlab.issue.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "assignees": [],
+          "author": "kelso-gl",
+          "description": "Fails one run in twenty.",
+          "id": 5003,
+          "iid": 3,
+          "labels": [
+            "ci"
+          ],
+          "notes": 0,
+          "project_id": 42,
+          "state": "closed",
+          "title": "Flaky upload test",
+          "updated_at": "2026-01-09T16:00:00.000Z",
+          "url": "https://gitlab.com/kelso-test/widgets/-/issues/3"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/issues?per_page=20&sort=desc&state=closed"
+    }
+  ],
+  "summary": "List GitLab issues (project 42, involvement –)",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "description": "Watch frame hashes (pkg/watchwire; tunnel.proto WatchBatch.batch_hash and PollSummary.receipts_hash). batch_hash = SHA-256(\"kelso-batch-v1\" || lp(cursor_after) || u32(count) || lp(page)... || gap byte); receipts_hash = SHA-256(\"kelso-receipts-v1\" || u32(count) || lp(receipt)...); lp = 4-byte big-endian length then the bytes. All binary values are hex; preimage is what is hashed.",
+  "batches": [
+    {
+      "name": "empty",
+      "cursor_after": "",
+      "pages": [],
+      "gap": false,
+      "preimage": "6b656c736f2d62617463682d7631000000000000000000",
+      "batch_hash": "3b2f212b3b9034e000a1dd19544442bc0813e0ca2484a0bc22afef48db690628"
+    },
+    {
+      "name": "one page",
+      "cursor_after": "7b2273696e6365223a22323032362d31322d30365430393a31323a30335a227d",
+      "pages": [
+        "5b7b226964223a317d5d"
+      ],
+      "gap": false,
+      "preimage": "6b656c736f2d62617463682d7631000000207b2273696e6365223a22323032362d31322d30365430393a31323a30335a227d000000010000000a5b7b226964223a317d5d00",
+      "batch_hash": "9bfb1088d39d33ff7bb5253f68be7bc297e973bb0ff31618b08e77cd0db2bd09"
+    },
+    {
+      "name": "two pages with gap",
+      "cursor_after": "746f6b2d32",
+      "pages": [
+        "5b7b226964223a317d5d",
+        "5b7b226964223a327d5d"
+      ],
+      "gap": true,
+      "preimage": "6b656c736f2d62617463682d763100000005746f6b2d32000000020000000a5b7b226964223a317d5d0000000a5b7b226964223a327d5d01",
+      "batch_hash": "bc9eb23969042a05e9c604ab7aef9586ef1ad607db1e68b67956db05fb66e930"
+    },
+    {
+      "name": "empty page differs from no page",
+      "cursor_after": "746f6b2d32",
+      "pages": [
+        ""
+      ],
+      "gap": false,
+      "preimage": "6b656c736f2d62617463682d763100000005746f6b2d32000000010000000000",
+      "batch_hash": "9bb3331d0059e2709dae278d95feccbe00543f108fe056ce9961e0667fe2bee0"
+    }
+  ],
+  "receipts": [
+    {
+      "name": "none",
+      "receipts": [],
+      "preimage": "6b656c736f2d72656365697074732d763100000000",
+      "receipts_hash": "642752e613e5a67554528514fe7a3bc2bb09bfa300b5693a47ba73e1966327b8"
+    },
+    {
+      "name": "two",
+      "receipts": [
+        "d28401",
+        "d28402"
+      ],
+      "preimage": "6b656c736f2d72656365697074732d76310000000200000003d2840100000003d28402",
+      "receipts_hash": "b8bb50449030eef6353167caa919bf2a916357019dcc0dce84dc47edea34a6d9"
+    }
+  ]
+}

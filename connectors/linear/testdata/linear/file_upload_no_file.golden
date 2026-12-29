@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.file: is required"
+  },
+  "input": {
+    "issue": "ENG-1"
+  },
+  "op": "linear.file.upload@1",
+  "requests": []
+}

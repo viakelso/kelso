@@ -1,0 +1,45 @@
+{
+  "args": {
+    "fields": {
+      "milestone_id": 7399
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "iid": 3,
+    "project": 42
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.fields.milestone_id: the project has no milestone with id 7399"
+  },
+  "input": {
+    "fields": {
+      "milestone_id": 7399
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "iid": 3,
+    "project": 42
+  },
+  "op": "gitlab.issue.update@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/3"
+    },
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://gitlab.com/api/v4/projects/42/milestones/7399"
+    }
+  ],
+  "summary": "Update fields of issue #3 of GitLab project 42 (if unchanged since 2026-01-15T09:30:00.000Z)",
+  "targets": {
+    "iid": [
+      "3"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

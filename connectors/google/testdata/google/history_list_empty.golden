@@ -1,0 +1,31 @@
+{
+  "args": {
+    "label": "inbox",
+    "start_history_id": "424242"
+  },
+  "input": {
+    "label": "inbox",
+    "start_history_id": "424242"
+  },
+  "op": "google.history.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "history_id": "424248",
+      "items": []
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/history?historyTypes=messageAdded&labelId=INBOX&maxResults=100&startHistoryId=424242"
+    }
+  ],
+  "summary": "List mail added in work after history id 424242 with label inbox",
+  "targets": {
+    "label": [
+      "INBOX"
+    ]
+  }
+}

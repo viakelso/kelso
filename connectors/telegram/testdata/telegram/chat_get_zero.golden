@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "target_unresolved",
+    "kind": "kit",
+    "message": "target chat_id could not be resolved"
+  },
+  "input": {
+    "chat_id": 0
+  },
+  "op": "telegram.chat.get@1",
+  "requests": []
+}

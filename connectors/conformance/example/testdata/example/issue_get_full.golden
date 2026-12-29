@@ -1,0 +1,47 @@
+{
+  "args": {
+    "fields": "full",
+    "number": 3,
+    "owner": "kelso-test",
+    "repo": "widgets"
+  },
+  "input": {
+    "fields": "full",
+    "number": 3,
+    "owner": "kelso-test",
+    "repo": "widgets"
+  },
+  "op": "example.issue.get@1",
+  "outputs": [
+    {
+      "author": "kelso-octo",
+      "body": "Retries uploads three times with backoff.",
+      "number": 3,
+      "state": "open",
+      "title": "Add retry to the uploader",
+      "url": "https://github.com/kelso-test/widgets/issues/3"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues/3"
+    }
+  ],
+  "summary": "Read issue kelso-test/widgets#3",
+  "targets": {
+    "number": [
+      "3"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "widgets"
+    ]
+  }
+}

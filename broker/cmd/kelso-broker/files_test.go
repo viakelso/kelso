@@ -1,0 +1,329 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+
+	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/conformance/fakes"
+)
+
+// testFilesManifests have file downloads (test manifests, not the real connectors'): filesvc with an inject host and a
+// cred: none host, and selfhost whose fence and inject file host both take config.
+var testFilesManifests = []string{
+	`{"id":"filesvc","version":"1.0.0","contract":1,
+ "auth":{"variants":[{"id":"pat","kind":"bearer","header":{"name":"Authorization","scheme":"Bearer"}}]},
+ "account":{"id":"/id","probe":{"method":"GET","path":"/user"}},
+ "fence":{"default":["https://api.filesvc.test/"]},
+ "files":{"hosts":[
+   {"id":"media","host":"media.filesvc.test","cred":"inject","note":"the service's own media host"},
+   {"id":"store","host":"blob.storage.test","cred":"none"}]},
+ "ops":[
+  {"id":"filesvc.meta.get","version":1,"kind":"read","risk":1,"effects":[],"routes":[{"method":"GET","path":"/meta/{id}"}]},
+  {"id":"filesvc.file.download","version":1,"kind":"read","risk":1,"effects":[],"transfer":"download",
+   "reads":["filesvc.meta.get"],"routes":[{"method":"GET","path":"/files/{id}/content","file":true}],"bind":["id"],
+   "file":{"binding":"route"}},
+  {"id":"filesvc.blob.download","version":1,"kind":"read","risk":1,"effects":[],"transfer":"download",
+   "reads":["filesvc.meta.get"],"routes":[{"method":"GET","path":"/blob/{name+}","host":"media","file":true}],
+   "bind":["name"],"file":{"binding":"metadata"}}]}`,
+	`{"id":"selfhost","version":"1.0.0","contract":1,
+ "auth":{"variants":[{"id":"pat","kind":"bearer","header":{"name":"Authorization","scheme":"Bearer"}}]},
+ "account":{"id":"/id","probe":{"method":"GET","path":"/user"}},
+ "config":[
+  {"name":"host","description":"The server's host name.","pattern":"^[a-z0-9.-]+$"},
+  {"name":"files","description":"The server's file host name.","pattern":"^[a-z0-9.-]+$"}],
+ "fence":{"default":["https://{config.host}/api/"]},
+ "files":{"hosts":[{"id":"media","host":"{config.files}","cred":"inject","note":"the server's own file host"}]},
+ "ops":[
+  {"id":"selfhost.meta.get","version":1,"kind":"read","risk":1,"effects":[],"routes":[{"method":"GET","path":"/meta/{id}"}]},
+  {"id":"selfhost.file.download","version":1,"kind":"read","risk":1,"effects":[],"transfer":"download",
+   "reads":["selfhost.meta.get"],"routes":[{"method":"GET","path":"/f/{name+}","host":"media","file":true}],
+   "bind":["name"],"file":{"binding":"metadata"}}]}`,
+}
+
+// newFilesHost is newHost with the file manifests loaded too, joined and running against a gateway that announces
+// file protocol fp; it returns once the broker has the gateway's Welcome.
+func newFilesHost(t *testing.T, fp uint32) (*host, *app) {
+	t.Helper()
+	h := newHost(t)
+	var src []state.ManifestSource
+	for _, id := range fakes.ManifestIDs {
+		m, err := fakes.Manifest(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(m)
+		src = append(src, state.ManifestSource{JSON: b})
+	}
+	for _, m := range testFilesManifests {
+		src = append(src, state.ManifestSource{JSON: []byte(m)})
+	}
+	ms, err := state.NewManifests(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.opts.manifests = ms
+	h.gw.FileProtocol = fp
+	h.join()
+	a, _ := h.run()
+	waitFor(t, "the gateway's Welcome", func() bool { return a.state.GatewayFileProtocol() == fp && a.client.Connected() })
+	if fp >= grant.FileProtocol {
+		waitFor(t, "the join cap's file fields", func() bool {
+			st, err := a.state.Settings()
+			return err == nil && brokerlocal.HasFileFields(st.CreationCap)
+		})
+	}
+	return h, a
+}
+
+// waitFor polls cond for up to 10 s.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !cond(); {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func (h *host) addConnection(args ...string) recordJSON {
+	h.t.Helper()
+	var rec recordJSON
+	if err := json.Unmarshal([]byte(h.ok("", append([]string{"connection", "add"}, args...)...)), &rec); err != nil {
+		h.t.Fatal(err)
+	}
+	return rec
+}
+
+func (h *host) fails(want string, stdin string, args ...string) {
+	h.t.Helper()
+	_, errs, code := h.cmd(stdin, args...)
+	if code == 0 || !strings.Contains(errs, want) {
+		h.t.Fatalf("kelso-broker %s: exit %d, stderr %q; want an error with %q", strings.Join(args, " "), code, errs, want)
+	}
+}
+
+// `ceiling apply` with files: read lists the file hosts it accepts and the read ops downloads need; files on a
+// connection with concurrency below 2 are refused; `ceiling show` round-trips the file fields.
+func TestCeilingApplyFiles(t *testing.T) {
+	h, _ := newFilesHost(t, grant.FileProtocol)
+	con := h.addConnection("--connector", "filesvc").ID
+
+	h.fails("concurrency of at least 2",
+		`{"access":"read","ops":["filesvc.*"],"raw":"deny","mcp":"deny","rate":{"rps":5,"burst":20,"concurrency":1},"files":"read"}`,
+		"ceiling", "apply", "--connection", con)
+
+	out := h.ok(`{"access":"read","ops":["filesvc.file.*","filesvc.blob.download"],"raw":"deny","mcp":"deny",
+		"rate":{"rps":5,"burst":20,"concurrency":4},"files":"read","max_file_bytes":1048576,
+		"file_hosts":[{"scheme":"https","host":"cdn.mirror.test","path_prefix":"/"}]}`,
+		"ceiling", "apply", "--connection", con)
+	var got ceilingAppliedJSON
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Files != "read" || got.MaxFileBytes == nil || *got.MaxFileBytes != 1<<20 || len(got.FileHosts) != 1 {
+		t.Fatalf("ceiling %+v", got.ceilingJSON)
+	}
+	want := map[string]fileHostJSON{
+		"https://media.filesvc.test/": {ID: "media", Credential: true, Source: "manifest", FirstHop: true},
+		"https://blob.storage.test/":  {ID: "store", Source: "manifest"},
+		"https://cdn.mirror.test/":    {Source: "local"},
+	}
+	if len(got.FileHostsAccepted) != len(want) {
+		t.Fatalf("accepted %+v", got.FileHostsAccepted)
+	}
+	for _, f := range got.FileHostsAccepted {
+		w, ok := want[f.URL]
+		if !ok || f.ID != w.ID || f.Credential != w.Credential || f.Source != w.Source || f.FirstHop != w.FirstHop {
+			t.Errorf("accepted %+v", f)
+		}
+	}
+	for _, s := range []string{"filesvc.meta.get", "a minor version may add hosts that receive no credential"} {
+		if !strings.Contains(got.Notice, s) {
+			t.Errorf("notice %q lacks %q", got.Notice, s)
+		}
+	}
+
+	var shown ceilingJSON
+	if err := json.Unmarshal([]byte(h.ok("", "ceiling", "show", "--connection", con)), &shown); err != nil {
+		t.Fatal(err)
+	}
+	if shown.Files != "read" || shown.MaxFileBytes == nil || len(shown.FileHosts) != 1 || shown.FileHosts[0].Host != "cdn.mirror.test" {
+		t.Fatalf("show %+v", shown)
+	}
+
+	// `status` lists the file hosts in force on the connections that allow downloads.
+	var st statusJSON
+	if err := json.Unmarshal([]byte(h.ok("", "status")), &st); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Files) != 1 || st.Files[0].Connection != con || st.Files[0].Manifest != "1.0.0" || len(st.Files[0].FileHosts) != 3 {
+		t.Fatalf("status files %+v", st.Files)
+	}
+
+	// files: read without max_file_bytes keeps it absent (the manifest's limit) and says that is wider than the cap.
+	out = h.ok(`{"access":"read","ops":["filesvc.*"],"raw":"deny","mcp":"deny","rate":{"rps":5,"burst":20,"concurrency":4},"files":"read"}`,
+		"ceiling", "apply", "--connection", con)
+	got = ceilingAppliedJSON{}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.MaxFileBytes != nil || !strings.Contains(got.Notice, "wider than the creation cap's") {
+		t.Fatalf("max_file_bytes absent: %+v %q", got.MaxFileBytes, got.Notice)
+	}
+
+	// With files off the answer is the plain ceiling.
+	out = h.ok(`{"access":"read","ops":["filesvc.*"],"raw":"deny","mcp":"deny","rate":{"rps":5,"burst":20,"concurrency":1},"files":"deny"}`,
+		"ceiling", "apply", "--connection", con)
+	if strings.Contains(out, "file_hosts_accepted") || strings.Contains(out, "notice") {
+		t.Fatalf("files off: %s", out)
+	}
+	// Without files (read) and a concurrency of 1 the ceiling is stored, and the answer says downloads need 2.
+	out = h.ok(`{"access":"read","ops":["filesvc.*"],"raw":"deny","mcp":"deny","rate":{"rps":5,"burst":20,"concurrency":1}}`,
+		"ceiling", "apply", "--connection", con)
+	if !strings.Contains(out, "rate.concurrency of at least 2") {
+		t.Fatalf("files absent, concurrency 1: %s", out)
+	}
+	// Without files and a concurrency of 4 downloads are on: the answer lists the hosts it accepts.
+	out = h.ok(`{"access":"read","ops":["filesvc.*"],"raw":"deny","mcp":"deny","rate":{"rps":5,"burst":20,"concurrency":4}}`,
+		"ceiling", "apply", "--connection", con)
+	if !strings.Contains(out, "file_hosts_accepted") {
+		t.Fatalf("files absent: %s", out)
+	}
+}
+
+// `connection set --file-host` sets the record's extra file hosts, "-" clears them, and a bad URL is refused.
+func TestConnectionSetFileHost(t *testing.T) {
+	h, _ := newFilesHost(t, grant.FileProtocol)
+	con := h.addConnection("--connector", "filesvc").ID
+	set := func(args ...string) recordJSON {
+		t.Helper()
+		var rec recordJSON
+		if err := json.Unmarshal([]byte(h.ok("", append([]string{"connection", "set", con}, args...)...)), &rec); err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	rec := set("--file-host", "https://objects.corp.test/bucket/", "--file-host", "https://cdn.corp.test:8443/")
+	fh := rec.Ceiling.FileHosts
+	if len(fh) != 2 || fh[0].Host != "objects.corp.test" || fh[0].PathPrefix != "/bucket/" || fh[1].Port == nil || *fh[1].Port != 8443 {
+		t.Fatalf("file hosts %+v", fh)
+	}
+	if rec = set("--file-host", "-"); len(rec.Ceiling.FileHosts) != 0 {
+		t.Fatalf("not cleared: %+v", rec.Ceiling.FileHosts)
+	}
+	// A bad --file-host is refused before anything is saved.
+	h.fails("--file-host", "", "connection", "set", con, "--status", "disabled", "--file-host", "http://objects.corp.test/")
+	if rec = set(); rec.Status != "active" {
+		t.Fatalf("status saved with a refused --file-host: %s", rec.Status)
+	}
+	for _, bad := range []string{"http://objects.corp.test/", "https://objects.corp.test/x", "https://u:p@objects.corp.test/",
+		"https://objects.corp.test/?a=b", "objects.corp.test"} {
+		h.fails("--file-host", "", "connection", "set", con, "--file-host", bad)
+	}
+	many := []string{"connection", "set", con}
+	for i := range 17 {
+		many = append(many, "--file-host", "https://h"+strings.Repeat("x", i+1)+".corp.test/")
+	}
+	h.fails("at most", "", many...)
+}
+
+// `connection add` refuses a self-hosted connector whose inject file host, filled from config, is on another
+// registrable domain than the fence (lint can't check placeholders).
+func TestConnectionAddInjectDomain(t *testing.T) {
+	h, _ := newFilesHost(t, grant.FileProtocol)
+	h.fails("files_inject_domain", "", "connection", "add", "--connector", "selfhost",
+		"--config", "host=chat.corp.example", "--config", "files=files.attacker.example")
+	rec := h.addConnection("--connector", "selfhost", "--config", "host=chat.corp.example", "--config", "files=files.corp.example")
+	if rec.Connector != "selfhost" {
+		t.Fatalf("record %+v", rec)
+	}
+	// `connection set --config` reruns the check: the file host can't move to a foreign domain afterwards.
+	h.fails("files_inject_domain", "", "connection", "set", rec.ID,
+		"--config", "host=chat.corp.example", "--config", "files=files.attacker.example")
+	var got recordJSON
+	if err := json.Unmarshal([]byte(h.ok("", "connection", "set", rec.ID,
+		"--config", "host=chat.corp.example", "--config", "files=media.corp.example")), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Config["files"] != "media.corp.example" {
+		t.Fatalf("config %v", got.Config)
+	}
+}
+
+// A broker set up with file support writes the join cap's file fields (files: read, 25 MiB) into its creation cap at
+// the first Welcome with file_protocol 1, and only then.
+func TestJoinCapFilesAfterWelcome(t *testing.T) {
+	h, a := newFilesHost(t, grant.FileProtocol)
+	waitFor(t, "the join cap's file fields", func() bool {
+		st, err := a.state.Settings()
+		return err == nil && st.CreationCap.Files == brokerlocal.TierRead && st.CreationCap.MaxFileBytes != nil &&
+			*st.CreationCap.MaxFileBytes == 25<<20
+	})
+	waitFor(t, "the config to drop files_cap_pending", func() bool {
+		cfg, err := loadConfig(h.dir)
+		return err == nil && !cfg.FilesCapPending
+	})
+	var st statusJSON
+	if err := json.Unmarshal([]byte(h.ok("", "status")), &st); err != nil || st.GatewayFileProtocol != grant.FileProtocol {
+		t.Fatalf("status %+v %v", st, err)
+	}
+}
+
+// Behind a gateway before file support the cap keeps no file fields, the config keeps them pending, and a local change
+// that would put file fields in a record is refused, saying to upgrade the gateway first.
+func TestFilesBehindPreFilesGateway(t *testing.T) {
+	h, a := newFilesHost(t, 0)
+	time.Sleep(100 * time.Millisecond) // the Welcome is handled; nothing may follow
+	if st, err := a.state.Settings(); err != nil || brokerlocal.HasFileFields(st.CreationCap) {
+		t.Fatalf("creation cap %+v %v", st.CreationCap, err)
+	}
+	if cfg, err := loadConfig(h.dir); err != nil || !cfg.FilesCapPending {
+		t.Fatalf("files_cap_pending dropped behind a gateway before file support: %v", err)
+	}
+	var st statusJSON
+	if err := json.Unmarshal([]byte(h.ok("", "status")), &st); err != nil || st.GatewayFileProtocol != 0 {
+		t.Fatalf("status %+v %v", st, err)
+	}
+	con := h.addConnection("--connector", "filesvc").ID
+	h.fails("upgrade every gateway instance first",
+		`{"access":"read","ops":["filesvc.*"],"raw":"deny","mcp":"deny","rate":{"rps":5,"burst":20,"concurrency":4},"files":"read"}`,
+		"ceiling", "apply", "--connection", con)
+	h.fails("gateway_upgrade_needed", "", "connection", "set", con, "--file-host", "https://objects.corp.test/")
+}
+
+// Turning files on takes max_file_bytes from the operator's input, never a value the gateway staged while files
+// were off.
+func TestCeilingApplyIgnoresStagedMaxFileBytes(t *testing.T) {
+	h, a := newFilesHost(t, grant.FileProtocol)
+	con := h.addConnection("--connector", "filesvc").ID
+	rec, ok, err := a.state.Record(con)
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	staged := uint64(1 << 20)
+	rec.Ceiling.MaxFileBytes = &staged // files are off: any value narrows
+	obj, _ := brokerlocal.Marshal(rec)
+	if o := a.state.Apply(context.Background(), &brokerv1.ChangeProposal{ChangeId: "chg_stage_max", Kind: state.KindNarrow,
+		ConnectionId: con, Object: obj}); o.GetStatus() != brokerlocal.OutcomeApplied {
+		t.Fatalf("staging: %s/%s", o.GetStatus(), o.GetCode())
+	}
+	var got ceilingAppliedJSON
+	if err := json.Unmarshal([]byte(h.ok(`{"access":"read","ops":["filesvc.*"],"raw":"deny","mcp":"deny",
+		"rate":{"rps":5,"burst":20,"concurrency":4},"files":"read"}`, "ceiling", "apply", "--connection", con)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.MaxFileBytes != nil {
+		t.Fatalf("the staged max_file_bytes %d came back", *got.MaxFileBytes)
+	}
+	if rec, _, _ := a.state.Record(con); rec.Ceiling.MaxFileBytes != nil {
+		t.Fatal("the stored ceiling kept the staged max_file_bytes")
+	}
+}

@@ -1,0 +1,33 @@
+{
+  "args": {
+    "limit": 1
+  },
+  "input": {
+    "limit": 1
+  },
+  "op": "slack.user.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "display_name": "alice",
+          "id": "U0KELSOUSR",
+          "name": "alice",
+          "real_name": "Alice Tester",
+          "tz": "Europe/Berlin",
+          "updated": "2026-01-14T14:13:20Z"
+        }
+      ],
+      "next": "kc1.ATFSTG6zNBud_F0A3yYeQ-G9qLKemwL7aLZggwpeBVLx1g"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/users.list?limit=1"
+    }
+  ],
+  "summary": "List Slack users of work"
+}

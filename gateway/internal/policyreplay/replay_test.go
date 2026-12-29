@@ -1,0 +1,110 @@
+package policyreplay_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/policy"
+	"viakelso.com/kelso/gateway/internal/policyreplay"
+)
+
+const wsp = core.WorkspaceID("wsp_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+
+type reader struct {
+	core.AuditReader
+	recs []core.AuditRecord
+}
+
+func (r reader) List(_ context.Context, _ core.WorkspaceID, q core.AuditQuery) (core.AuditPage, error) {
+	page := core.AuditPage{Items: []core.AuditRecord{}, Complete: true}
+	for _, rec := range r.recs {
+		if rec.Seq > q.SinceSeq {
+			if len(page.Items) == q.Limit {
+				page.Complete = false
+				break
+			}
+			page.Items = append(page.Items, rec)
+		}
+	}
+	return page, nil
+}
+
+type conns map[string]core.ConnectionRef
+
+func (c conns) Connection(_ context.Context, _ core.Principal, id string) (core.ConnectionRef, error) {
+	if r, ok := c[id]; ok {
+		return r, nil
+	}
+	return core.ConnectionRef{}, kelso.New(problem.NotFound, "connection")
+}
+
+func record(seq uint64, kind core.AuditKind, fields map[string]any) core.AuditRecord {
+	b, _ := json.Marshal(fields)
+	return core.AuditRecord{Seq: seq, Kind: kind, Entry: b}
+}
+
+func compile(t *testing.T, src string) *policy.Policy {
+	t.Helper()
+	doc, err := policy.ParseDocument([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := policy.Compile(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestRawDecisionsReplay: a raw GET nothing classified, refused by permissions.unknown, is replayed, and a draft that
+// sets unknown: reads changes it; a typed op call's entry (no targets in the log) and an entry without a decision are
+// not replayed; a call counts once.
+func TestRawDecisionsReplay(t *testing.T) {
+	chain := map[string]any{"ids": []string{"usr_aaaaaaaaaaaaaaaaaaaaaaaaaa", "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+	raw := func(call string) map[string]any {
+		return map[string]any{"call": call, "connection": "con_a", "connector": "github", "tier": "http", "chain": chain,
+			"op": "http.raw", "decision": map[string]any{"outcome": "deny", "rules": []string{"permissions.unknown"}, "taint": "none"},
+			"class": map[string]any{"by": "default", "kind": "read", "risk": 1, "effects": []string{},
+				"flow": []string{"private_data", "untrusted_content"}},
+			"http": map[string]any{"method": "GET", "path": "/user/emails"}}
+	}
+	typed := map[string]any{"call": "cal_t", "connection": "con_a", "tier": "op", "op": "github.issue.get@1", "chain": chain,
+		"decision": map[string]any{"outcome": "allow"}}
+	undecided := raw("cal_u")
+	delete(undecided, "decision")
+	src := policyreplay.Source{
+		Audit: reader{recs: []core.AuditRecord{
+			record(1, core.AuditRefusal, raw("cal_r")), record(2, core.AuditCall, typed), record(3, core.AuditRefusal, undecided),
+			record(4, core.AuditCall, raw("cal_r")),
+		}},
+		Connections: conns{"con_a": {ID: "con_a", Label: "github", Connector: "github", Scope: "shared", Access: "read_write"}},
+	}
+	items, err := src.Recent(context.Background(), wsp, time.Time{}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Seq != 4 || items[0].Outcome != "" {
+		t.Fatalf("items %+v", items)
+	}
+	d := items[0].Descriptor
+	if d.Tier != core.TierHTTP || d.Op == nil || d.Op.ClassifiedBy != "default" || d.HTTP.Path != "/user/emails" ||
+		d.Connection.Label != "github" || d.Principal.ID != "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa" {
+		t.Fatalf("descriptor %+v %+v", d, d.Op)
+	}
+	active := compile(t, "version: 1\nconnections: { github: {} }\npermissions: { shortcut: full-access }\n")
+	draft := compile(t, "version: 1\nconnections: { github: {} }\npermissions: { shortcut: full-access, services: { github: { unknown: reads } } }\n")
+	before := policy.Evaluate(active, d, core.DecisionContext{}).Decision
+	after := policy.Evaluate(draft, d, core.DecisionContext{}).Decision
+	if before.Outcome != core.OutcomeDeny || after.Outcome != core.OutcomeAllow {
+		t.Fatalf("before %+v after %+v", before, after)
+	}
+	// A limit bounds the calls, not the entries read.
+	if items, _ := src.Recent(context.Background(), wsp, time.Time{}, 0); len(items) != 0 {
+		t.Fatalf("limit 0: %+v", items)
+	}
+}

@@ -1,0 +1,62 @@
+{
+  "args": {
+    "iid": 1,
+    "project": 42,
+    "sha": "1111111111111111111111111111111111111111"
+  },
+  "input": {
+    "iid": 1,
+    "project": 42,
+    "sha": "1111111111111111111111111111111111111111"
+  },
+  "op": "gitlab.mr.merge@1",
+  "outputs": [
+    {
+      "changed": true,
+      "merge_commit_sha": "cccccccccccccccccccccccccccccccccccccccc",
+      "merged": true
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Irreversible: a merge can only be reverted by a new commit."
+    ],
+    "text": "Merge merge request !1 of project 42 (merge) at head 111111111111\nTitle (the author's text): \"Add retry to the uploader\"\nFrom \"retry-uploader\" into \"main\", by \"kelso-gl\"\nHead 111111111111: pipeline \"success\" at 111111111111; merge status \"mergeable\"\nAuto-merge: off"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1"
+    },
+    {
+      "body": {
+        "sha": "1111111111111111111111111111111111111111",
+        "squash": false
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "PUT",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1/merge"
+    }
+  ],
+  "summary": "Merge merge request !1 of GitLab project 42 at 1111111111111111111111111111111111111111 (squash –)",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ],
+    "sha": [
+      "1111111111111111111111111111111111111111"
+    ]
+  }
+}

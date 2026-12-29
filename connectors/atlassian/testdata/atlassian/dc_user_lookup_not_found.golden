@@ -1,0 +1,26 @@
+{
+  "args": {
+    "user": "nobody"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "The user named does not exist.",
+    "status": 404
+  },
+  "input": {
+    "user": "nobody"
+  },
+  "op": "atlassian.jira.user.lookup@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 404,
+      "url": "https://jira.kelso.test/rest/api/2/user?username=nobody"
+    }
+  ],
+  "summary": "Read Jira user nobody"
+}

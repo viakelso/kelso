@@ -1,0 +1,45 @@
+{
+  "args": {
+    "issue": "ENG-3"
+  },
+  "input": {
+    "issue": "ENG-3"
+  },
+  "op": "linear.issue.attachment.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "issue": "ENG-3",
+      "items": [],
+      "team": "ENG"
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "IssueAttachments",
+        "query": "query IssueAttachments($id: String!, $first: Int!, $after: String) {\nissue(id: $id) { id identifier team { key } attachments(first: $first, after: $after) {\nnodes { id url title subtitle sourceType createdAt updatedAt creator { id name } } pageInfo { hasNextPage endCursor } } } }",
+        "variables": {
+          "first": 50,
+          "id": "ENG-3"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "List attachments of Linear issue ENG-3",
+  "targets": {
+    "issue": [
+      "ENG-3"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

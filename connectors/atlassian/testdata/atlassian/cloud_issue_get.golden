@@ -1,0 +1,69 @@
+{
+  "args": {
+    "issue": "10101",
+    "project": "10000"
+  },
+  "input": {
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.get@1",
+  "outputs": [
+    {
+      "assignee": {
+        "id": "712020:00000000-0000-4000-8000-000000000001",
+        "name": "Alice Tester"
+      },
+      "comments": 2,
+      "description": "Steps: run the service with an empty config file.\nExpected: a clear error.\nActual: a crash.\ncc [~accountid:712020:00000000-0000-4000-8000-000000000002]",
+      "due_date": "2026-01-30",
+      "id": "10101",
+      "key": "KEL-1",
+      "labels": [
+        "bug"
+      ],
+      "mentions": [
+        "712020:00000000-0000-4000-8000-000000000002"
+      ],
+      "priority": "High",
+      "project_id": "10000",
+      "reporter": {
+        "id": "712020:00000000-0000-4000-8000-000000000002",
+        "name": "Bob Other"
+      },
+      "status": "In Progress",
+      "status_category": "indeterminate",
+      "subtasks": [
+        {
+          "id": "10107",
+          "key": "KEL-5",
+          "status": "To Do",
+          "status_category": "new",
+          "summary": "Validate the config before start"
+        }
+      ],
+      "summary": "Crash on start when the config is empty",
+      "type": "Bug",
+      "updated": "2026-01-15T09:00:00.000+0000"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent"
+    }
+  ],
+  "summary": "Read Jira issue 10101 in project 10000",
+  "targets": {
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

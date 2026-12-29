@@ -1,0 +1,53 @@
+{
+  "input": {},
+  "op": "google.label.list@1",
+  "outputs": [
+    {
+      "items": [
+        {
+          "id": "CATEGORY_PROMOTIONS",
+          "name": "CATEGORY_PROMOTIONS",
+          "type": "system"
+        },
+        {
+          "id": "INBOX",
+          "name": "INBOX",
+          "type": "system"
+        },
+        {
+          "id": "SENT",
+          "name": "SENT",
+          "type": "system"
+        },
+        {
+          "id": "STARRED",
+          "name": "STARRED",
+          "type": "system"
+        },
+        {
+          "id": "TRASH",
+          "name": "TRASH",
+          "type": "system"
+        },
+        {
+          "id": "UNREAD",
+          "name": "UNREAD",
+          "type": "system"
+        },
+        {
+          "id": "Label_12",
+          "name": "Receipts",
+          "type": "user"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/labels"
+    }
+  ],
+  "summary": "List mail labels in work"
+}

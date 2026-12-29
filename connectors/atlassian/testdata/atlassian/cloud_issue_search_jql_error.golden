@@ -1,0 +1,33 @@
+{
+  "args": {
+    "jql": "creator = alice",
+    "project": "10000"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "service",
+    "message": "Jira refused the JQL filter (an unknown value, user, status or function argument, or a syntax Jira doesn't accept)",
+    "status": 400
+  },
+  "input": {
+    "jql": "creator = alice",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.search@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 400,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/search/jql?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent&jql=project+%3D+10000+AND+%28creator+%3D+alice%29+ORDER+BY+updated+DESC&maxResults=50"
+    }
+  ],
+  "summary": "Search Jira issues (project 10000, involvement –): \"creator = alice\"",
+  "targets": {
+    "project": [
+      "10000"
+    ]
+  }
+}

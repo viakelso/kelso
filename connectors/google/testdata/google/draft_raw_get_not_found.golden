@@ -1,0 +1,23 @@
+{
+  "args": {
+    "id": "rnosuch"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Requested entity was not found.",
+    "status": 404
+  },
+  "input": {
+    "id": "rnosuch"
+  },
+  "op": "google.draft.raw.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/rnosuch?format=raw"
+    }
+  ],
+  "summary": "Read mail draft rnosuch in work as it is sent"
+}

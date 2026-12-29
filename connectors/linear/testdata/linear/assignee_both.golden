@@ -1,0 +1,31 @@
+{
+  "args": {
+    "assignee": "00000000-0000-4000-8002-000000000002",
+    "issue": "ENG-1",
+    "unassign": true
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "give either assignee or unassign"
+  },
+  "input": {
+    "assignee": "00000000-0000-4000-8002-000000000002",
+    "issue": "ENG-1",
+    "unassign": true
+  },
+  "op": "linear.issue.assignee.update@1",
+  "requests": [],
+  "summary": "Assign Linear issue ENG-1 to 00000000-0000-4000-8002-000000000002 (unassign: true)",
+  "targets": {
+    "assignee": [
+      "00000000-0000-4000-8002-000000000002"
+    ],
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

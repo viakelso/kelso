@@ -1,0 +1,45 @@
+{
+  "args": {
+    "fields": "minimal",
+    "project": 42,
+    "state": "merged"
+  },
+  "input": {
+    "fields": "minimal",
+    "project": 42,
+    "state": "merged"
+  },
+  "op": "gitlab.mr.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "author": "kelso-gl",
+          "id": 6002,
+          "iid": 2,
+          "labels": [],
+          "notes": 0,
+          "project_id": 42,
+          "source_branch": "base-image",
+          "state": "merged",
+          "target_branch": "main",
+          "title": "Bump the base image"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests?per_page=20&sort=desc&state=merged"
+    }
+  ],
+  "summary": "List GitLab merge requests (project 42, involvement –)",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

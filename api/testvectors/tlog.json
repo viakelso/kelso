@@ -1,0 +1,994 @@
+{
+  "description": "Audit log checkpoints and key pins (12 Verification, 11 Rotation), as the CLI checks them (cli/cmd/audit: tlog.OpenPinned, tlog.VerifyConsistency, MergePins, Advance). notes: C2SP signed notes opened under pins (KeyPin windows: from \u003c= size \u003c= until, until 0 = open); a signature by a pinned key that fails refuses the note, signatures of other keys are ignored. consistency: RFC 6962 proofs (hashes base64url). merge: discovery's keys merged into the pins. advance: a fetched checkpoint against the stored one, with the gateway's consistency proof. Ed25519 signatures are deterministic: match exactly.",
+  "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+  "keys": {
+    "a": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+    "b": "gw.test/t/ten_vectorvectorvectorvectorv+1f9736aa+Adozq35YJAxxHnn3megmVLSR3dSS9yHvTMWUxA1HW12d",
+    "c": "gw.test/t/ten_vectorvectorvectorvectorv+c46c710f+Acq1CVYIlG06S0Jb3FbSQF8Li9ZHXndzix2XvIIw/5ZI"
+  },
+  "notes": [
+    {
+      "name": "one-key",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n",
+      "ok": true,
+      "size": 7,
+      "root": "kTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc_NpDnMWF0",
+      "signers": [
+        "c90b9771"
+      ]
+    },
+    {
+      "name": "two-keys-rotation",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0,
+          "until": 8
+        },
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+1f9736aa+Adozq35YJAxxHnn3megmVLSR3dSS9yHvTMWUxA1HW12d",
+          "from": 8
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n8\n38wTubDKkyxo3j1Z6qqP4mapyAkcAwDoQF6/6w0OWDI=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdTlyjH/ZU8j5swT3QIxtzW9P2dDcnFqRZKaL0zRBJxQvyb+zbRSbn4w1AXGU/svImtxcodk3nlwmS0qXhGE1ww=\n— gw.test/t/ten_vectorvectorvectorvectorv H5c2qpgpJ8qsCN888Kld0NXll/MaZPYEXbXS2+JcJatJhV3bAe8brxUdEqNl/FXtOIi1wuIFGMQXlANmbZXPvHlUIgQ=\n",
+      "ok": true,
+      "size": 8,
+      "root": "38wTubDKkyxo3j1Z6qqP4mapyAkcAwDoQF6_6w0OWDI",
+      "signers": [
+        "c90b9771",
+        "1f9736aa"
+      ]
+    },
+    {
+      "name": "new-key-only-in-its-window",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0,
+          "until": 8
+        },
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+1f9736aa+Adozq35YJAxxHnn3megmVLSR3dSS9yHvTMWUxA1HW12d",
+          "from": 8
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n10\nobtdcHeFAu7MtKcJ+lIf3ym0bpnQb7Fl30wPymyrDOA=\n\n— gw.test/t/ten_vectorvectorvectorvectorv H5c2qkH4dSI95MkktIK0YrMLPV9EqWdQ/MAuthbsSs1qECGj9Mkj4qO3LOLgffIzZcXWm+ndqju3S1ot42HU+Ae4pAY=\n",
+      "ok": true,
+      "size": 10,
+      "root": "obtdcHeFAu7MtKcJ-lIf3ym0bpnQb7Fl30wPymyrDOA",
+      "signers": [
+        "1f9736aa"
+      ]
+    },
+    {
+      "name": "retired-key-after-its-window",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0,
+          "until": 8
+        },
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+1f9736aa+Adozq35YJAxxHnn3megmVLSR3dSS9yHvTMWUxA1HW12d",
+          "from": 8
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n10\nobtdcHeFAu7MtKcJ+lIf3ym0bpnQb7Fl30wPymyrDOA=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcXwdc1sEU4wfHPn2QiClLaVVsMGZiEQXDQnHbsZKGQ5tVg94ABXJOzxrgshslLpt8ubNBWn/lZSwh6mw7DfKTwA=\n",
+      "ok": false
+    },
+    {
+      "name": "before-the-window",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 8
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n",
+      "ok": false
+    },
+    {
+      "name": "unpinned-key-ignored",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n— gw.test/t/ten_vectorvectorvectorvectorv xGxxD2f1JVoBtPCKzU8P68/ZVFjOEASV/XfskUcMS3pGuyXlvL8FYioZcs5a106wpN9X3uzT7KA0uhBhto+UK5x0lAI=\n",
+      "ok": true,
+      "size": 7,
+      "root": "kTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc_NpDnMWF0",
+      "signers": [
+        "c90b9771"
+      ],
+      "other": 1
+    },
+    {
+      "name": "only-an-unpinned-key",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv xGxxD2f1JVoBtPCKzU8P68/ZVFjOEASV/XfskUcMS3pGuyXlvL8FYioZcs5a106wpN9X3uzT7KA0uhBhto+UK5x0lAI=\n",
+      "ok": false
+    },
+    {
+      "name": "pinned-signature-invalid",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTsP0UPfbA484fY4azHjCRiW3rlMO0u0RPQYOmBAOo+isl9F1c9aafEP3Jw4hnloRIumROHlsYZORQHyRgvGFQg=\n",
+      "ok": false
+    },
+    {
+      "name": "pinned-and-invalid-pinned",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        },
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+1f9736aa+Adozq35YJAxxHnn3megmVLSR3dSS9yHvTMWUxA1HW12d",
+          "from": 0
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n— gw.test/t/ten_vectorvectorvectorvectorv H5c2qnVt8bHCcFVX8mKB5kgX9glOH9z2zoPnIAQqbPT5rIHnkPdHJtBIrFWHlwB7rKEzKIEiNW19z+yWOHPZU4jrNAQ=\n",
+      "ok": false
+    },
+    {
+      "name": "other-origin",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "signed": "gw.other/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.other/t/ten_vectorvectorvectorvectorv jAlZVBtq1S0pZzxxILkMnShiWbnEWOxPVj9mq9IxjdKqg7DB8J4ZRMehAeUWUCaYwbvoaZatwVVPYXNcX6y66Ec4tAM=\n",
+      "ok": false
+    },
+    {
+      "name": "empty-tree",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n0\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcfutR3FbZVnaXAYOhqIj9WyYeldRB4qLpu4CD5T31vbMd7OAHJ/k4de7EJo35exGSJ5idXz80UJPBgIbzHn7wQY=\n",
+      "ok": true,
+      "root": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+      "signers": [
+        "c90b9771"
+      ]
+    },
+    {
+      "name": "extension-line",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\next line\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcaP7njftcY7BQV87rdZEKsSSp9h6seBRxqX5YnqecmbQnh7GJ8kNrYs/fzBCywtNVQZ/dRyrkm0WyNSUlI3UTgg=\n",
+      "ok": true,
+      "size": 7,
+      "root": "kTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc_NpDnMWF0",
+      "signers": [
+        "c90b9771"
+      ]
+    },
+    {
+      "name": "non-canonical-size",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n07\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTO7eFNx4s/BpToBJcSX476hMiSU1WxnJq5gJWb6hmMBEVja+Kc8Ud7qvQduB7P4DpTNNZXRDx61PeD4PZ5Yvwg=\n",
+      "ok": false
+    },
+    {
+      "name": "empty-line",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcecByHk6TxTuWi9zuABHNrHqcGh7HItCfDdCK0o5/GNwOJSh6UFYL9xt2opSnuv/DIF+3RHV6J5I2JbXMTXlIAs=\n",
+      "ok": false
+    },
+    {
+      "name": "short-root",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nAAAA\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcapt3KRF4CNKfeYqjwB4WiK0eyUK8eKLrUU9d4QfGrkVmvyGC3+lMfNFnbUMk+MREJg4A03G0hejupdfmeclxQE=\n",
+      "ok": false
+    },
+    {
+      "name": "two-lines",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n7\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcQhzbTirtG/XPqrZeIgDdXh/jTSO2jBZ2ogACd78tog5Ezt2kwcMOL7fNrCHlB3vXn4G1GR+s7L5zJOkEySrugw=\n",
+      "ok": false
+    },
+    {
+      "name": "no-signature",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n",
+      "ok": false
+    },
+    {
+      "name": "truncated",
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "signed": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnE",
+      "ok": false
+    }
+  ],
+  "consistency": [
+    {
+      "name": "1-to-2",
+      "from": 1,
+      "to": 2,
+      "from_root": "QHZrIDNCkCb1PVRQJnmoOXBrR0H43K86i7pfQbX_4HU",
+      "to_root": "LyelCCwdQq-kiKw1Cp_EOQwIT1T3Hs3_hZ6Y24QptHk",
+      "hashes": [
+        "6GiBGkgsJ9ULbUXd55xGXWrbmwZkUQBHepDPPYUYiYs"
+      ],
+      "ok": true
+    },
+    {
+      "name": "3-to-7",
+      "from": 3,
+      "to": 7,
+      "from_root": "pkvybgkSj2_i_m-LLYyAHhZrV8BHp82bK4Ceepai8cs",
+      "to_root": "kTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc_NpDnMWF0",
+      "hashes": [
+        "BJ19zbVrz-vTEzBMmDnxlqPUtu873AsIKY-TrIGR8Kg",
+        "J0ebarMh0u5HdFL2i6UndI6GPK_o-9HfK_idFXDRtpc",
+        "LyelCCwdQq-kiKw1Cp_EOQwIT1T3Hs3_hZ6Y24QptHk",
+        "5CnFtcyqlSPDcpfxhGdm-QMTfoIZXFGZ5r5XEw0QBsg"
+      ],
+      "ok": true
+    },
+    {
+      "name": "4-to-8",
+      "from": 4,
+      "to": 8,
+      "from_root": "JWueiCXl03CkrgBdCQHqKRl34pJ_XPjj5yZg3QlRnts",
+      "to_root": "38wTubDKkyxo3j1Z6qqP4mapyAkcAwDoQF6_6w0OWDI",
+      "hashes": [
+        "W2aA4wNdupuKIh7oGegF4cF7MzzWZmTnZALqQ9e2SoM"
+      ],
+      "ok": true
+    },
+    {
+      "name": "5-to-12",
+      "from": 5,
+      "to": 12,
+      "from_root": "GqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw",
+      "to_root": "bud3St9iS3VRnvjx-4x0JdYaY4Nz40F6WFTDjADTO3Q",
+      "hashes": [
+        "GUu1otW9EOXRqm_V1CmAs1bK8dpiPNmYfEv6L4F3Htc",
+        "UUFYUnUVBkx7vTW0TJ8Rrdz8OLQ5VU_Juw2LfGYcPo8",
+        "1EgFk1RgUwW_k2qmoOTHCTIclg4rpskhuYuaFlMZy-I",
+        "JWueiCXl03CkrgBdCQHqKRl34pJ_XPjj5yZg3QlRnts",
+        "WmDCJ26bYyRSTpU2cv5rwSgyzmDhN6QxX9udhUvGDpA"
+      ],
+      "ok": true
+    },
+    {
+      "name": "7-to-11",
+      "from": 7,
+      "to": 11,
+      "from_root": "kTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc_NpDnMWF0",
+      "to_root": "JcH_Xuuoj8jo0b-ZIYLtCRQeriOhLVb3aCzJzvhRacU",
+      "hashes": [
+        "DP2ldv9LKeozw6_a7tG9Y362VLKKBDAvyrX9fbB4Acw",
+        "yNgbpP3UbGw8c8h7IJ7q-UTPURMnIR8fmoFYbPfU1aQ",
+        "ShNqcAh7Y340w9Paps6naLHbE-xHWQLS4kC2Dj2ZnHo",
+        "JWueiCXl03CkrgBdCQHqKRl34pJ_XPjj5yZg3QlRnts",
+        "LNdYHB_b4Dzg-HatQO_zumIUyT5tPfsQ7RkUbbm1fD4"
+      ],
+      "ok": true
+    },
+    {
+      "name": "1-to-12",
+      "from": 1,
+      "to": 12,
+      "from_root": "QHZrIDNCkCb1PVRQJnmoOXBrR0H43K86i7pfQbX_4HU",
+      "to_root": "bud3St9iS3VRnvjx-4x0JdYaY4Nz40F6WFTDjADTO3Q",
+      "hashes": [
+        "6GiBGkgsJ9ULbUXd55xGXWrbmwZkUQBHepDPPYUYiYs",
+        "sXAD4LO7yB_hFu2xQMOXJyVIScxGUrD3xPJvi52fmH0",
+        "W2aA4wNdupuKIh7oGegF4cF7MzzWZmTnZALqQ9e2SoM",
+        "WmDCJ26bYyRSTpU2cv5rwSgyzmDhN6QxX9udhUvGDpA"
+      ],
+      "ok": true
+    },
+    {
+      "name": "same-size",
+      "from": 7,
+      "to": 7,
+      "from_root": "kTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc_NpDnMWF0",
+      "to_root": "kTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc_NpDnMWF0",
+      "hashes": [],
+      "ok": true
+    },
+    {
+      "name": "same-size-with-proof",
+      "from": 7,
+      "to": 7,
+      "from_root": "kTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc_NpDnMWF0",
+      "to_root": "kTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc_NpDnMWF0",
+      "hashes": [
+        "QHZrIDNCkCb1PVRQJnmoOXBrR0H43K86i7pfQbX_4HU"
+      ],
+      "ok": false
+    },
+    {
+      "name": "tampered",
+      "from": 3,
+      "to": 7,
+      "from_root": "pkvybgkSj2_i_m-LLYyAHhZrV8BHp82bK4Ceepai8cs",
+      "to_root": "kTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc_NpDnMWF0",
+      "hashes": [
+        "6HWUfY-gK4vb_BmWhqA5azNW0AhSR-T3ZP3mASU1du4",
+        "J0ebarMh0u5HdFL2i6UndI6GPK_o-9HfK_idFXDRtpc",
+        "LyelCCwdQq-kiKw1Cp_EOQwIT1T3Hs3_hZ6Y24QptHk",
+        "5CnFtcyqlSPDcpfxhGdm-QMTfoIZXFGZ5r5XEw0QBsg"
+      ],
+      "ok": false
+    },
+    {
+      "name": "truncated",
+      "from": 3,
+      "to": 7,
+      "from_root": "pkvybgkSj2_i_m-LLYyAHhZrV8BHp82bK4Ceepai8cs",
+      "to_root": "kTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc_NpDnMWF0",
+      "hashes": [
+        "BJ19zbVrz-vTEzBMmDnxlqPUtu873AsIKY-TrIGR8Kg",
+        "J0ebarMh0u5HdFL2i6UndI6GPK_o-9HfK_idFXDRtpc",
+        "LyelCCwdQq-kiKw1Cp_EOQwIT1T3Hs3_hZ6Y24QptHk"
+      ],
+      "ok": false
+    },
+    {
+      "name": "extra-hash",
+      "from": 3,
+      "to": 7,
+      "from_root": "pkvybgkSj2_i_m-LLYyAHhZrV8BHp82bK4Ceepai8cs",
+      "to_root": "kTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc_NpDnMWF0",
+      "hashes": [
+        "BJ19zbVrz-vTEzBMmDnxlqPUtu873AsIKY-TrIGR8Kg",
+        "J0ebarMh0u5HdFL2i6UndI6GPK_o-9HfK_idFXDRtpc",
+        "LyelCCwdQq-kiKw1Cp_EOQwIT1T3Hs3_hZ6Y24QptHk",
+        "5CnFtcyqlSPDcpfxhGdm-QMTfoIZXFGZ5r5XEw0QBsg",
+        "BJ19zbVrz-vTEzBMmDnxlqPUtu873AsIKY-TrIGR8Kg"
+      ],
+      "ok": false
+    },
+    {
+      "name": "fork",
+      "from": 7,
+      "to": 11,
+      "from_root": "kTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc_NpDnMWF0",
+      "to_root": "zUf7xjCXyWovdbiJjiWQI2sWgAyaUcDu4HRR4RtKo4c",
+      "hashes": [
+        "yTG2Ij6B4ZHDABvwI2pnd6uc3ABg4QZllYoVATGnrqM",
+        "YZBopLGrXjEpMJA0JKvMMPjVnsUmvQ6TzNCLD-IdWnU",
+        "5F-ZtNUiT0TkVofuD5xnp6svQjfXUehP68FtFMmaAkc",
+        "JWueiCXl03CkrgBdCQHqKRl34pJ_XPjj5yZg3QlRnts",
+        "H73KRC9wt-qPij9PQMFt209jjjw0asT4HFGg0M1AUaA"
+      ],
+      "ok": false
+    },
+    {
+      "name": "from-zero",
+      "from": 0,
+      "to": 7,
+      "from_root": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+      "to_root": "kTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc_NpDnMWF0",
+      "hashes": [],
+      "ok": false
+    },
+    {
+      "name": "from-after-to",
+      "from": 8,
+      "to": 7,
+      "from_root": "38wTubDKkyxo3j1Z6qqP4mapyAkcAwDoQF6_6w0OWDI",
+      "to_root": "kTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc_NpDnMWF0",
+      "hashes": [],
+      "ok": false
+    }
+  ],
+  "merge": [
+    {
+      "name": "first-pin",
+      "pinned_origin": "",
+      "pinned": null,
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "served": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "stored": "",
+      "ok": true,
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "first": true
+    },
+    {
+      "name": "unchanged",
+      "pinned_origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pinned": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "served": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "ok": true,
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ]
+    },
+    {
+      "name": "rotation",
+      "pinned_origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pinned": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "served": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0,
+          "until": 8
+        },
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+1f9736aa+Adozq35YJAxxHnn3megmVLSR3dSS9yHvTMWUxA1HW12d",
+          "from": 8,
+          "checkpoint": "gw.test/t/ten_vectorvectorvectorvectorv\n8\n38wTubDKkyxo3j1Z6qqP4mapyAkcAwDoQF6/6w0OWDI=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdTlyjH/ZU8j5swT3QIxtzW9P2dDcnFqRZKaL0zRBJxQvyb+zbRSbn4w1AXGU/svImtxcodk3nlwmS0qXhGE1ww=\n— gw.test/t/ten_vectorvectorvectorvectorv H5c2qpgpJ8qsCN888Kld0NXll/MaZPYEXbXS2+JcJatJhV3bAe8brxUdEqNl/FXtOIi1wuIFGMQXlANmbZXPvHlUIgQ=\n"
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "ok": true,
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0,
+          "until": 8
+        },
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+1f9736aa+Adozq35YJAxxHnn3megmVLSR3dSS9yHvTMWUxA1HW12d",
+          "from": 8
+        }
+      ],
+      "added": 1,
+      "narrowed": 1
+    },
+    {
+      "name": "narrowed",
+      "pinned_origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pinned": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "served": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0,
+          "until": 6
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "ok": true,
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0,
+          "until": 6
+        }
+      ],
+      "narrowed": 1
+    },
+    {
+      "name": "narrowed-below-stored",
+      "pinned_origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pinned": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "served": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0,
+          "until": 4
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "ok": false
+    },
+    {
+      "name": "window-grows",
+      "pinned_origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pinned": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0,
+          "until": 8
+        }
+      ],
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "served": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "ok": false
+    },
+    {
+      "name": "window-moves",
+      "pinned_origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pinned": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "served": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 1
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "ok": false
+    },
+    {
+      "name": "pinned-key-gone",
+      "pinned_origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pinned": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "served": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+1f9736aa+Adozq35YJAxxHnn3megmVLSR3dSS9yHvTMWUxA1HW12d",
+          "from": 8,
+          "checkpoint": "gw.test/t/ten_vectorvectorvectorvectorv\n8\n38wTubDKkyxo3j1Z6qqP4mapyAkcAwDoQF6/6w0OWDI=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdTlyjH/ZU8j5swT3QIxtzW9P2dDcnFqRZKaL0zRBJxQvyb+zbRSbn4w1AXGU/svImtxcodk3nlwmS0qXhGE1ww=\n— gw.test/t/ten_vectorvectorvectorvectorv H5c2qpgpJ8qsCN888Kld0NXll/MaZPYEXbXS2+JcJatJhV3bAe8brxUdEqNl/FXtOIi1wuIFGMQXlANmbZXPvHlUIgQ=\n"
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "ok": false
+    },
+    {
+      "name": "new-key-without-checkpoint",
+      "pinned_origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pinned": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "served": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        },
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+1f9736aa+Adozq35YJAxxHnn3megmVLSR3dSS9yHvTMWUxA1HW12d",
+          "from": 8
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "ok": false
+    },
+    {
+      "name": "new-key-before-stored",
+      "pinned_origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pinned": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "served": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        },
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+1f9736aa+Adozq35YJAxxHnn3megmVLSR3dSS9yHvTMWUxA1HW12d",
+          "from": 5,
+          "checkpoint": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n— gw.test/t/ten_vectorvectorvectorvectorv H5c2qsvAH8uMz9gqsvGxJ5uN/H/YclK2RLM1m7eoxQZkcXiFeiW6QImhsEcZ8ib6GSzRTTROG7niTy1qcz4fg338YQg=\n"
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n",
+      "ok": false
+    },
+    {
+      "name": "rotation-checkpoint-without-new-key",
+      "pinned_origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pinned": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "served": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        },
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+1f9736aa+Adozq35YJAxxHnn3megmVLSR3dSS9yHvTMWUxA1HW12d",
+          "from": 8,
+          "checkpoint": "gw.test/t/ten_vectorvectorvectorvectorv\n8\n38wTubDKkyxo3j1Z6qqP4mapyAkcAwDoQF6/6w0OWDI=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdTlyjH/ZU8j5swT3QIxtzW9P2dDcnFqRZKaL0zRBJxQvyb+zbRSbn4w1AXGU/svImtxcodk3nlwmS0qXhGE1ww=\n"
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "ok": false
+    },
+    {
+      "name": "rotation-checkpoint-without-pinned-key",
+      "pinned_origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pinned": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "served": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        },
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+1f9736aa+Adozq35YJAxxHnn3megmVLSR3dSS9yHvTMWUxA1HW12d",
+          "from": 8,
+          "checkpoint": "gw.test/t/ten_vectorvectorvectorvectorv\n8\n38wTubDKkyxo3j1Z6qqP4mapyAkcAwDoQF6/6w0OWDI=\n\n— gw.test/t/ten_vectorvectorvectorvectorv H5c2qpgpJ8qsCN888Kld0NXll/MaZPYEXbXS2+JcJatJhV3bAe8brxUdEqNl/FXtOIi1wuIFGMQXlANmbZXPvHlUIgQ=\n— gw.test/t/ten_vectorvectorvectorvectorv xGxxDxi6NdEhqfPkJZtCj5C/ejAMF92qlIi+W/z2SCe5Agi2Z29ASsuBl3TNTzC1juM09IDyCIZppBuQ+snbQAHrdAs=\n"
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "ok": false
+    },
+    {
+      "name": "rotation-checkpoint-other-size",
+      "pinned_origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pinned": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "served": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        },
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+1f9736aa+Adozq35YJAxxHnn3megmVLSR3dSS9yHvTMWUxA1HW12d",
+          "from": 9,
+          "checkpoint": "gw.test/t/ten_vectorvectorvectorvectorv\n8\n38wTubDKkyxo3j1Z6qqP4mapyAkcAwDoQF6/6w0OWDI=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdTlyjH/ZU8j5swT3QIxtzW9P2dDcnFqRZKaL0zRBJxQvyb+zbRSbn4w1AXGU/svImtxcodk3nlwmS0qXhGE1ww=\n— gw.test/t/ten_vectorvectorvectorvectorv H5c2qpgpJ8qsCN888Kld0NXll/MaZPYEXbXS2+JcJatJhV3bAe8brxUdEqNl/FXtOIi1wuIFGMQXlANmbZXPvHlUIgQ=\n"
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "ok": false
+    },
+    {
+      "name": "origin-changed",
+      "pinned_origin": "gw.other/t/ten_vectorvectorvectorvectorv",
+      "pinned": [
+        {
+          "vkey": "gw.other/t/ten_vectorvectorvectorvectorv+8c095954+AXzR0DX+PJMZeVpaZSqfALVpVG5G0bZHjecNAjWmA9Gq",
+          "from": 0
+        }
+      ],
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "served": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "stored": "",
+      "ok": false
+    },
+    {
+      "name": "served-key-of-another-origin",
+      "pinned_origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "pinned": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "origin": "gw.test/t/ten_vectorvectorvectorvectorv",
+      "served": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        },
+        {
+          "vkey": "gw.other/t/ten_vectorvectorvectorvectorv+8c095954+AXzR0DX+PJMZeVpaZSqfALVpVG5G0bZHjecNAjWmA9Gq",
+          "from": 8,
+          "checkpoint": "gw.test/t/ten_vectorvectorvectorvectorv\n8\n38wTubDKkyxo3j1Z6qqP4mapyAkcAwDoQF6/6w0OWDI=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdTlyjH/ZU8j5swT3QIxtzW9P2dDcnFqRZKaL0zRBJxQvyb+zbRSbn4w1AXGU/svImtxcodk3nlwmS0qXhGE1ww=\n— gw.test/t/ten_vectorvectorvectorvectorv H5c2qpgpJ8qsCN888Kld0NXll/MaZPYEXbXS2+JcJatJhV3bAe8brxUdEqNl/FXtOIi1wuIFGMQXlANmbZXPvHlUIgQ=\n"
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "ok": false
+    }
+  ],
+  "advance": [
+    {
+      "name": "first",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "stored": "",
+      "fetched": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n",
+      "ok": true,
+      "next": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n"
+    },
+    {
+      "name": "same",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n",
+      "fetched": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n— gw.test/t/ten_vectorvectorvectorvectorv xGxxD2f1JVoBtPCKzU8P68/ZVFjOEASV/XfskUcMS3pGuyXlvL8FYioZcs5a106wpN9X3uzT7KA0uhBhto+UK5x0lAI=\n",
+      "ok": true,
+      "next": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n"
+    },
+    {
+      "name": "proven",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "fetched": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n",
+      "proof": [
+        "GUu1otW9EOXRqm_V1CmAs1bK8dpiPNmYfEv6L4F3Htc",
+        "UUFYUnUVBkx7vTW0TJ8Rrdz8OLQ5VU_Juw2LfGYcPo8",
+        "DP2ldv9LKeozw6_a7tG9Y362VLKKBDAvyrX9fbB4Acw",
+        "JWueiCXl03CkrgBdCQHqKRl34pJ_XPjj5yZg3QlRnts"
+      ],
+      "ok": true,
+      "proven": true,
+      "next": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n"
+    },
+    {
+      "name": "proven-across-rotation",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0,
+          "until": 8
+        },
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+1f9736aa+Adozq35YJAxxHnn3megmVLSR3dSS9yHvTMWUxA1HW12d",
+          "from": 8
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "fetched": "gw.test/t/ten_vectorvectorvectorvectorv\n11\nJcH/Xuuoj8jo0b+ZIYLtCRQeriOhLVb3aCzJzvhRacU=\n\n— gw.test/t/ten_vectorvectorvectorvectorv H5c2qtpF3QS0yZJaWi8v90aG0RVONKZjYVHdnM0ROE+lw7B/yqvN5sDNpvyp5Wo01IHIxzIIxxRQq3E35kBbooEa9gI=\n",
+      "proof": [
+        "GUu1otW9EOXRqm_V1CmAs1bK8dpiPNmYfEv6L4F3Htc",
+        "UUFYUnUVBkx7vTW0TJ8Rrdz8OLQ5VU_Juw2LfGYcPo8",
+        "1EgFk1RgUwW_k2qmoOTHCTIclg4rpskhuYuaFlMZy-I",
+        "JWueiCXl03CkrgBdCQHqKRl34pJ_XPjj5yZg3QlRnts",
+        "LNdYHB_b4Dzg-HatQO_zumIUyT5tPfsQ7RkUbbm1fD4"
+      ],
+      "ok": true,
+      "proven": true,
+      "next": "gw.test/t/ten_vectorvectorvectorvectorv\n11\nJcH/Xuuoj8jo0b+ZIYLtCRQeriOhLVb3aCzJzvhRacU=\n\n— gw.test/t/ten_vectorvectorvectorvectorv H5c2qtpF3QS0yZJaWi8v90aG0RVONKZjYVHdnM0ROE+lw7B/yqvN5sDNpvyp5Wo01IHIxzIIxxRQq3E35kBbooEa9gI=\n"
+    },
+    {
+      "name": "from-empty-tree",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n0\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcfutR3FbZVnaXAYOhqIj9WyYeldRB4qLpu4CD5T31vbMd7OAHJ/k4de7EJo35exGSJ5idXz80UJPBgIbzHn7wQY=\n",
+      "fetched": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n",
+      "ok": true,
+      "next": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n"
+    },
+    {
+      "name": "rollback",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n",
+      "fetched": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "ok": false,
+      "error": "rollback",
+      "next": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n"
+    },
+    {
+      "name": "fork-same-size",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n",
+      "fetched": "gw.test/t/ten_vectorvectorvectorvectorv\n7\ns9w+t8cIOwSOvyaGh7EWtQs7ybD74/MPTBOJItcAcNA=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTsP0UPfbA484fY4azHjCRiW3rlMO0u0RPQYOmBAOo+isl9F1c9aafEP3Jw4hnloRIumROHlsYZORQHyRgvGFQg=\n",
+      "ok": false,
+      "error": "fork",
+      "next": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n"
+    },
+    {
+      "name": "fork-proof-fails",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n",
+      "fetched": "gw.test/t/ten_vectorvectorvectorvectorv\n11\nzUf7xjCXyWovdbiJjiWQI2sWgAyaUcDu4HRR4RtKo4c=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcSFWo/sUh3J/TtCAl8zpuCsvTSIp/CH2W2pNZ6POTxJLvzXBmXEe5fQLIT11HCjG1kuzx74RP6DeDUSO1xAWUQE=\n",
+      "proof": [
+        "DP2ldv9LKeozw6_a7tG9Y362VLKKBDAvyrX9fbB4Acw",
+        "yNgbpP3UbGw8c8h7IJ7q-UTPURMnIR8fmoFYbPfU1aQ",
+        "ShNqcAh7Y340w9Paps6naLHbE-xHWQLS4kC2Dj2ZnHo",
+        "JWueiCXl03CkrgBdCQHqKRl34pJ_XPjj5yZg3QlRnts",
+        "LNdYHB_b4Dzg-HatQO_zumIUyT5tPfsQ7RkUbbm1fD4"
+      ],
+      "ok": false,
+      "error": "fork",
+      "next": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n"
+    },
+    {
+      "name": "fork-forged-proof",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n",
+      "fetched": "gw.test/t/ten_vectorvectorvectorvectorv\n11\nzUf7xjCXyWovdbiJjiWQI2sWgAyaUcDu4HRR4RtKo4c=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcSFWo/sUh3J/TtCAl8zpuCsvTSIp/CH2W2pNZ6POTxJLvzXBmXEe5fQLIT11HCjG1kuzx74RP6DeDUSO1xAWUQE=\n",
+      "proof": [
+        "yTG2Ij6B4ZHDABvwI2pnd6uc3ABg4QZllYoVATGnrqM",
+        "YZBopLGrXjEpMJA0JKvMMPjVnsUmvQ6TzNCLD-IdWnU",
+        "5F-ZtNUiT0TkVofuD5xnp6svQjfXUehP68FtFMmaAkc",
+        "JWueiCXl03CkrgBdCQHqKRl34pJ_XPjj5yZg3QlRnts",
+        "H73KRC9wt-qPij9PQMFt209jjjw0asT4HFGg0M1AUaA"
+      ],
+      "ok": false,
+      "error": "fork",
+      "next": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n"
+    },
+    {
+      "name": "fetched-not-pinned",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n",
+      "fetched": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv xGxxD2f1JVoBtPCKzU8P68/ZVFjOEASV/XfskUcMS3pGuyXlvL8FYioZcs5a106wpN9X3uzT7KA0uhBhto+UK5x0lAI=\n",
+      "ok": false,
+      "error": "checkpoint",
+      "next": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcTibuR/PtjmWLcZveM9Mp8Yi8sj+l0YsvMsKRoS/6+WiY1BzzKI6A2KX+uq+y1VW+4eJYGGREJ0+pD9G+NJ0lwo=\n"
+    },
+    {
+      "name": "stored-not-pinned",
+      "pins": [
+        {
+          "vkey": "gw.test/t/ten_vectorvectorvectorvectorv+c90b9771+AURrDQhawkFp7j4b9lkBfjkJTAB8Tdw/LcPQElNN7NB8",
+          "from": 0
+        }
+      ],
+      "stored": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv xGxxD8DlYGIU1oqEwO7H013KwxVOrYQ+HPOVyA332Ca99h62JgnFVruOaKepz8+R+58BKn0XEfQxJADEG4Bhj0uCEwE=\n",
+      "fetched": "gw.test/t/ten_vectorvectorvectorvectorv\n7\nkTlgHMHKirKnoMLBNMBIRfKxulSag9bIRc/NpDnMWF0=\n\n— gw.test/t/ten_vectorvectorvectorvectorv yQuXcdATrP6CeA4oReEOe0dFC5EpQpM2SEqxZZFqU3fBTtA48ofhes8ndtZft9/7YyHukNMCJKegErHvmnEun310QgY=\n",
+      "ok": false,
+      "error": "state",
+      "next": "gw.test/t/ten_vectorvectorvectorvectorv\n5\nGqaNMHSQWlgfhMu9D3U3lJBP2ARRvEwT5p2aU7xZUCw=\n\n— gw.test/t/ten_vectorvectorvectorvectorv xGxxD8DlYGIU1oqEwO7H013KwxVOrYQ+HPOVyA332Ca99h62JgnFVruOaKepz8+R+58BKn0XEfQxJADEG4Bhj0uCEwE=\n"
+    }
+  ]
+}

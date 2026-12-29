@@ -1,0 +1,15 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.labels[0]: does not match the pattern ^[^\\x2C\\x00-\\x1f\\x7f]+$"
+  },
+  "input": {
+    "labels": [
+      "a,b"
+    ],
+    "project": 42
+  },
+  "op": "gitlab.issue.list@1",
+  "requests": []
+}

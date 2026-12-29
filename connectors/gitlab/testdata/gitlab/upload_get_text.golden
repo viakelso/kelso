@@ -1,0 +1,40 @@
+{
+  "args": {
+    "filename": "notes.txt",
+    "project": 42,
+    "secret": "fedcba9876543210fedcba9876543210"
+  },
+  "input": {
+    "filename": "notes.txt",
+    "project": 42,
+    "secret": "fedcba9876543210fedcba9876543210"
+  },
+  "op": "gitlab.upload.get@1",
+  "outputs": [
+    {
+      "filename": "notes.txt",
+      "project_id": 42,
+      "secret": "fedcba9876543210fedcba9876543210",
+      "type": "text/plain"
+    }
+  ],
+  "requests": [
+    {
+      "method": "HEAD",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/uploads/fedcba9876543210fedcba9876543210/notes.txt"
+    }
+  ],
+  "summary": "Read upload notes.txt of project 42",
+  "targets": {
+    "filename": [
+      "notes.txt"
+    ],
+    "project": [
+      "42"
+    ],
+    "secret": [
+      "fedcba9876543210fedcba9876543210"
+    ]
+  }
+}

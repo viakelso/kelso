@@ -1,0 +1,43 @@
+{
+  "args": {
+    "fields": "minimal",
+    "page": "1002",
+    "space": "98305"
+  },
+  "input": {
+    "fields": "minimal",
+    "page": "1002",
+    "space": "98305"
+  },
+  "op": "atlassian.confluence.page.get@1",
+  "outputs": [
+    {
+      "id": "1002",
+      "parent_id": "1001",
+      "space_id": "98305",
+      "status": "current",
+      "title": "Release process",
+      "updated": "2026-01-13T11:30:00.000Z",
+      "version": 5
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1002"
+    }
+  ],
+  "summary": "Read Confluence page 1002 in space 98305",
+  "targets": {
+    "page": [
+      "1002"
+    ],
+    "space": [
+      "98305"
+    ]
+  }
+}

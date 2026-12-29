@@ -1,0 +1,46 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000003",
+    "post_id": "kelsopost00000000000000008"
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000003",
+    "post_id": "kelsopost00000000000000008"
+  },
+  "op": "mattermost.post.get@1",
+  "outputs": [
+    {
+      "channel_id": "kelsochan00000000000000003",
+      "created_at": "2026-01-15T09:10:00Z",
+      "files": [
+        {
+          "args": {
+            "channel_id": "kelsochan00000000000000003",
+            "file_id": "kelsofile00000000000000002"
+          },
+          "op": "mattermost.file.download"
+        }
+      ],
+      "id": "kelsopost00000000000000008",
+      "message": "Lunch?",
+      "updated_at": "2026-01-15T09:10:00Z",
+      "user_id": "kelsouser00000000000000002"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/posts/kelsopost00000000000000008"
+    }
+  ],
+  "summary": "Read post kelsopost00000000000000008 in Mattermost channel kelsochan00000000000000003",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000003"
+    ],
+    "post_id": [
+      "kelsopost00000000000000008"
+    ]
+  }
+}

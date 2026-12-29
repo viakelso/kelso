@@ -1,0 +1,40 @@
+{
+  "args": {
+    "branch": "main",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "x",
+    "path": "docs/../x",
+    "project": 42
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "path: a repository path of plain segments separated by /"
+  },
+  "input": {
+    "branch": "main",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "x",
+    "path": "docs/../x",
+    "project": 42
+  },
+  "op": "gitlab.file.put@1",
+  "preview": {
+    "after": "x",
+    "risk_notes": [
+      "A commit everyone who can see the repository sees; it may start pipelines on the branch."
+    ],
+    "text": "Create \"docs/../x\" in project 42 on branch \"main\": \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [],
+  "summary": "Commit a file to GitLab project 42: docs/../x: \"x\"",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "args": {
+    "iid": 1,
+    "project": 42,
+    "sha": "4444444444444444444444444444444444444444"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "service",
+    "message": "the merge request's head is no longer the pinned sha"
+  },
+  "input": {
+    "iid": 1,
+    "project": 42,
+    "sha": "4444444444444444444444444444444444444444"
+  },
+  "op": "gitlab.mr.merge@1",
+  "preview": {
+    "risk_notes": [
+      "Irreversible: a merge can only be reverted by a new commit.",
+      "Will be refused: the merge request's head is no longer the pinned sha (now: head 111111111111, state \"opened\")."
+    ],
+    "text": "Merge merge request !1 of project 42 (merge) at head 444444444444\nTitle (the author's text): \"Add retry to the uploader\"\nFrom \"retry-uploader\" into \"main\", by \"kelso-gl\"\nHead 111111111111: pipeline \"success\" at 111111111111; merge status \"mergeable\"\nAuto-merge: off"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1"
+    }
+  ],
+  "summary": "Merge merge request !1 of GitLab project 42 at 4444444444444444444444444444444444444444 (squash –)",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ],
+    "sha": [
+      "4444444444444444444444444444444444444444"
+    ]
+  }
+}

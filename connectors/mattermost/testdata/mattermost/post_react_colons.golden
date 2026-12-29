@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.emoji_name: does not match the pattern ^[a-z0-9_+-]+$"
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000001",
+    "emoji_name": ":thumbsup:",
+    "post_id": "kelsopost00000000000000001"
+  },
+  "op": "mattermost.post.react@1",
+  "requests": []
+}

@@ -1,0 +1,31 @@
+{
+  "args": {
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "a/b/c/d/e/f/g/deep.txt"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "path is a relative path of non-empty segments, at most 6 directories deep"
+  },
+  "input": {
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "a/b/c/d/e/f/g/deep.txt"
+  },
+  "op": "github.file.get@1",
+  "requests": [],
+  "summary": "Read file a/b/c/d/e/f/g/deep.txt of kelso-test/widgets",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

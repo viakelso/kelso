@@ -1,0 +1,51 @@
+{
+  "args": {
+    "team_id": "kelsoteam00000000000000001"
+  },
+  "input": {
+    "team_id": "kelsoteam00000000000000001"
+  },
+  "op": "mattermost.channel.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "display_name": "Town Square",
+          "header": "Deploys at 10:00",
+          "id": "kelsochan00000000000000001",
+          "name": "town-square",
+          "purpose": "Everyone",
+          "team_id": "kelsoteam00000000000000001",
+          "type": "public"
+        },
+        {
+          "display_name": "Ops (private)",
+          "id": "kelsochan00000000000000002",
+          "name": "ops-private",
+          "purpose": "Incidents",
+          "team_id": "kelsoteam00000000000000001",
+          "type": "private"
+        },
+        {
+          "id": "kelsochan00000000000000004",
+          "name": "kelsouser00000000000000001__kelsouser00000000000000002",
+          "type": "direct"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/users/me/teams/kelsoteam00000000000000001/channels"
+    }
+  ],
+  "summary": "List my channels of Mattermost team kelsoteam00000000000000001",
+  "targets": {
+    "team_id": [
+      "kelsoteam00000000000000001"
+    ]
+  }
+}

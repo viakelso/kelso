@@ -1,0 +1,62 @@
+{
+  "args": {
+    "iid": 3,
+    "project": 42
+  },
+  "input": {
+    "iid": 3,
+    "project": 42
+  },
+  "op": "gitlab.issue.children.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "iid": 3,
+      "items": [
+        {
+          "id": 5013,
+          "iid": 13,
+          "project_id": 42,
+          "state": "closed",
+          "title": "Quarantine the flaky test",
+          "type": "Task",
+          "updated_at": "2026-01-09T15:00:00.000Z"
+        }
+      ],
+      "progress": {
+        "completed": 1,
+        "percent_completed": 100,
+        "total": 1
+      },
+      "project": 42
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "KelsoWorkItemChildren",
+        "query": "query KelsoWorkItemChildren($project: ID!, $iid: String!, $first: Int!, $after: String) {\n  projects(ids: [$project], first: 1) {\n    nodes {\n      id\n      workItems(iid: $iid, first: 1) {\n        nodes {\n          id\n          iid\n          widgets {\n            ... on WorkItemWidgetHierarchy {\n              children(first: $first, after: $after) {\n                nodes { id iid title state webUrl updatedAt workItemType { name } project { id } }\n                pageInfo { hasNextPage endCursor }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}",
+        "variables": {
+          "first": 20,
+          "iid": "3",
+          "project": "gid://gitlab/Project/42"
+        }
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gitlab.com/api/graphql"
+    }
+  ],
+  "summary": "List child items of issue #3 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "3"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

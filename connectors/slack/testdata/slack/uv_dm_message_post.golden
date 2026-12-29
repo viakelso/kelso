@@ -1,0 +1,60 @@
+{
+  "args": {
+    "text": "budget draft reviewed <!here>",
+    "user": "U0OUTSIDER"
+  },
+  "input": {
+    "text": "budget draft reviewed <!here>",
+    "user": "U0OUTSIDER"
+  },
+  "op": "slack.dm.message.post@1",
+  "outputs": [
+    {
+      "channel": "D0KELSODM1",
+      "ts": "1768470000.000103",
+      "user": "U0OUTSIDER"
+    }
+  ],
+  "preview": {
+    "after": "budget draft reviewed <!here>",
+    "risk_notes": [
+      "Slack notifies the user; only the two of you can read it.",
+      "Mentions @channel, @here or @everyone: notifies the whole channel."
+    ],
+    "text": "Send a direct message to Slack user U0OUTSIDER (conversation D0KELSODM1)"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.list?limit=1000&types=im"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.list?limit=1000&types=im"
+    },
+    {
+      "body": {
+        "channel": "D0KELSODM1",
+        "link_names": false,
+        "parse": "none",
+        "text": "budget draft reviewed <!here>",
+        "unfurl_links": false,
+        "unfurl_media": false
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.postMessage"
+    }
+  ],
+  "summary": "Send a Slack direct message to user U0OUTSIDER: \"budget draft reviewed <!here>\"",
+  "targets": {
+    "user": [
+      "U0OUTSIDER"
+    ]
+  }
+}

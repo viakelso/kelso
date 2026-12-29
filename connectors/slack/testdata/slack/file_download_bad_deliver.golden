@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.deliver: must be one of metadata, inline, handle"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "deliver": "path",
+    "file": "F0KELSORPT"
+  },
+  "op": "slack.file.download@1",
+  "requests": []
+}

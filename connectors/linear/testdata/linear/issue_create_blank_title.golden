@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.title: does not match the pattern \\S"
+  },
+  "input": {
+    "team": "ENG",
+    "title": " "
+  },
+  "op": "linear.issue.create@1",
+  "requests": []
+}

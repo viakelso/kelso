@@ -1,0 +1,88 @@
+{
+  "args": {
+    "body": "Yes, 12:30 works. Carol joins.",
+    "cc": [
+      "carol@example.com"
+    ],
+    "id": "r5002reply",
+    "in_reply_to": "<lunch-1@example.com>",
+    "subject": "Re: Lunch on Friday?",
+    "thread_id": "tm07plain",
+    "to": [
+      "bob@example.com"
+    ]
+  },
+  "input": {
+    "body": "Yes, 12:30 works. Carol joins.",
+    "cc": [
+      "carol@example.com"
+    ],
+    "id": "r5002reply",
+    "in_reply_to": "<lunch-1@example.com>",
+    "subject": "Re: Lunch on Friday?",
+    "thread_id": "tm07plain",
+    "to": [
+      "bob@example.com"
+    ]
+  },
+  "op": "google.draft.update@1",
+  "outputs": [
+    {
+      "id": "r5002reply",
+      "thread_id": "tm07plain",
+      "version": "md5102"
+    }
+  ],
+  "preview": {
+    "after": "From: work\nTo: bob@example.com\nCc: carol@example.com\nSubject: Re: Lunch on Friday?\nReply in thread tm07plain to <lunch-1@example.com>\n\nYes, 12:30 works. Carol joins.",
+    "before": "From: work\nTo: bob@example.com\nSubject: Re: Lunch on Friday?\nReply in thread tm07plain to <lunch-1@example.com>\n\nYes, 12:30 works.",
+    "risk_notes": [
+      "Saves a draft in this mailbox only: nothing is sent, and sending it is google.draft.send, decided on its own.",
+      "Replaces the draft's recipients, subject and text with the ones shown.",
+      "A draft with attachments or HTML content (composed in Gmail) is not replaced: the change is refused."
+    ]
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5002reply?format=raw"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5002reply?format=raw"
+    },
+    {
+      "body": {
+        "id": "r5002reply",
+        "message": {
+          "raw": "VG86IGJvYkBleGFtcGxlLmNvbQ0KQ2M6IGNhcm9sQGV4YW1wbGUuY29tDQpTdWJqZWN0OiBSZTogTHVuY2ggb24gRnJpZGF5Pw0KSW4tUmVwbHktVG86IDxsdW5jaC0xQGV4YW1wbGUuY29tPg0KUmVmZXJlbmNlczogPGx1bmNoLTFAZXhhbXBsZS5jb20-DQpNSU1FLVZlcnNpb246IDEuMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PSJVVEYtOCINCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IGJhc2U2NA0KDQpXV1Z6TENBeE1qb3pNQ0IzYjNKcmN5NGdRMkZ5YjJ3Z2FtOXBibk11DQo=",
+          "threadId": "tm07plain"
+        }
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "PUT",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5002reply"
+    }
+  ],
+  "summary": "Replace mail draft r5002reply in work with mail to bob@example.com cc carol@example.com bcc –: \"Re: Lunch on Friday?\"",
+  "targets": {
+    "cc": [
+      "carol@example.com"
+    ],
+    "id": [
+      "r5002reply"
+    ],
+    "recipient": [
+      "bob@example.com",
+      "carol@example.com"
+    ],
+    "to": [
+      "bob@example.com"
+    ]
+  }
+}

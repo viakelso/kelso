@@ -1,0 +1,82 @@
+# Setup guide for the GitHub connector: what the admin's connection page (Credential) shows for each auth variant of
+# v<major>.yaml. Display only: it is not part of the manifest the broker enforces. See api/manifests/setup.go.
+connector: github
+# File downloads, checked 2026-12 against GitHub's REST documentation and public reports of the
+# host move:
+#   - release assets: GET /repos/{owner}/{name}/releases/assets/{id} with Accept: application/octet-stream answers 200
+#     or 302 to a signed URL; GitHub moved release asset downloads to release-assets.githubusercontent.com (older
+#     downloads came from objects.githubusercontent.com). Both are files hosts with cred: none: an egress firewall in
+#     front of the broker must allow them. The asset's size is exact.
+#   - repository files: the ref is a branch or tag name of the repository, resolved through its own refs
+#     (GET .../git/matching-refs/heads/{first segment}, then tags/, an annotated tag peeled with .../git/tags/{sha})
+#     to a commit (GET .../git/commits/{sha}); no ref is the default branch's head (GET .../commits?per_page=1). A
+#     commit sha is refused (invalid_input): GitHub resolves shas across the whole fork network, private and deleted
+#     forks included, so a sha could name a commit this repository never had. Then the trees one directory at a time
+#     (GET .../git/trees/{sha}) and the blob raw from the API host (GET .../git/blobs/{sha},
+#     Accept: application/vnd.github.raw+json). A run sends at most 8 declared reads: paths are at most 6
+#     directories deep on the default branch, fewer with a named ref (2 to 4 reads to resolve it).
+# File uploads: release assets by POST to uploads.github.com (the token is sent there; the raw body),
+# repository files by PUT .../contents/{path} (the file base64 in the JSON body). GitHub's REST API has no endpoint
+# for attaching a file to an issue or pull request comment, so kelso offers none.
+variants:
+  - variant: oauth_app
+    title: Sign in with your own GitHub OAuth app
+    secret:
+      asks: "the client secret of your GitHub OAuth app (its Client ID goes in --client-id)"
+      where: "Developer settings > OAuth Apps > your app > Generate a new client secret"
+      link: { label: "github.com/settings/developers", url: "https://github.com/settings/developers" }
+    steps:
+      - text: Open New OAuth App in your GitHub developer settings (for an organization's app, use the organization's Settings > Developer settings > OAuth Apps instead).
+        link: { label: "github.com/settings/applications/new", url: "https://github.com/settings/applications/new" }
+      - text: Give it a name, and use this gateway's address as the Homepage URL.
+        show: origin
+      - text: Paste this gateway's callback URL exactly into the Redirect URI field (older forms call it Authorization callback URL), leave Enable Device Flow off, and choose Register application.
+        show: callback
+      - text: "Choose whether tokens expire: tick Expire user access tokens (on the form, or later in the app's settings). Recommended: tokens then last 8 hours and come with a refresh token, which the broker uses to renew them before they lapse, so a leaked token is soon useless; if the connection goes unused for about six months the refresh token lapses too and you sign in again. Left off, a token works until it is revoked. If you change this later, sign in again so the broker holds a token of the new kind."
+      - text: Copy the Client ID on the app's page, then choose Generate a new client secret and copy the secret (GitHub shows it once).
+      - text: Enter the Client ID and the client secret in the form below, which seals them in this browser to the broker. Or set them on the broker host with this command, putting the Client ID in place of CLIENT_ID and pasting the secret when it asks; that is stricter, because the secret never passes through this page.
+        show: app_secret_command
+      - text: Choose Test the sign-in below. GitHub asks you to authorize the app for these scopes; an OAuth app's scopes are requested at sign-in, not set on the app. The repo scope also reads your notifications, which the notification list and its watch use.
+        show: scopes
+    after: GitHub returns here after you authorize the app. The connection then shows your GitHub login as its account and its health turns ok; with expiring tokens the broker renews them on its own. To reach an organization's private repositories, its owners may have to approve the app (Settings > Third-party access).
+    troubleshooting:
+      - when: no_return
+        text: "GitHub showed its own error page and never came back here. A 404 page means GitHub doesn't know the Client ID: check it in the form above against the app's page. A page about the redirect_uri means the app's Redirect URI (Authorization callback URL) is not this gateway's callback URL: fix it in the app's settings and try again."
+        link: { label: "github.com/settings/developers", url: "https://github.com/settings/developers" }
+      - when: redirect_uri_mismatch
+        text: "GitHub says the app's Redirect URI is not this gateway's callback URL. Open the app's settings, paste the callback URL shown in step 1 exactly (https, no trailing slash), choose Update application, then start the sign-in again."
+        link: { label: "github.com/settings/developers", url: "https://github.com/settings/developers" }
+      - when: oauth_redirect_mismatch
+        text: "GitHub refused the code because it was issued for another redirect URI. The app's Redirect URI must be exactly the callback URL shown in step 1; if this gateway is reached under several names, use the one shown there."
+        link: { label: "github.com/settings/developers", url: "https://github.com/settings/developers" }
+      - when: oauth_client_rejected
+        text: "GitHub refused the app's client credentials: the client secret doesn't belong to this Client ID, or it was deleted. Generate a new client secret on the app's page and enter the Client ID and the new secret again in step 2."
+        link: { label: "github.com/settings/developers", url: "https://github.com/settings/developers" }
+      - when: oauth_code_rejected
+        text: "The service did not accept the authorization code: it expired (sign-in answers are good for a few minutes), it was used already, or it was issued to another sign-in. Start the sign-in again and finish it in one go."
+      - when: oauth_refresh_rejected
+        text: "GitHub no longer renews the sign-in (bad_refresh_token). With the app's Expire user authorization tokens on, the refresh token lasts 6 months; the sign-in also ends when the access is revoked at github.com/settings/applications. Sign in again."
+        link: { label: "github.com/settings/applications", url: "https://github.com/settings/applications" }
+      - when: access_denied
+        text: "You chose Cancel on GitHub's page, so nothing changed. Start the sign-in again and choose Authorize. If an organization's private repositories are missing later, its owners may have to approve the app (Settings > Third-party access)."
+      - when: app_blocked
+        text: "GitHub suspended the app, or an organization's policy blocks it. Check the app's page under your developer settings, and the organization's Third-party access settings."
+        link: { label: "github.com/settings/developers", url: "https://github.com/settings/developers" }
+      - when: scopes_missing
+        text: "GitHub granted fewer scopes than the connector asked for, so some operations will answer 403 or 404. Revoke the app under Settings > Applications > Authorized OAuth Apps, then start the sign-in again and authorize every scope."
+        link: { label: "github.com/settings/applications", url: "https://github.com/settings/applications" }
+  - variant: pat
+    title: Paste a GitHub personal access token
+    secret:
+      asks: "a GitHub personal access token (github_pat_… or ghp_…)"
+      where: "Settings > Developer settings > Personal access tokens"
+      link: { label: "github.com/settings/personal-access-tokens/new", url: "https://github.com/settings/personal-access-tokens/new" }
+    steps:
+      - text: Create a fine-grained personal access token. Choose the resource owner and the repositories it may reach, and an expiry.
+        link: { label: "github.com/settings/personal-access-tokens/new", url: "https://github.com/settings/personal-access-tokens/new" }
+      - text: "Under Repository permissions grant: Issues read and write, Pull requests read and write, Contents read and write (a merge, a committed file and a release asset upload write contents), and Administration read and write only if the connection may delete repositories. Metadata read-only is added for you. Then choose Generate token and copy it (github_pat_…)."
+      - text: Or create a classic token with the repo scope (and delete_repo only if the connection may delete repositories); it reaches every repository you can.
+        link: { label: "github.com/settings/tokens/new", url: "https://github.com/settings/tokens/new?scopes=repo" }
+      - text: Paste the token below, or set it on the broker host with this command (the token on standard input), which is safer.
+        show: token_command
+    after: The broker checks the token with GitHub's /user and the connection shows your GitHub login as its account. A call outside the token's permissions answers 403 or 404 from GitHub. A fine-grained token can't read notifications, so the notification list and its watch need a classic token (repo, or notifications for reading them only) or the OAuth app. Release asset downloads are served from release-assets.githubusercontent.com (older assets objects.githubusercontent.com) and uploads go to uploads.github.com, so allow those hosts in an egress firewall.

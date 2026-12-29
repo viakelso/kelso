@@ -1,0 +1,47 @@
+{
+  "args": {
+    "iid": 1,
+    "name": "thumbsup",
+    "project": 42
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "service",
+    "message": "this emoji was already awarded by the connection's account",
+    "status": 400
+  },
+  "input": {
+    "iid": 1,
+    "name": "thumbsup",
+    "project": 42
+  },
+  "op": "gitlab.issue.react@1",
+  "preview": {
+    "risk_notes": [
+      "Visible to everyone who can see the issue."
+    ],
+    "text": "React :thumbsup: to issue #1 of project 42"
+  },
+  "requests": [
+    {
+      "body": {
+        "name": "thumbsup"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 400,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/1/award_emoji"
+    }
+  ],
+  "summary": "React :thumbsup: to issue #1 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

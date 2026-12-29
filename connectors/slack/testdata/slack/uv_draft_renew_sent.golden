@@ -1,0 +1,39 @@
+{
+  "args": {
+    "channel": "D0KELSODM1",
+    "digest": "d2a1d30ee06a78f6c24ea02a70d69998cdd7efb2f3d55093892206953cc5ed9f",
+    "id": "Q0KELSO0001",
+    "posts_at": "2026-05-14T09:19:12Z"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "kit",
+    "message": "no scheduled message of this account with that id in that conversation"
+  },
+  "input": {
+    "channel": "D0KELSODM1",
+    "digest": "d2a1d30ee06a78f6c24ea02a70d69998cdd7efb2f3d55093892206953cc5ed9f",
+    "id": "Q0KELSO0001",
+    "posts_at": "2026-05-14T09:19:12Z"
+  },
+  "op": "slack.draft.renew@1",
+  "preview": {
+    "risk_notes": [
+      "Nothing is sent now; the draft gets a new id."
+    ],
+    "text": "Renew kept draft Q0KELSO0001 in Slack direct message D0KELSODM1: a copy scheduled draft_days ahead replaces it"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduledMessages.list?channel=D0KELSODM1&limit=100"
+    }
+  ],
+  "summary": "Renew Slack draft Q0KELSO0001 in channel D0KELSODM1",
+  "targets": {
+    "channel": [
+      "D0KELSODM1"
+    ]
+  }
+}

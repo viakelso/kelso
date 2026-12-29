@@ -1,0 +1,61 @@
+{
+  "args": {
+    "chat_id": 501,
+    "text": "Your watch is set up."
+  },
+  "input": {
+    "chat_id": 501,
+    "text": "Your watch is set up."
+  },
+  "op": "telegram.message.send@1",
+  "outputs": [
+    {
+      "chat": {
+        "id": 501,
+        "name": "Alice Tester",
+        "type": "private",
+        "username": "alice_tester"
+      },
+      "date": "2026-01-15T09:30:00Z",
+      "from": {
+        "bot": true,
+        "id": 7000000001,
+        "name": "Kelso Test",
+        "username": "kelso_test_bot"
+      },
+      "message_id": 6,
+      "text": "Your watch is set up."
+    }
+  ],
+  "preview": {
+    "after": "Your watch is set up.",
+    "risk_notes": [
+      "Everyone in the chat sees it, and Telegram notifies them.",
+      "Sent as plain text with link previews off."
+    ],
+    "text": "Send a message to Telegram chat 501"
+  },
+  "requests": [
+    {
+      "body": {
+        "chat_id": 501,
+        "link_preview_options": {
+          "is_disabled": true
+        },
+        "text": "Your watch is set up."
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.telegram.org/sendMessage"
+    }
+  ],
+  "summary": "Send a message to Telegram chat 501: \"Your watch is set up.\"",
+  "targets": {
+    "chat_id": [
+      "501"
+    ]
+  }
+}

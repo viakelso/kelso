@@ -1,0 +1,28 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000099"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Unable to find the existing channel.",
+    "status": 404
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000099"
+  },
+  "op": "mattermost.channel.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://chat.mattermost.test/api/v4/channels/kelsochan00000000000000099"
+    }
+  ],
+  "summary": "Read Mattermost channel kelsochan00000000000000099",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000099"
+    ]
+  }
+}

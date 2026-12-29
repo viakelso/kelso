@@ -1,0 +1,53 @@
+{
+  "args": {
+    "id": "m08invoice"
+  },
+  "input": {
+    "id": "m08invoice"
+  },
+  "op": "google.message.trash@1",
+  "outputs": [
+    {
+      "id": "m08invoice",
+      "labels": [
+        "INBOX",
+        "STARRED",
+        "Label_12",
+        "TRASH"
+      ],
+      "thread_id": "tm08invoice"
+    }
+  ],
+  "preview": {
+    "after": "INBOX, STARRED, Label_12, TRASH",
+    "before": "INBOX, STARRED, Label_12",
+    "risk_notes": [
+      "Moves the message to the trash; google.message.untrash brings it back. Gmail deletes mail in the trash for good after 30 days.",
+      "Data rules can be scoped to labels: in the trash the message carries TRASH, and rules for its labels may apply to it differently."
+    ],
+    "text": "Message: m08invoice\nFrom: \"Billing\" <billing@vendor.example.com>\nSubject: Invoice 839201 for January\nReceived: 2026-01-15T09:30:00Z\nChange: move to the trash\n"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m08invoice?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References&metadataHeaders=Auto-Submitted&metadataHeaders=X-Auto-Response-Suppress&metadataHeaders=List-Id&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m08invoice?format=full"
+    },
+    {
+      "method": "POST",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m08invoice/trash"
+    }
+  ],
+  "summary": "Move mail message m08invoice in work to the trash",
+  "targets": {
+    "id": [
+      "m08invoice"
+    ]
+  }
+}

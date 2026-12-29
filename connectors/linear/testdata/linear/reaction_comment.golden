@@ -1,0 +1,90 @@
+{
+  "args": {
+    "comment": "00000000-0000-4000-8007-000000000001",
+    "emoji": "eyes",
+    "issue": "ENG-1"
+  },
+  "input": {
+    "comment": "00000000-0000-4000-8007-000000000001",
+    "emoji": "eyes",
+    "issue": "ENG-1"
+  },
+  "op": "linear.reaction.create@1",
+  "outputs": [
+    {
+      "comment": "00000000-0000-4000-8007-000000000001",
+      "emoji": "eyes",
+      "id": "00000000-0000-4000-8008-00000000006d",
+      "issue": "ENG-1"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "The reaction shows your name to everyone who can see the issue."
+    ],
+    "text": "React with :eyes: to the comment 00000000-0000-4000-8007-000000000001 on Linear issue ENG-1"
+  },
+  "requests": [
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "ENG-1"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "Comment",
+        "query": "query Comment($id: String!) { comment(id: $id) { id body url createdAt updatedAt user { id name } issue { id identifier team { key } } } }",
+        "variables": {
+          "id": "00000000-0000-4000-8007-000000000001"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "ReactionCreate",
+        "query": "mutation ReactionCreate($emoji: String!, $issue: String, $comment: String) {\nreactionCreate(input: {emoji: $emoji, issueId: $issue, commentId: $comment}) { success reaction { id emoji } } }",
+        "variables": {
+          "comment": "00000000-0000-4000-8007-000000000001",
+          "emoji": "eyes"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "React :eyes: on Linear issue ENG-1 (comment 00000000-0000-4000-8007-000000000001)",
+  "targets": {
+    "comment": [
+      "00000000-0000-4000-8007-000000000001"
+    ],
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

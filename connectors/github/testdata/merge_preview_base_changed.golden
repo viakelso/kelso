@@ -1,0 +1,7 @@
+{
+  "risk_notes": [
+    "Irreversible: a merge can only be reverted by a new commit.",
+    "Will be refused: the pull request's base is no longer the pinned branch (now: head 111111111111, base \"release\")."
+  ],
+  "text": "Merge kelso-test/widgets#3 into \"main\" by merge at head 111111111111\nTitle (the author's text): \"Add retry\"\nFrom: branch \"retry\"\nAuthor: kelso-octo (member)\nSize: 1 commit, 1 file changed, +0 −0"
+}

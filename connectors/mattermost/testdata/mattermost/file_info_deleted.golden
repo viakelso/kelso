@@ -1,0 +1,33 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000001",
+    "file_id": "kelsofile00000000000000004"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Unable to get the file info.",
+    "status": 404
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000001",
+    "file_id": "kelsofile00000000000000004"
+  },
+  "op": "mattermost.file.info@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://chat.mattermost.test/api/v4/files/kelsofile00000000000000004/info"
+    }
+  ],
+  "summary": "Read the info of file kelsofile00000000000000004 in Mattermost channel kelsochan00000000000000001",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000001"
+    ],
+    "file_id": [
+      "kelsofile00000000000000004"
+    ]
+  }
+}

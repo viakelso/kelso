@@ -1,0 +1,31 @@
+{
+  "args": {
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "docs/../README.md"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "path is a relative path of non-empty segments, at most 6 directories deep"
+  },
+  "input": {
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "docs/../README.md"
+  },
+  "op": "github.file.get@1",
+  "requests": [],
+  "summary": "Read file docs/../README.md of kelso-test/widgets",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

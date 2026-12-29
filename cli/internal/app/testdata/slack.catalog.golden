@@ -1,0 +1,18 @@
+# profile home · accounts: slack@slack-main
+slack auth get  -  read
+slack channel get  channel=<str> [fields=minimal|standard|full]  read
+slack channel list  [cursor=<str>] [fields=minimal|standard|full] [include_archived=<bool>] [limit=<int>] [types=public|private...]  read
+slack conversation mark  channel=<str> ts=<str>  write·ask
+slack dm message list  oldest=<str> [cursor=<str>] [fields=minimal|standard|full] [limit=<int>]  read
+slack file download  channel=<str> file=<str> [deliver=metadata|inline|handle]  read
+slack file info  channel=<str> file=<str>  read
+slack message list  channel=<str> [cursor=<str>] [fields=minimal|standard|full] [latest=<str>] [limit=<int>] [oldest=<str>] [thread_ts=<str>]  read
+slack message post  channel=<str> text=<str> [thread_ts=<str>]  write·ask
+slack message update  channel=<str> ts=<str> text=<str>  write·ask
+slack reaction add  channel=<str> name=<str> [timestamp=<str>] [ts=<str>]  write·ask
+slack reaction list  [cursor=<str>] [fields=minimal|standard|full] [limit=<int>] [user=<str>]  read
+slack reaction remove  channel=<str> name=<str> [timestamp=<str>] [ts=<str>]  write·ask
+slack search messages  [channel=<str>] [cursor=<str>] [fields=minimal|standard|full] [from=<str>] [limit=<int>] [mentions=<str>] [sort=timestamp|score] [text=<str>]  read
+slack thread get  channel=<str> ts=<str> [cursor=<str>] [fields=minimal|standard|full] [limit=<int>] [oldest=<str>]  read
+slack user get  user=<str> [fields=minimal|standard|full]  read
+slack user list  [cursor=<str>] [fields=minimal|standard|full] [limit=<int>]  read

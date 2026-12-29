@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.file: is required"
+  },
+  "input": {
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.attachment.upload@1",
+  "requests": []
+}

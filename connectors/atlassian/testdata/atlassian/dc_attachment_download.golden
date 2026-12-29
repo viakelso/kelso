@@ -1,0 +1,31 @@
+{
+  "args": {
+    "attachment": "30001",
+    "issue": "10101",
+    "project": "10000"
+  },
+  "error": {
+    "class": "upload_unsupported",
+    "kind": "kit",
+    "message": "attachment downloads need Jira Cloud: Data Center serves attachments outside this connector's fence"
+  },
+  "input": {
+    "attachment": "30001",
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.attachment.download@1",
+  "requests": [],
+  "summary": "Download attachment 30001 of Jira issue 10101 in project 10000",
+  "targets": {
+    "attachment": [
+      "30001"
+    ],
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

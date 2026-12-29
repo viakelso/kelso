@@ -1,0 +1,16 @@
+{
+  "args": {
+    "order": "created_asc"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "name a project, an involvement or a jql filter"
+  },
+  "input": {
+    "order": "created_asc"
+  },
+  "op": "atlassian.jira.issue.search@1",
+  "requests": [],
+  "summary": "Search Jira issues (project –, involvement –): \"–\""
+}

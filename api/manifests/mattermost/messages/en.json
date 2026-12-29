@@ -1,0 +1,78 @@
+{
+  "mattermost.account.post.list": {
+    "label": "Read recent messages across my channels",
+    "description": "Read the recent posts of every direct conversation, or of every channel of every team."
+  },
+  "mattermost.channel.get": {
+    "label": "Read teams and channels",
+    "description": "List the account's teams and channels."
+  },
+  "mattermost.channel.list": {
+    "label": "Read teams and channels",
+    "description": "List the account's teams and channels."
+  },
+  "mattermost.user.list": {
+    "label": "Read users",
+    "description": "Read other users' names and usernames by their ids."
+  },
+  "mattermost.dm.get": {
+    "label": "Find direct channels",
+    "description": "Find the direct channel with a user, without opening one."
+  },
+  "mattermost.dm.open": {
+    "label": "Open direct channels",
+    "description": "Open a direct channel with a user; nothing is sent."
+  },
+  "mattermost.dm.post.create": {
+    "label": "Send direct messages",
+    "description": "Post a direct message to a user, in your direct channel with them."
+  },
+  "mattermost.file.download": {
+    "label": "Download files",
+    "description": "Read and download the files shared in channels."
+  },
+  "mattermost.file.info": {
+    "label": "Download files",
+    "description": "Read and download the files shared in channels."
+  },
+  "mattermost.file.upload": {
+    "label": "Post files",
+    "description": "Upload a staged file and post it in a channel, with an optional message."
+  },
+  "mattermost.post.create": {
+    "label": "Post messages",
+    "description": "Post a message in a channel, or reply in a thread."
+  },
+  "mattermost.post.get": {
+    "label": "Read messages",
+    "description": "Read the posts and threads of channels."
+  },
+  "mattermost.post.list": {
+    "label": "Read messages",
+    "description": "Read the posts and threads of channels."
+  },
+  "mattermost.post.react": {
+    "label": "React to messages",
+    "description": "Add an emoji reaction to a post."
+  },
+  "mattermost.post.reply": {
+    "label": "Post messages",
+    "description": "Post a message in a channel, or reply in a thread."
+  },
+  "mattermost.post.update": {
+    "label": "Edit own messages",
+    "description": "Edit a message the account posted; others see the change."
+  },
+  "mattermost.team.list": {
+    "label": "Read teams and channels",
+    "description": "List the account's teams and channels."
+  },
+  "mattermost.thread.get": {
+    "label": "Read messages",
+    "description": "Read the posts and threads of channels."
+  },
+  "mattermost.user.get": {
+    "label": "See the connected account",
+    "description": "Read the Mattermost account the connection signs in as."
+  }
+}

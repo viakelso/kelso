@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.file: is required"
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000001"
+  },
+  "op": "mattermost.file.upload@1",
+  "requests": []
+}

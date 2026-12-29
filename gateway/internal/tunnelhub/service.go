@@ -1,0 +1,673 @@
+package tunnelhub
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+
+	"connectrpc.com/connect"
+
+	"viakelso.com/kelso/api/gen/kelso/broker/v1/brokerv1connect"
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/reqbody"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/grant/dcbor"
+	"viakelso.com/kelso/pkg/sas"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+)
+
+// Handler returns the Tunnel service. The server's TLS config must request client certificates
+// (tls.VerifyClientCertIfGiven) with the workspace broker CA as ClientCAs; Connect and RenewCertificate also check the
+// chain themselves.
+func (h *Hub) Handler() (string, http.Handler) {
+	path, handler := brokerv1connect.NewTunnelHandler(&service{h: h}, connect.WithReadMaxBytes(ChunkSize*2))
+	return path, peerCert(handler)
+}
+
+type (
+	peerKey       struct{}
+	controllerKey struct{}
+)
+
+// peerCert puts the presented client certificate chain and the response's controller in the request context.
+func peerCert(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+			r = r.WithContext(context.WithValue(r.Context(), peerKey{}, r.TLS.PeerCertificates))
+		}
+		r = r.WithContext(context.WithValue(r.Context(), controllerKey{}, http.NewResponseController(w)))
+		next.ServeHTTP(w, r)
+	})
+}
+
+// peerBroker verifies the client certificate against the workspace broker CA and returns the broker it names.
+func (h *Hub) peerBroker(ctx context.Context) (core.BrokerID, *x509.Certificate, error) {
+	chain, _ := ctx.Value(peerKey{}).([]*x509.Certificate)
+	if len(chain) == 0 {
+		return "", nil, connect.NewError(connect.CodeUnauthenticated, errors.New("client certificate required"))
+	}
+	ca, err := h.CA(ctx)
+	if err != nil {
+		return "", nil, connect.NewError(connect.CodeUnavailable, errors.New("broker CA unavailable"))
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	leaf := chain[0]
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: h.cfg.Clock.Now(),
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		return "", nil, connect.NewError(connect.CodeUnauthenticated, errors.New("client certificate not valid"))
+	}
+	brk := core.BrokerID(leaf.Subject.CommonName)
+	pub, ok := leaf.PublicKey.(ed25519.PublicKey)
+	if !ok || ids.Check(ids.PrefixBroker, string(brk)) != nil || grant.BrokerID(pub) != string(brk) {
+		return "", nil, connect.NewError(connect.CodeUnauthenticated, errors.New("client certificate not valid"))
+	}
+	return brk, leaf, nil
+}
+
+type service struct{ h *Hub }
+
+type tunnelStream = connect.BidiStream[brokerv1.BrokerFrame, brokerv1.GatewayFrame]
+
+// send writes one frame to the broker within SendTimeout. A frame that takes longer resets the stream.
+func (h *Hub) send(ctx context.Context, stream *tunnelStream, f *brokerv1.GatewayFrame) error {
+	rc, _ := ctx.Value(controllerKey{}).(*http.ResponseController)
+	if rc == nil {
+		return connect.NewError(connect.CodeInternal, errors.New("no response controller"))
+	}
+	if err := rc.SetWriteDeadline(time.Now().Add(h.cfg.SendTimeout)); err != nil {
+		return connect.NewError(connect.CodeInternal, errors.New("no write deadline"))
+	}
+	if err := stream.Send(f); err != nil {
+		return err
+	}
+	return rc.SetWriteDeadline(time.Time{})
+}
+
+// stillAdmitted reads the broker's record again and reports whether its session may go on: the broker is active and
+// in the group the session was opened for.
+func (h *Hub) stillAdmitted(ctx context.Context, ss *session) (store.Broker, error) {
+	row, err := h.brokerRow(ctx, ss.brk)
+	switch {
+	case err != nil && kelso.CodeOf(err) != problem.NotFound:
+		return row, connect.NewError(connect.CodeUnavailable, errors.New("store unavailable"))
+	case err != nil || row.Status != "active":
+		return row, connect.NewError(connect.CodePermissionDenied, errors.New("broker not active"))
+	case row.GroupID != ss.group:
+		return row, connect.NewError(connect.CodeUnavailable, errors.New("the broker moved to another group"))
+	}
+	return row, nil
+}
+
+// expiry fires when a session's certificate expires.
+func (h *Hub) expiry(notAfter time.Time) *time.Timer {
+	return time.NewTimer(notAfter.Sub(h.cfg.Clock.Now()))
+}
+
+// brokerRow reads a broker record.
+func (h *Hub) brokerRow(ctx context.Context, brk core.BrokerID) (store.Broker, error) {
+	var row store.Broker
+	err := h.cfg.Tx(ctx, h.cfg.Workspace, func(q *store.Queries) error {
+		rows, err := q.BrokerGet(ctx, string(h.cfg.Workspace), string(brk))
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		if len(rows) != 1 {
+			return kelso.New(problem.NotFound, "broker")
+		}
+		row = rows[0]
+		return nil
+	})
+	return row, err
+}
+
+// Connect runs one tunnel session.
+func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
+	h := s.h
+	brk, cert, err := h.peerBroker(ctx)
+	if err != nil {
+		return err
+	}
+	hello, err := receiveHello(ctx, stream)
+	if err != nil {
+		return err
+	}
+	if hello.GetBrokerId() != string(brk) {
+		return connect.NewError(connect.CodePermissionDenied, errors.New("hello names another broker"))
+	}
+	if !slices.Contains(hello.GetProtocolVersions(), ProtocolMajor) {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("no common protocol version"))
+	}
+	row, err := h.brokerRow(ctx, brk)
+	if err != nil || row.Status != "active" {
+		return connect.NewError(connect.CodePermissionDenied, errors.New("broker not active"))
+	}
+	reqbody.Stream(ctx) // an active broker with its certificate: from here on the session has no end
+	ks, err := h.Keyset(ctx)
+	if err != nil {
+		return connect.NewError(connect.CodeUnavailable, errors.New("keyset unavailable"))
+	}
+	now := h.cfg.Clock.Now()
+	manifests, _ := json.Marshal(manifestRefs(hello.GetManifests()))
+	mode := hello.GetStoreMode()
+	if mode != "gateway-sealed" {
+		mode = "local"
+	}
+	if err := h.cfg.Tx(ctx, h.cfg.Workspace, func(q *store.Queries) error {
+		return q.BrokerHello(ctx, store.BrokerHelloParams{WorkspaceID: string(h.cfg.Workspace), ID: string(brk),
+			Version: trim(hello.GetVersion(), 64), StateDigest: hello.GetStateDigest(), Manifests: manifests,
+			StoreMode: mode, Now: now})
+	}); err != nil {
+		return connect.NewError(connect.CodeUnavailable, errors.New("store unavailable"))
+	}
+	ksHash := sha256.Sum256(ks)
+	if err := h.send(ctx, stream, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Welcome{Welcome: &brokerv1.Welcome{
+		Selected: ProtocolMajor, ServerTimeUnixMs: now.UnixMilli(), KeysetHash: ksHash[:],
+		FileProtocol:      grant.FileProtocol, // this gateway decodes records with file fields
+		Approvers:         h.approvers(ctx),   // 26: offered; the broker's operator pins it or not
+		OauthCallback:     h.cfg.OAuthCallback,
+		McpResultBody:     true,              // large MCP answers follow in ExecBody frames (session.onResult)
+		MaxResponseBody:   h.cfg.MaxResponse, // the broker reads no more from a service
+		MaxRequestBody:    h.cfg.MaxRequest,  // nor takes a larger request
+		MaxRequestHeaders: h.cfg.MaxHeaders,
+	}}}); err != nil {
+		return err
+	}
+	ss := newSession(h, h.cfg.Workspace, brk, row.GroupID, hello)
+	h.add(ss)
+	defer func() {
+		ss.close()
+		h.remove(ss)
+		_ = h.cfg.Tx(context.WithoutCancel(ctx), h.cfg.Workspace, func(q *store.Queries) error {
+			return q.BrokerDisconnected(ctx, h.cfg.Clock.Now(), string(h.cfg.Workspace), string(brk))
+		})
+	}()
+	// A revocation or a move since the check above found no session to end (Disconnect): look again now that there is
+	// one. A change after this ends it.
+	if _, err := h.stillAdmitted(ctx, ss); err != nil {
+		return err
+	}
+	if h.cfg.Sources != nil {
+		// Replayed once the session can send; proposals wait for the send loop below.
+		go func() {
+			if err := h.cfg.Sources.BrokerUp(ctx, h.cfg.Workspace, brk, hello.GetWatchProtocol()); err != nil {
+				h.cfg.Log.WarnContext(ctx, "source replay", "broker", string(brk), "err", err)
+			}
+		}()
+	}
+	recvErr := make(chan error, 1)
+	go func() {
+		// A panic while handling a broker frame ends this session, never the gateway.
+		defer func() {
+			if v := recover(); v != nil {
+				h.cfg.Log.Error("tunnel receive panicked", "broker", string(brk), "type", fmt.Sprintf("%T", v))
+				recvErr <- connect.NewError(connect.CodeInternal, errors.New("internal error"))
+			}
+		}()
+		recvErr <- s.receive(ctx, ss, stream)
+	}()
+	expiry := h.expiry(cert.NotAfter)
+	defer func() { expiry.Stop() }()
+	for {
+		select {
+		case f := <-ss.send:
+			if err := h.send(ctx, stream, f); err != nil {
+				return err
+			}
+		case <-expiry.C:
+			// The broker renews its certificate during a long session, which goes on until the renewed one expires.
+			row, err := h.stillAdmitted(ctx, ss)
+			if err != nil {
+				return err
+			}
+			if row.CertNotAfter == nil || !row.CertNotAfter.After(h.cfg.Clock.Now()) {
+				return connect.NewError(connect.CodeUnauthenticated, errors.New("client certificate expired"))
+			}
+			expiry = h.expiry(*row.CertNotAfter)
+		case err := <-recvErr:
+			return err
+		case <-ss.done:
+			return connect.NewError(connect.CodeUnavailable, errors.New("session replaced or closed"))
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func receiveHello(ctx context.Context, stream *tunnelStream) (*brokerv1.Hello, error) {
+	type res struct {
+		f   *brokerv1.BrokerFrame
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		f, err := stream.Receive()
+		ch <- res{f, err}
+	}()
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			return nil, r.err
+		}
+		if r.f.GetHello() == nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("the first frame must be Hello"))
+		}
+		return r.f.GetHello(), nil
+	case <-time.After(HelloTimeout):
+		return nil, connect.NewError(connect.CodeDeadlineExceeded, errors.New("no Hello"))
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// receive reads broker frames until the stream ends or the broker breaks the protocol.
+func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream) error {
+	h := s.h
+	wi := newWatchIn(ctx, ss)
+	for {
+		f, err := stream.Receive()
+		if err != nil {
+			return err
+		}
+		select {
+		case <-ss.done: // an ended session takes nothing more from its broker
+			return errClosed
+		default:
+		}
+		switch fr := f.GetFrame().(type) {
+		case *brokerv1.BrokerFrame_Result:
+			if err := ss.onResult(fr.Result); err != nil {
+				return connect.NewError(connect.CodeInvalidArgument, err)
+			}
+		case *brokerv1.BrokerFrame_Body:
+			if err := ss.onBody(fr.Body); err != nil {
+				return connect.NewError(connect.CodeInvalidArgument, err)
+			}
+		case *brokerv1.BrokerFrame_UploadCredit: // upload.go
+			if err := ss.onUploadCredit(fr.UploadCredit); err != nil {
+				return connect.NewError(connect.CodeInvalidArgument, err)
+			}
+		case *brokerv1.BrokerFrame_Trailer: // stream.go
+			if err := ss.onTrailer(fr.Trailer); err != nil {
+				return connect.NewError(connect.CodeInvalidArgument, err)
+			}
+		case *brokerv1.BrokerFrame_State:
+			ss.onChanges(fr.State.GetChanges())
+			ss.setApproverCreds(fr.State.GetApproverCreds())
+			ss.setManagement(fr.State.GetManagementMode(), fr.State.GetLocks(), fr.State.GetCredentials())
+			now := h.cfg.Clock.Now()
+			_ = h.cfg.Tx(ctx, h.cfg.Workspace, func(q *store.Queries) error {
+				return q.BrokerStateDigest(ctx, fr.State.GetStateDigest(), now, string(h.cfg.Workspace), string(ss.brk))
+			})
+			if h.cfg.State != nil {
+				if err := h.cfg.State.BrokerState(ctx, h.cfg.Workspace, ss.brk, fr.State); err != nil {
+					h.cfg.Log.WarnContext(ctx, "broker state report", "broker", string(ss.brk), "err", err)
+				}
+			}
+		case *brokerv1.BrokerFrame_Health:
+			_ = h.cfg.Tx(ctx, h.cfg.Workspace, func(q *store.Queries) error {
+				return q.BrokerSeen(ctx, h.cfg.Clock.Now(), string(h.cfg.Workspace), string(ss.brk))
+			})
+			if a := fr.Health.GetAlerts(); len(a) > 0 {
+				h.cfg.Log.WarnContext(ctx, "broker alerts", "broker", string(ss.brk), "alerts", trimAll(a))
+			}
+		case *brokerv1.BrokerFrame_KeysetRequest:
+			ks, err := h.Keyset(ctx)
+			if err == nil {
+				_ = ss.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Keyset{Keyset: &brokerv1.Keyset{Document: ks}}})
+			}
+		case *brokerv1.BrokerFrame_ApproversRequest:
+			// 26: the broker's operator asks for the current offer (a passkey added or removed since Welcome).
+			_ = ss.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_ApproverOffer{ApproverOffer: &brokerv1.ApproverOffer{
+				RequestId: trim(fr.ApproversRequest.GetRequestId(), 64), Approvers: h.approvers(ctx)}}})
+		case *brokerv1.BrokerFrame_StoreGet:
+			// Brokers keep credentials locally; the gateway-sealed mode is not served.
+			_ = ss.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Store{Store: &brokerv1.StoreBlob{
+				RequestId: fr.StoreGet.GetRequestId(), CredentialId: fr.StoreGet.GetCredentialId(), NotFound: true}}})
+		case *brokerv1.BrokerFrame_Event:
+			// Push-stream events (monitoring) aren't supported; dropped.
+		case *brokerv1.BrokerFrame_WatchBatch:
+			wi.batch(ctx, fr.WatchBatch)
+		case *brokerv1.BrokerFrame_WatchBatchChunk:
+			wi.chunk(ctx, fr.WatchBatchChunk)
+		case *brokerv1.BrokerFrame_PollSummary:
+			wi.summary(ctx, fr.PollSummary)
+		case *brokerv1.BrokerFrame_SourceStatus:
+			wi.status(ctx, fr.SourceStatus)
+		case *brokerv1.BrokerFrame_BudgetShare:
+			wi.share(ctx, fr.BudgetShare)
+		case *brokerv1.BrokerFrame_Hello:
+			return connect.NewError(connect.CodeInvalidArgument, errors.New("hello is only the first frame"))
+		default:
+			// Unknown frames from a newer minor version are ignored (additive protocol).
+		}
+	}
+}
+
+type manifestRef struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	Digest  []byte `json:"digest"`
+}
+
+func manifestRefs(ms []*brokerv1.ManifestRef) []manifestRef {
+	out := make([]manifestRef, 0, min(len(ms), 256))
+	for i, m := range ms {
+		if i == 256 {
+			break
+		}
+		out = append(out, manifestRef{ID: trim(m.GetId(), 64), Version: trim(m.GetVersion(), 64), Digest: m.GetDigest()})
+	}
+	return out
+}
+
+func trim(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+func trimAll(ss []string) []string {
+	out := make([]string, 0, min(len(ss), 16))
+	for i, s := range ss {
+		if i == 16 {
+			break
+		}
+		out = append(out, trim(s, 64))
+	}
+	return out
+}
+
+// RenewCertificate issues a fresh certificate to a connected broker over mTLS.
+func (s *service) RenewCertificate(ctx context.Context, req *connect.Request[brokerv1.RenewCertificateRequest]) (*connect.Response[brokerv1.RenewCertificateResult], error) {
+	h := s.h
+	brk, _, err := h.peerBroker(ctx)
+	if err != nil {
+		return nil, err
+	}
+	row, err := h.brokerRow(ctx, brk)
+	if err != nil || row.Status != "active" {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("broker not active"))
+	}
+	der, err := h.issue(ctx, brk, row.IdentityPub, req.Msg.GetCsr())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("csr"))
+	}
+	return connect.NewResponse(&brokerv1.RenewCertificateResult{Certificate: der}), nil
+}
+
+func (h *Hub) issue(ctx context.Context, brk core.BrokerID, identityPub []byte, csr []byte) ([]byte, error) {
+	c, err := h.trust.loadCA(ctx, h.cfg.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	der, notAfter, err := c.issue(csr, brk, identityPub, h.cfg.Clock.Now())
+	if err != nil {
+		return nil, err
+	}
+	if err := h.cfg.Tx(ctx, h.cfg.Workspace, func(q *store.Queries) error {
+		return q.BrokerCertificateIssued(ctx, notAfter, string(h.cfg.Workspace), string(brk))
+	}); err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	return der, nil
+}
+
+// JoinToken is a parsed "kelso_join_<id>_<secret>".
+type JoinToken struct {
+	ID     string // "join_<id>"
+	Secret string
+}
+
+// ParseJoinToken splits a join token kelso_join_<id>_<secret> (api/testvectors/jointoken.json): <id> is alphanumeric,
+// the secret is everything after the next underscore, and the join token id is join_<id>.
+func ParseJoinToken(s string) (JoinToken, bool) {
+	rest, ok := strings.CutPrefix(s, "kelso_join_")
+	if !ok || len(s) > 256 {
+		return JoinToken{}, false
+	}
+	id, secret, ok := strings.Cut(rest, "_")
+	if !ok || id == "" || secret == "" {
+		return JoinToken{}, false
+	}
+	for _, c := range []byte(id) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
+			return JoinToken{}, false
+		}
+	}
+	return JoinToken{ID: "join_" + id, Secret: secret}, true
+}
+
+// SecretHash is how a join token secret is stored.
+func SecretHash(secret string) []byte {
+	h := sha256.Sum256([]byte("kelso-join-v1\x00" + secret))
+	return h[:]
+}
+
+// Register enrols a broker with a join token (06 Registration). The first call binds the token to the broker's
+// identity key and creates the broker record (pending, or active when the group auto-approves); later calls with
+// the same token and key poll until an admin approves; the token is consumed when the broker becomes active and
+// receives its certificate and the trust bundle the token committed to.
+func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.RegisterRequest]) (*connect.Response[brokerv1.RegisterResult], error) {
+	h := s.h
+	m := req.Msg
+	denied := connect.NewError(connect.CodePermissionDenied, errors.New("join token refused"))
+	revoked := connect.NewError(connect.CodePermissionDenied, errors.New(RevokedMessage))
+	tok, ok := ParseJoinToken(m.GetJoinToken())
+	if !ok || ids.Check(ids.PrefixJoinToken, tok.ID) != nil {
+		return nil, denied
+	}
+	idPub := ed25519.PublicKey(m.GetIdentityPub())
+	if len(idPub) != ed25519.PublicKeySize || len(m.GetSealingPub()) != 32 ||
+		!sas.VerifySealingKey(m.GetIdentityPub(), m.GetSealingPub(), m.GetSealingPubSig()) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("identity or sealing key"))
+	}
+	brk := core.BrokerID(grant.BrokerID(idPub))
+	code, err := sas.Derive(m.GetIdentityPub(), m.GetSealingPub(), h.cfg.GID, tok.ID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("sas"))
+	}
+	bundle, bundleHash, err := h.TrustBundle(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("trust bundle unavailable"))
+	}
+	now := h.cfg.Clock.Now()
+	var row store.Broker
+	var group string
+	err = h.cfg.Tx(ctx, h.cfg.Workspace, func(q *store.Queries) error {
+		wsp := string(h.cfg.Workspace)
+		toks, err := q.JoinTokenGetForUpdate(ctx, wsp, tok.ID)
+		if err != nil {
+			return err
+		}
+		if len(toks) != 1 || subtle.ConstantTimeCompare(toks[0].SecretHash, SecretHash(tok.Secret)) != 1 {
+			return denied
+		}
+		t := toks[0]
+		group = t.GroupID
+		if t.UsedByBrokerID != nil && *t.UsedByBrokerID != string(brk) {
+			return denied // bound to another registrant
+		}
+		if t.UsedAt != nil || (t.UsedByBrokerID == nil && !now.Before(t.ExpiresAt)) {
+			return denied
+		}
+		if subtle.ConstantTimeCompare(t.TrustBundleHash, bundleHash) != 1 {
+			return connect.NewError(connect.CodeFailedPrecondition, errors.New("the gateway keys changed since the token was created; create a new join token"))
+		}
+		bs, err := q.BrokerGet(ctx, wsp, string(brk))
+		if err != nil {
+			return err
+		}
+		if len(bs) == 1 {
+			row = bs[0]
+			if row.Status == "revoked" && ownsIdentity(m.GetCsr(), idPub) {
+				// The caller holds a valid join token and the identity key: telling it the identity was revoked lets
+				// a broker that never joined start again with a new identity (06 Registration).
+				return revoked
+			}
+			if row.JoinTokenID != tok.ID || subtle.ConstantTimeCompare(row.SealingPub, m.GetSealingPub()) != 1 {
+				return denied
+			}
+			return nil
+		}
+		if t.UsedByBrokerID != nil {
+			return denied
+		}
+		gs, err := q.BrokerGroupGet(ctx, wsp, t.GroupID)
+		if err != nil || len(gs) != 1 {
+			return errors.Join(errors.New("tunnelhub: broker group"), err)
+		}
+		status := "pending"
+		if gs[0].AutoApprove && gs[0].RequiredAssurance == "none" {
+			status = "active"
+		}
+		claims, _ := json.Marshal(hostClaims(m.GetHostClaims()))
+		row, err = q.BrokerInsert(ctx, store.BrokerInsertParams{WorkspaceID: wsp, ID: string(brk), GroupID: t.GroupID,
+			IdentityPub: m.GetIdentityPub(), SealingPub: m.GetSealingPub(), SealingPubSig: m.GetSealingPubSig(),
+			Status: status, Assurance: "none", Version: trim(m.GetVersion(), 64), Sas: code, HostClaims: claims,
+			JoinTokenID: tok.ID, JoinGid: h.cfg.GID, RegisteredFrom: peerHost(req.Peer().Addr), Now: now})
+		if err != nil {
+			return err
+		}
+		return q.JoinTokenBind(ctx, string(brk), wsp, tok.ID)
+	})
+	if err != nil {
+		var ce *connect.Error
+		if errors.As(err, &ce) {
+			return nil, ce
+		}
+		h.cfg.Log.ErrorContext(ctx, "broker registration", "err", err)
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("registration failed"))
+	}
+	res := &brokerv1.RegisterResult{BrokerId: string(brk), Sas: code, Status: brokerv1.RegisterResult_STATUS_PENDING}
+	if row.Status == "revoked" {
+		return nil, revoked
+	}
+	if row.Status != "active" {
+		return connect.NewResponse(res), nil
+	}
+	der, err := h.issue(ctx, brk, row.IdentityPub, m.GetCsr())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("csr"))
+	}
+	if err := h.cfg.Tx(ctx, h.cfg.Workspace, func(q *store.Queries) error {
+		return q.JoinTokenConsume(ctx, now, string(h.cfg.Workspace), tok.ID)
+	}); err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("registration failed"))
+	}
+	gc, err := dcbor.Marshal(map[string]any{"v": 1, "group": group})
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("group config"))
+	}
+	res.Status, res.Certificate, res.TrustBundle, res.GroupConfig = brokerv1.RegisterResult_STATUS_ACTIVE, der, bundle, gc
+	res.Approvers = h.approvers(ctx) // 26: the owners' passkeys, which kelso-broker join pins
+	return connect.NewResponse(res), nil
+}
+
+// RevokedMessage is Register's refusal for a revoked broker identity (the broker's tunnel.RevokedMessage).
+const RevokedMessage = "broker revoked"
+
+// ownsIdentity reports whether csr is signed by the identity key, proving the caller holds it.
+func ownsIdentity(csrDER []byte, idPub ed25519.PublicKey) bool {
+	csr, err := x509.ParseCertificateRequest(csrDER)
+	if err != nil || csr.CheckSignature() != nil {
+		return false
+	}
+	pub, ok := csr.PublicKey.(ed25519.PublicKey)
+	return ok && pub.Equal(idPub)
+}
+
+// peerHost is the IP address of a connection's peer ("" when it isn't one).
+func peerHost(addr string) string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	a, err := netip.ParseAddr(host)
+	if err != nil {
+		return ""
+	}
+	return a.Unmap().String()
+}
+
+func hostClaims(m map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range m {
+		if len(out) == 16 {
+			break
+		}
+		out[trim(k, 64)] = trim(v, 256)
+	}
+	return out
+}
+
+// MaxJoinTokenTTL bounds a join token's life (06 Registration: single-use, at most 1 h).
+const MaxJoinTokenTTL = time.Hour
+
+// IssuedJoinToken is a new join token: the secret string is shown once and never stored.
+type IssuedJoinToken struct {
+	Token           string
+	ID              string // join_<id>: an input of the SAS
+	Group           string
+	ExpiresAt       time.Time
+	TrustBundleHash []byte
+}
+
+// NewJoinToken creates a single-use join token for a broker group, committing to the current trust bundle.
+func (h *Hub) NewJoinToken(ctx context.Context, group string, by core.PrincipalID, ttl time.Duration) (IssuedJoinToken, error) {
+	if ttl <= 0 || ttl > MaxJoinTokenTTL {
+		ttl = MaxJoinTokenTTL
+	}
+	_, bundleHash, err := h.TrustBundle(ctx)
+	if err != nil {
+		return IssuedJoinToken{}, err
+	}
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return IssuedJoinToken{}, kelso.Wrap(problem.Internal, err, "")
+	}
+	sec := hex.EncodeToString(secret)
+	id := ids.New(ids.PrefixJoinToken)
+	now := h.cfg.Clock.Now()
+	out := IssuedJoinToken{Token: "kelso_join_" + strings.TrimPrefix(id, "join_") + "_" + sec, ID: id,
+		ExpiresAt: now.Add(ttl), TrustBundleHash: bundleHash}
+	err = h.cfg.Tx(ctx, h.cfg.Workspace, func(q *store.Queries) error {
+		gs, err := q.BrokerGroupGet(ctx, string(h.cfg.Workspace), group)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		if len(gs) != 1 {
+			return kelso.New(problem.NotFound, "broker group")
+		}
+		out.Group = gs[0].ID
+		if err := q.JoinTokenInsert(ctx, store.JoinTokenInsertParams{WorkspaceID: string(h.cfg.Workspace), ID: id,
+			GroupID: gs[0].ID, SecretHash: SecretHash(sec), TrustBundleHash: bundleHash, CreatedBy: string(by),
+			ExpiresAt: out.ExpiresAt, Now: now}); err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		return nil
+	})
+	if err != nil {
+		return IssuedJoinToken{}, err
+	}
+	return out, nil
+}

@@ -1,0 +1,93 @@
+{
+  "args": {
+    "bcc": [
+      "zoe@example.com"
+    ],
+    "cc": [
+      "bob@example.com"
+    ],
+    "id": "r5001notes",
+    "to": [
+      "Ann <ann@example.com>"
+    ],
+    "version": "md5001"
+  },
+  "input": {
+    "bcc": [
+      "zoe@example.com"
+    ],
+    "cc": [
+      "bob@example.com"
+    ],
+    "id": "r5001notes",
+    "to": [
+      "Ann <ann@example.com>"
+    ],
+    "version": "md5001"
+  },
+  "op": "google.draft.send@1",
+  "outputs": [
+    {
+      "id": "sent5",
+      "labels": [
+        "SENT"
+      ],
+      "thread_id": "td5001"
+    }
+  ],
+  "preview": {
+    "after": "Hi Ann,\n\nhere they are.",
+    "risk_notes": [
+      "Sends mail as this account to 3 recipient(s); sent mail can't be recalled.",
+      "Bcc recipients are hidden from the others."
+    ],
+    "text": "From: work\nTo: ann@example.com (Ann)\nCc: bob@example.com\nBcc: zoe@example.com\nSubject: Notes from today\n\nHi Ann,\n\nhere they are."
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5001notes?format=raw"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5001notes?format=raw"
+    },
+    {
+      "body": {
+        "id": "r5001notes",
+        "message": {
+          "raw": "VG86ICJBbm4iIDxhbm5AZXhhbXBsZS5jb20-DQpDYzogYm9iQGV4YW1wbGUuY29tDQpCY2M6IHpvZUBleGFtcGxlLmNvbQ0KU3ViamVjdDogTm90ZXMgZnJvbSB0b2RheQ0KTUlNRS1WZXJzaW9uOiAxLjANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD0iVVRGLTgiDQpDb250ZW50LVRyYW5zZmVyLUVuY29kaW5nOiBiYXNlNjQNCg0KU0drZ1FXNXVMQTBLRFFwb1pYSmxJSFJvWlhrZ1lYSmxMZzBLDQo=",
+          "threadId": "td5001"
+        }
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/send"
+    }
+  ],
+  "summary": "Send mail draft r5001notes (version md5001) from work to Ann <ann@example.com> cc bob@example.com bcc zoe@example.com",
+  "targets": {
+    "bcc": [
+      "zoe@example.com"
+    ],
+    "cc": [
+      "bob@example.com"
+    ],
+    "id": [
+      "r5001notes"
+    ],
+    "recipient": [
+      "ann@example.com",
+      "bob@example.com",
+      "zoe@example.com"
+    ],
+    "to": [
+      "ann@example.com"
+    ]
+  }
+}

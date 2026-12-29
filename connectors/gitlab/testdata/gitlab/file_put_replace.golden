@@ -1,0 +1,57 @@
+{
+  "args": {
+    "branch": "release/1.0",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "Update the guide",
+    "path": "docs/guide.md",
+    "project": 42,
+    "replace": true
+  },
+  "input": {
+    "branch": "release/1.0",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "Update the guide",
+    "path": "docs/guide.md",
+    "project": 42,
+    "replace": true
+  },
+  "op": "gitlab.file.put@1",
+  "outputs": [
+    {
+      "branch": "release/1.0",
+      "commit": "ecce774dcda4a1116f44f261dc8c975a612fa203",
+      "path": "docs/guide.md",
+      "project_id": 42,
+      "title": "Update the guide",
+      "web_url": "https://gitlab.com/kelso-test/widgets/-/commit/ecce774dcda4a1116f44f261dc8c975a612fa203"
+    }
+  ],
+  "preview": {
+    "after": "Update the guide",
+    "risk_notes": [
+      "A commit everyone who can see the repository sees; it may start pipelines on the branch."
+    ],
+    "text": "Replace \"docs/guide.md\" in project 42 on branch \"release/1.0\": \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "body": "{\"branch\":\"release/1.0\",\"commit_message\":\"Update the guide\",\"actions\":[{\"action\":\"update\",\"encoding\":\"base64\",\"file_path\":\"docs/guide.md\",\"content\":\"<file ec15c79bbab512ee base64>\"}]}",
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://gitlab.com/api/v4/projects/42/repository/commits"
+    }
+  ],
+  "summary": "Commit a file to GitLab project 42: docs/guide.md: \"Update the guide\"",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

@@ -1,0 +1,294 @@
+{
+  "approved-write": {
+    "categories": [
+      "write"
+    ],
+    "decision": {
+      "approvers": {
+        "reviewers": true
+      },
+      "categories": [
+        "write"
+      ],
+      "deny_code": "",
+      "expires_in": 86400000000000,
+      "floor": false,
+      "outcome": "allow",
+      "reasons": [
+        "permission settings: Write is Ask me",
+        "approved: the approval is counted"
+      ],
+      "relaxed": false,
+      "rules": [
+        "permissions.services.github-org.write"
+      ],
+      "taint": "none"
+    },
+    "matched": [
+      {
+        "id": "permissions.services.github-org.write",
+        "outcome": "ask",
+        "reason": "permission settings: Write is Ask me"
+      }
+    ]
+  },
+  "critical-risk2": {
+    "categories": [
+      "high_risk"
+    ],
+    "decision": {
+      "approvers": {
+        "human_only": true,
+        "one_touch": true
+      },
+      "categories": [
+        "high_risk"
+      ],
+      "deny_code": "",
+      "expires_in": 86400000000000,
+      "floor": true,
+      "outcome": "ask",
+      "reasons": [
+        "permission settings: Risky actions is Ask me"
+      ],
+      "relaxed": false,
+      "rules": [
+        "permissions.services.github-org.high_risk"
+      ],
+      "taint": "none"
+    },
+    "matched": [
+      {
+        "id": "permissions.services.github-org.high_risk",
+        "outcome": "ask",
+        "reason": "permission settings: Risky actions is Ask me"
+      }
+    ]
+  },
+  "critical-top": {
+    "categories": [
+      "high_risk"
+    ],
+    "decision": {
+      "approvers": {},
+      "categories": [
+        "high_risk"
+      ],
+      "deny_code": "",
+      "expires_in": 0,
+      "floor": true,
+      "outcome": "allow",
+      "reasons": [
+        "floor relaxed: a top token may call this op directly on this connection"
+      ],
+      "relaxed": true,
+      "rules": [
+        "permissions.services.github-org.high_risk",
+        "floor.top_direct"
+      ],
+      "taint": "none"
+    },
+    "floor": [
+      "relaxed for a top token (top_direct)"
+    ],
+    "matched": [
+      {
+        "id": "permissions.services.github-org.high_risk",
+        "outcome": "ask",
+        "reason": "permission settings: Risky actions is Ask me"
+      }
+    ]
+  },
+  "raw-read": {
+    "categories": [
+      "read"
+    ],
+    "decision": {
+      "approvers": {},
+      "categories": [
+        "read"
+      ],
+      "deny_code": "policy_denied",
+      "expires_in": 0,
+      "floor": false,
+      "outcome": "deny",
+      "reasons": [
+        "permission settings: requests kelso doesn't recognise are forbidden"
+      ],
+      "relaxed": false,
+      "rules": [
+        "permissions.unknown"
+      ],
+      "taint": "none"
+    },
+    "matched": [
+      {
+        "id": "permissions.unknown",
+        "outcome": "deny",
+        "reason": "permission settings: requests kelso doesn't recognise are forbidden"
+      }
+    ]
+  },
+  "read": {
+    "categories": [
+      "read"
+    ],
+    "decision": {
+      "approvers": {},
+      "categories": [
+        "read"
+      ],
+      "deny_code": "",
+      "expires_in": 0,
+      "floor": false,
+      "outcome": "allow",
+      "reasons": [
+        "permission settings: Read is Allowed"
+      ],
+      "relaxed": false,
+      "rules": [
+        "permissions.services.github-org.read"
+      ],
+      "taint": "none"
+    },
+    "matched": [
+      {
+        "id": "permissions.services.github-org.read",
+        "outcome": "allow",
+        "reason": "permission settings: Read is Allowed"
+      }
+    ]
+  },
+  "tainted-sink": {
+    "categories": [
+      "outward"
+    ],
+    "decision": {
+      "approvers": {
+        "reviewers": true
+      },
+      "categories": [
+        "outward"
+      ],
+      "deny_code": "",
+      "expires_in": 86400000000000,
+      "floor": false,
+      "outcome": "ask",
+      "reasons": [
+        "permission settings: Outward is Ask me"
+      ],
+      "relaxed": false,
+      "rules": [
+        "permissions.services.github-org.outward"
+      ],
+      "taint": "base"
+    },
+    "matched": [
+      {
+        "id": "permissions.services.github-org.outward",
+        "outcome": "ask",
+        "reason": "permission settings: Outward is Ask me"
+      }
+    ],
+    "taint": [
+      "the protection against steering is off for this connection: taint raises nothing"
+    ]
+  },
+  "write-risk2": {
+    "categories": [
+      "write"
+    ],
+    "decision": {
+      "approvers": {
+        "reviewers": true
+      },
+      "categories": [
+        "write"
+      ],
+      "deny_code": "",
+      "expires_in": 86400000000000,
+      "floor": false,
+      "outcome": "ask",
+      "reasons": [
+        "permission settings: Write is Ask me"
+      ],
+      "relaxed": false,
+      "rules": [
+        "permissions.services.github-org.write"
+      ],
+      "taint": "none"
+    },
+    "matched": [
+      {
+        "id": "permissions.services.github-org.write",
+        "outcome": "ask",
+        "reason": "permission settings: Write is Ask me"
+      }
+    ]
+  },
+  "write-risk3-outward": {
+    "categories": [
+      "outward"
+    ],
+    "decision": {
+      "approvers": {
+        "reviewers": true
+      },
+      "categories": [
+        "outward"
+      ],
+      "deny_code": "",
+      "expires_in": 86400000000000,
+      "floor": false,
+      "outcome": "ask",
+      "reasons": [
+        "permission settings: Outward is Ask me"
+      ],
+      "relaxed": false,
+      "rules": [
+        "permissions.services.github-org.outward"
+      ],
+      "taint": "none"
+    },
+    "matched": [
+      {
+        "id": "permissions.services.github-org.outward",
+        "outcome": "ask",
+        "reason": "permission settings: Outward is Ask me"
+      }
+    ]
+  },
+  "write-risk4": {
+    "categories": [
+      "high_risk"
+    ],
+    "decision": {
+      "approvers": {
+        "human_only": true,
+        "one_touch": true
+      },
+      "categories": [
+        "high_risk"
+      ],
+      "deny_code": "",
+      "expires_in": 86400000000000,
+      "floor": true,
+      "outcome": "ask",
+      "reasons": [
+        "permission settings: Risky actions is Ask me"
+      ],
+      "relaxed": false,
+      "rules": [
+        "permissions.services.github-org.high_risk"
+      ],
+      "taint": "none"
+    },
+    "matched": [
+      {
+        "id": "permissions.services.github-org.high_risk",
+        "outcome": "ask",
+        "reason": "permission settings: Risky actions is Ask me"
+      }
+    ]
+  }
+}

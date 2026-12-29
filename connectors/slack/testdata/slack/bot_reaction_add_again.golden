@@ -1,0 +1,50 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "name": "white_check_mark",
+    "timestamp": "1768469400.000100"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "service",
+    "message": "already_reacted",
+    "status": 200
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "name": "white_check_mark",
+    "timestamp": "1768469400.000100"
+  },
+  "op": "slack.reaction.add@1",
+  "preview": {
+    "after": ":white_check_mark:",
+    "risk_notes": [
+      "Every member of the conversation sees the reaction, and Slack may notify the message's author."
+    ],
+    "text": "React with :white_check_mark: to message 1768469400.000100 in Slack channel C0KELSOGEN"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "name": "white_check_mark",
+        "timestamp": "1768469400.000100"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/reactions.add"
+    }
+  ],
+  "summary": "React :white_check_mark: to message 1768469400.000100 in Slack channel C0KELSOGEN",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ],
+    "timestamp": [
+      "1768469400.000100"
+    ]
+  }
+}

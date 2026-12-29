@@ -1,0 +1,432 @@
+package tokens
+
+import (
+	"encoding/json"
+	"errors"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/pkg/oauthscope"
+)
+
+// Delegation is intersection only (05 Act chains, rule 1): a child's effective rights are its own intersected with
+// every ancestor's. This file holds that algebra. At mint time a request that asks for more than the parent holds is
+// refused (narrow); at use time the effective set is computed again over the whole chain (intersect), because an
+// ancestor may have been narrowed since.
+//
+// A list that is nil means "unrestricted"; a list that is present restricts. Inside this package an intersection
+// that leaves nothing is a list holding only emptyMark. It never leaves the package: core.Constraints treats an empty
+// list as unrestricted and has no way to say "nothing", so a lineage whose effective set is empty is refused at
+// issuance and at verification (it can do nothing anyway), and no core.Principal ever carries the mark. The helpers
+// below still treat the mark as matching nothing, so they fail closed if it ever got through.
+
+// emptyMark is the single member of a list that allows nothing.
+const emptyMark = "!none"
+
+// empty reports whether some list of c allows nothing.
+func (c constraintSet) empty() bool {
+	for _, l := range [][]string{c.Connections, c.Ops, c.IPAllow} {
+		if l != nil && (len(l) == 0 || slices.Contains(l, emptyMark)) {
+			return true
+		}
+	}
+	return false
+}
+
+// Limits on a kelso_constraints document.
+const (
+	maxConstraintsLen  = 8 << 10
+	maxConstraintItems = 64
+	maxConstraintItem  = 200
+)
+
+// Errors of constraint requests. They name the field, never a value.
+var (
+	ErrConstraintsFormat = errors.New("tokens: malformed constraints")
+	errWiderConnections  = errors.New("tokens: connections outside the parent's")
+	errWiderOps          = errors.New("tokens: ops outside the parent's")
+	errWiderIPs          = errors.New("tokens: ip_allow outside the parent's")
+	errWiderTTL          = errors.New("tokens: ttl beyond the parent's expiry")
+)
+
+// constraintSet is a family's stored constraints (token_families.constraints). Unlike core.Constraints it keeps
+// nil (unrestricted) apart from present lists, and holds an absolute ceiling instead of a TTL.
+type constraintSet struct {
+	Connections []string `json:"connections"`
+	Ops         []string `json:"ops"`
+	IPAllow     []string `json:"ip_allow"`
+}
+
+// ConstraintRequest is a parsed kelso_constraints form value. A nil list inherits the parent's list unchanged; a
+// present list must be inside it. TTL zero inherits the parent's expiry.
+type ConstraintRequest struct {
+	Connections []string
+	Ops         []string
+	IPAllow     []string
+	TTL         time.Duration
+}
+
+// ParseConstraintRequest parses kelso_constraints: {"connections":[…],"ops":[…],"ttl":"1h","ip_allow":[…]}. Unknown
+// members, duplicate members, malformed globs and prefixes, empty lists and oversized documents are refused.
+func ParseConstraintRequest(s string) (ConstraintRequest, error) {
+	var out ConstraintRequest
+	if s == "" {
+		return out, nil
+	}
+	if len(s) > maxConstraintsLen || noDuplicateKeys([]byte(s)) != nil {
+		return out, ErrConstraintsFormat
+	}
+	var raw struct {
+		Connections *[]string `json:"connections"`
+		Ops         *[]string `json:"ops"`
+		TTL         *string   `json:"ttl"`
+		IPAllow     *[]string `json:"ip_allow"`
+	}
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil || dec.More() {
+		return out, ErrConstraintsFormat
+	}
+	var err error
+	if raw.Connections != nil {
+		if out.Connections, err = checkList(*raw.Connections, validLabel); err != nil {
+			return ConstraintRequest{}, err
+		}
+	}
+	if raw.Ops != nil {
+		if out.Ops, err = checkList(*raw.Ops, validGlob); err != nil {
+			return ConstraintRequest{}, err
+		}
+	}
+	if raw.IPAllow != nil {
+		list := make([]string, 0, len(*raw.IPAllow))
+		for _, p := range *raw.IPAllow {
+			pf, err := netip.ParsePrefix(p)
+			if err != nil || pf != pf.Masked() {
+				return ConstraintRequest{}, ErrConstraintsFormat
+			}
+			list = append(list, pf.String())
+		}
+		if out.IPAllow, err = checkList(list, func(string) bool { return true }); err != nil {
+			return ConstraintRequest{}, err
+		}
+	}
+	if raw.TTL != nil {
+		d, err := time.ParseDuration(*raw.TTL)
+		if err != nil || d < time.Minute || d > 366*24*time.Hour {
+			return ConstraintRequest{}, ErrConstraintsFormat
+		}
+		out.TTL = d
+	}
+	return out, nil
+}
+
+func checkList(in []string, valid func(string) bool) ([]string, error) {
+	if len(in) == 0 || len(in) > maxConstraintItems {
+		return nil, ErrConstraintsFormat
+	}
+	for _, x := range in {
+		if len(x) == 0 || len(x) > maxConstraintItem || !valid(x) {
+			return nil, ErrConstraintsFormat
+		}
+	}
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// validLabel accepts connection labels and ids: lower-case letters, digits, '-', '_' and '.'.
+func validLabel(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+// validGlob accepts op globs: op id characters, '@' before a version, and '*'.
+func validGlob(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '.' && c != '_' && c != '-' && c != '@' && c != '*' {
+			return false
+		}
+	}
+	return !strings.Contains(s, "**")
+}
+
+// narrow applies a request to the parent's effective set and returns the child's set, or an error when the request
+// asks for more than the parent holds.
+func narrow(parent constraintSet, req ConstraintRequest) (constraintSet, error) {
+	child := parent
+	if req.Connections != nil {
+		if parent.Connections != nil && !subsetExact(req.Connections, parent.Connections) {
+			return constraintSet{}, errWiderConnections
+		}
+		child.Connections = req.Connections
+	}
+	if req.Ops != nil {
+		if parent.Ops != nil && !globsCovered(req.Ops, parent.Ops) {
+			return constraintSet{}, errWiderOps
+		}
+		child.Ops = req.Ops
+	}
+	if req.IPAllow != nil {
+		if parent.IPAllow != nil && !prefixesCovered(req.IPAllow, parent.IPAllow) {
+			return constraintSet{}, errWiderIPs
+		}
+		child.IPAllow = req.IPAllow
+	}
+	return child, nil
+}
+
+// intersect is the effective set of a and b: every member is allowed by both.
+func intersect(a, b constraintSet) constraintSet {
+	return constraintSet{
+		Connections: intersectLists(a.Connections, b.Connections, func(x string, list []string) bool { return slices.Contains(list, x) }),
+		Ops:         intersectLists(a.Ops, b.Ops, func(g string, list []string) bool { return globsCovered([]string{g}, list) }),
+		IPAllow:     intersectLists(a.IPAllow, b.IPAllow, func(p string, list []string) bool { return prefixesCovered([]string{p}, list) }),
+	}
+}
+
+// intersectLists keeps the members of a ∪ b that the other list allows (covered). Every kept member is inside both
+// lists, so the result is sound; for exact strings and for prefixes it is also exact. nil is unrestricted.
+func intersectLists(a, b []string, covered func(string, []string) bool) []string {
+	switch {
+	case a == nil:
+		return b
+	case b == nil:
+		return a
+	}
+	var out []string
+	for _, x := range a {
+		if x != emptyMark && covered(x, b) {
+			out = append(out, x)
+		}
+	}
+	for _, x := range b {
+		if x != emptyMark && covered(x, a) {
+			out = append(out, x)
+		}
+	}
+	if len(out) == 0 {
+		return []string{emptyMark}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func subsetExact(child, parent []string) bool {
+	for _, c := range child {
+		if c == emptyMark || !slices.Contains(parent, c) {
+			return false
+		}
+	}
+	return true
+}
+
+// globsCovered reports whether every glob of child matches only strings some glob of parent matches.
+func globsCovered(child, parent []string) bool {
+	for _, g := range child {
+		if g == emptyMark {
+			return false
+		}
+		if !slices.ContainsFunc(parent, func(p string) bool { return p != emptyMark && globCovers(p, g) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// globCovers reports whether every string matched by glob g is matched by glob p ('*' matches any run of
+// characters). It matches p against g with each '*' of g treated as a symbol only a '*' of p can consume. That is
+// sound: if it holds, L(g) ⊆ L(p). It may refuse some containments that hold, which only refuses a request.
+func globCovers(p, g string) bool {
+	// dp[j] reports whether p[:i] matches g[:j]; classic wildcard matching where p's literal characters must equal
+	// g's characters and never consume g's '*'.
+	prev := make([]bool, len(g)+1)
+	cur := make([]bool, len(g)+1)
+	prev[0] = true
+	for i := 1; i <= len(p); i++ {
+		pc := p[i-1]
+		cur[0] = prev[0] && pc == '*'
+		for j := 1; j <= len(g); j++ {
+			if pc == '*' {
+				cur[j] = prev[j] || cur[j-1]
+			} else {
+				cur[j] = prev[j-1] && g[j-1] == pc && pc != '*'
+			}
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(g)]
+}
+
+// globMatch reports whether glob p matches s.
+func globMatch(p, s string) bool {
+	if strings.IndexByte(s, '*') >= 0 {
+		return false
+	}
+	return globCovers(p, s)
+}
+
+func prefixesCovered(child, parent []string) bool {
+	for _, c := range child {
+		cp, err := netip.ParsePrefix(c)
+		if err != nil {
+			return false
+		}
+		ok := slices.ContainsFunc(parent, func(p string) bool {
+			pp, err := netip.ParsePrefix(p)
+			return err == nil && pp.Addr().Is4() == cp.Addr().Is4() && pp.Bits() <= cp.Bits() && pp.Contains(cp.Addr())
+		})
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// toCore converts an effective set to the port type, with the time left until the ceiling as TTL (zero when there
+// is no ceiling).
+func (c constraintSet) toCore(now time.Time, notAfter *time.Time) core.Constraints {
+	out := core.Constraints{
+		Connections: slices.Clone(c.Connections),
+		Ops:         slices.Clone(c.Ops),
+		IPAllow:     slices.Clone(c.IPAllow),
+	}
+	if notAfter != nil {
+		// A zero TTL would read as "no ceiling": a ceiling already reached becomes the shortest positive one.
+		out.TTL = max(notAfter.Sub(now), time.Nanosecond)
+	}
+	return out
+}
+
+// OpAllowed reports whether effective constraints allow an op: every glob is matched against "id" and
+// "id@version". An empty list allows every op (core.Constraints), emptyMark allows none.
+func OpAllowed(c core.Constraints, opID string, version int) bool {
+	if len(c.Ops) == 0 {
+		return true
+	}
+	withVersion := opID + "@" + strconv.Itoa(version)
+	for _, g := range c.Ops {
+		if g != emptyMark && (globMatch(g, opID) || globMatch(g, withVersion)) {
+			return true
+		}
+	}
+	return false
+}
+
+// ConnectionAllowed reports whether effective constraints allow a connection, named by id or label.
+func ConnectionAllowed(c core.Constraints, id core.ConnectionID, label string) bool {
+	if len(c.Connections) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(c.Connections, func(x string) bool {
+		return x != emptyMark && (x == string(id) || (label != "" && x == label))
+	})
+}
+
+// IPAllowed reports whether effective constraints allow a client address.
+func IPAllowed(c core.Constraints, addr netip.Addr) bool {
+	if len(c.IPAllow) == 0 {
+		return true
+	}
+	addr = addr.Unmap()
+	for _, p := range c.IPAllow {
+		if pf, err := netip.ParsePrefix(p); err == nil && pf.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+// Scopes (05 Scopes).
+
+// AllScopes is every scope the token service issues.
+var AllScopes = []string{
+	core.ScopeOpsRead, core.ScopeOpsWrite, core.ScopeHTTPRaw, core.ScopeGraphQLRaw, core.ScopeCatalogRead,
+	core.ScopeApprovalsWait, core.ScopeApprovalsDecide, core.ScopeContentRelease, core.ScopeEventsRead,
+	core.ScopeAuditRead, core.ScopeAdminPolicy, core.ScopeAdminConnections, core.ScopeAdminBrokers,
+	core.ScopeAdminUsers, core.ScopeAdminApps, core.ScopeAdminAudit, core.ScopeAdminPersonalConnections,
+	core.ScopeEventsWatch, core.ScopeApprovalsRead, core.ScopeAgentsMint, // ADR-0031
+	core.ScopeAdminPropose,
+	core.ScopeApprovalsReadAll, // 35 Client approvals
+}
+
+// DefaultScopes are granted when a request names none: everything an ordinary client needs, no raw doors, no
+// admin areas, no deciding.
+var DefaultScopes = []string{
+	core.ScopeOpsRead, core.ScopeOpsWrite, core.ScopeCatalogRead, core.ScopeApprovalsWait, core.ScopeContentRelease,
+	core.ScopeEventsRead,
+}
+
+// sessionOnly lists the scopes no standard token family holds: oauthscope.SessionOnly, the rule the CLI applies too
+// (kelso login --admin asks for them). Deciding approvals needs the reviewer level or a user session.
+func sessionOnly(s string) bool { return oauthscope.SessionOnly(s) }
+
+// agentForbidden lists the scopes an agent never holds.
+func agentForbidden(s string) bool { return sessionOnly(s) }
+
+// withoutSessionOnly drops the session-only scopes.
+func withoutSessionOnly(scopes []string) []string {
+	return slices.DeleteFunc(slices.Clone(scopes), sessionOnly)
+}
+
+// parseScope splits a space-separated scope parameter. Unknown or repeated scopes are refused.
+func parseScope(s string) ([]string, bool) {
+	if s == "" {
+		return nil, true
+	}
+	if len(s) > 1024 {
+		return nil, false
+	}
+	parts := strings.Fields(s)
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if !slices.Contains(AllScopes, p) || slices.Contains(out, p) {
+			return nil, false
+		}
+		out = append(out, p)
+	}
+	slices.Sort(out)
+	return out, true
+}
+
+// intersectScopes is the set intersection, sorted.
+func intersectScopes(a, b []string) []string {
+	out := []string{}
+	for _, x := range a {
+		if slices.Contains(b, x) && !slices.Contains(out, x) {
+			out = append(out, x)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// missingScopes returns the scopes of child that parent lacks, in child's order.
+func missingScopes(child, parent []string) []string {
+	var out []string
+	for _, c := range child {
+		if !slices.Contains(parent, c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func subsetScopes(child, parent []string) bool {
+	for _, c := range child {
+		if !slices.Contains(parent, c) {
+			return false
+		}
+	}
+	return true
+}

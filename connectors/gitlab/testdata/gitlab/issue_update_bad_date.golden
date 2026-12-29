@@ -1,0 +1,34 @@
+{
+  "args": {
+    "fields": {
+      "due_date": "24.12.2026"
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "iid": 3,
+    "project": 42
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.fields.due_date: a date YYYY-MM-DD, or null"
+  },
+  "input": {
+    "fields": {
+      "due_date": "24.12.2026"
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "iid": 3,
+    "project": 42
+  },
+  "op": "gitlab.issue.update@1",
+  "requests": [],
+  "summary": "Update fields of issue #3 of GitLab project 42 (if unchanged since 2026-01-15T09:30:00.000Z)",
+  "targets": {
+    "iid": [
+      "3"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

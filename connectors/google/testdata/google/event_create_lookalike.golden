@@ -1,0 +1,94 @@
+{
+  "args": {
+    "attendees": [
+      "\"ceo@corp.example\" <x@evil.example>"
+    ],
+    "calendar": "primary",
+    "end": "2026-02-03",
+    "start": "2026-02-02",
+    "summary": "Board"
+  },
+  "input": {
+    "attendees": [
+      "\"ceo@corp.example\" <x@evil.example>"
+    ],
+    "calendar": "primary",
+    "end": "2026-02-03",
+    "start": "2026-02-02",
+    "summary": "Board"
+  },
+  "op": "google.calendar.event.create@1",
+  "outputs": [
+    {
+      "attendees": [
+        {
+          "email": "x@evil.example",
+          "name": "ceo@corp.example",
+          "response": "needs_action"
+        }
+      ],
+      "created": "2026-01-15T09:30:00Z",
+      "end": {
+        "date": "2026-02-03"
+      },
+      "etag": "\"3180000000000014\"",
+      "id": "evnew14",
+      "link": "https://www.google.com/calendar/event?eid=evnew14",
+      "organizer": {
+        "email": "alice.tester@example.com",
+        "self": true
+      },
+      "start": {
+        "date": "2026-02-02"
+      },
+      "status": "confirmed",
+      "summary": "Board",
+      "updated": "2026-01-15T09:30:00Z"
+    }
+  ],
+  "preview": {
+    "after": "Calendar: alice.tester@example.com\nTitle: Board\nWhen: 2026-02-02 (all day) to 2026-02-03 (all day)\nAttendees: x@evil.example (ceo@corp.example)\n",
+    "risk_notes": [
+      "Mails invitations to 1 attendee(s) as this account; sent mail can't be recalled.",
+      "The display name of x@evil.example shows a different mail address; the mail goes to x@evil.example."
+    ],
+    "text": "Calendar: alice.tester@example.com\nTitle: Board\nWhen: 2026-02-02 (all day) to 2026-02-03 (all day)\nAttendees: x@evil.example (ceo@corp.example)\n"
+  },
+  "requests": [
+    {
+      "body": {
+        "attendees": [
+          {
+            "displayName": "ceo@corp.example",
+            "email": "x@evil.example"
+          }
+        ],
+        "end": {
+          "date": "2026-02-03"
+        },
+        "start": {
+          "date": "2026-02-02"
+        },
+        "summary": "Board"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events?sendUpdates=all"
+    }
+  ],
+  "summary": "Create event \"Board\" in calendar primary of work from 2026-02-02 to 2026-02-03 with \"ceo@corp.example\" <x@evil.example>",
+  "targets": {
+    "attendee": [
+      "x@evil.example"
+    ],
+    "attendees": [
+      "x@evil.example"
+    ],
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

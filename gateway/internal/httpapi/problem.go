@@ -1,0 +1,187 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+)
+
+// ProblemType is the type URI prefix of every problem.
+const ProblemType = "https://viakelso.com/errors/"
+
+// problemOf renders an error as an RFC 9457 problem (13 Errors). Only the code, its registered title and the safe
+// fields of a *kelso.Error are rendered; an internal error carries no detail at all.
+func problemOf(err error) gen.Problem {
+	var ke *kelso.Error
+	if !errors.As(err, &ke) {
+		ke = kelso.New(problem.Internal, "")
+	}
+	code := ke.Code
+	inf, ok := problem.Lookup(code)
+	if !ok {
+		code, inf = problem.Internal, mustLookup(problem.Internal)
+	}
+	p := gen.Problem{Type: ProblemType + string(code), Title: inf.Title, Status: inf.Status, Code: gen.ErrorCode(code)}
+	if code != problem.Internal {
+		p.Detail = nonEmpty(ke.Detail)
+		p.Refusal = nonEmpty(ke.Refusal)
+	}
+	p.Call, p.Approval = nonEmpty(ke.Call), nonEmpty(ke.Approval)
+	if ke.RetryAfter > 0 {
+		n := int((ke.RetryAfter + 999_999_999) / 1_000_000_000)
+		p.RetryAfter = &n
+	}
+	if ke.FitCapS > 0 && code == problem.LimitExceeded {
+		n := ke.FitCapS
+		p.FitCapS = &n
+	}
+	// A limit a workspace setting holds names the setting and its value, so the caller can ask an admin to raise it.
+	if ke.Setting != "" && (code == problem.LimitExceeded || code == problem.TooManyPending) {
+		p.Setting = nonEmpty(ke.Setting)
+		if ke.Limit > 0 {
+			n := ke.Limit
+			p.Limit = &n
+		}
+	}
+	// The account refusals list the accounts that would run the op (24 Choosing the account for a call).
+	var choices []kelso.Choice
+	switch code {
+	case problem.AccountAmbiguous, problem.AccountUnknown, problem.OutsideFocus:
+		choices = ke.Choices
+	}
+	if len(choices) > 0 {
+		cs := make([]gen.Choice, len(choices))
+		for i, c := range choices {
+			cs[i] = gen.Choice{Ref: c.Ref, Id: nonEmpty(c.ID), Label: nonEmpty(c.Label), Identity: nonEmpty(c.Identity),
+				Kind: (*gen.ChoiceKind)(nonEmpty(c.Kind))}
+		}
+		p.Choices = &cs
+	}
+	return p
+}
+
+func mustLookup(c problem.Code) problem.Info {
+	i, _ := problem.Lookup(c)
+	return i
+}
+
+func nonEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// writeError writes err as a problem. Internal causes go to the log, never to the client.
+func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
+	p := problemOf(err)
+	if p.Code == gen.ErrorCode(problem.Internal) {
+		s.cfg.Log.ErrorContext(r.Context(), "internal error", "method", r.Method, "path", r.URL.Path, "err", err)
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/problem+json")
+	h.Set("Cache-Control", "no-store")
+	if p.RetryAfter != nil {
+		h.Set("Retry-After", strconv.Itoa(*p.RetryAfter))
+	}
+	switch p.Code {
+	case gen.ErrorCode(problem.Unauthenticated), gen.ErrorCode(problem.StepUpRequired):
+		h.Set("WWW-Authenticate", `DPoP algs="ES256 EdDSA"`)
+	case gen.ErrorCode(problem.InvalidDPoP):
+		if ri, ok := r.Context().Value(ctxKey{}).(*reqInfo); ok && ri.needNonce {
+			d := "use_dpop_nonce"
+			p.Detail = &d
+		}
+		if p.Detail != nil && *p.Detail == "use_dpop_nonce" {
+			if nonce, nerr := s.cfg.AS.DPoPNonce(r.Context(), s.cfg.Workspace); nerr == nil && nonce != "" {
+				h.Set("DPoP-Nonce", nonce)
+			}
+			h.Set("WWW-Authenticate", `DPoP error="use_dpop_nonce", algs="ES256 EdDSA"`)
+		} else {
+			h.Set("WWW-Authenticate", `DPoP error="invalid_dpop_proof", algs="ES256 EdDSA"`)
+		}
+	}
+	w.WriteHeader(p.Status)
+	_ = json.NewEncoder(w).Encode(p)
+}
+
+// requestError is a request the generated code could not bind (a malformed parameter or body). The binder's text
+// may quote the input, so it is not shown.
+func (s *Server) requestError(w http.ResponseWriter, r *http.Request, err error) {
+	var be *gen.ClientDecisionBodyError
+	if errors.As(err, &be) {
+		s.clientDecisionBodyRefused(w, r, be)
+		return
+	}
+	s.writeError(w, r, kelso.New(problem.InvalidInput, "request does not match the API schema"))
+}
+
+// clientDecisionBodyRefused refuses a client decision whose body the route doesn't take (gen.ClientDecisionBodyError)
+// as the route refuses any other decision: the caller authenticated as for the route, then invalid_input with the
+// body's fixed reason, audited as the app's refused decision (35 Audit). A caller that doesn't authenticate gets the
+// route's own refusal and nothing is audited for an app.
+func (s *Server) clientDecisionBodyRefused(w http.ResponseWriter, r *http.Request, be *gen.ClientDecisionBodyError) {
+	refusal := kelso.New(problem.InvalidInput, be.Reason)
+	h := s.authMiddleware(func(ctx context.Context, _ http.ResponseWriter, r *http.Request, _ any) (any, error) {
+		p, err := principal(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if ca, err := s.clientApprovals(); err == nil {
+			ca.ClientRefused(ctx, p, core.ApprovalID(r.PathValue("approval")), refusal)
+		}
+		return nil, refusal
+	}, "DecideApprovalByClient")
+	if _, err := h(r.Context(), w, r, nil); err != nil && r.Context().Err() == nil {
+		s.writeError(w, r, err)
+	}
+}
+
+// oauthError renders an RFC 6749 error with its status, and the DPoP-Nonce header when it asks for one. A
+// server_error's internal cause goes to the log, as writeError does for a problem, never to the client.
+func (s *Server) oauthError(ctx context.Context, err error) (int, gen.OAuthError, bool) {
+	var oe *core.OAuthError
+	if !errors.As(err, &oe) {
+		return 0, gen.OAuthError{}, false
+	}
+	if oe.Status >= http.StatusInternalServerError || oe.Code == "server_error" {
+		r, path := info(ctx).r, ""
+		if r.URL != nil {
+			path = r.URL.Path
+		}
+		s.cfg.Log.ErrorContext(ctx, "internal error", "method", r.Method, "path", path, "err", oe.Err)
+	}
+	if oe.DPoPNonce != "" {
+		info(ctx).header.Set("DPoP-Nonce", oe.DPoPNonce)
+	}
+	status := oe.Status
+	if status == 0 {
+		status = http.StatusBadRequest
+	}
+	return status, gen.OAuthError{Error: oe.Code, ErrorDescription: nonEmpty(oe.Description)}, true
+}
+
+// into converts a value to a generated type through JSON, for types whose JSON shapes already agree.
+func into[T any](v any) (T, error) {
+	var out T
+	b, err := json.Marshal(v)
+	if err != nil {
+		return out, kelso.Wrap(problem.Internal, err, "")
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return out, kelso.Wrap(problem.Internal, err, "")
+	}
+	return out, nil
+}
+
+// unavailable is the error of an operation whose port this build doesn't wire.
+func unavailable(what string) error {
+	return kelso.Wrap(problem.Internal, errors.New("httpapi: "+what+" is not available in this build"), "")
+}

@@ -1,0 +1,28 @@
+{
+  "args": {
+    "by": "key",
+    "user": "JIRAUSER10101"
+  },
+  "input": {
+    "by": "key",
+    "user": "JIRAUSER10101"
+  },
+  "op": "atlassian.jira.user.lookup@1",
+  "outputs": [
+    {
+      "id": "bob",
+      "name": "Bob Other"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/user?key=JIRAUSER10101"
+    }
+  ],
+  "summary": "Read Jira user JIRAUSER10101"
+}

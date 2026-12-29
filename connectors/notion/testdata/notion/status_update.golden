@@ -1,0 +1,76 @@
+{
+  "args": {
+    "database": "d8000000-0000-4000-8000-000000000001",
+    "page": "7a5c0000-0000-4000-8000-000000000001",
+    "property": "Status",
+    "status": "Done"
+  },
+  "input": {
+    "database": "d8000000-0000-4000-8000-000000000001",
+    "page": "7a5c0000-0000-4000-8000-000000000001",
+    "property": "Status",
+    "status": "Done"
+  },
+  "op": "notion.page.status.update@1",
+  "outputs": [
+    {
+      "changed": true,
+      "database": "d8000000-0000-4000-8000-000000000001",
+      "from": "In progress",
+      "page_id": "7a5c0000-0000-4000-8000-000000000001",
+      "property": "Status",
+      "status": "Done"
+    }
+  ],
+  "preview": {
+    "after": "Done",
+    "risk_notes": [
+      "A done status may close the page on boards and in automations that watch the database."
+    ],
+    "text": "Set \"Status\" of Notion page 7a5c0000-0000-4000-8000-000000000001 in database d8000000-0000-4000-8000-000000000001 to \"Done\"; the current value is read when it runs, and a page that already has it is left alone"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000001"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/databases/d8000000-0000-4000-8000-000000000001"
+    },
+    {
+      "body": {
+        "properties": {
+          "tk%3Ast": {
+            "status": {
+              "id": "8f1c6b3d-0000-4000-8000-000000000003"
+            }
+          }
+        }
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "PATCH",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000001"
+    }
+  ],
+  "summary": "Set \"Status\" of Notion page 7a5c0000-0000-4000-8000-000000000001 to \"Done\"",
+  "targets": {
+    "database": [
+      "d8000000-0000-4000-8000-000000000001"
+    ],
+    "page": [
+      "7a5c0000-0000-4000-8000-000000000001"
+    ],
+    "property": [
+      "Status"
+    ],
+    "status": [
+      "Done"
+    ]
+  }
+}

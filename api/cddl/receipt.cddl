@@ -1,0 +1,102 @@
+; Broker receipt, versions 1, 2 and 3. Spec: docs/design/06-broker-protocol-and-grants.md#receipts.
+; Public contract (docs/design/36-contracts.md): additive changes only. Go types:
+; pkg/grant/types.go (Receipt). COSE_Sign1 signed with the broker's Ed25519 identity key; payload deterministic CBOR.
+; Verifiers accept every version (grant.ValidateReceipt); brokers emit v: 2, and v: 3 for file
+; steps only.
+
+receipt = receipt-v1 / receipt-v2 / receipt-v3
+
+receipt-common = (
+  brk: tstr, gid: bstr, call: tstr,
+  rh: bstr .size 32,
+  st: uint,                        ; upstream HTTP status (0 if none)
+  out: "ok" / "refused" / "failed" / "unknown",
+  ? ref: tstr,                     ; refusal code
+  ? aid: tstr,                     ; approval id, when the call was approved
+  ? acct: tstr,                    ; service account id used, where known
+  respd: bstr .size 32,            ; SHA-256 of the response body as returned to the gateway
+  t0: uint, t1: uint,              ; ms timestamps
+  scrub: uint                      ; leak-scan replacements
+)
+
+receipt-v1 = { v: 1, receipt-common }
+
+; Version 2 binds the op and the connection, so reconcile can catch an audit entry
+; that describes a call as another op, and names the source of a poll (23 Sources and the broker).
+;   - a call: op is the grant's op ("github.issue.get@1"; the tier name for raw and graphql calls, "http" or
+;     "graphql"), con the grant's con, no src;
+;   - a poll of a source (no grant): src is the source id ("src_…"), op the watch kind's read op, con the source's
+;     connection, call is "poll", gid a random 16-byte poll id unique per poll, rh computed over the poll's
+;     request as for a call's (06 Receipts), and aid is absent.
+receipt-v2 = {
+  v: 2, receipt-common,
+  op: tstr,
+  con: tstr,
+  ? src: tstr
+}
+
+; Version 3: emitted only for file steps, which only gateways with Hello.file_protocol >= 1 request. Verifiers
+; before file support reject it as an unknown version; receipt logs with download receipts need a verifier that knows
+; version 3. Reconcile skips a receipt of a version it doesn't know and raises an alert instead of stopping (25
+; Receipt v3).
+;   - op is the download op ("atlassian.jira.attachment.download@1"), con the grant's con, no src, call the grant's call;
+;   - respd is the SHA-256 of the body as streamed (ExecTrailer.body_sha256);
+;   - hosts lists the host of every hop of the file step, in order (lower case, never a path or a query).
+receipt-v3 = {
+  v: 3, receipt-common,
+  op: tstr,
+  con: tstr,
+  hosts: [+ tstr]                  ; host of every hop of the file step, in order; never a path or a query
+}
+
+; Broker receipt log (docs/design/12-audit-log.md#broker-receipt-log). It wraps the receipt above; Go
+; types: broker/internal/receipts (Entry, Tally) and broker/internal/store (Checkpoint, ChainExport).
+;
+; Each entry carries exactly one of rcpt and tally. Entry hash:
+;   hash(entry) = SHA-256("kelso-receipt-log-v1" || dCBOR(entry))
+; and prev is the hash of the previous entry: all zero for the first entry of the log, the head of the newest
+; rotation anchor for the first entry after a rotation.
+receipt-log-entry = {
+  seq: uint,                       ; 1, 2, 3, … with no gaps
+  at: uint,                        ; ms, when appended
+  ? rcpt: bstr,                    ; COSE_Sign1(receipt)
+  ? tally: refusal-tally,
+  prev: bstr .size 32
+}
+
+; Refusals that get no receipt of their own (an expired or replayed grant, and refusals before the rate limiter
+; beyond the broker's refusal-receipt budget), counted per code. At most one tally per window, appended before the
+; next receipt.
+;   gd_0 = 32 zero bytes
+;   gd_i = SHA-256("kelso-receipt-tally-v1" || gd_(i-1) || code || 0x00 || gid)   for each counted refusal, in order
+refusal-tally = {
+  t0: uint, t1: uint,              ; ms, first and last refusal counted
+  n: { + tstr => uint },           ; refusal code => count; at most 16 codes, further codes count as "other"
+  gd: bstr .size 32
+}
+
+; Signed head of a broker log: COSE_Sign1 by the broker identity key (kid = brk), payload dCBOR. Content type
+; "application/kelso-receipt-checkpoint+cbor" for the receipt log and "application/kelso-changelog-checkpoint+cbor"
+; for the change log (broker-local.cddl), so a checkpoint of one log never verifies as the other.
+log-checkpoint = {
+  v: 1,
+  brk: tstr,                       ; the broker id; equals the COSE kid and is derived from the verifying key
+  seq: uint,                       ; the entry the checkpoint covers
+  head: bstr .size 32,             ; hash(entry seq)
+  at: uint                         ; ms
+}
+
+; A log export (`kelso-broker receipts export`, `kelso-broker state log --export`). The log rotates by size and
+; keeps one checkpoint per rotated segment (anchors, oldest first, seq strictly increasing). With from = 0 the first
+; entry must chain to the newest anchor's head (or to all zero without anchors); with from > 0 the export is
+; partial and its first prev is taken as given. head is signed at export time over the last exported entry and is
+; present whenever entries is not empty. pub is the broker identity key, so the export verifies offline (pkg/brokerlog):
+; a reader trusts it only after comparing its broker id (grant.BrokerID(pub), the brk of every checkpoint and receipt)
+; with the broker id it already knows, as `kelso audit reconcile --broker brk_…` does.
+log-export = {
+  from: uint,
+  anchors: [* bstr],               ; COSE_Sign1(log-checkpoint)
+  entries: [* bstr],               ; dCBOR(receipt-log-entry) or dCBOR(change-log-entry)
+  ? head: bstr,                    ; COSE_Sign1(log-checkpoint)
+  ? pub: bstr .size 32             ; Ed25519 broker identity key; written by every export
+}

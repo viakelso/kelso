@@ -1,0 +1,54 @@
+{
+  "args": {
+    "chat_id": 502,
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ]
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "the user blocked the bot",
+    "status": 403
+  },
+  "input": {
+    "chat_id": 502,
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ]
+  },
+  "op": "telegram.media.group.send@1",
+  "preview": {
+    "risk_notes": [
+      "Everyone in the chat can download the files, and Telegram notifies them."
+    ],
+    "text": "Send 2 files to Telegram chat 502 as an album\nphoto: \"one.png\" (15 bytes, image/png)\nphoto: \"two.png\" (15 bytes, image/png)"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=one.png; name=file0\r\nContent-Type: image/png\r\n\r\n<file 1e325675b803ea08>\r\n--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=two.png; name=file1\r\nContent-Type: image/png\r\n\r\n<file 9a6bc6cefcea1392>\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/form-data; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 403,
+      "url": "https://api.telegram.org/sendMediaGroup?chat_id=502&media=%5B%7B%22media%22%3A%22attach%3A%2F%2Ffile0%22%2C%22type%22%3A%22photo%22%7D%2C%7B%22media%22%3A%22attach%3A%2F%2Ffile1%22%2C%22type%22%3A%22photo%22%7D%5D"
+    }
+  ],
+  "summary": "Send files to Telegram chat 502 as an album",
+  "targets": {
+    "chat_id": [
+      "502"
+    ]
+  }
+}

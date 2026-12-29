@@ -1,0 +1,29 @@
+{
+  "args": {
+    "caption": "/start",
+    "chat_id": -4001,
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "the caption has a word starting with \"/\", which Telegram makes a tappable bot command; commands are refused"
+  },
+  "input": {
+    "caption": "/start",
+    "chat_id": -4001,
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "op": "telegram.document.send@1",
+  "requests": [],
+  "summary": "Send a file to Telegram chat -4001",
+  "targets": {
+    "chat_id": [
+      "-4001"
+    ]
+  }
+}

@@ -1,0 +1,4229 @@
+[
+  {
+    "id": "atlassian.confluence.attachment.download",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "attachment": {
+          "description": "Attachment id (att and digits, as atlassian.confluence.attachment.list returns it).",
+          "maxLength": 22,
+          "minLength": 4,
+          "pattern": "^att[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "deliver": {
+          "description": "How to return the file: metadata (default) answers name, size and type only; inline returns small text files screened; handle returns a short-lived URL to fetch the bytes.",
+          "enum": [
+            "metadata",
+            "inline",
+            "handle"
+          ],
+          "type": "string"
+        },
+        "page": {
+          "description": "Page id (numeric, as atlassian.confluence.page.search returns it).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "space": {
+          "description": "Space id (numeric, as atlassian.confluence.space.list returns it; not the key).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "space",
+        "page",
+        "attachment"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "type": "string"
+            },
+            "deliver": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "fallback": {
+              "type": "string"
+            },
+            "handle": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "screened": {
+              "type": "boolean"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "deliver"
+          ],
+          "type": "object"
+        },
+        "file": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "item": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "id"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "size": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "target": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "file",
+        "content"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Download attachment {attachment} of Confluence page {page} in space {space}",
+    "version": 1
+  },
+  {
+    "id": "atlassian.confluence.attachment.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "attachment": {
+          "description": "Attachment id (att and digits, as atlassian.confluence.attachment.list returns it).",
+          "maxLength": 22,
+          "minLength": 4,
+          "pattern": "^att[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "page": {
+          "description": "Page id (numeric, as atlassian.confluence.page.search returns it).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "space": {
+          "description": "Space id (numeric, as atlassian.confluence.space.list returns it; not the key).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "space",
+        "page",
+        "attachment"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "author_id": {
+          "type": "string"
+        },
+        "comment": {
+          "type": "string"
+        },
+        "created": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "page_id": {
+          "type": "string"
+        },
+        "size": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "space_id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "space_id",
+        "page_id",
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read attachment {attachment} of Confluence page {page} in space {space}",
+    "version": 1
+  },
+  {
+    "id": "atlassian.confluence.attachment.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "page": {
+          "description": "Page id (numeric, as atlassian.confluence.page.search returns it).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "space": {
+          "description": "Space id (numeric, as atlassian.confluence.space.list returns it; not the key).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "space",
+        "page"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author_id": {
+                "type": "string"
+              },
+              "comment": {
+                "type": "string"
+              },
+              "created": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "size": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        },
+        "page_id": {
+          "type": "string"
+        },
+        "space_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "space_id",
+        "page_id",
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List the attachments of Confluence page {page} in space {space}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "atlassian.confluence.attachment.upload",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "additionalProperties": false,
+          "description": "The file to upload, staged first: {\"stage\": \"stg_…\"}. The CLI stages file@=path (or file@=- for stdin) itself.",
+          "properties": {
+            "sha256": {
+              "description": "The staged file's SHA-256 (lower-case hex). Optional: kelso fills it from the stage, and refuses a different one.",
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "stage": {
+              "description": "A staged file: the stage id that kelso file stage or POST /v1/stages answered (stg_…).",
+              "pattern": "^stg_[a-z2-7]{26}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "stage"
+          ],
+          "type": "object",
+          "x-kelso": [
+            "stage"
+          ]
+        },
+        "page": {
+          "description": "Page id (numeric, as atlassian.confluence.page.search returns it).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "space": {
+          "description": "Space id (numeric, as atlassian.confluence.space.list returns it; not the key).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "space",
+        "page",
+        "file"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "attachments": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author_id": {
+                "type": "string"
+              },
+              "comment": {
+                "type": "string"
+              },
+              "created": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "size": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "page_id": {
+          "type": "string"
+        },
+        "space_id": {
+          "type": "string"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "space_id",
+        "page_id",
+        "attachments"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Attach a file to Confluence page {page} in space {space}",
+    "version": 1
+  },
+  {
+    "id": "atlassian.confluence.page.children.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "page": {
+          "description": "Page id (numeric, as atlassian.confluence.page.search returns it).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "space": {
+          "description": "Space id (numeric, as atlassian.confluence.space.list returns it; not the key).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "space",
+        "page"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "position": {
+                "type": "integer"
+              },
+              "status": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "position"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        },
+        "page_id": {
+          "type": "string"
+        },
+        "space_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "space_id",
+        "page_id",
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List the child pages of Confluence page {page} in space {space}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "atlassian.confluence.page.comment.create",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "description": "Comment text in Confluence storage format (XHTML, e.g. <p>Text</p>).",
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "page": {
+          "description": "Page id (numeric, as atlassian.confluence.page.search returns it).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "space": {
+          "description": "Space id (numeric, as atlassian.confluence.space.list returns it; not the key).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "space",
+        "page",
+        "body"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "author_id": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "created": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "body"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Comment on Confluence page {page} in space {space}: \"{body|trim:60}\"",
+    "version": 1
+  },
+  {
+    "id": "atlassian.confluence.page.comment.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "page": {
+          "description": "Page id (numeric, as atlassian.confluence.page.search returns it).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "space": {
+          "description": "Space id (numeric, as atlassian.confluence.space.list returns it; not the key).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "space",
+        "page"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author_id": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              },
+              "created": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "body"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        },
+        "page_id": {
+          "type": "string"
+        },
+        "space_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "space_id",
+        "page_id",
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List comments on Confluence page {page} in space {space}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "atlassian.confluence.page.create",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "description": "The page's body in Confluence storage format (XHTML, e.g. <p>Text</p>).",
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "parent": {
+          "description": "Id of the page to create it under, in the same space; without it the page goes under the space's homepage, as Confluence places it.",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "space": {
+          "description": "Space id (numeric, as atlassian.confluence.space.list returns it; not the key).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "title": {
+          "description": "The page's title, unique in its space.",
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "space",
+        "title",
+        "body"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "author_id": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "created": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "parent_id": {
+          "type": "string"
+        },
+        "space_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        },
+        "updated": {
+          "type": "string"
+        },
+        "updated_by_id": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "space_id",
+        "version"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Create Confluence page \"{title|trim:60}\" in space {space}",
+    "version": 1
+  },
+  {
+    "id": "atlassian.confluence.page.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "page": {
+          "description": "Page id (numeric, as atlassian.confluence.page.search returns it).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "space": {
+          "description": "Space id (numeric, as atlassian.confluence.space.list returns it; not the key).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "space",
+        "page"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "author_id": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "created": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "parent_id": {
+          "type": "string"
+        },
+        "space_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        },
+        "updated": {
+          "type": "string"
+        },
+        "updated_by_id": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "space_id",
+        "version"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read Confluence page {page} in space {space}",
+    "version": 1
+  },
+  {
+    "id": "atlassian.confluence.page.search",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "involvement": {
+          "description": "Only pages the account is involved in: mentioned (a page mentions the account), creator (the account created the page) or contributor (the account created or edited it).",
+          "enum": [
+            "mentioned",
+            "creator",
+            "contributor"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "label": {
+          "description": "A label the page carries (exact, without spaces).",
+          "maxLength": 255,
+          "pattern": "^[^\\s]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "since": {
+          "description": "Only pages last modified at or after this time (RFC 3339, UTC: 2026-01-15T09:30:00Z), to the minute (the minute it falls in counts). Needs the account's time zone, which Confluence reads dates in; a profile that hides it can't search by since.",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "space": {
+          "description": "Space id (numeric, as atlassian.confluence.space.list returns it). Without it the search spans every space the account can view.",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "text": {
+          "description": "Words to find in a page's title or body (Confluence's text search).",
+          "maxLength": 500,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "title": {
+          "description": "Words to find in a page's title.",
+          "maxLength": 255,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "created": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "space_id": {
+                "type": "string"
+              },
+              "space_key": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "updated": {
+                "type": "string"
+              },
+              "updated_by": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "url": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "space_id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Search Confluence pages[ in space {space}][, involvement {involvement}][, modified since {since}][, text \"{text|trim:60}\"][, title \"{title|trim:60}\"][, label {label}]",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "atlassian.confluence.page.update",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "description": "The whole new body in Confluence storage format (XHTML); it replaces the old body. Without it the body stays.",
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "message": {
+          "description": "A note stored with the new version (the page history shows it).",
+          "maxLength": 255,
+          "type": "string",
+          "x-kelso": [
+            "free_text"
+          ]
+        },
+        "page": {
+          "description": "Page id (numeric, as atlassian.confluence.page.search returns it).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "space": {
+          "description": "Space id (numeric, as atlassian.confluence.space.list returns it; not the key).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "title": {
+          "description": "The new title; without it the title stays.",
+          "maxLength": 255,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "version": {
+          "description": "The page's version as atlassian.confluence.page.get returned it: the update is refused if the page has changed since.",
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "space",
+        "page",
+        "version"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "author_id": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "created": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "parent_id": {
+          "type": "string"
+        },
+        "space_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        },
+        "updated": {
+          "type": "string"
+        },
+        "updated_by_id": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "space_id",
+        "version"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Edit Confluence page {page} in space {space} at version {version}",
+    "version": 1
+  },
+  {
+    "id": "atlassian.confluence.space.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "space": {
+          "description": "Space id (numeric, as atlassian.confluence.space.list returns it; not the key).",
+          "maxLength": 19,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "space"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "homepage_id": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "key",
+        "name"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read Confluence space {space}",
+    "version": 1
+  },
+  {
+    "id": "atlassian.confluence.space.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "homepage_id": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "key",
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List Confluence spaces",
+    "version": 1
+  },
+  {
+    "id": "atlassian.jira.attachment.download",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "attachment": {
+          "description": "Attachment id (numeric, as atlassian.jira.attachment.list returns it).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "deliver": {
+          "description": "How to return the file: metadata (default) answers name, size and type only; inline returns small text files screened; handle returns a short-lived URL to fetch the bytes.",
+          "enum": [
+            "metadata",
+            "inline",
+            "handle"
+          ],
+          "type": "string"
+        },
+        "issue": {
+          "description": "Issue id (numeric, as atlassian.jira.issue.search returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "issue",
+        "attachment"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "type": "string"
+            },
+            "deliver": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "fallback": {
+              "type": "string"
+            },
+            "handle": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "screened": {
+              "type": "boolean"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "deliver"
+          ],
+          "type": "object"
+        },
+        "file": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "item": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "id"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "size": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "target": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "file",
+        "content"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Download attachment {attachment} of Jira issue {issue} in project {project}",
+    "version": 1
+  },
+  {
+    "id": "atlassian.jira.attachment.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "issue": {
+          "description": "Issue id (numeric, as atlassian.jira.issue.search returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "issue"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "issue_id": {
+          "type": "string"
+        },
+        "issue_key": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "created": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "size": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "issue_id",
+        "issue_key",
+        "project_id",
+        "items"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List the attachments of Jira issue {issue} in project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "atlassian.jira.attachment.upload",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "additionalProperties": false,
+          "description": "The file to upload, staged first: {\"stage\": \"stg_…\"}. The CLI stages file@=path (or file@=- for stdin) itself.",
+          "properties": {
+            "sha256": {
+              "description": "The staged file's SHA-256 (lower-case hex). Optional: kelso fills it from the stage, and refuses a different one.",
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "stage": {
+              "description": "A staged file: the stage id that kelso file stage or POST /v1/stages answered (stg_…).",
+              "pattern": "^stg_[a-z2-7]{26}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "stage"
+          ],
+          "type": "object",
+          "x-kelso": [
+            "stage"
+          ]
+        },
+        "issue": {
+          "description": "Issue id (numeric, as atlassian.jira.issue.search returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "issue",
+        "file"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "attachments": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "created": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "size": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "issue_id": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "issue_id",
+        "attachments"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Attach a file to Jira issue {issue} in project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "atlassian.jira.issue.assign",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignee": {
+          "description": "The user to assign: an accountId on Jira Cloud, a user name on Data Center (User.id in outputs). Leave out with unassign. Jira's -1 (the project's default assignee) is not accepted: name the user.",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9@._:+][A-Za-z0-9@._:+-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "issue": {
+          "description": "Issue id (numeric, as atlassian.jira.issue.search returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "unassign": {
+          "description": "Remove the assignee instead.",
+          "type": "boolean",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "issue"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignee": {
+          "type": "string"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "issue_id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "issue_id",
+        "key",
+        "assignee",
+        "changed"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "Set the assignee of Jira issue {issue} in project {project} to \"{assignee}\" (unassign: {unassign})",
+    "version": 1
+  },
+  {
+    "id": "atlassian.jira.issue.children.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "issue": {
+          "description": "Issue id (numeric, as atlassian.jira.issue.search returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "issue"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "assignee": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "comments": {
+                "type": "integer"
+              },
+              "created": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "due_date": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "labels": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "mentions": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "parent": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "key"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "priority": {
+                "type": "string"
+              },
+              "project_id": {
+                "type": "string"
+              },
+              "reporter": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "resolution": {
+                "type": "string"
+              },
+              "resolved": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "status_category": {
+                "type": "string"
+              },
+              "subtasks": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "status_category": {
+                      "type": "string"
+                    },
+                    "summary": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "key",
+                    "summary",
+                    "status",
+                    "status_category"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "truncated": {
+                "additionalProperties": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+                "type": "object"
+              },
+              "type": {
+                "type": "string"
+              },
+              "updated": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "key",
+              "project_id",
+              "summary",
+              "status",
+              "status_category",
+              "labels"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        },
+        "progress": {
+          "additionalProperties": false,
+          "description": "Counts of the child issues when this page holds them all: total, completed (status category done) and percent_completed.",
+          "properties": {
+            "completed": {
+              "type": "integer"
+            },
+            "percent_completed": {
+              "type": "integer"
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "completed",
+            "percent_completed"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List child issues of Jira issue {issue} in project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "atlassian.jira.issue.comment.create",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "description": "Comment text in Jira wiki markup, on both deployments (Cloud converts it to its document format): [~accountid:…] or [~username] mentions notify that user, and !https://…! embeds an external image every viewer's browser fetches.",
+          "maxLength": 32767,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "issue": {
+          "description": "Issue id (numeric, as atlassian.jira.issue.search returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "issue",
+        "body"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "body": {
+          "type": "string"
+        },
+        "created": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "restricted": {
+          "type": "string"
+        },
+        "updated": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "body"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Comment on Jira issue {issue} in project {project}: \"{body|trim:60}\"",
+    "version": 1
+  },
+  {
+    "id": "atlassian.jira.issue.comment.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "issue": {
+          "description": "Issue id (numeric, as atlassian.jira.issue.search returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "issue"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "issue_id": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "body": {
+                "type": "string"
+              },
+              "created": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "restricted": {
+                "type": "string"
+              },
+              "updated": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "body"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "issue_id",
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List comments on Jira issue {issue} in project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "atlassian.jira.issue.create",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignee": {
+          "description": "The user to assign: an accountId on Jira Cloud, a user name on Data Center (User.id in outputs); Jira notifies them. Left out, the project's default applies.",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9@._:+][A-Za-z0-9@._:+-]*$",
+          "type": "string",
+          "x-kelso": [
+            "target"
+          ]
+        },
+        "description": {
+          "description": "Issue text in Jira wiki markup, on both deployments (Cloud converts it to its document format): [~accountid:…] or [~username] mentions notify that user, and !https://…! embeds an external image every viewer's browser fetches.",
+          "maxLength": 32767,
+          "type": "string",
+          "x-kelso": [
+            "free_text"
+          ]
+        },
+        "issue_type": {
+          "description": "Issue type id, one of the project's issue_types (atlassian.jira.project.get) that is not a sub-task type.",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "target"
+          ]
+        },
+        "labels": {
+          "description": "Labels to set (no spaces), at most the connection's max_items.",
+          "items": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\s]+$",
+            "type": "string"
+          },
+          "type": "array",
+          "x-kelso": [
+            "free_text"
+          ]
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "summary": {
+          "description": "The issue's title (Jira's summary field): one line.",
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "issue_type",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "issue_id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "issue_id",
+        "key",
+        "url"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Create a Jira issue in project {project}: \"{summary|trim:60}\"",
+    "version": 1
+  },
+  {
+    "id": "atlassian.jira.issue.field.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "issue": {
+          "description": "Issue id (numeric, as atlassian.jira.issue.search returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "issue"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "allowed": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "custom": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "items": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "operations": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "truncated": {
+                "additionalProperties": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+                "type": "object"
+              },
+              "type": {
+                "type": "string"
+              },
+              "value": {}
+            },
+            "required": [
+              "id",
+              "name",
+              "type",
+              "required",
+              "operations"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "issue_id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "updated": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "issue_id",
+        "key",
+        "summary",
+        "updated",
+        "fields"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List editable fields of Jira issue {issue} in project {project}",
+    "version": 1
+  },
+  {
+    "id": "atlassian.jira.issue.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "issue": {
+          "description": "Issue id (numeric, as atlassian.jira.issue.search returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "issue"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignee": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "comments": {
+          "type": "integer"
+        },
+        "created": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "due_date": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mentions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "parent": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "key"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "priority": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "reporter": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "resolution": {
+          "type": "string"
+        },
+        "resolved": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "status_category": {
+          "type": "string"
+        },
+        "subtasks": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "status_category": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "key",
+              "summary",
+              "status",
+              "status_category"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        },
+        "type": {
+          "type": "string"
+        },
+        "updated": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "key",
+        "project_id",
+        "summary",
+        "status",
+        "status_category",
+        "labels"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read Jira issue {issue} in project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "atlassian.jira.issue.labels.update",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "add": {
+          "description": "Labels to add (no spaces), at most the connection's max_items.",
+          "items": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\s]+$",
+            "type": "string"
+          },
+          "type": "array",
+          "x-kelso": [
+            "free_text",
+            "summary",
+            "target"
+          ]
+        },
+        "issue": {
+          "description": "Issue id (numeric, as atlassian.jira.issue.search returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "remove": {
+          "description": "Labels to remove, at most the connection's max_items.",
+          "items": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\s]+$",
+            "type": "string"
+          },
+          "type": "array",
+          "x-kelso": [
+            "free_text",
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "issue"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "issue_id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "project_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "issue_id",
+        "key",
+        "labels",
+        "changed"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "Update labels of Jira issue {issue} in project {project}: +{add} -{remove}",
+    "version": 1
+  },
+  {
+    "id": "atlassian.jira.issue.remote_link.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "issue": {
+          "description": "Issue id (numeric, as atlassian.jira.issue.search returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "issue"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "issue_id": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "application_name": {
+                "type": "string"
+              },
+              "application_type": {
+                "type": "string"
+              },
+              "global_id": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "relationship": {
+                "type": "string"
+              },
+              "resolved": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "summary": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "url",
+              "title"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "project_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "issue_id",
+        "items"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List remote links of Jira issue {issue} in project {project}",
+    "version": 1
+  },
+  {
+    "id": "atlassian.jira.issue.search",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "involvement": {
+          "description": "Only issues the account is involved in: assignee, reporter, watcher, or mentioned (a comment mentions the account; Jira Cloud only).",
+          "enum": [
+            "assignee",
+            "reporter",
+            "watcher",
+            "mentioned"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "jql": {
+          "description": "A JQL filter, e.g. status = \"In Progress\" AND labels = board. Fields: assignee, comment, created, creator, description, due, environment, issuetype, labels, priority, reporter, resolution, resolutiondate, resolved, sprint, status, statusCategory, summary, text, type, updated, watcher; functions: currentUser, date functions, membersOf, the sprint functions. No project, no ORDER BY; quote values other than letters, digits, - _ :.",
+          "maxLength": 2000,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "order": {
+          "description": "updated_desc (default), updated_asc, created_desc or created_asc.",
+          "enum": [
+            "updated_desc",
+            "updated_asc",
+            "created_desc",
+            "created_asc"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key). Without it the search spans every project the account can browse.",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "assignee": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "comments": {
+                "type": "integer"
+              },
+              "created": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "due_date": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "labels": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "mentions": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "parent": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "key"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "priority": {
+                "type": "string"
+              },
+              "project_id": {
+                "type": "string"
+              },
+              "reporter": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "resolution": {
+                "type": "string"
+              },
+              "resolved": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "status_category": {
+                "type": "string"
+              },
+              "subtasks": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "status_category": {
+                      "type": "string"
+                    },
+                    "summary": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "key",
+                    "summary",
+                    "status",
+                    "status_category"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "truncated": {
+                "additionalProperties": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+                "type": "object"
+              },
+              "type": {
+                "type": "string"
+              },
+              "updated": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "key",
+              "project_id",
+              "summary",
+              "status",
+              "status_category",
+              "labels"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Search Jira issues (project {project}, involvement {involvement}): \"{jql|trim:80}\"",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "atlassian.jira.issue.transition",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "issue": {
+          "description": "Issue id (numeric, as atlassian.jira.issue.search returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "to": {
+          "description": "The status the transition leads to, as atlassian.jira.issue.transition.list names it; the transition is refused if it now leads elsewhere.",
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "transition": {
+          "description": "Transition id, from atlassian.jira.issue.transition.list.",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "issue",
+        "transition",
+        "to"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "from": {
+          "type": "string"
+        },
+        "issue_id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "issue_id",
+        "key",
+        "from",
+        "status",
+        "changed"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Move Jira issue {issue} in project {project} to \"{to}\"",
+    "version": 1
+  },
+  {
+    "id": "atlassian.jira.issue.transition.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "issue": {
+          "description": "Issue id (numeric, as atlassian.jira.issue.search returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "issue"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "issue_id": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "status_category": {
+          "type": "string"
+        },
+        "transitions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "to_category": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "to",
+              "to_category"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "project_id",
+        "issue_id",
+        "status",
+        "status_category",
+        "transitions"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List transitions of Jira issue {issue} in project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "atlassian.jira.issue.update",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "additionalProperties": {},
+          "description": "The fields to set, by Jira field id (summary, description, duedate, labels, priority, assignee, customfield_10010, …: atlassian.jira.issue.field.list names the issue's editable fields, their types and allowed values), each with its value as Jira's edit API takes it: summary and description text (description in wiki markup), duedate \"2026-12-31\", labels [\"a\",\"b\"] (the whole set), priority {\"id\":\"3\"} or {\"name\":\"High\"}, assignee {\"accountId\":\"…\"} on Cloud or {\"name\":\"…\"} (or {\"key\":\"…\"}) on Data Center, an option {\"value\":\"…\"}: an object names its value by exactly one of id, accountId, key, name or value, and nothing else. null clears a field that isn't required. A field the issue's edit screen doesn't offer, or can't set, is refused, and so are the security level, reporter, creator, issue restriction and a service desk request's participants and organizations (they change who can read the issue or whom it is attributed to).",
+          "type": "object",
+          "x-kelso": [
+            "free_text"
+          ]
+        },
+        "if_updated_at": {
+          "description": "The item's last-update time as you read it (its updated), required: the approval statement carries it, and the update is refused with conflict, nothing sent, if the item changed since (unless every field already has its value: then nothing is sent and the update succeeds).",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "issue": {
+          "description": "Issue id (numeric, as atlassian.jira.issue.search returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "issue",
+        "fields",
+        "if_updated_at"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "issue_id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "issue_id",
+        "key",
+        "changed"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Update fields of Jira issue {issue} in project {project} (if unchanged since {if_updated_at})",
+    "version": 1
+  },
+  {
+    "id": "atlassian.jira.project.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "project": {
+          "description": "Project id (numeric, as atlassian.jira.project.list returns it; not the key).",
+          "maxLength": 18,
+          "minLength": 1,
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "issue_types": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "subtask": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "key",
+        "name"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read Jira project {project}",
+    "version": 1
+  },
+  {
+    "id": "atlassian.jira.project.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "issue_types": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "subtask": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "key": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "key",
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List Jira projects",
+    "version": 1
+  },
+  {
+    "id": "atlassian.jira.user.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "deployment": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "time_zone": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "active",
+        "deployment"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read the connected Jira account",
+    "version": 1
+  },
+  {
+    "id": "atlassian.jira.user.lookup",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "by": {
+          "description": "What user is: accountId (Cloud; the default there), name or key (Data Center; name is the default there).",
+          "enum": [
+            "accountId",
+            "name",
+            "key"
+          ],
+          "type": "string"
+        },
+        "user": {
+          "description": "The user: an accountId on Jira Cloud, a user name or user key on Data Center (User.id in outputs is the accountId or the user name).",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9@._:+][A-Za-z0-9@._:+-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "user"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read Jira user {user}",
+    "version": 1
+  }
+]

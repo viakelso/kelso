@@ -1,0 +1,45 @@
+{
+  "args": {
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "input": {
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.sub_issue.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": []
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues/1/sub_issues?per_page=100"
+    }
+  ],
+  "summary": "List sub-issues of kelso-test/widgets#1",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "number": [
+      "1"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

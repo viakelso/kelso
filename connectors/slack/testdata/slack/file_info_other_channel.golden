@@ -1,0 +1,29 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "file": "F0KELSOBDG"
+  },
+  "error": {
+    "class": "file_not_in_target",
+    "kind": "kit",
+    "message": "the file does not belong to the target channel"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "file": "F0KELSOBDG"
+  },
+  "op": "slack.file.info@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/files.info?file=F0KELSOBDG"
+    }
+  ],
+  "summary": "Read details of Slack file F0KELSOBDG in channel C0KELSOGEN",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

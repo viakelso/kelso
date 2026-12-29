@@ -1,0 +1,46 @@
+{
+  "description": "HPKE base mode, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM, no AAD; info = Info(ten, brk, con, slot); blob = enc || ciphertext. Binary values are hex. Opening a blob with any other ten, brk, con or slot must fail.",
+  "suite_kem_kdf_aead": [
+    32,
+    1,
+    2
+  ],
+  "vectors": [
+    {
+      "name": "pat",
+      "recipient_sk": "e1a564c3291d64b227b9c738b59b39d06764899db40abe39a9c7d1170cfd7a70",
+      "recipient_pk": "305e1feb155bca309fd08116af109861972e831f88765779cb25009d1ece0742",
+      "ten": "ten_01",
+      "brk": "brk_aaaa",
+      "con": "con_github",
+      "slot": "default",
+      "info": "6b656c736f2d7365616c2d76310000000674656e5f30310000000862726b5f616161610000000a636f6e5f6769746875620000000764656661756c74",
+      "plaintext": "4b454c534f43414e4152595f7061745f343965316230623534613466396164353737303730326632",
+      "blob": "a3d2cb9302d4bb2df852ce28509db7cf4373ac65be75187d1b54b7c71dc77c32d2162225f6b1dfa1d5e6fd76798c503f9c82236b0da7a68be07f91ad798194671129a6202ef360e0833818144290be4f23f442714fc96c8c"
+    },
+    {
+      "name": "oauth-client-secret",
+      "recipient_sk": "f6034316f267b66661778fd33a5f7449f33c8b6e4373e34b1a061a381618d8e5",
+      "recipient_pk": "21190b8a0761a9ca0424711a4b6b07de5b36fbfd2b8ca07dde6ae47e5a71da27",
+      "ten": "ten_01",
+      "brk": "brk_aaaa",
+      "con": "con_google",
+      "slot": "app",
+      "info": "6b656c736f2d7365616c2d76310000000674656e5f30310000000862726b5f616161610000000a636f6e5f676f6f676c6500000003617070",
+      "plaintext": "4b454c534f43414e4152595f636c69656e742d7365637265745f343538303735363066383830633038393161333462393437",
+      "blob": "40a6d278308ecd4b404d6e06cbac1188ef4544b4ebd9e6b52bd4733470f2d34707cb942b9ea98e2666c803818b4e5ea2305106fa0cbafda864c7848ebddd78acf1232b3108b3c4de87e1ebc7f963f010b11a2fae2b703c74dd55e07b29abb275a29f"
+    },
+    {
+      "name": "empty",
+      "recipient_sk": "aec5cb9115ec0cdcb18573238cfc20d7318006e61cdc990673d6012a2db7fa61",
+      "recipient_pk": "e89e76445de373240f6c2ae4013defbc27cd45a016aa9f78f2fc020556d11628",
+      "ten": "ten_01",
+      "brk": "brk_aaaa",
+      "con": "con_x",
+      "slot": "default",
+      "info": "6b656c736f2d7365616c2d76310000000674656e5f30310000000862726b5f6161616100000005636f6e5f780000000764656661756c74",
+      "plaintext": "",
+      "blob": "a31114b3f20f5b0f306294ee3dd28077624584f913f9b9a008c61495c4bd570381bc2f3e827efc27c60fa478d439a03f"
+    }
+  ]
+}

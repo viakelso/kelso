@@ -1,0 +1,16 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.owner: does not match the pattern ^[a-z0-9][a-z0-9-]*$"
+  },
+  "input": {
+    "base": "main",
+    "name": "widgets",
+    "number": 3,
+    "owner": "Kelso-Test",
+    "sha": "1111111111111111111111111111111111111111"
+  },
+  "op": "github.pull.merge@1",
+  "requests": []
+}

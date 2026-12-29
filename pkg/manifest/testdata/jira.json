@@ -1,0 +1,25 @@
+{
+  "id": "jira",
+  "version": "1.0.0",
+  "contract": 1,
+  "config": [
+    { "name": "host", "description": "Jira host name", "pattern": "[a-z0-9.-]+" },
+    { "name": "cloud", "pattern": "cloud-[0-9]+" }
+  ],
+  "auth": { "variants": [{ "id": "basic", "kind": "basic" }] },
+  "account": { "probe": { "method": "GET", "path": "/rest/api/3/myself" }, "id": "/accountId" },
+  "fence": {
+    "default": ["https://{config.host}/", "https://api.atlassian.com/ex/jira/{config.cloud}/"]
+  },
+  "raw": { "base": "https://{config.host}", "prefixes": ["/rest/api/3/"] },
+  "ops": [
+    {
+      "id": "jira.issue.get", "version": 1, "kind": "read", "risk": 1, "effects": [],
+      "routes": [{ "method": "GET", "path": "/rest/api/3/issue/{key}" }]
+    },
+    {
+      "id": "jira.search.jql", "version": 1, "kind": "read", "risk": 1, "effects": [],
+      "routes": [{ "method": "POST", "path": "/rest/api/3/search/jql", "read_post": true }]
+    }
+  ]
+}

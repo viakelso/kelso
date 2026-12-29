@@ -1,0 +1,30 @@
+{
+  "args": {
+    "chat_id": -1001000000077
+  },
+  "input": {
+    "chat_id": -1001000000077
+  },
+  "op": "telegram.chat.membership.get@1",
+  "outputs": [
+    {
+      "bot_id": 7000000001,
+      "can_edit_posts": false,
+      "chat": -1001000000077,
+      "status": "administrator"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.telegram.org/getChatMember?chat_id=-1001000000077&user_id=7000000001"
+    }
+  ],
+  "summary": "Read the bot's membership in Telegram chat -1001000000077",
+  "targets": {
+    "chat_id": [
+      "-1001000000077"
+    ]
+  }
+}

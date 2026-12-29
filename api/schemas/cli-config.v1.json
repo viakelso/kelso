@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://viakelso.com/schemas/cli-config-v1.json",
+  "title": "kelso CLI user config, version 1 (config.toml)",
+  "description": "The hand-edited user config of the CLI (docs/design/24-agent-interface.md, The user config file): $XDG_CONFIG_HOME/kelso/config.toml or the OS's user config directory, 0600 in a 0700 directory. TOML, decoded strictly: an unknown key, a duplicate key or a wrong type is an error that names the line. This schema states the document as decoded to JSON. Rules a schema can't state, which the CLI checks on load and before every write: two folder entries with the same directory (by file identity) are an error; a folder's default and the keys of its profile table are among its profiles; every profile a folder or default_profile names exists; a child's parent is a login profile; an alias names a connection id and 'default' is never an alias; notes are one paragraph. Nothing is read from repositories. Frozen R2b contract (docs/design/36-contracts.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "default_profile": { "$ref": "#/$defs/profile_name", "description": "Used when no folder entry applies and several profiles exist (24 Choosing the profile, rule 5)." },
+    "skills_dir": { "type": "string", "minLength": 1, "description": "Where `kelso skill install` writes the agent skill without --dir." },
+    "profile": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/profile_name" },
+      "additionalProperties": { "$ref": "#/$defs/profile" }
+    },
+    "folder": { "type": "array", "items": { "$ref": "#/$defs/folder" } }
+  },
+  "$defs": {
+    "profile_name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "connector_id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" },
+    "connection_id": { "type": "string", "pattern": "^con_[A-Za-z0-9_-]{1,128}$" },
+    "alias": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$", "not": { "const": "default" } },
+    "account_ref": { "type": "string", "minLength": 1, "maxLength": 200, "description": "A local alias, a connection label or a connection id, optionally prefixed by the service (github@work)." },
+    "op_glob": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-z0-9._@*-]+$", "not": { "pattern": "\\*\\*" } },
+    "op_ref": { "type": "string", "maxLength": 160, "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+(@[1-9][0-9]*)?$" },
+    "note": { "type": "string", "minLength": 1, "maxLength": 500, "pattern": "^[^\\x00-\\x1f\\x7f]*$", "description": "At most 500 characters, one paragraph: the user's own text, shown to agents as theirs." },
+    "focus": {
+      "type": "object",
+      "description": "A soft limit (24 Soft and hard limits per folder): only narrows what the CLI and kelso mcp show and call; not a boundary.",
+      "additionalProperties": false,
+      "properties": {
+        "services": { "type": "array", "uniqueItems": true, "maxItems": 64, "items": { "$ref": "#/$defs/connector_id" } },
+        "accounts": { "type": "array", "uniqueItems": true, "maxItems": 64, "items": { "$ref": "#/$defs/account_ref" } },
+        "ops": { "type": "array", "uniqueItems": true, "maxItems": 64, "items": { "$ref": "#/$defs/op_glob" } }
+      }
+    },
+    "pin": { "type": "array", "uniqueItems": true, "maxItems": 40, "items": { "$ref": "#/$defs/op_ref" } },
+    "budget": { "type": "integer", "minimum": 500, "maximum": 200000 },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["login", "child"], "default": "login" },
+        "gateway": { "type": "string", "pattern": "^https?://[^\\s]+$", "description": "A login profile's gateway URL; a child uses its parent's." },
+        "workspace": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The workspace slug a login profile signs in to (29 CLI profiles); a child inherits its parent's." },
+        "parent": { "$ref": "#/$defs/profile_name" },
+        "connections": { "type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 64, "items": { "type": "string", "minLength": 1, "maxLength": 200 }, "description": "A child's connections, as labels or ids; resolved to ids at the first mint and pinned in profile.json." },
+        "ops": { "type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 64, "items": { "$ref": "#/$defs/op_glob" } },
+        "ttl": { "type": "string", "pattern": "^[1-9][0-9]{0,4}(m|h|d)$", "description": "A child's token lifetime, as kelso agent token takes it (8h)." },
+        "accounts": {
+          "type": "object",
+          "description": "Per service: local aliases (alias = connection id) and the profile's default account (default = an account reference).",
+          "propertyNames": { "$ref": "#/$defs/connector_id" },
+          "additionalProperties": {
+            "type": "object",
+            "properties": { "default": { "$ref": "#/$defs/account_ref" } },
+            "propertyNames": { "anyOf": [{ "const": "default" }, { "$ref": "#/$defs/alias" }] },
+            "additionalProperties": { "$ref": "#/$defs/connection_id" }
+          }
+        },
+        "note": { "$ref": "#/$defs/note" },
+        "focus": { "$ref": "#/$defs/focus" },
+        "pin": { "$ref": "#/$defs/pin" },
+        "budget": { "$ref": "#/$defs/budget" }
+      },
+      "if": { "properties": { "kind": { "const": "child" } }, "required": ["kind"] },
+      "then": { "required": ["parent"], "not": { "anyOf": [{ "required": ["gateway"] }, { "required": ["workspace"] }] } },
+      "else": { "not": { "anyOf": [{ "required": ["parent"] }, { "required": ["connections"] }, { "required": ["ops"] }, { "required": ["ttl"] }] } }
+    },
+    "folder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "profiles"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "maxLength": 4096, "description": "A directory; covers it and everything below it. ~ and $HOME expand, nothing else does. Matched by file identity on the resolved working directory." },
+        "profiles": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/profile_name" } },
+        "default": { "$ref": "#/$defs/profile_name" },
+        "note": { "$ref": "#/$defs/note" },
+        "focus": { "$ref": "#/$defs/focus" },
+        "accounts": {
+          "type": "object",
+          "description": "The default account per service under this folder (24 account rule 3).",
+          "propertyNames": { "$ref": "#/$defs/connector_id" },
+          "additionalProperties": { "$ref": "#/$defs/account_ref" }
+        },
+        "pin": { "$ref": "#/$defs/pin" },
+        "budget": { "$ref": "#/$defs/budget" },
+        "read_roots": { "type": "array", "uniqueItems": true, "maxItems": 32, "items": { "type": "string", "minLength": 1, "maxLength": 4096 }, "description": "Directories file items (key@=path, --input @path) may read without a terminal, besides the working directory's subtree and the temporary directory. ~ and $HOME expand." },
+        "profile": {
+          "type": "object",
+          "description": "Per profile, what it sees in this folder (34 Config changes): its focus replaces the entry's focus, its accounts override the entry's service by service. Each key is one of the entry's profiles.",
+          "propertyNames": { "$ref": "#/$defs/profile_name" },
+          "additionalProperties": { "$ref": "#/$defs/folder_profile" }
+        }
+      }
+    },
+    "folder_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "focus": { "$ref": "#/$defs/focus" },
+        "accounts": {
+          "type": "object",
+          "description": "The profile's default account per service under this folder.",
+          "propertyNames": { "$ref": "#/$defs/connector_id" },
+          "additionalProperties": { "$ref": "#/$defs/account_ref" }
+        }
+      }
+    }
+  }
+}

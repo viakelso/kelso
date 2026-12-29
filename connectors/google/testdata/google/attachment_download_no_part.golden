@@ -1,0 +1,32 @@
+{
+  "args": {
+    "deliver": "handle",
+    "id": "m01signincode",
+    "part_id": "1"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "no attachment with this part id",
+    "status": 404
+  },
+  "input": {
+    "deliver": "handle",
+    "id": "m01signincode",
+    "part_id": "1"
+  },
+  "op": "google.mail.attachment.download@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m01signincode?format=full"
+    }
+  ],
+  "summary": "Download attachment 1 of mail message m01signincode in work",
+  "targets": {
+    "part_id": [
+      "1"
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.limit: above the maximum 100"
+  },
+  "input": {
+    "limit": 101
+  },
+  "op": "telegram.bot.membership.list@1",
+  "requests": []
+}

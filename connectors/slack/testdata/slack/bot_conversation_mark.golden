@@ -1,0 +1,46 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "ts": "1768469400.000100"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "missing_scope (needed: channels:write)",
+    "status": 200
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "ts": "1768469400.000100"
+  },
+  "op": "slack.conversation.mark@1",
+  "preview": {
+    "risk_notes": [
+      "Changes only the account's own read state: unread badges up to that message clear on its devices; nobody else is notified."
+    ],
+    "text": "Mark Slack channel C0KELSOGEN read up to message 1768469400.000100"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "ts": "1768469400.000100"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.mark"
+    }
+  ],
+  "summary": "Mark Slack channel C0KELSOGEN read up to message 1768469400.000100",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ],
+    "ts": [
+      "1768469400.000100"
+    ]
+  }
+}

@@ -1,0 +1,39 @@
+package conformance
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"errors"
+)
+
+// TestSealer is the kit.CursorSealer of the conformance Ctx. It authenticates cursors with HMAC-SHA256 under a fixed
+// key, so sealed cursors are deterministic and golden files stay stable. It does not encrypt: the service cursor is
+// readable in the sealed form. It is for tests only; the gateway seals with pkg/aead under a per-workspace key.
+type TestSealer struct{}
+
+var testSealerKey = []byte("kelso-conformance-cursor-key-v1 (test only)")
+
+func (TestSealer) mac(plain, aad []byte) []byte {
+	m := hmac.New(sha256.New, testSealerKey)
+	_, _ = m.Write(aad)
+	_, _ = m.Write([]byte{0})
+	_, _ = m.Write(plain)
+	return m.Sum(nil)
+}
+
+// SealCursor returns plaintext ‖ HMAC(aad, plaintext).
+func (s TestSealer) SealCursor(plain, aad []byte) ([]byte, error) {
+	return append(append([]byte{}, plain...), s.mac(plain, aad)...), nil
+}
+
+// OpenCursor checks the tag in constant time.
+func (s TestSealer) OpenCursor(sealed, aad []byte) ([]byte, error) {
+	if len(sealed) < sha256.Size {
+		return nil, errors.New("conformance: short cursor")
+	}
+	plain, tag := sealed[:len(sealed)-sha256.Size], sealed[len(sealed)-sha256.Size:]
+	if !hmac.Equal(tag, s.mac(plain, aad)) {
+		return nil, errors.New("conformance: cursor tag mismatch")
+	}
+	return plain, nil
+}

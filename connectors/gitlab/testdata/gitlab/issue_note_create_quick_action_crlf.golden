@@ -1,0 +1,28 @@
+{
+  "args": {
+    "body": "Done.\r\n/close",
+    "iid": 1,
+    "project": 42
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "the note has a line starting with \"/\", which GitLab runs as a quick action (close, label, assign, merge, approve, move…); quick actions are refused: put other text before the slash"
+  },
+  "input": {
+    "body": "Done.\r\n/close",
+    "iid": 1,
+    "project": 42
+  },
+  "op": "gitlab.issue.note.create@1",
+  "requests": [],
+  "summary": "Comment on issue #1 of GitLab project 42: \"Done. /close\"",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

@@ -1,0 +1,289 @@
+# 11. Data model, storage, encryption and key management
+
+The gateway stores its state in **Postgres**, with `workspace_id` on every row and forced row-level security.
+Secrets the gateway itself must hold are envelope-encrypted per workspace behind a `KeyWrapper` interface. Service
+credentials are not here: they live at brokers ([06](06-broker-protocol-and-grants.md#credential-store))
+([ADR-0011](../adr/0011-postgres-rls.md), [ADR-0012](../adr/0012-envelope-encryption-keywrapper.md)).
+
+## Tables
+
+All tables have `workspace_id` as the first column of the primary key and of every unique index. Foreign keys include
+`workspace_id`, so a row can never point into another workspace. Ids are opaque random strings, never labels.
+
+| Area | Table | Key columns (beyond `workspace_id`, `id`, timestamps) | Encrypted fields |
+|---|---|---|---|
+| Tenancy | `workspaces` | name, slug, settings, limits | — |
+| Identity | `users` | handle, display name, email (optional), status (`active`, `disabled`, `deleted`): one row per person **per workspace**, which is the membership | — |
+| | `roles` | name, built-in flag, permissions (fixed set in the open build) | — |
+| | `role_bindings` | user_id, role_id, scope (`workspace` for the whole workspace, or `connection:<id>`) | — |
+| | `oidc_links` | user_id, issuer, subject, last_checked_at | `idp_refresh_token` (for the hourly re-check) |
+| | `devices`, `agents`, `apps`, `services` | principal records; parent ids; apps: redirect URIs, client auth method, JWKS or CIMD URL | app secrets for confidential clients are not stored (private_key_jwt only) |
+| Tokens | `token_families` | principal_id, parent_family_id, level, constraints (jsonb), constraints_version, wsid, dpop_jkt, expires_at, revoked_at | — |
+| | `refresh_tokens` | family_id, secret_hash, rotated_from, used_at | — |
+| | `pats` | principal_id, secret_hash, constraints, expires_at | — |
+| | `work_sessions` | root principal, creator_family_id (the family that created it; joining checks lineage against it), taint, conf_max, expires_at | — |
+| Brokers | `broker_groups` | name, labels, auto_approve, required assurance | — |
+| | `brokers` | group_id, identity_pub, sealing_pub, status (pending/active/revoked), assurance, version, last_seen | — |
+| | `broker_join_tokens` | group_id, secret_hash, expires_at, used_at | — |
+| | `broker_sessions` | broker_id, gateway_instance, connected_at, heartbeat_at | — |
+| Connections | `connections` | label (unique per workspace), connector, connector_version, scope (shared/personal), owner_user_id, broker_group_id, config (jsonb, non-secret), fence (jsonb), env, status | — |
+| | `connection_members` | connection_id, principal or role, access | — |
+| | `credentials_sealed` | connection_id, slot, ciphertext, wrapped_dek, key_ref, aad_version, version (only in `gateway-sealed` broker mode; opaque to the gateway) | the whole row is broker-encrypted |
+| | `connection_activity` | connection_id, last_ok_at (moved at most once a minute), the last failed call (at, error code, refusal, op, call id, the problem's safe detail as the caller got it, at most 200 characters; a failure of the same code within 5 seconds isn't rewritten), rate_limited_until, how the credential was set (`pasted`/`oauth`) and its expiry when the broker reports one; written in the call's audit transaction, read by the health view ([22](22-user-interfaces.md)) | — |
+| | `inbound_hooks` | connection_id, hook_id, scheme, status | `signing_secret` |
+| Catalog | `op_candidates`, `data_ops` | connection_id, definition (jsonb), definition_hash, classification, status | — |
+| | `mcp_servers`, `mcp_tools` | connection_id, image digest, tool, definition_hash, class, status | — |
+| Policy | `policy_versions` | version, hash, document (jsonb), author, signed_bundle_id, created_at | — |
+| | `policy_active` | version pointer | — |
+| Approvals | `approvals` | call_id, requester chain, connection_id, op, dh, rh, bind, summary, preview (jsonb, masked), status, expires_at | `input_sealed` |
+| | `approval_decisions` | approval_id, by, level, verdict, evidence (bytes), at | — |
+| Content | `pseudonyms` | domain, session_id, type, n, value_mac, first_seen, expires_at | `value_enc` |
+| | `withheld_items` | connection_id, what it was withheld from (session_id and call_id, or subscription_id and event_id), path, reason, expires_at, shredded_at | `value_enc` (workspace data key, a DEK per value; AAD binds workspace, id, connection, owner and path) |
+| | `content_releases` | approval_id, withheld_id, receiving session | — |
+| Events | `watches` | owner chain, connection, kind, canonical args, status | — |
+| | `sources` | connection, kind, args hash, chain root, cadence, latency cap, `exp`, status (the gateway's mirror of the broker's source records) | — |
+| | `watch_batches` | source, broker epoch, seq, batch hash, accepted at (dedupe of re-sent batches) | — |
+| | `write_marks` | connection, subject key (SHA-256 over connection, item type and the subject's canonical fields), call, chain root and client, via kind, app, executed_at, expires_at (24 h; swept with batches) — kelso's own writes on watched items, for `actor.via` | — |
+| | `subscriptions` | owning chain (root user and client), reader session, system types, content mode, last delivered position | `data_key_wrapped` (workspace key; destroyed with the subscription) |
+| | `event_queue` | subscription, position, event id, taint, expires_at, deliveries | `body_enc` (subscription key; deleted at ack or expiry, 3–7 days) |
+| | `read_taints` | chain, reference (event id or item reference), taint, expires_at (7 days after delivery or read; for `kelso_taint_from` only) | — |
+| | `webhook_endpoints` (R2b) | url, event types, status | `signing_secret` |
+| Apps | `oauth_clients` | name, redirect URIs, JWKS or JWKS URL, grants, scope and level ceilings, automation, `mint_taint_floor`, status | — |
+| | `app_consents` | user, app, scopes, connections, rules (connector ids whose connections the user adds later join `connections`) | — |
+| Audit | `audit_entries` | seq, leaf_hash, prev_hash, entry (jsonb, redacted), salt, created_at; **not partitioned** (see below) | — |
+| | `audit_checkpoints` | tree_size, root_hash, signed_note, created_at | — |
+| | `audit_cosignatures` | checkpoint_id, witness key id, cosignature | — |
+| Config | `config_bundles` | planned ([15](15-open-vs-cloud.md#signed-config)): source, version, hash, signature, applied_at | — |
+| Keys | `workspace_keys` | purpose (`data`, `token-sign`, `grant-sign`, `log-sign`, `mac`), key_ref, version, status | wrapped private keys when the backend can't hold them |
+| Ops | `idempotency_keys`, `rate_counters` (coarse, for quotas) | principal, key, response hash, expires_at | — |
+
+**Users, memberships and roles**:
+
+- A **membership** is a `users` row: a person's presence *in one workspace*, linked by `users.account_id` to a
+  global **account** in the separate identity schema (passkeys, verified e-mail, web sessions, the membership
+  index), reached only by the install's `<schema>_identity` role through `Store.WithIdentity`; `kelso_app` has no
+  grant on it. A request is admitted only when the identity-side index **and** the workspace-side `users` row agree.
+  The gateway never joins workspace data across workspaces
+  ([29 Storage and RLS](29-workspaces-and-teams.md#storage-and-rls)).
+- Passkeys belong to the account (`identity.account_passkeys`, credential ids unique per instance, with provenance).
+- **Roles** are rows in `roles`, seeded with the built-in roles ([14](14-team-mode.md#roles)). `role_bindings` gives a
+  user a role for the whole workspace or for one connection. v1 seeds one workspace, one owner and one `owner` binding,
+  and exposes no team UI.
+- `connection_members` stays for principals that are not users (agents, apps) and for per-connection access levels.
+
+**Audit partitioning.** `audit_entries` is a plain table. An install has one workspace, and retention pruning clears
+an entry's content and salt in place while its commitment stays, so there is no bulk delete that partitions would
+make cheap. Monthly partitioning would come with large installs. Postgres can't partition an existing table in
+place, and a partitioned table needs `created_at` in its primary key and in `UNIQUE (workspace_id, seq)`, so that
+change is a new table with new keys and a copy, in its own migration. No code may depend on partitions.
+
+The gateway stores **no service content**. The exceptions are short-lived and encrypted: approval inputs (deleted
+at the terminal state), withheld items and pseudonyms (deleted at TTL), and queued events (deleted at ack or after
+3–7 days, [23](23-events-and-watches.md#the-queue)).
+
+**Withheld items** are sealed by the gateway under the workspace's data key in every placement, self-hosted included:
+the gateway is the party that withholds them and the only one that releases them
+([08](08-approvals.md#withheld-content-release-and-detokenisation)). A value is deleted when it is released, when
+its release is denied, and with its subscription; at its rule's `ttl` (default 30 days) the sweep crypto-shreds it
+(the ciphertext and the wrapped DEK go) and keeps a tombstone for 7 days, so a late request says `withheld_expired`.
+No copy is kept elsewhere: the approver's preview is rendered from the sealed row when a decider looks, and the
+approval row stores only the risk note, so the preview goes with the value. Each subscriber of an event gets its
+own withheld ids and rows, even when one screening served several. The sealed plaintext is the value's reading
+context, which the release screens again: of the op output only what screening the value depends on (the path to
+it, its item, the scope and author fields), with the op, field map and partitions, so its size is the value's and
+not the output's, and unrelated content is not kept. The contexts of one output share a budget (8 MiB); a value
+past it is not kept. The context is sealed and shredded with the value.
+
+In the `upstream` confirmation mode ([ADR-0027](../adr/0027-confirmations-without-passkeys.md#5-evidence-and-audit))
+each decision's audit entry keeps the provider's ID token as evidence. It is personal data of the user (`sub` and
+whatever claims the provider adds), kept for the audit retention like the rest of the entry, shown only in audit
+exports and to `kelso audit verify-approval` run by a person with `audit:read` (for a personal connection, its owner),
+and never in the web admin's lists or member-scoped views. The set of
+consumed ID-token hashes is swept once each token's `exp` plus the skew has passed.
+
+## Workspace isolation
+
+```sql
+-- every workspace table
+ALTER TABLE connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE connections FORCE ROW LEVEL SECURITY;
+CREATE POLICY workspace_isolation ON connections
+  USING (workspace_id = (SELECT current_setting('kelso.workspace', true)))
+  WITH CHECK (workspace_id = (SELECT current_setting('kelso.workspace', true)));
+```
+
+- **Roles:** `kelso_owner` owns the schema and runs migrations. `kelso_app` is used by the gateway: neither owner nor
+  `BYPASSRLS`. `kelso_audit_ro` is read-only on audit tables, for export jobs. A cross-workspace role
+  (`kelso_ops`) exists only for hosted maintenance jobs that need it (partition management, metering). It has no
+  access to encrypted columns' keys and is never used by request paths.
+- **One data-access function** sets the workspace for a transaction:
+
+  ```go
+  // WithWorkspace runs fn in a transaction with kelso.workspace set via set_config(..., true)
+  // (equivalent to SET LOCAL), so the value cannot leak across pooled connections.
+  func (s *Store) WithWorkspace(ctx context.Context, t WorkspaceID, fn func(q *Queries) error) error
+  ```
+
+  `Queries` (generated by sqlc) is reachable only through `WithWorkspace`. A lint rule forbids other uses of the pool.
+- **Two lines of defence:** every sqlc query also filters by `workspace_id = $1` explicitly. RLS catches any query
+  that forgets.
+- **`current_setting` inside a sub-select** so Postgres evaluates it once per query, not per row.
+- **Views** use `security_invoker = on`. No materialised views over workspace data.
+- **Tests run as `kelso_app`**: an isolation suite creates two workspaces and asserts that every repository method,
+  called with workspace A, never returns or modifies workspace B's rows. A property test generates random calls
+  ([17](17-engineering-standards.md#testing)).
+- **Self-hosted** installs start with one default workspace and the same schema, so they can add workspaces
+  later without a migration.
+- **The identity schema** is outside this policy: its protection is grants (`kelso_app` none on it, the install's
+  `<schema>_identity` none on workspace tables) and the confinement of its queries to `WithIdentity`, tested by
+  grant reflection and property tests ([29](29-workspaces-and-teams.md#the-identity-schema)).
+
+## Key hierarchy
+
+```mermaid
+flowchart TB
+  RK[Root key, one per deployment<br/>file keyring · planned: KMS, OpenBao/Vault transit, PKCS#11]
+  RK -->|wraps, bound to workspace, purpose, version| KW
+  subgraph KW[Workspace keys, stored wrapped in the database: workspace_key_material]
+    TK[Workspace key-encryption key<br/>per workspace, per purpose 'data']
+    SK1[Workspace token-signing key<br/>Ed25519 / ES256]
+    SK2[Workspace grant-signing key<br/>Ed25519]
+    SK3[Workspace audit-log key<br/>Ed25519]
+    MK[Workspace MAC key<br/>HMAC-SHA-256]
+  end
+  TK --> D1[DEK per record version<br/>AES-256-GCM]
+  D1 --> R1[approval inputs]
+  D1 --> R2[pseudonym values, withheld items]
+  D1 --> R3[webhook secrets, inbound secrets]
+  MK --> M1[pseudonym lookup MACs, cursor sealing, step-up challenges]
+  subgraph BRK[Broker, separate KeyWrapper]
+    BK[Broker store KEK<br/>keychain · TPM · PKCS#11 · KMS · passphrase file]
+    BK --> BD[DEK per credential version]
+    BD --> CR[service credentials]
+  end
+```
+
+- **One root key per deployment wraps each workspace's keys**
+  ([ADR-0046](../adr/0046-root-key-and-workspace-keys-in-the-database.md)). The root key never leaves its backend:
+  by default the keyring file (0600, refuses to start if group or world-readable), next to the gateway identity key;
+  a KMS key or OpenBao/Vault transit is planned. Each workspace's keys (one per purpose and version) are stored in
+  the database wrapped by it, with the workspace id, purpose, key id, version and algorithm as associated data (KMS:
+  encryption context), so a wrapped key moved to another workspace doesn't open. `envelope` implements `KeyWrapper`
+  over `rootkey.Root` and that store; a workspace could get a key of its own behind the same interface.
+- **Signing keys are Ed25519 and sign the message itself**. Under ADR-0046 they are workspace keys in the database
+  like the others, unwrapped in the gateway's memory while used. They are reached through `keywrap.Signer` by key
+  reference ([ADR-0047](../adr/0047-signing-keys-behind-a-signer.md)), so a workspace whose signing keys must stay
+  in a KMS or HSM gets them from a non-exporting backend (`signer.Remote`) without a change in callers. Signing is
+  pure EdDSA, as COSE `-19` and C2SP signed notes require, never a pre-hash. Where a backend signs, support differs:
+  - **AWS KMS** has Ed25519 keys (`ECC_NIST_EDWARDS25519`) since November 2025. Pure Ed25519 means signing algorithm
+    `ED25519_SHA_512` with `MessageType: RAW`. The `DIGEST` form is Ed25519ph, which standard COSE and signed-note
+    verifiers reject. Raw messages are size-limited, and grants, keysets, checkpoints and approval statements are
+    small.
+  - **Google Cloud KMS** has pure Ed25519 signing (`EC_SIGN_ED25519`).
+  - **Azure Key Vault and Managed HSM** have no Ed25519 keys. On Azure, signing keys live in a PKCS#11 HSM or an
+    OpenBao/Vault transit backend, while wrapping keys can still be in Key Vault.
+  - OpenBao/Vault transit and PKCS#11 tokens with EdDSA support sign pure Ed25519. Signing keys are never exported
+    by any of these backends.
+- **DEK per record version**: fresh 256-bit key, AES-256-GCM, random 96-bit nonce. Each DEK encrypts exactly one
+  plaintext, so nonce reuse can't happen. The wrapped DEK is stored next to the ciphertext with the `key_ref`
+  (backend, key id, version).
+- **Gateway and broker never share a KEK.** With a KMS they are separate keys with separate principals, and
+  the gateway's principal has no `Decrypt` on broker keys.
+
+### AEAD framing
+
+Associated data binds a ciphertext to its row. A ciphertext copied to another row, workspace or purpose fails to open.
+The framing is length-prefixed so that field boundaries can't be ambiguous (workspace and purpose
+included):
+
+```
+aad = "kelso.aad.v1" ‖ frame(purpose) ‖ frame(workspace_id) ‖ frame(table) ‖ frame(row_id) ‖ frame(field) ‖ frame(version)
+frame(x) = uint32_be(len(x)) ‖ x
+```
+
+The broker uses the same framing with purpose `credential` and fields `broker_group, connection_id, slot, kind`.
+
+### KeyWrapper interface
+
+```go
+// KeyWrapper is the only code that touches key material. No method returns raw
+// key bytes. Implementations: localfile, pkcs11, transit (OpenBao/Vault), and
+// cloud KMS adapters (AWS, GCP, Azure), all open (15-open-vs-cloud.md).
+type KeyWrapper interface {
+	// Wrap encrypts a DEK under the key identified by ref, binding aad.
+	Wrap(ctx context.Context, ref KeyRef, dek []byte, aad []byte) (WrappedKey, error)
+	// Unwrap reverses Wrap. Fails if aad differs.
+	Unwrap(ctx context.Context, w WrappedKey, aad []byte) ([]byte, error)
+	// Sign signs a message with an asymmetric key (token, grant, log keys). It takes
+	// the message, not a digest: pure Ed25519 hashes internally, and Ed25519ph
+	// signatures would not verify as COSE -19 or as C2SP signed notes.
+	Sign(ctx context.Context, ref KeyRef, message []byte) ([]byte, error)
+	// Public returns the public key for ref (for JWKS, keysets, log verifiers).
+	Public(ctx context.Context, ref KeyRef) (crypto.PublicKey, error)
+	// MAC computes an HMAC with a symmetric key held by the backend.
+	MAC(ctx context.Context, ref KeyRef, purpose string, data []byte) ([]byte, error)
+	// Current returns the active key for a workspace and purpose; Rotate creates a new version.
+	Current(ctx context.Context, workspace WorkspaceID, purpose Purpose) (KeyRef, error)
+	Rotate(ctx context.Context, workspace WorkspaceID, purpose Purpose) (KeyRef, error)
+	// Disable makes a workspace's keys unusable at once (crypto-shredding).
+	Disable(ctx context.Context, workspace WorkspaceID) error
+	// ScheduleDestroy schedules irreversible deletion of a workspace's keys after the
+	// backend's waiting period (KMS: 7–30 days); local backends delete at once.
+	ScheduleDestroy(ctx context.Context, workspace WorkspaceID, after time.Duration) error
+}
+```
+
+- Unwrapped DEKs, and unwrapped workspace keys, are cached per workspace in memory for ≤ 5 min (fewer KMS calls);
+  every call still reads the key's record, so a disabled or destroyed key stops at once. The cache is zeroed on
+  eviction as far as Go allows; the [threat model](04-threat-model.md) does not rely on zeroing.
+- Purpose keys are not derived from raw KEK bytes with HKDF: `MAC` and separate keys do that job, because
+  a KMS never exports key bytes.
+
+## Rotation
+
+| Key | Schedule | Procedure | Effect |
+|---|---|---|---|
+| Root key | on demand, and to make shredding reach old backups | `Rotate`, then every workspace's stored keys are rewrapped (`kelso-gateway keys rotate-root`); the old version is retired (`kelso-gateway keys prune-root --backup-retention …`) once no row of any workspace names it and the backup retention has passed ([16](16-operations.md#rotating-and-pruning-the-root-key)) | no downtime; nothing the workspace keys protect changes |
+| Workspace data KEKs (`data`, `event-queue`, `file-handle`) | on demand | `kelso-gateway keys rotate-workspace`; the gateway's sweep re-wraps every stored DEK under the new version (ciphertext unchanged), resumably and shared between instances, and disables the old version once no row references it and a 10-minute grace has passed; progress in `keys rewrap status` ([ADR-0053](../adr/0053-mac-and-data-key-rotation.md)) | no downtime |
+| MAC and event cursor keys | on demand | `kelso-gateway keys rotate-mac`; what they made names the version and keeps checking for a 24-hour overlap | `--revoke-previous`: cursors and remote sign-in tickets in flight fail; clients start again |
+| DEK | per write | new DEK for each new record version | — |
+| Token-signing key | 90 days, 1-hour overlap | the gateway rotates on schedule; `kelso-gateway keys rotate-signing --purpose token-sign` on demand; the new key is active at once and JWKS publishes both while the old one overlaps (tokens live ≤ 15 min) | `--revoke-previous`: old tokens stop verifying within 30 s; clients refresh |
+| Grant-signing key | 30 days, 7-day overlap | as above (`--purpose grant-sign`); the keyset carrying the new key is signed by the previous key while it overlaps, so brokers follow on the first unknown `kid` ([06](06-broker-protocol-and-grants.md#gateway-keys)) | brokers offline > overlap re-pin locally; after `--revoke-previous` every broker does |
+| Audit-log key | yearly | the log's origin line stays; `--purpose log-sign` stages the new key, the next checkpoint is signed by both keys and activates it; witnesses update | verifiers learn the new key from the dual-signed checkpoint; the old key's pinned window closes there |
+| Broker store KEK | planned | re-wrapped locally on the broker host | — |
+| Broker identity key | planned | the old key signs the new one; until then, join a new broker ([03](03-deployment-and-topology.md#rotation-and-lifecycle)) | — |
+
+## Deletion and crypto-shredding
+
+- **Workspace deletion**: disable the workspace's keys at once (`keys.Manager.Shred`), then delete its wrapped keys
+  (`ScheduleDestroy`: the rows keep a tombstone, never a key again), purge rows with a job (and drop partitions once
+  the audit log is partitioned). Database backups taken before still hold the wrapped keys: they become unreadable
+  for that workspace once the root key version that wrapped them is retired, after the backup retention window
+  ([ADR-0046](../adr/0046-root-key-and-workspace-keys-in-the-database.md#threat-model-notes)). A workspace with a
+  dedicated KMS key schedules its destruction instead (7–30 days per provider). Brokers of the workspace are told to
+  wipe. Credentials should also be **revoked at each service**: shredding removes kelso's copy, but the token stays
+  valid at the source, so kelso walks the connections and calls the services' revocation endpoints where they exist.
+- **Personal data erasure:** audit entries keep only redacted summaries, with a salt per entry
+  ([12](12-audit-log.md#erasure)). Erasing an entry's body keeps the log verifiable.
+
+## Backups
+
+- Postgres backups (`pg_dump` or physical, PITR) contain only ciphertext for every secret field, and the workspace
+  keys wrapped by the root key. They are useless without the root key, so its backend's backup is separate and kept
+  elsewhere.
+- Self-hosted: a dump of the database, and an export of the keyring by
+  `kelso-gateway keys export --to-recovery-key`, sealed (HPKE) to the X25519 recovery key
+  ([16](16-operations.md#backup-and-restore)). The owner makes that key in the web admin after enrolment, in the
+  browser, and sees it once; the gateway keeps only its public half
+  ([ADR-0045](../adr/0045-recovery-key-handover-in-the-web-admin.md)). `keys restore` opens the export.
+- Brokers: an export of the store sealed to a recovery public key is planned. Until then a lost broker is rebuilt by
+  re-connecting its credentials.
+
+## SQLite later
+
+A single-binary install for laptops and single-board computers is planned ([roadmap](../roadmap.md)). The storage
+layer is repository interfaces with **one conformance suite** run against every backend, so adding SQLite means a
+second implementation, not changed callers. SQLite has no RLS. It is allowed only for single-workspace installs,
+where the `WithWorkspace` function enforces the workspace in code. Query layer: `sqlc` + `pgx` for Postgres.
+Migrations are plain SQL, versioned and forward-only, with `goose`. Each migration follows expand/contract so that N
+and N-1 gateway versions can run against the same schema during rolling upgrades ([16](16-operations.md#upgrades)).

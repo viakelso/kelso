@@ -1,0 +1,269 @@
+// Team (14 Team mode, 29 Workspaces and teams): members and roles, invites, the leave procedure, the
+// two-person rule's held answers, connection access and a personal connection's policy page, against the mock with
+// the production CSP and Trusted Types, at phone and desktop width, with zero violations and axe clean.
+import { axe, confirmStepUp, expect, go, origin, test } from "./fixtures";
+
+const bob = "usr_eeeeeeeeeeeeeeeeeeeeeeeeee";
+const ada = "usr_adaadaadaadaadaadaadaadaaa";
+const bobMail = "con_bobmailbobmailbobmailbobma";
+const github = "con_bbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+const team = (page: import("@playwright/test").Page, b: Record<string, unknown>) => page.request.post(`${origin()}/__mock/team`, { data: b, headers: { "Kelso-Client": "web-admin" } });
+
+test("an owner sees the members with their roles, and the team pages are axe clean", async ({ signedIn: page }) => {
+  // The team is reached from the account (the header has no room for another area).
+  await go(page, "/account");
+  await page.getByRole("link", { name: "Team", exact: true }).click();
+  await expect(page).toHaveURL(/\/team$/);
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
+  const rows = page.getByTestId("team-member");
+  await expect(rows).toHaveCount(5);
+  const bobRow = rows.filter({ hasText: "Bob Member" });
+  await expect(bobRow).toContainText("member");
+  await expect(bobRow).toContainText(bob);
+  await expect(rows.filter({ hasText: "Old Member" })).toContainText("Left");
+  await expect(page.getByTestId("two-person")).toContainText("On");
+  await axe(page, "team");
+  await go(page, "/team/invites");
+  await expect(page.getByRole("heading", { name: "Invite someone" })).toBeVisible();
+  await axe(page, "invites");
+  await go(page, "/team/connections");
+  await expect(page.getByTestId("connection-access")).toHaveCount(3);
+  await axe(page, "connection access");
+});
+
+test("an invite link is shown once, carries the token in its fragment, and can be revoked", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/team/invites");
+  await page.getByLabel("Role").selectOption("approver");
+  await page.getByRole("button", { name: "Create invite link" }).click();
+  await confirmStepUp(page, "Invite someone");
+  const box = page.getByTestId("invite-link");
+  await expect(box).toContainText("shown once");
+  await expect(box).toContainText("bearer link");
+  const url = await box.getByLabel("Invite link").inputValue();
+  expect(url).toMatch(/\/invite#kelso_inv_inv_[a-z2-7]{26}_[A-Za-z0-9]{43}$/);
+  await axe(page, "invite created");
+  const token = url.split("#")[1]!;
+  const { log } = await mockLog();
+  // The token travels in bodies only: never in a path or a query.
+  expect(log.some((x) => x.path.includes(token))).toBe(false);
+  // The list never shows the token again.
+  const open = page.getByTestId("invite").filter({ hasText: "approver" }).first();
+  await expect(open).toContainText("Open");
+  await expect(page.getByTestId("invites")).not.toContainText(token);
+  await open.getByRole("button", { name: /Revoke/ }).click();
+  await expect(page.getByTestId("invite").filter({ hasText: "approver" }).first()).toContainText("Revoked");
+});
+
+test("an invite's lifetime is a preset or a custom value up to the workspace's, which an admin sets", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/team/invites");
+  const setting = page.getByTestId("invite-lifetime");
+  await expect(setting).toContainText("7 days");
+  const open = page.getByLabel("Open for");
+  await expect(open.locator("option")).toHaveText(["Workspace lifetime (7 days)", "1 day", "1 hour", "Custom…"]);
+  // A custom value over the workspace's lifetime is refused on the page, before any request.
+  await open.selectOption({ label: "Custom…" });
+  await page.getByLabel("How long", { exact: true }).fill("8");
+  await page.getByLabel("Unit", { exact: true }).selectOption("days");
+  await expect(page.getByText("At most the workspace's invite lifetime, 7 days.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create invite link" })).toBeDisabled();
+  await page.getByLabel("How long", { exact: true }).fill("3");
+  await axe(page, "custom invite lifetime");
+  await page.getByRole("button", { name: "Create invite link" }).click();
+  await confirmStepUp(page, "Invite someone");
+  await expect(page.getByTestId("invite-link")).toBeVisible();
+  // Shortening the workspace's lifetime goes ahead; lengthening it asks for the confirmation.
+  await setting.getByRole("button", { name: "Change…" }).click();
+  await setting.getByLabel("Invite lifetime", { exact: true }).fill("2");
+  await setting.getByLabel("Lifetime unit", { exact: true }).selectOption("days");
+  await setting.getByRole("button", { name: "Save" }).click();
+  await expect(setting).toContainText("2 days");
+  await expect(open.locator("option").first()).toHaveText("Workspace lifetime (2 days)");
+  // While the two-person rule holds (two owners or admins), lengthening is held for the second one.
+  await setting.getByRole("button", { name: "Change…" }).click();
+  await setting.getByLabel("Invite lifetime", { exact: true }).fill("10");
+  await setting.getByRole("button", { name: "Save" }).click();
+  await confirmStepUp(page, "Change the team settings");
+  await expect(setting.getByTestId("held")).toContainText("Held for a second owner or admin");
+  await expect(setting).toContainText("2 days");
+  // With the rule off it goes ahead.
+  await team(page, { twoPerson: "off" });
+  await page.reload();
+  await setting.getByRole("button", { name: "Change…" }).click();
+  await setting.getByLabel("Invite lifetime", { exact: true }).fill("10");
+  await setting.getByRole("button", { name: "Save" }).click();
+  await confirmStepUp(page, "Change the team settings");
+  await expect(setting).toContainText("10 days");
+  const { log } = await mockLog();
+  const created = log.filter((x) => x.method === "POST" && x.path === "/v1/admin/invites");
+  expect(created.map((x) => (JSON.parse(x.requestBody) as { ttl?: number }).ttl)).toEqual([3 * 86400]);
+  const set = log.filter((x) => x.method === "PUT" && x.path === "/v1/admin/settings/team");
+  expect(set.map((x) => [JSON.parse(x.requestBody) as unknown, x.status])).toEqual([
+    [{ invite_ttl: 2 * 86400 }, 200],
+    [{ invite_ttl: 10 * 86400 }, 202],
+    [{ invite_ttl: 10 * 86400 }, 200],
+  ]);
+});
+
+test("giving a member admin is held for a second owner or admin, and the approval says so", async ({ signedIn: page }) => {
+  await go(page, "/team");
+  await page.getByTestId("team-member").filter({ hasText: "Bob Member" }).getByRole("button", { name: /Manage/ }).click();
+  const dialog = page.getByRole("dialog", { name: /Bob Member/ });
+  await dialog.getByRole("button", { name: "Give admin" }).click();
+  await confirmStepUp(page, /Give .* the role admin/);
+  const held = page.getByTestId("held");
+  await expect(held).toContainText("Held for a second owner or admin");
+  await axe(page, "held role change");
+  await held.getByRole("link", { name: "Open the approval" }).click();
+  await expect(page.getByTestId("approval")).toContainText("Change a member");
+  await expect(page.getByTestId("pending-reason")).toContainText("second owner or admin");
+  // The requester can't decide their own held change: no decision bar.
+  await expect(page.getByTestId("decision")).toHaveCount(0);
+});
+
+test("removing a member names what will be revoked, steps up, and leaves them as left", async ({ signedIn: page, mockLog }) => {
+  await team(page, { personal: true, twoPerson: "off" });
+  await go(page, "/team");
+  await page.getByTestId("team-member").filter({ hasText: "Bob Member" }).getByRole("button", { name: /Manage/ }).click();
+  await page.getByRole("dialog", { name: /Bob Member/ }).getByRole("button", { name: "Remove from the workspace…" }).click();
+  const leave = page.getByRole("dialog", { name: "Remove Bob Member?" });
+  const list = leave.getByTestId("leave-consequences");
+  await expect(list).toContainText("bob-mail");
+  await expect(list).toContainText("Google");
+  await expect(list).toContainText(/token|sign-ins/i);
+  await expect(list).toContainText(/pending approvals/i);
+  await axe(page, "remove dialog");
+  await leave.getByRole("button", { name: "Remove with passkey" }).click();
+  await confirmStepUp(page, /Remove user/);
+  await expect(page.getByTestId("team-member").filter({ hasText: "Bob Member" })).toContainText("Left");
+  const { log } = await mockLog();
+  expect(log.some((x) => x.method === "DELETE" && x.path === `/v1/admin/users/${bob}` && x.status === 204)).toBe(true);
+});
+
+test("the last owner is told why they can't leave", async ({ signedIn: page }) => {
+  await go(page, "/team");
+  await page.getByRole("button", { name: "Leave this workspace…" }).click();
+  const leave = page.getByRole("dialog", { name: /Leave/ });
+  await expect(leave.getByTestId("leave-consequences")).toContainText(/signed-in CLIs and agents/);
+  await leave.getByRole("button", { name: "Leave with passkey" }).click();
+  await confirmStepUp(page, /Leave workspace/);
+  await expect(leave.getByRole("alert")).toContainText("last owner");
+});
+
+test("turning the two-person rule off is held while it holds", async ({ signedIn: page }) => {
+  await go(page, "/team");
+  const card = page.getByTestId("two-person");
+  await card.getByRole("button", { name: "Turn off…" }).click();
+  await confirmStepUp(page, "Change the team settings");
+  await expect(card.getByTestId("held")).toContainText("Held for a second owner or admin");
+  await expect(card).toContainText("On");
+});
+
+test("a member's session renders no admin action", async ({ signedIn: page }) => {
+  await team(page, { viewer: "member", personal: true });
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await go(page, "/team");
+  await expect(page.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
+  await expect(page.getByTestId("my-membership")).toContainText("member");
+  for (const name of [/Manage/, "Create invite link", "Turn off…", /Revoke/, /Give /, /Remove/]) await expect(page.getByRole("button", { name })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Invites" })).toHaveCount(0);
+  await expect(page.getByTestId("team-member")).toHaveCount(0);
+  await axe(page, "team as a member");
+  await go(page, "/team/connections");
+  // Their own personal connection leads to their policy page; shared connections offer no member change.
+  await expect(page.getByTestId("connection-access").filter({ hasText: "bob-mail" }).getByRole("link", { name: "Your permissions" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Who may use/ })).toHaveCount(0);
+  await go(page, "/audit");
+  await expect(page.getByTestId("audit-scope")).toContainText("your own");
+});
+
+test("the owner of a personal connection edits its policy; a widening steps up", async ({ signedIn: page, mockLog }) => {
+  await team(page, { viewer: "member", personal: true });
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await go(page, `/connections/${bobMail}/policy`);
+  await expect(page.getByRole("heading", { name: /bob-mail/ })).toBeVisible();
+  const form = page.getByTestId("personal-policy");
+  await expect(form.getByLabel("What agents may do")).toHaveValue("approve-writes");
+  await axe(page, "personal policy");
+  // Narrowing: no step-up.
+  await form.getByLabel("What agents may do").selectOption("read-only");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+  // Widening: a step-up.
+  await form.getByLabel("What agents may do").selectOption("trusted-writes");
+  await form.getByRole("button", { name: "Save" }).click();
+  await confirmStepUp(page, /Change your permissions for/);
+  await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+  const { log } = await mockLog();
+  const puts = log.filter((x) => x.method === "PUT" && x.path === `/v1/connections/${bobMail}/policy`);
+  // A narrowing goes without a step-up; a widening carries one from the start (no refused first try).
+  expect(puts.map((x) => x.status)).toEqual([200, 200]);
+  expect(puts.map((x) => (JSON.parse(x.requestBody) as { shortcut: string }).shortcut)).toEqual(["read-only", "trusted-writes"]);
+});
+
+test("an admin's view of another member's personal connection is metadata only: no policy edit, no preview", async ({ signedIn: page, mockLog }) => {
+  await team(page, { personal: true });
+  await go(page, `/connections/${bobMail}/policy`);
+  const meta = page.getByTestId("personal-metadata");
+  await expect(meta).toContainText("Bob Member");
+  await expect(meta).toContainText("metadata");
+  await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+  const main = page.getByRole("main");
+  await expect(main.getByRole("combobox")).toHaveCount(0);
+  await expect(main.getByText(/preview/i)).toHaveCount(0);
+  await axe(page, "personal connection, admin view");
+  const { log } = await mockLog();
+  // The page doesn't even ask for the member's entry.
+  expect(log.some((x) => x.path === `/v1/connections/${bobMail}/policy`)).toBe(false);
+  await go(page, "/team/connections");
+  const row = page.getByTestId("connection-access").filter({ hasText: "bob-mail" });
+  await expect(row).toContainText("Personal");
+  await expect(row).toContainText("Bob Member");
+  await expect(row.getByRole("link", { name: /Who may use/ })).toHaveCount(0);
+});
+
+test("an admin's page for a member's personal connection is metadata, with disable and remove for offboarding", async ({ signedIn: page, mockLog }) => {
+  await team(page, { personal: true });
+  await go(page, `/connections/${bobMail}`);
+  const meta = page.getByTestId("personal-metadata");
+  await expect(meta).toContainText("Bob Member");
+  await expect(meta).toContainText("metadata");
+  const main = page.getByRole("main");
+  // Nothing of the owner's: no credential, sign-in, rename, check, ceiling, refresh or held mail.
+  for (const name of [/Set up the credential/, /paste a token/i, /^Rename/, /Check now/, /Sign in/, /Narrow/, /Refresh/]) await expect(main.getByRole("button", { name })).toHaveCount(0);
+  await expect(main.getByRole("textbox")).toHaveCount(0);
+  await expect(page.getByTestId("offboarding")).toContainText("Bob Member sees");
+  await axe(page, "a member's personal connection, admin view");
+  await main.getByRole("button", { name: "Disable" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Disable" }).click();
+  await expect(meta).toContainText("disabled");
+  const { log } = await mockLog();
+  expect(log.filter((x) => x.path.startsWith(`/v1/admin/connections/${bobMail}/`)).map((x) => [x.method, x.path.split("/").pop(), x.status])).toEqual([["POST", "disable", 200]]);
+  // The gateway's rule, in the mock as at the gateway: anything else is the owner's.
+  const r = await page.request.post(`${origin()}/v1/admin/connections/${bobMail}/rename`, { data: { label: "mine" }, headers: { "Kelso-Client": "web-admin" } });
+  expect(r.status()).not.toBe(200);
+});
+
+test("who may use a shared connection: narrowing needs no step-up, widening does", async ({ signedIn: page, mockLog }) => {
+  await go(page, `/connections/${github}/members`);
+  const form = page.getByTestId("members-form");
+  await expect(form.getByRole("radio", { name: /Everyone in the workspace/ })).toBeChecked();
+  await axe(page, "connection members");
+  await form.getByRole("radio", { name: /Only the people chosen/ }).check();
+  await form.getByRole("checkbox", { name: /Owner/ }).check();
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+  await form.getByRole("checkbox", { name: /Ada Admin/ }).check();
+  await form.getByRole("button", { name: "Save" }).click();
+  await confirmStepUp(page, /Change who may use/);
+  await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+  const { log } = await mockLog();
+  const puts = log.filter((x) => x.method === "PUT" && x.path === `/v1/admin/connections/${github}/members`);
+  expect(puts.map((x) => JSON.parse(x.requestBody) as unknown)).toEqual([
+    { everyone: false, users: ["usr_dddddddddddddddddddddddddd"] },
+    { everyone: false, users: ["usr_dddddddddddddddddddddddddd", ada] },
+  ]);
+});

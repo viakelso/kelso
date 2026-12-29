@@ -1,0 +1,41 @@
+{
+  "args": {
+    "user": "U0KELSOBOT"
+  },
+  "input": {
+    "user": "U0KELSOBOT"
+  },
+  "op": "slack.dm.open@1",
+  "outputs": [
+    {
+      "channel": "D0KELSONW1",
+      "user": "U0KELSOBOT"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Nothing is sent to the user: the conversation opens for this connection's account, and Slack may show it in the account's sidebar."
+    ],
+    "text": "Open a direct conversation with Slack user U0KELSOBOT"
+  },
+  "requests": [
+    {
+      "body": {
+        "return_im": false,
+        "users": "U0KELSOBOT"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.open"
+    }
+  ],
+  "summary": "Open a Slack direct conversation with user U0KELSOBOT",
+  "targets": {
+    "user": [
+      "U0KELSOBOT"
+    ]
+  }
+}

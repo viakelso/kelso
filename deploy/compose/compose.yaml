@@ -1,0 +1,128 @@
+# kelso self-hosted (16 Install, --mode compose): gateway, broker and Postgres.
+#
+# install.sh writes this file next to a .env (0600) that names every kelso image by digest, taken from the verified
+# release manifest; a tag is never used. Postgres is pinned here. The database passwords, the gateway's database
+# URL and identity URL, its TLS certificate and key and the broker's extra roots are files in ./secrets: the directory is 0700, the
+# files 0644 because each container reads its bind-mounted secrets as its own non-root user. No secret is in a
+# container's environment: the gateway reads its database URLs from the files KELSO_DATABASE_URL_FILE and
+# KELSO_IDENTITY_DATABASE_URL_FILE name (kelso_app, and the identity role public_identity), and the owner's URL is mounted for `init` alone, for the migrations.
+#
+#   docker compose run --rm -T -v ./secrets/migrate_database_url:/run/secrets/migrate_database_url:ro \
+#     -e KELSO_MIGRATE_DATABASE_URL_FILE=/run/secrets/migrate_database_url gateway init --origin https://kelso.example.org:8443
+#   docker compose up -d
+#
+# Every container runs as a non-root user on a read-only root file system, with no capabilities, no privilege
+# escalation, and bounded processes and memory; only its volume (and a tmpfs where it needs one) is writable.
+name: kelso
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 512
+  restart: unless-stopped
+
+services:
+  postgres:
+    <<: *hardening
+    # postgres:17.6-alpine
+    image: docker.io/library/postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+    # The image's postgres user: the entrypoint then needs no root to step down from.
+    user: "70:70"
+    mem_limit: 1g
+    environment:
+      POSTGRES_DB: kelso
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser
+    secrets: [pg_superuser, pg_owner, pg_app, pg_identity]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/run/postgresql:uid=70,gid=70,mode=0775
+      - /tmp:uid=70,gid=70,mode=0700
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "kelso"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [db]
+
+  gateway:
+    <<: *hardening
+    image: ${KELSO_GATEWAY_IMAGE:?install.sh sets the gateway image by digest in .env}
+    command: ["serve"]
+    user: "65532:65532"
+    mem_limit: 1g
+    depends_on:
+      postgres: { condition: service_healthy }
+    # The operator's own settings (limits, timeouts, retention), which install.sh never rewrites. What is set below wins.
+    env_file: ./gateway.env
+    environment:
+      KELSO_STATE_DIR: /home/nonroot/gateway
+      KELSO_ORIGIN: ${KELSO_ORIGIN:?install.sh sets the gateway origin in .env}
+      # The gateway listens on its origin's port, so a localhost origin also works for a broker in its network namespace.
+      KELSO_LISTEN: ":${KELSO_PORT:-8443}"
+      KELSO_TLS_CERT: /run/secrets/tls_cert
+      KELSO_TLS_KEY: /run/secrets/tls_key
+      KELSO_DATABASE_URL_FILE: /run/secrets/database_url
+      KELSO_IDENTITY_DATABASE_URL_FILE: /run/secrets/identity_database_url
+      # Postgres is on the db network, which is on this host and holds only it and the gateway: no TLS. Set this to
+      # "false" when secrets/database_url or identity_database_url names a Postgres on another host.
+      KELSO_DATABASE_ALLOW_UNVERIFIED_TLS: "true"
+      # The identity provider's private roots, when install.sh --upstream-ca-file gave them (empty: none).
+      KELSO_UPSTREAM_CA_FILE: ${KELSO_UPSTREAM_CA_FILE:-}
+    secrets: [tls_cert, tls_key, database_url, identity_database_url, upstream_ca]
+    # Named volumes take the ownership of the image's directory: /home/nonroot belongs to the nonroot user.
+    volumes:
+      - gateway:/home/nonroot
+    tmpfs:
+      - /tmp:uid=65532,gid=65532,mode=0700
+    ports:
+      - "${KELSO_BIND:-127.0.0.1}:${KELSO_PORT:-8443}:${KELSO_PORT:-8443}"
+    networks: [db, edge]
+
+  broker:
+    <<: *hardening
+    image: ${KELSO_BROKER_IMAGE:?install.sh sets the broker image by digest in .env}
+    command: ["run"]
+    user: "65532:65532"
+    mem_limit: 512m
+    depends_on: [gateway]
+    # The broker reaches the gateway at its public origin. It dials the services it calls directly (it holds the credentials). With a
+    # self-signed gateway certificate it was joined with --binding-only: the identity-signed TLS binding
+    # authenticates the gateway; with --ca-file, the installer joined it with /run/secrets/kelso_ca.
+    #
+    # install.sh puts it on the edge network, where it can't reach Postgres. A gateway on this host's loopback alone (a
+    # localhost origin, the default) is reachable from nowhere else, so there the broker shares the gateway's network
+    # namespace, and with it the db network: it could open a connection to Postgres, but has no database password.
+    network_mode: "${KELSO_BROKER_NETWORK:?install.sh sets the broker's network in .env}"
+    env_file: ./broker.env # the operator's own settings, as for the gateway
+    environment:
+      KELSO_BROKER_HOME: /home/nonroot/broker
+    secrets: [kelso_ca]
+    volumes:
+      - broker:/home/nonroot
+    tmpfs:
+      - /tmp:uid=65532,gid=65532,mode=0700
+
+secrets:
+  pg_superuser: { file: ./secrets/pg_superuser }
+  pg_owner: { file: ./secrets/pg_owner }
+  pg_app: { file: ./secrets/pg_app }
+  pg_identity: { file: ./secrets/pg_identity }
+  tls_cert: { file: ./secrets/tls_cert.pem }
+  tls_key: { file: ./secrets/tls_key.pem }
+  kelso_ca: { file: ./secrets/ca.pem }
+  database_url: { file: ./secrets/database_url }
+  identity_database_url: { file: ./secrets/identity_database_url }
+  upstream_ca: { file: ./secrets/upstream_ca.pem }
+
+volumes:
+  pgdata:
+  gateway:
+  broker:
+
+networks:
+  db: { internal: true }
+  edge: {}

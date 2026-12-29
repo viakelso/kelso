@@ -1,0 +1,347 @@
+{
+  "account": {
+    "id": "/id",
+    "label": "/login",
+    "probe": {
+      "method": "GET",
+      "path": "/user"
+    }
+  },
+  "auth": {
+    "variants": [
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "oauth_app",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_url": "https://auth.fakes.test/authorize",
+          "client_auth": "post",
+          "pkce": "S256",
+          "refresh": true,
+          "scopes": [
+            "repo",
+            "read:org"
+          ],
+          "token_url": "https://auth.fakes.test/token"
+        }
+      },
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "pat",
+        "kind": "bearer"
+      }
+    ]
+  },
+  "contract": 1,
+  "fence": {
+    "default": [
+      "https://api.github.com/"
+    ],
+    "oauth": [
+      "https://auth.fakes.test/token"
+    ]
+  },
+  "id": "github",
+  "ops": [
+    {
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "github.user.get",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/user"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "github.repo.list",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/user/repos"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "github.repo.get",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{repo}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "owner",
+        "repo"
+      ],
+      "effects": [
+        "destructive",
+        "irreversible"
+      ],
+      "id": "github.repo.delete",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 4,
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "/repos/{owner}/{repo}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].body": "items[*].user.login",
+          "items[*].title": "items[*].user.login"
+        },
+        "free_text": [
+          "items[*].title",
+          "items[*].body"
+        ],
+        "scope": {
+          "repo": "repo"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.issue.list",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{repo}/issues"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "body": "user.login",
+          "comments[*].body": "comments[*].user.login",
+          "title": "user.login"
+        },
+        "free_text": [
+          "title",
+          "body",
+          "comments[*].body"
+        ]
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.issue.get",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{repo}/issues/{number}"
+        },
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{repo}/issues/{number}/comments"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "owner",
+        "repo"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "id": "github.issue.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/repos/{owner}/{repo}/issues"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "owner",
+        "repo",
+        "number"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "id": "github.issue.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/repos/{owner}/{repo}/issues/{number}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "owner",
+        "repo",
+        "number"
+      ],
+      "effects": [],
+      "id": "github.issue.assignee.remove",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "delete_body": true,
+          "method": "DELETE",
+          "path": "/repos/{owner}/{repo}/issues/{number}/assignees"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "owner",
+        "repo",
+        "number"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "id": "github.issue.comment.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/repos/{owner}/{repo}/issues/{number}/comments"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].title",
+          "items[*].body"
+        ]
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.pull.list",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{repo}/pulls"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "title",
+          "body"
+        ]
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.pull.get",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{repo}/pulls/{number}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "owner",
+        "repo",
+        "number"
+      ],
+      "effects": [
+        "outward",
+        "irreversible"
+      ],
+      "id": "github.pull.merge",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/repos/{owner}/{repo}/pulls/{number}/merge"
+        }
+      ],
+      "version": 1
+    }
+  ],
+  "partitions": {
+    "field": "owner"
+  },
+  "raw": {
+    "base": "https://api.github.com",
+    "prefixes": [
+      "/repos/",
+      "/user"
+    ]
+  },
+  "title": "GitHub (test manifest for conformance/fakes)",
+  "version": "1.0.0"
+}

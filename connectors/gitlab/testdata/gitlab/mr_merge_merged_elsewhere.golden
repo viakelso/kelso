@@ -1,0 +1,51 @@
+{
+  "args": {
+    "iid": 2,
+    "project": 42,
+    "sha": "4444444444444444444444444444444444444444",
+    "squash": true
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "service",
+    "message": "the merge request was merged at another head"
+  },
+  "input": {
+    "iid": 2,
+    "project": 42,
+    "sha": "4444444444444444444444444444444444444444",
+    "squash": true
+  },
+  "op": "gitlab.mr.merge@1",
+  "preview": {
+    "risk_notes": [
+      "Irreversible: a merge can only be reverted by a new commit.",
+      "Will be refused: the merge request was merged at another head (now: head 111111111111, state \"merged\")."
+    ],
+    "text": "Merge merge request !2 of project 42 (squash and merge) at head 444444444444\nTitle (the author's text): \"Bump the base image\"\nFrom \"base-image\" into \"main\", by \"kelso-gl\"\nHead 111111111111: no pipeline; merge status \"not_open\"\nAuto-merge: off"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/2"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/2"
+    }
+  ],
+  "summary": "Merge merge request !2 of GitLab project 42 at 4444444444444444444444444444444444444444 (squash true)",
+  "targets": {
+    "iid": [
+      "2"
+    ],
+    "project": [
+      "42"
+    ],
+    "sha": [
+      "4444444444444444444444444444444444444444"
+    ]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "args": {
+    "number": 1,
+    "owner": "..",
+    "repo": "widgets"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "{owner}: must be one plain path segment"
+  },
+  "input": {
+    "number": 1,
+    "owner": "..",
+    "repo": "widgets"
+  },
+  "op": "example.issue.get@1",
+  "requests": [],
+  "summary": "Read issue ../widgets#1",
+  "targets": {
+    "number": [
+      "1"
+    ],
+    "owner": [
+      ".."
+    ],
+    "repo": [
+      "widgets"
+    ]
+  }
+}

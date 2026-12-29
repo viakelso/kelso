@@ -1,0 +1,16 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.sha: does not match the pattern ^([0-9a-f]{40}|[0-9a-f]{64})$"
+  },
+  "input": {
+    "base": "main",
+    "name": "widgets",
+    "number": 3,
+    "owner": "kelso-test",
+    "sha": "HEAD"
+  },
+  "op": "github.pull.merge@1",
+  "requests": []
+}

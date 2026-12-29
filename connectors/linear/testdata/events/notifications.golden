@@ -1,0 +1,220 @@
+[
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "created_at": "2026-01-15T09:00:01Z",
+      "id": "00000000-0000-4000-8009-0000000000a1",
+      "issue": "ENG-1",
+      "team": "ENG",
+      "title": "Uploader drops the last chunk",
+      "type": "issueMentioned",
+      "unread": true,
+      "updated_at": "2026-01-15T09:00:01Z",
+      "url": "https://linear.app/kelso-test/issue/eng-1"
+    },
+    "Subject": {
+      "ID": "00000000-0000-4000-8009-0000000000a1",
+      "Title": "ENG-1",
+      "Type": "linear.notification",
+      "URL": "https://linear.app/kelso-test/issue/eng-1"
+    },
+    "Time": "2026-01-15T09:00:01Z",
+    "Type": "notification.mentioned",
+    "Variant": "",
+    "Version": "2026-01-15T09:00:01.000Z"
+  },
+  {
+    "Actor": {
+      "ID": "00000000-0000-4000-8002-000000000002",
+      "Name": "Bob Builder"
+    },
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "actor": {
+        "id": "00000000-0000-4000-8002-000000000002",
+        "name": "Bob Builder"
+      },
+      "category": "mentions",
+      "comment": {
+        "body": "@alice can you take this?",
+        "id": "00000000-0000-4000-8007-0000000000a0",
+        "user": "00000000-0000-4000-8002-000000000002"
+      },
+      "created_at": "2026-01-15T09:00:03Z",
+      "id": "00000000-0000-4000-8009-0000000000a3",
+      "issue": "ENG-1",
+      "team": "ENG",
+      "title": "Uploader drops the last chunk",
+      "type": "issueCommentMention",
+      "unread": true,
+      "updated_at": "2026-01-15T09:00:03Z",
+      "url": "https://linear.app/kelso-test/issue/eng-1"
+    },
+    "Subject": {
+      "ID": "00000000-0000-4000-8009-0000000000a3",
+      "Title": "ENG-1",
+      "Type": "linear.notification",
+      "URL": "https://linear.app/kelso-test/issue/eng-1"
+    },
+    "Time": "2026-01-15T09:00:03Z",
+    "Type": "notification.mentioned",
+    "Variant": "",
+    "Version": "2026-01-15T09:00:03.000Z"
+  },
+  {
+    "Actor": {
+      "ID": "00000000-0000-4000-8002-000000000002",
+      "Name": "Bob Builder"
+    },
+    "Changes": [
+      "assignments"
+    ],
+    "Deleted": false,
+    "Item": {
+      "actor": {
+        "id": "00000000-0000-4000-8002-000000000002",
+        "name": "Bob Builder"
+      },
+      "category": "assignments",
+      "created_at": "2026-01-15T09:00:04Z",
+      "id": "00000000-0000-4000-8009-0000000000a4",
+      "issue": "ENG-2",
+      "snoozed_until": "2026-01-16T09:00:00Z",
+      "team": "ENG",
+      "title": "Docs: setup guide",
+      "type": "issueAssignedToYou",
+      "unread": true,
+      "updated_at": "2026-01-15T09:00:04Z",
+      "url": "https://linear.app/kelso-test/issue/eng-2"
+    },
+    "Subject": {
+      "ID": "00000000-0000-4000-8009-0000000000a4",
+      "Title": "ENG-2",
+      "Type": "linear.notification",
+      "URL": "https://linear.app/kelso-test/issue/eng-2"
+    },
+    "Time": "2026-01-15T09:00:04Z",
+    "Type": "notification.updated",
+    "Variant": "",
+    "Version": "2026-01-15T09:00:04.000Z"
+  },
+  {
+    "Actor": null,
+    "Changes": [
+      "some_new_category"
+    ],
+    "Deleted": false,
+    "Item": {
+      "archived_at": "2026-01-15T09:10:00Z",
+      "category": "someNewCategory",
+      "created_at": "2026-01-15T09:00:05Z",
+      "id": "00000000-0000-4000-8009-0000000000a5",
+      "issue": "OPS-1",
+      "read_at": "2026-01-15T09:10:00Z",
+      "team": "OPS",
+      "title": "Rotate the database password",
+      "type": "issueSlaBreached",
+      "unread": false,
+      "updated_at": "2026-01-15T09:00:05Z",
+      "url": "https://linear.app/kelso-test/issue/ops-1"
+    },
+    "Subject": {
+      "ID": "00000000-0000-4000-8009-0000000000a5",
+      "Title": "OPS-1",
+      "Type": "linear.notification",
+      "URL": "https://linear.app/kelso-test/issue/ops-1"
+    },
+    "Time": "2026-01-15T09:00:05Z",
+    "Type": "notification.updated",
+    "Variant": "",
+    "Version": "2026-01-15T09:00:05.000Z"
+  },
+  {
+    "Actor": {
+      "ID": "00000000-0000-4000-8002-000000000003",
+      "Name": "Guest Contractor"
+    },
+    "Changes": [
+      "comments_and_replies"
+    ],
+    "Deleted": false,
+    "Item": {
+      "actor": {
+        "id": "00000000-0000-4000-8002-000000000003",
+        "name": "Guest Contractor"
+      },
+      "category": "commentsAndReplies",
+      "comment": {
+        "body": "Still failing for me.",
+        "id": "00000000-0000-4000-8007-0000000000a1",
+        "user": "00000000-0000-4000-8002-000000000003"
+      },
+      "created_at": "2026-01-15T09:00:06Z",
+      "creator": "00000000-0000-4000-8002-000000000001",
+      "id": "00000000-0000-4000-8009-0000000000a6",
+      "issue": "ENG-3",
+      "team": "ENG",
+      "title": "Retry on 503",
+      "type": "issueNewComment",
+      "unread": true,
+      "updated_at": "2026-01-15T09:00:06Z",
+      "url": "https://linear.app/kelso-test/issue/eng-3"
+    },
+    "Subject": {
+      "ID": "00000000-0000-4000-8009-0000000000a6",
+      "Title": "ENG-3",
+      "Type": "linear.notification",
+      "URL": "https://linear.app/kelso-test/issue/eng-3"
+    },
+    "Time": "2026-01-15T09:00:06Z",
+    "Type": "notification.updated",
+    "Variant": "",
+    "Version": "2026-01-15T09:00:06.000Z"
+  },
+  {
+    "Actor": {
+      "ID": "00000000-0000-4000-8002-000000000003",
+      "Name": "Guest Contractor"
+    },
+    "Changes": [
+      "reactions"
+    ],
+    "Deleted": false,
+    "Item": {
+      "actor": {
+        "id": "00000000-0000-4000-8002-000000000003",
+        "name": "Guest Contractor"
+      },
+      "category": "reactions",
+      "comment": {
+        "body": "Working on a fix.",
+        "id": "00000000-0000-4000-8007-000000000002",
+        "user": "00000000-0000-4000-8002-000000000001"
+      },
+      "created_at": "2026-01-15T09:00:07Z",
+      "creator": "00000000-0000-4000-8002-000000000002",
+      "id": "00000000-0000-4000-8009-0000000000a7",
+      "issue": "ENG-1",
+      "reaction": "+1",
+      "team": "ENG",
+      "title": "Uploader drops the last chunk",
+      "type": "issueCommentReaction",
+      "unread": true,
+      "updated_at": "2026-01-15T09:00:07Z",
+      "url": "https://linear.app/kelso-test/issue/eng-1"
+    },
+    "Subject": {
+      "ID": "00000000-0000-4000-8009-0000000000a7",
+      "Title": "ENG-1",
+      "Type": "linear.notification",
+      "URL": "https://linear.app/kelso-test/issue/eng-1"
+    },
+    "Time": "2026-01-15T09:00:07Z",
+    "Type": "notification.updated",
+    "Variant": "",
+    "Version": "2026-01-15T09:00:07.000Z"
+  }
+]

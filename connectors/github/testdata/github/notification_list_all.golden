@@ -1,0 +1,53 @@
+{
+  "args": {
+    "all": true,
+    "fields": "full"
+  },
+  "input": {
+    "all": true,
+    "fields": "full"
+  },
+  "op": "github.notification.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "id": "1001",
+          "last_read_at": "2026-01-15T09:30:00Z",
+          "number": 1,
+          "reason": "mention",
+          "repo": "kelso-test/widgets",
+          "subject_type": "Issue",
+          "title": "Crash on start when config is empty",
+          "unread": false,
+          "updated_at": "2026-01-15T09:30:00Z",
+          "url": "https://github.com/kelso-test/widgets/issues/1"
+        },
+        {
+          "id": "1002",
+          "number": 3,
+          "reason": "review_requested",
+          "repo": "kelso-test/widgets",
+          "subject_type": "PullRequest",
+          "title": "Add retry to the uploader",
+          "unread": true,
+          "updated_at": "2026-01-15T09:30:00Z",
+          "url": "https://github.com/kelso-test/widgets/pull/3"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/notifications?all=true&per_page=50"
+    }
+  ],
+  "summary": "List GitHub notifications of work"
+}

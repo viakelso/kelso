@@ -1,0 +1,10 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.team: is required"
+  },
+  "input": {},
+  "op": "linear.issue.list@1",
+  "requests": []
+}

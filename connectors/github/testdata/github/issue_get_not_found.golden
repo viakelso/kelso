@@ -1,0 +1,45 @@
+{
+  "args": {
+    "name": "widgets",
+    "number": 999,
+    "owner": "kelso-test"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Not Found",
+    "status": 404
+  },
+  "input": {
+    "name": "widgets",
+    "number": 999,
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.get@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 404,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues/999"
+    }
+  ],
+  "summary": "Read issue kelso-test/widgets#999",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "number": [
+      "999"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000001",
+    "post_id": "kelsopost00000000000000005"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Unable to get the post.",
+    "status": 404
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000001",
+    "post_id": "kelsopost00000000000000005"
+  },
+  "op": "mattermost.post.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://chat.mattermost.test/api/v4/posts/kelsopost00000000000000005"
+    }
+  ],
+  "summary": "Read post kelsopost00000000000000005 in Mattermost channel kelsochan00000000000000001",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000001"
+    ],
+    "post_id": [
+      "kelsopost00000000000000005"
+    ]
+  }
+}

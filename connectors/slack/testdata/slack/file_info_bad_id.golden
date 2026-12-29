@@ -1,0 +1,13 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.file: longer than 24 characters"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "file": "https://files.slack.com/x"
+  },
+  "op": "slack.file.info@1",
+  "requests": []
+}

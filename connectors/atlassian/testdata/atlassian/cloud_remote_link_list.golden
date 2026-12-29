@@ -1,0 +1,62 @@
+{
+  "args": {
+    "issue": "10101",
+    "project": "10000"
+  },
+  "input": {
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.remote_link.list@1",
+  "outputs": [
+    {
+      "issue_id": "10101",
+      "items": [
+        {
+          "application_name": "GitLab",
+          "application_type": "com.gitlab.integration",
+          "global_id": "gitlab=1234&mr=1",
+          "id": 20001,
+          "relationship": "mentioned in",
+          "resolved": false,
+          "summary": "Retries uploads three times with backoff.",
+          "title": "!1 Add retry to the uploader",
+          "url": "https://gitlab.com/kelso-test/widgets/-/merge_requests/1"
+        },
+        {
+          "id": 20002,
+          "title": "Uploader runbook",
+          "url": "https://docs.example.com/runbooks/uploader"
+        }
+      ],
+      "project_id": "10000"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101?fields=project%2Cstatus%2Cassignee%2Clabels%2Csummary"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101/remotelink"
+    }
+  ],
+  "summary": "List remote links of Jira issue 10101 in project 10000",
+  "targets": {
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

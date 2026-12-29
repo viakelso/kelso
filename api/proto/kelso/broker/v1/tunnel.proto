@@ -1,0 +1,709 @@
+// Broker tunnel protocol, major version 1.
+//
+// Spec: docs/design/06-broker-protocol-and-grants.md (Transport, Registration, Messages, Change proposals,
+// Verification order, Receipts, Failure behaviour). This file is a public contract (docs/design/36-contracts.md):
+// additive changes only. Within major 1, changes are additive only: new fields and new messages, never a renumbered or
+// retyped field.
+//
+// Invariant: no message in this file carries a credential, a key or a store export from the broker to the gateway.
+// A canary test serialises every message with canary secrets in the broker store and asserts that no frame contains
+// them in any encoding. A field that could hold a secret must not be added here.
+//
+// Binary objects (grants, keysets, receipts, broker-local objects) are deterministic CBOR inside COSE_Sign1 where
+// signed; their CDDL is in api/cddl/.
+
+syntax = "proto3";
+
+package kelso.broker.v1;
+
+option go_package = "viakelso.com/kelso/api/gen/kelso/broker/v1;brokerv1";
+
+// Tunnel is served by the gateway. The broker is always the client: it dials out (no inbound ports).
+service Tunnel {
+  // Register enrols a new broker with a join token. Unary; authenticated by the join token over TLS. Before sending
+  // it, the broker fetches /.well-known/kelso on the same connection and checks that the presented TLS key is listed
+  // in an unexpired TLS binding signed by the gateway identity key whose hash (gid) the join token carries
+  // (pkg/gatewayid, ADR-0025); otherwise it fails closed with tls_binding_missing. Every later tunnel connection
+  // repeats that check. No client certificate yet.
+  rpc Register(RegisterRequest) returns (RegisterResult);
+
+  // Connect is the long-lived bidirectional tunnel, over mTLS with the broker certificate. The gateway sends
+  // requests down the response stream; the broker answers on the request stream, correlated by exec_id.
+  rpc Connect(stream BrokerFrame) returns (stream GatewayFrame);
+
+  // RenewCertificate renews the broker's 24 h certificate from 12 h before expiry. Unary over mTLS with the
+  // current certificate. The private key never leaves the broker: the request carries a CSR only.
+  rpc RenewCertificate(RenewCertificateRequest) returns (RenewCertificateResult);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Registration
+// ---------------------------------------------------------------------------------------------------------------
+
+message RegisterRequest {
+  // The join token "kelso_join_<id>_<secret>". Single-use, ≤ 1 h, one workspace and one broker group. <id> is the
+  // join token's id without its "join_" prefix ([A-Za-z0-9]+, no "_"); the join token id the SAS covers
+  // (join_token_id) is "join_" + <id>. Shared vectors: api/testvectors/jointoken.json.
+  string join_token = 1;
+  // Ed25519 identity public key, 32 bytes. The broker id is brk_<base32(SHA-256(identity_pub))[:26]>.
+  bytes identity_pub = 2;
+  // X25519 sealing public key, 32 bytes, for HPKE-sealed credentials (see SealInfo).
+  bytes sealing_pub = 3;
+  // PKCS#10 CSR (DER) for the broker certificate, signed with the identity key.
+  bytes csr = 4;
+  // Semver of kelso-broker.
+  string version = 5;
+  // Optional attestation evidence (assurance level self-reported or platform-attested).
+  bytes attestation = 6;
+  // Host claims for display only (hostname, OS); never used for a decision.
+  map<string, string> host_claims = 7;
+  // Ed25519 signature by the identity key over pkg/sas.SealingKeyMessage(sealing_pub). The gateway refuses a
+  // registration whose signature doesn't verify, and clients verify it again before sealing (SealTarget).
+  bytes sealing_pub_sig = 8;
+}
+
+message RegisterResult {
+  // "brk_…", derived from the identity key.
+  string broker_id = 1;
+  // X.509 certificate (DER), Ed25519, 24 h. Empty while the broker is pending admin approval.
+  bytes certificate = 2;
+  // Trust bundle: COSE_Sign1 over the gateway grant keyset and the broker CA. Its hash must equal the hash in the
+  // join token; the broker pins it.
+  bytes trust_bundle = 3;
+  // Group configuration (dCBOR, api/cddl/broker-local.cddl group-config) for the broker group, non-secret.
+  bytes group_config = 4;
+  // PENDING: the admin has not approved the broker yet; the broker polls Register again with the same join token.
+  // The first Register binds the token to its identity_pub (the token is "used" by that key): a later Register with
+  // the same token and a different identity_pub or sealing_pub is refused, so a pending token can't be reused by a
+  // second registrant. The token is consumed when the broker becomes ACTIVE.
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_PENDING = 1;
+    STATUS_ACTIVE = 2;
+  }
+  Status status = 5;
+  // The short authentication string as the gateway computed it, for display only. kelso-broker join prints its own
+  // derivation (pkg/sas.Derive, kelso-sas-v2, over identity_pub, sealing_pub, the gateway identity hash gid from its
+  // join token and the join token id; not the TLS key, so certificate renewals don't change it) and never this
+  // field; clients recompute it themselves too, with the broker's join_gid.
+  string sas = 6;
+  // ACTIVE: the owners' passkeys, dCBOR approver-set (api/cddl/broker-local.cddl), which kelso-broker join pins
+  // (26 Owner-confirmed connections). Public keys only. Empty: nothing to pin.
+  bytes approvers = 7;
+}
+
+message RenewCertificateRequest {
+  bytes csr = 1;
+}
+
+message RenewCertificateResult {
+  bytes certificate = 1;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Frames
+// ---------------------------------------------------------------------------------------------------------------
+
+message BrokerFrame {
+  oneof frame {
+    Hello hello = 1; // first frame
+    ExecResult result = 2;
+    ExecBody body = 3; // response body chunks
+    BrokerEvent event = 4; // thin events from push streams (Socket Mode, WebSocket)
+    Health health = 5;
+    KeysetRequest keyset_request = 6;
+    StateReport state = 7; // digests of broker-local state, change results, local-operator changes
+    StoreGet store_get = 8; // gateway-sealed mode: fetch ciphertext by credential id
+    WatchBatch watch_batch = 10; // one poll's or stream message's items for a source (23 Batches over the tunnel)
+    PollSummary poll_summary = 11; // polls that produced no batch, for reconcile
+    WatchBatchChunk watch_batch_chunk = 13; // the pages of a chunked WatchBatch
+    SourceStatus source_status = 14; // a source's health changed (source.failing, source.degraded)
+    ExecTrailer trailer = 15; // the end of a streamed execution (25 Streaming)
+    ApproversRequest approvers_request = 16; // 26: the local operator asks for the gateway's current offer
+    BudgetShare budget_share = 17; // a connection's polls draw on a service app's shared poll budget (23 Admission)
+    // More request body bytes the gateway may send for one upload step, beyond the implicit initial window of
+    // 1 MiB (25 Grant and broker). Only for executions whose grant is xfer upload.
+    BodyCredit upload_credit = 18;
+  }
+  reserved 9; // EvidenceReport (broker-verified approvals, later)
+  reserved "evidence_report";
+  // WebhookVerifyResult (webhook ingress, later; 23 Webhook ingress): valid or not, and the provider's delivery id.
+  reserved 12;
+  reserved "webhook_verify_result";
+}
+
+message GatewayFrame {
+  oneof frame {
+    Welcome welcome = 1; // protocol version, server time, keyset hash, config epoch
+    ExecRequest exec = 2;
+    ExecBody body = 3; // request body chunks
+    Cancel cancel = 4;
+    Keyset keyset = 5; // COSE_Sign1, signed by a pinned key
+    ChangeProposal change = 6; // broker-local state: creation and narrowing
+    Drain drain = 7; // finish in-flight work, then reconnect elsewhere
+    StoreBlob store = 8; // gateway-sealed mode: ciphertext and signed credential head for a StoreGet
+    WatchAck watch_ack = 10; // a batch is durably queued; the broker commits its cursor
+    SourceRenew source_renew = 11; // a live source's new exp
+    BodyCredit body_credit = 14; // more bytes the broker may send for one streamed execution
+    ApproverOffer approver_offer = 15; // 26: the answer to an ApproversRequest
+  }
+  reserved 9; // ApprovalOffer (broker-verified approvals, later)
+  reserved "approval_offer";
+  // PollNow (webhook ingress, later): poll the named sources now. A verified webhook is only such a poke; its body
+  // is never content (23 Webhook ingress).
+  reserved 12;
+  reserved "poll_now";
+  // WebhookVerify (webhook ingress, later): the raw request body, capped at 1 MiB (a larger body is refused before
+  // verification), and the headers the manifest's verification scheme names, for the broker to verify with the
+  // webhook slot's secret. The raw body is needed because the common schemes are HMAC(secret, body) or
+  // HMAC(secret, timestamp || body), which a hash of the body can't check. The answer is BrokerFrame 12.
+  reserved 13;
+  reserved "webhook_verify";
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Session
+// ---------------------------------------------------------------------------------------------------------------
+
+message Hello {
+  string broker_id = 1;
+  string version = 2; // semver of kelso-broker
+  repeated uint32 protocol_versions = 3; // majors supported, e.g. [1]
+  bytes attestation = 4; // optional evidence
+  bytes state_digest = 5; // records, settings, manifests, trust bundle (see StateReport)
+  repeated ManifestRef manifests = 6; // connector manifests the broker enforces (id, version, digest)
+  string store_mode = 7; // "local" | "gateway-sealed"
+  uint32 max_inflight = 8;
+  int64 boot_time_unix = 9;
+  // The watch protocol the broker speaks: 0 = none (the gateway proposes it no sources and sends
+  // it no watch frames), 1 = sources, WatchBatch, PollSummary, WatchAck and SourceRenew as in this file.
+  uint32 watch_protocol = 10;
+  // 0 = no downloads (the gateway sends this broker no grant with xfer and hides download ops on its
+  // connections), 1 = xfer grants, ExecResult.stream, ExecTrailer, BodyCredit and receipt v3 as in this file.
+  // 2 = also upload steps: grants with xfer upload, request bodies streamed under BrokerFrame.upload_credit.
+  // A gateway honours 1 only while every live gateway instance of the deployment supports files (25 Receipt v3).
+  uint32 file_protocol = 11;
+}
+
+message ManifestRef {
+  string id = 1; // connector id, e.g. "github"
+  string version = 2; // manifest semver, e.g. "1.4.0"
+  bytes digest = 3; // SHA-256 of the manifest bytes the broker enforces
+}
+
+message Welcome {
+  uint32 selected = 1; // protocol major chosen from Hello.protocol_versions
+  int64 server_time_unix_ms = 2;
+  bytes keyset_hash = 3; // SHA-256 of the current Keyset document
+  uint64 config_epoch = 4;
+  // The file protocol this gateway speaks, as Hello.file_protocol. 1 = it decodes connection records and
+  // settings with the file fields (files, max_file_bytes, file_hosts; 25 Broker-local state); 0 = a gateway without
+  // file support, whose strict decoder refuses them. While the gateway of its session announces 0, a broker sends no
+  // change outcome whose object carries file fields (it holds them) and refuses a local change that would put file
+  // fields into a record or the settings. Upgrade every gateway instance before any broker enables files.
+  uint32 file_protocol = 5;
+  // The gateway's current approver-set (dCBOR), offered to the broker's local operator: the broker keeps it in
+  // memory and pins it only on `kelso-broker approvers pin` (26 Pinned approvers). Empty: no offer.
+  bytes approvers = 6;
+  // The gateway's OAuth callback URL, its public origin + "/oauth/callback": the redirect URI the broker sends in
+  // the authorization request and the code exchange, which the OAuth app registers. It differs from the origin the
+  // broker dials when the tunnel has its own listener (serve --tunnel-origin, another host or port). Empty: a
+  // gateway before this field; the broker keeps the callback it last learned, else its tunnel origin's.
+  string oauth_callback = 7;
+  // true: this gateway takes an McpResult whose JSON follows in ExecBody frames (McpResult.result_size). A broker
+  // sends an MCP answer that way when it would not fit one tunnel message; with a gateway that announces false it
+  // fails such an answer (response_too_large; UNKNOWN_OUTCOME, as the call ran) instead of sending a message the
+  // gateway can't read.
+  bool mcp_result_body = 8;
+  // The largest response body this gateway assembles, in bytes: an HTTP response's body (HttpResponse.body_size) or
+  // an MCP answer (McpResult.result_size, or the inline result). It is the gateway's one response-size setting
+  // (kelso-gateway serve --max-response-mib); the broker reads no more than it from a service, and a larger answer
+  // fails that execution alone (response_too_large). The broker also keeps the bodies larger than one chunk that it
+  // has begun sending and not finished at most twice this in all (it sends results a frame at a time, in turn, so a
+  // large answer doesn't hold back the others): the gateway assembles what arrives, so its memory per session stays
+  // within that window, and it fails alone a result that would exceed it. 0: a gateway before this field, which
+  // assembles at most 16 MiB.
+  uint64 max_response_body = 9;
+  // The largest request this gateway sends for one execution, in bytes: its body (HttpRequest.body_size,
+  // MailRequest.body_size), and its HTTP headers' names and values together. They are the gateway's settings
+  // (kelso-gateway serve --max-broker-request-mib, --max-header-kib); the broker refuses a larger request
+  // (request_mismatch). A value outside a setting's bounds is read as the nearest one, so 0, from a gateway that
+  // doesn't name its sizes, is the smallest: 1 MiB and 4 KiB.
+  uint64 max_request_body = 10;
+  uint64 max_request_headers = 11;
+}
+
+// ApproversRequest asks for the gateway's current approver set (26 Pinned approvers). The broker sends it when its
+// local operator runs `kelso-broker approvers show` or `pin`, so an owner's passkey added or removed since the
+// session began is offered without a reconnect. A gateway that doesn't know the frame ignores it.
+message ApproversRequest {
+  string request_id = 1; // echoed in ApproverOffer
+}
+
+// ApproverOffer answers an ApproversRequest with the approver set (dCBOR) as Welcome.approvers would carry it now.
+// Empty: the gateway offers none (no owner has a passkey). Like Welcome's, it is only an offer: the broker pins it
+// only on `kelso-broker approvers pin`.
+message ApproverOffer {
+  string request_id = 1;
+  bytes approvers = 2;
+}
+
+message Health {
+  int64 time_unix_ms = 1;
+  uint32 inflight = 2;
+  // Alerts the broker raises locally and reports (e.g. "keyset_rotation_early", "store_unavailable").
+  repeated string alerts = 3;
+}
+
+message KeysetRequest {
+  string unknown_kid = 1; // the kid that triggered the request, if any
+}
+
+message Keyset {
+  bytes document = 1; // COSE_Sign1 keyset, signed by the previous grant key (06 Gateway keys)
+}
+
+message Drain {
+  uint32 deadline_ms = 1; // finish in-flight work within this time (≤ 30 s), then reconnect elsewhere
+}
+
+message Cancel {
+  string exec_id = 1;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Execution
+// ---------------------------------------------------------------------------------------------------------------
+
+message ExecRequest {
+  string exec_id = 1;
+  bytes grant = 2; // COSE_Sign1(grant), api/cddl/grant.cddl
+  int64 deadline_unix_ms = 3;
+  // How long the broker may hold the request for its rate and rate group tokens instead of refusing it rate_limited
+  // (06 Held requests): the gateway sets it for an approved run, whose statement counts its grants, and moves the
+  // deadline out by as much. 0 (and a gateway before it): refused at once. The broker holds at most 60 s, and only
+  // while the request's execution timeout still fits before its deadline and its grant hasn't expired.
+  uint32 hold_ms = 4;
+  oneof action {
+    HttpRequest http = 10; // op, raw http, graphql
+    McpCall mcp = 11; // tier-2 tool call
+    CredentialAction credential = 12; // put/rotate/delete/disable/check, oauth begin/complete
+    StreamControl stream = 13; // start/stop push streams
+    MailRequest mail = 14; // one IMAP or SMTP verb (ADR-0060)
+  }
+}
+
+message Header {
+  string name = 1;
+  string value = 2;
+}
+
+message HttpRequest {
+  string method = 1;
+  string url = 2; // absolute; the broker parses and checks it
+  repeated Header headers = 3; // never Authorization/Cookie/Proxy-*: refused if present
+  uint64 body_size = 4; // body follows in ExecBody frames
+  string credential_slot = 5; // which secret to inject ("default", "app", …)
+}
+
+message HttpResponse {
+  uint32 status = 1;
+  repeated Header headers = 2; // filtered: no Set-Cookie, no auth challenges
+  uint64 body_size = 3; // body follows in ExecBody frames
+}
+
+// ExecBody carries request bodies (gateway → broker) and response bodies (broker → gateway) in chunks of ≤ 64 KiB.
+message ExecBody {
+  string exec_id = 1;
+  uint32 seq = 2; // 0-based chunk index
+  bytes data = 3;
+  bool last = 4;
+}
+
+// MailRequest is the action of a mail grant (grant.cddl mail-action; ADR-0060): one verb of pkg/mailwire with its
+// argument object. The body (the APPEND literal or the SMTP DATA bytes; empty for every other verb) follows in
+// ExecBody frames. The grant's rh is SHA-256(dCBOR(["kelso-mail-v1", verb, JCS(args), SHA-256(body)])).
+message MailRequest {
+  string verb = 1;
+  bytes args = 2; // JSON object
+  uint64 body_size = 3;
+  string credential_slot = 4;
+}
+
+// MailResponse answers a mail action: the verb's result (pkg/mailwire Result, JSON) follows in ExecBody frames.
+message MailResponse {
+  string status = 1; // "ok" | "no" | "bad": the tagged status of the verb's last IMAP command, or the SMTP reply's class
+  string code = 2; // the server's response code or a code of pkg/mailwire; never the server's text
+  uint32 smtp_code = 3; // smtp.submit: the reply code to the end of DATA
+  uint64 body_size = 4;
+}
+
+message McpCall {
+  string server = 1;
+  string tool = 2;
+  bytes arguments = 3; // JSON; SHA-256 of its JCS form equals the grant's ah
+  bytes tool_definition_hash = 4; // equals the grant's tdh
+  string egress = 5; // "read" | "write"
+}
+
+message StreamControl {
+  string op = 1; // "start" | "stop"
+  string kind = 2; // e.g. "slack.socket_mode"
+}
+
+// CredentialAction is the action of a credential grant (grant.cddl credential-action). For put and rotate the
+// sealed secret travels in the ChangeProposal named by change_id, never here. The connection is the grant's con.
+message CredentialAction {
+  // "put" | "rotate" | "delete" | "disable" | "check" | "oauth.begin" | "oauth.complete".
+  // delete is refused over the tunnel (local operator only); put/rotate into slot "app" is refused
+  // (app_secret_local_only). The gateway disables a connection with a NARROW ChangeProposal setting
+  // status "disabled" (recorded in the change log); a broker treats op "disable" the same way, but the gateway
+  // doesn't send it.
+  string op = 1;
+  string slot = 2; // equals the grant's credential-action slot ("default" when empty)
+  string change_id = 3; // put/rotate: the ChangeProposal carrying the sealed blob
+  string oauth_state = 4; // oauth.complete: "<brk>.<con>.<random>"; SHA-256 of it equals the grant's sh
+  string oauth_code = 5; // oauth.complete: the authorization code from the gateway callback
+  repeated string scopes = 6; // oauth.begin: requested scopes, within the manifest's list
+  // oauth.begin: the manifest's oauth2 auth variant to run (its id, e.g. "oauth_user_read"). Empty: the first
+  // oauth2 variant whose scopes hold every requested scope, or the first one.
+  string variant = 7;
+  // oauth.complete: the authorization response's iss (RFC 9207), as the callback received it; empty if none. A
+  // sign-in whose authorization server the broker discovered (a vendor MCP server's) refuses a code whose iss names
+  // another issuer, and one without iss when that server says it always sends it.
+  string oauth_iss = 8;
+}
+
+// CredentialResult carries metadata only. It deliberately has no field that could hold a secret: no token, no
+// refresh token, no client secret, no PKCE verifier. The canary test covers it.
+message CredentialResult {
+  string account_id = 1; // from the identity probe; the pinned account
+  string account_label = 2; // display only; never compared
+  repeated string scopes = 3; // scopes granted
+  int64 expires_at_unix = 4; // access token expiry, 0 if none
+  string authorize_url = 5; // oauth.begin: where the user consents (carries state and code_challenge)
+  string state = 6; // oauth.begin: the state the broker created
+  string client_id = 7; // the OAuth app client id (not secret), for display
+  // The account's kind from the identity probe: "person", "bot", or empty when the manifest declares none.
+  string account_kind = 8;
+  // Display only, like account_label: where the account is (Slack's workspace), cleaned by the gateway.
+  string account_context = 9;
+  // The probe found the account to be the service's administrator (a Mattermost system admin; manifest
+  // account.admin): the gateway shows a warning on the connection, nothing more.
+  bool account_admin = 10;
+}
+
+message ExecResult {
+  string exec_id = 1;
+  enum Status {
+    OK = 0;
+    REFUSED = 1;
+    FAILED = 2;
+    UNKNOWN_OUTCOME = 3;
+  }
+  Status status = 2;
+  string refusal = 3; // refusal code (06 Verification order), e.g. "ceiling_denied"
+  HttpResponse http = 4; // status, filtered headers, body_size
+  CredentialResult credential = 5; // metadata only: account id, scopes granted, expiry; never secrets
+  bytes receipt = 6; // COSE_Sign1(receipt), api/cddl/receipt.cddl
+  McpResult mcp = 7; // tier-2 result
+  // The body follows in ExecBody frames within the credit (an implicit window of 1 MiB, extended by
+  // BodyCredit), the last one with last = true, then exactly one ExecTrailer (directly after this frame for an
+  // empty body). http.body_size is 0 (unknown) and receipt is empty here: both are in the trailer. http.headers
+  // hold only Content-Type, Content-Length, Content-Disposition, ETag and Last-Modified.
+  bool stream = 8;
+  // With status REFUSED and refusal "rate_limited", how long until the request
+  // would fit the budget that refused it, in milliseconds; 0 when unknown. The gateway answers it as retry_after.
+  uint32 retry_after_ms = 9;
+  MailResponse mail = 10; // a mail action's answer (ADR-0060)
+  // With status REFUSED and refusal "endpoint_unreachable" (a credential action's identity probe, or a mail verb
+  // before any byte of it left, couldn't reach the connection's server): the endpoint as the fence names it and how
+  // it failed, such as
+  // "submission://smtp.example.com:465: connect timeout (no answer in 8s); check the host, the port and the broker
+  // host's network". Made by the broker from the connection's config and its own dial, never from a service's
+  // answer; empty otherwise.
+  string refusal_detail = 11;
+}
+
+// ExecTrailer ends a streamed execution (25 Streaming). status OK: the body is complete; REFUSED with
+// response_too_large or secret_in_file: the broker stopped, the gateway cuts what it forwarded; FAILED with
+// upstream_error, canceled, stalled, redirect_refused or redirect_limit (a request reached the service). Never
+// UNKNOWN_OUTCOME: a download is a read.
+message ExecTrailer {
+  string exec_id = 1;
+  ExecResult.Status status = 2;
+  string refusal = 3;
+  uint64 body_size = 4; // bytes sent in ExecBody frames
+  bytes body_sha256 = 5; // SHA-256 of those bytes; equals the receipt's respd
+  repeated string hosts = 6; // the host of every hop, in order; never a path or a query
+  bytes receipt = 7; // COSE_Sign1(receipt v3)
+}
+
+// BodyCredit lets the broker send `bytes` more body bytes for one streamed execution, beyond the implicit initial
+// window of 1 MiB. A stream without credit for 60 s, or below 16 KiB/s over 30 s, is aborted (stalled).
+message BodyCredit {
+  string exec_id = 1;
+  uint64 bytes = 2;
+}
+
+message McpResult {
+  bytes result = 1; // the MCP tool result JSON, after the egress leak scan; empty when result_size is set
+  // When non-zero (only to a gateway whose Welcome.mcp_result_body is true): result is empty and the JSON, this many
+  // bytes, follows in ExecBody frames of at most 64 KiB, the last one with last = true, like an HTTP body. A large
+  // answer (a vendor's tool listing) never has to fit one tunnel message.
+  uint64 result_size = 2;
+}
+
+message BrokerEvent {
+  string connection_id = 1;
+  string kind = 2; // e.g. "slack.message"
+  string provider_event_id = 3;
+  bytes thin = 4; // JSON: ids and type only, no body (02 Seam for monitoring)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Broker-local state
+// ---------------------------------------------------------------------------------------------------------------
+
+// ChangeProposal creates or narrows broker-local state, refreshes a connection's derived fence, or carries a sealed
+// credential for put/rotate.
+message ChangeProposal {
+  string change_id = 1;
+  // dCBOR(connection-record | broker-settings), api/cddl/broker-local.cddl. Empty for kind CREDENTIAL.
+  bytes object = 2;
+  // CREATE of a connection whose fence takes config on a host no well-known pattern covers, or a CREATE or REFRESH
+  // on a broker in confirmed mode: the owner's confirmation (26 Owner-confirmed connections). statement is a dCBOR
+  // connection-statement whose rec equals object byte for byte; evidence is a dCBOR connection-evidence, a WebAuthn
+  // assertion by a pinned approver over SHA-256("kelso-connection-v1" || statement). Empty for every other
+  // proposal.
+  bytes statement = 3;
+  bytes evidence = 4;
+  // HPKE blob for credential.put/rotate (kind CREDENTIAL), sealed to the broker's sealing key with the info of
+  // pkg/hpke (ten, brk, con, slot). The broker opens it with this proposal's values and refuses a mismatch.
+  bytes sealed = 5;
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // object is a new connection-record, clipped to the creation cap: a connector whose fence takes no config, a
+    // config every fence field of which matches the manifest's well-known patterns, or one confirmed by an owner
+    // (statement, evidence).
+    CREATE = 1;
+    NARROW = 2; // object is the full connection-record; must be narrowing relative to the stored one
+    SETTINGS = 3; // object is broker-settings; narrowing only
+    CREDENTIAL = 4; // sealed is set, object is empty; a grant with credential-action put/rotate names change_id
+    // Object is a source-record (api/cddl/source.cddl) to create, or the same id with exp 0 to remove it.
+    // connection_id is the source's con. Accepted only when the connection's ceiling allows the kind's read op for
+    // the source's root, the kind exists in the connection's manifest, and the cadence and cap are within the poll
+    // spec and the latency classes (23 Source records). A broker without the watch protocol refuses it with
+    // code "unsupported".
+    SOURCE = 5;
+    // object is the full connection-record as stored, except fence and slots, which equal what the broker derives
+    // from its current manifest and the stored config (06 Derived fields): a connection gets its connector's
+    // current default fence and slots without being created again (09 Connector updates). The broker derives the
+    // fence, so the gateway chooses nothing; still a widening, it is refused in local mode (mode_local) and under a
+    // full lock (ceiling_locked), and in confirmed mode needs an owner confirmation (statement, evidence) over
+    // object, as a CREATE does. A broker that doesn't know the kind refuses it as invalid_object.
+    REFRESH = 6;
+  }
+  Kind kind = 6;
+  string connection_id = 7; // target; empty only for SETTINGS
+  string slot = 8; // CREDENTIAL: "default", …; "app" seals an app-credential {client_id, secret} (broker-local.cddl)
+}
+
+message ObjectDigest {
+  string kind = 1; // "connection" | "settings" | "source"
+  string id = 2; // connection id, "settings", or source id
+  bytes sha256 = 3; // SHA-256(dCBOR(object))
+}
+
+message ChangeOutcome {
+  string change_id = 1; // empty for applied_locally
+  string status = 2; // "applied" | "clipped" | "refused" | "applied_locally"
+  // Refusal code when status is "refused" (pkg/brokerlocal Code* constants): widening_requires_local,
+  // connection_exists, manifest_unknown, fence_requires_local, approvers_unpinned, confirmation_invalid,
+  // account_mismatch, account_pinned_elsewhere, account_probe_failed, app_secret_local_only, invalid_object,
+  // seal_mismatch, mode_local, ceiling_locked, confirmation_required.
+  string code = 3;
+  ChangeProposal.Kind kind = 4;
+  string id = 5; // connection id, or "settings"
+  // clipped / applied_locally: the stored dCBOR record; also a credential change that pinned the account (the
+  // record changed). Never secrets: records and settings hold no secret fields.
+  bytes object = 6;
+  string label = 7; // applied_locally: the operator's --label
+  string preset = 8; // applied_locally: the operator's --preset hint
+  string app_client_id = 9; // the OAuth app's client id, for display (not secret)
+  // A credential change that pinned the account: the account's display label at the service (a login, an
+  // address), as the broker's identity probe returned it, for display only (not secret, not in the state digest).
+  // The gateway treats it as untrusted text: cleaned and bounded when stored, never matched or authorized on.
+  string account_label = 10;
+  // The same probe's account kind ("person", "bot", or empty) and display context (Slack's workspace), with the
+  // label (chat actors): never secret, not in the state digest; the gateway keeps them only for the pinned account.
+  string account_kind = 11;
+  string account_context = 12;
+  // As CredentialResult.account_admin: the probe found the account to be the service's administrator (a warning).
+  bool account_admin = 13;
+}
+
+message StateReport {
+  bytes state_digest = 1; // over all broker-local state
+  repeated ObjectDigest objects = 2; // per connection record, and the broker settings
+  repeated ChangeOutcome changes = 3; // applied / clipped / refused (code) / applied_locally
+  // The credential ids of the approvers the broker pins (26 Pinned approvers), so the gateway asks only for a
+  // passkey the broker accepts. Not secret; not in the state digest.
+  repeated bytes approver_creds = 4;
+  // How much of the broker the gateway may manage (27 Broker management modes and locks, ADR-0039): "remote",
+  // "confirmed" or "local", and the connections locked on the host. Set only on the broker host; the broker enforces
+  // them whatever the gateway believes, which uses them to choose a broker and explain refusals. Not in the state
+  // digest. Empty mode: a broker before 27, which is remote.
+  string management_mode = 5;
+  repeated ConnectionLock locks = 6;
+  // What fills each connection's credential slots: metadata only, never a secret, and not in the state digest. The
+  // admin shows whether a slot is filled, by what and until when (a vendor MCP server's own sign-in). Empty: a broker
+  // before this field, or one with no credentials.
+  repeated CredentialSlotState credentials = 7;
+}
+
+// CredentialSlotState is the stored credential of one slot of a connection (metadata only).
+message CredentialSlotState {
+  string connection_id = 1;
+  string slot = 2;
+  string kind = 3; // "token" (pasted), "oauth2" (a sign-in, renewed by the broker), "app" (an OAuth app's client)
+  int64 expires_at_unix = 4; // when the stored access token expires; 0 if it doesn't
+  int64 stored_at_unix = 5; // when this version was stored: put, sign-in or renewal
+}
+
+// ConnectionLock is a connection's lock as the broker reports it (27 Locks, ADR-0039).
+message ConnectionLock {
+  string connection_id = 1;
+  bytes max = 2; // dCBOR ceiling (api/cddl/broker-local.cddl): no change from the tunnel takes the ceiling above it
+  bool full = 3; // the credential is frozen too: the tunnel may only narrow and disable
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// gateway-sealed store mode (hosted pools; no broker uses it yet, its wire form is fixed)
+// ---------------------------------------------------------------------------------------------------------------
+
+message StoreGet {
+  string request_id = 1;
+  string credential_id = 2;
+}
+
+message StoreBlob {
+  string request_id = 1;
+  string credential_id = 2;
+  bytes ciphertext = 3; // opaque to the gateway
+  bytes wrapped_dek = 4;
+  string key_ref = 5;
+  uint32 version = 6;
+  bytes credential_head = 7; // signed (credential id, version, ciphertext hash) with the pool key
+  bool not_found = 8;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Watches (docs/design/23-events-and-watches.md, Batches over the tunnel). Only sent when both ends speak watch
+// protocol 1 (Hello.watch_protocol).
+// ---------------------------------------------------------------------------------------------------------------
+
+// WatchBatch is what one poll (or one stream message) of a source returned. It is sent at least once: re-sent byte
+// for byte, with the same epoch and seq, until the gateway answers WatchAck; the broker commits cursor_after only
+// on an ack of the current epoch. At most 4 batches per source are unacked; then the source waits.
+message WatchBatch {
+  string source_id = 1; // "src_…"
+  uint64 seq = 2; // per source and epoch, increasing from 1; never reused within an epoch
+  bytes cursor_after = 3; // opaque to the gateway: the broker's proposed next cursor
+  repeated bytes pages = 4; // response bodies after the leak scan, the target filter and the size caps
+  bool gap = 5; // the broker knows it missed changes (an expired sync token, an overflow)
+  bytes receipt = 6; // COSE_Sign1(receipt v2) with op = the kind's read op, con, src (api/cddl/receipt.cddl)
+  uint64 epoch = 7; // persisted and incremented before the first poll after every broker start
+  // SHA-256 over cursor_after, pages and gap, as pkg/watchwire.BatchHash computes it. The gateway stores it with
+  // (source, epoch, seq): a known key with another hash is processed anyway and logged as watch.batch_mismatch.
+  bytes batch_hash = 8;
+  // A batch whose frame would exceed pkg/watchwire.MaxInlineBytes is chunked: pages is empty, chunks says how many
+  // WatchBatchChunk frames follow, and their data, concatenated in index order, is pkg/watchwire.EncodePages(pages)
+  // (each chunk at most watchwire.ChunkBytes). The header and its chunks are sent back to back (other frames may
+  // interleave, other batches may not); a new WatchBatch abandons an unfinished one. The tunnel's message limit
+  // (128 KiB) is far below MaxBatchBytes, so a batch is never sent whole above MaxInlineBytes.
+  uint32 chunks = 9;
+  // The pages pushed over a stream (a WebSocket or socket-mode message, a long-poll
+  // answer) rather than read by a poll, as indices into pages (after chunk assembly), ascending, each below the page
+  // count. The gateway sets kit.RawPage.Streamed on those pages and ignores an index out of range. It is not covered
+  // by batch_hash (a marker for the normaliser, not content): a batch re-sent byte for byte carries the same list.
+  repeated uint32 streamed_pages = 10;
+}
+
+// WatchBatchChunk carries part of a chunked batch's encoded pages.
+message WatchBatchChunk {
+  string source_id = 1;
+  uint64 epoch = 2;
+  uint64 seq = 3;
+  uint32 index = 4; // from 0 to the header's chunks - 1
+  bytes data = 5;
+}
+
+// PollSummary covers polls of one source that produced no batch (a 304, an empty page), and stream messages the
+// target filter dropped. Sent every 15 minutes or 100 empty polls, whichever comes first; the gateway records it as
+// one watch.polls audit entry, and reconcile matches the receipt range with the broker's receipt log.
+message PollSummary {
+  string source_id = 1;
+  uint64 first_receipt = 2; // receipt log positions covered, inclusive
+  uint64 last_receipt = 3;
+  uint32 polls = 4; // polls in the range that sent no batch: empty, failed or refused (each has a receipt)
+  uint32 stream_dropped = 5; // stream messages dropped by the target filter
+  bytes receipts_hash = 6; // SHA-256 over the receipts in the range (pkg/watchwire.ReceiptsHash)
+}
+
+// WatchAck says a batch's events are committed to the queues. An ack for another epoch is ignored.
+//
+// rejected marks a batch the gateway can never accept (beyond the watchwire bounds, broken chunking, a source this
+// broker doesn't hold, pages the kind can't normalise): the broker commits cursor_after anyway and marks the
+// source's next batch gap, so a bad batch is skipped visibly instead of re-sent forever. A batch the gateway can't
+// take now (its intake queue is full, the database is down) gets no ack and is re-sent.
+message WatchAck {
+  string source_id = 1;
+  uint64 seq = 2;
+  uint64 epoch = 3;
+  bool rejected = 4;
+  string reason = 5; // with rejected: a short code for the log (too_large, chunking, foreign_source, malformed)
+}
+
+// SourceStatus reports a change of a source's health, so the gateway can record source.failing and
+// source.degraded as connection status changes (23 Cadence, budgets and backoff): a missed cap is visible, never
+// silent. Sent on every change of state (and reason), at most once a minute per source except for a return to
+// "ok", and again for every source whose state isn't "ok" at the start of each session.
+message SourceStatus {
+  string source_id = 1;
+  // "ok"; "degraded" (a provider hint, a backoff or the poll budget keeps the source past its cap); "failing" (the
+  // service refused the credential with 401 or 403 or answered another non-retryable status or an invalid page, the
+  // connection is unknown or disabled, or the ceiling refuses the poll; the source retries every cadence max_s × 4
+  // until a poll succeeds); "lapsed" (exp passed without renewal; the source stopped).
+  string state = 2;
+  // A short code for the cause: "retry_after", "rate_limit", "backoff", "poll_budget", "unauthorized", "forbidden",
+  // "status", "invalid_response", "store_unavailable", "connection_unknown", "ceiling_denied", "route_mismatch",
+  // "fence_violation", "expired". Never service content.
+  string reason = 3;
+  // The latency the source currently meets, in seconds (degraded: when its next poll is due); 0 when unknown.
+  uint32 expected_latency_s = 4;
+}
+
+// BudgetShare reports which poll budget a connection's polls draw on (23 Cadence, budgets and backoff). The
+// connections of one service app share the app's rate limit (Slack: per app and workspace), and the broker learns
+// that a connection belongs to an app only from its stream (the socket's hello): from then on the connection's polls
+// draw on the app's one budget, and the gateway admits its sources against the app's poll share counted over every
+// connection that shares it. Sent when a connection starts sharing, and again for every sharing connection at the
+// start of each session.
+message BudgetShare {
+  string connection_id = 1;
+  // An opaque key, equal for the connections that share a budget: hex of SHA-256 over the connector id and the app
+  // the hello named, so it carries no service content. "" when the connection draws on its own budget again.
+  string share = 2;
+}
+
+// SourceRenew extends a live source's exp. The gateway renews every live source hourly; a source not renewed
+// lapses at exp and stops polling, so a gateway that disappears leaves no poller behind for longer than a day.
+// Like a ChangeProposal it is authenticated by the broker's mTLS tunnel to its pinned gateway and carries no
+// signature of its own (23 calls it signed; the frame it defines has no signature field). It can only change the
+// lifetime of a source the broker already accepted: the broker clamps exp_unix to at most 24 h after it receives
+// the frame, ignores a renewal of an unknown or lapsed source, and exp_unix <= now ends the source.
+message SourceRenew {
+  string source_id = 1;
+  int64 exp_unix = 2;
+}

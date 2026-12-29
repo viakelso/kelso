@@ -1,0 +1,65 @@
+{
+  "args": {
+    "body": "Hi Ann,\n\nthe plan is below.\n",
+    "cc": [
+      "bob@example.com"
+    ],
+    "subject": "Plan for Monday",
+    "to": [
+      "Ann <ann@example.com>"
+    ]
+  },
+  "input": {
+    "body": "Hi Ann,\n\nthe plan is below.\n",
+    "cc": [
+      "bob@example.com"
+    ],
+    "subject": "Plan for Monday",
+    "to": [
+      "Ann <ann@example.com>"
+    ]
+  },
+  "op": "google.draft.create@1",
+  "outputs": [
+    {
+      "id": "r5103new",
+      "thread_id": "td5103",
+      "version": "md5103"
+    }
+  ],
+  "preview": {
+    "after": "From: work\nTo: ann@example.com (Ann)\nCc: bob@example.com\nSubject: Plan for Monday\n\nHi Ann,\n\nthe plan is below.\n",
+    "risk_notes": [
+      "Saves a draft in this mailbox only: nothing is sent, and sending it is google.draft.send, decided on its own."
+    ],
+    "text": "From: work\nTo: ann@example.com (Ann)\nCc: bob@example.com\nSubject: Plan for Monday\n\nHi Ann,\n\nthe plan is below.\n"
+  },
+  "requests": [
+    {
+      "body": {
+        "message": {
+          "raw": "VG86ICJBbm4iIDxhbm5AZXhhbXBsZS5jb20-DQpDYzogYm9iQGV4YW1wbGUuY29tDQpTdWJqZWN0OiBQbGFuIGZvciBNb25kYXkNCk1JTUUtVmVyc2lvbjogMS4wDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9IlVURi04Ig0KQ29udGVudC1UcmFuc2Zlci1FbmNvZGluZzogYmFzZTY0DQoNClNHa2dRVzV1TEEwS0RRcDBhR1VnY0d4aGJpQnBjeUJpWld4dmR5NE5DZz09DQo="
+        }
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
+    }
+  ],
+  "summary": "Save a mail draft in work to Ann <ann@example.com> cc bob@example.com bcc –: \"Plan for Monday\"",
+  "targets": {
+    "cc": [
+      "bob@example.com"
+    ],
+    "recipient": [
+      "ann@example.com",
+      "bob@example.com"
+    ],
+    "to": [
+      "ann@example.com"
+    ]
+  }
+}

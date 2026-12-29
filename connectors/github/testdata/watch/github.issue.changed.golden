@@ -1,0 +1,124 @@
+[
+  {
+    "Actor": {
+      "ID": "583299",
+      "Name": "drive-by-contributor"
+    },
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "author": "drive-by-contributor",
+      "body": "New.",
+      "comments": 0,
+      "id": 8800101,
+      "kind": "issue",
+      "labels": [],
+      "number": 11,
+      "repo": "kelso-test/widgets",
+      "state": "open",
+      "title": "Created just now",
+      "updated_at": "2026-01-15T10:00:01Z",
+      "url": "https://github.com/kelso-test/widgets/issues/11"
+    },
+    "Subject": {
+      "ID": "8800101",
+      "Title": "Created just now",
+      "Type": "github.issue",
+      "URL": "https://github.com/kelso-test/widgets/issues/11"
+    },
+    "Time": "2026-01-15T10:00:01Z",
+    "Type": "issue.created",
+    "Variant": "",
+    "Version": "2026-01-15T10:00:01Z"
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "author": "kelso-octo",
+      "body": "Steps…",
+      "comments": 3,
+      "id": 8800001,
+      "kind": "issue",
+      "labels": [
+        "bug"
+      ],
+      "number": 1,
+      "repo": "kelso-test/widgets",
+      "state": "open",
+      "title": "Crash on start when config is empty",
+      "updated_at": "2026-01-15T10:01:00Z",
+      "url": "https://github.com/kelso-test/widgets/issues/1"
+    },
+    "Subject": {
+      "ID": "8800001",
+      "Title": "Crash on start when config is empty",
+      "Type": "github.issue",
+      "URL": "https://github.com/kelso-test/widgets/issues/1"
+    },
+    "Time": "2026-01-15T10:01:00Z",
+    "Type": "issue.updated",
+    "Variant": "",
+    "Version": "2026-01-15T10:01:00Z"
+  },
+  {
+    "Actor": null,
+    "Changes": [
+      "state"
+    ],
+    "Deleted": false,
+    "Item": {
+      "author": "kelso-other",
+      "body": "Resolved.",
+      "comments": 0,
+      "id": 8800006,
+      "kind": "issue",
+      "labels": [],
+      "number": 6,
+      "repo": "kelso-test/widgets",
+      "state": "closed",
+      "title": "Old question",
+      "updated_at": "2026-01-15T10:02:00Z",
+      "url": "https://github.com/kelso-test/widgets/issues/6"
+    },
+    "Subject": {
+      "ID": "8800006",
+      "Title": "Old question",
+      "Type": "github.issue",
+      "URL": "https://github.com/kelso-test/widgets/issues/6"
+    },
+    "Time": "2026-01-15T10:02:00Z",
+    "Type": "issue.closed",
+    "Variant": "",
+    "Version": "2026-01-15T10:02:00Z"
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "author": "drive-by-contributor",
+      "comments": 1,
+      "id": 8800005,
+      "kind": "issue",
+      "labels": [],
+      "number": 5,
+      "repo": "kelso-test/widgets",
+      "state": "open",
+      "title": "Reopened later, then edited",
+      "updated_at": "2026-01-15T10:03:00Z",
+      "url": "https://github.com/kelso-test/widgets/issues/5"
+    },
+    "Subject": {
+      "ID": "8800005",
+      "Title": "Reopened later, then edited",
+      "Type": "github.issue",
+      "URL": "https://github.com/kelso-test/widgets/issues/5"
+    },
+    "Time": "2026-01-15T10:03:00Z",
+    "Type": "issue.updated",
+    "Variant": "",
+    "Version": "2026-01-15T10:03:00Z"
+  }
+]

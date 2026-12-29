@@ -1,0 +1,42 @@
+{
+  "args": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "page": "1002",
+    "space": "98306"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "page not found in that space",
+    "status": 404
+  },
+  "input": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "page": "1002",
+    "space": "98306"
+  },
+  "op": "atlassian.confluence.attachment.upload@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1002"
+    }
+  ],
+  "summary": "Attach a file to Confluence page 1002 in space 98306",
+  "targets": {
+    "page": [
+      "1002"
+    ],
+    "space": [
+      "98306"
+    ]
+  }
+}

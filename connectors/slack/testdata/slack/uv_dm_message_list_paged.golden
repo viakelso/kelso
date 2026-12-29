@@ -1,0 +1,62 @@
+{
+  "args": {
+    "limit": 1,
+    "oldest": "1768469000.000000"
+  },
+  "input": {
+    "limit": 1,
+    "oldest": "1768469000.000000"
+  },
+  "op": "slack.dm.message.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "channel": "D0KELSODM1",
+          "text": "on it",
+          "time": "2026-01-15T09:36:00Z",
+          "ts": "1768469760.000700",
+          "user": "U0KELSOUSR"
+        }
+      ],
+      "next": "kc1.AR9EMEtFTFNPRE0xHzE3Njg0Njk3NjAuMDAwNzAw7ub5QI46ve4HOhhSb98zkU3Z0ZubV5kdfR2lqXG3QqU"
+    },
+    {
+      "complete": false,
+      "items": [
+        {
+          "channel": "D0KELSODM1",
+          "text": "hey, can you review the budget draft today?",
+          "time": "2026-01-15T09:35:00Z",
+          "ts": "1768469700.000600",
+          "user": "U0OUTSIDER"
+        }
+      ],
+      "next": "kc1.AR9EMEtFTFNPRE0yH4dI1F4QoJWXWyM47YUwlCv89k4tlRDb062qat1RCcBZ"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.list?exclude_archived=true&limit=32&types=im%2Cmpim"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.history?channel=D0KELSODM1&limit=1&oldest=1768469000.000000"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.list?exclude_archived=true&limit=32&types=im%2Cmpim"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.history?channel=D0KELSODM1&latest=1768469760.000700&limit=1&oldest=1768469000.000000"
+    }
+  ],
+  "summary": "Read Slack direct messages of work since 1768469000.000000"
+}

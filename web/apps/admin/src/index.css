@@ -1,0 +1,5 @@
+@import "tailwindcss";
+@import "@kelso/ui/theme.css";
+
+/* The shared components live in packages/ui; Tailwind scans them too. */
+@source "../../../packages/ui/src";

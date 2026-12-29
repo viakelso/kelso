@@ -1,0 +1,57 @@
+{
+  "args": {
+    "calendar": "primary",
+    "event": "evreview02"
+  },
+  "input": {
+    "calendar": "primary",
+    "event": "evreview02"
+  },
+  "op": "google.calendar.event.get@1",
+  "outputs": [
+    {
+      "attendees": [
+        {
+          "email": "partner@outside.example.net",
+          "response": "accepted"
+        },
+        {
+          "email": "alice.tester@example.com",
+          "response": "needs_action",
+          "self": true
+        }
+      ],
+      "created": "2026-01-13T09:30:00Z",
+      "description": "Agenda:\n1. Watches\n2. Taint",
+      "end": {
+        "date_time": "2026-01-16T15:00:00Z"
+      },
+      "etag": "\"3180000000000002\"",
+      "id": "evreview02",
+      "link": "https://www.google.com/calendar/event?eid=evreview02",
+      "organizer": {
+        "email": "partner@outside.example.net",
+        "name": "Partner"
+      },
+      "start": {
+        "date_time": "2026-01-16T14:00:00Z"
+      },
+      "status": "confirmed",
+      "summary": "Design review",
+      "updated": "2026-01-13T10:30:00Z"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evreview02"
+    }
+  ],
+  "summary": "Read event evreview02 of calendar primary in work",
+  "targets": {
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

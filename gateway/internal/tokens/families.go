@@ -1,0 +1,586 @@
+package tokens
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
+)
+
+// familySpec describes a family to create in the caller's transaction.
+type familySpec struct {
+	wsp         ids.WorkspaceID
+	id          string
+	principal   core.PrincipalID
+	parent      *lineage // nil for a root family (device flow, authorization code)
+	root        core.UserID
+	level       core.Level
+	scopes      []string
+	cons        constraintSet
+	wsid        string
+	jkt         string // "" for a bearer family
+	clientID    string
+	app         core.AppID // the registered app the family is issued to (code redemption only)
+	aud         string
+	notAfter    *time.Time
+	authTime    *time.Time
+	refreshable bool
+	grant       string
+}
+
+// minted is what a grant hands back after its transaction commits: the access token to sign and the refresh token.
+type minted struct {
+	issue   issue
+	refresh string
+}
+
+// createFamily inserts a family (and its first refresh token when refreshable) and returns what to sign.
+func (s *Service) createFamily(ctx context.Context, q *store.Queries, f familySpec) (minted, error) {
+	now := s.now()
+	depth := int32(0)
+	chain := []core.PrincipalID{core.PrincipalID(f.root)}
+	var parentID *string
+	if f.parent != nil {
+		depth = f.parent.leaf().Depth + 1
+		chain = slices.Clone(f.parent.chain)
+		pid := f.parent.leaf().ID
+		parentID = &pid
+	}
+	if f.principal != chain[len(chain)-1] {
+		if slices.Contains(chain, f.principal) {
+			return minted{}, kelso.New(problem.InvalidInput, "principal already in the chain")
+		}
+		chain = append(chain, f.principal)
+	}
+	if len(chain) > MaxChainLen || depth > MaxChainLen {
+		return minted{}, kelso.New(problem.InvalidInput, "delegation too deep")
+	}
+	var expires time.Time
+	switch {
+	case f.refreshable:
+		expires = minTime(now.Add(s.refreshIdle(f.jkt != "")), f.notAfter)
+	case f.notAfter != nil:
+		expires = *f.notAfter
+	default:
+		return minted{}, kelso.New(problem.Internal, "non-refreshable family without ceiling")
+	}
+	if !expires.After(now) {
+		return minted{}, kelso.New(problem.InvalidInput, "ttl")
+	}
+	cons, err := json.Marshal(f.cons)
+	if err != nil {
+		return minted{}, kelso.Wrap(problem.Internal, err, "")
+	}
+	scopes := f.scopes
+	if scopes == nil {
+		scopes = []string{}
+	}
+	if _, err := q.InsertTokenFamily(ctx, store.InsertTokenFamilyParams{
+		WorkspaceID: string(f.wsp), ID: f.id, PrincipalID: string(f.principal), ParentFamilyID: parentID,
+		RootPrincipalID: strPtr(string(f.root)), Level: string(f.level), Scopes: scopes, Constraints: cons,
+		Wsid: strPtr(f.wsid), DpopJkt: strPtr(f.jkt), ClientID: strPtr(f.clientID), Depth: depth, ExpiresAt: expires,
+		NotAfter: f.notAfter, AuthTime: f.authTime, Refreshable: f.refreshable, Resource: strPtr(f.aud),
+		AppID: strPtr(string(f.app)),
+	}); err != nil {
+		return minted{}, kelso.Wrap(problem.Internal, err, "")
+	}
+	var refresh string
+	if f.refreshable {
+		if refresh, err = s.insertRefresh(ctx, q, f.wsp, f.id, nil, expires); err != nil {
+			return minted{}, err
+		}
+	}
+	fields := map[string]any{
+		"family": f.id, "principal": string(f.principal), "root": string(f.root), "level": string(f.level),
+		"scopes": scopes, "grant": f.grant, "dpop": f.jkt != "", "chain": chain,
+	}
+	if parentID != nil {
+		fields["parent"] = *parentID
+	}
+	if f.wsid != "" {
+		fields["session"] = f.wsid
+	}
+	if f.clientID != "" {
+		fields["client_id"] = f.clientID
+	}
+	if f.notAfter != nil {
+		fields["not_after"] = f.notAfter.UTC().Format(time.RFC3339)
+	}
+	if err := s.appendAudit(ctx, q, f.wsp, "token.family_created", fields); err != nil {
+		return minted{}, err
+	}
+	ttl := s.accessTTL(f.level)
+	return minted{
+		issue: issue{
+			wsp: f.wsp, family: f.id, chain: chain, aud: f.aud, scopes: scopes, level: f.level, wsid: f.wsid, cv: 1,
+			jkt: f.jkt, clientID: f.clientID, notAfter: minPtr(f.notAfter, f.parent), ttl: ttl,
+		},
+		refresh: refresh,
+	}, nil
+}
+
+// accessTTL is the lifetime of an access token at level: TopTTL for the top level, AccessTTL otherwise.
+func (s *Service) accessTTL(level core.Level) time.Duration {
+	if level == core.LevelTop {
+		return s.cfg.TopTTL
+	}
+	return s.cfg.AccessTTL
+}
+
+// minPtr is the earlier of a ceiling and a parent lineage's ceiling.
+func minPtr(a *time.Time, parent *lineage) *time.Time {
+	if parent == nil || parent.notAfter == nil {
+		return a
+	}
+	if a == nil || parent.notAfter.Before(*a) {
+		t := *parent.notAfter
+		return &t
+	}
+	return a
+}
+
+func (s *Service) insertRefresh(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, fam string, from *string, expires time.Time) (string, error) {
+	id := ids.New(ids.PrefixRefreshToken)
+	secret := NewSecret()
+	if _, err := q.InsertRefreshToken(ctx, store.InsertRefreshTokenParams{
+		WorkspaceID: string(wsp), ID: id, FamilyID: fam, SecretHash: HashSecret(secret), RotatedFrom: from,
+		ExpiresAt: expires,
+	}); err != nil {
+		return "", kelso.Wrap(problem.Internal, err, "")
+	}
+	return FormatSecret(KindRefresh, id, secret), nil
+}
+
+// finish signs the access token of a committed grant and builds the response.
+func (s *Service) finish(ctx context.Context, m minted, issuedType string) (core.TokenResult, error) {
+	tok, exp, err := s.mintAccess(ctx, m.issue)
+	if err != nil {
+		return core.TokenResult{}, asOAuth(err)
+	}
+	r := core.TokenResult{
+		AccessToken: tok, TokenType: "Bearer", ExpiresIn: exp, RefreshToken: m.refresh,
+		Scope: strings.Join(m.issue.scopes, " "), IssuedTokenType: issuedType, Session: core.SessionID(m.issue.wsid),
+	}
+	if m.issue.jkt != "" {
+		r.TokenType = "DPoP"
+	}
+	if s.cfg.DPoPNonces {
+		if n, err := s.nonces.current(ctx, m.issue.wsp, s.now()); err == nil {
+			r.DPoPNonce = n
+		}
+	}
+	return r, nil
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Token endpoint
+// ---------------------------------------------------------------------------------------------------------------
+
+// Token implements core.AuthorizationServer: POST /oauth2/token.
+func (s *Service) Token(ctx context.Context, wsp core.WorkspaceID, req core.TokenRequest) (core.TokenResult, error) {
+	if ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
+		return core.TokenResult{}, oauthInternal(errors.New("tokens: malformed workspace"))
+	}
+	if req.ClientAssertion != "" || req.ClientAssertionType != "" {
+		if s.apps == nil {
+			// private_key_jwt belongs to registered apps (AppRegistry); refuse rather than ignore it.
+			return core.TokenResult{}, oauthErr("invalid_client", "client assertions are not supported")
+		}
+		// The server nonce first, without spending anything: use_dpop_nonce must leave the assertion's jti
+		// unspent, so the client retries with the same assertion and the nonce (RFC 9449 §8). The grant verifies the
+		// whole proof.
+		if lacks, err := s.proofLacksNonce(ctx, wsp, req.DPoP); err != nil {
+			return core.TokenResult{}, oauthInternal(err)
+		} else if lacks {
+			return core.TokenResult{}, s.dpopOAuthErr(ctx, wsp, errUseNonce)
+		}
+		c, err := s.apps.AuthenticateClient(ctx, wsp, req.ClientAssertionType, req.ClientAssertion)
+		if err != nil {
+			if kelso.CodeOf(err) == problem.Internal {
+				return core.TokenResult{}, oauthInternal(err)
+			}
+			return core.TokenResult{}, oauthErr("invalid_client", "client assertion")
+		}
+		if req.ClientID != "" && req.ClientID != c.ClientID {
+			return core.TokenResult{}, oauthErr("invalid_client", "client mismatch")
+		}
+		req.ClientID = c.ClientID
+		ctx = withAuthenticatedClient(ctx, c.ClientID)
+	}
+	switch req.GrantType {
+	case GrantDeviceCode:
+		return s.grantDeviceCode(ctx, wsp, req)
+	case GrantTokenExchange:
+		return s.grantExchange(ctx, wsp, req)
+	case GrantRefreshToken:
+		return s.grantRefresh(ctx, wsp, req)
+	case GrantAuthorizationCode:
+		return s.grantAuthorizationCode(ctx, wsp, req)
+	}
+	return core.TokenResult{}, oauthErr("unsupported_grant_type", "")
+}
+
+// client looks up a registered client that may use grant; a registered app must have authenticated.
+func (s *Service) client(ctx context.Context, wsp core.WorkspaceID, id, grant string) (Client, error) {
+	return s.clientAuth(ctx, wsp, id, grant, true)
+}
+
+// clientAuth is client; with appAuth false a registered app's client id is accepted without its assertion (an agent the
+// app minted names the app's client but proves itself with its own DPoP key).
+func (s *Service) clientAuth(ctx context.Context, wsp core.WorkspaceID, id, grant string, appAuth bool) (Client, error) {
+	c, err := s.lookupClient(ctx, wsp, id)
+	if err != nil {
+		return Client{}, err
+	}
+	if !c.allows(grant) {
+		return Client{}, oauthErr("unauthorized_client", "grant not allowed for this client")
+	}
+	// A registered app authenticates with private_key_jwt on every grant (ADR-0031); a bare client_id is not enough.
+	if appAuth && c.App != "" && !clientAuthenticated(ctx, c.ID) {
+		return Client{}, oauthErr("invalid_client", "client authentication required")
+	}
+	return c, nil
+}
+
+type authenticatedClientKey struct{}
+
+// withAuthenticatedClient records that the token request authenticated as client id (a verified client assertion).
+func withAuthenticatedClient(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, authenticatedClientKey{}, id)
+}
+
+// clientAuthenticated reports whether the token request authenticated as client id.
+func clientAuthenticated(ctx context.Context, id string) bool {
+	v, _ := ctx.Value(authenticatedClientKey{}).(string)
+	return id != "" && v == id
+}
+
+// appOwn reports whether the lineage's leaf is the app's own family: the app acts with it as the user (code
+// redemption, refresh, resource exchange). An agent the app minted is not: it holds only its own key.
+func appOwn(l *lineage) bool {
+	return l.app() != "" && l.leafKind() == ids.KindUser
+}
+
+// appClient checks a lineage whose leaf is an app's own family: the request must authenticate as the app's client (a
+// refresh token or a subject token of an app is not redeemable with a bare client_id). An agent family in an app's
+// lineage proves itself with its DPoP key alone.
+func appClient(ctx context.Context, l *lineage) error {
+	if !appOwn(l) {
+		return nil
+	}
+	if !clientAuthenticated(ctx, deref(l.leaf().ClientID)) {
+		return oauthErr("invalid_client", "client authentication required")
+	}
+	return nil
+}
+
+// appGrant asks the AppRegistry what an app's family may hold (its ceilings and the user's consent). A refusal is
+// invalid_grant.
+func (s *Service) appGrant(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, r core.AppGrantRequest) (core.AppGrant, error) {
+	if s.apps == nil {
+		return core.AppGrant{}, oauthErr("invalid_grant", "")
+	}
+	g, err := s.apps.Grant(ctx, q, wsp, r)
+	switch {
+	case err == nil:
+		return g, nil
+	case kelso.CodeOf(err) == problem.Internal:
+		return core.AppGrant{}, oauthInternal(err)
+	}
+	return core.AppGrant{}, oauthErr("invalid_grant", "app grant")
+}
+
+// connectionStrings converts the consent's connections to the constraint's form; nil stays nil.
+func connectionStrings(cs []core.ConnectionID) []string {
+	if cs == nil {
+		return nil
+	}
+	out := make([]string, len(cs))
+	for i, c := range cs {
+		out[i] = string(c)
+	}
+	return out
+}
+
+// lookupClient returns a static client, or an app client from the AppRegistry when there is one. An app client gets no
+// AllowBearer and no DeviceBound; its scope cap, level and automation are the app registry's to apply.
+func (s *Service) lookupClient(ctx context.Context, wsp core.WorkspaceID, id string) (Client, error) {
+	if c, ok := s.clients[id]; ok {
+		return c, nil
+	}
+	if s.apps == nil || id == "" {
+		return Client{}, oauthErr("invalid_client", "unknown client")
+	}
+	ac, err := s.apps.Client(ctx, wsp, id)
+	switch {
+	case kelso.CodeOf(err) == problem.NotFound:
+		return Client{}, oauthErr("invalid_client", "unknown client")
+	case err != nil:
+		return Client{}, oauthInternal(err)
+	}
+	return Client{ID: ac.ClientID, App: ac.App, Name: ac.Name, RedirectURIs: slices.Clone(ac.RedirectURIs),
+		Grants: slices.Clone(ac.Grants), AppScopes: slices.Clone(ac.Scopes)}, nil
+}
+
+// tokenProof verifies the DPoP proof of a token request, if any (no ath: no access token is presented).
+func (s *Service) tokenProof(ctx context.Context, wsp ids.WorkspaceID, req core.TokenRequest) (*proof, error) {
+	if req.DPoP == "" {
+		return nil, nil
+	}
+	pr, err := s.verifyProof(ctx, proofInput{wsp: wsp, proof: req.DPoP, method: req.Method, url: req.URL})
+	if err != nil {
+		return nil, s.dpopOAuthErr(ctx, wsp, err)
+	}
+	return &pr, nil
+}
+
+func (s *Service) dpopOAuthErr(ctx context.Context, wsp ids.WorkspaceID, err error) error {
+	switch {
+	case errors.Is(err, errUseNonce):
+		e := oauthErr("use_dpop_nonce", "")
+		if n, nerr := s.nonces.current(ctx, wsp, s.now()); nerr == nil {
+			e.DPoPNonce = n
+		} else {
+			return oauthInternal(nerr)
+		}
+		return e
+	case errors.Is(err, errProof), errors.Is(err, errReplay):
+		return oauthErr("invalid_dpop_proof", "")
+	}
+	return oauthInternal(err)
+}
+
+// recheckFamily asks the upstream provider about the root user of the family a refresh token belongs to (the backstop
+// of ADR-0026 §6), before the refresh's transaction: no provider call holds one. Only a token whose secret matches is
+// looked at, so an unauthenticated caller can't make the gateway call the provider; anything the refresh itself refuses
+// (an unknown, used or expired token) is left to it. A provider that doesn't answer fails the refresh with
+// upstream_unavailable (503, the client retries) and changes nothing; a link that needs a fresh upstream sign-in ends
+// the refresh with invalid_grant.
+func (s *Service) recheckFamily(ctx context.Context, wsp ids.WorkspaceID, id, secret string) error {
+	if s.upstream == nil {
+		return nil
+	}
+	var root core.UserID
+	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		rt, err := q.GetRefreshToken(ctx, string(wsp), id)
+		if err != nil || !SecretMatches(secret, rt.SecretHash) || rt.UsedAt != nil {
+			return nil //nolint:nilerr // the refresh itself refuses it
+		}
+		l, err := s.loadLineage(ctx, q, wsp, rt.FamilyID)
+		if err != nil {
+			return nil //nolint:nilerr // the refresh itself refuses it
+		}
+		root = l.root
+		return nil
+	})
+	if err != nil || root == "" {
+		return asOAuth(err)
+	}
+	_, err = s.upstream.Recheck(ctx, wsp, root)
+	switch {
+	case kelso.CodeOf(err) == problem.UpstreamUnavailable:
+		return &core.OAuthError{Code: "temporarily_unavailable", Description: string(problem.UpstreamUnavailable),
+			Status: 503, Err: err}
+	case kelso.CodeOf(err) == problem.UpstreamAuthFailed:
+		return &core.OAuthError{Code: "invalid_grant", Description: string(problem.UpstreamAuthFailed), Status: 400, Err: err}
+	case err != nil:
+		return oauthInternal(err)
+	}
+	return nil
+}
+
+// grantRefresh rotates a refresh token (05 Refresh tokens): the presented token is marked used exactly once and a
+// new one issued; presenting a used token again is reuse and revokes the family and its subtree.
+func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req core.TokenRequest) (core.TokenResult, error) {
+	id, secret, err := ParseSecret(KindRefresh, req.RefreshToken)
+	if err != nil {
+		return core.TokenResult{}, oauthErr("invalid_grant", "")
+	}
+	pr, err := s.tokenProof(ctx, wsp, req)
+	if err != nil {
+		return core.TokenResult{}, err
+	}
+	scopes, ok := parseScope(req.Scope)
+	if !ok {
+		return core.TokenResult{}, oauthErr("invalid_scope", "")
+	}
+	if err := s.recheckFamily(ctx, wsp, id, secret); err != nil {
+		return core.TokenResult{}, err
+	}
+	var (
+		m      minted
+		reused bool
+		family string
+		retry  *graceEntry // reused within the grace window of a rotation this instance did
+		rotate *graceEntry // this rotation, for its retries
+	)
+	err = s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		rt, err := q.GetRefreshToken(ctx, string(wsp), id)
+		if err != nil {
+			if store.IsNotFound(err) {
+				return oauthErr("invalid_grant", "")
+			}
+			return oauthInternal(err)
+		}
+		// A wrong secret for a real id is a guess, not a theft signal: refuse without touching the family.
+		if !SecretMatches(secret, rt.SecretHash) {
+			return oauthErr("invalid_grant", "")
+		}
+		now := s.now()
+		if rt.UsedAt != nil {
+			reused = true
+		} else if _, err := q.UseRefreshToken(ctx, &now, string(wsp), id); err != nil {
+			if !store.IsNotFound(err) {
+				return oauthInternal(err)
+			}
+			reused = true // a concurrent use won the row
+		}
+		family = rt.FamilyID
+		if reused && s.cfg.RefreshGrace > 0 && pr != nil {
+			// A retry of a rotation this instance did, within the window, is answered after the transaction
+			// (graceRetry), which also checks the client, the key and the successor.
+			if e := s.grace.lookup(wsp, id); e != nil {
+				if cur, err := q.GetRefreshToken(ctx, string(wsp), id); err == nil && cur.UsedAt != nil &&
+					now.Sub(*cur.UsedAt) <= s.cfg.RefreshGrace {
+					retry = e
+					return nil
+				}
+			}
+		}
+		if reused {
+			revoked, err := s.revokeTree(ctx, q, wsp, rt.FamilyID, "refresh token reuse")
+			if err != nil {
+				return err
+			}
+			return s.appendAudit(ctx, q, wsp, "token.refresh_reused", map[string]any{"family": rt.FamilyID, "refresh_token": id, "revoked": revoked})
+		}
+		if !now.Before(rt.ExpiresAt) {
+			return oauthErr("invalid_grant", "expired")
+		}
+		l, err := s.loadLineage(ctx, q, wsp, rt.FamilyID)
+		if err != nil {
+			return asOAuth(err)
+		}
+		if err := l.withinRoles(ctx, q); err != nil {
+			return asOAuth(err)
+		}
+		leaf := l.leaf()
+		if !leaf.Refreshable {
+			return oauthErr("invalid_grant", "")
+		}
+		if cid := deref(leaf.ClientID); cid != "" && req.ClientID != cid {
+			return oauthErr("invalid_client", "client mismatch")
+		}
+		if req.ClientID != "" {
+			if _, err := s.clientAuth(ctx, wsp, req.ClientID, GrantRefreshToken, l.app() == "" || appOwn(l)); err != nil {
+				return err
+			}
+		}
+		if err := appClient(ctx, l); err != nil {
+			return err
+		}
+		// A DPoP-bound family refreshes only with a proof by the same key (RFC 9449 §5).
+		if leaf.DpopJkt != nil && (pr == nil || pr.jkt != *leaf.DpopJkt) {
+			return oauthErr("invalid_dpop_proof", "key mismatch")
+		}
+		if err := s.spendOAuth(pr); err != nil {
+			return err
+		}
+		if leaf.DpopJkt != nil && s.cfg.RefreshGrace > 0 {
+			rotate = s.grace.begin(wsp, id, now, s.cfg.RefreshGrace)
+		}
+		if scopes == nil {
+			scopes = l.scopes
+		} else if !subsetScopes(scopes, l.scopes) {
+			return oauthErr("invalid_scope", "")
+		}
+		// An app's family is re-granted on every refresh: a lowered ceiling or a revoked consent ends it here. Its
+		// connections need no check: a change of the consent is written to the family's constraint in the same
+		// transaction (apps.Registry), and every verification reads that.
+		if app := l.app(); app != "" {
+			g, err := s.appGrant(ctx, q, wsp, core.AppGrantRequest{App: app, User: l.root, Scopes: scopes, Level: core.Level(leaf.Level)})
+			if err != nil {
+				return err
+			}
+			if !subsetScopes(scopes, g.Scopes) {
+				return oauthErr("invalid_grant", "scope above the app's grant")
+			}
+		}
+		expires := minTime(now.Add(s.refreshIdle(leaf.DpopJkt != nil)), l.notAfter)
+		if err := q.SlideTokenFamily(ctx, expires, string(wsp), leaf.ID); err != nil {
+			return oauthInternal(err)
+		}
+		refresh, err := s.insertRefresh(ctx, q, wsp, leaf.ID, &id, expires)
+		if err != nil {
+			return oauthInternal(err)
+		}
+		if err := s.touch(ctx, q, wsp, leaf.PrincipalID, req.ClientAddr); err != nil {
+			return err
+		}
+		// The audience stays the family's (RFC 8707 §2.2): a resource may be named, but only the one minted for.
+		aud := deref(leaf.Resource)
+		if aud == "" || req.Resource != "" {
+			named, ok := s.resourceAudience(req.Resource)
+			if !ok || (aud != "" && named != aud) {
+				return oauthErr("invalid_target", "")
+			}
+			aud = named
+		}
+		m = minted{
+			issue: issue{
+				wsp: wsp, family: leaf.ID, chain: l.chain, aud: aud, scopes: scopes, level: core.Level(leaf.Level),
+				wsid: deref(leaf.Wsid), cv: leaf.ConstraintsVersion, jkt: deref(leaf.DpopJkt), clientID: deref(leaf.ClientID),
+				notAfter: l.notAfter, ttl: s.accessTTL(core.Level(leaf.Level)),
+			},
+			refresh: refresh,
+		}
+		return nil
+	})
+	if err != nil {
+		s.grace.settle(wsp, id, rotate, "", nil)
+		return core.TokenResult{}, asOAuth(err)
+	}
+	if retry != nil {
+		res, ok, err := s.graceRetry(ctx, wsp, req, pr, family, id, retry)
+		switch {
+		case err != nil:
+			return core.TokenResult{}, asOAuth(err)
+		case ok:
+			return res, nil
+		}
+		// Not a retry the grace covers: reuse, as without it.
+		if err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+			revoked, err := s.revokeTree(ctx, q, wsp, family, "refresh token reuse")
+			if err != nil {
+				return err
+			}
+			return s.appendAudit(ctx, q, wsp, "token.refresh_reused", map[string]any{"family": family, "refresh_token": id, "revoked": revoked})
+		}); err != nil {
+			return core.TokenResult{}, asOAuth(err)
+		}
+		return core.TokenResult{}, oauthErr("invalid_grant", "")
+	}
+	if reused {
+		return core.TokenResult{}, oauthErr("invalid_grant", "")
+	}
+	r, err := s.finish(ctx, m, "")
+	if err != nil {
+		s.grace.settle(wsp, id, rotate, "", nil)
+		return r, err
+	}
+	successor := ""
+	if sid, _, perr := ParseSecret(KindRefresh, r.RefreshToken); perr == nil {
+		successor = sid
+	}
+	res := r
+	s.grace.settle(wsp, id, rotate, successor, &res)
+	return r, nil
+}

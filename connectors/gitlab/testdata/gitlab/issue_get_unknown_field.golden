@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input: has an unknown field"
+  },
+  "input": {
+    "iid": 1,
+    "project": 42,
+    "x": 1
+  },
+  "op": "gitlab.issue.get@1",
+  "requests": []
+}

@@ -1,0 +1,68 @@
+{
+  "args": {
+    "body": "The menu.",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "in_reply_to": "<lunch-1@example.com>",
+    "subject": "Re: Lunch on Friday?",
+    "thread_id": "tm07plain",
+    "to": [
+      "bob@example.com"
+    ]
+  },
+  "input": {
+    "body": "The menu.",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "in_reply_to": "<lunch-1@example.com>",
+    "subject": "Re: Lunch on Friday?",
+    "thread_id": "tm07plain",
+    "to": [
+      "bob@example.com"
+    ]
+  },
+  "op": "google.message.attach.send@1",
+  "outputs": [
+    {
+      "id": "sent7",
+      "labels": [
+        "SENT"
+      ],
+      "thread_id": "tm07plain"
+    }
+  ],
+  "preview": {
+    "after": "The menu.",
+    "risk_notes": [
+      "Sends mail as this account to 1 recipient(s); sent mail can't be recalled.",
+      "The recipients get the attached files as they were staged."
+    ],
+    "text": "From: work\nTo: bob@example.com\nSubject: Re: Lunch on Friday?\nReply in thread tm07plain to <lunch-1@example.com>\n\nThe menu.\nAttachment: \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"threadId\":\"tm07plain\"}\r\n--kelso-BOUNDARY\r\nContent-Type: message/rfc822\r\n\r\nTo: bob@example.com\r\nSubject: Re: Lunch on Friday?\r\nIn-Reply-To: <lunch-1@example.com>\r\nReferences: <lunch-1@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"kelso-BOUNDARY\"\r\n\r\n--kelso-BOUNDARY\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\nVGhlIG1lbnUu\r\n--kelso-BOUNDARY\r\nContent-Type: text/plain; name=report.txt\r\nContent-Disposition: attachment; filename=report.txt\r\nContent-Transfer-Encoding: base64\r\n\r\n<file ec15c79bbab512ee base64_mime>\r\n--kelso-BOUNDARY--\r\n\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/related; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart"
+    }
+  ],
+  "summary": "Send mail with attachments from work to bob@example.com cc – bcc –: \"Re: Lunch on Friday?\"",
+  "targets": {
+    "recipient": [
+      "bob@example.com"
+    ],
+    "to": [
+      "bob@example.com"
+    ]
+  }
+}

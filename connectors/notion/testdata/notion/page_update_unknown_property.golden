@@ -1,0 +1,35 @@
+{
+  "args": {
+    "fields": {
+      "Nope": 1
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "page": "7a5c0000-0000-4000-8000-000000000001"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.fields: a member names no property of the page (by name or id; notion.page.get lists them)"
+  },
+  "input": {
+    "fields": {
+      "Nope": 1
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "page": "7a5c0000-0000-4000-8000-000000000001"
+  },
+  "op": "notion.page.update@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000001"
+    }
+  ],
+  "summary": "Update properties of Notion page 7a5c0000-0000-4000-8000-000000000001 (if unchanged since 2026-01-15T09:30:00.000Z)",
+  "targets": {
+    "page": [
+      "7a5c0000-0000-4000-8000-000000000001"
+    ]
+  }
+}

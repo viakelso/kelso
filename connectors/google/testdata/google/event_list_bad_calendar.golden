@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.calendar: does not match the pattern ^(primary|[A-Za-z0-9._+#-]+@[A-Za-z0-9._-]+)$"
+  },
+  "input": {
+    "calendar": "../users"
+  },
+  "op": "google.calendar.event.list@1",
+  "requests": []
+}

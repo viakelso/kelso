@@ -1,0 +1,31 @@
+{
+  "args": {
+    "space": "98307"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Space not found",
+    "status": 404
+  },
+  "input": {
+    "space": "98307"
+  },
+  "op": "atlassian.confluence.space.get@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 404,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/spaces/98307?description-format=plain"
+    }
+  ],
+  "summary": "Read Confluence space 98307",
+  "targets": {
+    "space": [
+      "98307"
+    ]
+  }
+}

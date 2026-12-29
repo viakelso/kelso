@@ -1,0 +1,136 @@
+{
+  "args": {
+    "fields": "minimal",
+    "limit": 4,
+    "name": "widgets",
+    "owner": "kelso-test",
+    "state": "all"
+  },
+  "input": {
+    "fields": "minimal",
+    "limit": 4,
+    "name": "widgets",
+    "owner": "kelso-test",
+    "state": "all"
+  },
+  "op": "github.issue.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "author": "kelso-octo",
+          "comments": 2,
+          "id": 8800001,
+          "kind": "issue",
+          "labels": [
+            "bug"
+          ],
+          "number": 1,
+          "repo": "kelso-test/widgets",
+          "state": "open",
+          "title": "Crash on start when config is empty"
+        },
+        {
+          "author": "drive-by-contributor",
+          "comments": 0,
+          "id": 8800002,
+          "kind": "issue",
+          "labels": [],
+          "number": 2,
+          "repo": "kelso-test/widgets",
+          "state": "open",
+          "title": "Docs typo"
+        },
+        {
+          "author": "kelso-octo",
+          "comments": 0,
+          "id": 8800003,
+          "kind": "pr",
+          "labels": [],
+          "number": 3,
+          "repo": "kelso-test/widgets",
+          "state": "open",
+          "title": "Add retry to the uploader"
+        },
+        {
+          "author": "drive-by-contributor",
+          "comments": 0,
+          "id": 8800004,
+          "kind": "issue",
+          "labels": [
+            "ci"
+          ],
+          "number": 4,
+          "repo": "kelso-test/widgets",
+          "state": "open",
+          "title": "CI fails after token rotation"
+        }
+      ],
+      "next": "kc1.ATLloUahktCHQ1wIsA8BppxuRwzkCfykZA1rh-vtr9VKGg"
+    },
+    {
+      "complete": true,
+      "items": [
+        {
+          "author": "drive-by-contributor",
+          "comments": 0,
+          "id": 8800005,
+          "kind": "issue",
+          "labels": [],
+          "number": 5,
+          "repo": "kelso-test/widgets",
+          "state": "open",
+          "title": "Odd output"
+        },
+        {
+          "author": "kelso-other",
+          "comments": 0,
+          "id": 8800006,
+          "kind": "issue",
+          "labels": [],
+          "number": 6,
+          "parent": {
+            "number": 20,
+            "repo": "kelso-test/site"
+          },
+          "repo": "kelso-test/widgets",
+          "state": "closed",
+          "title": "Old question"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues?per_page=4&state=all"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues?page=2&per_page=4&state=all"
+    }
+  ],
+  "summary": "List issues of kelso-test/widgets",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

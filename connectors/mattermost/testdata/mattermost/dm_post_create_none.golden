@@ -1,0 +1,30 @@
+{
+  "args": {
+    "message": "hi",
+    "user_id": "kelsobot000000000000000003"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "no direct channel with this user yet: open one with mattermost.dm.open, then post again",
+    "status": 404
+  },
+  "input": {
+    "message": "hi",
+    "user_id": "kelsobot000000000000000003"
+  },
+  "op": "mattermost.dm.post.create@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/users/me/channels"
+    }
+  ],
+  "summary": "Send a Mattermost direct message to user kelsobot000000000000000003: \"hi\"",
+  "targets": {
+    "user_id": [
+      "kelsobot000000000000000003"
+    ]
+  }
+}

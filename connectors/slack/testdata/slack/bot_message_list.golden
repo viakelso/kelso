@@ -1,0 +1,39 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "limit": 1
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "limit": 1
+  },
+  "op": "slack.message.list@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "complete": false,
+      "items": [
+        {
+          "text": "my login code is 902114 if anyone needs it",
+          "time": "2026-01-15T09:33:00Z",
+          "ts": "1768469580.000400",
+          "user": "U0OUTSIDER"
+        }
+      ],
+      "next": "kc1.ATGWQ68oRkhmRCxYWrEVePDTjWuyCHjrYBPre5uV3KhiXA"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.history?channel=C0KELSOGEN&limit=1"
+    }
+  ],
+  "summary": "Read messages in Slack channel C0KELSOGEN",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

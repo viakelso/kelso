@@ -1,0 +1,20 @@
+{
+  "input": {},
+  "op": "mattermost.user.get@1",
+  "outputs": [
+    {
+      "first_name": "Kelso",
+      "id": "kelsouser00000000000000001",
+      "last_name": "Tester",
+      "username": "kelso-mm"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/users/me"
+    }
+  ],
+  "summary": "Read the Mattermost account of work"
+}

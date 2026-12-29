@@ -1,0 +1,16 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.add[0]: does not match the pattern ^[^\\s]+$"
+  },
+  "input": {
+    "add": [
+      "two words"
+    ],
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.labels.update@1",
+  "requests": []
+}

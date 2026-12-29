@@ -1,0 +1,465 @@
+# 16. Operations
+
+This section describes the operations design and says what is not built yet. Every command it names exists in
+this build: a test (`gateway/internal/system/opsdoc_test.go`) runs `--help` on each, with the flags given here.
+Tools that are designed but not built are described without a command name and marked with the release that
+brings them ([roadmap](../roadmap.md)).
+
+## Artefacts
+
+| Artefact | Contents | In R2 |
+|---|---|---|
+| `kelso-gateway` | static Go binary (`CGO_ENABLED=0`), linux/darwin, amd64/arm64, with the web admin embedded | built |
+| `kelso-broker` | static Go binary; also windows/amd64 (personal brokers on Windows laptops) | built for linux/darwin; windows later |
+| `kelso` | CLI and MCP shim (`kelso mcp`); later also via Homebrew and `go install` | built |
+| Container images | distroless/static base, one per binary, by digest | gateway and broker |
+| `deploy/compose` | compose file: gateway, broker, Postgres | built |
+| Release metadata | the release manifest `kelso-release.txt` with every digest, checksums; Sigstore bundles, SLSA provenance, SBOMs ([17](17-engineering-standards.md#release)) | manifest, checksums, SBOMs and the unsigned provenance statement; the Sigstore bundle, the maintainer's SSH signature and the signed provenance ([signing.md](../../scripts/release/signing.md)) |
+| Screening service | static binary with the deterministic stages; in compose next to the gateway | R2b (R2 runs the `screen` library in the gateway) |
+| Reference model backend | container image with ONNX Runtime and a pinned model, speaking the model backend protocol | R2b |
+| Witness | static binary that cosigns checkpoints | R3 |
+
+## Install
+
+### One-line installer (self-hosted, P1)
+
+```sh
+curl -fsSL https://<install-url>/install.sh | sh -s -- --mode compose
+```
+
+The script is short and readable, and is published with its own signature. It:
+
+1. Detects OS and architecture. Downloads the release manifest and verifies both of its signatures
+   ([ADR-0029](../adr/0029-release-signatures.md)): the Sigstore bundle against the project's release identity
+   (certificate identity = the release workflow at the release's tag and commit, issuer = the CI OIDC issuer), with
+   the `kelso-verify` build whose digest the installer pins, and the SSH signature by a maintainer key the installer
+   carries, with `ssh-keygen`, the key's window checked at the bundle's verified timestamp. It **refuses to
+   continue** if either fails or can't be checked. `--insecure-skip-verify` skips the check only for a release on this
+   machine (`--release-url file://…`), never for a download ([signing.md](../../scripts/release/signing.md)).
+2. Installs binaries or writes the compose file with digest-pinned images.
+3. Runs `kelso-gateway init --json`: creates the keyring (0600) with the identity and root keys, generates workspace
+   keys (stored in the database, wrapped by the root key:
+   [ADR-0046](../adr/0046-root-key-and-workspace-keys-in-the-database.md)), runs migrations, makes the one-time
+   enrol code and mints the first join token for the `default` broker group (1 hour). It makes **no recovery key**:
+   install output ends up in logs, so the key is handed over in the web admin instead (step 5).
+4. Runs `kelso-broker join` against the local gateway with a join token minted by `init` (handed over as a file,
+   never on a command line; `kelso-gateway admin join-token` mints another on the host), and shows the short
+   authentication string next to the one the gateway reports. The owner approves the broker in the admin page
+   once their passkey is enrolled; the join, and with it the installer, waits until then.
+5. Prints the URL to finish setup in the browser: enrol a passkey. Right after enrolment the owner's Home leads to
+   **Account, Recovery key**: the page generates the recovery key (X25519) in the browser with WebCrypto, shows it
+   once with Copy and Download (a file that says what the key is and how to restore with it), and only after "I
+   saved it" and a passkey step-up sends its public half (`PUT /v1/admin/recovery-key`, once, owner only, audited
+   `recovery_key.set`). Only that public half stays on the host (`recovery.pub`); nobody can show the key again
+   ([ADR-0045](../adr/0045-recovery-key-handover-in-the-web-admin.md)). Without WebCrypto X25519 (before Chrome 133,
+   Firefox 130, Safari 17), `kelso-gateway recovery-key new` on the host prints it alone, and only to a terminal.
+6. Offers to create the first connection locally (`kelso-broker connection add` with `credential set --slot app` for
+   the OAuth app, then `oauth start` or `credential set`), so the first credential never passes through a page. It
+   then asks which ceiling the connection gets (`read` or `read_write`, an op list, `raw`) and applies it with
+   `kelso-broker ceiling apply`, and the user adopts the connection in the browser with a preset
+   ([06](06-broker-protocol-and-grants.md#local-connections-and-the-gateway)).
+
+**Output.** The installer and the host commands (`kelso-gateway init`, `admin enrol-code`, `admin join-token`,
+`recovery-key`, the CLI's device sign-in) print for people in titled sections, and each value to copy (a URL, an enrol
+code, a command) alone on its own indented line, highlighted only on a terminal (`NO_COLOR` and `TERM=dumb` turn
+colour off; a file or pipe never gets escape codes). The installer reads `init --json` and `admin join-token --json`,
+never the human text. Go commands share `pkg/termout` (on `golang.org/x/term`, which the repository already uses, for
+terminal detection); the installer, a POSIX `sh` script, has the same three helpers. Agent-facing JSON is unchanged
+([24 Output](24-agent-interface.md#output)).
+
+Single-binary mode (`install.sh --mode binary`) installs systemd units (user or system) and needs an existing
+Postgres URL. A SQLite single-binary mode comes later ([11](11-data-model-and-keys.md#sqlite-later)).
+[deploy/README.md](../../deploy/README.md) describes both modes as built, and how to install a local build
+(`make dist`) before a release is published.
+
+### TLS and exposure
+
+- The gateway can terminate TLS itself with provided certificates (`kelso-gateway serve --tls-cert … --tls-key …`;
+  an ACME client renews them; built-in ACME is not built), or sit behind a reverse proxy that forwards to it. The
+  broker tunnel needs end-to-end TLS to the gateway (the broker pins it), so if a proxy terminates TLS for the API,
+  the tunnel listener must be passed through (SNI routing) or exposed separately
+  (`kelso-gateway serve --tunnel-listen … --tunnel-origin …`), and `kelso-gateway tls bind --cert …` records the
+  proxy's keys. The [gateway README](../../gateway/cmd/kelso-gateway/README.md#tls-and-exposure) has the three
+  setups.
+- Personal installs reachable only on a private network (VPN, tailnet) are supported. Passkeys need a stable
+  origin; the installer asks for it (`install.sh --origin`) and binds the passkeys to it.
+
+### A broker on another host
+
+Create a broker group in the web admin, copy the join token and run `kelso-broker join` on the target host. The broker
+dials out, so that host needs no inbound port. This is the same whether you run the gateway yourself or someone else
+does (P3, [03](03-deployment-and-topology.md#placements)).
+
+## Configuration
+
+- Process-level settings (listeners, database, key backend, limits) are flags with environment overrides
+  (`KELSO_*`); the [gateway README](../../gateway/cmd/kelso-gateway/README.md#environment) lists them. Secrets never
+  come from flags. A binary install keeps them in `etc/gateway/gateway.env` and `etc/broker/broker.env`, which
+  `kelso-gateway` and `kelso-broker` read on their own (deploy README, "Host commands without sourcing").
+- A secret setting given through the environment can instead be a file: `KELSO_DATABASE_URL_FILE` names a file
+  holding `KELSO_DATABASE_URL` (one line), and likewise `KELSO_MIGRATE_DATABASE_URL_FILE`, `KELSO_RECOVERY_KEY_FILE`
+  (which also takes the web admin's recovery key download as it is) and the broker's `KELSO_JOIN_TOKEN_FILE`.
+  Setting both forms is an error. Compose mounts these as secrets, so no secret is in a container's environment.
+- **The database connection is verified.** A Postgres on another host needs `sslmode=verify-full` in its URL; the
+  gateway refuses `disable`, `allow`, `prefer` (the driver's default), `require` and `verify-ca`, which let whoever is
+  on the path read or change what it stores. A Unix socket and loopback need no TLS. `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true`
+  turns the check off for a network nobody else can reach, as Compose's internal one.
+- Later: one YAML file per binary under the same environment overrides, with secrets as references only
+  (`file:`, `env:`, `keyring:`), and a check that validates the file and reports effective values with their
+  sources.
+- Runtime configuration (policies, connections, members) lives in the database and is changed through the API.
+- **Workspaces** ([29](29-workspaces-and-teams.md#the-identity-schema)): accounts live in a separate `identity`
+  schema reached by its own role the install's `<schema>_identity` with its own login, `KELSO_IDENTITY_DATABASE_URL`
+  (and `_FILE`). The installer creates the role and its secret like `kelso_app`'s; neither login may be a member of
+  the other's role, and the gateway refuses to start if one is.
+
+## Upgrades
+
+- **Versioning:** SemVer per release. Gateway, broker and screening service release together but are compatible
+  across one minor version in each direction (N-1 ↔ N), so rolling upgrades and brokers on laptops upgraded later
+  both work ([17](17-engineering-standards.md#versioning)).
+- **Database migrations:** forward-only, expand/contract. Release N adds new columns or tables and writes both
+  forms. Release N+1 drops the old ones. Migrations run as `kelso_owner` in one transaction under an advisory lock
+  on the database, so two gateways never migrate it at once. `kelso_owner` is not a superuser and has no BYPASSRLS,
+  so forced row-level security holds it to the workspace policy, and no workspace is set while migrating: a
+  migration that changes rows lifts `FORCE` on its tables for its own transaction and sets it again, and the
+  tests migrate as such an owner. `0001_init.sql` is the baseline, the whole schema of a fresh database; every change
+  after it is a new file. `kelso-gateway init` runs them when `KELSO_MIGRATE_DATABASE_URL` names the owner's URL; it is
+  idempotent, and a re-run of `install.sh` on an installed host runs it before restarting the services.
+- **Upgrade order:** brokers first, then the gateway side: database migrations → gateways (rolling, once more than
+  one instance is supported) → screening. A new broker works with the gateway one release behind, and brokers carry
+  their own manifests ([06](06-broker-protocol-and-grants.md)). A release that needs another order says so in the
+  [changelog](../../CHANGELOG.md) (e.g. gateways first when a write's lookups move to declared reads).
+  The broker on the gateway's own host is upgraded together with the gateway, by the installer's re-run. Later,
+  the gateway reports brokers outside the window as outdated and refuses tunnels from brokers two minors behind; R2
+  doesn't check broker versions.
+- **Rollback:** binaries can roll back one minor within the expand phase. Data-format changes that can't be rolled
+  back (e.g. a re-seal) are announced in release notes, with a backup first ([Backup and restore](#backup-and-restore)).
+  `install.sh` refuses a release older than the installed one unless `--allow-downgrade` is given.
+- **Origin and RP ID** are recorded once per install ([29](29-workspaces-and-teams.md#the-instance-record)); the
+  gateway refuses to start if its configuration differs from the record.
+- **Auto-update** is not built in. Package managers or orchestration do it; later the broker reports available
+  versions.
+
+## Backup and restore
+
+The design:
+
+| What | How | Notes |
+|---|---|---|
+| Postgres | a logical dump or the operator's PITR | ciphertext only for secrets, and the workspace keys wrapped by the root key |
+| Gateway key backend | `kelso-gateway keys export --to-recovery-key` | the keyring (identity and root keys) sealed to the recovery key (an X25519 key, HPKE as in `pkg/hpke`); `kelso-gateway keys restore` opens it into an empty state directory; store separately |
+| Broker store | an export sealed to a recovery key (later) | per broker host; or re-connect credentials instead |
+| Audit integrity | checkpoints + witness cosignatures (R3) | a restored database must verify against the last cosigned checkpoint; if it doesn't (restore from an older backup), the gateway starts in **read-only audit-gap mode** until an admin acknowledges the gap with step-up, which is logged (later, after the witnesses) |
+
+Later, a single gateway backup command produces the dump and the sealed keyring together; restore drills (R3) are
+part of the release checklist for the compose stack: a test restores a backup into a fresh stack and runs the
+conformance suite. Until then no backup or restore runs in the tests, and **the commands below have not been run
+by any test**: rehearse a restore on a spare host before you rely on one.
+
+### Backups in R2
+
+A gateway is its database, its keyring and the rest of its state directory. They are backed up apart, because the
+database and the state directory hold only ciphertext and public values, and the keyring opens them.
+
+1. **The database.** Dump it as a superuser, since row-level security is forced on every table (pg_dump refuses to
+   dump rows it can't see):
+   - compose, in the install directory (`~/kelso` by default): `docker compose exec -T postgres pg_dump -U postgres -Fc
+     kelso > kelso.dump`;
+   - binary install: `pg_dump -Fc` with a superuser of your Postgres, or its own PITR. As root through the
+     `postgres` user, let root's shell write the file: `runuser -u postgres -- pg_dump -Fc -d kelso > kelso.dump`.
+
+   Restore into an empty database whose roles exist (`kelso_owner`, `kelso_app`, `kelso_audit_ro`, created as
+   `deploy/compose/initdb/10-kelso-roles.sh` does), before the gateway first starts on it:
+   - compose: start only Postgres on a new volume (`docker compose up -d postgres`; its init script creates the
+     roles and the empty database), then `docker compose exec -T postgres pg_restore -U postgres -d kelso --exit-on-error
+     < kelso.dump` (pg_restore reads the dump from standard input; the file is on the host, not in the container);
+   - binary install: `pg_restore -U <superuser> -d kelso --exit-on-error < kelso.dump`, the dump on standard input:
+     run through the `postgres` user (`runuser -u postgres -- pg_restore …`), pg_restore can't open a file in root's
+     directories, but root's shell can.
+2. **The keyring**, sealed to the recovery key the owner saved from the web admin (or `recovery-key new` printed):
+   `kelso-gateway keys export --to-recovery-key --out FILE`. The file opens only with the recovery key; keep the
+   recovery key offline and apart from both the export and the dumps. In compose, write it into the gateway's volume
+   (the image's entrypoint is the gateway binary) and copy it out: `docker compose run --rm gateway keys export --to-recovery-key --out
+   /home/nonroot/keyring-DATE.json`, then `docker compose cp gateway:/home/nonroot/keyring-DATE.json .`; an export
+   is never overwritten, so give each one its own name.
+
+   **An export goes stale.** Workspace keys live in the database, wrapped by the keyring's root key
+   ([ADR-0046](../adr/0046-root-key-and-workspace-keys-in-the-database.md)), so a dump carries them; the keyring
+   changes only with `kelso-gateway keys rotate-root` (a new root version, the stored keys rewrapped under it; run it
+   with the gateway stopped, since a running gateway reads the keyring only at start) and
+   `kelso-gateway identity rotate`. A database dumped after either holds keys an older export can't open, and they
+   are lost for good on restore. So export the keyring again after every `keys rotate-root` and `identity rotate`,
+   and with every dump (exports are small). On restore, use an export never older than the dump: the newest, unless
+   `kelso-gateway keys prune-root` retired a root version since the dump; then the export made with the dump (see
+   [Rotating and pruning the root key](#rotating-and-pruning-the-root-key)).
+
+   Restore it into a state directory without a keyring, before the gateway first starts:
+   - binary install: `kelso-gateway keys restore --from FILE`, with the recovery key on standard input or in the
+     file `KELSO_RECOVERY_KEY_FILE` names (the file the web admin downloaded works as it is: the key is its one line
+     that isn't a `#` comment). The restored state directory gets `recovery.pub` back from that key, and
+     `kelso-gateway recovery-key show` then prints the fingerprint the saved key's file names;
+   - compose: read the recovery key into the shell's environment without echo (`read -rs KELSO_RECOVERY_KEY`, then
+     `export KELSO_RECOVERY_KEY`), then `docker compose run --rm -T -e KELSO_RECOVERY_KEY gateway keys restore --from
+     /dev/stdin < keyring-DATE.json` (`-e` with a name only passes the value from the environment, never on a
+     command line), and `unset KELSO_RECOVERY_KEY`.
+3. **The rest of the state directory** (`KELSO_STATE_DIR`; compose: the `gateway` volume, mounted at
+   `/home/nonroot`): `gateway.json` (workspace and origin), `identity-chain.json`, `tls-keys.json`, `recovery.pub` and
+   `audit-pins/` (the audit log's anchor, sealed under the workspace's data key). Copy it **without** `keyring.json`:
+   that file is the unsealed keyring, and a copy of it next to the dump defeats step 2. Copy it with every dump:
+   `identity rotate` changes `identity-chain.json`, and the pins move with every checkpoint. After `keys restore`,
+   copy these files back next to the restored keyring, owned by the gateway's user (compose: uid 65532; the image
+   has no shell, so use any image with `tar`, e.g. the pinned Postgres image, with the `gateway` volume mounted, and
+   `tar --numeric-owner` to keep the owner).
+4. **The broker's state directory** (`KELSO_BROKER_HOME`; compose: the `broker` volume; binary install:
+   `$DIR/broker`). It holds the broker's identity and keyring next to its encrypted store, so a copy opens every
+   credential on it: copy it only while the broker is stopped, encrypt the copy, and keep it as you keep the
+   credentials themselves. A copy restores the broker as it was: a credential set or a connection changed since must
+   be set again. Without a copy, join a new broker (`kelso-gateway admin join-token`, `kelso-broker join`) and set
+   the credentials again (`kelso-broker credential set`).
+5. **The install's own files.** Compose: `compose.yaml`, `.env`, `gateway.env`, `broker.env`, `secrets/` (the database passwords, the gateway's
+   URL and TLS key) and `ca/` in the install directory; binary install: `etc/gateway/` and `etc/broker/` under
+   `$DIR`. They hold secrets: keep them as you keep the broker's copy. A re-run of `install.sh` recreates what's
+   missing except the database passwords and the TLS key you gave it.
+
+### Rotating and pruning the root key
+
+The root key wraps every workspace's stored keys
+([ADR-0046](../adr/0046-root-key-and-workspace-keys-in-the-database.md)). Both commands change the keyring, so run
+them with the gateway stopped (it reads the keyring only at start), then start it, and make a new export. They take
+the keyring's writer lock (`keyring.json.lock` in the state directory), as `init`, `identity rotate` and
+`keys restore` do: a second command that changes the keyring waits for the first instead of writing a copy without
+its change.
+
+- `kelso-gateway keys rotate-root` makes a new root version, then rewraps the stored keys of **every** workspace in
+  the database under it (each key unwrapped with the version that wrapped it and wrapped again; the secrets, and so
+  every DEK, token, grant and checkpoint, are unchanged). The rotation is written before any key moves and each key
+  moves by a compare-and-set, so an interrupted run loses nothing: `keys rotate-root --rewrap-only` finishes it. A
+  workspace whose keys fail to rewrap is named and skipped; the run fails, and `--rewrap-only` finishes it once the
+  cause is fixed. The run ends by checking that no stored key is left under an older version.
+- `kelso-gateway keys prune-root --backup-retention 30d` retires old root versions from the keyring. It keeps the
+  current version, every version a stored key of any workspace is still wrapped under (disabled ones too; destroyed
+  ones hold nothing), and every older version for the retention after the last `keys rotate-root` confirmed that
+  every stored key had moved off it (its final check, recorded in `root-rewrapped.json` in the state directory),
+  since a dump taken before then may hold keys wrapped under it. Without that record (a keyring restored into a new
+  state directory), old versions are kept until `keys rotate-root --rewrap-only` makes one. The retention is
+  required: how long dumps are kept, `0` if none are. `--dry-run` says what it would retire and changes nothing.
+
+**The trade-off.** A retired version is gone from the keyring and from every export made after the prune. A dump
+taken while keys were wrapped under it then restores only with an export made before the prune: keep each export as
+long as the dumps taken with it. That is also what makes crypto-shredding reach old dumps: once the version is
+retired **and** the exports that hold it are deleted, a shredded workspace's keys in those dumps open with nothing.
+Until then they stay readable to whoever holds such a dump and such an export. The routine: rotate, wait out the
+retention, prune, export, and delete the exports older than the oldest dump you keep. The retention counts from the
+end of the rewrap: a rotation finished later with `--rewrap-only` starts it then.
+
+Across workspaces the commands read only which root version wraps how many keys of each workspace, through one
+database function (`kelso_root_key_usage`) that runs as the schema's owner; `kelso_app` still sees
+one workspace at a time everywhere else.
+
+Restore the database and the audit pins from the same point in time. The pins hold the last checkpoint the gateway
+signed: a database older than its pins makes the audit log report a rollback (`audit: ALARM` in the gateway's log)
+and sign no checkpoint until it extends the pinned one again. A CLI that verified a later checkpoint reports the same
+rollback in `kelso audit verify`; after a deliberate restore, `kelso audit reset` forgets that checkpoint. The
+read-only audit-gap mode and its acknowledgement come in R3.
+
+## Observability
+
+- **Logs:** structured JSON (`log/slog`) on standard error of `kelso-gateway serve`. No content, no argument values,
+  no secrets: method, route template, status, ids, durations. A log-scrubbing test plants canaries through every
+  route and checks every log line.
+- **Broker logs:** `kelso-broker run` logs text (`log/slog`, key=value) on standard error, at the level
+  `KELSO_BROKER_LOG_LEVEL` sets: `debug`, `info` (the default), `warn` or `error`. Each watch poll writes one
+  `watch: poll` line with `source`, `connection`, `kind`, `outcome` (`batch`, `empty`, `failed`, `refused`),
+  `requests`, `items` (new item versions found; the gateway turns them into events), `pages`, `gap`, `status`,
+  `code` (a refusal), `duration_ms`, `interval_s`, `next_due`, `failures` (consecutive, while backing off) and the
+  source's `state` and `reason` (`backoff`, `retry_after`, `poll_budget`, `unauthorized`, …). A poll that emitted a
+  batch or didn't work logs at info; an empty poll, most of them, at debug. A source leaving and regaining `ok` logs
+  `watch: source …` at warn and `watch: source ok` at info. The lines carry ids, counts, statuses and times only: no
+  credential, URL, watch argument or payload. `kelso-broker sources` shows the same per source from the running
+  broker (state, interval, next poll, last poll), as JSON.
+- **Broker state file:** one process at a time has it open: the running broker, or a local command when none runs. A
+  broker or command that finds it open logs one warning and waits until it is free, without a time limit; a stop signal
+  ends the wait. It doesn't wait behind a running broker: a command is answered by that broker over its control
+  socket, and a second `kelso-broker run` or a join fails. `kelso-broker status` never opens the file: without a
+  running broker it prints the broker's id, gateway and SAS with `"running": false`, and exits 0. The running broker
+  adds its release (`version`). To wait for a broker to be up, check for `"running": true`; after an upgrade check
+  `version` too, as the installer does: a broker that wasn't restarted answers with its old release.
+- **Broker response size:** a call's answer is at most the gateway's response size (`KELSO_MAX_RESPONSE_MIB`).
+  `KELSO_BROKER_MAX_RESPONSE_MIB` (or `kelso-broker run --max-response-mib`, 1 to 1024; unset by default) caps it on
+  the broker too: the smaller applies, and `kelso-broker run` logs the ceiling at start and at each connection
+  where it is below the gateway's.
+- **Broker request sizes:** the request body and headers a call may send are the gateway's settings
+  (`KELSO_MAX_BROKER_REQUEST_MIB`, `KELSO_MAX_HEADER_KIB`); the broker is told both and refuses more.
+  `KELSO_BROKER_MAX_REQUEST_MIB` (or `kelso-broker run --max-request-mib`, 1 to 64; unset by default) caps the body on
+  the broker too: the smaller applies. Each of the calls in flight (`max_inflight`, default 32) holds its body, so
+  set it where the broker's memory is small or the gateway is not trusted with it. Whatever the size, the bodies still
+  arriving take at most 64 MiB together: a call over that is refused as busy, to be sent again.
+- **Mail servers' answers:** three settings of the broker bound what a mail server can make it hold, bodies aside:
+  `KELSO_BROKER_MAIL_MAX_ANSWER_MIB` (8), `KELSO_BROKER_MAIL_MAX_NESTING` (100 levels of message parts) and
+  `KELSO_BROKER_MAIL_MAX_REPLY_KIB` (64, for a submission server's reply), or the `kelso-broker run` flags of the same
+  names ([32](32-mail.md#response-size)). Raise the first where a search of a very large folder fails with
+  `response_too_large`.
+- **Metrics** (later): OpenTelemetry metrics, exported via OTLP or a Prometheus endpoint on localhost: request rates
+  and latencies per route/op/connection, decisions by outcome, approvals by state and age, broker tunnels and
+  in-flight counts, grant refusals by code, screening latency and cache hit rate, rate-limit rejections, audit
+  append latency and checkpoint lag, witness cosignature lag.
+- **Traces** (later): OpenTelemetry traces across gateway → screening → broker (trace context in tunnel metadata).
+  Span attributes follow the same no-content rule.
+- **Health:** two unauthenticated endpoints outside `/v1`, for load balancers and orchestrators. Each answers a
+  status only (`{"status":"ok"}`, and for `/readyz` the check names with `ok` or `failing`), never a reason, a value
+  or workspace data:
+  - `/healthz`: the process is up (200);
+  - `/readyz`: the gateway can serve (200, else 503): `database` (Postgres answers within the deadline), `keys` (the
+    key backend answers with a current key of every purpose the workspace uses and of the gateway identity; the
+    local keyring answers from memory, so after start this fails only for disabled or missing keys) and `sequencer`
+    (no audit entry has waited more than 30 s for the audit sequencer, which runs every 50 ms), and `audit_outbox`,
+    which is advisory: it shows `failing` while an identity-side audit entry for the workspace is stuck (below,
+    Audit outbox) but leaves the gateway ready, since a stuck entry keeps a few people out, not everyone. The checks
+    run together under a 2 s deadline, and one evaluation answers every probe for a second, so probes can't load the
+    database. The database check takes a connection from the gateway's pool: a pool that stays saturated for the
+    whole deadline fails readiness, so give probes a failure threshold that tolerates a busy minute rather than one
+    missed probe. Why a check fails goes to the gateway's log, once per change (`not ready`, `ready again`). The
+    screening service joins the checks when it is its own process (R2b).
+
+  **Brokers are not a readiness check**, on purpose: brokers dial the gateway through the same
+  load balancer or proxy that consults `/readyz`, so a gateway that waited for a broker would never become ready to
+  receive one, and a missing broker fails only the connections it holds, whose calls answer
+  `broker_unavailable` (503). Brokers report health over the tunnel; `kelso brokers list` and the
+  admin's broker page show each broker's status, and `kelso connections list` and `kelso connections check` each
+  connection's. Alerts (below) cover a broker group that is offline.
+- **Versions:** `kelso-gateway version` prints the gateway's release; `kelso-broker version` prints the broker's
+  release, the source commit it was built from and the protocols it speaks to a gateway
+  (`protocol tunnel 1, watch 1, file N`: the tunnel's major version and the watch and file protocols it announces in
+  its Hello). Neither needs the state directory or a running service, so a binary can be checked before it is
+  installed. From an owner's CLI, `kelso brokers list` shows each connected broker's release (VERSION).
+- **Alerts** (R3, shipped as Prometheus rules): broker group offline, credential failing or expiring, approval
+  backlog age, checkpoint not cosigned for > 1 h, audit verify failure, key backend errors.
+
+## Rate limits and budgets
+
+| Layer | Key | Default | Notes |
+|---|---|---|---|
+| Unauthenticated | client address ([behind a proxy](03-deployment-and-topology.md#client-addresses-behind-a-proxy)) | 20 auth failures/min → 429 for the minute; valid tokens still pass | log rows capped at 60/min, the rest counted |
+| Body size | caller | 64 KiB before authentication, 2 MiB after | [Request limits](#request-limits) |
+| Device sign-ins | DPoP key (client address without one) | 3 open, 5 a minute; 200 open in the workspace | at the workspace's limit a new one replaces the oldest undecided one of the busiest client network ([05](05-identity-and-tokens.md#authorization-server)) |
+| Principal | token family | 20 req/s burst 50 | per level; `top` lower |
+| Connection | (connection, rate group) | from the connector manifest | debt-based token bucket; **interactive vs background priority**: background (monitor, bots) gets ≤ 50 % of refill and queues behind interactive; resumes 10 s after a service 429 cool-down ends; a request of an approved run is held for its token (up to 20 s, within its deadline) and takes it ahead of time, so what comes after waits behind it ([06 Held requests](06-broker-protocol-and-grants.md#held-requests)); other calls are refused with the wait |
+| Service feedback | connection | — | a service 429 sets a cool-down for the group; `Retry-After` honoured |
+| Workspace | workspace | unlimited | a limit set per workspace protects a shared gateway |
+| Broker | broker | ceiling `rate` and `concurrency` | protects small hosts |
+| Approvals | principal (requester leaf) | 20 pending, the workspace setting `pending_approvals_per_principal` ([08](08-approvals.md#state-machine) rule 4) | `too_many_pending`, naming the setting |
+| Screening | workspace | CPU-seconds per minute | overflow → `unscreened` (tainted), never blocking reads |
+
+Responses carry `RateLimit-Policy` and `RateLimit` headers (IETF HTTPAPI draft) and `retry_after` in errors.
+Limits are enforced per gateway instance with connection affinity (requests for one connection prefer the instance
+holding its broker tunnel).
+
+### Request limits
+
+What a request may cost the gateway before and after it knows who sends it. Each limit is one `serve` setting
+([gateway README](../../gateway/cmd/kelso-gateway/README.md#environment)), the same on every surface (the API, the web
+admin, the MCP endpoint, the tunnel). They hold for every request a listener takes, also one that no route serves.
+
+| Limit | Setting | Default |
+|---|---|---|
+| a body before its caller is authenticated | `KELSO_MAX_PUBLIC_REQUEST_KIB` | 64 KiB |
+| a body of an authenticated caller | `KELSO_MAX_REQUEST_MIB` | 2 MiB |
+| the time a body may take to arrive | `KELSO_REQUEST_BODY_TIMEOUT` | 30 s |
+| bodies of unauthenticated callers arriving at once | `KELSO_MAX_PENDING_REQUESTS` | 1024 |
+| request headers, to the gateway and to a service | `KELSO_MAX_HEADER_KIB` | 64 KiB |
+| a body a call sends to a service | `KELSO_MAX_BROKER_REQUEST_MIB` | 10 MiB |
+
+- A longer body than the first limit is read on only after the caller's credential verified; the part before counts
+  against the second. The MCP endpoint authenticates before it reads any body.
+- The time covers the whole body, so sending a byte now and then doesn't extend it. It ends when the body has arrived: a
+  long poll or a stream of events isn't cut by it.
+- At the limit of bodies arriving at once, the oldest one of the busiest client network is cut (`rate_limited`) and the
+  new one is taken, so slow senders make room for others and can't keep them out. The busiest network is the /24 (IPv6:
+  /48) with the most, and inside it the address (IPv6: the /56, then the /64) with the most: a flood displaces itself,
+  also one from the many networks of one IPv6 customer. A flood with an entry or two in each of many /24s or /48s isn't
+  told from real clients, and needs no more than one provider's address range. It displaces others: first those of a
+  network with several entries, such as an office, then the oldest. The same holds for device sign-ins. What is lost is
+  a request or a sign-in still waiting for its decision, never a session or an approved sign-in.
+- **Connections** have no limit of their own. A connection ends when its headers (10 s), a body or the next request (2 min)
+  don't arrive in time, but a client can open many, and one that doesn't read its answers keeps its own. Limit
+  connections per address, and in all, in the proxy or firewall in front of a gateway that is open to the internet.
+- A staged file streams to its broker with limits of its own ([25](25-files.md)), and a broker's session is one
+  stream that stays open: these limits end for it once the broker's certificate is verified and the broker is active.
+
+## Refresh retries
+
+The refresh grace ([05](05-identity-and-tokens.md); `tokens.Config.RefreshGrace`, 30 s) lets a client that lost a
+refresh response retry the token it just rotated, with the same client and DPoP key, and get the same pair. The
+answer is kept only in the memory of the instance that rotated the token:
+
+- **Several instances.** A retry that reaches another instance (no sticky routing for the token endpoint, or the
+  first instance restarted) finds no answer there and is treated as reuse: the family is revoked and the client
+  signs in again, as without the grace. Route `/oauth2/token` with affinity per client where retries matter, or
+  accept the occasional sign-in.
+- **Apps.** An app authenticates at the token endpoint with a client assertion (`private_key_jwt`) whose `jti` is
+  spent by the first request. Its retry must carry a fresh assertion; one that resends the old assertion is
+  refused as `invalid_client` before the grace is consulted, and the family stays alive.
+- A retry after the client already redeemed the successor, after the window, or with another key or client is
+  reuse and revokes the family.
+
+### Rotating signing keys
+
+The gateway rotates the workspace's signing keys on their schedule (token keys every 90 days, grant keys every 30, log
+keys yearly) and disables rotated-out keys when their overlap ends, both in its minute sweep, and audits each
+rotation (`key.rotated`). `kelso-gateway keys rotate-signing --purpose token-sign|grant-sign|log-sign|all` rotates
+on demand while the gateway runs; `--overlap 2h` lengthens the time the previous key keeps verifying (never below the
+life of what it signs), and `--revoke-previous` cuts it to nothing after a compromise
+([runbook](../security/host-compromise.md), [ADR-0047](../adr/0047-signing-keys-behind-a-signer.md)). The gateway
+identity key rotates only with `kelso-gateway identity rotate`.
+
+### Audit outbox
+
+Changes on the identity side (a passkey registered, a recovery, a sign-in or sign-out, a passkey removed) reach the
+workspace logs through the audit outbox: the change writes its entries in its own transaction, and the gateway
+appends them right after the commit, then again every 30 s until each is in its workspace's log. A pass keeps a
+workspace's entries in order and stops at its first failure, except `passkey.registered`, which goes past it; the
+delivery right after a commit doesn't wait for older stuck entries either, so an entry can land after later ones.
+
+While a passkey's `passkey.registered` for a workspace waits, the passkey can't be used there: sign-in and step-up
+answer `transient` ("can't be used here until the workspace's audit log records it"), not counted as failed
+attempts. Normally that lasts until the next pass. An entry older than five minutes whose delivery has failed at
+least once is **stuck** (an age, not a count: every gateway's pass, the delivery after a commit and `--deliver` each
+count an attempt): the gateway logs `audit outbox: entry stuck` at error level with the entry's id, workspace, event
+and error (again every five minutes), and `/readyz` shows `audit_outbox` failing.
+
+Remedy, on the gateway host:
+
+1. `kelso-gateway admin audit-outbox` lists the pending entries, oldest first (the first 500, and how many more
+   wait), with their attempts and last error (`--json` for scripts).
+2. Fix the cause the error names (the workspace database, a full disk), then
+   `kelso-gateway admin audit-outbox --deliver` delivers them now; the running gateway also retries every 30 s.
+3. An entry that can never be delivered (a bug, a workspace that is gone) is removed with
+   `kelso-gateway admin audit-outbox --drop ID` (asks; `--yes` for scripts). The drop is audited as
+   `audit_outbox.dropped` in the gateway's workspace log, with who dropped it (`by`: the host and its OS user) and
+   what was dropped: the stored entry, its SHA-256 (kept if the log shortens a long entry) and its user, passkey and
+   session; the workspace's later entries then go through. Remove outbox rows only with this command: a login of the
+   identity role could delete them directly, unaudited, as host access can do anything. Don't drop a stuck
+   `passkey.registered`: its passkey would then be usable without its registration in the log, and approvals it
+   decides couldn't be verified offline. Remove that passkey instead (its owner signs in with another passkey, or an
+   enrol code recovers the account), then drop the entry.
+
+## Security operations
+
+- `SECURITY.md` with a reporting address, PGP key and `security.txt`. 90-day disclosure by default. R2's
+  `SECURITY.md` points to the repository's private reporting; the address, key and `security.txt` come with the
+  first release.
+- Numbered public security bulletins, from the first release.
+- Key compromise runbooks: grant key, token key, audit key, broker, workspace KEK. Each lists the commands, the
+  order and what to check afterwards (with the external audit, R3). The first is
+  [Runbook: gateway host compromised](../security/host-compromise.md), which covers every key on the host. The
+  pieces: `kelso-gateway keys rotate-root` for the root key, `kelso-gateway identity rotate` for the identity key,
+  `kelso-gateway keys rotate-signing --purpose all --revoke-previous` for the token, grant and log keys
+  ([ADR-0047](../adr/0047-signing-keys-behind-a-signer.md)), `kelso brokers list` and the admin's revoke for a
+  broker, `kelso-gateway keys rotate-mac` and `keys rotate-workspace` for the MAC and data keys, with
+  `keys rewrap status` for the re-wrap job ([ADR-0053](../adr/0053-mac-and-data-key-rotation.md)), and
+  `kelso-broker trust revoke-key` then `kelso-broker join --rejoin` on a broker.
+- A host check (R3) for file permissions, TLS, key backend reachability, RLS enabled and forced on every table, the
+  app role not owning tables, clock skew, audit verify, witness freshness and broker versions. Until then
+  `/readyz` covers the database, the keys and the sequencer, `kelso audit verify` the log, and `store.Open` refuses
+  to start with a role that row-level security doesn't bind.

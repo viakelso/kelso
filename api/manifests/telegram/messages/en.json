@@ -1,0 +1,58 @@
+{
+  "telegram.bot.get": {
+    "label": "See the connected bot",
+    "description": "Read the bot the connection runs as."
+  },
+  "telegram.bot.membership.list": {
+    "label": "See the bot's chat changes",
+    "description": "Look at the waiting changes of the chats the bot was added to or removed from."
+  },
+  "telegram.chat.admin.list": {
+    "label": "Read chats",
+    "description": "Read a chat's details, admins and the bot's membership."
+  },
+  "telegram.chat.get": {
+    "label": "Read chats",
+    "description": "Read a chat's details, admins and the bot's membership."
+  },
+  "telegram.chat.membership.get": {
+    "label": "Read chats",
+    "description": "Read a chat's details, admins and the bot's membership."
+  },
+  "telegram.document.send": {
+    "label": "Send files",
+    "description": "Send a staged file to a chat as a document."
+  },
+  "telegram.file.download": {
+    "label": "Download files",
+    "description": "Read and download the files sent in chats."
+  },
+  "telegram.file.get": {
+    "label": "Download files",
+    "description": "Read and download the files sent in chats."
+  },
+  "telegram.media.group.send": {
+    "label": "Send albums",
+    "description": "Send several files you staged to a chat as one album."
+  },
+  "telegram.message.react": {
+    "label": "React to messages",
+    "description": "Add an emoji reaction to a message."
+  },
+  "telegram.message.reply": {
+    "label": "Send messages",
+    "description": "Send a message to a chat, or reply to one."
+  },
+  "telegram.message.send": {
+    "label": "Send messages",
+    "description": "Send a message to a chat, or reply to one."
+  },
+  "telegram.message.update": {
+    "label": "Edit the bot's messages",
+    "description": "Edit a message the bot sent; the chat sees the change."
+  },
+  "telegram.update.list": {
+    "label": "Read new messages",
+    "description": "Look at the messages waiting for the bot."
+  }
+}

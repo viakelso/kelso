@@ -1,0 +1,82 @@
+{
+  "args": {
+    "name": "site",
+    "number": 20,
+    "owner": "kelso-test"
+  },
+  "input": {
+    "name": "site",
+    "number": 20,
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.sub_issue.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "incomplete": [
+        "withheld"
+      ],
+      "items": [
+        {
+          "author": "kelso-other",
+          "comments": 0,
+          "id": 8800121,
+          "kind": "issue",
+          "labels": [],
+          "number": 21,
+          "parent": {
+            "number": 20,
+            "repo": "kelso-test/site"
+          },
+          "repo": "kelso-test/site",
+          "state": "open",
+          "title": "Compress hero images",
+          "updated_at": "2026-01-15T09:30:00Z"
+        },
+        {
+          "author": "kelso-other",
+          "comments": 0,
+          "id": 8800122,
+          "kind": "issue",
+          "labels": [],
+          "number": 22,
+          "parent": {
+            "number": 20,
+            "repo": "kelso-test/site"
+          },
+          "repo": "kelso-test/site",
+          "state": "closed",
+          "title": "Set cache headers",
+          "updated_at": "2026-01-15T09:30:00Z"
+        }
+      ],
+      "omitted": 1
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/issues/20/sub_issues?per_page=100"
+    }
+  ],
+  "summary": "List sub-issues of kelso-test/site#20",
+  "targets": {
+    "name": [
+      "site"
+    ],
+    "number": [
+      "20"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/site"
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "description": "Join token form (06 Registration; OpenAPI JoinToken.token; tunnel.proto RegisterRequest.join_token). A token is \"kelso_join_\" + <id> + \"_\" + <secret>, where <id> is the join token id without its \"join_\" prefix ([A-Za-z0-9]+, no \"_\"). The join token id the SAS covers is \"join_\" + <id>. Items with \"error\" must be refused.",
+  "vectors": [
+    {"name": "gateway id form", "token": "kelso_join_b3n7qkx2ma4fz6lw5ptcdr2yhe_Zq8vT1xK0aR3mN7pL2sW9eYc", "join_token_id": "join_b3n7qkx2ma4fz6lw5ptcdr2yhe"},
+    {"name": "secret with underscores", "token": "kelso_join_b3n7qkx2ma4fz6lw5ptcdr2yhe_a_b_c", "join_token_id": "join_b3n7qkx2ma4fz6lw5ptcdr2yhe"},
+    {"name": "short id", "token": "kelso_join_1_secret", "join_token_id": "join_1"},
+    {"name": "no prefix", "token": "join_b3n7qkx2ma4fz6lw5ptcdr2yhe_secret", "error": "malformed"},
+    {"name": "no secret", "token": "kelso_join_b3n7qkx2ma4fz6lw5ptcdr2yhe_", "error": "malformed"},
+    {"name": "no separator", "token": "kelso_join_b3n7qkx2ma4fz6lw5ptcdr2yhe", "error": "malformed"},
+    {"name": "empty id", "token": "kelso_join__secret", "error": "malformed"},
+    {"name": "id with a dash", "token": "kelso_join_b3n7-qkx2_secret", "error": "malformed"}
+  ]
+}

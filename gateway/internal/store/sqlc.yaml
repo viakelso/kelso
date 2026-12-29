@@ -1,0 +1,61 @@
+# sqlc configuration for the gateway store (11 Tables). Run through `make generate`. Each queries/<area>.sql generates
+# <area>.sql.go. The shared generated files (db.go, models.go, querier.go) are never hand-merged: whoever merges runs
+# `make generate` and commits the result.
+version: "2"
+sql:
+  - engine: postgresql
+    schema: migrations
+    queries: queries
+    gen:
+      go:
+        package: store
+        out: .
+        sql_package: pgx/v5
+        emit_interface: true
+        emit_json_tags: false
+        emit_pointers_for_null_types: true
+        emit_empty_slices: true
+        query_parameter_limit: 4
+        overrides:
+          - db_type: timestamptz
+            go_type: time.Time
+          - db_type: timestamptz
+            nullable: true
+            go_type:
+              type: time.Time
+              pointer: true
+          - db_type: jsonb
+            go_type: encoding/json.RawMessage
+          - db_type: jsonb
+            nullable: true
+            go_type: encoding/json.RawMessage
+  # The identity schema (29 The identity schema): its own package, so its queries can't run inside
+  # WithWorkspace, and sqlguard confines identitydb.Queries to Identity.WithIdentity. The migrations hold the workspace
+  # tables too, so only the structs these queries use are generated.
+  - engine: postgresql
+    schema: migrations
+    queries: queries/identity
+    gen:
+      go:
+        package: identitydb
+        out: identitydb
+        omit_unused_structs: true
+        sql_package: pgx/v5
+        emit_interface: true
+        emit_json_tags: false
+        emit_pointers_for_null_types: true
+        emit_empty_slices: true
+        query_parameter_limit: 4
+        overrides:
+          - db_type: timestamptz
+            go_type: time.Time
+          - db_type: timestamptz
+            nullable: true
+            go_type:
+              type: time.Time
+              pointer: true
+          - db_type: jsonb
+            go_type: encoding/json.RawMessage
+          - db_type: jsonb
+            nullable: true
+            go_type: encoding/json.RawMessage

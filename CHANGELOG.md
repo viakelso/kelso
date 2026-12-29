@@ -1,0 +1,57 @@
+# Changelog
+
+What changed for people who install kelso, write policies for it or build on its API. Versions follow
+[semantic versioning](https://semver.org/); before 1.0 a minor version may break something, and says so here. What may
+change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md).
+
+## Unreleased
+
+This will be the first public release. **There is no upgrade path from an install made before it:** install afresh.
+
+### Services
+
+- Connectors for Atlassian (Jira and Confluence Cloud), GitHub, GitLab, Google (Gmail and Calendar), Linear, mail over
+  IMAP and SMTP, Mattermost, Notion, Slack and Telegram.
+- Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
+  before they are sent; and a service's own MCP tools through kelso, where it has them.
+- Several accounts per service. A call that doesn't name one never picks silently between them.
+- Files: downloads and staged uploads, with size limits and a check of what is sent against what was approved.
+- Lists say when they are not complete, and why. A write the service didn't confirm ends as `unknown_outcome`, never as
+  an error that invites a second try.
+- Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
+  events from durable queues, by long-poll or server-sent events.
+- Slack and Mattermost watches report edits, deletions and reactions, added and removed. Slack's come only over Socket
+  Mode and need the `reactions:read` scope for reactions; the setup guides say what is lost when a stream is down.
+
+### Control
+
+- The gateway decides, and never holds a service credential; a separate broker holds it and makes the call.
+- Agent permissions by category (read, write, outward, high-risk), per service and per action, and a policy language
+  with conditions for what they don't cover.
+- Approvals in the web admin or the CLI, confirmed with a passkey or a fresh sign-in at the workspace's identity
+  provider; approving in bulk; notifications through Telegram, ntfy or a signed webhook.
+- Content filters that remove secrets, one-time codes and sign-in links, and hold back sign-in mail; data rules for
+  what else to mask; release of a withheld value as an approval.
+- Taint: after reading untrusted content, an agent's outward writes can be held for approval.
+- A hash-chained audit log with signed checkpoints, which the CLI and the web admin verify, and signed receipts from
+  each broker.
+
+### People and apps
+
+- Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or
+  the workspace's own OpenID Connect provider.
+- Registered apps that act for a person after consent. A person can let an app use the connections they add later, add
+  a connection from a link in the app, and let the app sign approvals for them.
+- `Idempotency-Key` on writes, watches and subscriptions, with a lookup of what became of a request.
+- A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
+  profiles.
+- A public REST API and a Go SDK.
+
+### Operating it
+
+- Install with Docker Compose or as binaries with systemd; limits, retention, request and response sizes are settings.
+- A Postgres on another host must present a verified certificate (`sslmode=verify-full`), unless
+  `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true` says the network is private.
+- The installer never installs a downloaded release unverified: `--insecure-skip-verify` takes only a `file://` release.
+- Support for a proxy that passes the client's address with the PROXY protocol.
+- Reproducible builds, signed releases, and rotation of the signing, encryption and MAC keys.

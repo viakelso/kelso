@@ -1,0 +1,16 @@
+{
+  "args": {
+    "involvement": "mentioned"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "involvement mentioned needs Jira Cloud: Data Center has no search for mentions"
+  },
+  "input": {
+    "involvement": "mentioned"
+  },
+  "op": "atlassian.jira.issue.search@1",
+  "requests": [],
+  "summary": "Search Jira issues (project –, involvement mentioned): \"–\""
+}

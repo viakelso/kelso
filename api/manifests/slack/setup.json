@@ -1,0 +1,388 @@
+{
+  "connector": "slack",
+  "variants": [
+    {
+      "after": "Slack shows the app's permissions for your workspace and returns here. The connection then shows the workspace as its account and its health turns ok; until the app is invited to a channel, channel calls answer not_in_channel.",
+      "secret": {
+        "asks": "the Client Secret of your Slack app (its Client ID goes in --client-id)",
+        "link": {
+          "label": "api.slack.com/apps",
+          "url": "https://api.slack.com/apps"
+        },
+        "where": "your app > Basic Information > App Credentials > Client Secret"
+      },
+      "steps": [
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Open your Slack apps and choose Create New App, then From scratch. Name it (the name shows in Slack) and pick the workspace to connect."
+        },
+        {
+          "show": "callback",
+          "text": "In the app, open OAuth & Permissions. Under Redirect URLs choose Add New Redirect URL, paste this gateway's callback URL exactly, then Save URLs."
+        },
+        {
+          "show": "scopes",
+          "text": "On the same page, under Scopes > Bot Token Scopes, add each of these scopes (they are what the connector's operations need)."
+        },
+        {
+          "text": "Open Basic Information. Under App Credentials, copy the Client ID, and choose Show to copy the Client Secret."
+        },
+        {
+          "show": "app_secret_command",
+          "text": "Enter the Client ID and the Client Secret in the form below, which seals them in this browser to the broker. Or set them on the broker host with this command, putting the Client ID in place of CLIENT_ID and pasting the secret when it asks; that is stricter, because the secret never passes through this page."
+        },
+        {
+          "text": "Choose Test the sign-in below and allow the app in your workspace. Then invite the app to each channel it should read or post in (in the channel, type /invite @ and the app's name)."
+        },
+        {
+          "text": "Optional, for real time: watches of a channel read its history every 30 seconds, so new messages arrive within 30 s. Real time needs the stream credential: in the app, turn Socket Mode on; under Basic Information, App-Level Tokens, generate a token with the connections:write scope (it starts with xapp-); under Event Subscriptions, Subscribe to bot events, add message.channels and message.groups and reinstall the app. Then set the app-level token on the broker host with kelso-broker credential set --connection CONNECTION_ID --slot stream, putting this connection's id in place of CONNECTION_ID (the token on standard input). New messages then arrive within about a second, and replies inside threads are reported too (only while the stream is up). Connections of one Slack app may each hold its app-level token: Slack sends each event to only one socket of the app, so the broker opens one socket for the app and the other connections share it. Slack names one installation of the app for each event, and a message goes over the socket only to the connection it names (for a channel the bot is in, usually the bot): another connection watching the same channel, such as a sign-in as yourself, gets it from its polling within 30 seconds. Direct messages are not watched here (Sign in as yourself does), and a group DM needs the mpim:history scope and the message.mpim event, which this setup doesn't ask for. Edits, deletions and reactions (slack.message.changed, slack.message.reacted) come over the stream only, never by polling: the message events above carry edits and deletions; for reactions add the bot events reaction_added and reaction_removed too, which need the reactions:read scope (the scopes above include it; a connection made before manifest 1.26.0 lacks it: reinstall the app)."
+        },
+        {
+          "text": "Watches assume the app is an internal app, built for this workspace and not distributed: Slack lets such apps read a channel's history about 50 times a minute, which keeps up to 10 watched channels within 30 s without the stream. That budget belongs to the Slack app in this workspace, not to the connection: connections sharing one app share the 10. A distributed app may read history only once a minute and can't keep that latency."
+        },
+        {
+          "text": "Files: downloads (slack.file.download) need the files:read scope, which the scopes above include (a connection made before manifest 1.3.0 lacks it: reinstall the app, or for a pasted token add files:read to its app and reinstall it, otherwise downloads answer missing_scope), and are off until the broker host's operator turns them on for this connection (kelso-broker ceiling apply with files: read). Slack-hosted files are fetched from files.slack.com with this connection's token, as Slack documents (checked 2026-12); files another app added from elsewhere (remote files) are refused, and the token is never sent to their hosts. Uploads (slack.file.upload) need the files:write scope, which the scopes above include too (a connection made before manifest 1.17.0 lacks it: reinstall the app, or for a pasted token add files:write to its app and reinstall it), and files: allow in the ceiling; the bytes go to Slack's signed upload URL on files.slack.com without the token."
+        }
+      ],
+      "title": "As a bot: sign in with your own Slack app",
+      "troubleshooting": [
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack showed its own error page and never came back here. redirect_uri did not match any configured URIs means the app's Redirect URLs don't hold this gateway's callback URL: add it under OAuth & Permissions and choose Save URLs. Invalid permissions requested means the app lacks a scope: add the scopes shown in step 1 under Bot Token Scopes.",
+          "when": "no_return"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack says the redirect URL is not one of the app's. Under OAuth & Permissions, Redirect URLs, add this gateway's callback URL exactly, choose Save URLs, and start the sign-in again.",
+          "when": "redirect_uri_mismatch"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack refused the code because the redirect URL differs from the sign-in's (bad_redirect_uri). Keep this gateway's callback URL among the app's Redirect URLs exactly as shown in step 1.",
+          "when": "oauth_redirect_mismatch"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack refused the app's credentials (invalid_client_id or bad_client_secret). Under Basic Information, App Credentials, copy the Client ID and the Client Secret again (regenerate the secret if it was rotated) and enter them in step 2.",
+          "when": "oauth_client_rejected"
+        },
+        {
+          "text": "The service did not accept the authorization code: it expired (sign-in answers are good for a few minutes), it was used already, or it was issued to another sign-in. Start the sign-in again and finish it in one go.",
+          "when": "oauth_code_rejected"
+        },
+        {
+          "text": "You chose Cancel on Slack's page, or a workspace administrator must approve the app first (Slack then says it sent a request). Start the sign-in again once it is approved.",
+          "when": "access_denied"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack refused a scope: the app doesn't list it. Add each scope shown in step 1 under OAuth & Permissions, Bot Token Scopes, then start the sign-in again.",
+          "when": "invalid_scope"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack granted fewer scopes than the connector asked for, so the operations that need them answer missing_scope. Add the scopes shown in step 1 under Bot Token Scopes, then start the sign-in again to reinstall the app.",
+          "when": "scopes_missing"
+        }
+      ],
+      "variant": "oauth_app"
+    },
+    {
+      "after": "The broker checks the token with Slack's auth.test and the connection shows the workspace as its account. If a scope is missing, the call that needs it answers missing_scope: add the scope, reinstall the app and paste the new token.",
+      "secret": {
+        "asks": "a Slack bot token (xoxb-…) or user token (xoxp-…)",
+        "link": {
+          "label": "api.slack.com/apps",
+          "url": "https://api.slack.com/apps"
+        },
+        "where": "your app > OAuth & Permissions > Bot User OAuth Token"
+      },
+      "steps": [
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Create a Slack app as above (Create New App, From scratch) at your Slack apps."
+        },
+        {
+          "show": "scopes",
+          "text": "In OAuth & Permissions, under Scopes > Bot Token Scopes, add each of these scopes."
+        },
+        {
+          "text": "At the top of OAuth & Permissions choose Install to Workspace and allow it. Copy the Bot User OAuth Token; it starts with xoxb-. (A user token, xoxp-, works too, and acts as you rather than as the app.)"
+        },
+        {
+          "show": "token_command",
+          "text": "Paste the token below, or set it on the broker host with this command (the token on standard input), which is safer."
+        },
+        {
+          "text": "Invite the app to each channel it should read or post in (in the channel, type /invite @ and the app's name)."
+        },
+        {
+          "text": "Optional, for real time: watches of a channel read its history every 30 seconds, so new messages arrive within 30 s. Real time needs the stream credential: turn Socket Mode on in the app, generate an app-level token with the connections:write scope under Basic Information, App-Level Tokens (it starts with xapp-), subscribe to the bot events message.channels and message.groups under Event Subscriptions, and reinstall. Set the app-level token with the command above, adding --slot stream. New messages then arrive within about a second, and replies inside threads are reported too (only while the stream is up). Connections of one Slack app may each hold its app-level token: Slack sends each event to only one socket of the app, so the broker opens one socket for the app and the other connections share it. Slack names one installation of the app for each event, and a message goes over the socket only to the connection it names (for a channel the bot is in, usually the bot): another connection watching the same channel, such as a sign-in as yourself, gets it from its polling within 30 seconds. Direct messages are not watched with a bot token, and a group DM needs the mpim:history scope and the message.mpim event, which this setup doesn't ask for. Edits, deletions and reactions (slack.message.changed, slack.message.reacted) come over the stream only, never by polling: the message events above carry edits and deletions; for reactions add the bot events reaction_added and reaction_removed too, which need the reactions:read scope (the scopes above include it; a connection made before manifest 1.26.0 lacks it: reinstall the app)."
+        },
+        {
+          "text": "Files: downloads (slack.file.download) need the files:read scope, which the scopes above include (a connection made before manifest 1.3.0 lacks it: reinstall the app, or for a pasted token add files:read to its app and reinstall it, otherwise downloads answer missing_scope), and are off until the broker host's operator turns them on for this connection (kelso-broker ceiling apply with files: read). Slack-hosted files are fetched from files.slack.com with this connection's token, as Slack documents (checked 2026-12); files another app added from elsewhere (remote files) are refused, and the token is never sent to their hosts. Uploads (slack.file.upload) need the files:write scope, which the scopes above include too (a connection made before manifest 1.17.0 lacks it: reinstall the app, or for a pasted token add files:write to its app and reinstall it), and files: allow in the ceiling; the bytes go to Slack's signed upload URL on files.slack.com without the token."
+        }
+      ],
+      "title": "As a bot: paste a Slack bot token",
+      "variant": "token"
+    },
+    {
+      "after": "Slack shows the permissions the app asks for on your behalf and returns here. The connection then shows the workspace and your user as its account.",
+      "secret": {
+        "asks": "the Client Secret of your Slack app (its Client ID goes in --client-id)",
+        "link": {
+          "label": "api.slack.com/apps",
+          "url": "https://api.slack.com/apps"
+        },
+        "where": "your app > Basic Information > App Credentials > Client Secret"
+      },
+      "steps": [
+        {
+          "text": "This variant asks only for read scopes: your direct messages and group DMs, channels you can read, search over what you can see, the messages you reacted to, and watches of your direct messages and threads. The scopes: channels:read, groups:read, im:read and mpim:read list conversations; channels:history, groups:history, im:history and mpim:history read them; search:read searches; reactions:read lists your reactions; users:read reads names. Slack adds every user scope this app was ever granted for you to each new token: if you once signed in with the read and write variant, the broker refuses the token this variant brings back (it would hold write scopes). Then revoke the app's access in Slack (your profile, Apps) and sign in again. What a caller may do is still bounded by the connection's ceiling, which is what enforces read only."
+        },
+        {
+          "text": "Keep this connection personal. The token is yours: whoever can use the connection reads your direct messages and acts as you. Don't share it with a team or other members; each person connects their own account."
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Open your Slack apps and choose Create New App, then From scratch. Name it and pick the workspace to connect. (The same app can also serve Sign in with your own Slack app.)"
+        },
+        {
+          "show": "callback",
+          "text": "In the app, open OAuth & Permissions. Under Redirect URLs choose Add New Redirect URL, paste this gateway's callback URL exactly, then Save URLs."
+        },
+        {
+          "show": "scopes",
+          "text": "On the same page, under Scopes > User Token Scopes (not Bot Token Scopes), add each of these scopes."
+        },
+        {
+          "text": "Open Basic Information. Under App Credentials, copy the Client ID, and choose Show to copy the Client Secret."
+        },
+        {
+          "show": "app_secret_command",
+          "text": "Set the Client ID and the Client Secret on the broker host with this command, putting the Client ID in place of CLIENT_ID and pasting the secret when it asks."
+        },
+        {
+          "text": "Start the sign-in with this kind of sign-in chosen: in the admin's setup wizard, Test the sign-in; from the CLI, kelso connections oauth CONNECTION_ID --variant oauth_user_read; or on the broker host, kelso-broker oauth start --connection CONNECTION_ID --variant oauth_user_read; and open the address it prints. Allow the app to read as you. The broker keeps only the user token (xoxp-) from Slack's answer; a bot token in the same answer is neither stored nor logged."
+        },
+        {
+          "text": "Direct messages are watched by polling: every 30 seconds the broker lists your direct conversations, searches for recent direct messages to you (to:me, newest first) and reads up to 4 conversations. Those with a message the watch hasn't delivered yet are read first (up to 3 a poll), so a message someone sends you arrives within 30 to 60 seconds once Slack's search index has it, however many direct conversations you have. The rest of the reads take turns in id order, so every conversation is still read: with n direct conversations each one in turn every n / 4 polls at best, about 13 minutes for 100 and over 2 hours for 1000 (Slack lists every direct conversation you ever had, closed ones and ones with bots included). Turns alone carry what the search doesn't find: messages you sent yourself, messages Slack hasn't indexed yet, and everything while the search is refused or rate-limited (Slack allows about 20 searches a minute) or the connection's ceiling doesn't allow slack.search.messages for the watch. The broker reads at most the first 1000 conversations that Slack lists, in Slack's order: with more, the rest are never read, and every poll reports a gap while that lasts. A conversation whose history can't be read (a page too large, for one) is skipped with a gap until its next turn; the others go on. Each poll is one listing, one search and one history read per conversation read, from the same Slack budget as channel watches (about 50 history reads a minute, half of it for watches). That is the trade-off: 4 reads a poll keep room for 3 channel watches beside one DM watch; more would leave no room for channel watches. The budget is the Slack app's: every connection of the app on the broker draws on it, so their watches count together, and a watch the gateway refuses for it can accept a looser latency instead. A thread is watched one thread at a time. Search results come from Slack's search index, which can lag a few seconds behind new messages."
+        },
+        {
+          "text": "Optional, for real time: direct messages can also arrive within about a second, thread replies in them too, over the Slack app's Socket Mode. In the app, turn Socket Mode on; under Basic Information, App-Level Tokens, generate a token with the connections:write scope (it starts with xapp-); under Event Subscriptions, Subscribe to events on behalf of users, add message.im and message.mpim, then sign in again. Set the app-level token on the broker host with kelso-broker credential set --connection CONNECTION_ID --slot stream (the token on standard input). The same app-level token may serve the app's other connections (its bot, other people's sign-ins): the broker opens one socket for the app and passes a direct message only to the connection whose account Slack names for it, so nobody's watch gets another person's messages. In a group DM with several people signed in to the same app, Slack names one of them; the others get the message from the polling above, within 30 to 60 seconds. The polling goes on beside the socket at the same pace, because the broker can't see whether the app subscribes to these events: without them, or while the socket is down, messages arrive as they do now. Edits, deletions and reactions (slack.message.changed, slack.message.reacted, and slack.message.account_changed and slack.message.account_reacted for every conversation of yours) come over the socket only, never by polling: for them also add message.channels and message.groups on behalf of users, and reaction_added and reaction_removed for reactions. Slack names one connection of the app for each event, so watch a channel the app's bot is in on the bot's connection."
+        },
+        {
+          "text": "Files: downloads (slack.file.download) need the files:read user scope, which the scopes above include (a connection made before manifest 1.3.0 lacks it: sign in again), and are off until the broker host's operator turns them on for this connection (kelso-broker ceiling apply with files: read). A file is downloaded through a conversation it is shared in, with your token, from files.slack.com (checked 2026-12); files another app added from elsewhere (remote files) are refused, and the token is never sent to their hosts."
+        }
+      ],
+      "title": "As you, read only: sign in as yourself (a user token)",
+      "troubleshooting": [
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack showed its own error page and never came back here. redirect_uri did not match any configured URIs means the app's Redirect URLs don't hold this gateway's callback URL: add it under OAuth & Permissions and choose Save URLs. Invalid permissions requested means the app lacks a scope: add the scopes shown in step 1 under User Token Scopes.",
+          "when": "no_return"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack says the redirect URL is not one of the app's. Under OAuth & Permissions, Redirect URLs, add this gateway's callback URL exactly, choose Save URLs, and start the sign-in again.",
+          "when": "redirect_uri_mismatch"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack refused the code because the redirect URL differs from the sign-in's (bad_redirect_uri). Keep this gateway's callback URL among the app's Redirect URLs exactly as shown in step 1.",
+          "when": "oauth_redirect_mismatch"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack refused the app's credentials (invalid_client_id or bad_client_secret). Under Basic Information, App Credentials, copy the Client ID and the Client Secret again (regenerate the secret if it was rotated) and enter them in step 2.",
+          "when": "oauth_client_rejected"
+        },
+        {
+          "text": "The service did not accept the authorization code: it expired (sign-in answers are good for a few minutes), it was used already, or it was issued to another sign-in. Start the sign-in again and finish it in one go.",
+          "when": "oauth_code_rejected"
+        },
+        {
+          "text": "You chose Cancel on Slack's page, or a workspace administrator must approve the app first (Slack then says it sent a request). Start the sign-in again once it is approved.",
+          "when": "access_denied"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack refused a scope: the app doesn't list it. Add each scope shown in step 1 under OAuth & Permissions, User Token Scopes, then start the sign-in again.",
+          "when": "invalid_scope"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack granted fewer scopes than the connector asked for, so the operations that need them answer missing_scope. Add the scopes shown in step 1 under User Token Scopes, then start the sign-in again to reinstall the app.",
+          "when": "scopes_missing"
+        },
+        {
+          "text": "Slack's token holds scopes beyond this variant's: Slack adds every user scope the app was ever granted to you. Remove the app's access in Slack (your profile, Apps, the app, Remove), then start the sign-in again.",
+          "when": "request_mismatch"
+        }
+      ],
+      "variant": "oauth_user_read"
+    },
+    {
+      "after": "Slack shows the permissions the app asks for on your behalf and returns here. The connection then shows the workspace and your user as its account.",
+      "secret": {
+        "asks": "the Client Secret of your Slack app (its Client ID goes in --client-id)",
+        "link": {
+          "label": "api.slack.com/apps",
+          "url": "https://api.slack.com/apps"
+        },
+        "where": "your app > Basic Information > App Credentials > Client Secret"
+      },
+      "steps": [
+        {
+          "text": "This variant reads as the read-only one does, and also writes as you: everything it does shows in Slack as done by you. On top of the read scopes it asks for chat:write (post and edit messages as you), reactions:write (add and remove your reactions) and im:write and mpim:write (mark direct conversations read). It doesn't ask for channels:write or groups:write, which would also let the token archive, rename and kick: marking a channel read answers missing_scope. If you only need to read, choose the read-only variant."
+        },
+        {
+          "text": "Keep this connection personal. The token is yours: whoever can use the connection reads your direct messages and acts as you. Don't share it with a team or other members; each person connects their own account."
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Open your Slack apps and choose Create New App, then From scratch. Name it and pick the workspace to connect. (The same app can also serve Sign in with your own Slack app.)"
+        },
+        {
+          "show": "callback",
+          "text": "In the app, open OAuth & Permissions. Under Redirect URLs choose Add New Redirect URL, paste this gateway's callback URL exactly, then Save URLs."
+        },
+        {
+          "show": "scopes",
+          "text": "On the same page, under Scopes > User Token Scopes (not Bot Token Scopes), add each of these scopes."
+        },
+        {
+          "text": "Open Basic Information. Under App Credentials, copy the Client ID, and choose Show to copy the Client Secret."
+        },
+        {
+          "show": "app_secret_command",
+          "text": "Set the Client ID and the Client Secret on the broker host with this command, putting the Client ID in place of CLIENT_ID and pasting the secret when it asks."
+        },
+        {
+          "text": "Start the sign-in with this kind of sign-in chosen: in the admin's setup wizard, Test the sign-in; from the CLI, kelso connections oauth CONNECTION_ID --variant oauth_user; or on the broker host, kelso-broker oauth start --connection CONNECTION_ID --variant oauth_user; and open the address it prints. Allow the app to act as you. The broker keeps only the user token (xoxp-) from Slack's answer; a bot token in the same answer is neither stored nor logged."
+        },
+        {
+          "text": "Direct messages are watched by polling: every 30 seconds the broker lists your direct conversations, searches for recent direct messages to you (to:me, newest first) and reads up to 4 conversations. Those with a message the watch hasn't delivered yet are read first (up to 3 a poll), so a message someone sends you arrives within 30 to 60 seconds once Slack's search index has it, however many direct conversations you have. The rest of the reads take turns in id order, so every conversation is still read: with n direct conversations each one in turn every n / 4 polls at best, about 13 minutes for 100 and over 2 hours for 1000 (Slack lists every direct conversation you ever had, closed ones and ones with bots included). Turns alone carry what the search doesn't find: messages you sent yourself, messages Slack hasn't indexed yet, and everything while the search is refused or rate-limited (Slack allows about 20 searches a minute) or the connection's ceiling doesn't allow slack.search.messages for the watch. The broker reads at most the first 1000 conversations that Slack lists, in Slack's order: with more, the rest are never read, and every poll reports a gap while that lasts. A conversation whose history can't be read (a page too large, for one) is skipped with a gap until its next turn; the others go on. Each poll is one listing, one search and one history read per conversation read, from the same Slack budget as channel watches (about 50 history reads a minute, half of it for watches). That is the trade-off: 4 reads a poll keep room for 3 channel watches beside one DM watch; more would leave no room for channel watches. The budget is the Slack app's: every connection of the app on the broker draws on it, so their watches count together, and a watch the gateway refuses for it can accept a looser latency instead. A thread is watched one thread at a time. Search results come from Slack's search index, which can lag a few seconds behind new messages."
+        },
+        {
+          "text": "Optional, for real time: direct messages can also arrive within about a second, thread replies in them too, over the Slack app's Socket Mode. In the app, turn Socket Mode on; under Basic Information, App-Level Tokens, generate a token with the connections:write scope (it starts with xapp-); under Event Subscriptions, Subscribe to events on behalf of users, add message.im and message.mpim, then sign in again. Set the app-level token on the broker host with kelso-broker credential set --connection CONNECTION_ID --slot stream (the token on standard input). The same app-level token may serve the app's other connections (its bot, other people's sign-ins): the broker opens one socket for the app and passes a direct message only to the connection whose account Slack names for it, so nobody's watch gets another person's messages. In a group DM with several people signed in to the same app, Slack names one of them; the others get the message from the polling above, within 30 to 60 seconds. The polling goes on beside the socket at the same pace, because the broker can't see whether the app subscribes to these events: without them, or while the socket is down, messages arrive as they do now. Edits, deletions and reactions (slack.message.changed, slack.message.reacted, and slack.message.account_changed and slack.message.account_reacted for every conversation of yours) come over the socket only, never by polling: for them also add message.channels and message.groups on behalf of users, and reaction_added and reaction_removed for reactions. Slack names one connection of the app for each event, so watch a channel the app's bot is in on the bot's connection."
+        },
+        {
+          "text": "Files: downloads (slack.file.download) need the files:read user scope, which the scopes above include (a connection made before manifest 1.3.0 lacks it: sign in again), and are off until the broker host's operator turns them on for this connection (kelso-broker ceiling apply with files: read). A file is downloaded through a conversation it is shared in, with your token, from files.slack.com (checked 2026-12); files another app added from elsewhere (remote files) are refused, and the token is never sent to their hosts. Uploads (slack.file.upload) need the files:write user scope, which the scopes above include too (a sign-in made before manifest 1.17.0 lacks it: sign in again), and files: allow in the ceiling; the bytes go to Slack's signed upload URL on files.slack.com without your token."
+        }
+      ],
+      "title": "As you: sign in as yourself, read and write (a user token)",
+      "troubleshooting": [
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack showed its own error page and never came back here. redirect_uri did not match any configured URIs means the app's Redirect URLs don't hold this gateway's callback URL: add it under OAuth & Permissions and choose Save URLs. Invalid permissions requested means the app lacks a scope: add the scopes shown in step 1 under User Token Scopes.",
+          "when": "no_return"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack says the redirect URL is not one of the app's. Under OAuth & Permissions, Redirect URLs, add this gateway's callback URL exactly, choose Save URLs, and start the sign-in again.",
+          "when": "redirect_uri_mismatch"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack refused the code because the redirect URL differs from the sign-in's (bad_redirect_uri). Keep this gateway's callback URL among the app's Redirect URLs exactly as shown in step 1.",
+          "when": "oauth_redirect_mismatch"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack refused the app's credentials (invalid_client_id or bad_client_secret). Under Basic Information, App Credentials, copy the Client ID and the Client Secret again (regenerate the secret if it was rotated) and enter them in step 2.",
+          "when": "oauth_client_rejected"
+        },
+        {
+          "text": "The service did not accept the authorization code: it expired (sign-in answers are good for a few minutes), it was used already, or it was issued to another sign-in. Start the sign-in again and finish it in one go.",
+          "when": "oauth_code_rejected"
+        },
+        {
+          "text": "You chose Cancel on Slack's page, or a workspace administrator must approve the app first (Slack then says it sent a request). Start the sign-in again once it is approved.",
+          "when": "access_denied"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack refused a scope: the app doesn't list it. Add each scope shown in step 1 under OAuth & Permissions, User Token Scopes, then start the sign-in again.",
+          "when": "invalid_scope"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack granted fewer scopes than the connector asked for, so the operations that need them answer missing_scope. Add the scopes shown in step 1 under User Token Scopes, then start the sign-in again to reinstall the app.",
+          "when": "scopes_missing"
+        },
+        {
+          "text": "Slack's token holds scopes beyond this variant's: Slack adds every user scope the app was ever granted to you. Remove the app's access in Slack (your profile, Apps, the app, Remove), then start the sign-in again.",
+          "when": "request_mismatch"
+        }
+      ],
+      "variant": "oauth_user"
+    }
+  ]
+}

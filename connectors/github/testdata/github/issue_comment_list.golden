@@ -1,0 +1,60 @@
+{
+  "args": {
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "input": {
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.comment.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "author": "kelso-other",
+          "body": "Reproduced on main.",
+          "created_at": "2026-01-15T09:30:00Z",
+          "id": 8810001,
+          "repo": "kelso-test/widgets"
+        },
+        {
+          "author": "kelso-octo",
+          "body": "Fix in progress.",
+          "created_at": "2026-01-15T09:30:00Z",
+          "id": 8810002,
+          "repo": "kelso-test/widgets"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues/1/comments?per_page=30"
+    }
+  ],
+  "summary": "List comments on kelso-test/widgets#1",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "number": [
+      "1"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

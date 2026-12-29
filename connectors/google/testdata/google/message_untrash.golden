@@ -1,0 +1,46 @@
+{
+  "args": {
+    "id": "m07plain"
+  },
+  "input": {
+    "id": "m07plain"
+  },
+  "op": "google.message.untrash@1",
+  "outputs": [
+    {
+      "id": "m07plain",
+      "labels": [],
+      "thread_id": "tm07plain"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Moves the message out of the trash, back to its labels; rules for those labels apply to it again.",
+      "The message is not in the trash."
+    ],
+    "text": "Message: m07plain\nFrom: \"Bob Colleague\" <bob@example.com>\nSubject: Lunch on Friday?\nReceived: 2026-01-15T09:30:00Z\nChange: move out of the trash\n"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m07plain?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References&metadataHeaders=Auto-Submitted&metadataHeaders=X-Auto-Response-Suppress&metadataHeaders=List-Id&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m07plain?format=full"
+    },
+    {
+      "method": "POST",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m07plain/untrash"
+    }
+  ],
+  "summary": "Move mail message m07plain in work out of the trash",
+  "targets": {
+    "id": [
+      "m07plain"
+    ]
+  }
+}

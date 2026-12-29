@@ -1,0 +1,808 @@
+package policy
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// Deny codes in core.Decision.DenyCode.
+const (
+	DenyPolicy        = string(problem.PolicyDenied)
+	DenyFloor         = string(problem.FloorDenied)
+	DenyTaint         = string(problem.TaintDenied)
+	DenyNoApprover    = string(problem.NoEligibleApprover)
+	maxChainDepth     = 8
+	unmatchedRuleID   = "defaults.unmatched"
+	policyErrorRuleID = "policy.unavailable"
+)
+
+// Source gives the engine compiled policies. The database-backed Store implements it; tests use StaticSource.
+type Source interface {
+	// ActivePolicy returns the workspace's active policy.
+	ActivePolicy(ctx context.Context, wsp core.WorkspaceID) (*Policy, error)
+	// PolicyByHash returns the policy with this version hash.
+	PolicyByHash(ctx context.Context, wsp core.WorkspaceID, hash [32]byte) (*Policy, error)
+}
+
+// Engine implements core.PolicyEngine over a Source.
+type Engine struct {
+	src    Source
+	opts   []Option // for drafts
+	mu     sync.Mutex
+	drafts map[[32]byte]*Policy // compiled drafts by the hash of their bytes; small and bounded
+}
+
+var _ core.PolicyEngine = (*Engine)(nil)
+
+// NewEngine returns an engine reading policies from src. opts apply to drafts; give it the same WithTargetCanon as
+// the store.
+func NewEngine(src Source, opts ...Option) *Engine {
+	return &Engine{src: src, opts: opts, drafts: map[[32]byte]*Policy{}}
+}
+
+const maxDrafts = 32
+
+// Decide implements core.PolicyEngine. It never fails: a policy that can't be loaded yields deny.
+func (e *Engine) Decide(ctx context.Context, d core.Descriptor, dc core.DecisionContext) core.Decision {
+	p, err := e.policyFor(ctx, d.Workspace, dc)
+	if err != nil {
+		return unavailable(d)
+	}
+	return Evaluate(p, d, dc).Decision
+}
+
+// Explain implements core.PolicyEngine: every matched rule, the floor, taint and hard-invariant effects and the
+// final decision, for `kelso policy explain`.
+func (e *Engine) Explain(ctx context.Context, d core.Descriptor, dc core.DecisionContext) (core.Explanation, error) {
+	p, err := e.policyFor(ctx, d.Workspace, dc)
+	if err != nil {
+		return core.Explanation{}, err
+	}
+	x := Evaluate(p, d, dc)
+	x.Content = p.ExplainContent(d)
+	return x, nil
+}
+
+func unavailable(d core.Descriptor) core.Decision {
+	return core.Decision{
+		Outcome: core.OutcomeDeny, Rules: []string{policyErrorRuleID}, DenyCode: DenyPolicy,
+		Reasons: []string{"the policy could not be loaded; denied"}, Taint: effectiveTaint(d.Session.Taint),
+	}
+}
+
+// policyFor picks the draft, the pinned version or the active policy.
+func (e *Engine) policyFor(ctx context.Context, wsp core.WorkspaceID, dc core.DecisionContext) (*Policy, error) {
+	if len(dc.Draft) > 0 {
+		return e.draft(dc.Draft)
+	}
+	if e.src == nil {
+		return nil, kelso.New(problem.NotFound, "no policy source")
+	}
+	if dc.PolicyVersion != ([32]byte{}) {
+		return e.src.PolicyByHash(ctx, wsp, dc.PolicyVersion)
+	}
+	return e.src.ActivePolicy(ctx, wsp)
+}
+
+// draft compiles a draft document: its JSON, or a JSON string holding the YAML source.
+func (e *Engine) draft(raw json.RawMessage) (*Policy, error) {
+	key := sha256.Sum256(raw)
+	e.mu.Lock()
+	p, ok := e.drafts[key]
+	e.mu.Unlock()
+	if ok {
+		return p, nil
+	}
+	src := []byte(raw)
+	if t := bytes.TrimSpace(raw); len(t) > 0 && t[0] == '"' {
+		var s string
+		if err := json.Unmarshal(t, &s); err != nil {
+			return nil, kelso.Wrap(problem.InvalidInput, err, "draft: invalid JSON string")
+		}
+		src = []byte(s)
+	}
+	doc, err := parseDocument(src)
+	if err != nil {
+		return nil, kelso.Wrap(problem.InvalidInput, err, err.Error())
+	}
+	p, err = Compile(doc, e.opts...)
+	if err != nil {
+		return nil, kelso.Wrap(problem.InvalidInput, err, err.Error())
+	}
+	e.mu.Lock()
+	if len(e.drafts) >= maxDrafts {
+		clear(e.drafts)
+	}
+	e.drafts[key] = p
+	e.mu.Unlock()
+	return p, nil
+}
+
+// StaticSource serves fixed compiled policies; for tests and for `kelso policy test` fixtures.
+type StaticSource struct {
+	mu       sync.RWMutex
+	active   map[core.WorkspaceID]*Policy
+	versions map[[32]byte]*Policy
+}
+
+// NewStaticSource returns an empty static source.
+func NewStaticSource() *StaticSource {
+	return &StaticSource{active: map[core.WorkspaceID]*Policy{}, versions: map[[32]byte]*Policy{}}
+}
+
+// Set makes p the workspace's active policy.
+func (s *StaticSource) Set(wsp core.WorkspaceID, p *Policy) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.active[wsp] = p
+	s.versions[p.hash] = p
+}
+
+// ActivePolicy implements Source.
+func (s *StaticSource) ActivePolicy(_ context.Context, wsp core.WorkspaceID) (*Policy, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if p, ok := s.active[wsp]; ok {
+		return p, nil
+	}
+	return nil, kelso.New(problem.NotFound, "no active policy")
+}
+
+// PolicyByHash implements Source.
+func (s *StaticSource) PolicyByHash(_ context.Context, _ core.WorkspaceID, h [32]byte) (*Policy, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if p, ok := s.versions[h]; ok {
+		return p, nil
+	}
+	return nil, kelso.New(problem.NotFound, "no such policy version")
+}
+
+// Evaluate decides one descriptor against a compiled policy in the order of 07 (Outcomes and evaluation):
+//
+//  1. collect every rule whose structured matchers and `when` hold (a `when` that errors or runs over its cost
+//     budget fails closed: it counts as matched for deny, ask and ask_judge rules and as not matched for allow);
+//  2. the most restrictive outcome wins (deny > ask > ask_judge > allow); approver specs of the asking rules are
+//     intersected;
+//  3. no match → defaults.unmatched;
+//  4. ask_judge becomes ask (there is no judge);
+//  5. the floor may raise the outcome; the one relaxation lets a top token call an op listed in its connection's
+//     top_direct as allow;
+//  6. the taint gate may raise the outcome, when the protection against steering is on for the connection;
+//  7. hard invariants may only lower it to deny;
+//  8. an empty approver intersection turns ask into deny (no_eligible_approver);
+//  9. when re-deciding an approved call (DecisionContext.Approved), ask counts as approved: allow.
+//
+// The descriptor's values never appear in reasons.
+//
+// A raw request whose route several ops share, with nothing in it to pick one (core.OpRef.Candidates), is decided
+// as each of them and the strictest decision stands: a rule or a per-action override on any of the ops reaches it,
+// and none can be got around by sending one op's request as another's. When the strictest is ask, every candidate
+// that asks is joined in as asking rules are (intersectApprovers): the approver sets intersect, the largest quorum,
+// the shortest expiry, a person with a passkey or one touch when any asks for it; sets that intersect to nobody deny.
+func Evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Explanation {
+	if d.Op == nil || len(d.Op.Candidates) < 2 {
+		return evaluate(p, d, dc)
+	}
+	xs := make([]core.Explanation, 0, len(d.Op.Candidates))
+	best := -1
+	for _, ref := range d.Op.Candidates {
+		id, v, err := manifest.ParseOpRef(ref)
+		if err != nil {
+			// A candidate that can't be read is an op the request might be and the policy can't decide as: deny.
+			return hardDescriptor(p, "a candidate op of the request's route can't be read")
+		}
+		op := *d.Op
+		op.ID, op.Version, op.Candidates = id, v, nil
+		one := d
+		one.Op = &op
+		xs = append(xs, evaluate(p, one, dc))
+		if i := len(xs) - 1; best < 0 || xs[i].Decision.Outcome.Restrictiveness() > xs[best].Decision.Outcome.Restrictiveness() {
+			best = i
+		}
+	}
+	x := xs[best]
+	x.Decision.Rules = slices.Clone(x.Decision.Rules)
+	x.Decision.Reasons = slices.Clone(x.Decision.Reasons)
+	if x.Decision.Outcome == core.OutcomeAsk {
+		for i, o := range xs {
+			if i != best && o.Decision.Outcome == core.OutcomeAsk && x.Decision.Outcome == core.OutcomeAsk {
+				joinAsk(&x, o)
+			}
+		}
+	}
+	x.Decision.Reasons = append(x.Decision.Reasons,
+		"several ops share the request's route; it is decided as the strictest of "+strings.Join(d.Op.Candidates, ", "))
+	return x
+}
+
+// hardDescriptor is the decision on a descriptor the policy can't decide: deny.
+func hardDescriptor(p *Policy, why string) core.Explanation {
+	var x core.Explanation
+	x.Decision = core.Decision{Outcome: core.OutcomeDeny, DenyCode: DenyPolicy, PolicyVersion: p.hash,
+		Rules: []string{"hard.descriptor"}, Reasons: []string{"the request descriptor is incomplete"}}
+	x.Matched = []core.RuleExplanation{}
+	x.Hard = []string{why}
+	return x
+}
+
+// joinAsk joins another candidate's ask into x's (both ask): its rules, reasons and matches, and its approvers as
+// asking rules intersect (intersectApprovers), with what the floor sets (a person with a passkey, one touch) held
+// when either sets it. Approver sets that intersect to nobody turn the ask into deny (no_eligible_approver).
+func joinAsk(x *core.Explanation, o core.Explanation) {
+	dec, od := &x.Decision, o.Decision
+	for _, r := range od.Rules {
+		if !slices.Contains(dec.Rules, r) {
+			dec.Rules = append(dec.Rules, r)
+		}
+	}
+	for _, r := range od.Reasons {
+		if !slices.Contains(dec.Reasons, r) {
+			dec.Reasons = append(dec.Reasons, r)
+		}
+	}
+	for _, m := range o.Matched {
+		if !slices.ContainsFunc(x.Matched, func(e core.RuleExplanation) bool { return e.ID == m.ID }) {
+			x.Matched = append(x.Matched, m)
+		}
+	}
+	dec.Floor = dec.Floor || od.Floor
+	dec.NoBatch = dec.NoBatch || od.NoBatch
+	if od.ExpiresIn > 0 && (dec.ExpiresIn == 0 || od.ExpiresIn < dec.ExpiresIn) {
+		dec.ExpiresIn = od.ExpiresIn
+	}
+	a, b := dec.Approvers, od.Approvers
+	out := core.ApproverSpec{Reviewers: a.Reviewers && b.Reviewers, AllowSelf: a.AllowSelf && b.AllowSelf,
+		Min: max(a.Min, b.Min), HumanOnly: a.HumanOnly || b.HumanOnly, OneTouch: a.OneTouch || b.OneTouch}
+	out.KelsoPageOnly, out.ClientStepUp = joinClientApproval(a, b)
+	explicit := func(s core.ApproverSpec) bool { return len(s.Roles) > 0 || len(s.Users) > 0 || s.ConnectionOwner }
+	switch {
+	case !explicit(b):
+		out.Roles, out.Users, out.ConnectionOwner = a.Roles, a.Users, a.ConnectionOwner
+	case !explicit(a):
+		out.Roles, out.Users, out.ConnectionOwner = b.Roles, b.Users, b.ConnectionOwner
+	default:
+		for _, r := range a.Roles {
+			if slices.Contains(b.Roles, r) {
+				out.Roles = append(out.Roles, r)
+			}
+		}
+		for _, u := range a.Users {
+			if slices.Contains(b.Users, u) {
+				out.Users = append(out.Users, u)
+			}
+		}
+		out.ConnectionOwner = a.ConnectionOwner && b.ConnectionOwner
+		if len(out.Roles) == 0 && len(out.Users) == 0 && !out.ConnectionOwner {
+			dec.Outcome = core.OutcomeDeny
+			dec.DenyCode = DenyNoApprover
+			dec.Approvers = core.ApproverSpec{}
+			dec.ExpiresIn = 0
+			dec.Reasons = append(dec.Reasons, "the approver sets of the asking rules intersect to nobody")
+			return
+		}
+	}
+	if out.HumanOnly {
+		out.Reviewers, out.AllowSelf = false, false
+	}
+	dec.Approvers = out
+}
+
+func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Explanation {
+	var x core.Explanation
+	dec := &x.Decision
+	dec.PolicyVersion = p.hash
+	taint := effectiveTaint(d.Session.Taint)
+	dec.Taint = taint
+	dec.Rules = []string{}
+	dec.Reasons = []string{}
+
+	norm, ok := normaliseDescriptor(&d)
+	if !ok {
+		dec.Outcome = core.OutcomeDeny
+		dec.DenyCode = DenyPolicy
+		dec.Rules = []string{"hard.descriptor"}
+		dec.Reasons = []string{"the request descriptor is incomplete"}
+		x.Hard = append(x.Hard, "descriptor: unknown tier or missing op")
+		return x
+	}
+
+	// 1. Matching rules.
+	var act *celActivation
+	budget := decisionBudget
+	var matched []*compiledRule
+	consider := func(r *compiledRule) {
+		if !r.structural(&d) {
+			return
+		}
+		note := ""
+		if r.when != nil {
+			if act == nil {
+				act = newActivation(&d)
+			}
+			res, spent := r.when.eval(act, budget)
+			budget -= min(spent, budget)
+			switch res {
+			case whenFalse:
+				return
+			case whenFailed, whenOverBudget:
+				if !r.restrictive {
+					return
+				}
+				note = "when failed or ran over its cost limit: counted as matched (fails closed)"
+				if res == whenFailed {
+					note = "when could not be evaluated: counted as matched (fails closed)"
+				}
+			}
+		}
+		matched = append(matched, r)
+		reason := r.src.Reason
+		if note != "" {
+			reason = strings.TrimSpace(reason + " [" + note + "]")
+		}
+		x.Matched = append(x.Matched, core.RuleExplanation{ID: r.id, Outcome: r.outcome, When: r.src.When, Reason: reason})
+	}
+	for _, r := range p.workspace {
+		consider(r)
+	}
+	cc := p.conns[d.Connection.Label]
+	if cc != nil {
+		for _, r := range cc.rules {
+			consider(r)
+		}
+	}
+	// The permission settings decide as one generated rule (permissions.go).
+	cats := descriptorCategories(&d, norm)
+	x.Categories = cats
+	dec.Categories = cats
+	highRisk := slices.Contains(cats, manifest.CategoryHighRisk)
+	if ur := p.unknownRule(&d, norm); norm.unmatchedRaw && ur != nil {
+		// 31 Unknown requests: only this setting reaches an unknown request; when it refuses, nothing reopens it.
+		matched = append(matched, ur)
+		x.Matched = append(x.Matched, core.RuleExplanation{ID: ur.id, Outcome: ur.outcome, Reason: ur.src.Reason})
+	} else if pr := p.permissionRule(&d, norm, cats); pr.rule != nil {
+		matched = append(matched, pr.rule)
+		x.Matched = append(x.Matched, core.RuleExplanation{ID: pr.rule.id, Outcome: pr.rule.outcome, Reason: pr.rule.src.Reason})
+		if pr.note != "" {
+			x.Permissions = append(x.Permissions, pr.note)
+		}
+	} else if pr.note != "" {
+		x.Permissions = append(x.Permissions, pr.note)
+	}
+	if x.Matched == nil {
+		x.Matched = []core.RuleExplanation{}
+	}
+
+	// 2–3. Combine.
+	outcome := p.unmatched
+	if len(matched) == 0 {
+		x.Unmatched = string(p.unmatched)
+		dec.Rules = append(dec.Rules, unmatchedRuleID)
+		dec.Reasons = append(dec.Reasons, "no rule matched; defaults.unmatched is "+string(p.unmatched))
+		if d.Op != nil && d.Op.Explicit {
+			dec.Reasons = append(dec.Reasons, "explicit op: a category's allow doesn't reach it; a per-action override or a rule must")
+		}
+	} else {
+		outcome = core.OutcomeAllow
+		for _, r := range matched {
+			if r.outcome.Restrictiveness() > outcome.Restrictiveness() {
+				outcome = r.outcome
+			}
+		}
+		for _, r := range matched {
+			if r.outcome == outcome {
+				dec.Rules = append(dec.Rules, r.id)
+				if r.src.Reason != "" {
+					dec.Reasons = append(dec.Reasons, r.src.Reason)
+				} else {
+					dec.Reasons = append(dec.Reasons, "rule "+r.id+": "+string(r.outcome))
+				}
+			}
+		}
+	}
+	appr := intersectApprovers(matched)
+	// userAsk: an asking rule the admin wrote (not one generated by the permission settings) matched. top_direct
+	// relaxes only the settings' asks, never an asking rule the admin wrote.
+	userAsk := false
+	for _, r := range matched {
+		if r.restrictive && !r.generated {
+			userAsk = true
+		}
+	}
+	dec.ExpiresIn = appr.expires
+
+	// 4. ask_judge falls back to ask.
+	if outcome == core.OutcomeAskJudge {
+		outcome = core.OutcomeAsk
+		dec.Reasons = append(dec.Reasons, "ask_judge: no judge is configured, so it falls back to ask")
+	}
+
+	// 5. Floor.
+	preFloor := outcome
+	preRules := slices.Clone(dec.Rules)
+	// raise lifts the outcome; when it does, the floor decides (the explanation keeps the matched rules).
+	raise := func(to core.Outcome, rule, why string) {
+		if outcome.Restrictiveness() < to.Restrictiveness() {
+			outcome = to
+			dec.Floor = true
+			dec.Rules = []string{rule}
+			dec.Reasons = []string{why}
+		}
+		x.Floor = append(x.Floor, why)
+	}
+	if outcome != core.OutcomeDeny {
+		switch {
+		case norm.unmatchedRaw && norm.write:
+			// 31 Unknown requests: a change kelso doesn't recognise never runs without a person. Describing it with a
+			// pattern makes it known, and then its category decides.
+			raise(core.OutcomeAsk, "floor.unknown_write", "a change kelso doesn't recognise needs a person's approval")
+		}
+	}
+	if outcome != core.OutcomeDeny {
+		switch d.Action {
+		case core.ActionDetokenize:
+			raise(core.OutcomeAsk, "floor.detokenize", "detokenising a pseudonym needs approval")
+		case core.ActionRelease:
+			raise(core.OutcomeAsk, "floor.release", "releasing withheld content needs approval")
+		}
+	}
+	// What the floor's fixed minimum was is now the high_risk permission (30 Permission settings): a person may
+	// allow high-risk actions. When one asks, whatever rule asks, it is decided by a person with a passkey; never a
+	// reviewer agent, never self-approval.
+	humanOnly := func() {
+		if highRisk && outcome == core.OutcomeAsk {
+			dec.Floor = true
+			appr.spec.HumanOnly = true
+			appr.spec.Reviewers = false
+			appr.spec.AllowSelf = false
+			// One request per passkey touch unless the settings let high-risk requests be approved in a group.
+			appr.spec.OneTouch = p.perms.HighRiskTouch != HighRiskTouchGroup
+		}
+	}
+	humanOnly()
+	// The one relaxation: a top token on an op its connection lists in top_direct, called as the op (a raw request
+	// matching the op's route is not).
+	if highRisk && outcome == core.OutcomeAsk && preFloor != core.OutcomeDeny && !userAsk && !norm.unmatchedRaw &&
+		d.Action == core.ActionCall && d.Tier == core.TierOp && d.Principal.Level == core.LevelTop && cc != nil && cc.topDirect[d.Op.ID] && !p.topDirectInert &&
+		appr.spec.Min <= 1 {
+		outcome = core.OutcomeAllow
+		dec.Relaxed = true
+		dec.Floor = true
+		dec.Rules = append(preRules, "floor.top_direct")
+		dec.Reasons = []string{"floor relaxed: a top token may call this op directly on this connection"}
+		x.Floor = append(x.Floor, "relaxed for a top token (top_direct)")
+	}
+
+	// 6. Taint gate (taintgate.go).
+	outcome = taintGate(&d, norm, taint, p.perms.steering(d.Connection.Label), outcome, dec, &x)
+	outcome = filesGate(p, &d, outcome, dec, &x) // files.go: types, max_bytes and binary before any byte
+	// A high-risk call the settings allowed and a gate made ask is still a person's to decide.
+	humanOnly()
+
+	// 7. Hard invariants: only ever lower to deny.
+	for _, h := range hardInvariants(&d, norm, cc != nil) {
+		x.Hard = append(x.Hard, h.why)
+		if outcome != core.OutcomeDeny {
+			outcome = core.OutcomeDeny
+			dec.Relaxed = false
+			dec.DenyCode = DenyPolicy
+			dec.Rules = []string{h.rule}
+			dec.Reasons = []string{h.why}
+		}
+	}
+
+	// 8. Approver sets that intersect to nobody.
+	if outcome == core.OutcomeAsk && appr.empty {
+		outcome = core.OutcomeDeny
+		dec.DenyCode = DenyNoApprover
+		dec.Reasons = append(dec.Reasons, "the approver sets of the asking rules intersect to nobody")
+	}
+
+	if outcome == core.OutcomeDeny && dec.DenyCode == "" {
+		dec.DenyCode = DenyPolicy
+	}
+	if outcome == core.OutcomeAsk {
+		dec.Approvers = appr.spec
+	} else {
+		dec.ExpiresIn = 0
+	}
+
+	// 9. Re-decide with the approval counted.
+	if dc.Approved && outcome == core.OutcomeAsk {
+		outcome = core.OutcomeAllow
+		dec.Reasons = append(dec.Reasons, "approved: the approval is counted")
+	}
+	dec.Outcome = outcome
+	return x
+}
+
+// decisionBudget is CostLimitPerDecision; tests lower it to exercise exhaustion cheaply.
+var decisionBudget = CostLimitPerDecision
+
+type normalised struct {
+	unmatchedRaw bool // a raw request no op route matched; its op is synthetic (kind raw)
+	write        bool // the call writes: a write op, or an unrouted raw request that is not a read
+}
+
+// opKindRaw is the kind of the synthetic op of an unrouted raw request. No op matcher matches it (op rules speak
+// about catalog ops), and the document can't name it, so only rules naming the raw tier apply.
+const opKindRaw = "raw"
+
+// normaliseDescriptor fills the op of raw and tier-2 requests: an unrouted raw request gets a synthetic op of kind
+// raw (risk 1 for a GET/HEAD or GraphQL query, else the worst case: risk 4, destructive); a tier-2 request without
+// an op is the worst case (write, risk 4, destructive). It copies the op, never changing the caller's. It reports
+// false for a descriptor that can't be decided.
+func normaliseDescriptor(d *core.Descriptor) (normalised, bool) {
+	var n normalised
+	if d.Action == "" {
+		d.Action = core.ActionCall
+	}
+	switch d.Action {
+	case core.ActionCall, core.ActionDetokenize, core.ActionRelease:
+	default:
+		return n, false
+	}
+	worst := func() *core.OpRef {
+		return &core.OpRef{Kind: "write", Risk: 4, Effects: []string{"destructive"}, Wire: "multi"}
+	}
+	switch d.Tier {
+	case core.TierOp:
+		if d.Op == nil || d.Op.ID == "" {
+			return n, false
+		}
+		op := *d.Op
+		d.Op = &op
+	case core.TierHTTP, core.TierGraphQL:
+		if d.Op != nil && d.Op.ID != "" && d.Op.Known() {
+			op := *d.Op
+			d.Op = &op
+			break
+		}
+		// An unknown request (31): the gateway's classification says read or write (a GET is a write on a connector
+		// with classify.get_reads false); without one, the method or the operation type does.
+		var read bool
+		if d.Op != nil && d.Op.ClassifiedBy == manifest.ByDefault {
+			read = d.Op.Kind == manifest.KindRead
+		} else {
+			read = (d.Tier == core.TierHTTP && d.HTTP != nil && isReadMethod(d.HTTP.Method)) ||
+				(d.Tier == core.TierGraphQL && d.GraphQL != nil && d.GraphQL.Type == "query")
+		}
+		n.unmatchedRaw = true
+		n.write = !read
+		if read {
+			d.Op = &core.OpRef{Kind: opKindRaw, Risk: 1, Effects: []string{}, Wire: "multi", ClassifiedBy: manifest.ByDefault}
+		} else {
+			d.Op = &core.OpRef{Kind: opKindRaw, Risk: 4, Effects: []string{"destructive"}, Wire: "multi",
+				ClassifiedBy: manifest.ByDefault}
+		}
+		return n, true
+	case core.TierMCP:
+		// A tool call (31 Custom MCP servers): a tool a manifest or owner pattern classified, on its pinned
+		// definition, is an action its categories reach; any other tool is an unknown write (MCP has no protocol
+		// reads), decided by the unknown-requests setting.
+		if d.MCP == nil {
+			return n, false
+		}
+		if d.Op != nil && d.Op.ID != "" && d.Op.Known() {
+			op := *d.Op
+			d.Op = &op
+			break
+		}
+		d.Op = worst()
+		d.Op.ClassifiedBy = manifest.ByDefault
+		n.unmatchedRaw, n.write = true, true
+		return n, true
+	default:
+		return n, false
+	}
+	// An op with a kind or risk out of range is treated as the worst case of what it claims.
+	if d.Op.Kind != "read" && d.Op.Kind != "write" {
+		d.Op.Kind = "write"
+	}
+	if d.Op.Risk < 1 || d.Op.Risk > 4 {
+		d.Op.Risk = 4
+	}
+	n.write = d.Op.Kind == "write"
+	return n, true
+}
+
+// canonicalPath reports whether p is an absolute path without empty, "." or ".." segments, backslashes or
+// percent-encoded separators and dots. Path globs are only as strong as the path they see, so the engine refuses
+// a path the gateway should have normalised.
+func canonicalPath(p string) bool {
+	if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\?#") {
+		return false
+	}
+	for _, seg := range strings.Split(p[1:], "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	if strings.Contains(p[1:], "//") {
+		return false
+	}
+	l := strings.ToLower(p)
+	for _, enc := range []string{"%2f", "%5c", "%2e", "%00"} {
+		if strings.Contains(l, enc) {
+			return false
+		}
+	}
+	return true
+}
+
+func isReadMethod(m string) bool {
+	switch strings.ToUpper(m) {
+	case "GET", "HEAD":
+		return true
+	}
+	return false
+}
+
+func hasString(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+type hardFinding struct{ rule, why string }
+
+// hardInvariants are the checks in code that no policy can override (07 step 6).
+func hardInvariants(d *core.Descriptor, norm normalised, hasEntry bool) []hardFinding {
+	var out []hardFinding
+	p := d.Principal
+	if !hasEntry {
+		// 07: "no connection without a policy"; a missing entry would leave the connection without its preset.
+		out = append(out, hardFinding{"hard.no_connection_policy", "the connection has no entry in the policy"})
+	}
+	if d.Connection.Access == "read" && norm.write {
+		out = append(out, hardFinding{"hard.access_read", "the connection is read-only (access: read)"})
+	}
+	if d.Connection.Scope == "personal" && (d.Connection.Owner == "" || string(d.Connection.Owner) != string(p.Root())) {
+		out = append(out, hardFinding{"hard.personal_root", "a personal connection serves only chains rooted at its owner"})
+	} else if d.Connection.Scope != "shared" && d.Connection.Scope != "personal" {
+		out = append(out, hardFinding{"hard.connection_scope", "the connection scope is unknown"})
+	}
+	switch p.Level {
+	case core.LevelStandard, core.LevelReviewer, core.LevelTop:
+	case "":
+		// Only web sessions (no token family) have no level; a token always carries one.
+		if p.Family != "" {
+			out = append(out, hardFinding{"hard.level", "the token has no level"})
+		}
+	default:
+		out = append(out, hardFinding{"hard.level", "the token level is unknown"})
+	}
+	if d.Tier == core.TierHTTP && d.HTTP != nil && !canonicalPath(d.HTTP.Path) {
+		out = append(out, hardFinding{"hard.http_path", "the request path is not in canonical form"})
+	}
+	if len(p.Chain.IDs) > maxChainDepth {
+		out = append(out, hardFinding{"hard.chain_depth", "the delegation chain is deeper than 8"})
+	}
+	if c := p.Constraints.Ops; len(c) > 0 {
+		gs, err := compileGlobs(c, globID)
+		if err != nil || d.Op.ID == "" || !gs.match(d.Op.ID) {
+			out = append(out, hardFinding{"hard.constraints_ops", "the token's constraints don't include this op"})
+		}
+	}
+	if c := p.Constraints.Connections; len(c) > 0 {
+		if !hasString(c, d.Connection.Label) && !hasString(c, string(d.Connection.ID)) {
+			out = append(out, hardFinding{"hard.constraints_connections", "the token's constraints don't include this connection"})
+		}
+	}
+	return out
+}
+
+type approverResult struct {
+	spec    core.ApproverSpec
+	empty   bool // explicit approver sets intersect to nobody
+	expires time.Duration
+}
+
+// intersectApprovers intersects the approver specs of all matched asking rules (08 Who may decide): roles and users
+// intersect, connection_owner, reviewers and allow_self must hold for every rule, min is the largest. A spec without
+// roles, users or connection_owner is the default (the workspace owner) and constrains no human selector. The
+// expiry is the shortest.
+func intersectApprovers(matched []*compiledRule) approverResult {
+	res := approverResult{expires: DefaultExpires}
+	first := true
+	explicitSeen := false
+	var roles, users map[string]bool
+	connOwner := true
+	for _, r := range matched {
+		if r.outcome != core.OutcomeAsk && r.outcome != core.OutcomeAskJudge {
+			continue
+		}
+		s := r.approvers
+		if r.expires < res.expires {
+			res.expires = r.expires
+		}
+		if first {
+			res.spec.Reviewers, res.spec.AllowSelf = s.Reviewers, s.AllowSelf
+			first = false
+		} else {
+			res.spec.Reviewers = res.spec.Reviewers && s.Reviewers
+			res.spec.AllowSelf = res.spec.AllowSelf && s.AllowSelf
+		}
+		res.spec.Min = max(res.spec.Min, s.Min)
+		res.spec.KelsoPageOnly, res.spec.ClientStepUp = joinClientApproval(res.spec, s)
+		if len(s.Roles) == 0 && len(s.Users) == 0 && !s.ConnectionOwner {
+			continue
+		}
+		rs, us := map[string]bool{}, map[string]bool{}
+		for _, x := range s.Roles {
+			rs[x] = true
+		}
+		for _, x := range s.Users {
+			us[string(x)] = true
+		}
+		if !explicitSeen {
+			roles, users, connOwner = rs, us, s.ConnectionOwner
+			explicitSeen = true
+			continue
+		}
+		roles, users = intersect(roles, rs), intersect(users, us)
+		connOwner = connOwner && s.ConnectionOwner
+	}
+	if explicitSeen {
+		for x := range roles {
+			res.spec.Roles = append(res.spec.Roles, x)
+		}
+		for x := range users {
+			res.spec.Users = append(res.spec.Users, core.UserID(x))
+		}
+		slices.Sort(res.spec.Roles)
+		slices.Sort(res.spec.Users)
+		res.spec.ConnectionOwner = connOwner
+		res.empty = len(roles) == 0 && len(users) == 0 && !connOwner
+	}
+	return res
+}
+
+// joinClientApproval combines what two asking specs ask of a client app's decision (35 Client approvals, Policy):
+// kelso's page only if either says so; the step-up methods both accept (a spec without a list accepts any). Methods
+// that intersect to none leave only kelso's page.
+func joinClientApproval(a, b core.ApproverSpec) (bool, []string) {
+	page := a.KelsoPageOnly || b.KelsoPageOnly
+	var methods []string
+	switch {
+	case len(a.ClientStepUp) == 0:
+		methods = slices.Clone(b.ClientStepUp)
+	case len(b.ClientStepUp) == 0:
+		methods = slices.Clone(a.ClientStepUp)
+	default:
+		for _, m := range a.ClientStepUp {
+			if slices.Contains(b.ClientStepUp, m) {
+				methods = append(methods, m)
+			}
+		}
+		if len(methods) == 0 {
+			page = true
+		}
+	}
+	slices.Sort(methods)
+	return page, slices.Compact(methods)
+}
+
+func intersect(a, b map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for k := range a {
+		if b[k] {
+			out[k] = true
+		}
+	}
+	return out
+}

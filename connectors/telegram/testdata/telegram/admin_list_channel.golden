@@ -1,0 +1,47 @@
+{
+  "args": {
+    "chat_id": -1001000000077
+  },
+  "input": {
+    "chat_id": -1001000000077
+  },
+  "op": "telegram.chat.admin.list@1",
+  "outputs": [
+    {
+      "chat": -1001000000077,
+      "items": [
+        {
+          "status": "creator",
+          "user": {
+            "id": 503,
+            "name": "Carol Admin",
+            "username": "carol_admin"
+          }
+        },
+        {
+          "can_post": true,
+          "status": "administrator",
+          "user": {
+            "bot": true,
+            "id": 7000000001,
+            "name": "Kelso Test",
+            "username": "kelso_test_bot"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.telegram.org/getChatAdministrators?chat_id=-1001000000077"
+    }
+  ],
+  "summary": "List the administrators of Telegram chat -1001000000077",
+  "targets": {
+    "chat_id": [
+      "-1001000000077"
+    ]
+  }
+}

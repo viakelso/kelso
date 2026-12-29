@@ -1,0 +1,23 @@
+{
+  "args": {
+    "text": "budget"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "missing_scope (needed: search:read)",
+    "status": 200
+  },
+  "input": {
+    "text": "budget"
+  },
+  "op": "slack.search.messages@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/search.messages?count=20&cursor=%2A&highlight=false&query=budget&sort=timestamp&sort_dir=desc"
+    }
+  ],
+  "summary": "Search Slack messages for \"budget\""
+}

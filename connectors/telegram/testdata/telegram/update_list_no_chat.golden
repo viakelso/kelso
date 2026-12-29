@@ -1,0 +1,10 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.chat_id: is required"
+  },
+  "input": {},
+  "op": "telegram.update.list@1",
+  "requests": []
+}

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://viakelso.com/schemas/kelso-view-v1.json",
+  "title": "kelso view, version 1",
+  "description": "The Kelso-View request header's document (docs/design/24-agent-interface.md, The view): the CLI's and kelso mcp's local choices, which only narrow what the token allows. On the wire: base64url without padding of its RFC 8785 (JCS) form, at most 4096 bytes; a decoder refuses any other encoding. Lists are sets, sorted and without duplicates; an absent list leaves that dimension unrestricted and an empty one allows nothing. Reference implementation sdk/go/view, vectors api/testvectors/kelso-view.json. Frozen R2b contract (docs/design/36-contracts.md).",
+  "type": "object",
+  "required": ["v"],
+  "additionalProperties": false,
+  "properties": {
+    "v": { "const": 1 },
+    "profile": { "$ref": "#/$defs/profile_name", "description": "The CLI profile's name, shown to agents." },
+    "services": { "type": "array", "maxItems": 64, "uniqueItems": true, "items": { "$ref": "#/$defs/connector_id" } },
+    "accounts": { "type": "array", "maxItems": 64, "uniqueItems": true, "items": { "$ref": "#/$defs/connection_id" } },
+    "ops": { "type": "array", "maxItems": 64, "uniqueItems": true, "items": { "$ref": "#/$defs/op_glob" } },
+    "defaults": {
+      "type": "object",
+      "description": "Connector id to the connection id that runs the service's ops when a call names none (24 account rules 2-4). A default the token can't use fails the call with account_unknown; it never falls back.",
+      "minProperties": 1,
+      "maxProperties": 64,
+      "propertyNames": { "$ref": "#/$defs/connector_id" },
+      "additionalProperties": { "$ref": "#/$defs/connection_id" }
+    },
+    "defaults_from": {
+      "type": "object",
+      "description": "Which local setting supplied each default, reported as the call's account.chosen_by; a service absent here reads as profile, which is never written (one encoding per view). Every key is a key of defaults.",
+      "minProperties": 1,
+      "maxProperties": 64,
+      "propertyNames": { "$ref": "#/$defs/connector_id" },
+      "additionalProperties": { "enum": ["env", "folder"] }
+    },
+    "pin": { "type": "array", "minItems": 1, "maxItems": 40, "uniqueItems": true, "items": { "$ref": "#/$defs/op_ref" } },
+    "budget": { "type": "integer", "minimum": 500, "maximum": 200000, "description": "The MCP tool list's size in estimated tokens (bytes/3); absent: the gateway's default, 5000." },
+    "note": { "type": "string", "minLength": 1, "maxLength": 500, "description": "The folder entry's note. The gateway cleans it as connector text (no control or bidi characters) before an agent sees it." }
+  },
+  "$defs": {
+    "profile_name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "connector_id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" },
+    "connection_id": { "type": "string", "pattern": "^con_[A-Za-z0-9_-]{1,128}$" },
+    "op_glob": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-z0-9._@*-]+$", "not": { "pattern": "\\*\\*" }, "description": "As token constraints take them: '*' matches any run of characters; matched against id and id@version." },
+    "op_ref": { "type": "string", "maxLength": 160, "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+(@[1-9][0-9]*)?$" }
+  }
+}

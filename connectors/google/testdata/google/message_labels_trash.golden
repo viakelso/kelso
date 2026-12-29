@@ -1,0 +1,27 @@
+{
+  "args": {
+    "add": [
+      "TRASH"
+    ],
+    "id": "m07plain"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.add: TRASH can't be added with this op"
+  },
+  "input": {
+    "add": [
+      "TRASH"
+    ],
+    "id": "m07plain"
+  },
+  "op": "google.message.labels.update@1",
+  "requests": [],
+  "summary": "Change labels of mail message m07plain in work: add TRASH, remove –",
+  "targets": {
+    "id": [
+      "m07plain"
+    ]
+  }
+}

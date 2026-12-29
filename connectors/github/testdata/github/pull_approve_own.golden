@@ -1,0 +1,93 @@
+{
+  "args": {
+    "commit_id": "1111111111111111111111111111111111111111",
+    "name": "widgets",
+    "number": 3,
+    "owner": "kelso-test"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "service",
+    "message": "Unprocessable Entity; Can not approve your own pull request",
+    "status": 422
+  },
+  "input": {
+    "commit_id": "1111111111111111111111111111111111111111",
+    "name": "widgets",
+    "number": 3,
+    "owner": "kelso-test"
+  },
+  "op": "github.pull.approve@1",
+  "preview": {
+    "risk_notes": [
+      "Visible to everyone who can read the repository; GitHub notifies the author and the reviewers.",
+      "An approval can satisfy the repository's required reviews and let the pull request be merged.",
+      "The pull request is already merged."
+    ],
+    "text": "Approve pull request kelso-test/widgets#3 at head 111111111111\nTitle (the author's text): \"Add retry to the uploader\"\nFrom: branch \"retry\" into \"main\"\nAuthor: kelso-octo\nSize: 0 commits, 0 files changed, +0 −0"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/pulls/3"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/pulls/3"
+    },
+    {
+      "body": {
+        "commit_id": "1111111111111111111111111111111111111111",
+        "event": "APPROVE"
+      },
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "POST",
+      "status": 422,
+      "url": "https://api.github.com/repos/kelso-test/widgets/pulls/3/reviews"
+    }
+  ],
+  "summary": "Approve pull request kelso-test/widgets#3 at 1111111111111111111111111111111111111111",
+  "targets": {
+    "commit_id": [
+      "1111111111111111111111111111111111111111"
+    ],
+    "name": [
+      "widgets"
+    ],
+    "number": [
+      "3"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ],
+    "repo_id": [
+      "7710001"
+    ]
+  }
+}

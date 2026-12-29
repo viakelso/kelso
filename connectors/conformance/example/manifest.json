@@ -1,0 +1,36 @@
+{
+  "id": "example",
+  "version": "1.0.0",
+  "contract": 1,
+  "title": "Example (conformance kit)",
+  "auth": {
+    "variants": [
+      {"id": "pat", "kind": "bearer", "header": {"name": "Authorization", "scheme": "Bearer"}}
+    ]
+  },
+  "account": {"probe": {"method": "GET", "path": "/user"}, "id": "/id", "label": "/login"},
+  "fence": {"default": ["https://api.github.com/"]},
+  "headers": {
+    "request": ["Accept", "X-GitHub-Api-Version"],
+    "response": ["Link", "X-RateLimit-Remaining", "X-RateLimit-Reset"]
+  },
+  "limits": {"max_request_bytes": 262144, "max_response_bytes": 1048576},
+  "ops": [
+    {"id": "example.user.get", "version": 1, "kind": "read", "risk": 1, "effects": [],
+     "routes": [{"method": "GET", "path": "/user"}]},
+    {"id": "example.issue.get", "version": 1, "kind": "read", "risk": 1, "effects": [],
+     "flow": ["untrusted_content", "private_data"],
+     "routes": [{"method": "GET", "path": "/repos/{owner}/{repo}/issues/{number}"}],
+     "content": {"free_text": ["title", "body"], "authors": {"body": "author", "title": "author"}}},
+    {"id": "example.issue.list", "version": 1, "kind": "read", "risk": 1, "effects": [],
+     "flow": ["untrusted_content", "private_data"],
+     "routes": [{"method": "GET", "path": "/repos/{owner}/{repo}/issues"}],
+     "content": {"free_text": ["items[*].title"], "authors": {"items[*].title": "items[*].author"}}},
+    {"id": "example.issue.comment.create", "version": 1, "kind": "write", "risk": 3, "effects": ["outward"],
+     "flow": ["public_sink"], "wire": "single", "idempotency": "at_most_once", "bind": ["owner", "repo", "number"],
+     "routes": [{"method": "POST", "path": "/repos/{owner}/{repo}/issues/{number}/comments"}]},
+    {"id": "example.repo.delete", "version": 1, "kind": "write", "risk": 4, "effects": ["destructive", "irreversible"],
+     "wire": "single", "idempotency": "natural", "bind": ["owner", "repo"], "typed_only": true,
+     "routes": [{"method": "DELETE", "path": "/repos/{owner}/{repo}"}]}
+  ]
+}

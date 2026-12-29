@@ -1,0 +1,68 @@
+{
+  "args": {
+    "iid": 1,
+    "project": 45,
+    "sha": "2222222222222222222222222222222222222222"
+  },
+  "input": {
+    "iid": 1,
+    "project": 45,
+    "sha": "2222222222222222222222222222222222222222"
+  },
+  "op": "gitlab.mr.approve@1",
+  "outputs": [
+    {
+      "approvals_left": 0,
+      "approved": true,
+      "changed": true,
+      "user_has_approved": true
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "The approval counts toward the merge request's approval rules and is visible to its participants.",
+      "Auto-merge is on: if this approval completes the approval rules and the pipeline passes, GitLab merges the merge request at once, without another step. A merge can only be reverted by a new commit."
+    ],
+    "text": "Approve merge request !1 of project 45 at head 222222222222\nTitle (the author's text): \"Paginate the export endpoint\"\nFrom \"export-pages\" into \"main\", by \"alice-dev\"\nHead 222222222222: pipeline \"failed\" at 222222222222; merge status \"ci_must_pass\"\nAuto-merge: on\nApprovals left: 1 of 1"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/45/merge_requests/1"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/45/merge_requests/1/approvals"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/45/merge_requests/1/approvals"
+    },
+    {
+      "body": {
+        "sha": "2222222222222222222222222222222222222222"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://gitlab.com/api/v4/projects/45/merge_requests/1/approve"
+    }
+  ],
+  "summary": "Approve merge request !1 of GitLab project 45 at 2222222222222222222222222222222222222222",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "45"
+    ],
+    "sha": [
+      "2222222222222222222222222222222222222222"
+    ]
+  }
+}

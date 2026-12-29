@@ -1,0 +1,9 @@
+[profile.acme]
+gateway = "https://kelso.acme.example"
+
+[[folder]]
+path = "~/work/acme"
+profiles = ["acme"]
+
+[folder.profile.acme]
+note = "a note belongs to the entry, not to one profile"

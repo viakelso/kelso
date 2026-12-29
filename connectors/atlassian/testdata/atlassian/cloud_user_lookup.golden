@@ -1,0 +1,26 @@
+{
+  "args": {
+    "user": "712020:00000000-0000-4000-8000-000000000002"
+  },
+  "input": {
+    "user": "712020:00000000-0000-4000-8000-000000000002"
+  },
+  "op": "atlassian.jira.user.lookup@1",
+  "outputs": [
+    {
+      "id": "712020:00000000-0000-4000-8000-000000000002",
+      "name": "Bob Other"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/user?accountId=712020%3A00000000-0000-4000-8000-000000000002"
+    }
+  ],
+  "summary": "Read Jira user 712020:00000000-0000-4000-8000-000000000002"
+}

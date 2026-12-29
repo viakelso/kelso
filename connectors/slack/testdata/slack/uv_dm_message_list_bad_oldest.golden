@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.oldest: does not match the pattern ^[0-9]+[.][0-9]+$"
+  },
+  "input": {
+    "oldest": "today"
+  },
+  "op": "slack.dm.message.list@1",
+  "requests": []
+}

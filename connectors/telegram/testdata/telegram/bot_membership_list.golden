@@ -1,0 +1,17 @@
+{
+  "input": {},
+  "op": "telegram.bot.membership.list@1",
+  "outputs": [
+    {
+      "items": []
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.telegram.org/getUpdates?allowed_updates=%5B%22message%22%2C%22edited_message%22%2C%22channel_post%22%2C%22edited_channel_post%22%2C%22message_reaction%22%2C%22my_chat_member%22%5D&limit=100&timeout=0"
+    }
+  ],
+  "summary": "Peek at the pending chat membership changes of Telegram bot work"
+}

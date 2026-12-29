@@ -1,0 +1,73 @@
+{
+  "args": {
+    "project": 42
+  },
+  "input": {
+    "project": 42
+  },
+  "op": "gitlab.issue.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "assignees": [],
+          "author": "kelso-gl",
+          "confidential": true,
+          "id": 5004,
+          "iid": 4,
+          "labels": [],
+          "notes": 0,
+          "project_id": 42,
+          "state": "opened",
+          "title": "Token handling review",
+          "updated_at": "2026-01-13T09:00:00.000Z"
+        },
+        {
+          "assignees": [],
+          "author": "drive-by",
+          "id": 5002,
+          "iid": 2,
+          "labels": [],
+          "notes": 0,
+          "project_id": 42,
+          "state": "opened",
+          "title": "Docs typo",
+          "updated_at": "2026-01-11T09:00:00.000Z"
+        },
+        {
+          "assignees": [
+            {
+              "id": 7003,
+              "username": "alice-dev"
+            }
+          ],
+          "author": "kelso-gl",
+          "id": 5001,
+          "iid": 1,
+          "labels": [
+            "bug"
+          ],
+          "notes": 1,
+          "project_id": 42,
+          "state": "opened",
+          "title": "Crash on start when config is empty",
+          "updated_at": "2026-01-12T11:00:00.000Z"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/issues?per_page=20&sort=desc&state=opened"
+    }
+  ],
+  "summary": "List GitLab issues (project 42, involvement –)",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

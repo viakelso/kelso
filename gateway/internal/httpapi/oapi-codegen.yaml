@@ -1,0 +1,13 @@
+# oapi-codegen config for the public API (api/openapi/kelso.v1.yaml). Run by `make generate` from this directory.
+package: gen
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+  embedded-spec: true
+output: gen/api.gen.go
+output-options:
+  skip-prune: true
+compatibility:
+  # A required readOnly property (a response's) stays a plain field: readOnly only says requests omit it.
+  disable-required-readonly-as-pointer: true

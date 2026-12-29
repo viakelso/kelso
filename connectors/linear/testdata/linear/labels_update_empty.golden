@@ -1,0 +1,24 @@
+{
+  "args": {
+    "issue": "ENG-1"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "give labels to add or to remove"
+  },
+  "input": {
+    "issue": "ENG-1"
+  },
+  "op": "linear.issue.labels.update@1",
+  "requests": [],
+  "summary": "Change labels of Linear issue ENG-1: add –, remove –",
+  "targets": {
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

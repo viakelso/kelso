@@ -1,0 +1,10 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.involvement: is required"
+  },
+  "input": {},
+  "op": "github.search.issues@1",
+  "requests": []
+}

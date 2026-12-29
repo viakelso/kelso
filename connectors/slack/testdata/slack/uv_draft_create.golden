@@ -1,0 +1,52 @@
+{
+  "args": {
+    "channel": "D0KELSODM1",
+    "text": "Draft reply: looks good to me"
+  },
+  "input": {
+    "channel": "D0KELSODM1",
+    "text": "Draft reply: looks good to me"
+  },
+  "op": "slack.draft.create@1",
+  "outputs": [
+    {
+      "channel": "D0KELSODM1",
+      "digest": "d2a1d30ee06a78f6c24ea02a70d69998cdd7efb2f3d55093892206953cc5ed9f",
+      "id": "Q0KELSO0001",
+      "posts_at": "2026-05-14T09:19:12Z",
+      "renews_at": "2026-05-07T09:19:12Z"
+    }
+  ],
+  "preview": {
+    "after": "Draft reply: looks good to me",
+    "risk_notes": [
+      "Nothing is sent now. Slack keeps the draft in the account's scheduled messages (slack.draft.list shows it), scheduled for 2026-05-14T09:19:12Z; kelso renews it from 7 days before, so it doesn't post by itself while kelso runs."
+    ],
+    "text": "Save a draft in Slack direct message D0KELSODM1, scheduled for 2026-05-14T09:19:12Z"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "D0KELSODM1",
+        "link_names": false,
+        "parse": "none",
+        "post_at": 1778750352,
+        "text": "Draft reply: looks good to me",
+        "unfurl_links": false,
+        "unfurl_media": false
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduleMessage"
+    }
+  ],
+  "summary": "Save a Slack draft in channel D0KELSODM1: \"Draft reply: looks good to me\"",
+  "targets": {
+    "channel": [
+      "D0KELSODM1"
+    ]
+  }
+}

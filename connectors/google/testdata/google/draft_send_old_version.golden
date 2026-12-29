@@ -1,0 +1,75 @@
+{
+  "args": {
+    "bcc": [
+      "zoe@example.com"
+    ],
+    "cc": [
+      "bob@example.com"
+    ],
+    "id": "r5001notes",
+    "to": [
+      "ann@example.com"
+    ],
+    "version": "md4999"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "kit",
+    "message": "the draft has changed since version md4999; read it again and send its current version"
+  },
+  "input": {
+    "bcc": [
+      "zoe@example.com"
+    ],
+    "cc": [
+      "bob@example.com"
+    ],
+    "id": "r5001notes",
+    "to": [
+      "ann@example.com"
+    ],
+    "version": "md4999"
+  },
+  "op": "google.draft.send@1",
+  "preview": {
+    "after": "Hi Ann,\n\nhere they are.",
+    "risk_notes": [
+      "Sends mail as this account to 3 recipient(s); sent mail can't be recalled.",
+      "Bcc recipients are hidden from the others.",
+      "As the draft reads now, the send is refused: it has changed since version md4999."
+    ],
+    "text": "From: work\nTo: ann@example.com\nCc: bob@example.com\nBcc: zoe@example.com\nSubject: Notes from today\n\nHi Ann,\n\nhere they are."
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5001notes?format=raw"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r5001notes?format=raw"
+    }
+  ],
+  "summary": "Send mail draft r5001notes (version md4999) from work to ann@example.com cc bob@example.com bcc zoe@example.com",
+  "targets": {
+    "bcc": [
+      "zoe@example.com"
+    ],
+    "cc": [
+      "bob@example.com"
+    ],
+    "id": [
+      "r5001notes"
+    ],
+    "recipient": [
+      "ann@example.com",
+      "bob@example.com",
+      "zoe@example.com"
+    ],
+    "to": [
+      "ann@example.com"
+    ]
+  }
+}

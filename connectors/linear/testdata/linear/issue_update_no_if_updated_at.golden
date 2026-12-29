@@ -1,0 +1,15 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.if_updated_at: is required"
+  },
+  "input": {
+    "fields": {
+      "priority": 2
+    },
+    "issue": "ENG-3"
+  },
+  "op": "linear.issue.update@1",
+  "requests": []
+}

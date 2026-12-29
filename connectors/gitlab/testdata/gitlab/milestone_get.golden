@@ -1,0 +1,33 @@
+{
+  "args": {
+    "milestone": 7302,
+    "project": 42
+  },
+  "input": {
+    "milestone": 7302,
+    "project": 42
+  },
+  "op": "gitlab.milestone.get@1",
+  "outputs": [
+    {
+      "id": 7302,
+      "iid": 2,
+      "project_id": 42,
+      "state": "active",
+      "title": "v1.1"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/milestones/7302"
+    }
+  ],
+  "summary": "Read milestone 7302 of GitLab project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

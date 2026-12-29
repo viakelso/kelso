@@ -1,0 +1,28 @@
+{
+  "args": {
+    "page": "1002",
+    "space": "98305",
+    "version": 7
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "give a new title, a new body or both"
+  },
+  "input": {
+    "page": "1002",
+    "space": "98305",
+    "version": 7
+  },
+  "op": "atlassian.confluence.page.update@1",
+  "requests": [],
+  "summary": "Edit Confluence page 1002 in space 98305 at version 7",
+  "targets": {
+    "page": [
+      "1002"
+    ],
+    "space": [
+      "98305"
+    ]
+  }
+}

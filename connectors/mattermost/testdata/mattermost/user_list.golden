@@ -1,0 +1,55 @@
+{
+  "args": {
+    "ids": [
+      "kelsouser00000000000000002",
+      "kelsobot000000000000000003",
+      "kelsochan00000000000000099"
+    ]
+  },
+  "input": {
+    "ids": [
+      "kelsouser00000000000000002",
+      "kelsobot000000000000000003",
+      "kelsochan00000000000000099"
+    ]
+  },
+  "op": "mattermost.user.list@1",
+  "outputs": [
+    {
+      "items": [
+        {
+          "first_name": "Other",
+          "id": "kelsouser00000000000000002",
+          "last_name": "Tester",
+          "nickname": "ot",
+          "username": "kelso-mm-other"
+        },
+        {
+          "bot": true,
+          "first_name": "Kelso Bot",
+          "id": "kelsobot000000000000000003",
+          "username": "kelso-mm-bot"
+        }
+      ],
+      "missing": [
+        "kelsochan00000000000000099"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "body": [
+        "kelsouser00000000000000002",
+        "kelsobot000000000000000003",
+        "kelsochan00000000000000099"
+      ],
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/users/ids"
+    }
+  ],
+  "summary": "Read Mattermost users kelsouser00000000000000002, kelsobot000000000000000003, kelsochan00000000000000099"
+}

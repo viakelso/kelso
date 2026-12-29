@@ -1,0 +1,53 @@
+{
+  "args": {
+    "fields": "minimal",
+    "include_archived": true,
+    "limit": 1
+  },
+  "input": {
+    "fields": "minimal",
+    "include_archived": true,
+    "limit": 1
+  },
+  "op": "gitlab.project.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "id": 42,
+          "name": "Widgets",
+          "path": "kelso-test/widgets",
+          "visibility": "private"
+        }
+      ],
+      "next": "kc1.ATI335e84BwxasA3VGvEUv-tXVNyByICUkeJK6n74bgPTg"
+    },
+    {
+      "complete": false,
+      "items": [
+        {
+          "archived": true,
+          "id": 44,
+          "name": "Legacy",
+          "path": "kelso-test/legacy",
+          "visibility": "internal"
+        }
+      ],
+      "next": "kc1.ATPvoL0euJpgyZj6Felg-bq8ughB6iAmDOLwJEffryDVgA"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects?membership=true&order_by=last_activity_at&per_page=1"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects?membership=true&order_by=last_activity_at&page=2&per_page=1"
+    }
+  ],
+  "summary": "List GitLab projects of work"
+}

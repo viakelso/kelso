@@ -1,0 +1,98 @@
+{
+  "args": {
+    "issue": "ENG-1",
+    "state": "00000000-0000-4000-8004-000000000004"
+  },
+  "input": {
+    "issue": "ENG-1",
+    "state": "00000000-0000-4000-8004-000000000004"
+  },
+  "op": "linear.issue.state.update@1",
+  "outputs": [
+    {
+      "assignee": {
+        "id": "00000000-0000-4000-8002-000000000001",
+        "name": "Alice Tester"
+      },
+      "completed_at": "2026-01-15T09:30:00Z",
+      "created_at": "2026-01-10T09:30:00Z",
+      "creator": {
+        "id": "00000000-0000-4000-8002-000000000002",
+        "name": "Bob Builder"
+      },
+      "description": "Seen with files over 8 MiB.",
+      "id": "00000000-0000-4000-8006-000000000001",
+      "identifier": "ENG-1",
+      "labels": [
+        {
+          "id": "00000000-0000-4000-8005-000000000001",
+          "name": "bug"
+        }
+      ],
+      "priority": 2,
+      "state": {
+        "id": "00000000-0000-4000-8004-000000000004",
+        "name": "Done",
+        "type": "completed"
+      },
+      "team": "ENG",
+      "title": "Uploader drops the last chunk",
+      "updated_at": "2026-01-15T09:30:00Z",
+      "url": "https://linear.app/kelso-test/issue/eng-1"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "A completed or canceled state closes the issue.",
+      "Linear notifies the issue's subscribers of the change."
+    ],
+    "text": "Move Linear issue ENG-1 to the workflow state 00000000-0000-4000-8004-000000000004"
+  },
+  "requests": [
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "ENG-1"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "IssueSetState",
+        "query": "mutation IssueSetState($id: String!, $state: String!) {\nissueUpdate(id: $id, input: {stateId: $state}) { success issue { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } } }",
+        "variables": {
+          "id": "00000000-0000-4000-8006-000000000001",
+          "state": "00000000-0000-4000-8004-000000000004"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Move Linear issue ENG-1 to workflow state 00000000-0000-4000-8004-000000000004",
+  "targets": {
+    "issue": [
+      "ENG-1"
+    ],
+    "state": [
+      "00000000-0000-4000-8004-000000000004"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

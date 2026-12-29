@@ -1,0 +1,30 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN"
+  },
+  "input": {
+    "channel": "C0KELSOGEN"
+  },
+  "op": "slack.channel.get@1",
+  "outputs": [
+    {
+      "id": "C0KELSOGEN",
+      "is_member": true,
+      "kind": "public",
+      "name": "general"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.info?channel=C0KELSOGEN"
+    }
+  ],
+  "summary": "Read Slack channel C0KELSOGEN",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

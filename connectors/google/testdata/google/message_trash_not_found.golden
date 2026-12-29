@@ -1,0 +1,28 @@
+{
+  "args": {
+    "id": "nosuchmessage"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Requested entity was not found.",
+    "status": 404
+  },
+  "input": {
+    "id": "nosuchmessage"
+  },
+  "op": "google.message.trash@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/nosuchmessage?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References&metadataHeaders=Auto-Submitted&metadataHeaders=X-Auto-Response-Suppress&metadataHeaders=List-Id&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence"
+    }
+  ],
+  "summary": "Move mail message nosuchmessage in work to the trash",
+  "targets": {
+    "id": [
+      "nosuchmessage"
+    ]
+  }
+}

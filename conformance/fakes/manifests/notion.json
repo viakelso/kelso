@@ -1,0 +1,907 @@
+{
+  "account": {
+    "id": "/id",
+    "label": "/bot/workspace_name",
+    "ok": {
+      "equals": "bot",
+      "pointer": "/type"
+    },
+    "probe": {
+      "method": "GET",
+      "path": "/users/me"
+    }
+  },
+  "auth": {
+    "variants": [
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "integration_token",
+        "kind": "bearer"
+      }
+    ]
+  },
+  "config": [
+    {
+      "default": "50",
+      "description": "The most blocks one append sends, from 1 up. Notion itself takes at most 100 in one request.",
+      "name": "max_items",
+      "pattern": "^[1-9][0-9]*$"
+    }
+  ],
+  "contract": 1,
+  "fence": {
+    "default": [
+      "https://api.notion.com/v1/"
+    ],
+    "mcp": [
+      "https://mcp.notion.com/mcp",
+      "https://mcp.notion.com/token",
+      "https://mcp.notion.com/register"
+    ]
+  },
+  "files": {
+    "hosts": [
+      {
+        "cred": "none",
+        "host": "prod-files-secure.s3.us-west-2.amazonaws.com",
+        "id": "notion-files",
+        "note": "Notion's signed storage host for files uploaded to pages; the signed query authorises the read, no credential is sent"
+      }
+    ],
+    "max_hops": 0,
+    "max_upload_bytes": 20971520
+  },
+  "headers": {
+    "fixed": {
+      "Notion-Version": "2022-06-28"
+    },
+    "response": [
+      "Retry-After"
+    ]
+  },
+  "id": "notion",
+  "limits": {
+    "max_request_bytes": 262144,
+    "max_response_bytes": 4194304
+  },
+  "mcp": {
+    "account": "org",
+    "header": {
+      "name": "Authorization",
+      "scheme": "Bearer"
+    },
+    "slot": "mcp",
+    "url": "https://mcp.notion.com/mcp"
+  },
+  "ops": [
+    {
+      "content": {
+        "authors": {
+          "items[*].title": "items[*].created_by"
+        },
+        "free_text": [
+          "items[*].title",
+          "items[*].properties[*].name",
+          "items[*].properties[*].text",
+          "items[*].properties[*].options[*]",
+          "items[*].properties[*].people[*].name",
+          "items[*].properties[*].url",
+          "items[*].properties[*].files[*].name"
+        ],
+        "pii": {
+          "items[*].properties[*].email": "email",
+          "items[*].properties[*].people[*].name": "person",
+          "items[*].properties[*].phone": "phone"
+        },
+        "scope": {
+          "database": "items[*].database"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "notion.page.search",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "notion.page"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/search",
+          "read_post": true
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].title",
+          "items[*].description",
+          "items[*].properties[*].name",
+          "items[*].properties[*].options[*]"
+        ],
+        "scope": {
+          "database": "items[*].id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "notion.database.search",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "notion.database"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/search",
+          "read_post": true
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "title": "created_by"
+        },
+        "free_text": [
+          "title",
+          "properties[*].name",
+          "properties[*].text",
+          "properties[*].options[*]",
+          "properties[*].people[*].name",
+          "properties[*].url",
+          "properties[*].files[*].name"
+        ],
+        "pii": {
+          "properties[*].email": "email",
+          "properties[*].people[*].name": "person",
+          "properties[*].phone": "phone"
+        },
+        "scope": {
+          "database": "database"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "notion.page.get",
+      "identity": {
+        "id": "/id",
+        "type": "notion.page",
+        "version": "/last_edited_time",
+        "version_order": "time"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/pages/{page}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "title",
+          "description",
+          "properties[*].name",
+          "properties[*].options[*]"
+        ],
+        "scope": {
+          "database": "id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "notion.database.get",
+      "identity": {
+        "id": "/id",
+        "type": "notion.database",
+        "version": "/last_edited_time",
+        "version_order": "time"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/databases/{database}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].title": "items[*].created_by"
+        },
+        "free_text": [
+          "items[*].title",
+          "items[*].properties[*].name",
+          "items[*].properties[*].text",
+          "items[*].properties[*].options[*]",
+          "items[*].properties[*].people[*].name",
+          "items[*].properties[*].url",
+          "items[*].properties[*].files[*].name"
+        ],
+        "pii": {
+          "items[*].properties[*].email": "email",
+          "items[*].properties[*].people[*].name": "person",
+          "items[*].properties[*].phone": "phone"
+        },
+        "scope": {
+          "database": "items[*].database"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "notion.database.query",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "notion.page"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/databases/{database}"
+        },
+        {
+          "method": "POST",
+          "path": "/databases/{database}/query",
+          "read_post": true
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "pii": {
+          "name": "person"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "notion.user.get",
+      "identity": {
+        "id": "/id",
+        "type": "notion.user"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users/{user}"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].text": "items[*].last_edited_by"
+        },
+        "free_text": [
+          "items[*].text"
+        ],
+        "scope": {
+          "database": "database"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "notion.block.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "notion.block"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/pages/{page}"
+        },
+        {
+          "method": "GET",
+          "path": "/blocks/{block}"
+        },
+        {
+          "method": "GET",
+          "path": "/blocks/{block}/children"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].text": "items[*].author"
+        },
+        "free_text": [
+          "items[*].text"
+        ],
+        "scope": {
+          "database": "database"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "notion.comment.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "notion.comment"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/pages/{page}"
+        },
+        {
+          "method": "GET",
+          "path": "/comments"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].text": "items[*].author"
+        },
+        "free_text": [
+          "items[*].text"
+        ],
+        "scope": {
+          "database": "database"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "notion.discussion.get",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "notion.comment"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/pages/{page}"
+        },
+        {
+          "method": "GET",
+          "path": "/comments"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "text": "last_edited_by"
+        },
+        "free_text": [
+          "text"
+        ],
+        "scope": {
+          "database": "database"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "notion.block.get",
+      "identity": {
+        "id": "/id",
+        "type": "notion.block",
+        "version": "/last_edited_time",
+        "version_order": "time"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/blocks/{block}"
+        },
+        {
+          "method": "GET",
+          "path": "/pages/{page}"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "space",
+        "file",
+        "name"
+      ],
+      "content": {
+        "authors": {
+          "content.text": "file.author",
+          "file.name": "file.author"
+        },
+        "free_text": [
+          "file.name",
+          "file.author",
+          "content.text"
+        ],
+        "scope": {
+          "database": "target.database"
+        }
+      },
+      "effects": [],
+      "file": {
+        "binding": "metadata"
+      },
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "notion.file.download",
+      "kind": "read",
+      "reads": [
+        "notion.block.get",
+        "notion.page.get"
+      ],
+      "risk": 1,
+      "routes": [
+        {
+          "file": true,
+          "host": "notion-files",
+          "method": "GET",
+          "path": "/{space}/{file}/{name}",
+          "query": "signed"
+        }
+      ],
+      "transfer": "download",
+      "version": 1
+    },
+    {
+      "bind": [
+        "page"
+      ],
+      "content": {
+        "authors": {
+          "text": "author"
+        },
+        "free_text": [
+          "text"
+        ],
+        "scope": {
+          "database": "database"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "notion.comment.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "reads": [
+        "notion.page.get",
+        "notion.discussion.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/comments"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "page"
+      ],
+      "content": {
+        "free_text": [
+          "property",
+          "from",
+          "status"
+        ],
+        "scope": {
+          "database": "database"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "notion.page.status.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "reads": [
+        "notion.page.get",
+        "notion.database.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/pages/{page}"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "page"
+      ],
+      "content": {
+        "authors": {
+          "page.title": "page.created_by"
+        },
+        "free_text": [
+          "page.title",
+          "page.properties[*].name",
+          "page.properties[*].text",
+          "page.properties[*].options[*]",
+          "page.properties[*].people[*].name",
+          "page.properties[*].url",
+          "page.properties[*].files[*].name",
+          "changed[*]"
+        ],
+        "pii": {
+          "page.properties[*].email": "email",
+          "page.properties[*].people[*].name": "person",
+          "page.properties[*].phone": "phone"
+        },
+        "scope": {
+          "database": "page.database"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink",
+        "untrusted_content"
+      ],
+      "id": "notion.page.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "reads": [
+        "notion.page.get",
+        "notion.database.get",
+        "notion.user.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/pages/{page}"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "page"
+      ],
+      "content": {
+        "free_text": [
+          "blocks[*].text"
+        ],
+        "scope": {
+          "database": "database"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "notion.block.append",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "reads": [
+        "notion.page.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/blocks/{block}/children"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "page"
+      ],
+      "content": {
+        "free_text": [
+          "blocks[*].text"
+        ],
+        "scope": {
+          "database": "database"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "notion.file.upload",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "reads": [
+        "notion.page.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/file_uploads"
+        },
+        {
+          "method": "POST",
+          "path": "/file_uploads/{file_upload}/send",
+          "upload": true
+        },
+        {
+          "method": "PATCH",
+          "path": "/blocks/{block}/children"
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    }
+  ],
+  "patterns": [
+    {
+      "as": "write",
+      "id": "notion.write.page_create",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/pages"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "notion.write.block_update",
+      "match": {
+        "http": {
+          "methods": [
+            "PATCH"
+          ],
+          "path": "/blocks/*"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "notion.write.block_delete",
+      "match": {
+        "http": {
+          "methods": [
+            "DELETE"
+          ],
+          "path": "/blocks/*"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "notion.write.database_create",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/databases"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "notion.mcp.comment",
+      "match": {
+        "mcp": {
+          "tool": [
+            "notion-create-comment"
+          ]
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "notion.mcp.read",
+      "match": {
+        "mcp": {
+          "tool": [
+            "notion-search",
+            "notion-fetch",
+            "notion-get-*"
+          ]
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "notion.mcp.write",
+      "match": {
+        "mcp": {
+          "tool": [
+            "notion-create-*",
+            "notion-update-*",
+            "notion-move-*",
+            "notion-duplicate-*"
+          ]
+        }
+      }
+    }
+  ],
+  "rate_groups": {
+    "api": {
+      "assumption": "Notion's documented limit for an integration: an average of three requests per second, bursts beyond it answered 429 with Retry-After",
+      "poll_share": 0.5,
+      "rps": 3,
+      "sources_at_cap": 600
+    }
+  },
+  "raw": {
+    "base": "https://api.notion.com/v1",
+    "prefixes": [
+      "/pages",
+      "/databases",
+      "/blocks",
+      "/users",
+      "/search",
+      "/comments",
+      "/file_uploads"
+    ]
+  },
+  "title": "Notion",
+  "version": "1.11.0",
+  "watches": {
+    "notion.page.changed": {
+      "cadence": {
+        "default_s": 300,
+        "max_s": 840,
+        "min_s": 60
+      },
+      "cursor": {
+        "from": "/results/*/last_edited_time",
+        "kind": "since",
+        "order": "descending",
+        "overlap_s": 60,
+        "start_s": 60
+      },
+      "events": {
+        "page.created": "document",
+        "page.updated": "document"
+      },
+      "item": {
+        "id": "/id",
+        "list": "/results",
+        "version": "/last_edited_time",
+        "version_order": "time"
+      },
+      "op": "notion.page.search@1",
+      "pages": {
+        "max": 5,
+        "next": "/next_cursor",
+        "style": "cursor"
+      },
+      "rate_group": "api",
+      "request": {
+        "body": {
+          "filter": {
+            "property": "object",
+            "value": "page"
+          },
+          "page_size": 100,
+          "sort": {
+            "direction": "descending",
+            "timestamp": "last_edited_time"
+          },
+          "start_cursor": "{cursor.page}"
+        },
+        "method": "POST",
+        "path": "/search"
+      },
+      "requests_per_poll": 2,
+      "subject": {
+        "args": {
+          "page": "/id"
+        },
+        "id": "the Notion page id (id), a UUID in Notion's canonical spelling: lower case with hyphens",
+        "ops": [
+          "notion.page.get",
+          "notion.block.list",
+          "notion.comment.list",
+          "notion.comment.create",
+          "notion.page.status.update",
+          "notion.page.update",
+          "notion.block.append"
+        ]
+      }
+    }
+  }
+}

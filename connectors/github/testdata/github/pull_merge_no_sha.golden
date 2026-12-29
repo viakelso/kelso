@@ -1,0 +1,15 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.sha: is required"
+  },
+  "input": {
+    "base": "main",
+    "name": "widgets",
+    "number": 3,
+    "owner": "kelso-test"
+  },
+  "op": "github.pull.merge@1",
+  "requests": []
+}

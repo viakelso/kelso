@@ -1,0 +1,18 @@
+# One folder, two profiles, each with what it sees here (34 Config changes).
+[profile.acme]
+gateway = "https://kelso.acme.example"
+
+[profile.home]
+gateway = "https://kelso.home.example"
+
+[[folder]]
+path = "~/work/acme"
+profiles = ["acme", "home"]
+default = "acme"
+
+[folder.profile.acme]
+focus = { accounts = ["con_7h2k", "con_9a1b"] }
+accounts = { github = "con_7h2k" }
+
+[folder.profile.home]
+focus = { services = ["github"] }

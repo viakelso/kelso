@@ -1,0 +1,28 @@
+{
+  "args": {
+    "chat_id": 501
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "service",
+    "message": "a private chat has no administrators",
+    "status": 400
+  },
+  "input": {
+    "chat_id": 501
+  },
+  "op": "telegram.chat.admin.list@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 400,
+      "url": "https://api.telegram.org/getChatAdministrators?chat_id=501"
+    }
+  ],
+  "summary": "List the administrators of Telegram chat 501",
+  "targets": {
+    "chat_id": [
+      "501"
+    ]
+  }
+}

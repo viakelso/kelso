@@ -1,0 +1,663 @@
+package approvals
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/keys"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/grant"
+)
+
+// Result codes of approvals that ended without running (approvals.result_code), next to the problem codes the
+// re-decision returns.
+const (
+	CodeSealedInput = "sealed_input"     // the held request doesn't open (moved, tampered or its key is gone)
+	CodeDescriptor  = "descriptor"       // the held descriptor no longer matches the approval
+	CodeRestarted   = "gateway_restart"  // left executing by a restart: never re-run
+	MaxResultBytes  = 500                // result summaries are short, human-readable and value-free
+	sweepBatch      = 100                // approvals expired per sweep round
+	challengeGrace  = 1 * time.Hour      // how long spent or expired approval challenges are kept
+	finishedSummary = "the held request" // prefix of summaries about the input; never its content
+)
+
+// end moves rec to a terminal status and deletes its sealed input, as a compare-and-set from the statuses that have
+// an edge to it (state.go).
+func (s *Service) end(ctx context.Context, q *store.Queries, rec record, to core.ApprovalStatus, code, summary string,
+	now time.Time) error {
+	var c, sm *string
+	if code != "" {
+		c = &code
+	}
+	if summary != "" {
+		v := truncate(summary, MaxResultBytes)
+		sm = &v
+	}
+	fromSet := from(to)
+	if to == core.ApprovalFailed || to == core.ApprovalExecuted || to == core.ApprovalUnknown {
+		fromSet = []string{string(core.ApprovalExecuting)}
+	}
+	rows, err := q.ApprovalEnd(ctx, store.ApprovalEndParams{
+		Status: string(to), Now: now, ResultCode: c, ResultSummary: sm, WorkspaceID: rec.row.WorkspaceID, ID: rec.row.ID,
+		FromStatus: fromSet,
+	})
+	if err != nil {
+		return internal("end", err)
+	}
+	if len(rows) == 0 {
+		return kelso.New(problem.ApprovalClosed, string(rec.status()))
+	}
+	// An upload's staged file ends with its approval, whatever the outcome (25 Staging).
+	if _, err := q.StageDeleteForCall(ctx, rec.row.WorkspaceID, rec.row.CallID); err != nil {
+		return internal("end: stage", err)
+	}
+	return nil
+}
+
+// expireIfDue expires one open approval past its expiry (08 rule 5) and deletes its sealed input.
+func (s *Service) expireIfDue(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) error {
+	now := s.now()
+	expired, aud := false, core.Audience{}
+	err := s.tx(ctx, wsp, func(q *store.Queries) error {
+		rows, err := q.ApprovalGetForUpdate(ctx, string(wsp), string(id))
+		if err != nil {
+			return internal("lock approval", err)
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		rec, err := decodeRecord(rows[0])
+		if err != nil {
+			return internal("decode", err)
+		}
+		if !rec.due(now) {
+			return nil
+		}
+		if err := s.end(ctx, q, rec, core.ApprovalExpired, "", "", now); err != nil {
+			return err
+		}
+		expired, aud = true, rec.audience()
+		return s.cfg.Audit.Append(ctx, q, core.AuditEntry{
+			Workspace: wsp, Kind: core.AuditApproval, Event: EventExpired, Time: now,
+			Fields: map[string]any{"approval": string(id), "was": string(rec.status()), "op": rec.row.Op,
+				"connection": string(rec.connection()), "call": rec.row.CallID, "expires_at": rec.row.ExpiresAt},
+		})
+	})
+	if expired {
+		s.notify(id)
+		s.emit(ctx, wsp, aud, SystemExpired, id, nil)
+	}
+	return err
+}
+
+// Sweep expires every open approval past its expiry and drops spent approval challenges. A gateway runs it every
+// minute; readers also expire what they touch. It returns how many approvals expired.
+func (s *Service) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
+	total := 0
+	for {
+		var due []string
+		err := s.tx(ctx, wsp, func(q *store.Queries) error {
+			var err error
+			due, err = q.ApprovalDueExpiry(ctx, string(wsp), s.now(), sweepBatch)
+			if err != nil {
+				return internal("due", err)
+			}
+			_, err = q.ConfirmDeleteExpired(ctx, string(wsp), s.now().Add(-challengeGrace), []string{string(core.ConfirmApproval)})
+			if err != nil {
+				return internal("challenges", err)
+			}
+			return nil
+		})
+		if err != nil {
+			return total, err
+		}
+		for _, id := range due {
+			if err := s.expireIfDue(ctx, wsp, core.ApprovalID(id)); err != nil {
+				return total, err
+			}
+		}
+		total += len(due)
+		if len(due) < sweepBatch {
+			return total, nil
+		}
+	}
+}
+
+// Claim implements core.ApprovalService (08 rules 1–3). In one transaction under the row lock it checks the
+// approval is approved, not expired, and that its last statement is still within exp (otherwise a new passkey
+// touch is needed: approval_expired, and the approval stays approved), reads the sealed input, and moves
+// approved → executing while deleting the sealed input: exactly one caller wins, and nobody can run it again.
+//
+// After the commit the input is opened and the call is re-decided: the held descriptor must still match the
+// approval, the requester's family and every ancestor must be unrevoked and the request inside the family's current
+// constraints (TokenService.CheckLineage), the session's current taint is used (when Config.Taint is set), and the
+// policy must allow it with the approval counted (PolicyEngine.Decide with Approved). Any refusal fails the
+// approval (status failed with the refusal code) and returns that refusal; nothing is sent.
+//
+// The returned Claimed carries the stored input, the descriptor as re-decided, and the consumed statement whose
+// broker and binding the grants must carry. The caller executes and then calls Finish.
+func (s *Service) Claim(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (core.Claimed, error) {
+	if ids.Check(ids.PrefixApproval, string(id)) != nil {
+		return core.Claimed{}, kelso.New(problem.NotFound, "approval")
+	}
+	if err := s.expireIfDue(ctx, wsp, id); err != nil {
+		return core.Claimed{}, err
+	}
+	now := s.now()
+	var rec record
+	var ct []byte
+	var w keys.Wrapped
+	var live store.ApprovalStatement
+	err := s.tx(ctx, wsp, func(q *store.Queries) error {
+		rows, err := q.ApprovalGetForUpdate(ctx, string(wsp), string(id))
+		if err != nil {
+			return internal("lock approval", err)
+		}
+		if len(rows) == 0 {
+			return kelso.New(problem.NotFound, "approval")
+		}
+		if rec, err = decodeRecord(rows[0]); err != nil {
+			return internal("decode", err)
+		}
+		switch rec.status() {
+		case core.ApprovalApproved:
+		case core.ApprovalExpired:
+			return kelso.New(problem.ApprovalExpired, string(id))
+		default:
+			return kelso.New(problem.ApprovalClosed, string(rec.status()))
+		}
+		ls, err := q.ApprovalLiveStatement(ctx, string(wsp), string(id))
+		if err != nil {
+			return internal("live statement", err)
+		}
+		if len(ls) == 0 || !ls[0].Exp.After(now) {
+			return kelso.New(problem.ApprovalExpired, "decided too long ago; approve again with a passkey")
+		}
+		live = ls[0]
+		ct, w = bytes.Clone(rec.row.InputEnc), rec.wrapped()
+		n, err := q.ApprovalClaim(ctx, string(wsp), string(id), now)
+		if err != nil {
+			return internal("claim", err)
+		}
+		if n != 1 {
+			return kelso.New(problem.ApprovalClosed, string(rec.status()))
+		}
+		return s.cfg.Audit.Append(ctx, q, core.AuditEntry{
+			Workspace: wsp, Kind: core.AuditApproval, Event: EventExecuting, Time: now,
+			Fields: map[string]any{"approval": string(id), "op": rec.row.Op, "connection": string(rec.connection()),
+				"call": rec.row.CallID, "broker": live.BrokerID},
+		})
+	})
+	if err != nil {
+		return core.Claimed{}, err
+	}
+	s.notify(id)
+	rec.row.Status = string(core.ApprovalExecuting)
+
+	held, err := s.open(ctx, wsp, rec.aad(), ct, w)
+	clear(ct)
+	if err != nil {
+		return core.Claimed{}, s.failClaim(ctx, rec, CodeSealedInput, finishedSummary+" does not open",
+			kelso.Wrap(problem.Conflict, err, CodeSealedInput))
+	}
+	d, dec, err := s.redecide(ctx, rec, held, now)
+	if err != nil {
+		return core.Claimed{}, err
+	}
+	return core.Claimed{Approval: rec.view(nil, true), Descriptor: d, Input: held.Input, Statement: live.Statement,
+		Decision: dec, RH: bytes.Clone(rec.row.Rh)}, nil
+}
+
+// redecide runs 08 rule 3 for a claimed approval and returns the descriptor and decision to execute under; a
+// refusal fails the approval. The requester is re-validated (its token family's lineage, or the web session of a
+// family-less user). The policy is evaluated as it is now: when it no longer asks, the call proceeds; when it still
+// asks, the recorded approvals must satisfy the current approver rule (spec, quorum, self and floor rules, with
+// each decider's current status and roles), and only then is the approval counted (DecisionContext.Approved). A
+// narrowed rule or a raised quorum therefore fails the approval instead of running it.
+func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, now time.Time) (core.Descriptor, core.Decision, error) {
+	wsp := rec.workspace()
+	d := held.descriptor()
+	bad := d.Workspace != wsp || d.Connection.ID != rec.connection() || opName(d) != rec.row.Op ||
+		!sameChain(d.Principal.Chain, rec.chain())
+	if !bad && d.Op != nil {
+		dh, err := grant.DescriptorHash(string(wsp), rec.target(), rec.row.Op, held.Input)
+		bad = err != nil || !bytes.Equal(dh, rec.row.Dh)
+	}
+	if bad {
+		return d, core.Decision{}, s.failClaim(ctx, rec, CodeDescriptor, finishedSummary+" does not match the approval",
+			kelso.New(problem.Conflict, CodeDescriptor))
+	}
+	d.Now = now
+	d.Principal.Chain.Hash = rec.chain().Hash
+	if rec.row.FamilyID != "" {
+		p, err := s.cfg.Tokens.CheckLineage(ctx, wsp, core.FamilyID(rec.row.FamilyID), d)
+		if err != nil {
+			code := string(kelso.CodeOf(err))
+			return d, core.Decision{}, s.failClaim(ctx, rec, code, "re-decision: the requester is no longer valid ("+code+")", err)
+		}
+		if !sameChain(p.Chain, rec.chain()) {
+			return d, core.Decision{}, s.failClaim(ctx, rec, CodeDescriptor, "re-decision: the requester's chain changed",
+				kelso.New(problem.Unauthenticated, "requester"))
+		}
+		p.Chain.Hash = rec.chain().Hash
+		d.Principal = p
+	} else {
+		roles, err := s.userRequester(ctx, rec, now)
+		if err != nil {
+			code := string(kelso.CodeOf(err))
+			return d, core.Decision{}, s.failClaim(ctx, rec, code, "re-decision: the requester is no longer valid ("+code+")", err)
+		}
+		d.Principal.Roles = roles
+	}
+	if s.cfg.Taint != nil && d.Session.ID != "" {
+		t, err := s.cfg.Taint(ctx, wsp, d.Session.ID)
+		if err != nil {
+			return d, core.Decision{}, s.failClaim(ctx, rec, string(problem.Internal), "re-decision: session taint unavailable",
+				internal("session taint", err))
+		}
+		d.Session.Taint = t
+	}
+	if rec.ctx.TwoPerson {
+		// A change under the two-person rule: the rule was set when it was held, not by the policy, so the recorded
+		// approvals must still meet it, with the requester's user never counted.
+		if rec.ctx.Rule == nil || !s.ruleOp(rec.row.Op) {
+			return d, core.Decision{}, s.failClaim(ctx, rec, CodeDescriptor, "re-decision: not a two-person change here",
+				kelso.New(problem.Conflict, CodeDescriptor))
+		}
+		// The requester's user must still hold a role the rule names (an owner or admin): a change held by someone
+		// demoted, disabled or gone since doesn't run, whoever approved it.
+		roles := rec.ctx.Rule.Roles
+		if slices.Contains(s.cfg.MemberRuleOps, rec.row.Op) {
+			roles = nil // any active member
+		}
+		if err := s.requesterHolds(ctx, rec, roles); err != nil {
+			code := string(kelso.CodeOf(err))
+			return d, core.Decision{}, s.failClaim(ctx, rec, code, "re-decision: the requester no longer holds a role the rule names", err)
+		}
+		dec := core.Decision{Outcome: core.OutcomeAsk, Rules: append([]string{}, rec.row.Rules...), Floor: true, Approvers: *rec.ctx.Rule}
+		if err := s.approvalsHold(ctx, rec, dec); err != nil {
+			code := string(kelso.CodeOf(err))
+			return d, dec, s.failClaim(ctx, rec, code, "re-decision: the approvals no longer satisfy the two-person rule", err)
+		}
+		dec.Outcome = core.OutcomeAllow
+		return d, dec, nil
+	}
+	dec := s.cfg.Policy.Decide(ctx, d, core.DecisionContext{})
+	if dec.Outcome == core.OutcomeAsk {
+		if err := s.approvalsHold(ctx, rec, dec); err != nil {
+			if kelso.CodeOf(err) != problem.PolicyDenied {
+				return d, dec, s.failClaim(ctx, rec, string(kelso.CodeOf(err)), "re-decision: approvers unavailable", err)
+			}
+			ke := kelso.New(problem.PolicyDenied, "the approval no longer satisfies the approver rule")
+			if len(dec.Rules) > 0 {
+				ke.Rule = dec.Rules[0]
+			}
+			return d, dec, s.failClaim(ctx, rec, string(problem.PolicyDenied),
+				"re-decision: the approvals no longer satisfy the approver rule ("+strings.Join(dec.Rules, ", ")+")", ke)
+		}
+		dec = s.cfg.Policy.Decide(ctx, d, core.DecisionContext{Approved: true})
+	}
+	if dec.Outcome != core.OutcomeAllow {
+		code := dec.DenyCode
+		if code == "" {
+			code = string(problem.PolicyDenied)
+		}
+		ke := kelso.New(problem.Code(code), "")
+		if _, ok := problem.Lookup(ke.Code); !ok {
+			ke = kelso.New(problem.PolicyDenied, "")
+		}
+		if len(dec.Rules) > 0 {
+			ke.Rule = dec.Rules[0]
+		}
+		return d, dec, s.failClaim(ctx, rec, string(ke.Code),
+			"re-decision: "+string(dec.Outcome)+" ("+strings.Join(dec.Rules, ", ")+")", ke)
+	}
+	return d, dec, nil
+}
+
+// userRequester re-validates a requester without a token family: the user is active and the web session the
+// request came from is unrevoked and within its lifetime. It returns the user's current workspace-wide roles.
+func (s *Service) userRequester(ctx context.Context, rec record, now time.Time) ([]string, error) {
+	user := rec.chain().Root()
+	if len(rec.row.Chain) != 1 || user.Kind() != ids.KindUser || rec.ctx.WebSession == "" {
+		return nil, kelso.New(problem.Unauthenticated, "requester")
+	}
+	// The session: unended, inside its absolute lifetime, and still acting as the requester (an idle session may
+	// come back; the identity side keeps it).
+	if s.cfg.Sessions == nil {
+		return nil, kelso.New(problem.Unauthenticated, "requester session ended")
+	}
+	ws, err := s.cfg.Sessions.WebSession(ctx, rec.workspace(), rec.ctx.WebSession)
+	switch {
+	case kelso.CodeOf(err) == problem.NotFound:
+		return nil, kelso.New(problem.Unauthenticated, "requester session ended")
+	case err != nil:
+		return nil, internal("requester session", err)
+	case ws.Ended || ws.User != core.UserID(user) || !now.Before(ws.ExpiresAt):
+		return nil, kelso.New(problem.Unauthenticated, "requester session ended")
+	}
+	var roles []string
+	err = s.tx(ctx, rec.workspace(), func(q *store.Queries) error {
+		st, err := q.ApprovalUserState(ctx, rec.row.WorkspaceID, string(user))
+		if err != nil {
+			return internal("requester state", err)
+		}
+		if len(st) == 0 || st[0].Status != userActive {
+			return kelso.New(problem.Unauthenticated, "requester")
+		}
+		roles = st[0].Roles
+		return nil
+	})
+	return roles, err
+}
+
+// requesterHolds reports whether the requester's user is active and holds one of roles workspace-wide now
+// (level_required otherwise); no roles requires only that the user is active.
+func (s *Service) requesterHolds(ctx context.Context, rec record, roles []string) error {
+	user := rec.chain().Root()
+	return s.tx(ctx, rec.workspace(), func(q *store.Queries) error {
+		st, err := q.ApprovalUserState(ctx, rec.row.WorkspaceID, string(user))
+		if err != nil {
+			return internal("requester state", err)
+		}
+		if len(st) == 0 || st[0].Status != userActive || len(roles) > 0 && !slices.ContainsFunc(st[0].Roles, func(r string) bool { return slices.Contains(roles, r) }) {
+			return kelso.New(problem.LevelRequired, "the requester no longer holds a role the rule names")
+		}
+		return nil
+	})
+}
+
+// userActive is the users.status of a user who may act.
+const userActive = "active"
+
+// approvalsHold reports whether the recorded approve decisions satisfy the approver rule of dec, the policy's
+// current ask: at least max(1, min) distinct users who are active, are in the spec with their current roles (with
+// a resolver: among the users it resolves the spec to now), and aren't the requester themselves (ownRequest) unless the spec allows self-approval outside the floor (08 Who may
+// decide).
+// policy_denied when they don't.
+func (s *Service) approvalsHold(ctx context.Context, rec record, dec core.Decision) error {
+	spec := dec.Approvers
+	need := max(1, spec.Min)
+	count := 0
+	err := s.tx(ctx, rec.workspace(), func(q *store.Queries) error {
+		decs, err := q.ApprovalDecisions(ctx, rec.row.WorkspaceID, rec.row.ID)
+		if err != nil {
+			return internal("decisions", err)
+		}
+		// With a resolver the deciders must also be among the users the current rule resolves to now (a personal
+		// connection's owner only); a rule nobody can meet any more counts nobody.
+		var resolved []core.UserID
+		if s.cfg.Approvers != nil {
+			users, err := resolve(ctx, q, rec.workspace(), rec.connection(), spec)
+			if err == nil {
+				users, err = eligibleOf(users, rec.ctx.TwoPerson, rec.chain(), spec)
+			}
+			switch {
+			case kelso.CodeOf(err) == problem.NoEligibleApprover:
+				return kelso.New(problem.PolicyDenied, "approver rule")
+			case err != nil:
+				return internal("resolve approvers", err)
+			}
+			resolved = users
+		}
+		seen := map[string]bool{}
+		for _, x := range decs {
+			if x.Verdict != VerdictApprove || seen[x.ByPrincipal] {
+				continue
+			}
+			if ok, err := s.clientDecisionCounts(ctx, q, rec.workspace(), x, spec, dec.Floor); err != nil {
+				return err
+			} else if !ok {
+				continue
+			}
+			seen[x.ByPrincipal] = true
+			u := core.UserID(x.ByPrincipal)
+			if ownRequest(rec.chain(), rec.ctx.App, u) && (!spec.AllowSelf || dec.Floor || spec.HumanOnly) {
+				continue
+			}
+			st, err := q.ApprovalUserState(ctx, rec.row.WorkspaceID, string(u))
+			if err != nil {
+				return internal("approver state", err)
+			}
+			if len(st) == 0 || st[0].Status != userActive {
+				continue
+			}
+			// The resolver applied the spec to the current roles, and gives a personal connection's owner alone
+			// whatever the spec names; without one, the spec itself.
+			if s.cfg.Approvers != nil && !slices.Contains(resolved, u) ||
+				s.cfg.Approvers == nil && !inSpec(spec, u, st[0].Roles, rec.ctx.ConnectionOwner) {
+				continue
+			}
+			count++
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if count < need {
+		return kelso.New(problem.PolicyDenied, "approver rule")
+	}
+	return nil
+}
+
+func sameChain(a, b core.Chain) bool {
+	if len(a.IDs) != len(b.IDs) {
+		return false
+	}
+	for i := range a.IDs {
+		if a.IDs[i] != b.IDs[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// failClaim ends a claimed approval as failed and returns cause (or the store error, if recording failed).
+func (s *Service) failClaim(ctx context.Context, rec record, code, summary string, cause error) error {
+	if err := s.Finish(ctx, rec.workspace(), rec.id(), core.ExecutionResult{
+		Status: core.ApprovalFailed, Code: code, Summary: summary,
+	}); err != nil {
+		return err
+	}
+	var ke *kelso.Error
+	if errors.As(cause, &ke) {
+		ke.Approval = string(rec.id())
+	}
+	return cause
+}
+
+// Finish implements core.ApprovalService: an executing approval ends as executed, failed or unknown, with a short
+// result code and summary (no content). The sealed input is already gone.
+func (s *Service) Finish(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, r core.ExecutionResult) error {
+	switch r.Status {
+	case core.ApprovalExecuted, core.ApprovalFailed, core.ApprovalUnknown:
+	default:
+		return invalid("status")
+	}
+	if ids.Check(ids.PrefixApproval, string(id)) != nil {
+		return kelso.New(problem.NotFound, "approval")
+	}
+	code := truncate(r.Code, 64)
+	summary := r.Summary
+	if !utf8.ValidString(summary) {
+		summary = strings.ToValidUTF8(summary, "\uFFFD")
+	}
+	now := s.now()
+	var aud core.Audience
+	err := s.tx(ctx, wsp, func(q *store.Queries) error {
+		rows, err := q.ApprovalGetForUpdate(ctx, string(wsp), string(id))
+		if err != nil {
+			return internal("lock approval", err)
+		}
+		if len(rows) == 0 {
+			return kelso.New(problem.NotFound, "approval")
+		}
+		rec, err := decodeRecord(rows[0])
+		if err != nil {
+			return internal("decode", err)
+		}
+		if rec.status() != core.ApprovalExecuting {
+			return kelso.New(problem.ApprovalClosed, string(rec.status()))
+		}
+		aud = rec.audience()
+		if err := s.end(ctx, q, rec, r.Status, code, summary, now); err != nil {
+			return err
+		}
+		return s.cfg.Audit.Append(ctx, q, core.AuditEntry{
+			Workspace: wsp, Kind: core.AuditApproval, Event: EventFinished, Time: now,
+			Fields: map[string]any{"approval": string(id), "result": string(r.Status), "code": code,
+				"summary": truncate(summary, MaxResultBytes), "op": rec.row.Op, "connection": string(rec.connection()),
+				"call": rec.row.CallID},
+		})
+	})
+	if err != nil {
+		return err
+	}
+	s.notify(id)
+	typ := SystemExecuted
+	if r.Status != core.ApprovalExecuted {
+		typ = SystemFailed
+	}
+	s.emit(ctx, wsp, aud, typ, id, map[string]any{"status": string(r.Status), "code": code})
+	return nil
+}
+
+// UseGrant counts one grant signed for an executing approval against its consumed statement: at most n grants
+// (06 Consumption at the gateway), and only before the statement's exp. The pipeline calls it before signing each
+// grant; approval_closed means no further grant may be signed.
+func (s *Service) UseGrant(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) error {
+	if ids.Check(ids.PrefixApproval, string(id)) != nil {
+		return kelso.New(problem.NotFound, "approval")
+	}
+	now := s.now()
+	return s.tx(ctx, wsp, func(q *store.Queries) error {
+		rows, err := q.ApprovalGet(ctx, string(wsp), string(id))
+		if err != nil {
+			return internal("get", err)
+		}
+		if len(rows) == 0 {
+			return kelso.New(problem.NotFound, "approval")
+		}
+		if rows[0].Status != string(core.ApprovalExecuting) {
+			return kelso.New(problem.ApprovalClosed, rows[0].Status)
+		}
+		live, err := q.ApprovalLiveStatement(ctx, string(wsp), string(id))
+		if err != nil {
+			return internal("live statement", err)
+		}
+		if len(live) == 0 {
+			return kelso.New(problem.ApprovalClosed, "no statement")
+		}
+		n, err := q.ApprovalUseGrant(ctx, string(wsp), string(id), live[0].Nonce, now)
+		if err != nil {
+			return internal("use grant", err)
+		}
+		if n != 1 {
+			return kelso.New(problem.ApprovalClosed, "grants used up or statement expired")
+		}
+		return nil
+	})
+}
+
+// ReturnGrant gives back one grant UseGrant counted for an executing approval that no broker executed: the router
+// refused it before sending, or the broker refused it rate_limited or endpoint_unreachable without running it (06
+// Held requests). It applies to the live statement, the one UseGrant counted against; approval_closed when the
+// approval no longer executes or no grant is counted.
+func (s *Service) ReturnGrant(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) error {
+	if ids.Check(ids.PrefixApproval, string(id)) != nil {
+		return kelso.New(problem.NotFound, "approval")
+	}
+	return s.tx(ctx, wsp, func(q *store.Queries) error {
+		rows, err := q.ApprovalGet(ctx, string(wsp), string(id))
+		if err != nil {
+			return internal("get", err)
+		}
+		if len(rows) == 0 {
+			return kelso.New(problem.NotFound, "approval")
+		}
+		if rows[0].Status != string(core.ApprovalExecuting) {
+			return kelso.New(problem.ApprovalClosed, rows[0].Status)
+		}
+		live, err := q.ApprovalLiveStatement(ctx, string(wsp), string(id))
+		if err != nil {
+			return internal("live statement", err)
+		}
+		if len(live) == 0 {
+			return kelso.New(problem.ApprovalClosed, "no statement")
+		}
+		n, err := q.ApprovalReturnGrant(ctx, string(wsp), string(id), live[0].Nonce)
+		if err != nil {
+			return internal("return grant", err)
+		}
+		if n != 1 {
+			return kelso.New(problem.ApprovalClosed, "no grant counted")
+		}
+		return nil
+	})
+}
+
+// Recover turns every approval left executing into unknown (08 rule 1: after a gateway restart, an approval left
+// executing is never re-run). Run it once at start-up, before serving; one gateway instance serves a workspace.
+func (s *Service) Recover(ctx context.Context, wsp core.WorkspaceID) (int, error) {
+	total := 0
+	for {
+		var stuck []string
+		err := s.tx(ctx, wsp, func(q *store.Queries) error {
+			var err error
+			stuck, err = q.ApprovalExecuting(ctx, string(wsp), sweepBatch)
+			if err != nil {
+				return internal("executing", err)
+			}
+			return nil
+		})
+		if err != nil {
+			return total, err
+		}
+		for _, id := range stuck {
+			err := s.Finish(ctx, wsp, core.ApprovalID(id), core.ExecutionResult{
+				Status: core.ApprovalUnknown, Code: CodeRestarted, Summary: "the gateway restarted during execution",
+			})
+			if err != nil && kelso.CodeOf(err) != problem.ApprovalClosed {
+				return total, err
+			}
+			total++
+		}
+		if len(stuck) < sweepBatch {
+			return total, nil
+		}
+	}
+}
+
+// MaxLocks bounds the lock keys one held call records.
+const MaxLocks = 64
+
+// LockHolder implements core.ApprovalService: an approval of con holding one of keys (recorded at Hold) that is
+// approved and not expired, or executing; "" when there is none. A waiting op's call is refused while there is one
+// (pipeline, manifest locks).
+func (s *Service) LockHolder(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID, keys []string) (core.ApprovalID, error) {
+	if len(keys) == 0 {
+		return "", nil
+	}
+	var out core.ApprovalID
+	err := s.tx(ctx, wsp, func(q *store.Queries) error {
+		got, err := q.ApprovalLockHolder(ctx, string(wsp), string(con), s.now(), keys)
+		if err != nil {
+			return internal("lock holder", err)
+		}
+		if len(got) > 0 {
+			out = core.ApprovalID(got[0])
+		}
+		return nil
+	})
+	return out, err
+}

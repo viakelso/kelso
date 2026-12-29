@@ -1,0 +1,63 @@
+{
+  "args": {
+    "labels": [
+      "00000000-0000-4000-8005-000000000004"
+    ],
+    "team": "ENG",
+    "title": "x"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.labels: not a label of the issue's team or the workspace (linear.label.list)"
+  },
+  "input": {
+    "labels": [
+      "00000000-0000-4000-8005-000000000004"
+    ],
+    "team": "ENG",
+    "title": "x"
+  },
+  "op": "linear.issue.create@1",
+  "requests": [
+    {
+      "body": {
+        "operationName": "Team",
+        "query": "query Team($team: String!) {\nteams(filter: {key: {eq: $team}}, first: 1) { nodes { id key name description } } }",
+        "variables": {
+          "team": "ENG"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "IssueLabels",
+        "query": "query IssueLabels($team: String!, $first: Int!, $after: String) {\nissueLabels(filter: {or: [{team: {key: {eq: $team}}}, {team: {null: true}}]}, first: $first, after: $after) {\nnodes { id name color team { key } } pageInfo { hasNextPage endCursor } } }",
+        "variables": {
+          "first": 100,
+          "team": "ENG"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Open an issue in Linear team ENG: \"x\"",
+  "targets": {
+    "team": [
+      "ENG"
+    ]
+  }
+}

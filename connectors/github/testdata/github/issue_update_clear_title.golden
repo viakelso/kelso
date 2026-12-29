@@ -1,0 +1,55 @@
+{
+  "args": {
+    "fields": {
+      "title": null
+    },
+    "if_updated_at": "2026-01-15T09:30:00Z",
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.fields.title: can't be cleared"
+  },
+  "input": {
+    "fields": {
+      "title": null
+    },
+    "if_updated_at": "2026-01-15T09:30:00Z",
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.update@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets"
+    }
+  ],
+  "summary": "Update fields of kelso-test/widgets#1 (if unchanged since 2026-01-15T09:30:00Z)",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "number": [
+      "1"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ],
+    "repo_id": [
+      "7710001"
+    ]
+  }
+}

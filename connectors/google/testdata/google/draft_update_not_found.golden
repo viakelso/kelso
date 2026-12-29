@@ -1,0 +1,44 @@
+{
+  "args": {
+    "body": "y",
+    "id": "rnosuch",
+    "subject": "x",
+    "to": [
+      "ann@example.com"
+    ]
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Requested entity was not found.",
+    "status": 404
+  },
+  "input": {
+    "body": "y",
+    "id": "rnosuch",
+    "subject": "x",
+    "to": [
+      "ann@example.com"
+    ]
+  },
+  "op": "google.draft.update@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/rnosuch?format=raw"
+    }
+  ],
+  "summary": "Replace mail draft rnosuch in work with mail to ann@example.com cc – bcc –: \"x\"",
+  "targets": {
+    "id": [
+      "rnosuch"
+    ],
+    "recipient": [
+      "ann@example.com"
+    ],
+    "to": [
+      "ann@example.com"
+    ]
+  }
+}

@@ -1,0 +1,321 @@
+package store_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/migrations"
+)
+
+// emptyDB is a fresh schema with no migrations applied and no history table.
+func emptyDB(t *testing.T) *testkit.DB {
+	t.Helper()
+	return testkit.NewDB(t, fstest.MapFS{}) // testkit creates the roles, as the installer does
+}
+
+// ownerPool connects to db's schema as the owner a real install migrates as (kelso_owner: not a superuser, no
+// BYPASSRLS), so a migration meets forced row-level security as it does there.
+func ownerPool(t *testing.T, db *testkit.DB) *pgxpool.Pool {
+	t.Helper()
+	p, err := pgxpool.New(context.Background(), db.OwnerDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+	return p
+}
+
+func mig(sql string) *fstest.MapFile {
+	return &fstest.MapFile{Data: []byte("-- +goose Up\n" + sql + "\n-- +goose Down\nSELECT 1;\n")}
+}
+
+func fsOf(files map[string]*fstest.MapFile) fstest.MapFS {
+	out := fstest.MapFS{}
+	for k, v := range files {
+		out[k] = v
+	}
+	return out
+}
+
+func names(ms []store.Migration) []string {
+	out := []string{}
+	for _, m := range ms {
+		out = append(out, m.Name)
+	}
+	return out
+}
+
+func tables(t *testing.T, db *testkit.DB) []string {
+	t.Helper()
+	rows, err := db.Admin.Query(context.Background(),
+		`SELECT table_name::text FROM information_schema.tables WHERE table_schema = $1 ORDER BY 1`, db.Schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+var (
+	migA = mig(`CREATE TABLE a (id text PRIMARY KEY);`)
+	migB = mig(`CREATE TABLE b (id text PRIMARY KEY);`)
+	migC = mig(`CREATE TABLE c (id text PRIMARY KEY); ALTER TABLE a ADD COLUMN note text;`)
+)
+
+// Ranges of numbers are merged in any order: a migration numbered below one already applied is applied, not skipped,
+// both merge orders end in the same schema, and each migration is applied once.
+func TestMigrateOutOfOrder(t *testing.T) {
+	ctx := context.Background()
+	var finals [][]string
+	for _, first := range []string{"0002_b.sql", "0003_c.sql"} {
+		t.Run(first, func(t *testing.T) {
+			db := emptyDB(t)
+			all := fsOf(map[string]*fstest.MapFile{"0001_a.sql": migA, "0002_b.sql": migB, "0003_c.sql": migC})
+			early := fsOf(map[string]*fstest.MapFile{"0001_a.sql": migA, first: all[first]})
+			if _, err := store.Migrate(ctx, db.Admin, early); err != nil {
+				t.Fatal(err)
+			}
+			res, err := store.Migrate(ctx, db.Admin, all)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"0003_c.sql"}
+			if first == "0003_c.sql" {
+				want = []string{"0002_b.sql"}
+			}
+			if got := names(res.Applied); !slices.Equal(got, want) {
+				t.Fatalf("applied %v, want %v", got, want)
+			}
+			res, err = store.Migrate(ctx, db.Admin, all)
+			if err != nil || len(res.Applied) != 0 {
+				t.Fatalf("second run applied %v, %v", names(res.Applied), err)
+			}
+			finals = append(finals, tables(t, db))
+		})
+	}
+	if len(finals) == 2 && !slices.Equal(finals[0], finals[1]) {
+		t.Fatalf("merge orders end differently: %v vs %v", finals[0], finals[1])
+	}
+}
+
+// A failing migration names its file and leaves nothing behind: neither its own earlier statements nor other
+// migrations of the same run.
+func TestMigrateFailureLeavesNothing(t *testing.T) {
+	ctx := context.Background()
+	db := emptyDB(t)
+	if _, err := store.Migrate(ctx, db.Admin, fsOf(map[string]*fstest.MapFile{"0001_a.sql": migA})); err != nil {
+		t.Fatal(err)
+	}
+	bad := fsOf(map[string]*fstest.MapFile{
+		"0001_a.sql":   migA,
+		"0002_b.sql":   migB,
+		"0003_bad.sql": mig(`CREATE TABLE half (id text); CREATE TABLE a (id text);`),
+	})
+	_, err := store.Migrate(ctx, db.Admin, bad)
+	if err == nil || !strings.Contains(err.Error(), "0003_bad.sql") {
+		t.Fatalf("err = %v, want one naming 0003_bad.sql", err)
+	}
+	if got := tables(t, db); !slices.Equal(got, []string{"a", "kelso_migrations"}) {
+		t.Fatalf("tables after failed run: %v", got)
+	}
+}
+
+// Applied migrations are immutable: a changed file is refused before anything else runs.
+func TestMigrateChangedFileRefused(t *testing.T) {
+	ctx := context.Background()
+	db := emptyDB(t)
+	if _, err := store.Migrate(ctx, db.Admin, fsOf(map[string]*fstest.MapFile{"0001_a.sql": migA})); err != nil {
+		t.Fatal(err)
+	}
+	changed := fsOf(map[string]*fstest.MapFile{
+		"0001_a.sql": mig(`CREATE TABLE a (id text PRIMARY KEY, extra int);`),
+		"0002_b.sql": migB,
+	})
+	if _, err := store.Migrate(ctx, db.Admin, changed); !errors.Is(err, store.ErrMigrationChanged) {
+		t.Fatalf("err = %v, want ErrMigrationChanged", err)
+	}
+	if slices.Contains(tables(t, db), "b") {
+		t.Fatal("0002 applied although an applied migration changed")
+	}
+}
+
+// The lock comes before any read or write: a runner that can't get it changes nothing, not even the history table.
+func TestMigrateLockFirst(t *testing.T) {
+	ctx := context.Background()
+	db := emptyDB(t)
+	holder, err := db.Admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.Exec(ctx, `SELECT pg_advisory_xact_lock(7243911)`); err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	_, err = store.Migrate(short, db.Admin, fsOf(map[string]*fstest.MapFile{"0001_a.sql": migA}))
+	cancel()
+	if err == nil {
+		t.Fatal("migrated while another runner held the lock")
+	}
+	_ = holder.Rollback(ctx)
+	if got := tables(t, db); len(got) != 0 {
+		t.Fatalf("a runner without the lock created %v", got)
+	}
+	if _, err := store.Migrate(ctx, db.Admin, fsOf(map[string]*fstest.MapFile{"0001_a.sql": migA})); err != nil {
+		t.Fatalf("after the lock was released: %v", err)
+	}
+}
+
+// Gateways starting together serialize: every migration is applied exactly once.
+func TestMigrateConcurrent(t *testing.T) {
+	ctx := context.Background()
+	db := emptyDB(t)
+	fsys := fsOf(map[string]*fstest.MapFile{"0001_a.sql": migA, "0002_b.sql": migB, "0003_c.sql": migC})
+	var mu sync.Mutex
+	var applied []string
+	var wg sync.WaitGroup
+	errs := make(chan error, 3)
+	for range 3 {
+		wg.Go(func() {
+			res, err := store.Migrate(ctx, db.Admin, fsys)
+			if err != nil {
+				errs <- err
+				return
+			}
+			mu.Lock()
+			applied = append(applied, names(res.Applied)...)
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	slices.Sort(applied)
+	if !slices.Equal(applied, []string{"0001_a.sql", "0002_b.sql", "0003_c.sql"}) {
+		t.Fatalf("applied across runners: %v", applied)
+	}
+}
+
+// A database migrated by a newer gateway still works for this one (16 Upgrades): unknown versions are reported.
+func TestMigrateUnknownVersions(t *testing.T) {
+	ctx := context.Background()
+	db := emptyDB(t)
+	newer := fsOf(map[string]*fstest.MapFile{"0001_a.sql": migA, "0020_b.sql": migB})
+	if _, err := store.Migrate(ctx, db.Admin, newer); err != nil {
+		t.Fatal(err)
+	}
+	res, err := store.Migrate(ctx, db.Admin, fsOf(map[string]*fstest.MapFile{"0001_a.sql": migA}))
+	if err != nil || len(res.Applied) != 0 || !slices.Equal(res.Unknown, []int64{20}) {
+		t.Fatalf("res = %+v, err = %v", res, err)
+	}
+}
+
+// The real migrations apply through the runner as the owner a real install uses, and every table they create (all but the runner's own history)
+// has forced row-level security with the workspace policy, and kelso_app has no access to the history.
+func TestMigrateRealSchema(t *testing.T) {
+	ctx := context.Background()
+	db := emptyDB(t)
+	owner := ownerPool(t, db)
+	res, err := store.Migrate(ctx, owner, migrations.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Applied) == 0 || res.Applied[0].Name != "0001_init.sql" {
+		t.Fatalf("applied %v", names(res.Applied))
+	}
+	if res, err := store.Migrate(ctx, owner, migrations.FS); err != nil || len(res.Applied) != 0 {
+		t.Fatalf("second run: %v %v", names(res.Applied), err)
+	}
+	rows, err := db.Admin.Query(ctx, `
+		SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') AND c.relname <> 'kelso_migrations'
+		  AND NOT (c.relrowsecurity AND c.relforcerowsecurity
+		           AND EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid AND p.polname = 'workspace_isolation'))`,
+		db.Schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n string
+		_ = rows.Scan(&n)
+		t.Errorf("table %s lacks forced RLS or the workspace policy", n)
+	}
+	var priv bool
+	if err := db.Admin.QueryRow(ctx, `SELECT has_table_privilege('kelso_app', $1, 'SELECT')`,
+		db.Schema+".kelso_migrations").Scan(&priv); err != nil || priv {
+		t.Fatalf("kelso_app can read the migration history: %v %v", priv, err)
+	}
+}
+
+func TestParseMigrations(t *testing.T) {
+	ok := mig("SELECT 1;")
+	for _, tc := range []struct {
+		name  string
+		files fstest.MapFS
+		want  string // substring of the error; "" for success
+	}{
+		{"ok", fstest.MapFS{"0001_a.sql": ok, "0010_b_c.sql": ok, "README.md": ok}, ""},
+		{"bad name", fstest.MapFS{"1_a.sql": ok}, "name must be"},
+		{"upper case", fstest.MapFS{"0001_A.sql": ok}, "name must be"},
+		{"duplicate version", fstest.MapFS{"0001_a.sql": ok, "0001_b.sql": ok}, "share version 1"},
+		{"no up", fstest.MapFS{"0001_a.sql": {Data: []byte("CREATE TABLE x ();")}}, "no \"-- +goose Up\""},
+		{"no transaction", fstest.MapFS{"0001_a.sql": {Data: []byte("-- +goose NO TRANSACTION\n-- +goose Up\nSELECT 1;")}}, "not supported"},
+		{"envsub", fstest.MapFS{"0001_a.sql": {Data: []byte("-- +goose ENVSUB ON\n-- +goose Up\nSELECT 1;")}}, "not supported"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ms, err := store.ParseMigrations(tc.files)
+			if tc.want == "" {
+				if err != nil || len(ms) != 2 || ms[0].Version != 1 || ms[1].Version != 10 {
+					t.Fatalf("%v %v", ms, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// The embedded migrations are well-formed, and the baseline comes first.
+func TestEmbeddedMigrationsParse(t *testing.T) {
+	ms, err := store.ParseMigrations(migrations.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ms[0].Name != "0001_init.sql" {
+		t.Fatalf("first migration %s", ms[0].Name)
+	}
+}
+
+func FuzzParseMigrations(f *testing.F) {
+	f.Add("0001_a.sql", "-- +goose Up\nSELECT 1;\n-- +goose Down\nSELECT 1;")
+	f.Add("0002_x.sql", "-- +goose Down\n-- +goose Up")
+	f.Add("x.sql", "")
+	f.Fuzz(func(t *testing.T, name, body string) {
+		ms, err := store.ParseMigrations(fstest.MapFS{name: {Data: []byte(body)}})
+		if err == nil && len(ms) > 1 {
+			t.Fatalf("one file gave %d migrations", len(ms))
+		}
+	})
+}

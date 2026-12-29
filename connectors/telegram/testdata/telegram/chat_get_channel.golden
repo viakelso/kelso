@@ -1,0 +1,30 @@
+{
+  "args": {
+    "chat_id": -1001000000077
+  },
+  "input": {
+    "chat_id": -1001000000077
+  },
+  "op": "telegram.chat.get@1",
+  "outputs": [
+    {
+      "id": -1001000000077,
+      "title": "Kelso News",
+      "type": "channel",
+      "username": "kelso_news"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.telegram.org/getChat?chat_id=-1001000000077"
+    }
+  ],
+  "summary": "Read Telegram chat -1001000000077",
+  "targets": {
+    "chat_id": [
+      "-1001000000077"
+    ]
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "args": {
+    "body": "Fixed in the next release.\n@bob please verify.",
+    "issue": "ENG-1"
+  },
+  "input": {
+    "body": "Fixed in the next release.\n@bob please verify.",
+    "issue": "ENG-1"
+  },
+  "op": "linear.comment.create@1",
+  "outputs": [
+    {
+      "body": "Fixed in the next release.\n@bob please verify.",
+      "created_at": "2026-01-15T09:30:00Z",
+      "id": "00000000-0000-4000-8007-000000000065",
+      "issue": "ENG-1",
+      "team": "ENG",
+      "updated_at": "2026-01-15T09:30:00Z",
+      "url": "https://linear.app/kelso-test/issue/eng-1#comment-00000065",
+      "user": {
+        "id": "00000000-0000-4000-8002-000000000001",
+        "name": "Alice Tester"
+      }
+    }
+  ],
+  "preview": {
+    "after": "Fixed in the next release.\n@bob please verify.",
+    "risk_notes": [
+      "Everyone who can see the issue can read the comment; Linear notifies its subscribers and the people it mentions."
+    ],
+    "text": "Comment on Linear issue ENG-1"
+  },
+  "requests": [
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "ENG-1"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "CommentCreate",
+        "query": "mutation CommentCreate($issue: String!, $body: String!) {\ncommentCreate(input: {issueId: $issue, body: $body}) { success comment { id body url createdAt updatedAt user { id name } issue { id identifier team { key } } } } }",
+        "variables": {
+          "body": "Fixed in the next release.\n@bob please verify.",
+          "issue": "00000000-0000-4000-8006-000000000001"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Comment on Linear issue ENG-1: \"Fixed in the next release. @bob please verify.\"",
+  "targets": {
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

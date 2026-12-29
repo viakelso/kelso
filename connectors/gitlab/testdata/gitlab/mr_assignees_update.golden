@@ -1,0 +1,89 @@
+{
+  "args": {
+    "assignee_ids": [
+      7003
+    ],
+    "iid": 1,
+    "project": 42
+  },
+  "input": {
+    "assignee_ids": [
+      7003
+    ],
+    "iid": 1,
+    "project": 42
+  },
+  "op": "gitlab.mr.assignees.update@1",
+  "outputs": [
+    {
+      "assignees": [
+        {
+          "id": 7003,
+          "username": "alice-dev"
+        }
+      ],
+      "author": "kelso-gl",
+      "auto_merge": false,
+      "created_at": "2026-01-12T09:00:00.000Z",
+      "description": "Retries uploads three times with backoff.",
+      "has_conflicts": false,
+      "head_pipeline": {
+        "id": 9001,
+        "sha": "1111111111111111111111111111111111111111",
+        "status": "success",
+        "url": "https://gitlab.com/kelso-test/widgets/-/pipelines/9001"
+      },
+      "id": 6001,
+      "iid": 1,
+      "labels": [
+        "needs-review"
+      ],
+      "merge_status": "mergeable",
+      "notes": 2,
+      "project_id": 42,
+      "reviewers": [
+        {
+          "id": 7003,
+          "username": "alice-dev"
+        }
+      ],
+      "sha": "1111111111111111111111111111111111111111",
+      "source_branch": "retry-uploader",
+      "state": "opened",
+      "target_branch": "main",
+      "title": "Add retry to the uploader",
+      "updated_at": "2026-01-15T09:30:00.000Z",
+      "url": "https://gitlab.com/kelso-test/widgets/-/merge_requests/1"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "GitLab notifies the new assignees."
+    ],
+    "text": "Set the assignees of merge request !1 of project 42 to the users with ids 7003 (replacing the current ones)"
+  },
+  "requests": [
+    {
+      "body": {
+        "assignee_ids": [
+          7003
+        ]
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "PUT",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1"
+    }
+  ],
+  "summary": "Set the assignees of merge request !1 of GitLab project 42 to 7003",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

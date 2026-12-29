@@ -1,0 +1,65 @@
+{
+  "args": {
+    "issue": "10101",
+    "project": "10000"
+  },
+  "input": {
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.comment.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "issue_id": "10101",
+      "items": [
+        {
+          "author": {
+            "id": "712020:00000000-0000-4000-8000-000000000002",
+            "name": "Bob Other"
+          },
+          "body": "Seen on the staging host too.",
+          "created": "2026-01-14T11:00:00.000+0000",
+          "id": "30001"
+        },
+        {
+          "author": {
+            "id": "712020:00000000-0000-4000-8000-000000000001",
+            "name": "Alice Tester"
+          },
+          "body": "Reproduced; working on a fix.",
+          "created": "2026-01-15T09:00:00.000+0000",
+          "id": "30002"
+        }
+      ],
+      "project_id": "10000"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101?fields=project%2Cstatus%2Cassignee%2Clabels%2Csummary"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10101/comment?maxResults=50&orderBy=created&startAt=0"
+    }
+  ],
+  "summary": "List comments on Jira issue 10101 in project 10000",
+  "targets": {
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

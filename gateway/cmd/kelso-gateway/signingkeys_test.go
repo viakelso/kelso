@@ -1,0 +1,139 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/gateway/internal/keys"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/pkg/keywrap"
+)
+
+// TestKeysRotateSigning (ADR-0047): keys rotate-signing rotates one purpose or all three against the database, with
+// the overlap, refuses an overlap shorter than what the key signs lives, revokes the previous keys on request, and
+// audits every rotation.
+func TestKeysRotateSigning(t *testing.T) {
+	db := testkit.NewDB(t, migrations.FS)
+	dir := filepath.Join(t.TempDir(), "state")
+	t.Setenv("KELSO_DATABASE_URL", db.AppDSN)
+	t.Setenv("KELSO_IDENTITY_DATABASE_URL", db.IdentityDSN)
+	t.Setenv("KELSO_STATE_DIR", dir)
+	r := initJSON(t, "--origin", "https://gw.test")
+	ctx := context.Background()
+	before := func() int64 {
+		h, err := openHost(ctx, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer h.close()
+		return unsequencedAudit(t, h)
+	}()
+
+	out := cli(t, "keys", "rotate-signing", "--purpose", "token-sign", "--overlap", "2h")
+	if !strings.Contains(out, "token-sign: new key") || !strings.Contains(out, "verifies until") {
+		t.Fatalf("output:\n%s", out)
+	}
+	for _, bad := range [][]string{
+		{"keys", "rotate-signing"},
+		{"keys", "rotate-signing", "--purpose", "data"},
+		{"keys", "rotate-signing", "--purpose", "gateway-identity"},
+		{"keys", "rotate-signing", "--purpose", "token-sign", "--overlap", "5m"},
+		{"keys", "rotate-signing", "--purpose", "grant-sign", "--overlap", "1d", "--revoke-previous"},
+		{"keys", "rotate-signing", "--purpose", "log-sign", "--overlap", "1h"}, // the log key has no overlap
+	} {
+		var o, e bytes.Buffer
+		if err := run(ctx, bad, &o, &e); err == nil {
+			t.Errorf("%v: no error", bad)
+		}
+	}
+	out = cli(t, "keys", "rotate-signing", "--purpose", "all", "--revoke-previous")
+	for _, want := range []string{"token-sign: revoked", "grant-sign: revoked", "log-sign: new key", "staged", "kelso-broker trust revoke-key"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+
+	h, err := openHost(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.close()
+	wsp := h.cfg.Workspace
+	if string(wsp) != r.Workspace {
+		t.Fatalf("workspace %s; init made %s", wsp, r.Workspace)
+	}
+	for p, want := range map[keywrap.Purpose]int{keywrap.PurposeTokenSign: 1, keywrap.PurposeGrantSign: 1, keywrap.PurposeLogSign: 2} {
+		vs, err := h.km.Verifiers(ctx, wsp, p)
+		if err != nil || len(vs) != want {
+			t.Errorf("%s verifiers: %d, %v; want %d", p, len(vs), err, want)
+		}
+	}
+	if k, _ := h.km.Current(ctx, wsp, keywrap.PurposeTokenSign); k.Version != 3 || k.Status != keys.StatusActive {
+		t.Errorf("token-sign after two rotations: %+v", k)
+	}
+	n := unsequencedAudit(t, h) - before
+	if n != 4 {
+		t.Errorf("%d audit entries since init; want 4 (one per rotation)", n)
+	}
+}
+
+// TestScheduledSigningRotation: the serve loop rotates the signing keys whose schedule has come (keys.RotateEvery),
+// once: a log key it staged is left to its checkpoint, and fresh keys are not due again.
+func TestScheduledSigningRotation(t *testing.T) {
+	db := testkit.NewDB(t, migrations.FS)
+	dir := filepath.Join(t.TempDir(), "state")
+	t.Setenv("KELSO_DATABASE_URL", db.AppDSN)
+	t.Setenv("KELSO_IDENTITY_DATABASE_URL", db.IdentityDSN)
+	t.Setenv("KELSO_STATE_DIR", dir)
+	initJSON(t, "--origin", "https://gw.test")
+	ctx := context.Background()
+	h, err := openHost(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.close()
+	later := time.Now().Add(366 * 24 * time.Hour) // every signing purpose is due
+	km := keys.New(h.db, keys.Envelope(h.kr, h.db), keys.WithClock(func() time.Time { return later }))
+	g := &gateway{cfg: h.cfg, st: h.db, log: slog.New(slog.DiscardHandler), keys: km, audit: h.alog,
+		clock: nowClock(func() time.Time { return later })}
+	before := unsequencedAudit(t, h)
+	g.rotateDueSigningKeys(ctx)
+	g.rotateDueSigningKeys(ctx)
+	wsp := h.cfg.Workspace
+	for p, want := range map[keywrap.Purpose]uint32{keywrap.PurposeTokenSign: 2, keywrap.PurposeGrantSign: 2, keywrap.PurposeLogSign: 1} {
+		if k, err := km.Current(ctx, wsp, p); err != nil || k.Version != want {
+			t.Errorf("%s active: v%d, %v; want v%d", p, k.Version, err, want)
+		}
+	}
+	if staged, err := km.Staged(ctx, wsp, keywrap.PurposeLogSign); !staged || err != nil {
+		t.Errorf("log-sign staged: %v, %v", staged, err)
+	}
+	if d, _ := km.Current(ctx, wsp, keywrap.PurposeData); d.Version != 1 {
+		t.Errorf("the data key was rotated by the signing schedule: v%d", d.Version)
+	}
+	n := unsequencedAudit(t, h) - before
+	if n != 3 {
+		t.Errorf("%d audit entries since init; want 3 (one per rotation)", n)
+	}
+}
+
+// unsequencedAudit counts the workspace's audit entries no sequencer has run over yet: in these tests, every entry
+// written since init.
+func unsequencedAudit(t *testing.T, h *host) int64 {
+	t.Helper()
+	var n int64
+	if err := h.db.WithWorkspace(context.Background(), h.cfg.Workspace, func(q *store.Queries) (err error) {
+		n, err = q.CountUnsequencedAuditEntries(context.Background(), string(h.cfg.Workspace))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}

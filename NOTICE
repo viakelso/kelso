@@ -1,0 +1,8 @@
+kelso
+Copyright 2026 The kelso Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes third-party code under other licences. THIRD_PARTY_NOTICES.md lists the code copied into this
+repository. A release also carries THIRD_PARTY_NOTICES.txt, which adds the licences and notices of every dependency
+built into its binaries.

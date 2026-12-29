@@ -1,0 +1,55 @@
+{
+  "args": {
+    "branch": "main",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "Add the nightly report",
+    "path": "docs/reports/nightly.txt",
+    "project": 42
+  },
+  "input": {
+    "branch": "main",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "Add the nightly report",
+    "path": "docs/reports/nightly.txt",
+    "project": 42
+  },
+  "op": "gitlab.file.put@1",
+  "outputs": [
+    {
+      "branch": "main",
+      "commit": "6edd3d850227f9c87f6484682455e9900fe18dff",
+      "path": "docs/reports/nightly.txt",
+      "project_id": 42,
+      "title": "Add the nightly report",
+      "web_url": "https://gitlab.com/kelso-test/widgets/-/commit/6edd3d850227f9c87f6484682455e9900fe18dff"
+    }
+  ],
+  "preview": {
+    "after": "Add the nightly report",
+    "risk_notes": [
+      "A commit everyone who can see the repository sees; it may start pipelines on the branch."
+    ],
+    "text": "Create \"docs/reports/nightly.txt\" in project 42 on branch \"main\": \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "body": "{\"branch\":\"main\",\"commit_message\":\"Add the nightly report\",\"actions\":[{\"action\":\"create\",\"encoding\":\"base64\",\"file_path\":\"docs/reports/nightly.txt\",\"content\":\"<file ec15c79bbab512ee base64>\"}]}",
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://gitlab.com/api/v4/projects/42/repository/commits"
+    }
+  ],
+  "summary": "Commit a file to GitLab project 42: docs/reports/nightly.txt: \"Add the nightly report\"",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

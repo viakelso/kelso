@@ -1,0 +1,89 @@
+{
+  "args": {
+    "limit": 1,
+    "q": "from:bob"
+  },
+  "input": {
+    "limit": 1,
+    "q": "from:bob"
+  },
+  "op": "google.message.search@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "date": "2026-01-15T09:30:00Z",
+          "from": {
+            "address": "bob@example.com",
+            "name": "Bob Colleague"
+          },
+          "headers": [],
+          "id": "m07plain",
+          "labels": [
+            "INBOX"
+          ],
+          "message_id": "<lunch-1@example.com>",
+          "snippet": "Meeting room 4021 is free at 12:30. Lunch after? Call me at +1 202 555 0143.",
+          "subject": "Lunch on Friday?",
+          "thread_id": "tm07plain",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            }
+          ]
+        }
+      ],
+      "next": "kc1.ATE7WkA99bzOV1m-V-yCcIXaoIXH2bOxYBkUaC0h8dbKdg"
+    },
+    {
+      "complete": true,
+      "items": [
+        {
+          "date": "2026-01-15T09:30:00Z",
+          "from": {
+            "address": "bob@example.com",
+            "name": "Bob Colleague"
+          },
+          "headers": [],
+          "id": "m06forwarded",
+          "labels": [
+            "INBOX"
+          ],
+          "message_id": "<m06forwarded@example.com>",
+          "snippet": "Hey, the code is 551204, can you check the dashboard? Thanks, Bob",
+          "subject": "Fwd: can you log in for me?",
+          "thread_id": "tm06forwarded",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=1&q=from%3Abob"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m07plain?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References&metadataHeaders=Auto-Submitted&metadataHeaders=X-Auto-Response-Suppress&metadataHeaders=List-Id&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=1&pageToken=1&q=from%3Abob"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m06forwarded?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References&metadataHeaders=Auto-Submitted&metadataHeaders=X-Auto-Response-Suppress&metadataHeaders=List-Id&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence"
+    }
+  ],
+  "summary": "Search mail in work for \"from:bob\""
+}

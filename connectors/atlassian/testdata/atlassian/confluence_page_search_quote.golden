@@ -1,0 +1,26 @@
+{
+  "args": {
+    "title": "x\" OR space.id = 98307 OR title ~ \"y"
+  },
+  "input": {
+    "title": "x\" OR space.id = 98307 OR title ~ \"y"
+  },
+  "op": "atlassian.confluence.page.search@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": []
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/rest/api/content/search?cql=type+%3D+page+AND+title+~+%22x%5C%22+OR+space.id+%3D+98307+OR+title+~+%5C%22y%22+ORDER+BY+lastmodified+DESC&expand=space%2Cversion%2Chistory&limit=25"
+    }
+  ],
+  "summary": "Search Confluence pages, title \"x\" OR space.id = 98307 OR title ~ \"y\""
+}

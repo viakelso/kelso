@@ -1,0 +1,46 @@
+{
+  "args": {
+    "channel": "D0NOTMINE1",
+    "ts": "1768469760.000700"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "channel_not_found",
+    "status": 200
+  },
+  "input": {
+    "channel": "D0NOTMINE1",
+    "ts": "1768469760.000700"
+  },
+  "op": "slack.conversation.mark@1",
+  "preview": {
+    "risk_notes": [
+      "Changes only the account's own read state: unread badges up to that message clear on its devices; nobody else is notified."
+    ],
+    "text": "Mark Slack direct message D0NOTMINE1 read up to message 1768469760.000700"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "D0NOTMINE1",
+        "ts": "1768469760.000700"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.mark"
+    }
+  ],
+  "summary": "Mark Slack channel D0NOTMINE1 read up to message 1768469760.000700",
+  "targets": {
+    "channel": [
+      "D0NOTMINE1"
+    ],
+    "ts": [
+      "1768469760.000700"
+    ]
+  }
+}

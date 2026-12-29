@@ -1,0 +1,43 @@
+{
+  "args": {
+    "involvement": "assignee"
+  },
+  "input": {
+    "involvement": "assignee"
+  },
+  "op": "gitlab.issue.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "assignees": [
+            {
+              "id": 7001,
+              "username": "kelso-gl"
+            }
+          ],
+          "author": "alice-dev",
+          "id": 5101,
+          "iid": 1,
+          "labels": [
+            "docs"
+          ],
+          "notes": 0,
+          "project_id": 45,
+          "state": "opened",
+          "title": "Document the export limits",
+          "updated_at": "2026-01-13T09:00:00.000Z"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/issues?per_page=20&scope=assigned_to_me&sort=desc&state=opened"
+    }
+  ],
+  "summary": "List GitLab issues (project –, involvement assignee)"
+}

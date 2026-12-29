@@ -1,0 +1,76 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "digest": "0e7057b1ac23626c49abb3063b46e6f712995d8aff2f6609b5e107fd626d935d",
+    "id": "Q0KELSO0004",
+    "posts_at": "2026-05-14T09:25:27Z",
+    "thread_ts": "1768469400.000100"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "digest": "0e7057b1ac23626c49abb3063b46e6f712995d8aff2f6609b5e107fd626d935d",
+    "id": "Q0KELSO0004",
+    "posts_at": "2026-05-14T09:25:27Z",
+    "thread_ts": "1768469400.000100"
+  },
+  "op": "slack.draft.renew@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "digest": "0e7057b1ac23626c49abb3063b46e6f712995d8aff2f6609b5e107fd626d935d",
+      "id": "Q0KELSO0005",
+      "posts_at": "2026-05-14T09:25:27Z",
+      "renews_at": "2026-05-07T09:25:27Z",
+      "thread_ts": "1768469400.000100"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Nothing is sent now; the draft gets a new id."
+    ],
+    "text": "Renew kept draft Q0KELSO0004 in Slack channel C0KELSOGEN: a copy scheduled draft_days ahead replaces it"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduledMessages.list?channel=C0KELSOGEN&limit=100"
+    },
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "link_names": false,
+        "parse": "none",
+        "post_at": 1778750727,
+        "text": "Renew me.",
+        "thread_ts": "1768469400.000100",
+        "unfurl_links": false,
+        "unfurl_media": false
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduleMessage"
+    },
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "scheduled_message_id": "Q0KELSO0004"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.deleteScheduledMessage"
+    }
+  ],
+  "summary": "Renew Slack draft Q0KELSO0004 in channel C0KELSOGEN",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

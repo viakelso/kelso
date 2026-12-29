@@ -1,0 +1,23 @@
+{
+  "args": {
+    "oldest": "1768469000.000000"
+  },
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "missing_scope (needed: im:read)",
+    "status": 200
+  },
+  "input": {
+    "oldest": "1768469000.000000"
+  },
+  "op": "slack.dm.message.list@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.list?exclude_archived=true&limit=32&types=im%2Cmpim"
+    }
+  ],
+  "summary": "Read Slack direct messages of bot since 1768469000.000000"
+}

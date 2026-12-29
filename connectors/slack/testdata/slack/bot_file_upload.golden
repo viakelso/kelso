@@ -1,0 +1,78 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "comment": "<!here> logs",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "thread_ts": "1768469400.000100",
+    "title": "Nightly logs"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "comment": "<!here> logs",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "thread_ts": "1768469400.000100",
+    "title": "Nightly logs"
+  },
+  "op": "slack.file.upload@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "file_id": "F0UPLOAD0001",
+      "thread_ts": "1768469400.000100",
+      "title": "Nightly logs"
+    }
+  ],
+  "preview": {
+    "after": "<!here> logs",
+    "risk_notes": [
+      "Every member of the conversation can download the file, and Slack notifies those the comment mentions.",
+      "Mentions @channel, @here or @everyone: notifies the whole channel."
+    ],
+    "text": "Share a file in Slack channel C0KELSOGEN, in the thread of message 1768469400.000100: \"report.txt\" (26 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/files.getUploadURLExternal?filename=report.txt&length=26"
+    },
+    {
+      "body": "nightly report: all green\n",
+      "header": {
+        "Content-Type": "text/plain"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://files.slack.com/upload/v1/CwABAAAAXAoAAZ0001-kelso-signed-canary-7f3a"
+    },
+    {
+      "body": {
+        "channel_id": "C0KELSOGEN",
+        "files": [
+          {
+            "id": "F0UPLOAD0001",
+            "title": "Nightly logs"
+          }
+        ],
+        "initial_comment": "<!here> logs",
+        "thread_ts": "1768469400.000100"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/files.completeUploadExternal"
+    }
+  ],
+  "summary": "Share a file in Slack channel C0KELSOGEN",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

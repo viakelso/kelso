@@ -1,0 +1,11 @@
+# oapi-codegen config for the Go SDK's HTTP client (api/openapi/kelso.v1.yaml), over the types of
+# oapi-codegen.models.yaml. Regenerate with `go generate ./...` in sdk/go (see generate.go); a test checks both.
+package: api
+generate:
+  client: true
+output: client.gen.go
+output-options:
+  skip-prune: true
+compatibility:
+  # A required readOnly property (a response's) stays a plain field: readOnly only says requests omit it.
+  disable-required-readonly-as-pointer: true

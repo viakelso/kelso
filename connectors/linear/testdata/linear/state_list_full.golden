@@ -1,0 +1,57 @@
+{
+  "args": {
+    "fields": "full",
+    "team": "OPS"
+  },
+  "input": {
+    "fields": "full",
+    "team": "OPS"
+  },
+  "op": "linear.state.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "color": "#e2e2e2",
+          "id": "00000000-0000-4000-8004-000000000006",
+          "name": "Todo",
+          "type": "unstarted"
+        },
+        {
+          "color": "#5e6ad2",
+          "id": "00000000-0000-4000-8004-000000000007",
+          "name": "Done",
+          "position": 1,
+          "type": "completed"
+        }
+      ],
+      "team": "OPS"
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "WorkflowStates",
+        "query": "query WorkflowStates($team: String!, $first: Int!, $after: String) {\nworkflowStates(filter: {team: {key: {eq: $team}}}, first: $first, after: $after) {\nnodes { id name type color position team { key } } pageInfo { hasNextPage endCursor } } }",
+        "variables": {
+          "first": 50,
+          "team": "OPS"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "List workflow states of Linear team OPS",
+  "targets": {
+    "team": [
+      "OPS"
+    ]
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "args": {
+    "assignee_ids": [
+      7001
+    ],
+    "description": "Seen with files over 8 MiB.\n\nRetry does not help.",
+    "labels": [
+      "bug",
+      "uploads"
+    ],
+    "project": 42,
+    "title": "Uploader drops the last chunk"
+  },
+  "input": {
+    "assignee_ids": [
+      7001
+    ],
+    "description": "Seen with files over 8 MiB.\n\nRetry does not help.",
+    "labels": [
+      "bug",
+      "uploads"
+    ],
+    "project": 42,
+    "title": "Uploader drops the last chunk"
+  },
+  "op": "gitlab.issue.create@1",
+  "outputs": [
+    {
+      "assignees": [
+        {
+          "id": 7001,
+          "username": "kelso-gl"
+        }
+      ],
+      "author": "kelso-gl",
+      "created_at": "2026-01-15T09:30:00.000Z",
+      "description": "Seen with files over 8 MiB.\n\nRetry does not help.",
+      "id": 9100018,
+      "iid": 5,
+      "labels": [
+        "bug",
+        "uploads"
+      ],
+      "notes": 0,
+      "project_id": 42,
+      "state": "opened",
+      "title": "Uploader drops the last chunk",
+      "updated_at": "2026-01-15T09:30:00.000Z",
+      "url": "https://gitlab.com/kelso-test/widgets/-/issues/5"
+    }
+  ],
+  "preview": {
+    "after": "Uploader drops the last chunk\n\nSeen with files over 8 MiB.\n\nRetry does not help.",
+    "risk_notes": [
+      "Visible to everyone who can see the project's issues; GitLab notifies its watchers and the assignees.",
+      "A label the project doesn't have yet is created."
+    ],
+    "text": "New issue in project 42 \"kelso-test/widgets\"\nLabels: \"bug\", \"uploads\"\nAssignees: 7001 \"kelso-gl\""
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/members/all?per_page=1&user_ids%5B%5D=7001"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/members/all?per_page=1&user_ids%5B%5D=7001"
+    },
+    {
+      "body": {
+        "assignee_ids": [
+          7001
+        ],
+        "description": "Seen with files over 8 MiB.\n\nRetry does not help.",
+        "labels": "bug,uploads",
+        "title": "Uploader drops the last chunk"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://gitlab.com/api/v4/projects/42/issues"
+    }
+  ],
+  "summary": "Open an issue in GitLab project 42: \"Uploader drops the last chunk\"",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

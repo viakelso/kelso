@@ -1,0 +1,25 @@
+{
+  "args": {
+    "calendar": "primary",
+    "event": "evholiday04",
+    "start": "2026-01-19"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input: give start and end together"
+  },
+  "input": {
+    "calendar": "primary",
+    "event": "evholiday04",
+    "start": "2026-01-19"
+  },
+  "op": "google.calendar.event.update@1",
+  "requests": [],
+  "summary": "Change event evholiday04 of calendar primary in work: \"–\" 2026-01-19 – attendees – removing –",
+  "targets": {
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

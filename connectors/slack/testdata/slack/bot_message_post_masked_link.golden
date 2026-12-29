@@ -1,0 +1,49 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "text": "Fixed, see <https://example.test/pr/7|the PR>"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "text": "Fixed, see <https://example.test/pr/7|the PR>"
+  },
+  "op": "slack.message.post@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "ts": "1768470000.000104"
+    }
+  ],
+  "preview": {
+    "after": "Fixed, see <https://example.test/pr/7|the PR>",
+    "risk_notes": [
+      "Every member of the conversation can read it, and Slack notifies those it mentions.",
+      "Contains links shown under a label: readers see the label, not the address."
+    ],
+    "text": "Post in Slack channel C0KELSOGEN"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel": "C0KELSOGEN",
+        "link_names": false,
+        "parse": "none",
+        "text": "Fixed, see <https://example.test/pr/7|the PR>",
+        "unfurl_links": false,
+        "unfurl_media": false
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://slack.com/api/chat.postMessage"
+    }
+  ],
+  "summary": "Post to Slack channel C0KELSOGEN: \"Fixed, see <https://example.test/pr/7|the PR>\"",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

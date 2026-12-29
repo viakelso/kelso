@@ -1,0 +1,32 @@
+package verify_test
+
+import (
+	"testing"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/pkg/grant"
+)
+
+// Step 13 signs receipt v2: the receipt names the grant's op and connection, executed or refused, so
+// reconcile can compare them with the gateway's entry.
+func TestReceiptNamesOpAndConnection(t *testing.T) {
+	h := newHarness(t)
+	r := issueGet()
+	res := h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, "github.issue.get@1", r)), r)
+	expectStatus(t, res, brokerv1.ExecResult_OK, "")
+	rc, err := grant.VerifyReceipt(res.Frame.GetReceipt(), h.idPub)
+	if err != nil || rc.V != grant.ReceiptV2 || rc.Op != "github.issue.get@1" || rc.Con != h.con || rc.Src != "" {
+		t.Fatalf("receipt %+v %v", rc, err)
+	}
+
+	// A refusal after step 2 names them too: the grant was the gateway's.
+	r = issueGet()
+	res = h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, "github.issue.comment.create@1", r)), r)
+	if len(res.Frame.GetReceipt()) == 0 {
+		t.Fatal("no receipt for a refusal after step 2")
+	}
+	rc, err = grant.VerifyReceipt(res.Frame.GetReceipt(), h.idPub)
+	if err != nil || rc.V != grant.ReceiptV2 || rc.Op != "github.issue.comment.create@1" || rc.Con != h.con || rc.Out != "refused" {
+		t.Fatalf("refusal receipt %+v %v", rc, err)
+	}
+}

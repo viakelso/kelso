@@ -1,0 +1,73 @@
+{
+  "args": {
+    "calendar": "primary",
+    "event": "evholiday04",
+    "location": "",
+    "send_updates": "none"
+  },
+  "input": {
+    "calendar": "primary",
+    "event": "evholiday04",
+    "location": "",
+    "send_updates": "none"
+  },
+  "op": "google.calendar.event.update@1",
+  "outputs": [
+    {
+      "created": "2026-01-13T09:30:00Z",
+      "end": {
+        "date": "2026-01-21"
+      },
+      "etag": "\"3180000000000010\"",
+      "id": "evholiday04",
+      "link": "https://www.google.com/calendar/event?eid=evholiday04",
+      "organizer": {
+        "email": "alice.tester@example.com",
+        "self": true
+      },
+      "start": {
+        "date": "2026-01-19"
+      },
+      "status": "confirmed",
+      "summary": "Holiday",
+      "updated": "2026-01-15T09:30:00Z"
+    }
+  ],
+  "preview": {
+    "after": "Title: Holiday\nWhen: 2026-01-19 (all day) to 2026-01-21 (all day)\n",
+    "before": "Title: Holiday\nWhen: 2026-01-19 (all day) to 2026-01-21 (all day)\n",
+    "risk_notes": [
+      "Changes this account's calendar only; nobody is invited."
+    ]
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evholiday04"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evholiday04"
+    },
+    {
+      "body": {
+        "location": ""
+      },
+      "header": {
+        "Content-Type": "application/json",
+        "If-Match": "\"3180000000000004\""
+      },
+      "method": "PATCH",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events/evholiday04?sendUpdates=none"
+    }
+  ],
+  "summary": "Change event evholiday04 of calendar primary in work: \"–\" – – attendees – removing –",
+  "targets": {
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

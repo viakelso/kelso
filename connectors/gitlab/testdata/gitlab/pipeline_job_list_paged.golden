@@ -1,0 +1,84 @@
+{
+  "args": {
+    "limit": 2,
+    "pipeline": 9001,
+    "project": 42
+  },
+  "input": {
+    "limit": 2,
+    "pipeline": 9001,
+    "project": 42
+  },
+  "op": "gitlab.pipeline.job.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "allow_failure": true,
+          "duration": 8.75,
+          "failure_reason": "script_failure",
+          "finished_at": "2026-01-13T14:01:00.000Z",
+          "id": 70103,
+          "name": "lint",
+          "pipeline_id": 9001,
+          "project_id": 42,
+          "stage": "test",
+          "started_at": "2026-01-13T14:01:00.000Z",
+          "status": "failed",
+          "url": "https://gitlab.com/kelso-test/widgets/-/jobs/70103"
+        },
+        {
+          "allow_failure": false,
+          "duration": 61,
+          "finished_at": "2026-01-13T14:04:00.000Z",
+          "id": 70102,
+          "name": "unit",
+          "pipeline_id": 9001,
+          "project_id": 42,
+          "stage": "test",
+          "started_at": "2026-01-13T14:03:00.000Z",
+          "status": "success",
+          "url": "https://gitlab.com/kelso-test/widgets/-/jobs/70102"
+        }
+      ],
+      "next": "kc1.ATIrGdUxXt_QFdRoHVH7tKWnUF3rLMAxOB0LL-0LG1xI6g"
+    },
+    {
+      "complete": true,
+      "items": [
+        {
+          "allow_failure": false,
+          "duration": 42.5,
+          "finished_at": "2026-01-13T14:01:00.000Z",
+          "id": 70101,
+          "name": "build",
+          "pipeline_id": 9001,
+          "project_id": 42,
+          "stage": "build",
+          "started_at": "2026-01-13T14:00:00.000Z",
+          "status": "success",
+          "url": "https://gitlab.com/kelso-test/widgets/-/jobs/70101"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/pipelines/9001/jobs?per_page=2"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/pipelines/9001/jobs?page=2&per_page=2"
+    }
+  ],
+  "summary": "List jobs of pipeline 9001 of GitLab project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

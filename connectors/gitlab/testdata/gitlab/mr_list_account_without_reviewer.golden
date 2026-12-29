@@ -1,0 +1,18 @@
+{
+  "args": {
+    "account": 7001,
+    "involvement": "author"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "account is only for involvement reviewer"
+  },
+  "input": {
+    "account": 7001,
+    "involvement": "author"
+  },
+  "op": "gitlab.mr.list@1",
+  "requests": [],
+  "summary": "List GitLab merge requests (project –, involvement author)"
+}

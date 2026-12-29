@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.chat_id: must be a number"
+  },
+  "input": {
+    "chat_id": "@widgets_team"
+  },
+  "op": "telegram.chat.get@1",
+  "requests": []
+}

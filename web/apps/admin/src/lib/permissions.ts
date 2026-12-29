@@ -1,0 +1,432 @@
+import type { Schemas } from "@kelso/sdk-ts";
+
+// The settings page's model (30 Permission settings, 22 Agent permissions): the draft is the permissions section as
+// the gateway writes it out (no shortcut keys), edited in place by the controls and sent whole to the preview and the
+// save. The gateway decides what a draft means (the summary, each action's permission, whether saving loosens
+// anything); the page only diffs two of its previews to say what changes.
+
+export type Perm = Schemas["Permission"];
+export type Shortcut = Schemas["Shortcut"];
+export type Settings = Schemas["PermissionSettings"];
+export type Service = Schemas["ServicePermissionSettings"];
+export type Preview = Schemas["PermissionsPreview"];
+/** The locales the admin ships a table of words for. A locale is added by listing it here and giving every
+ * Record<Lang, …> table its entry; the type checker then names each table still missing one. */
+export const langs = ["en"] as const;
+export type Lang = (typeof langs)[number];
+
+export const categories = ["read", "write", "outward", "high_risk"] as const;
+export type Category = (typeof categories)[number];
+export const perms: readonly Perm[] = ["allow", "ask", "deny"];
+/** The connectors that tell a person's account from a bot's, where "Send as you" applies (their manifests'
+ * account.kind). */
+export const chatConnectors: readonly string[] = ["slack", "mattermost"];
+
+/** The shortcuts' four permissions (30 Shortcuts), as gateway/internal/policy/permissions.go sets them. */
+export const shortcutFour: Record<Shortcut, Record<Category, Perm>> = {
+  "read-only": { read: "allow", write: "deny", outward: "deny", high_risk: "deny" },
+  "approve-writes": { read: "allow", write: "ask", outward: "ask", high_risk: "ask" },
+  "trusted-writes": { read: "allow", write: "allow", outward: "ask", high_risk: "ask" },
+  "reviewer-assisted": { read: "allow", write: "ask", outward: "ask", high_risk: "ask" },
+  "full-access": { read: "allow", write: "allow", outward: "allow", high_risk: "allow" },
+};
+/** The chips above the rows; reviewer-assisted sits under Advanced, beside who confirms. */
+export const chipShortcuts: readonly Shortcut[] = ["read-only", "approve-writes", "trusted-writes", "full-access"];
+export const defaultShortcut: Shortcut = "trusted-writes";
+
+const reviewerConfirm = (): NonNullable<Settings["confirm_by"]> => ({ write: ["person", "reviewer"], outward: ["person", "reviewer"] });
+
+/** langOf picks the page's language from the browser's: the first of them that kelso ships, else English. */
+export function langOf(languages: readonly string[]): Lang {
+  for (const l of languages) {
+    const base = l.toLowerCase().split(/[-_]/)[0];
+    const hit = langs.find((x) => x === base);
+    if (hit) return hit;
+  }
+  return "en";
+}
+
+const clone = <T>(v: T): T => structuredClone(v);
+
+/** without is obj less the keys drop. */
+const without = <T extends Record<string, unknown>>(obj: T, drop: (k: string) => boolean): T => Object.fromEntries(Object.entries(obj).filter(([k]) => !drop(k))) as T;
+
+/** canon is a stable JSON form, so two drafts compare equal whatever their key order. */
+export function canon(v: unknown): string {
+  return JSON.stringify(v, (_, x: unknown) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b))) : x));
+}
+
+/** normalise drops what the gateway leaves out of a stored version (empty entries, steering off) so a draft that
+ * changes nothing equals the saved settings. */
+export function normalise(s: Settings): Settings {
+  const out = clone(s);
+  if (out.steering === "off") delete out.steering;
+  if (out.send_as_you && out.send_as_you === sendAsYouImplied(fourOf(out))) delete out.send_as_you;
+  for (const svc of Object.values(out.services ?? {})) {
+    const f = ownFour(svc);
+    if (svc.send_as_you && f && svc.send_as_you === sendAsYouImplied(f)) delete svc.send_as_you;
+  }
+  if (out.high_risk_touch === "each") delete out.high_risk_touch;
+  if (out.confirm_by && !out.confirm_by.write?.includes("reviewer") && !out.confirm_by.outward?.includes("reviewer")) delete out.confirm_by;
+  for (const svc of Object.values(out.services ?? {})) if (svc.ops && Object.keys(svc.ops).length === 0) delete svc.ops;
+  if (out.services) out.services = without(out.services, (l) => Object.keys(out.services![l]!).length === 0);
+  if (out.services && Object.keys(out.services).length === 0) delete out.services;
+  return out;
+}
+
+export const same = (a: Settings, b: Settings) => canon(normalise(a)) === canon(normalise(b));
+
+/** fourOf is the workspace's four, or a service's resolved four (its own value, else the workspace's). */
+export function fourOf(s: Settings, label?: string): Record<Category, Perm> {
+  const svc = label ? s.services?.[label] : undefined;
+  return {
+    read: svc?.read ?? s.read ?? "allow",
+    write: svc?.write ?? s.write ?? "allow",
+    outward: svc?.outward ?? s.outward ?? "ask",
+    high_risk: svc?.high_risk ?? s.high_risk ?? "ask",
+  };
+}
+
+/** ownFour is a service's own four when it sets all four, else undefined. */
+function ownFour(svc: Service): Record<Category, Perm> | undefined {
+  if (!categories.every((c) => svc[c] !== undefined)) return undefined;
+  return { read: svc.read!, write: svc.write!, outward: svc.outward!, high_risk: svc.high_risk! };
+}
+
+/** sendAsYouImplied is the "Send as you" four permissions imply, as the gateway's sendAsYouOf: their shortcut's (full
+ * access means full; read-only forbids), else ask. */
+export function sendAsYouImplied(four: Record<Category, Perm>): Perm {
+  if (categories.every((c) => shortcutFour["full-access"][c] === four[c])) return "allow";
+  if (categories.every((c) => shortcutFour["read-only"][c] === four[c])) return "deny";
+  return "ask";
+}
+
+/** sendAsYouOf is "Send as you" for the workspace, or a service: its own value, else what its own four imply when it
+ * sets all four, else the workspace's (its value, else what its four imply). */
+export function sendAsYouOf(s: Settings, label?: string): Perm {
+  const svc = label ? s.services?.[label] : undefined;
+  if (svc?.send_as_you) return svc.send_as_you;
+  const f = svc && ownFour(svc);
+  if (f) return sendAsYouImplied(f);
+  return s.send_as_you ?? sendAsYouImplied(fourOf(s));
+}
+
+/** setSendAsYou sets "Send as you" for the workspace, or for one service (undefined: as the workspace). */
+export function setSendAsYou(s: Settings, p: Perm | undefined, label?: string): Settings {
+  const out = clone(s);
+  if (!label) {
+    if (p) out.send_as_you = p;
+    else delete out.send_as_you;
+    return normalise(out);
+  }
+  out.services ??= {};
+  const svc = { ...(out.services[label] ?? {}) };
+  if (p) svc.send_as_you = p;
+  else delete svc.send_as_you;
+  out.services[label] = svc;
+  return normalise(out);
+}
+
+const reviewers = (cb: Settings["confirm_by"]) => !!cb && !!cb.write?.includes("reviewer") && !!cb.outward?.includes("reviewer");
+
+/** shortcutOf names the shortcut four permissions and who confirms match, as the gateway's shortcutOrCustom does. */
+export function shortcutOf(four: Record<Category, Perm>, confirmBy: Settings["confirm_by"], sendAsYou?: Perm): Shortcut | "custom" {
+  if (sendAsYou && sendAsYou !== sendAsYouImplied(four)) return "custom";
+  for (const [name, f] of Object.entries(shortcutFour) as [Shortcut, Record<Category, Perm>][]) {
+    if (!categories.every((c) => f[c] === four[c])) continue;
+    if ((name === "reviewer-assisted") !== reviewers(confirmBy)) continue;
+    return name;
+  }
+  return "custom";
+}
+
+/** applyShortcut sets the four (and who confirms) of the workspace, or of one service, to a shortcut's. */
+export function applyShortcut(s: Settings, sc: Shortcut, label?: string): Settings {
+  const out = clone(s);
+  const f = shortcutFour[sc];
+  if (!label) {
+    Object.assign(out, f);
+    if (sc === "reviewer-assisted") out.confirm_by = reviewerConfirm();
+    else delete out.confirm_by;
+    delete out.send_as_you; // the shortcut sets it
+    return out;
+  }
+  out.services ??= {};
+  const svc = { ...(out.services[label] ?? {}), ...f };
+  if (sc === "reviewer-assisted") svc.confirm_by = reviewerConfirm();
+  else delete svc.confirm_by;
+  delete svc.send_as_you;
+  out.services[label] = svc;
+  return out;
+}
+
+/** setCategory sets one category for the workspace, or for one service (undefined: back to the workspace's). */
+export function setCategory(s: Settings, c: Category, p: Perm | undefined, label?: string): Settings {
+  const out = clone(s);
+  if (!label) {
+    if (p) out[c] = p;
+    return out;
+  }
+  out.services ??= {};
+  const svc = without({ ...(out.services[label] ?? {}) }, (k) => k === c);
+  if (p) svc[c] = p;
+  out.services[label] = svc;
+  return normalise(out);
+}
+
+/** setOverride sets the per-action override of ops (one action) on a service, or drops it (undefined). An override
+ * goes without categories, so the gateway records the ops' categories now. */
+export function setOverride(s: Settings, label: string, ops: readonly string[], p: Perm | undefined): Settings {
+  const out = clone(s);
+  out.services ??= {};
+  const svc = { ...(out.services[label] ?? {}) };
+  const o = without({ ...(svc.ops ?? {}) }, (k) => ops.includes(k));
+  if (p) for (const id of ops) o[id] = { permission: p };
+  svc.ops = o;
+  out.services[label] = svc;
+  return normalise(out);
+}
+
+/** resetService drops a service's own settings: it follows the workspace's again. */
+export function resetService(s: Settings, label: string): Settings {
+  const out = clone(s);
+  if (out.services) out.services = without(out.services, (l) => l === label);
+  return normalise(out);
+}
+
+/** setSteering sets the protection against steering for the workspace, or for one service (undefined: as the workspace). */
+export function setSteering(s: Settings, v: "off" | "ask" | undefined, label?: string): Settings {
+  const out = clone(s);
+  if (!label) {
+    out.steering = v ?? "off";
+    return normalise(out);
+  }
+  out.services ??= {};
+  const svc = { ...(out.services[label] ?? {}) };
+  if (v) svc.steering = v;
+  else delete svc.steering;
+  out.services[label] = svc;
+  return normalise(out);
+}
+
+export function setTouch(s: Settings, v: "each" | "group"): Settings {
+  return normalise({ ...clone(s), high_risk_touch: v });
+}
+
+/** setReviewer lets a reviewer agent confirm the workspace's write and outward asks, or not. */
+export function setReviewer(s: Settings, on: boolean): Settings {
+  const out = clone(s);
+  if (on) out.confirm_by = reviewerConfirm();
+  else delete out.confirm_by;
+  return out;
+}
+
+export const steeringOf = (s: Settings, label?: string): "off" | "ask" => (label ? (s.services?.[label]?.steering ?? s.steering) : s.steering) === "ask" ? "ask" : "off";
+
+/** ActionChange is one action whose permission a draft changes. */
+export interface ActionChange {
+  service: string;
+  connector?: string;
+  label: string;
+  ops: string[];
+  from: Perm | undefined; // undefined: the settings don't decide it (it needs a rule)
+  to: Perm | undefined;
+}
+
+type Flat = Map<string, { service: string; connector?: string; label: string; perm: Perm | undefined }>;
+function flatten(p: Preview): Flat {
+  const m: Flat = new Map();
+  for (const s of p.services) for (const c of s.categories) for (const a of c.actions ?? []) for (const op of a.ops) m.set(`${s.connection}\u0000${op}`, { service: s.connection, ...(s.connector ? { connector: s.connector } : {}), label: a.label, perm: a.permission });
+  return m;
+}
+
+/** actionChanges lists what a draft changes, action by action: ops of the same service, label and change are one. */
+export function actionChanges(before: Preview, after: Preview): ActionChange[] {
+  const b = flatten(before);
+  const out = new Map<string, ActionChange>();
+  for (const [key, a] of flatten(after)) {
+    const from = b.get(key)?.perm;
+    if (!b.has(key) || from === a.perm) continue;
+    const k = [a.service, a.label, from, a.perm].join("\u0000");
+    const op = key.split("\u0000")[1]!;
+    const x = out.get(k);
+    if (x) x.ops.push(op);
+    else out.set(k, { service: a.service, ...(a.connector ? { connector: a.connector } : {}), label: a.label, ops: [op], from, to: a.perm });
+  }
+  return [...out.values()];
+}
+
+/** CategoryChange is a change to one of the four, for the workspace or a service. */
+export interface CategoryChange {
+  service?: string;
+  category: Category;
+  from: Perm;
+  to: Perm;
+}
+
+/** categoryChanges lists the changes to the four, the workspace's first, then each service's resolved four. */
+export function categoryChanges(before: Settings, after: Settings): CategoryChange[] {
+  const out: CategoryChange[] = [];
+  const fb = fourOf(before);
+  const fa = fourOf(after);
+  for (const c of categories) if (fb[c] !== fa[c]) out.push({ category: c, from: fb[c], to: fa[c] });
+  const labels = new Set([...Object.keys(before.services ?? {}), ...Object.keys(after.services ?? {})]);
+  for (const l of [...labels].sort()) {
+    const b = fourOf(before, l);
+    const a = fourOf(after, l);
+    // A service that follows the workspace's value changes with it: the workspace's line says so.
+    const own = (c: Category) => before.services?.[l]?.[c] !== undefined || after.services?.[l]?.[c] !== undefined;
+    for (const c of categories) if (b[c] !== a[c] && own(c)) out.push({ service: l, category: c, from: b[c], to: a[c] });
+  }
+  return out;
+}
+
+const reviewerOn = (cb: Settings["confirm_by"]) => !!cb && (!!cb.write?.includes("reviewer") || !!cb.outward?.includes("reviewer"));
+
+/** settingChanges lists the changes a draft makes besides the four permissions and the actions: the protection against
+ * steering and who confirms, for the workspace and each service, and whether risky requests may be approved in a
+ * group. Each line says whether it loosens, so neither the page nor the step-up hides one. */
+export function settingChanges(t: Text, before: Settings, after: Settings): { label: string; value: string; loosens: boolean }[] {
+  const out: { label: string; value: string; loosens: boolean }[] = [];
+  const steer = (label: string, b: "off" | "ask", a: "off" | "ask") => {
+    if (b !== a) out.push({ label, value: `${b === "ask" ? t.ask : t.off} → ${a === "ask" ? t.ask : t.off}`, loosens: a === "off" });
+  };
+  const confirm = (label: string, b: boolean, a: boolean) => {
+    if (b !== a) out.push({ label, value: `${b ? t.meOrReviewer : t.onlyMe} → ${a ? t.meOrReviewer : t.onlyMe}`, loosens: a });
+  };
+  const asYou = (label: string, b: Perm, a: Perm) => {
+    const rank = { allow: 0, ask: 1, deny: 2 } as const;
+    if (b !== a) out.push({ label, value: `${t.perm[b]} → ${t.perm[a]}`, loosens: rank[a] < rank[b] });
+  };
+  steer(t.steeringService, steeringOf(before), steeringOf(after));
+  asYou(t.sendAsYou, sendAsYouOf(before), sendAsYouOf(after));
+  confirm(t.whoConfirms, reviewerOn(before.confirm_by), reviewerOn(after.confirm_by));
+  const bt = before.high_risk_touch ?? "each";
+  const at = after.high_risk_touch ?? "each";
+  if (bt !== at) out.push({ label: t.touch, value: `${bt === "group" ? t.touchGroup : t.touchEach} → ${at === "group" ? t.touchGroup : t.touchEach}`, loosens: at === "group" });
+  const labels = [...new Set([...Object.keys(before.services ?? {}), ...Object.keys(after.services ?? {})])].sort();
+  for (const l of labels) {
+    // A service that follows the workspace's value changes with it: the workspace's line says so.
+    if (before.services?.[l]?.steering !== undefined || after.services?.[l]?.steering !== undefined) steer(`${l} · ${t.steeringService}`, steeringOf(before, l), steeringOf(after, l));
+    if (before.services?.[l]?.send_as_you !== undefined || after.services?.[l]?.send_as_you !== undefined) asYou(`${l} · ${t.sendAsYou}`, sendAsYouOf(before, l), sendAsYouOf(after, l));
+    const cb = (s: Settings) => s.services?.[l]?.confirm_by;
+    if (cb(before) !== undefined || cb(after) !== undefined) confirm(`${l} · ${t.whoConfirms}`, reviewerOn(cb(before) ?? before.confirm_by), reviewerOn(cb(after) ?? after.confirm_by));
+  }
+  return out;
+}
+
+/** The page's words, one table per locale. Category names and descriptions, action labels and the summary come
+ * from the gateway in the same language. */
+export const text = {
+  en: {
+    title: "What agents may do",
+    intro: "Choose what AI agents can do with your connected services without asking you. Every call is still screened and logged.",
+    shortcuts: "Shortcuts",
+    custom: "Custom",
+    default: "default",
+    shortcut: { "read-only": "Read only", "approve-writes": "Ask for changes", "trusted-writes": "Balanced", "reviewer-assisted": "Reviewer assists", "full-access": "Full access" } as Record<Shortcut, string>,
+    shortcutHint: {
+      "read-only": "Agents can look, but change nothing.",
+      "approve-writes": "Agents ask you before every change.",
+      "trusted-writes": "Agents make everyday changes; they ask before reaching people or risky actions.",
+      "reviewer-assisted": "Every change asks; a reviewer agent may confirm changes and messages.",
+      "full-access": "Agents act with your accounts' full rights.",
+    } as Record<Shortcut, string>,
+    fullAccess:
+      "Agents can do anything your connected accounts can, including deleting and sending, without asking. kelso still keeps your credentials away from them, screens content and logs every call, but it can't undo what an agent did.",
+    perm: { allow: "Allowed", ask: "Ask me", deny: "Forbidden" } as Record<Perm, string>,
+    permShort: { allow: "Allowed", ask: "Ask me", deny: "Forbid" } as Record<Perm, string>,
+    permMeans: {
+      allow: "Agents do it without asking. Every call is still logged.",
+      ask: "Agents wait until you confirm.",
+      deny: "Agents can't do it; they're told why.",
+    } as Record<Perm, string>,
+    riskyAllowed: "kelso can't undo what an agent deletes, pays or shares.",
+    categoriesTitle: "Action categories",
+    categoriesHint: "An action in several categories gets the strictest setting.",
+    rulesNote: (n: number) => (n === 1 ? "A rule on the Policy page also applies. The strictest outcome wins." : `${n} rules on the Policy page also apply. The strictest outcome wins.`),
+    viewRules: "View rules",
+    rulesTab: "Policy rules",
+    steering: "Protection against steering agents through other people's text",
+    steeringOn: "Ask before acting on other people's text",
+    steeringHint:
+      "Partial protection. kelso asks before an agent that read other people's text through kelso sends or publishes something. It can't see what agents read elsewhere (a web page, a file, another tool), and it can't stop an agent from sending data out through tools that don't go through kelso.",
+    steeringPerService: "Some services have their own setting (see Per service).",
+    sendAsYou: "Send as you",
+    sendAsYouHint:
+      "Messages and edits an agent sends as you, from your own Slack or Mattermost account. A bot's account isn't covered: Outward decides for it. The stricter of this and Outward applies.",
+    sendAsYouAsWorkspace: (v: string) => `As above (${v})`,
+    whatChanges: "What changes",
+    nothingChanges: "No action changes. Save to keep the new setting.",
+    becomes: { allow: "Will run without asking", ask: "Will ask you first", deny: "Will be forbidden" } as Record<Perm, string>,
+    needsRule: "Will need a policy rule",
+    loosens: "This loosens what agents may do: saving asks for your passkey.",
+    tightens: "This only tightens what agents may do: it saves at once.",
+    advanced: "Advanced",
+    advancedHint: "Per service, who confirms, risky actions in a group",
+    differ: (n: number) => (n === 0 ? "All services follow these settings" : n === 1 ? "1 service has its own settings" : `${n} services have their own settings`),
+    perService: "Per service",
+    perServiceHint: "A service follows the settings above until you change it here. Its actions follow their category until you set them.",
+    noServices: "No services are connected yet.",
+    asWorkspace: "Same as above",
+    own: "Own settings",
+    resetService: "Reset to workspace",
+    asCategory: (cat: string, p: string) => `as ${cat}: ${p}`,
+    set: "Set",
+    useCategory: "Follow category",
+    explicit: "Need your choice before agents can use them",
+    notSet: "Not set: agents can't use it",
+    changedSince: "Changed since you set it: it now follows its category.",
+    ruleDecides: "A policy rule decides",
+    steeringService: "Protection against steering",
+    steeringAsWorkspace: (v: string) => `As above (${v})`,
+    off: "Off",
+    ask: "Ask",
+    whoConfirms: "Who confirms changes and messages",
+    whoConfirmsHint: "Risky actions are always decided by a person.",
+    onlyMe: "Only me",
+    meOrReviewer: "Me or a reviewer agent",
+    touch: "Risky actions in a group",
+    touchHint: "With one touch each, every risky request is approved on its own with your passkey.",
+    touchEach: "One touch each",
+    touchGroup: "Can be approved together",
+    alwaysYours: "Always yours",
+    alwaysYoursText:
+      "Agents can never change kelso itself: credentials, keys, these settings, new connections, trust, or other people's approvals. Each such change needs your passkey.",
+    unsaved: "Unsaved changes",
+    discard: "Discard",
+    save: "Save",
+    saveWithPasskey: "Save with passkey",
+    saving: "Saving…",
+    saved: (v: number) => `Saved as policy version ${v}.`,
+    readOnly: "You can see these settings; changing them needs the Change policy permission.",
+    noPolicy: "These are the defaults. Your first connection starts the policy with them; after that you can change them here.",
+    addConnection: "Add a connection",
+    stepUpTitle: "Change what agents may do",
+    summaryLabel: "After the change",
+    previewing: "Working out what changes…",
+    loading: "permission settings",
+    actions: (n: number) => (n === 1 ? "1 action" : `${n} actions`),
+    actionsChange: (n: number) => (n === 1 ? "1 action changes" : `${n} actions change`),
+    more: (n: number) => `and ${n} more`,
+    workspace: "All services",
+    stepUp: { heading: "Confirm with your passkey", description: "Your passkey prompt names only this site. Check here what you are confirming.", cancel: "Cancel", confirm: "Confirm with passkey", waiting: "Waiting for your passkey…", signs: "What your passkey signs", sign: "Sign with passkey" },
+  },
+};
+
+export type Text = (typeof text)["en"];
+
+/** stepUpLines are the step-up dialog's lines: the changes category by category, then action by action, the full-access
+ * warning when the draft is full access, and the summary after the change. */
+export function stepUpLines(t: Text, names: Record<string, string>, before: Settings, after: Settings, changes: ActionChange[], summary: string): { label: string; value: string }[] {
+  const lines: { label: string; value: string }[] = [];
+  for (const c of categoryChanges(before, after)) lines.push({ label: c.service ? `${c.service} · ${names[c.category] ?? c.category}` : (names[c.category] ?? c.category), value: `${t.perm[c.from]} → ${t.perm[c.to]}` });
+  for (const p of perms) {
+    const xs = changes.filter((c) => c.to === p);
+    if (xs.length) lines.push({ label: t.becomes[p], value: xs.slice(0, 6).map((x) => `${x.label} (${x.service})`).join(", ") + (xs.length > 6 ? `, ${t.more(xs.length - 6)}` : "") });
+  }
+  for (const x of settingChanges(t, before, after)) lines.push({ label: x.label, value: x.value });
+  if (shortcutOf(fourOf(after), after.confirm_by) === "full-access" && shortcutOf(fourOf(before), before.confirm_by) !== "full-access") lines.push({ label: t.shortcut["full-access"], value: t.fullAccess });
+  if (summary) lines.push({ label: t.summaryLabel, value: summary });
+  return lines;
+}

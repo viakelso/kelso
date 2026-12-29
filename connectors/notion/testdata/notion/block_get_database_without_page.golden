@@ -1,0 +1,26 @@
+{
+  "args": {
+    "block": "b1000000-0000-4000-8000-0000000000f1",
+    "database": "d8000000-0000-4000-8000-000000000001"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "database: name the page too"
+  },
+  "input": {
+    "block": "b1000000-0000-4000-8000-0000000000f1",
+    "database": "d8000000-0000-4000-8000-000000000001"
+  },
+  "op": "notion.block.get@1",
+  "requests": [],
+  "summary": "Read Notion block b1000000-0000-4000-8000-0000000000f1 (page –)",
+  "targets": {
+    "block": [
+      "b1000000-0000-4000-8000-0000000000f1"
+    ],
+    "database": [
+      "d8000000-0000-4000-8000-000000000001"
+    ]
+  }
+}

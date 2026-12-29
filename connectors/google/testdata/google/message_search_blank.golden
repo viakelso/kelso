@@ -1,0 +1,16 @@
+{
+  "args": {
+    "q": "   "
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.q: must not be blank"
+  },
+  "input": {
+    "q": "   "
+  },
+  "op": "google.message.search@1",
+  "requests": [],
+  "summary": "Search mail in work for \"–\""
+}

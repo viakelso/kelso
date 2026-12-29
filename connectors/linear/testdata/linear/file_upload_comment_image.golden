@@ -1,0 +1,117 @@
+{
+  "args": {
+    "comment": "The screen after the crash.",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "issue": "ENG-2"
+  },
+  "input": {
+    "comment": "The screen after the crash.",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "issue": "ENG-2"
+  },
+  "op": "linear.file.upload@1",
+  "outputs": [
+    {
+      "asset_url": "https://uploads.linear.app/00000000-0000-4000-8001-000000000001/00000000-0000-4000-8009-00000000006a/crash%20%5B1%5D.png",
+      "comment": {
+        "body": "The screen after the crash.\n\n![crash (1).png](https://uploads.linear.app/00000000-0000-4000-8001-000000000001/00000000-0000-4000-8009-00000000006a/crash%20%5B1%5D.png)",
+        "created_at": "2026-01-15T09:30:00Z",
+        "id": "00000000-0000-4000-8007-00000000006b",
+        "issue": "ENG-2",
+        "team": "ENG",
+        "updated_at": "2026-01-15T09:30:00Z",
+        "url": "https://linear.app/kelso-test/issue/eng-2#comment-0000006b",
+        "user": {
+          "id": "00000000-0000-4000-8002-000000000001",
+          "name": "Alice Tester"
+        }
+      },
+      "issue": "ENG-2"
+    }
+  ],
+  "preview": {
+    "after": "The screen after the crash.",
+    "risk_notes": [
+      "Everyone who can see the issue can open the file; Linear notifies the issue's subscribers."
+    ],
+    "text": "Post a file in a new comment on Linear issue ENG-2: \"crash [1].png\" (16 bytes, image/png)"
+  },
+  "requests": [
+    {
+      "body": {
+        "operationName": "Issue",
+        "query": "query Issue($id: String!) { issue(id: $id) { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } }",
+        "variables": {
+          "id": "ENG-2"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "FileUpload",
+        "query": "mutation FileUpload($contentType: String!, $filename: String!, $size: Int!) {\nfileUpload(contentType: $contentType, filename: $filename, size: $size) { success\nuploadFile { uploadUrl assetUrl contentType filename size headers { key value } } } }",
+        "variables": {
+          "contentType": "image/png",
+          "filename": "crash [1].png",
+          "size": 16
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": "<file 02a3e298f1533f62>",
+      "header": {
+        "Cache-Control": "public, max-age=31536000",
+        "Content-Disposition": "attachment; filename=\"crash [1].png\"",
+        "Content-Type": "image/png",
+        "X-Goog-Content-Length-Range": "16,16"
+      },
+      "method": "PUT",
+      "status": 200,
+      "url": "https://storage.googleapis.com/linear-uploads-test/00000000-0000-4000-8001-000000000001/00000000-0000-4000-8009-00000000006a/crash%20%5B1%5D.png?X-Goog-Algorithm=GOOG4-HMAC-SHA256&X-Goog-Signature=0f893643f87eee43d4a77f78356840128c132645e8bb3fa78bc18f9990a16550"
+    },
+    {
+      "body": {
+        "operationName": "UploadComment",
+        "query": "mutation UploadComment($issue: String!, $body: String!) {\ncommentCreate(input: {issueId: $issue, body: $body}) { success comment { id body url createdAt updatedAt user { id name } issue { id identifier team { key } } } } }",
+        "variables": {
+          "body": "The screen after the crash.\n\n![crash (1).png](https://uploads.linear.app/00000000-0000-4000-8001-000000000001/00000000-0000-4000-8009-00000000006a/crash%20%5B1%5D.png)",
+          "issue": "00000000-0000-4000-8006-000000000002"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Upload a file to Linear issue ENG-2",
+  "targets": {
+    "issue": [
+      "ENG-2"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

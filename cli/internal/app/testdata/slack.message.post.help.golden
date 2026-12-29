@@ -1,0 +1,32 @@
+slack message post — slack.message.post: Post to Slack channel {channel}: "{text|trim:60}"
+write, risk 3, effects outward; op slack.message.post@1; class write·ask
+
+Usage:
+  kelso slack[@<account>] message post channel=<str> text=<str> [thread_ts=<str>] [flags]
+  kelso call slack.message.post [field=value…] [--account <ref>] [--input JSON|@file|-]
+
+Accounts: slack@slack-main·ask
+
+Fields:
+  channel=<str>    (required, min length 7, max length 24, pattern ^[CGD][A-Z0-9]+$) Conversation id to post in: C… or G… (channel, public or private) or D… (direct message)
+  text=<str>       (required, min length 1, max length 40000, pattern \S) Message text (Slack mrkdwn; <@U…> mentions a user)
+  thread_ts=<str>  (max length 24, pattern ^[0-9]+[.][0-9]+$) Reply in the thread of this message (its ts)
+
+Flags:
+  --account VALUE             the account: an alias, a connection label or id, or me (your own account) or bot, optionally service@ (else the default, else the only one)
+  -c, --connection VALUE      the same as --account
+  --dry-run                   show the decision and the account without executing or creating an approval
+  --wait                      if held for approval, wait for the decision and print the result
+  --timeout VALUE             how long --wait waits (Go duration, default 10m)
+  --idempotency-key VALUE     idempotency key (default: random per call)
+  --envelope                  print the whole call response: data, screening, decision and account
+  --channel VALUE             Conversation id to post in: C… or G… (channel, public or private) or D… (…
+  --text VALUE                Message text (Slack mrkdwn; <@U…> mentions a user)
+  --thread-ts VALUE           Reply in the thread of this message (its ts)
+  --input JSON|-|@file        the whole input as a JSON object; fields and flags override its fields
+
+Output: channel, thread_ts, ts (--fields a,b.c keeps some; --envelope adds screening, decision, account)
+
+Examples:
+  kelso slack message post channel=CHANNEL text=TEXT
+  kelso call slack.message.post --input @input.json

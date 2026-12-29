@@ -1,0 +1,44 @@
+{
+  "args": {
+    "involvement": "mentioned"
+  },
+  "input": {
+    "involvement": "mentioned"
+  },
+  "op": "atlassian.confluence.page.search@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "author": {
+            "id": "712020:00000000-0000-4000-8000-000000000002",
+            "name": "Bob Other"
+          },
+          "created": "2026-01-10T09:00:00.000Z",
+          "id": "1001",
+          "space_id": "98305",
+          "space_key": "ENG",
+          "title": "Engineering home",
+          "updated": "2026-01-11T11:30:00.000Z",
+          "updated_by": {
+            "id": "712020:00000000-0000-4000-8000-000000000002",
+            "name": "Bob Other"
+          },
+          "version": 3
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/rest/api/content/search?cql=type+%3D+page+AND+mention+%3D+currentUser%28%29+ORDER+BY+lastmodified+DESC&expand=space%2Cversion%2Chistory&limit=25"
+    }
+  ],
+  "summary": "Search Confluence pages, involvement mentioned"
+}

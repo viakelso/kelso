@@ -1,0 +1,40 @@
+{
+  "args": {
+    "assignee_ids": [
+      7004
+    ],
+    "project": 42,
+    "title": "x"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.assignee_ids: user 7004 isn't a member of the project"
+  },
+  "input": {
+    "assignee_ids": [
+      7004
+    ],
+    "project": 42,
+    "title": "x"
+  },
+  "op": "gitlab.issue.create@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/members/all?per_page=1&user_ids%5B%5D=7004"
+    }
+  ],
+  "summary": "Open an issue in GitLab project 42: \"x\"",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

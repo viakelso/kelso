@@ -1,0 +1,115 @@
+{
+  "args": {
+    "assignee": "712020:00000000-0000-4000-8000-000000000002",
+    "description": "Seen twice today.\n\nh2. Steps\n# start an upload",
+    "issue_type": "10002",
+    "labels": [
+      "board",
+      "uploads"
+    ],
+    "project": "10000",
+    "summary": "Upload stalls at 99%"
+  },
+  "input": {
+    "assignee": "712020:00000000-0000-4000-8000-000000000002",
+    "description": "Seen twice today.\n\nh2. Steps\n# start an upload",
+    "issue_type": "10002",
+    "labels": [
+      "board",
+      "uploads"
+    ],
+    "project": "10000",
+    "summary": "Upload stalls at 99%"
+  },
+  "op": "atlassian.jira.issue.create@1",
+  "outputs": [
+    {
+      "issue_id": "10108",
+      "key": "KEL-6",
+      "project_id": "10000",
+      "url": "https://kelso-test.atlassian.net/browse/KEL-6"
+    }
+  ],
+  "preview": {
+    "after": "Upload stalls at 99%\n\nSeen twice today.\n\nh2. Steps\n# start an upload",
+    "risk_notes": [
+      "Visible to everyone who can browse the project (on a service desk project, customers may too); Jira notifies the assignee and whoever the project's notification scheme names.",
+      "The description is wiki markup: [~…] mentions notify those users, and !https://…! images are fetched from that site by every viewer's browser."
+    ],
+    "text": "New issue in project KEL \"Kelso Board\" (10000)\nType: \"Bug\" (10002)\nLabels: \"board\", \"uploads\"\nAssignee: \"Bob Other\" (712020:00000000-0000-4000-8000-000000000002)"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/project/10000"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/user?accountId=712020%3A00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/project/10000"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/user?accountId=712020%3A00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "body": {
+        "fields": {
+          "assignee": {
+            "accountId": "712020:00000000-0000-4000-8000-000000000002"
+          },
+          "description": "Seen twice today.\n\nh2. Steps\n# start an upload",
+          "issuetype": {
+            "id": "10002"
+          },
+          "labels": [
+            "board",
+            "uploads"
+          ],
+          "project": {
+            "id": "10000"
+          },
+          "summary": "Upload stalls at 99%"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue"
+    }
+  ],
+  "summary": "Create a Jira issue in project 10000: \"Upload stalls at 99%\"",
+  "targets": {
+    "assignee": [
+      "712020:00000000-0000-4000-8000-000000000002"
+    ],
+    "issue_type": [
+      "10002"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

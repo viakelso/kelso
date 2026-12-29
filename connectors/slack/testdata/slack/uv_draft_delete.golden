@@ -1,0 +1,29 @@
+{
+  "args": {
+    "channel": "D0KELSODM1",
+    "id": "Q0KELSO0001"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "kit",
+    "message": "no scheduled message of this account with that id in that conversation"
+  },
+  "input": {
+    "channel": "D0KELSODM1",
+    "id": "Q0KELSO0001"
+  },
+  "op": "slack.draft.delete@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/chat.scheduledMessages.list?channel=D0KELSODM1&limit=100"
+    }
+  ],
+  "summary": "Delete Slack draft Q0KELSO0001 in channel D0KELSODM1",
+  "targets": {
+    "channel": [
+      "D0KELSODM1"
+    ]
+  }
+}

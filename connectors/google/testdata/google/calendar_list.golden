@@ -1,0 +1,32 @@
+{
+  "input": {},
+  "op": "google.calendar.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "access": "owner",
+          "id": "alice.tester@example.com",
+          "primary": true,
+          "summary": "alice.tester@example.com",
+          "time_zone": "Europe/Berlin"
+        },
+        {
+          "access": "writer",
+          "id": "team.kelso@group.calendar.google.com",
+          "summary": "Team",
+          "time_zone": "UTC"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=50"
+    }
+  ],
+  "summary": "List calendars in work"
+}

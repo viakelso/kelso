@@ -1,0 +1,297 @@
+package pipeline_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/pipeline"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// toolPins is the owner's pinned vendor tools (pipeline.PinSource).
+type toolPins struct {
+	mu   sync.Mutex
+	pins map[string][]byte
+}
+
+func (p *toolPins) Pins(context.Context, core.WorkspaceID, core.ConnectionRef) (map[string][]byte, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := map[string][]byte{}
+	for k, v := range p.pins {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (p *toolPins) pin(tool string, h []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pins == nil {
+		p.pins = map[string][]byte{}
+	}
+	p.pins[tool] = h
+}
+
+// vendorTools are the tools the world's vendor MCP server lists.
+var vendorTools = []string{
+	`{"name":"get_me","description":"Who am I","inputSchema":{"type":"object"}}`,
+	`{"name":"create_issue","description":"Open an issue","inputSchema":{"type":"object"}}`,
+	`{"name":"frobnicate","description":"Does something","inputSchema":{"type":"object"}}`,
+}
+
+func toolHash(t *testing.T, def string) []byte {
+	t.Helper()
+	h, err := manifest.ToolDefinitionHash(json.RawMessage(def))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// mcpServer makes the world's broker answer mcp actions: a listing with vendorTools, a call with answer; every
+// other action as the fake does. It returns the mcp actions the broker got.
+func (w *world) mcpServer(answer string) *[]*brokerv1.McpCall {
+	var mu sync.Mutex
+	var got []*brokerv1.McpCall
+	w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		m := req.Exec.GetMcp()
+		res := &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_OK}
+		if m == nil {
+			res.Http = &brokerv1.HttpResponse{Status: 200, BodySize: 2}
+			return core.ExecResult{Result: res, Body: []byte("{}")}, nil
+		}
+		mu.Lock()
+		got = append(got, m)
+		mu.Unlock()
+		out := answer
+		if m.GetTool() == manifest.ToolsList {
+			out = `{"tools":[` + strings.Join(vendorTools, ",") + `]}`
+		}
+		res.Mcp = &brokerv1.McpResult{Result: []byte(out)}
+		return core.ExecResult{Result: res}, nil
+	}
+	return &got
+}
+
+func (w *world) callTool(tool, args string, scopes ...string) (pipeline.CallResponse, error) {
+	return w.p.CallMCP(context.Background(), pipeline.MCPCallRequest{Principal: w.principal(scopes...),
+		Connection: "work-github", Tool: tool, Arguments: json.RawMessage(args)})
+}
+
+// An agent with ops:write alone can call a tool the owner hasn't pinned: the listing the call makes to bind the
+// tool's current definition needs no ops:read. The call is an unknown write, held with that definition, and its
+// grant binds the hash the server lists now.
+func TestMCPUnpinnedCallWithWriteScopeOnly(t *testing.T) {
+	w := newWorld(t)
+	sent := w.mcpServer(`{"result":{"content":[]}}`)
+	resp, err := w.callTool("frobnicate", `{"x":1}`, core.ScopeOpsWrite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Status != pipeline.StatusApprovalRequired || resp.Approval == nil {
+		t.Fatalf("status %s, want a held call", resp.Status)
+	}
+	if len(*sent) != 1 || (*sent)[0].GetTool() != manifest.ToolsList {
+		t.Fatalf("broker got %v, want one listing", *sent)
+	}
+	held, err := w.approvals.Get(context.Background(), w.wsp, resp.Approval.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pv := held.Preview.Text; !strings.Contains(pv, "frobnicate") || !strings.Contains(pv, "(unknown)") ||
+		!strings.Contains(pv, "Does something") {
+		t.Fatalf("preview %q, want the tool, its class and the definition listed now", pv)
+	}
+	// A listing asked for by itself still needs ops:read.
+	_, err = w.p.ListMCPTools(context.Background(), pipeline.MCPListRequest{Principal: w.principal(core.ScopeOpsWrite),
+		Connection: "work-github"})
+	if kelso.CodeOf(err) != problem.InsufficientScope {
+		t.Fatalf("listing with ops:write only: %v", err)
+	}
+}
+
+// A pinned tool a pattern classifies as a read runs with ops:read, without a listing; an unknown write is refused
+// to ops:read alone before anything is sent.
+func TestMCPPinnedReadAndScopes(t *testing.T) {
+	w := newWorld(t)
+	sent := w.mcpServer(`{"result":{"content":[{"type":"text","text":"octocat"}]}}`)
+	w.pins.pin("get_me", toolHash(t, vendorTools[0]))
+	resp, err := w.callTool("get_me", ``, core.ScopeOpsRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Status != pipeline.StatusOK || !strings.Contains(string(resp.Output), "octocat") {
+		t.Fatalf("status %s output %s", resp.Status, resp.Output)
+	}
+	if len(*sent) != 1 || (*sent)[0].GetTool() != "get_me" || string((*sent)[0].GetArguments()) != `{}` {
+		t.Fatalf("broker got %v", *sent)
+	}
+	g := w.grantOf(0)
+	if g.Act.Tool != "get_me" || g.Act.Egress != manifest.KindRead {
+		t.Fatalf("grant action %+v", g.Act)
+	}
+	if _, err := w.callTool("frobnicate", `{}`, core.ScopeOpsRead); kelso.CodeOf(err) != problem.InsufficientScope {
+		t.Fatalf("an unknown write with ops:read: %v", err)
+	}
+	if len(*sent) != 1 {
+		t.Fatalf("a refused call reached the broker: %v", *sent)
+	}
+}
+
+// Bad requests are refused before anything is sent: a tool kelso can't name, arguments that aren't an object, a
+// principal with neither ops scope.
+func TestMCPCallRefusesBadRequests(t *testing.T) {
+	w := newWorld(t)
+	sent := w.mcpServer(`{"result":{}}`)
+	for _, c := range []struct {
+		tool, args string
+		scopes     []string
+		want       problem.Code
+	}{
+		{"tools/list", `{}`, nil, problem.InvalidInput},
+		{"", `{}`, nil, problem.InvalidInput},
+		{"get_me", `[1]`, nil, problem.InvalidInput},
+		{"get_me", `"x"`, nil, problem.InvalidInput},
+		{"get_me", `{}`, []string{core.ScopeHTTPRaw}, problem.InsufficientScope},
+	} {
+		if _, err := w.callTool(c.tool, c.args, c.scopes...); kelso.CodeOf(err) != c.want {
+			t.Errorf("%q %s: %v, want %s", c.tool, c.args, err, c.want)
+		}
+	}
+	if len(*sent) != 0 {
+		t.Fatalf("broker got %v", *sent)
+	}
+}
+
+// A dry run decides and sends nothing, not even a listing.
+func TestMCPDryRunSendsNothing(t *testing.T) {
+	w := newWorld(t)
+	sent := w.mcpServer(`{"result":{}}`)
+	resp, err := w.p.CallMCP(context.Background(), pipeline.MCPCallRequest{Principal: w.principal(),
+		Connection: "work-github", Tool: "frobnicate", DryRun: true})
+	if err != nil || resp.Status != pipeline.StatusDryRun {
+		t.Fatalf("dry run: %v %+v", err, resp)
+	}
+	if resp.Decision.Outcome != core.OutcomeAsk || len(*sent) != 0 {
+		t.Fatalf("decision %s, broker got %v", resp.Decision.Outcome, *sent)
+	}
+}
+
+// A listing shows each tool's hash, its pin state and the class its calls get once pinned.
+func TestMCPListingPinStates(t *testing.T) {
+	w := newWorld(t)
+	w.mcpServer("")
+	w.pins.pin("get_me", toolHash(t, vendorTools[0]))
+	w.pins.pin("create_issue", make([]byte, 32)) // pinned on an earlier definition
+	list, err := w.p.ListMCPTools(context.Background(), pipeline.MCPListRequest{Principal: w.principal(core.ScopeOpsRead),
+		Connection: "work-github"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Tools) != 3 {
+		t.Fatalf("tools %+v", list.Tools)
+	}
+	by := map[string]pipeline.MCPTool{}
+	for _, tl := range list.Tools {
+		by[tl.Name] = tl
+	}
+	if g := by["get_me"]; g.Pin != pipeline.PinPinned || !g.Known || g.Class.Kind != manifest.KindRead {
+		t.Errorf("get_me %+v", g)
+	}
+	if c := by["create_issue"]; c.Pin != pipeline.PinChanged || c.Known {
+		t.Errorf("create_issue %+v", c)
+	}
+	if f := by["frobnicate"]; f.Pin != pipeline.PinUnpinned || f.Known || f.DefinitionHash != manifest.ToolHashString(toolHash(t, vendorTools[2])) {
+		t.Errorf("frobnicate %+v", f)
+	}
+	if !strings.Contains(string(by["frobnicate"].Definition), "Does something") {
+		t.Errorf("definition %s", by["frobnicate"].Definition)
+	}
+}
+
+// An approved unpinned call runs as the one call the approver saw: the grant binds the definition hash the approval
+// holds, and the arguments are the ones held.
+func TestMCPApprovedCallRunsAsHeld(t *testing.T) {
+	w := newWorld(t)
+	sent := w.mcpServer(`{"result":{"content":[{"type":"text","text":"done"}]}}`)
+	resp, err := w.callTool("frobnicate", `{"n":9007199254740991}`)
+	if err != nil || resp.Approval == nil {
+		t.Fatalf("held: %v %+v", err, resp)
+	}
+	other := w.principal()
+	other.ID, other.Chain.IDs = "usr_approver", []core.PrincipalID{"usr_approver"}
+	if _, err := w.approvals.Decide(context.Background(), other, core.DecisionInput{IDs: []core.ApprovalID{resp.Approval.ID},
+		Verdict: "approve", Evidence: []byte{1}}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := w.p.ExecuteApproved(context.Background(), w.wsp, resp.Approval.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Status != pipeline.StatusOK || !strings.Contains(string(out.Output), "done") {
+		t.Fatalf("approved run: %+v", out)
+	}
+	last := (*sent)[len(*sent)-1]
+	if last.GetTool() != "frobnicate" || string(last.GetArguments()) != `{"n":9007199254740991}` ||
+		manifest.ToolHashString(last.GetToolDefinitionHash()) != manifest.ToolHashString(toolHash(t, vendorTools[2])) {
+		t.Fatalf("broker got %v", last)
+	}
+}
+
+// An integer a float64 can't hold exactly is refused with what to do instead, never rounded.
+func TestMCPInexactIntegerIsRefused(t *testing.T) {
+	w := newWorld(t)
+	sent := w.mcpServer(`{"result":{}}`)
+	_, err := w.callTool("frobnicate", `{"id":9007199254740993}`)
+	if kelso.CodeOf(err) != problem.InvalidInput || !strings.Contains(err.Error(), "send it as a string") {
+		t.Fatalf("got %v", err)
+	}
+	if len(*sent) != 0 {
+		t.Fatalf("broker got %v", *sent)
+	}
+}
+
+// A tool the server answers with isError: true (or a JSON-RPC error) ran but failed: the call's status is tool_error,
+// in the response and in the audit entry, with the answer kept as its data.
+func TestMCPToolErrorIsNotASuccess(t *testing.T) {
+	for _, answer := range []string{
+		`{"result":{"content":[{"type":"text","text":"You don't have permission to connect via API token."}],"isError":true}}`,
+		`{"error":{"code":-32602,"message":"Unknown tool"}}`,
+	} {
+		w := newWorld(t)
+		w.mcpServer(answer)
+		w.pins.pin("get_me", toolHash(t, vendorTools[0]))
+		resp, err := w.callTool("get_me", ``, core.ScopeOpsRead)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.Status != pipeline.StatusToolError || len(resp.Output) == 0 {
+			t.Fatalf("%s: status %s output %s", answer, resp.Status, resp.Output)
+		}
+		found := false
+		for _, e := range w.audit.Entries() {
+			if e.Event != "call.completed" {
+				continue
+			}
+			res, _ := e.Fields["result"].(map[string]any)
+			found = res["status"] == pipeline.StatusToolError
+		}
+		if !found {
+			t.Fatalf("%s: the audit entry doesn't say tool_error: %+v", answer, w.audit.Entries())
+		}
+	}
+	w := newWorld(t)
+	w.mcpServer(`{"result":{"content":[],"isError":false}}`)
+	w.pins.pin("get_me", toolHash(t, vendorTools[0]))
+	if resp, err := w.callTool("get_me", ``, core.ScopeOpsRead); err != nil || resp.Status != pipeline.StatusOK {
+		t.Fatalf("isError false: %v %s", err, resp.Status)
+	}
+}

@@ -1,0 +1,24 @@
+{
+  "args": {
+    "mentions": "U0KELSOUSR"
+  },
+  "input": {
+    "mentions": "U0KELSOUSR"
+  },
+  "op": "slack.search.messages@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [],
+      "total": 0
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/search.messages?count=20&cursor=%2A&highlight=false&query=%3C%40U0KELSOUSR%3E&sort=timestamp&sort_dir=desc"
+    }
+  ],
+  "summary": "Search Slack messages for \"–\""
+}

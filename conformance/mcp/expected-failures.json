@@ -1,0 +1,633 @@
+[
+  {
+    "scenario": "tools-call-simple-text",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_simple_text; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools."
+  },
+  {
+    "scenario": "tools-call-image",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_image_content; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools."
+  },
+  {
+    "scenario": "tools-call-audio",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_audio_content; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools."
+  },
+  {
+    "scenario": "tools-call-embedded-resource",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_embedded_resource; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools."
+  },
+  {
+    "scenario": "tools-call-mixed-content",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_multiple_content_types; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools."
+  },
+  {
+    "scenario": "tools-call-error",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_error_handling; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools. kelso's own tool errors are refusal results tested in gateway/internal/mcpserver."
+  },
+  {
+    "scenario": "tools-call-with-progress",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_tool_with_progress; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools."
+  },
+  {
+    "scenario": "tools-call-with-logging",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2025-11-25"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_tool_with_logging; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools."
+  },
+  {
+    "scenario": "tools-call-sampling",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2025-11-25"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_sampling; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools."
+  },
+  {
+    "scenario": "tools-call-elicitation",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2025-11-25"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_elicitation; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools."
+  },
+  {
+    "scenario": "elicitation-sep1034-defaults",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2025-11-25"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_client_elicitation_defaults; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools."
+  },
+  {
+    "scenario": "elicitation-sep1330-enums",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2025-11-25"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_elicitation_sep1330_enums; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools."
+  },
+  {
+    "scenario": "input-required-result-basic-elicitation",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_input_required_result_elicitation; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools. kelso asks for nothing mid-call: a call that needs a person is held for approval and answered approval_required."
+  },
+  {
+    "scenario": "input-required-result-basic-sampling",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_input_required_result_sampling; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools. kelso asks for nothing mid-call: a call that needs a person is held for approval and answered approval_required."
+  },
+  {
+    "scenario": "input-required-result-basic-list-roots",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_input_required_result_list_roots; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools. kelso asks for nothing mid-call: a call that needs a person is held for approval and answered approval_required."
+  },
+  {
+    "scenario": "input-required-result-request-state",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_input_required_result_request_state; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools. kelso asks for nothing mid-call: a call that needs a person is held for approval and answered approval_required."
+  },
+  {
+    "scenario": "input-required-result-multiple-input-requests",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_input_required_result_multiple_inputs; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools. kelso asks for nothing mid-call: a call that needs a person is held for approval and answered approval_required."
+  },
+  {
+    "scenario": "input-required-result-multi-round",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_input_required_result_multi_round; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools. kelso asks for nothing mid-call: a call that needs a person is held for approval and answered approval_required."
+  },
+  {
+    "scenario": "input-required-result-missing-input-response",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_input_required_result_elicitation; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools. kelso asks for nothing mid-call: a call that needs a person is held for approval and answered approval_required."
+  },
+  {
+    "scenario": "input-required-result-result-type",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_input_required_result_elicitation; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools. kelso asks for nothing mid-call: a call that needs a person is held for approval and answered approval_required."
+  },
+  {
+    "scenario": "input-required-result-tampered-state",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_input_required_result_tampered_state; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools. kelso asks for nothing mid-call: a call that needs a person is held for approval and answered approval_required."
+  },
+  {
+    "scenario": "input-required-result-capability-check",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_input_required_result_capabilities; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools. kelso asks for nothing mid-call: a call that needs a person is held for approval and answered approval_required."
+  },
+  {
+    "scenario": "input-required-result-ignore-extra-params",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "It calls the suite's reference fixture tool test_input_required_result_elicitation; kelso's tools are the visible ops of the principal's connections and the built-in kelso_ tools, never test tools. kelso asks for nothing mid-call: a call that needs a person is held for approval and answered approval_required."
+  },
+  {
+    "scenario": "input-required-result-non-tool-request",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "not-offered",
+    "reason": "kelso's MCP surface declares only the tools capability (13 MCP surface): no prompts; the scenario drives its input request through prompts/get. The gateway answers these methods with method-not-found, as the revision requires for an undeclared capability."
+  },
+  {
+    "scenario": "completion-complete",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "not-offered",
+    "reason": "kelso's MCP surface declares only the tools capability (13 MCP surface): no completion. The gateway answers these methods with method-not-found, as the revision requires for an undeclared capability."
+  },
+  {
+    "scenario": "resources-read-text",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "not-offered",
+    "reason": "kelso declares the resources capability only for its kelso-file: download handles (25 The remote MCP surface): resources/list and resources/templates/list are always empty and resources/read answers kelso-file: URIs only, so the suite's fixture resources are never served."
+  },
+  {
+    "scenario": "resources-read-binary",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "not-offered",
+    "reason": "kelso declares the resources capability only for its kelso-file: download handles (25 The remote MCP surface): resources/list and resources/templates/list are always empty and resources/read answers kelso-file: URIs only, so the suite's fixture resources are never served."
+  },
+  {
+    "scenario": "resources-templates-read",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "not-offered",
+    "reason": "kelso declares the resources capability only for its kelso-file: download handles (25 The remote MCP surface): resources/list and resources/templates/list are always empty and resources/read answers kelso-file: URIs only, so the suite's fixture resources are never served."
+  },
+  {
+    "scenario": "resources-subscribe",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2025-11-25"
+    ],
+    "kind": "not-offered",
+    "reason": "kelso declares the resources capability without subscribe (25 The remote MCP surface): kelso-file: handles are short-lived and never change, so resources/subscribe and resources/unsubscribe are method-not-found."
+  },
+  {
+    "scenario": "resources-unsubscribe",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2025-11-25"
+    ],
+    "kind": "not-offered",
+    "reason": "kelso declares the resources capability without subscribe (25 The remote MCP surface): kelso-file: handles are short-lived and never change, so resources/subscribe and resources/unsubscribe are method-not-found."
+  },
+  {
+    "scenario": "prompts-list",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "not-offered",
+    "reason": "kelso's MCP surface declares only the tools capability (13 MCP surface): no prompts. The gateway answers these methods with method-not-found, as the revision requires for an undeclared capability."
+  },
+  {
+    "scenario": "prompts-get-simple",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "not-offered",
+    "reason": "kelso's MCP surface declares only the tools capability (13 MCP surface): no prompts. The gateway answers these methods with method-not-found, as the revision requires for an undeclared capability."
+  },
+  {
+    "scenario": "prompts-get-with-args",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "not-offered",
+    "reason": "kelso's MCP surface declares only the tools capability (13 MCP surface): no prompts. The gateway answers these methods with method-not-found, as the revision requires for an undeclared capability."
+  },
+  {
+    "scenario": "prompts-get-embedded-resource",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "not-offered",
+    "reason": "kelso's MCP surface declares only the tools capability (13 MCP surface): no prompts. The gateway answers these methods with method-not-found, as the revision requires for an undeclared capability."
+  },
+  {
+    "scenario": "prompts-get-with-image",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "not-offered",
+    "reason": "kelso's MCP surface declares only the tools capability (13 MCP surface): no prompts. The gateway answers these methods with method-not-found, as the revision requires for an undeclared capability."
+  },
+  {
+    "scenario": "caching:sep-2549-prompts-list-caching-hints",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "not-offered",
+    "reason": "kelso's MCP surface declares only the tools capability (13 MCP surface): no prompts. The gateway answers these methods with method-not-found, as the revision requires for an undeclared capability. The caching hints of tools/list, the one list kelso serves, are checked and pass."
+  },
+  {
+    "scenario": "server-stateless:sep-2575-server-rejects-undeclared-capability",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "The check needs the suite's diagnostic fixture tool test_missing_capability and reports itself not testable without it; every other server-stateless check runs and must pass."
+  },
+  {
+    "scenario": "server-stateless:sep-2575-missing-capability-http-400",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "The check needs the suite's diagnostic fixture tool test_missing_capability and reports itself not testable without it; every other server-stateless check runs and must pass."
+  },
+  {
+    "scenario": "server-stateless:sep-2575-http-server-no-independent-requests-on-stream",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "The check needs the suite's diagnostic fixture tool test_streaming_elicitation and reports itself not testable without it; every other server-stateless check runs and must pass."
+  },
+  {
+    "scenario": "server-stateless:sep-2575-server-no-log-without-loglevel",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "The check needs the suite's diagnostic fixture tool test_logging_tool and reports itself not testable without it; every other server-stateless check runs and must pass."
+  },
+  {
+    "scenario": "server-sse-multiple-streams:server-sse-multiple-streams-session",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2025-11-25"
+    ],
+    "kind": "design",
+    "reason": "kelso answers clients of 2025-11-25 statelessly, without Mcp-Session-Id (gateway/internal/mcpserver); sessions are optional in that revision. The check is a warning that the multiple-streams test then can't use a session; at 2026-07-28, which has no sessions, the scenario passes. At 2025-11-25 this warning is the scenario's only check, so the scenario tests nothing there; at 2026-07-28 it runs fully and must pass."
+  },
+  {
+    "scenario": "dns-rebinding-protection",
+    "legs": [
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28",
+      "2025-11-25"
+    ],
+    "kind": "transport",
+    "reason": "On the stdio leg the HTTP transport is the test Bridge's, not kelso's: `kelso mcp` speaks stdio, which has no Host or Origin. The HTTP leg runs this against the gateway, where it must pass."
+  },
+  {
+    "scenario": "server-stateless:sep-2575-http-server-header-mismatch-400",
+    "legs": [
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "transport",
+    "reason": "On the stdio leg the HTTP transport is the test Bridge's, not kelso's: `kelso mcp` speaks stdio, which has no HTTP status codes or headers. The HTTP leg runs this against the gateway, where it must pass."
+  },
+  {
+    "scenario": "server-stateless:sep-2575-http-server-meta-invalid-400",
+    "legs": [
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "transport",
+    "reason": "On the stdio leg the HTTP transport is the test Bridge's, not kelso's: `kelso mcp` speaks stdio, which has no HTTP status codes or headers. The HTTP leg runs this against the gateway, where it must pass."
+  },
+  {
+    "scenario": "server-stateless:sep-2575-http-server-unsupported-version-400",
+    "legs": [
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "transport",
+    "reason": "On the stdio leg the HTTP transport is the test Bridge's, not kelso's: `kelso mcp` speaks stdio, which has no HTTP status codes or headers. The HTTP leg runs this against the gateway, where it must pass."
+  },
+  {
+    "scenario": "server-stateless:sep-2575-http-server-method-not-found-404-initialize",
+    "legs": [
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "transport",
+    "reason": "On the stdio leg the HTTP transport is the test Bridge's, not kelso's: `kelso mcp` speaks stdio, which has no HTTP status codes. The HTTP leg runs this against the gateway, where it must pass."
+  },
+  {
+    "scenario": "server-stateless:sep-2575-http-server-method-not-found-404-ping",
+    "legs": [
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "transport",
+    "reason": "On the stdio leg the HTTP transport is the test Bridge's, not kelso's: `kelso mcp` speaks stdio, which has no HTTP status codes. The HTTP leg runs this against the gateway, where it must pass."
+  },
+  {
+    "scenario": "server-stateless:sep-2575-http-server-method-not-found-404-logging-setlevel",
+    "legs": [
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "transport",
+    "reason": "On the stdio leg the HTTP transport is the test Bridge's, not kelso's: `kelso mcp` speaks stdio, which has no HTTP status codes. The HTTP leg runs this against the gateway, where it must pass."
+  },
+  {
+    "scenario": "server-stateless:sep-2575-http-server-method-not-found-404-resources-subscribe",
+    "legs": [
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "transport",
+    "reason": "On the stdio leg the HTTP transport is the test Bridge's, not kelso's: `kelso mcp` speaks stdio, which has no HTTP status codes. The HTTP leg runs this against the gateway, where it must pass."
+  },
+  {
+    "scenario": "server-stateless:sep-2575-http-server-method-not-found-404-resources-unsubscribe",
+    "legs": [
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "transport",
+    "reason": "On the stdio leg the HTTP transport is the test Bridge's, not kelso's: `kelso mcp` speaks stdio, which has no HTTP status codes. The HTTP leg runs this against the gateway, where it must pass."
+  },
+  {
+    "scenario": "server-stateless:sep-2575-http-server-method-not-found-404",
+    "legs": [
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "transport",
+    "reason": "On the stdio leg the HTTP transport is the test Bridge's, not kelso's: `kelso mcp` speaks stdio, which has no HTTP status codes. The HTTP leg runs this against the gateway, where it must pass."
+  },
+  {
+    "scenario": "server-stateless:sep-2575-server-sends-tools-list-changed-on-subscription",
+    "legs": [
+      "http",
+      "stdio"
+    ],
+    "revisions": [
+      "2026-07-28"
+    ],
+    "kind": "fixture",
+    "reason": "The check changes the tool list by calling the suite's diagnostic fixture tool test_trigger_tool_change, which kelso doesn't have, and warns when no change arrives (a SHOULD). kelso's list_changed on subscriptions/listen is tested in gateway/internal/mcpserver."
+  }
+]

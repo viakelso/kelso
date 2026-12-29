@@ -1,0 +1,142 @@
+{
+  "args": {
+    "fields": {
+      "labels": [
+        "P1",
+        "Bug"
+      ],
+      "milestone": 2,
+      "title": "Crash on start with an empty config"
+    },
+    "if_updated_at": "2026-01-15T09:30:00Z",
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "input": {
+    "fields": {
+      "labels": [
+        "P1",
+        "Bug"
+      ],
+      "milestone": 2,
+      "title": "Crash on start with an empty config"
+    },
+    "if_updated_at": "2026-01-15T09:30:00Z",
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.update@1",
+  "outputs": [
+    {
+      "changed": [],
+      "issue": {
+        "assignees": [
+          "kelso-octo"
+        ],
+        "author": "kelso-octo",
+        "body": "Steps: run `widgets serve` with an empty config file.\nExpected: a clear error.\nActual: panic.",
+        "closed_at": "2026-01-15T09:30:00Z",
+        "comments": 3,
+        "created_at": "2026-01-15T09:30:00Z",
+        "id": 8800001,
+        "kind": "issue",
+        "labels": [
+          "bug",
+          "p1"
+        ],
+        "milestone": {
+          "number": 2,
+          "title": "v1.1"
+        },
+        "number": 1,
+        "repo": "kelso-test/widgets",
+        "state": "closed",
+        "state_reason": "not_planned",
+        "title": "Crash on start with an empty config",
+        "updated_at": "2026-01-15T09:30:00Z",
+        "url": "https://github.com/kelso-test/widgets/issues/1"
+      }
+    }
+  ],
+  "preview": {
+    "after": "title: \"Crash on start with an empty config\"\nmilestone: 2 \"v1.1\"\nlabels: \"P1\", \"Bug\"",
+    "before": "title: \"Crash on start with an empty config\"\nmilestone: 2 \"v1.1\"\nlabels: \"bug\", \"p1\"",
+    "risk_notes": [
+      "GitHub notifies the participants and new assignees.",
+      "Labels, assignments and state changes can start the repository's automation (workflows, bots).",
+      "Labels and assignees replace the current ones; a label that doesn't exist yet is created."
+    ],
+    "text": "Update kelso-test/widgets#1 \"Crash on start with an empty config\", as read at its update 2026-01-15T09:30:00Z"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues/1"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/milestones/2"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues/1"
+    }
+  ],
+  "summary": "Update fields of kelso-test/widgets#1 (if unchanged since 2026-01-15T09:30:00Z)",
+  "targets": {
+    "labels": [
+      "bug",
+      "p1"
+    ],
+    "name": [
+      "widgets"
+    ],
+    "number": [
+      "1"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ],
+    "repo_id": [
+      "7710001"
+    ]
+  }
+}

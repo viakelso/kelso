@@ -1,0 +1,99 @@
+{
+  "args": {
+    "fields": {
+      "due_date": "2026-12-24",
+      "labels": [
+        "backend",
+        "p1"
+      ],
+      "milestone_id": 7302
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "iid": 3,
+    "project": 42
+  },
+  "input": {
+    "fields": {
+      "due_date": "2026-12-24",
+      "labels": [
+        "backend",
+        "p1"
+      ],
+      "milestone_id": 7302
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "iid": 3,
+    "project": 42
+  },
+  "op": "gitlab.issue.update@1",
+  "outputs": [
+    {
+      "changed": [],
+      "issue": {
+        "assignees": [
+          {
+            "id": 7001,
+            "username": "kelso-gl"
+          }
+        ],
+        "author": "kelso-gl",
+        "closed_at": "2026-01-09T16:00:00.000Z",
+        "created_at": "2026-01-05T09:00:00.000Z",
+        "description": "Fails one run in twenty.",
+        "due_date": "2026-12-24",
+        "id": 5003,
+        "iid": 3,
+        "labels": [
+          "backend",
+          "p1"
+        ],
+        "milestone": {
+          "id": 7302,
+          "iid": 2,
+          "title": "v1.1"
+        },
+        "notes": 0,
+        "project_id": 42,
+        "state": "closed",
+        "title": "Retry uploads with backoff",
+        "updated_at": "2026-01-15T09:30:00.000Z",
+        "url": "https://gitlab.com/kelso-test/widgets/-/issues/3"
+      }
+    }
+  ],
+  "preview": {
+    "after": "due_date: 2026-12-24\nlabels: \"backend\", \"p1\"\nmilestone_id: 7302 \"v1.1\"",
+    "before": "due_date: 2026-12-24\nlabels: \"backend\", \"p1\"\nmilestone_id: 7302 \"v1.1\"",
+    "risk_notes": [
+      "GitLab notifies the issue's participants and new assignees.",
+      "Labels and assignees replace the current ones; a label the project doesn't have is created."
+    ],
+    "text": "Update issue #3 of project 42 \"Retry uploads with backoff\", as read at its update 2026-01-15T09:30:00.000Z"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/3"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/milestones/7302"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/3"
+    }
+  ],
+  "summary": "Update fields of issue #3 of GitLab project 42 (if unchanged since 2026-01-15T09:30:00.000Z)",
+  "targets": {
+    "iid": [
+      "3"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

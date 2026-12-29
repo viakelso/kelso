@@ -1,0 +1,49 @@
+{
+  "args": {
+    "fields": "full",
+    "id": "m04codegerman"
+  },
+  "input": {
+    "fields": "full",
+    "id": "m04codegerman"
+  },
+  "op": "google.message.get@1",
+  "outputs": [
+    {
+      "body": "Guten Tag,\n\nIhr Bestätigungscode lautet: 739201\n\nGeben Sie diesen Code niemals weiter.",
+      "body_from": "plain",
+      "date": "2026-01-15T09:30:00Z",
+      "from": {
+        "address": "noreply@bank.example.de",
+        "name": "Beispielbank"
+      },
+      "headers": [
+        {
+          "name": "Auto-Submitted",
+          "value": "auto-generated"
+        }
+      ],
+      "id": "m04codegerman",
+      "labels": [
+        "INBOX"
+      ],
+      "message_id": "<m04codegerman@bank.example.de>",
+      "snippet": "Guten Tag, Ihr Bestätigungscode lautet: 739201 Geben Sie diesen Code niemals weiter.",
+      "subject": "Ihr Bestätigungscode",
+      "thread_id": "tm04codegerman",
+      "to": [
+        {
+          "address": "alice.tester@example.com"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m04codegerman?format=full"
+    }
+  ],
+  "summary": "Read mail message m04codegerman in work"
+}

@@ -1,0 +1,512 @@
+# Telegram connector manifest, major 1 (09 Manifest). The Go side is connectors/telegram. Schema:
+# api/manifests/manifest.schema.json; Go types: pkg/manifest. `make generate` writes v1.json, which is what the
+# gateway and the broker load.
+#
+# A Telegram bot. The connection is one bot, created with the service's bot for creating bots, and its token is
+# the only credential. The Bot API takes the token in the URL path and nowhere else (https://api.telegram.org/bot
+# <token>/getMe), so the variant is a path variant: routes, grants and request hashes name the path without the
+# token ("/getMe"), and the broker inserts "/bot<token>" only after its route and fence checks. The broker never
+# follows a redirect of such a request and never reports its URL (pkg/manifest PathAuth). The fence is the API
+# host's root, as a path variant requires.
+#
+# What a bot sees. A bot sees only chats with the bot: private chats its users started, and groups, supergroups
+# and channels it was added to; in groups, with privacy mode on (the default), only commands, replies to it and
+# mentions of it. It never sees the user's own conversations. The Bot API has no list of a bot's chats and no
+# message history: an app learns chats and messages from the bot's updates (the watch kind, below) and reads one
+# chat by its id (telegram.chat.get).
+#
+# Chats are named by their numeric id (chat_id, as the Bot API names it: a user's id for a private chat, a negative
+# id for groups, -100… for supergroups and channels). The Bot API also takes a public chat's @username, but a
+# username can change hands, so a rule written for one would match another chat; the ops take ids only and a
+# username is unresolved. Messages are named by their id within the chat (message_id). Both are targets; the writes bind the ones that are members
+# of their request (a reply's parent is inside reply_parameters, and the request hash binds it).
+#
+# Field maps: message texts and captions, chat titles and descriptions and admin titles are free text; a message's
+# text is authored by its sender. Names and usernames of people and private chats are pii (person). Every op that
+# returns a chat's data is scoped to the chat (scope: chat_id).
+#
+# Updates. getUpdates is a single consumer per bot token: an offset confirms (deletes at Telegram) the updates below
+# it for every chat, and a second getUpdates ends a held one with 409. telegram.update.list therefore only peeks at one
+# chat's updates: it never sends an offset and never waits, and its doc says a call ends a held long poll. The watch kind
+# (telegram.update.received) is read by the broker's long-poll stream (streams, below) with one consumer per bot, and
+# the broker refuses telegram.update.list with conflict while that stream is open; connectors/telegram/watch.go says
+# what the broker does.
+#
+# Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
+# slots and fence entries with `kelso connections refresh`)
+#   1.10.0 Item versions (23 Item versions): item.version_order, fixed: an update never changes under its id.
+#   1.9.0  Cut lists say so (09 Catalog conventions). truncated is null when the Bot API's 100 updates were all read: more may
+#          be pending behind them.
+#   1.8.0  telegram.media.group.send sends several staged files as one album. Needs brokers with file_protocol 4.
+#   1.7.1  Raw methods are classified by what they do to other people: a reaction, a callback or inline query's answer, a
+#          pin and a chat's or topic's title and description are outward; the typing status and an unpin are writes.
+#   1.7.0  Raw tier (31 Classify).
+#   1.6.0  The chats a bot is in: telegram.update.membership_changed and telegram.bot.membership.list. The Bot API lists
+#          no chats, so a consumer keeps its list from the events; it holds the changes seen since its watch exists.
+#   1.5.0  Uploads: telegram.document.send.
+#   1.4.0  account.kind is the constant bot: a Bot API token is always a bot's (06 Identity probe).
+#   1.3.1  Watch cadence max_s leaves room under the caps (lint watch_cadence_cap).
+id: telegram
+version: 1.10.0
+contract: 1
+title: Telegram
+
+auth:
+  variants:
+    # The bot's token, entered sealed: "<bot id>:<secret>".
+    - id: bot_token
+      kind: path
+      path: { prefix: bot }
+
+# Identity probe for the broker's account pin (06 Identity probe): the bot's numeric user id, which survives a
+# change of its username; the token's first part is the same id.
+account:
+  probe: { method: GET, path: /getMe }
+  ok: { pointer: /ok, equals: true }
+  id: /result/id
+  label: /result/username
+  kind: { constant: bot }
+
+fence:
+  default: ["https://api.telegram.org/"]
+
+# Partitions constrain the ops that take a chat; telegram.bot.get has none.
+partitions: { field: chat_id }
+
+# The bot's updates (23 Near real time): one held getUpdates per bot (the connection), never per source. The broker
+# sends offset = the stored offset and stores the next (the largest /update_id + 1) only once every source's batch
+# of the answer is acked; each update's chat is at /<kind>/chat/id, matched to a source's chat_id.
+streams:
+  - kind: telegram.updates
+    mechanism: long_poll
+    connect:
+      method: GET
+      path: /getUpdates
+      query:
+        offset: "{cursor.offset}"
+        timeout: "50"
+        limit: "100"
+        allowed_updates: '["message","edited_message","channel_post","edited_channel_post","message_reaction","my_chat_member"]'
+    timeout_s: 50
+    targets: { chat_id: "/*/chat/id" }
+    resume: /update_id
+
+# The watch kind: the messages, edits and reactions of one chat. Its request is the stream's own (a watch kind must
+# name one); the scheduler never polls it.
+watches:
+  telegram.update.received:
+    op: telegram.update.list@1
+    subject:
+      # An event's subject is the update; no op addresses an update (a message is addressed by chat_id and
+      # message_id, which an update of another type doesn't have).
+      id: "the update's update_id, in decimal"
+    request:
+      method: GET
+      path: /getUpdates
+      query:
+        offset: "{cursor.offset}"
+        timeout: "50"
+        limit: "100"
+        allowed_updates: '["message","edited_message","channel_post","edited_channel_post","message_reaction","my_chat_member"]'
+    cursor: { kind: offset, from: "/result/*/update_id" }
+    item: { list: /result, id: /update_id, version: /update_id, version_order: fixed }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 1, default_s: 1, max_s: 24 }
+    events:
+      message.created: chat
+      message.edited: chat
+      message.reacted: chat
+    requests_per_poll: 1
+    rate_group: api
+    stream: telegram.updates
+
+  # 1.6.0: the bot's own membership changes in every chat (my_chat_member), account-wide: no arguments, so the
+  # stream match names no targets (the long-poll stream is the connection's own) and its filter passes only the
+  # updates that carry my_chat_member (a chat type at /my_chat_member/chat/type). A consumer keeps its own list of
+  # the bot's chats from the events: only the changes seen since the watch exists; a chat the bot was in before
+  # has none until its membership changes again. Like the per-chat kind, it is read only by the stream.
+  telegram.update.membership_changed:
+    op: telegram.bot.membership.list@1
+    subject:
+      # As for telegram.update.received, an event's subject is the update; its item names the chat (chat.id).
+      id: "the update's update_id, in decimal"
+    request:
+      method: GET
+      path: /getUpdates
+      query:
+        offset: "{cursor.offset}"
+        timeout: "50"
+        limit: "100"
+        allowed_updates: '["message","edited_message","channel_post","edited_channel_post","message_reaction","my_chat_member"]'
+    cursor: { kind: offset, from: "/result/*/update_id" }
+    item: { list: /result, id: /update_id, version: /update_id, version_order: fixed }
+    pages: { style: none, max: 1 }
+    cadence: { min_s: 1, default_s: 1, max_s: 24 }
+    events:
+      membership.changed: activity
+    requests_per_poll: 1
+    rate_group: api
+    stream: telegram.updates
+    stream_match:
+      targets: {}
+      where: { pointer: /my_chat_member/chat/type, types: [private, group, supergroup, channel] }
+
+# The Bot API's documented limits are on sending: about 30 messages per second per bot, at most about one per
+# second in one chat and 20 per minute in one group. Reads have no documented limit; they are assumed to share the
+# same budget. 10 requests per second keeps every call well inside it. The watch kind (gated, see above) reads
+# through one held long poll per bot, not per source, so its sources cost no more requests than one; the admission
+# arithmetic still counts one request per source at the chat cap (30 s), so 100 sources fit half the group.
+rate_groups:
+  api:
+    rps: 10
+    assumption: The Bot API allows about 30 messages per second per bot, about one per second per chat and 20 per minute per group; reads are undocumented and assumed to share that budget.
+    poll_share: 0.5
+    sources_at_cap: 100
+
+# Raw tier (1.7.0; 31 Classify). Raw requests call the Bot API methods below, as /<method> relative to the
+# API root; the broker puts the bot token into the path (/bot<token>/<method>) as for every op, never refuses it
+# into a redirect, and scans the answer for it. Left out: getUpdates, setWebhook, deleteWebhook, logOut and close,
+# which would take the updates the broker's long poll reads (telegram.updates) or end the bot's session, and the
+# file host (/file/bot<token>/..., telegram.file.download). The Bot API takes every method over GET or POST, a write
+# too, so GET is no read by default (get_reads false): the read methods are read patterns; what shows something to
+# other people (sends, edits, reactions, answers to callback and inline queries, pins, which notify the members, and
+# the chat's title, description and forum topics) is an outward write; a status only the chat sees for seconds
+# (sendChatAction) and an unpin are writes; the moderation and settings methods (bans, promotions, invite links, the
+# bot's commands) stay unknown writes, which never run without a person.
+raw:
+  base: https://api.telegram.org
+  prefixes: [
+    "/getMe", "/getChat", "/getChatAdministrators", "/getChatMember", "/getChatMemberCount", "/getFile",
+    "/getUserProfilePhotos", "/getMyCommands", "/getMyName", "/getMyDescription", "/getMyShortDescription",
+    "/getMyDefaultAdministratorRights", "/getChatMenuButton", "/getStickerSet", "/getCustomEmojiStickers",
+    "/getForumTopicIconStickers", "/getUserChatBoosts", "/getWebhookInfo", "/sendMessage", "/forwardMessage",
+    "/forwardMessages", "/copyMessage", "/copyMessages", "/sendPhoto", "/sendAudio", "/sendDocument", "/sendVideo",
+    "/sendAnimation", "/sendVoice", "/sendVideoNote", "/sendMediaGroup", "/sendLocation", "/sendVenue",
+    "/sendContact", "/sendPoll", "/sendDice", "/sendSticker", "/editMessageText", "/editMessageCaption",
+    "/editMessageMedia", "/editMessageReplyMarkup", "/editMessageLiveLocation", "/stopMessageLiveLocation",
+    "/stopPoll", "/sendChatAction", "/setMessageReaction", "/pinChatMessage", "/unpinChatMessage",
+    "/answerCallbackQuery", "/deleteMessage", "/deleteMessages", "/unpinAllChatMessages", "/leaveChat",
+    "/banChatMember", "/unbanChatMember", "/restrictChatMember", "/promoteChatMember",
+    "/setChatAdministratorCustomTitle", "/banChatSenderChat", "/unbanChatSenderChat", "/setChatPermissions",
+    "/exportChatInviteLink", "/createChatInviteLink", "/editChatInviteLink", "/revokeChatInviteLink",
+    "/approveChatJoinRequest", "/declineChatJoinRequest", "/setChatPhoto", "/deleteChatPhoto", "/setChatTitle",
+    "/setChatDescription", "/setChatStickerSet", "/deleteChatStickerSet", "/createForumTopic", "/editForumTopic",
+    "/closeForumTopic", "/reopenForumTopic", "/deleteForumTopic", "/unpinAllForumTopicMessages", "/setMyCommands",
+    "/deleteMyCommands", "/setMyName", "/setMyDescription", "/setMyShortDescription", "/setChatMenuButton",
+    "/setMyDefaultAdministratorRights", "/answerInlineQuery" ]
+classify: { get_reads: false }
+patterns:
+  - { id: telegram.read.get_me, match: { http: { methods: [GET, POST], path: /getMe } }, as: read }
+  - { id: telegram.read.get_chat, match: { http: { methods: [GET, POST], path: /getChat } }, as: read }
+  - { id: telegram.read.get_chat_administrators, match: { http: { methods: [GET, POST], path: /getChatAdministrators } }, as: read }
+  - { id: telegram.read.get_chat_member, match: { http: { methods: [GET, POST], path: /getChatMember } }, as: read }
+  - { id: telegram.read.get_chat_member_count, match: { http: { methods: [GET, POST], path: /getChatMemberCount } }, as: read }
+  - { id: telegram.read.get_file, match: { http: { methods: [GET, POST], path: /getFile } }, as: read }
+  - { id: telegram.read.get_user_profile_photos, match: { http: { methods: [GET, POST], path: /getUserProfilePhotos } }, as: read }
+  - { id: telegram.read.get_my_commands, match: { http: { methods: [GET, POST], path: /getMyCommands } }, as: read }
+  - { id: telegram.read.get_my_name, match: { http: { methods: [GET, POST], path: /getMyName } }, as: read }
+  - { id: telegram.read.get_my_description, match: { http: { methods: [GET, POST], path: /getMyDescription } }, as: read }
+  - { id: telegram.read.get_my_short_description, match: { http: { methods: [GET, POST], path: /getMyShortDescription } }, as: read }
+  - { id: telegram.read.get_my_default_administrator_rights, match: { http: { methods: [GET, POST], path: /getMyDefaultAdministratorRights } }, as: read }
+  - { id: telegram.read.get_chat_menu_button, match: { http: { methods: [GET, POST], path: /getChatMenuButton } }, as: read }
+  - { id: telegram.read.get_sticker_set, match: { http: { methods: [GET, POST], path: /getStickerSet } }, as: read }
+  - { id: telegram.read.get_custom_emoji_stickers, match: { http: { methods: [GET, POST], path: /getCustomEmojiStickers } }, as: read }
+  - { id: telegram.read.get_forum_topic_icon_stickers, match: { http: { methods: [GET, POST], path: /getForumTopicIconStickers } }, as: read }
+  - { id: telegram.read.get_user_chat_boosts, match: { http: { methods: [GET, POST], path: /getUserChatBoosts } }, as: read }
+  - { id: telegram.read.get_webhook_info, match: { http: { methods: [GET, POST], path: /getWebhookInfo } }, as: read }
+  - { id: telegram.write.send_message, match: { http: { methods: [GET, POST], path: /sendMessage } }, as: outward }
+  - { id: telegram.write.forward_message, match: { http: { methods: [GET, POST], path: /forwardMessage } }, as: outward }
+  - { id: telegram.write.forward_messages, match: { http: { methods: [GET, POST], path: /forwardMessages } }, as: outward }
+  - { id: telegram.write.copy_message, match: { http: { methods: [GET, POST], path: /copyMessage } }, as: outward }
+  - { id: telegram.write.copy_messages, match: { http: { methods: [GET, POST], path: /copyMessages } }, as: outward }
+  - { id: telegram.write.send_photo, match: { http: { methods: [GET, POST], path: /sendPhoto } }, as: outward }
+  - { id: telegram.write.send_audio, match: { http: { methods: [GET, POST], path: /sendAudio } }, as: outward }
+  - { id: telegram.write.send_document, match: { http: { methods: [GET, POST], path: /sendDocument } }, as: outward }
+  - { id: telegram.write.send_video, match: { http: { methods: [GET, POST], path: /sendVideo } }, as: outward }
+  - { id: telegram.write.send_animation, match: { http: { methods: [GET, POST], path: /sendAnimation } }, as: outward }
+  - { id: telegram.write.send_voice, match: { http: { methods: [GET, POST], path: /sendVoice } }, as: outward }
+  - { id: telegram.write.send_video_note, match: { http: { methods: [GET, POST], path: /sendVideoNote } }, as: outward }
+  - { id: telegram.write.send_media_group, match: { http: { methods: [GET, POST], path: /sendMediaGroup } }, as: outward }
+  - { id: telegram.write.send_location, match: { http: { methods: [GET, POST], path: /sendLocation } }, as: outward }
+  - { id: telegram.write.send_venue, match: { http: { methods: [GET, POST], path: /sendVenue } }, as: outward }
+  - { id: telegram.write.send_contact, match: { http: { methods: [GET, POST], path: /sendContact } }, as: outward }
+  - { id: telegram.write.send_poll, match: { http: { methods: [GET, POST], path: /sendPoll } }, as: outward }
+  - { id: telegram.write.send_dice, match: { http: { methods: [GET, POST], path: /sendDice } }, as: outward }
+  - { id: telegram.write.send_sticker, match: { http: { methods: [GET, POST], path: /sendSticker } }, as: outward }
+  - { id: telegram.write.edit_message_text, match: { http: { methods: [GET, POST], path: /editMessageText } }, as: outward }
+  - { id: telegram.write.edit_message_caption, match: { http: { methods: [GET, POST], path: /editMessageCaption } }, as: outward }
+  - { id: telegram.write.edit_message_media, match: { http: { methods: [GET, POST], path: /editMessageMedia } }, as: outward }
+  - { id: telegram.write.edit_message_reply_markup, match: { http: { methods: [GET, POST], path: /editMessageReplyMarkup } }, as: outward }
+  - { id: telegram.write.edit_message_live_location, match: { http: { methods: [GET, POST], path: /editMessageLiveLocation } }, as: outward }
+  - { id: telegram.write.stop_message_live_location, match: { http: { methods: [GET, POST], path: /stopMessageLiveLocation } }, as: outward }
+  - { id: telegram.write.stop_poll, match: { http: { methods: [GET, POST], path: /stopPoll } }, as: outward }
+  # A reaction is shown to everyone in the chat, as the typed telegram.message.react says (outward, risk 2); a
+  # callback query's answer is a notification or alert, with text, to the person who pressed the button, and may
+  # open a URL for them; an inline query's answer is results the person can send to any chat; a pin notifies the
+  # members unless asked not to. The chat's title and description and a forum topic's name are shown to every member.
+  - { id: telegram.write.set_message_reaction, match: { http: { methods: [GET, POST], path: /setMessageReaction } },
+      as: { kind: write, risk: 2, effects: [outward] } }
+  - { id: telegram.write.answer_callback_query, match: { http: { methods: [GET, POST], path: /answerCallbackQuery } },
+      as: { kind: write, risk: 2, effects: [outward] } }
+  - { id: telegram.write.answer_inline_query, match: { http: { methods: [GET, POST], path: /answerInlineQuery } }, as: outward }
+  - { id: telegram.write.pin_chat_message, match: { http: { methods: [GET, POST], path: /pinChatMessage } }, as: outward }
+  - { id: telegram.write.set_chat_title, match: { http: { methods: [GET, POST], path: /setChatTitle } }, as: outward }
+  - { id: telegram.write.set_chat_description, match: { http: { methods: [GET, POST], path: /setChatDescription } }, as: outward }
+  - { id: telegram.write.create_forum_topic, match: { http: { methods: [GET, POST], path: /createForumTopic } }, as: outward }
+  - { id: telegram.write.edit_forum_topic, match: { http: { methods: [GET, POST], path: /editForumTopic } }, as: outward }
+  # The typing status carries no text and lasts seconds; an unpin shows nothing new and notifies no one.
+  - { id: telegram.write.send_chat_action, match: { http: { methods: [GET, POST], path: /sendChatAction } },
+      as: { kind: write, risk: 1, effects: [] } }
+  - { id: telegram.write.unpin_chat_message, match: { http: { methods: [GET, POST], path: /unpinChatMessage } }, as: write }
+  - { id: telegram.write.delete_message, match: { http: { methods: [GET, POST], path: /deleteMessage } }, as: { kind: write, risk: 3, effects: [destructive, irreversible] } }
+  - { id: telegram.write.delete_messages, match: { http: { methods: [GET, POST], path: /deleteMessages } }, as: { kind: write, risk: 3, effects: [destructive, irreversible] } }
+
+limits:
+  max_request_bytes: 65536
+  max_response_bytes: 4194304
+
+# Files (25 Files, Per connector). The Bot API serves a file in two steps: getFile answers its size and a
+# file_path, and the bytes are at https://api.telegram.org/file/bot<token>/<file_path>, valid for at least an hour,
+# at most 20 MB. The token is in the path, so files.path makes the broker insert "/file/bot<token>" in front of the
+# download route's path, as auth.path inserts "/bot<token>" for the API; a path credential follows no redirect
+# (max_hops 0), and the {file_path+} placeholder refuses empty, "." and ".." segments and encoded slashes, dots and
+# backslashes, so a file_path can't reach /bot<token>/<method>. The Bot API can't tell which chat a file came from:
+# telegram.file.download has the whole connection as its target (binding connection), so a rule scoped to chats
+# denies it and only a rule for the connection allows it. Likewise its content has no chat partition: a data rule
+# scoped to chats doesn't reach a downloaded file; a rule for the connection or the file ops does. max_bytes is the
+# Bot API's own limit.
+files:
+  path: { prefix: "file/bot" }
+  max_hops: 0
+  max_bytes: 20971520
+  max_upload_bytes: 52428800 # uploads (1.5.0): the Bot API's limit on a file a bot sends
+
+ops:
+  # --- the bot ---
+  - id: telegram.bot.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    routes: [{ method: GET, path: /getMe }]
+    content:
+      pii: { name: person, username: person }
+
+  # --- chats ---
+  - id: telegram.chat.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: /getChat }]
+    identity: { type: telegram.chat, id: /id }
+    content:
+      free_text: [title, description]
+      pii: { name: person, username: person }
+      scope: { chat_id: id }
+
+  - id: telegram.chat.admin.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: /getChatAdministrators }]
+    identity: { type: telegram.user, list: /items, id: /user/id }
+    content:
+      free_text: ["items[*].custom_title"]
+      pii: { "items[*].user.name": person, "items[*].user.username": person }
+      scope: { chat_id: chat }
+
+  # The bot's own membership in a chat: its status and whether it may edit others' posts. telegram.message.update
+  # reads it in a channel as a declared read (1.3.0).
+  - id: telegram.chat.membership.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    wire: multi
+    routes:
+      - { method: GET, path: /getMe } # the bot's id, when the connection has no pinned account
+      - { method: GET, path: /getChatMember }
+    content:
+      scope: { chat_id: chat }
+
+  # --- updates ---
+  - id: telegram.update.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: /getUpdates }]
+    identity: { type: telegram.update, list: /items, id: /update_id }
+    content:
+      free_text: ["items[*].chat.title", "items[*].message.text", "items[*].message.sender_chat.title",
+        "items[*].message.new_chat_title", "items[*].reaction.actor_chat.title"]
+      authors:
+        "items[*].message.text": "items[*].message.from.id"
+        "items[*].message.new_chat_title": "items[*].message.from.id"
+      pii:
+        "items[*].chat.name": person
+        "items[*].chat.username": person
+        "items[*].message.from.name": person
+        "items[*].message.from.username": person
+        "items[*].reaction.user.name": person
+        "items[*].reaction.user.username": person
+      scope: { chat_id: chat }
+
+  # The bot's own membership changes in every chat (1.6.0): a peek at the pending my_chat_member updates, never an
+  # offset, like telegram.update.list; the read op of telegram.update.membership_changed. It names no chat, so a rule
+  # scoped to chats doesn't allow it; each item is scoped to its chat.
+  - id: telegram.bot.membership.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: /getUpdates }]
+    identity: { type: telegram.update, list: /items, id: /update_id }
+    content:
+      free_text: ["items[*].chat.title"]
+      pii:
+        "items[*].chat.name": person
+        "items[*].chat.username": person
+        "items[*].by.name": person
+        "items[*].by.username": person
+      scope: { chat_id: "items[*].chat.id" }
+
+  # --- messages ---
+  - id: telegram.message.send
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    routes: [{ method: POST, path: /sendMessage }]
+    bind: [chat_id]
+    content: &message
+      free_text: [text, chat.title]
+      authors: { text: from.id }
+      pii: { from.name: person, from.username: person, chat.name: person, chat.username: person }
+      scope: { chat_id: chat.id }
+
+  - id: telegram.message.reply
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    routes: [{ method: POST, path: /sendMessage }]
+    bind: [chat_id]
+    content: *message
+
+  # The edit reads the chat (and, in a channel, the bot's rights) before writing and refuses in a channel where the
+  # bot may edit others' posts. The reads are declared reads (1.3.0; before, they were the edit's own routes and used
+  # an approval's grant): wire is multi, and the chat id is bound as a member of the edit's body.
+  - id: telegram.message.update
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: natural
+    reads: [telegram.chat.get, telegram.chat.membership.get]
+    routes:
+      - { method: POST, path: /editMessageText }
+    bind: [chat_id]
+    content: *message
+
+  - id: telegram.message.react
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: single
+    idempotency: natural
+    routes: [{ method: POST, path: /setMessageReaction }]
+    bind: [chat_id, message_id]
+    content:
+      scope: { chat_id: chat }
+
+  # --- uploads (1.5.0; docs/design/25-files.md, Uploads) ---
+  # A staged file sent to a chat as a document: one POST /sendDocument whose chat_id and caption are query
+  # parameters (in the request hash and the bind), and whose multipart body holds only the file (part document).
+  - id: telegram.document.send
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    routes: [{ method: POST, path: /sendDocument, upload: true }]
+    bind: [chat_id]
+    content:
+      free_text: [text, caption, chat.title]
+      authors: { text: from.id, caption: from.id }
+      pii: { from.name: person, from.username: person, chat.name: person, chat.username: person }
+      scope: { chat_id: chat.id }
+
+  # Several staged files as one album (1.8.0): one POST /sendMediaGroup whose chat_id and media list are query
+  # parameters (in the request hash and the bind), and whose multipart body holds the files (parts file0, file1, …).
+  - id: telegram.media.group.send
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    routes: [{ method: POST, path: /sendMediaGroup, upload: true }]
+    bind: [chat_id]
+    content:
+      free_text: ["messages[*].text", "messages[*].caption", "messages[*].chat.title"]
+      authors: { "messages[*].text": "messages[*].from.id", "messages[*].caption": "messages[*].from.id" }
+      pii: { "messages[*].from.name": person, "messages[*].from.username": person, "messages[*].chat.name": person,
+             "messages[*].chat.username": person }
+      scope: { chat_id: "messages[*].chat.id" }
+
+  # --- files ---
+  # The metadata step: getFile, by file id. It answers the file's size, a stable unique id and the path of the file
+  # step; no type, no name and no chat. Connection-wide like the download (no target fields). The name is the
+  # message's: a caller that passes the file reference's file_name gets it back as file_name, screened as free text.
+  - id: telegram.file.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    routes: [{ method: GET, path: /getFile }]
+    identity: { type: telegram.file, id: /file_unique_id }
+    content: { free_text: [file_name] }
+
+  # A file the bot received, by its file_id (a message's photo, document, audio, video or voice). Metadata step: a
+  # declared read of telegram.file.get; the file step: GET /file/bot<token>/<file_path>. Binding connection: no
+  # target fields, so a chat-scoped allow doesn't hold for it.
+  - id: telegram.file.download
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    transfer: download
+    reads: [telegram.file.get]
+    routes:
+      - { method: GET, path: "/{file_path+}", file: true }
+    bind: [file_path]
+    content:
+      free_text: [file.name, content.text]
+    file:
+      binding: connection
+      size: /file_size
+      version: /file_unique_id

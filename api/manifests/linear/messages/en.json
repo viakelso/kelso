@@ -1,0 +1,94 @@
+{
+  "linear.comment.create": {
+    "label": "Comment on issues",
+    "description": "Post a comment on an issue that others read."
+  },
+  "linear.comment.get": {
+    "label": "Read issues",
+    "description": "List and read issues and their comments."
+  },
+  "linear.comment.list": {
+    "label": "Read issues",
+    "description": "List and read issues and their comments."
+  },
+  "linear.file.upload": {
+    "label": "Upload files",
+    "description": "Attach files to issues or post them in comments."
+  },
+  "linear.issue.assignee.update": {
+    "label": "Assign issues",
+    "description": "Set who is assigned to an issue."
+  },
+  "linear.issue.attachment.list": {
+    "label": "Read attachments",
+    "description": "List the links to other services' items attached to an issue."
+  },
+  "linear.issue.children.list": {
+    "label": "Read sub-issues",
+    "description": "List an issue's sub-issues and their progress."
+  },
+  "linear.issue.create": {
+    "label": "Open issues",
+    "description": "Open a new issue that the team's people see."
+  },
+  "linear.issue.get": {
+    "label": "Read issues",
+    "description": "List and read issues and their comments."
+  },
+  "linear.issue.labels.update": {
+    "label": "Label issues",
+    "description": "Change an issue's labels."
+  },
+  "linear.issue.list": {
+    "label": "Read issues",
+    "description": "List and read issues and their comments."
+  },
+  "linear.issue.update": {
+    "label": "Edit issues",
+    "description": "Set an issue's title, description, due date, state, assignee, priority, estimate or labels."
+  },
+  "linear.issue.state.update": {
+    "label": "Move issues",
+    "description": "Move an issue to another workflow state."
+  },
+  "linear.issue.uploads": {
+    "label": "Download uploaded files",
+    "description": "List and download the files uploaded to issues."
+  },
+  "linear.label.list": {
+    "label": "Read teams and members",
+    "description": "List teams, their workflow states and labels, and the workspace's members."
+  },
+  "linear.notification.list": {
+    "label": "Read notifications",
+    "description": "List the account's notifications."
+  },
+  "linear.reaction.create": {
+    "label": "React to issues and comments",
+    "description": "Add an emoji reaction to an issue or comment."
+  },
+  "linear.state.list": {
+    "label": "Read teams and members",
+    "description": "List teams, their workflow states and labels, and the workspace's members."
+  },
+  "linear.team.get": {
+    "label": "Read teams and members",
+    "description": "List teams, their workflow states and labels, and the workspace's members."
+  },
+  "linear.team.list": {
+    "label": "Read teams and members",
+    "description": "List teams, their workflow states and labels, and the workspace's members."
+  },
+  "linear.upload.download": {
+    "label": "Download uploaded files",
+    "description": "List and download the files uploaded to issues."
+  },
+  "linear.user.list": {
+    "label": "Read teams and members",
+    "description": "List teams, their workflow states and labels, and the workspace's members."
+  },
+  "linear.viewer.get": {
+    "label": "See the connected account",
+    "description": "Read the Linear user the connection signs in as."
+  }
+}

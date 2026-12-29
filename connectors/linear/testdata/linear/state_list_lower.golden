@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.team: does not match the pattern ^[A-Z][A-Z0-9]*$"
+  },
+  "input": {
+    "team": "eng"
+  },
+  "op": "linear.state.list@1",
+  "requests": []
+}

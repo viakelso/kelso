@@ -1,0 +1,198 @@
+{
+  "args": {
+    "assignee": "00000000-0000-4000-8002-000000000002",
+    "description": "Seen twice today.\n\n@bob please look.",
+    "labels": [
+      "00000000-0000-4000-8005-000000000001",
+      "00000000-0000-4000-8005-000000000003"
+    ],
+    "team": "ENG",
+    "title": "Uploader stalls at 99%"
+  },
+  "input": {
+    "assignee": "00000000-0000-4000-8002-000000000002",
+    "description": "Seen twice today.\n\n@bob please look.",
+    "labels": [
+      "00000000-0000-4000-8005-000000000001",
+      "00000000-0000-4000-8005-000000000003"
+    ],
+    "team": "ENG",
+    "title": "Uploader stalls at 99%"
+  },
+  "op": "linear.issue.create@1",
+  "outputs": [
+    {
+      "assignee": {
+        "id": "00000000-0000-4000-8002-000000000002",
+        "name": "Bob Builder"
+      },
+      "created_at": "2026-01-15T09:30:00Z",
+      "creator": {
+        "id": "00000000-0000-4000-8002-000000000001",
+        "name": "Alice Tester"
+      },
+      "description": "Seen twice today.\n\n@bob please look.",
+      "id": "00000000-0000-4000-8006-00000000006e",
+      "identifier": "ENG-4",
+      "labels": [
+        {
+          "id": "00000000-0000-4000-8005-000000000001",
+          "name": "bug"
+        },
+        {
+          "id": "00000000-0000-4000-8005-000000000003",
+          "name": "urgent"
+        }
+      ],
+      "priority": 0,
+      "state": {
+        "id": "00000000-0000-4000-8004-000000000001",
+        "name": "Backlog",
+        "type": "backlog"
+      },
+      "team": "ENG",
+      "title": "Uploader stalls at 99%",
+      "updated_at": "2026-01-15T09:30:00Z",
+      "url": "https://linear.app/kelso-test/issue/eng-4"
+    }
+  ],
+  "preview": {
+    "after": "Uploader stalls at 99%\n\nSeen twice today.\n\n@bob please look.",
+    "risk_notes": [
+      "Everyone who can see the team's issues can read it; Linear notifies the assignee and the people it mentions."
+    ],
+    "text": "New issue in Linear team ENG \"Engineering\"\nLabels: 00000000-0000-4000-8005-000000000001 \"bug\", 00000000-0000-4000-8005-000000000003 \"urgent\"\nAssignee: 00000000-0000-4000-8002-000000000002 \"Bob Builder\""
+  },
+  "requests": [
+    {
+      "body": {
+        "operationName": "Team",
+        "query": "query Team($team: String!) {\nteams(filter: {key: {eq: $team}}, first: 1) { nodes { id key name description } } }",
+        "variables": {
+          "team": "ENG"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "IssueLabels",
+        "query": "query IssueLabels($team: String!, $first: Int!, $after: String) {\nissueLabels(filter: {or: [{team: {key: {eq: $team}}}, {team: {null: true}}]}, first: $first, after: $after) {\nnodes { id name color team { key } } pageInfo { hasNextPage endCursor } } }",
+        "variables": {
+          "first": 100,
+          "team": "ENG"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "Users",
+        "query": "query Users($first: Int!, $after: String) {\nusers(first: $first, after: $after) { nodes { id name displayName email active } pageInfo { hasNextPage endCursor } } }",
+        "variables": {
+          "first": 100
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "Team",
+        "query": "query Team($team: String!) {\nteams(filter: {key: {eq: $team}}, first: 1) { nodes { id key name description } } }",
+        "variables": {
+          "team": "ENG"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "IssueLabels",
+        "query": "query IssueLabels($team: String!, $first: Int!, $after: String) {\nissueLabels(filter: {or: [{team: {key: {eq: $team}}}, {team: {null: true}}]}, first: $first, after: $after) {\nnodes { id name color team { key } } pageInfo { hasNextPage endCursor } } }",
+        "variables": {
+          "first": 100,
+          "team": "ENG"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "Users",
+        "query": "query Users($first: Int!, $after: String) {\nusers(first: $first, after: $after) { nodes { id name displayName email active } pageInfo { hasNextPage endCursor } } }",
+        "variables": {
+          "first": 100
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    },
+    {
+      "body": {
+        "operationName": "IssueCreate",
+        "query": "mutation IssueCreate($team: String!, $title: String!, $description: String, $labels: [String!], $assignee: String) {\nissueCreate(input: {teamId: $team, title: $title, description: $description, labelIds: $labels, assigneeId: $assignee}) {\nsuccess issue { id identifier title description url priority dueDate createdAt updatedAt completedAt canceledAt\narchivedAt trashed team { key } state { id name type } assignee { id name } creator { id name }\nlabels(first: 50) { nodes { id name } pageInfo { hasNextPage } } parent { id identifier team { key } } } } }",
+        "variables": {
+          "assignee": "00000000-0000-4000-8002-000000000002",
+          "description": "Seen twice today.\n\n@bob please look.",
+          "labels": [
+            "00000000-0000-4000-8005-000000000001",
+            "00000000-0000-4000-8005-000000000003"
+          ],
+          "team": "00000000-0000-4000-8003-000000000001",
+          "title": "Uploader stalls at 99%"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Open an issue in Linear team ENG: \"Uploader stalls at 99%\"",
+  "targets": {
+    "assignee": [
+      "00000000-0000-4000-8002-000000000002"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

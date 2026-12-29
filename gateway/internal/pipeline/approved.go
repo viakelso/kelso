@@ -1,0 +1,383 @@
+package pipeline
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
+)
+
+// ExecuteApproved runs an approved call (08 State machine: approved → executing → executed | failed | unknown).
+// Claim moves the approval to executing exactly once and re-decides it (08 rule 3: the requester's lineage, the
+// policy as it is now, the approval counted); a second concurrent call gets approval_closed and runs nothing. The
+// stored input then runs through steps 7 to 12 with grants counted against the consumed statement (UseGrant, in
+// the op runtime), and the approval is finished with the outcome. The result is kept in Results for the
+// requester's wait.
+func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (CallResponse, error) {
+	cl, err := p.cfg.Approvals.Claim(ctx, wsp, id)
+	if err != nil {
+		return CallResponse{}, err
+	}
+	a := cl.Approval
+	ctx = core.WithCall(ctx, a.Call) // the op runtime's declared reads carry the call id
+	r := &run{p: p, call: a.Call, pr: cl.Descriptor.Principal, input: cl.Input, approval: a.ID, desc: cl.Descriptor,
+		summary: a.Summary, decision: cl.Decision, decided: true}
+	// The result is stored before Finish wakes the requester's wait, so a woken wait always finds it.
+	var resp CallResponse
+	finish := func(res core.ExecutionResult, err error) {
+		if p.cfg.Results != nil {
+			p.cfg.Results.put(wsp, id, resp, err)
+		}
+		if ferr := p.cfg.Approvals.Finish(context.WithoutCancel(ctx), wsp, id, res); ferr != nil && p.cfg.OnAuditError != nil {
+			p.cfg.OnAuditError(ferr)
+		}
+	}
+	fail := func(code problem.Code, err error) (CallResponse, error) {
+		err = r.refuse(ctx, err)
+		finish(core.ExecutionResult{Status: core.ApprovalFailed, Code: string(code), Summary: FailureReason(err)}, err)
+		return CallResponse{}, err
+	}
+	if strings.HasPrefix(a.Op, core.InternalOpPrefix) ||
+		cl.Descriptor.Op != nil && strings.HasPrefix(cl.Descriptor.Op.ID, core.InternalOpPrefix) {
+		return p.executeInternal(ctx, wsp, cl, finish, func(err error) error { return r.refuse(ctx, err) }, &resp)
+	}
+	if cl.Descriptor.Tier == core.TierMCP { // 2r (mcp.go)
+		rr, err := r.approvedMCP(ctx, cl)
+		if err != nil {
+			return fail(kelso.CodeOf(err), err)
+		}
+		resp, err = r.execute(ctx, rr)
+		finishRun(finish, err)
+		return resp, err
+	}
+	if isRaw(cl.Descriptor.Tier) { // raw.go
+		rr, err := r.approvedRaw(ctx, cl)
+		if err != nil {
+			return fail(kelso.CodeOf(err), err)
+		}
+		resp, err = r.execute(ctx, rr)
+		finishRun(finish, err)
+		return resp, err
+	}
+	// Steps 2 and 3 again on the stored input: the op must still be visible to the requester and the input still
+	// valid against the op version in the approval (08 rule 2).
+	r.enter(StepResolve)
+	if cl.Descriptor.Op == nil {
+		return fail(problem.NotFound, kelso.New(problem.NotFound, "op"))
+	}
+	def, op, err := p.cfg.Catalog.Resolve(ctx, r.pr, string(cl.Descriptor.Connection.ID), cl.Descriptor.Op.ID, cl.Descriptor.Op.Version)
+	if err != nil {
+		return fail(kelso.CodeOf(err), err)
+	}
+	r.def, r.op = def, op
+	r.enter(StepDescribe)
+	now, _, err := p.cfg.Runtime.Describe(ctx, r.pr, def, op, cl.Input)
+	if err != nil {
+		return fail(kelso.CodeOf(err), err)
+	}
+	// The canonical targets policy decided on and the approver saw must still be the input's: a target a canonicaliser
+	// resolved by a lookup can be re-pointed between the approval and now (an alias renamed), and the write would act
+	// on a target nobody approved.
+	if !sameTargets(now.Targets, cl.Descriptor.Targets) {
+		return fail(problem.Conflict, kelso.New(problem.Conflict, "a target resolves differently than when the call was approved"))
+	}
+	// A download's file must still be the one the approver saw (25 Approvals): Describe's metadata step ran again
+	// above, and a file replaced under the same bound parameters (another type, size or class, or another bind) is not
+	// run on the old approval.
+	if !sameFile(now.File, cl.Descriptor.File) {
+		return fail(problem.FileChanged, kelso.New(problem.FileChanged, "the file differs from the one that was approved"))
+	}
+	if cl.Decision.Outcome != core.OutcomeAllow {
+		// Claim refuses itself when the re-decision doesn't allow; a decision that still asks or denies here never
+		// runs.
+		return fail(problem.PolicyDenied, denial(cl.Decision))
+	}
+	// A lock this op waits on, taken since the call was held (a send of the same draft approved meanwhile).
+	if err := r.checkLocks(ctx, cl.Descriptor); err != nil {
+		return fail(kelso.CodeOf(err), err)
+	}
+	var dh [32]byte
+	copy(dh[:], r.dhFor(def, cl.Input))
+	r.dh = dh
+	resp, err = r.execute(ctx, core.RunRequest{Call: a.Call, Descriptor: cl.Descriptor, Decision: cl.Decision,
+		Def: def, Op: op, Input: cl.Input, DH: dh, Approval: a.ID})
+	finishRun(finish, err)
+	return resp, err
+}
+
+// finishRun finishes an approval with the outcome of its run.
+func finishRun(finish func(core.ExecutionResult, error), err error) {
+	switch {
+	case err == nil:
+		finish(core.ExecutionResult{Status: core.ApprovalExecuted}, nil)
+	case kelso.CodeOf(err) == problem.UnknownOutcome:
+		finish(core.ExecutionResult{Status: core.ApprovalUnknown, Code: string(problem.UnknownOutcome), Summary: FailureReason(err)}, err)
+	default:
+		finish(core.ExecutionResult{Status: core.ApprovalFailed, Code: string(kelso.CodeOf(err)), Summary: FailureReason(err)}, err)
+	}
+}
+
+// FailureReason is the reason an approved call failed, for the approval's result summary: the broker's refusal code and
+// the error's safe detail, which never hold values (kelso.Error). Anyone who may see the approval reads it, so nothing
+// else of the error goes in.
+func FailureReason(err error) string {
+	var ke *kelso.Error
+	if !errors.As(err, &ke) {
+		return ""
+	}
+	d := strings.TrimSpace(ke.Detail)
+	if ke.Refusal != "" && !strings.HasPrefix(d, ke.Refusal) {
+		if d == "" {
+			d = ke.Refusal
+		} else {
+			d = ke.Refusal + ": " + d
+		}
+	}
+	return d
+}
+
+// InternalResult is what an approved internal op returned.
+type InternalResult struct {
+	Op     string          // "kelso.content.release@1"
+	Result json.RawMessage // the op's result, a JSON value
+}
+
+// executeInternal runs an approved kelso.* op: no broker, no grant; the op runs in one transaction with the approval's
+// audit entry, and its result reaches the requester once, through Results. An op this gateway doesn't know fails the
+// approval closed.
+func (p *Pipeline) executeInternal(ctx context.Context, wsp core.WorkspaceID, cl core.Claimed,
+	finish func(core.ExecutionResult, error), refuse func(error) error, resp *CallResponse) (CallResponse, error) {
+	a := cl.Approval
+	fail := func(err error) (CallResponse, error) {
+		err = refuse(err)
+		finish(core.ExecutionResult{Status: core.ApprovalFailed, Code: string(kelso.CodeOf(err)), Summary: FailureReason(err)}, err)
+		return CallResponse{}, err
+	}
+	if cl.Decision.Outcome != core.OutcomeAllow {
+		return fail(denial(cl.Decision))
+	}
+	name := a.Op
+	if d := cl.Descriptor.Op; d != nil {
+		name = opName(*d)
+	}
+	op, ok := p.cfg.InternalOps[name]
+	if !ok {
+		return fail(kelso.New(problem.NotFound, "op"))
+	}
+	var out []byte
+	err := p.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		var err error
+		out, err = op.Execute(ctx, q, a)
+		return err
+	})
+	if err != nil {
+		return fail(err)
+	}
+	if len(out) == 0 || !json.Valid(out) {
+		out = []byte("null")
+	}
+	*resp = CallResponse{Call: a.Call, Status: StatusOK, Decision: cl.Decision,
+		Internal: &InternalResult{Op: name, Result: out}}
+	finish(core.ExecutionResult{Status: core.ApprovalExecuted}, nil)
+	return *resp, nil
+}
+
+// sameTargets compares canonical targets as sets per field; an absent field equals an empty one.
+func sameTargets(a, b map[string][]string) bool {
+	norm := func(m map[string][]string) map[string]string {
+		out := map[string]string{}
+		for k, v := range m {
+			if len(v) == 0 {
+				continue
+			}
+			s := slices.Clone(v)
+			slices.Sort(s)
+			out[k] = strings.Join(slices.Compact(s), "\x00")
+		}
+		return out
+	}
+	return maps.Equal(norm(a), norm(b))
+}
+
+func (r *run) dhFor(def core.OpDef, input json.RawMessage) []byte {
+	h, err := dhOf(r.pr.Workspace, def, input)
+	if err != nil {
+		return make([]byte, 32)
+	}
+	return h
+}
+
+// Results keeps the outcome of approved calls for the requester's wait (GET /v1/approvals/{id}/wait) for a short
+// time, in memory. It is the only place the gateway holds an op output after the response, it is bounded, and an
+// entry is handed out to the requesting principal only (the leaf of the requester chain; the caller checks it).
+type Results struct {
+	// taints raises a reader's session when the result reaches another work session than the call's (For); the
+	// pipeline sets it from Config.Taints.
+	taints  core.TaintTracker
+	mu      sync.Mutex
+	ttl     time.Duration
+	max     int
+	clock   core.Clock
+	entries map[resultKey]resultEntry
+}
+
+type resultKey struct {
+	wsp core.WorkspaceID
+	id  core.ApprovalID
+}
+
+type resultEntry struct {
+	resp CallResponse
+	err  error
+	at   time.Time
+}
+
+// DefaultResultTTL is how long a result waits for its requester.
+const DefaultResultTTL = 10 * time.Minute
+
+// NewResults returns a result store keeping at most max entries for ttl each.
+func NewResults(clock core.Clock, ttl time.Duration, maxEntries int) *Results {
+	if clock == nil {
+		clock = core.SystemClock{}
+	}
+	if ttl <= 0 {
+		ttl = DefaultResultTTL
+	}
+	if maxEntries <= 0 {
+		maxEntries = 1000
+	}
+	return &Results{ttl: ttl, max: maxEntries, clock: clock, entries: map[resultKey]resultEntry{}}
+}
+
+func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, resp CallResponse, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clock.Now()
+	for k, e := range s.entries {
+		if now.Sub(e.at) > s.ttl {
+			delete(s.entries, k)
+		}
+	}
+	if len(s.entries) >= s.max {
+		var oldest resultKey
+		var at time.Time
+		for k, e := range s.entries {
+			if at.IsZero() || e.at.Before(at) {
+				oldest, at = k, e.at
+			}
+		}
+		delete(s.entries, oldest)
+	}
+	s.entries[resultKey{wsp, id}] = resultEntry{resp: resp, err: err, at: now}
+}
+
+// Take returns and removes the result of an approved call. ok is false when there is none (not executed yet,
+// expired, or already taken).
+func (s *Results) Take(wsp core.WorkspaceID, id core.ApprovalID) (CallResponse, error, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := resultKey{wsp, id}
+	e, ok := s.entries[k]
+	if !ok || s.clock.Now().Sub(e.at) > s.ttl {
+		delete(s.entries, k)
+		return CallResponse{}, nil, false
+	}
+	delete(s.entries, k)
+	return e.resp, e.err, true
+}
+
+// sameFile reports whether a fresh download descriptor's file part is the approved one: delivery, declared type,
+// class, size and the file route's bound parameters. Two nil parts (not a download) are the same.
+func sameFile(now, approved *core.FileDescriptor) bool {
+	if now == nil || approved == nil {
+		return now == nil && approved == nil
+	}
+	sameSize := now.Size == nil && approved.Size == nil || now.Size != nil && approved.Size != nil && *now.Size == *approved.Size
+	return sameSize && now.Deliver == approved.Deliver && now.Type == approved.Type && now.Class == approved.Class &&
+		maps.Equal(now.Bind, approved.Bind) && sameStages(now.Staged(), approved.Staged())
+}
+
+// sameStages compares an upload's staged files one by one, in order (sameStage).
+func sameStages(now, approved []*core.StageFacts) bool {
+	if len(now) != len(approved) {
+		return false
+	}
+	for i := range now {
+		if !sameStage(now[i], approved[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// sameStage compares an upload's staged file: the same stage with the same hash and size. The stage can't change while
+// it is bound, and its reader re-hashes it as the broker sends it; this refuses a stage replaced under the same call.
+func sameStage(now, approved *core.StageFacts) bool {
+	if now == nil || approved == nil {
+		return now == nil && approved == nil
+	}
+	return now.ID == approved.ID && now.SHA256 == approved.SHA256 && now.Size == approved.Size
+}
+
+// For returns the result of approved call a for p, when p may have it. The principal that made the call, and the call's
+// chain root itself or one of the root's own devices (the user it acts for: `kelso approvals wait` from their profile;
+// never an app acting for the user), read it without using it up, as often as they ask while it is kept; nobody else
+// does (another agent of the same user, an app, a decider's web session, another user). A reader in another work
+// session than the call's has that session's taint raised to the result's first, as any content read does; if that
+// fails, the result is not handed out. An internal op's value (a released value) is still taken once, by the session
+// the release raised.
+func (s *Results) For(ctx context.Context, wsp core.WorkspaceID, p core.Principal, a core.Approval) (CallResponse, error, bool) {
+	if s == nil {
+		return CallResponse{}, nil, false
+	}
+	if strings.HasPrefix(a.Op, core.InternalOpPrefix) {
+		if a.MadeBy(p) && a.Session == p.Session {
+			return s.Take(wsp, a.ID)
+		}
+		return CallResponse{}, nil, false
+	}
+	if !a.MadeBy(p) && !rootOwn(p, a.Requester.Root()) {
+		return CallResponse{}, nil, false
+	}
+	s.mu.Lock()
+	e, ok := s.entries[resultKey{wsp, a.ID}]
+	if ok && s.clock.Now().Sub(e.at) > s.ttl {
+		ok = false
+	}
+	s.mu.Unlock()
+	if !ok {
+		return CallResponse{}, nil, false
+	}
+	if s.taints != nil && p.Session != a.Session && e.resp.Screening != nil {
+		sc := *e.resp.Screening // Observe records on the screening it is given; the kept result stays as it was
+		if _, err := s.taints.Observe(ctx, p, p.Session, &sc); err != nil {
+			return CallResponse{}, kelso.Wrap(problem.Internal, err, "taint"), true
+		}
+	}
+	return e.resp, e.err, true
+}
+
+// rootOwn reports whether p is root itself, with a token, or one of root's own devices: not a web session, not an
+// app acting for the user, and not an agent or anything else further down a chain.
+func rootOwn(p core.Principal, root core.PrincipalID) bool {
+	if p.WebSession != "" || p.App != "" || root == "" || p.Root() != root {
+		return false
+	}
+	switch n := len(p.Chain.IDs); p.Kind {
+	case ids.KindUser:
+		return n == 1
+	case ids.KindDevice:
+		return n == 2
+	}
+	return false
+}

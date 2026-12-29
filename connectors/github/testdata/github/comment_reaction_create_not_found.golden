@@ -1,0 +1,66 @@
+{
+  "args": {
+    "comment_id": 1,
+    "content": "heart",
+    "name": "widgets",
+    "owner": "kelso-test"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Not Found",
+    "status": 404
+  },
+  "input": {
+    "comment_id": 1,
+    "content": "heart",
+    "name": "widgets",
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.comment.reaction.create@1",
+  "preview": {
+    "text": "React heart to comment 1 in kelso-test/widgets."
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets"
+    },
+    {
+      "body": {
+        "content": "heart"
+      },
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "POST",
+      "status": 404,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues/comments/1/reactions"
+    }
+  ],
+  "summary": "React heart to comment 1 in kelso-test/widgets",
+  "targets": {
+    "comment_id": [
+      "1"
+    ],
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ],
+    "repo_id": [
+      "7710001"
+    ]
+  }
+}

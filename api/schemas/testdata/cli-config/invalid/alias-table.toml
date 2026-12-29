@@ -1,0 +1,5 @@
+[profile.home]
+gateway = "https://x.example"
+[profile.home.accounts.github]
+default = "con_aaaa"
+[profile.home.accounts.github.x]

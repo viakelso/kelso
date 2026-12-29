@@ -1,0 +1,28 @@
+{
+  "args": {
+    "channel": "C0NOSUCHCH"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "channel_not_found",
+    "status": 200
+  },
+  "input": {
+    "channel": "C0NOSUCHCH"
+  },
+  "op": "slack.channel.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.info?channel=C0NOSUCHCH"
+    }
+  ],
+  "summary": "Read Slack channel C0NOSUCHCH",
+  "targets": {
+    "channel": [
+      "C0NOSUCHCH"
+    ]
+  }
+}

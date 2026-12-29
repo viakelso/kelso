@@ -1,0 +1,147 @@
+[
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "created": "2026-01-15T09:00:00Z",
+      "end": {
+        "date_time": "2026-01-20T11:00:00Z"
+      },
+      "etag": "\"1\"",
+      "id": "ev1",
+      "organizer": {
+        "email": "ann@example.com",
+        "name": "Ann"
+      },
+      "start": {
+        "date_time": "2026-01-20T10:00:00Z"
+      },
+      "status": "confirmed",
+      "summary": "New",
+      "updated": "2026-01-15T09:00:00Z"
+    },
+    "Subject": {
+      "ID": "ev1",
+      "Title": "New",
+      "Type": "google.calendar.event",
+      "URL": ""
+    },
+    "Time": "2026-01-15T09:00:00.5Z",
+    "Type": "calendar.event.created",
+    "Variant": "",
+    "Version": "\"1\""
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "attendees": [
+        {
+          "name": "x",
+          "response": "needs_action"
+        },
+        {
+          "email": "bob@example.com",
+          "response": "needs_action"
+        }
+      ],
+      "created": "2026-01-01T09:00:00Z",
+      "end": {},
+      "etag": "\"2\"",
+      "id": "ev2",
+      "organizer": {},
+      "start": {},
+      "status": "tentative",
+      "summary": "Moved",
+      "updated": "2026-01-15T09:00:00Z"
+    },
+    "Subject": {
+      "ID": "ev2",
+      "Title": "Moved",
+      "Type": "google.calendar.event",
+      "URL": ""
+    },
+    "Time": "2026-01-15T09:00:00Z",
+    "Type": "calendar.event.updated",
+    "Variant": "",
+    "Version": "\"2\""
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": true,
+    "Item": {
+      "end": {},
+      "etag": "\"3\"",
+      "id": "ev3",
+      "organizer": {},
+      "start": {},
+      "status": "cancelled",
+      "summary": ""
+    },
+    "Subject": {
+      "ID": "ev3",
+      "Title": "",
+      "Type": "google.calendar.event",
+      "URL": ""
+    },
+    "Time": "0001-01-01T00:00:00Z",
+    "Type": "calendar.event.cancelled",
+    "Variant": "",
+    "Version": "\"3\""
+  },
+  {
+    "Actor": null,
+    "Changes": [
+      "status"
+    ],
+    "Deleted": false,
+    "Item": {
+      "end": {},
+      "etag": "\"4\"",
+      "id": "ev4",
+      "organizer": {},
+      "start": {},
+      "status": "confirmed",
+      "summary": "",
+      "updated": "2026-01-15T09:00:00Z"
+    },
+    "Subject": {
+      "ID": "ev4",
+      "Title": "",
+      "Type": "google.calendar.event",
+      "URL": ""
+    },
+    "Time": "2026-01-15T09:00:00Z",
+    "Type": "calendar.event.updated",
+    "Variant": "",
+    "Version": "\"4\""
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "description": "hi",
+      "end": {},
+      "etag": "\"7\"",
+      "id": "ev7",
+      "organizer": {},
+      "start": {},
+      "status": "confirmed",
+      "summary": ""
+    },
+    "Subject": {
+      "ID": "ev7",
+      "Title": "",
+      "Type": "google.calendar.event",
+      "URL": ""
+    },
+    "Time": "0001-01-01T00:00:00Z",
+    "Type": "calendar.event.updated",
+    "Variant": "",
+    "Version": "\"7\""
+  }
+]

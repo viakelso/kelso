@@ -1,0 +1,49 @@
+{
+  "args": {
+    "iid": 1,
+    "project": 42
+  },
+  "input": {
+    "iid": 1,
+    "project": 42
+  },
+  "op": "gitlab.issue.get@1",
+  "outputs": [
+    {
+      "assignees": [
+        {
+          "id": 7003,
+          "username": "alice-dev"
+        }
+      ],
+      "author": "kelso-gl",
+      "description": "Steps: run `widgets serve` with an empty config file.\nExpected: a clear error.\nActual: panic.",
+      "id": 5001,
+      "iid": 1,
+      "labels": [
+        "bug"
+      ],
+      "notes": 1,
+      "project_id": 42,
+      "state": "opened",
+      "title": "Crash on start when config is empty",
+      "updated_at": "2026-01-12T11:00:00.000Z"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/1"
+    }
+  ],
+  "summary": "Read issue #1 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "args": {
+    "chat_id": -1001000000088,
+    "message_id": 51,
+    "text": "Results postponed."
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "in this channel the bot may edit anyone's post, and Telegram doesn't say whose a post is, so edits are refused here; without the right to edit others' posts the bot can edit its own"
+  },
+  "input": {
+    "chat_id": -1001000000088,
+    "message_id": 51,
+    "text": "Results postponed."
+  },
+  "op": "telegram.message.update@1",
+  "preview": {
+    "after": "Results postponed.",
+    "risk_notes": [
+      "The current text isn't shown: the Bot API has no way to read a message.",
+      "Telegram lets the bot edit only messages it sent. In a channel where the bot may edit others' posts the edit is refused before anything is changed, since the Bot API doesn't say whose a post is.",
+      "Chat members see that the message was edited; Telegram doesn't notify them again.",
+      "Sent as plain text with link previews off."
+    ],
+    "text": "Replace the text of message 51 in Telegram chat -1001000000088"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.telegram.org/getChat?chat_id=-1001000000088"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.telegram.org/getChatMember?chat_id=-1001000000088&user_id=7000000001"
+    }
+  ],
+  "summary": "Edit message 51 in Telegram chat -1001000000088 to \"Results postponed.\"",
+  "targets": {
+    "chat_id": [
+      "-1001000000088"
+    ],
+    "message_id": [
+      "51"
+    ]
+  }
+}

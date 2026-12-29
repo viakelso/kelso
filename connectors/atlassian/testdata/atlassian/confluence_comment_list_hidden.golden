@@ -1,0 +1,36 @@
+{
+  "args": {
+    "page": "1005",
+    "space": "98307"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Page not found",
+    "status": 404
+  },
+  "input": {
+    "page": "1005",
+    "space": "98307"
+  },
+  "op": "atlassian.confluence.page.comment.list@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 404,
+      "url": "https://kelso-test.atlassian.net/wiki/api/v2/pages/1005"
+    }
+  ],
+  "summary": "List comments on Confluence page 1005 in space 98307",
+  "targets": {
+    "page": [
+      "1005"
+    ],
+    "space": [
+      "98307"
+    ]
+  }
+}

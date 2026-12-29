@@ -1,0 +1,56 @@
+{
+  "args": {
+    "comment": "00000000-0000-4000-8007-000000000001",
+    "issue": "ENG-1"
+  },
+  "input": {
+    "comment": "00000000-0000-4000-8007-000000000001",
+    "issue": "ENG-1"
+  },
+  "op": "linear.comment.get@1",
+  "outputs": [
+    {
+      "body": "Reproduced on main.",
+      "created_at": "2026-01-13T09:30:00Z",
+      "id": "00000000-0000-4000-8007-000000000001",
+      "issue": "ENG-1",
+      "team": "ENG",
+      "updated_at": "2026-01-13T09:30:00Z",
+      "url": "https://linear.app/kelso-test/issue/eng-1#comment-00000001",
+      "user": {
+        "id": "00000000-0000-4000-8002-000000000002",
+        "name": "Bob Builder"
+      }
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "Comment",
+        "query": "query Comment($id: String!) { comment(id: $id) { id body url createdAt updatedAt user { id name } issue { id identifier team { key } } } }",
+        "variables": {
+          "id": "00000000-0000-4000-8007-000000000001"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "Read comment 00000000-0000-4000-8007-000000000001 on Linear issue ENG-1",
+  "targets": {
+    "comment": [
+      "00000000-0000-4000-8007-000000000001"
+    ],
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

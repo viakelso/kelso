@@ -1,0 +1,51 @@
+{
+  "description": "AEAD framing (11 AEAD framing): aad = \"kelso.aad.v1\" || frame(field)...; frame(x) = uint32_be(len(x)) || x; version as decimal ASCII. sealed = 12-byte nonce || AES-256-GCM ciphertext || tag under key with aad. Hex.",
+  "vectors": [
+    {
+      "name": "row",
+      "fields": [
+        "data",
+        "ten_01",
+        "approvals",
+        "apr_1",
+        "input",
+        "1"
+      ],
+      "aad": "6b656c736f2e6161642e763100000004646174610000000674656e5f303100000009617070726f76616c73000000056170725f3100000005696e7075740000000131",
+      "key": "004a669b02a6e9e90869be255a1bc39f3913d4728d89905288e0e3513410d70f",
+      "plaintext": "4b454c534f43414e4152595f616561642d726f775f663339616434393731343166373534373436353734653239",
+      "sealed": "76c81dd6cd250877ccdb9fc8c45c96ac318182cf5a2a1516bf66cd6475d8f8f4b48068611b98f0ca8b930d62cbbeaa36ec0e3e72de1a4afefe62180683c6419f906b56bfa549d07f88"
+    },
+    {
+      "name": "credential",
+      "fields": [
+        "credential",
+        "ten_01",
+        "grp_default",
+        "con_github",
+        "default",
+        "token",
+        "4"
+      ],
+      "aad": "6b656c736f2e6161642e76310000000a63726564656e7469616c0000000674656e5f30310000000b6772705f64656661756c740000000a636f6e5f6769746875620000000764656661756c7400000005746f6b656e0000000134",
+      "key": "004a669b02a6e9e90869be255a1bc39f3913d4728d89905288e0e3513410d70f",
+      "plaintext": "4b454c534f43414e4152595f616561642d63726564656e7469616c5f613137356262663066633766626664333262353664633461",
+      "sealed": "46590a8081a74f053e9bc14e1dfd3c771290b125b49c1dd173b92b175f25bc7de9718b3e2a725d66dea4cd181e4828a6667cc242fcda67cd33e6e52a5dd82dbcfc8362b21c4cf4916da64ceda41900ba"
+    },
+    {
+      "name": "empty-fields",
+      "fields": [
+        "data",
+        "",
+        "",
+        "",
+        "",
+        "0"
+      ],
+      "aad": "6b656c736f2e6161642e76310000000464617461000000000000000000000000000000000000000130",
+      "key": "004a669b02a6e9e90869be255a1bc39f3913d4728d89905288e0e3513410d70f",
+      "plaintext": "4b454c534f43414e4152595f616561642d656d7074792d6669656c64735f383332373830656139616439336562323033633833373966",
+      "sealed": "9d1900550e322ec462dd81e54687ef08ef58307af2932ddb92d372ee63570ce741bb2cd2ea0ff27ae2f97919045192aa9a4016035d1d326df782c8996a71ca1fe711968fa5b3e4ab377e99556d1b03dfa02e"
+    }
+  ]
+}

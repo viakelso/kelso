@@ -1,0 +1,62 @@
+{
+  "args": {
+    "chat_id": -1001000000042,
+    "text": "The fix is deployed.\nPlease check the board, @alice_tester."
+  },
+  "input": {
+    "chat_id": -1001000000042,
+    "text": "The fix is deployed.\nPlease check the board, @alice_tester."
+  },
+  "op": "telegram.message.send@1",
+  "outputs": [
+    {
+      "chat": {
+        "id": -1001000000042,
+        "title": "Widgets Team",
+        "type": "supergroup",
+        "username": "widgets_team"
+      },
+      "date": "2026-01-15T09:30:00Z",
+      "from": {
+        "bot": true,
+        "id": 7000000001,
+        "name": "Kelso Test",
+        "username": "kelso_test_bot"
+      },
+      "message_id": 13,
+      "text": "The fix is deployed.\nPlease check the board, @alice_tester."
+    }
+  ],
+  "preview": {
+    "after": "The fix is deployed.\nPlease check the board, @alice_tester.",
+    "risk_notes": [
+      "Everyone in the chat sees it, and Telegram notifies them.",
+      "@names in the text notify those users.",
+      "Sent as plain text with link previews off."
+    ],
+    "text": "Send a message to Telegram chat -1001000000042"
+  },
+  "requests": [
+    {
+      "body": {
+        "chat_id": -1001000000042,
+        "link_preview_options": {
+          "is_disabled": true
+        },
+        "text": "The fix is deployed.\nPlease check the board, @alice_tester."
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.telegram.org/sendMessage"
+    }
+  ],
+  "summary": "Send a message to Telegram chat -1001000000042: \"The fix is deployed. Please check the board, @alice_tester.\"",
+  "targets": {
+    "chat_id": [
+      "-1001000000042"
+    ]
+  }
+}

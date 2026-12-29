@@ -1,0 +1,413 @@
+{
+  "account": {
+    "id": "/result/id",
+    "label": "/result/username",
+    "ok": {
+      "equals": true,
+      "pointer": "/ok"
+    },
+    "probe": {
+      "method": "GET",
+      "path": "/getMe"
+    }
+  },
+  "auth": {
+    "variants": [
+      {
+        "id": "bot_token",
+        "kind": "path",
+        "path": {
+          "prefix": "bot"
+        }
+      }
+    ]
+  },
+  "contract": 1,
+  "fence": {
+    "default": [
+      "https://api.telegram.org/"
+    ]
+  },
+  "id": "telegram",
+  "limits": {
+    "max_request_bytes": 65536,
+    "max_response_bytes": 4194304
+  },
+  "ops": [
+    {
+      "content": {
+        "pii": {
+          "name": "person",
+          "username": "person"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "telegram.bot.get",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/getMe"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "title",
+          "description"
+        ],
+        "pii": {
+          "name": "person",
+          "username": "person"
+        },
+        "scope": {
+          "chat_id": "id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "telegram.chat.get",
+      "identity": {
+        "id": "/id",
+        "type": "telegram.chat"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/getChat"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].custom_title"
+        ],
+        "pii": {
+          "items[*].user.name": "person",
+          "items[*].user.username": "person"
+        },
+        "scope": {
+          "chat_id": "chat"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "telegram.chat.admin.list",
+      "identity": {
+        "id": "/user/id",
+        "list": "/items",
+        "type": "telegram.user"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/getChatAdministrators"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].message.new_chat_title": "items[*].message.from.id",
+          "items[*].message.text": "items[*].message.from.id"
+        },
+        "free_text": [
+          "items[*].chat.title",
+          "items[*].message.text",
+          "items[*].message.sender_chat.title",
+          "items[*].message.new_chat_title",
+          "items[*].reaction.actor_chat.title"
+        ],
+        "pii": {
+          "items[*].chat.name": "person",
+          "items[*].chat.username": "person",
+          "items[*].message.from.name": "person",
+          "items[*].message.from.username": "person",
+          "items[*].reaction.user.name": "person",
+          "items[*].reaction.user.username": "person"
+        },
+        "scope": {
+          "chat_id": "chat"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "telegram.update.list",
+      "identity": {
+        "id": "/update_id",
+        "list": "/items",
+        "type": "telegram.update"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/getUpdates"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "chat_id"
+      ],
+      "content": {
+        "authors": {
+          "text": "from.id"
+        },
+        "free_text": [
+          "text",
+          "chat.title"
+        ],
+        "pii": {
+          "chat.name": "person",
+          "chat.username": "person",
+          "from.name": "person",
+          "from.username": "person"
+        },
+        "scope": {
+          "chat_id": "chat.id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "telegram.message.send",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/sendMessage"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "chat_id"
+      ],
+      "content": {
+        "authors": {
+          "text": "from.id"
+        },
+        "free_text": [
+          "text",
+          "chat.title"
+        ],
+        "pii": {
+          "chat.name": "person",
+          "chat.username": "person",
+          "from.name": "person",
+          "from.username": "person"
+        },
+        "scope": {
+          "chat_id": "chat.id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "telegram.message.reply",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/sendMessage"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "chat_id"
+      ],
+      "content": {
+        "authors": {
+          "text": "from.id"
+        },
+        "free_text": [
+          "text",
+          "chat.title"
+        ],
+        "pii": {
+          "chat.name": "person",
+          "chat.username": "person",
+          "from.name": "person",
+          "from.username": "person"
+        },
+        "scope": {
+          "chat_id": "chat.id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "telegram.message.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/getChat"
+        },
+        {
+          "method": "GET",
+          "path": "/getChatMember"
+        },
+        {
+          "method": "GET",
+          "path": "/getMe"
+        },
+        {
+          "method": "POST",
+          "path": "/editMessageText"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "chat_id",
+        "message_id"
+      ],
+      "content": {
+        "scope": {
+          "chat_id": "chat"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "telegram.message.react",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/setMessageReaction"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    }
+  ],
+  "partitions": {
+    "field": "chat_id"
+  },
+  "rate_groups": {
+    "api": {
+      "assumption": "The Bot API allows about 30 messages per second per bot, about one per second per chat and 20 per minute per group; reads are undocumented and assumed to share that budget.",
+      "poll_share": 0.5,
+      "rps": 10,
+      "sources_at_cap": 100
+    }
+  },
+  "streams": [
+    {
+      "connect": {
+        "method": "GET",
+        "path": "/getUpdates",
+        "query": {
+          "allowed_updates": "[\"message\",\"edited_message\",\"channel_post\",\"edited_channel_post\",\"message_reaction\"]",
+          "limit": "100",
+          "offset": "{cursor.offset}",
+          "timeout": "50"
+        }
+      },
+      "kind": "telegram.updates",
+      "mechanism": "long_poll",
+      "resume": "/update_id",
+      "targets": {
+        "chat_id": "/*/chat/id"
+      },
+      "timeout_s": 50
+    }
+  ],
+  "title": "Telegram",
+  "version": "1.1.0",
+  "watches": {
+    "telegram.update.received": {
+      "cadence": {
+        "default_s": 1,
+        "max_s": 25,
+        "min_s": 1
+      },
+      "cursor": {
+        "from": "/result/*/update_id",
+        "kind": "offset"
+      },
+      "events": {
+        "message.created": "chat",
+        "message.edited": "chat",
+        "message.reacted": "chat"
+      },
+      "item": {
+        "id": "/update_id",
+        "list": "/result",
+        "version": "/update_id"
+      },
+      "op": "telegram.update.list@1",
+      "pages": {
+        "max": 1,
+        "style": "none"
+      },
+      "rate_group": "api",
+      "request": {
+        "method": "GET",
+        "path": "/getUpdates",
+        "query": {
+          "allowed_updates": "[\"message\",\"edited_message\",\"channel_post\",\"edited_channel_post\",\"message_reaction\"]",
+          "limit": "100",
+          "offset": "{cursor.offset}",
+          "timeout": "50"
+        }
+      },
+      "requests_per_poll": 1,
+      "stream": "telegram.updates",
+      "subject": {
+        "id": "the update's update_id, in decimal"
+      }
+    }
+  }
+}

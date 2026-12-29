@@ -1,0 +1,41 @@
+[
+  {
+    "actor": "kelsouser00000000000000002",
+    "item": {
+      "channel_id": "kelsochan00000000000000001",
+      "created_at": "2026-01-15T09:30:00Z",
+      "id": "kelsopost0000000000000000a",
+      "message": "The search page is slow again.",
+      "updated_at": "2026-01-15T09:30:00Z",
+      "user_id": "kelsouser00000000000000002"
+    },
+    "subject": {
+      "id": "kelsopost0000000000000000a",
+      "type": "mattermost.post",
+      "url": "https://chat.mattermost.test/_redirect/pl/kelsopost0000000000000000a"
+    },
+    "time": "2026-01-15T09:30:00Z",
+    "type": "message.created",
+    "version": "1768469400000"
+  },
+  {
+    "actor": "kelsouser00000000000000001",
+    "item": {
+      "channel_id": "kelsochan00000000000000001",
+      "created_at": "2026-01-15T09:30:10Z",
+      "id": "kelsopost0000000000000000b",
+      "message": "Looking.\nOn it.",
+      "root_id": "kelsopost0000000000000000a",
+      "updated_at": "2026-01-15T09:30:10Z",
+      "user_id": "kelsouser00000000000000001"
+    },
+    "subject": {
+      "id": "kelsopost0000000000000000b",
+      "type": "mattermost.post",
+      "url": "https://chat.mattermost.test/_redirect/pl/kelsopost0000000000000000b"
+    },
+    "time": "2026-01-15T09:30:10Z",
+    "type": "message.created",
+    "version": "1768469410000"
+  }
+]

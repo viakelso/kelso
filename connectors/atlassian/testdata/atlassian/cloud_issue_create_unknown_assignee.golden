@@ -1,0 +1,50 @@
+{
+  "args": {
+    "assignee": "no-such-user",
+    "issue_type": "10002",
+    "project": "10000",
+    "summary": "x"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.assignee: no user with that id (atlassian.jira.user.lookup)"
+  },
+  "input": {
+    "assignee": "no-such-user",
+    "issue_type": "10002",
+    "project": "10000",
+    "summary": "x"
+  },
+  "op": "atlassian.jira.issue.create@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/project/10000"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 404,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/user?accountId=no-such-user"
+    }
+  ],
+  "summary": "Create a Jira issue in project 10000: \"x\"",
+  "targets": {
+    "assignee": [
+      "no-such-user"
+    ],
+    "issue_type": [
+      "10002"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

@@ -1,0 +1,301 @@
+package pipeline
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
+)
+
+// Kept items (09 Items kelso keeps alive; pkg/manifest keep.go). A successful call of an op whose manifest declares
+// keep records the item its output names (kept_items) in the transaction of its audit entry; the keeper
+// (gateway/internal/keeper) renews it through Renew. A call of an op declaring unkeep drops the item its input names,
+// after it succeeds or when its execution finds the item gone (not_found).
+//
+// An outbox covers what that transaction can miss (the gateway stops after the service made the item, or the audit
+// entry fails): before asking the service, op code commits a tentative record (kit.Tentative) in a transaction of
+// its own. A keep op's is a tentative item (TentativeItem: the renew op's input, without the id the service has yet
+// to give, renewed TentativeWait later); a renewal's fields are pended on the item it renews (its input gains
+// them). The call's success replaces them with the item; otherwise the keeper's renewal of the record finds the item
+// by them, or drops a tentative item found absent twice running.
+
+// KeepStore records and drops kept items. Keep and Unkeep run in a call's transaction, Tentative and Pend each in a
+// transaction of its own. *keeper.Store implements it; without one (Config.Keeps nil) nothing is kept.
+type KeepStore interface {
+	Keep(ctx context.Context, q *store.Queries, it store.KeptPutParams) error
+	// Unkeep drops an item whose recorded input holds match (nil: any).
+	Unkeep(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, con core.ConnectionID, op, item string, match json.RawMessage) error
+	// Tentative records a tentative item.
+	Tentative(ctx context.Context, wsp core.WorkspaceID, it store.KeptPutParams) error
+	// Retract drops a tentative item.
+	Retract(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID, op, item string) error
+	// Pend merges fields into the input of the item renewed while that input is still was (the one the renewal
+	// read); an error when the item is no longer kept or another renewal pended meanwhile.
+	Pend(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID, op, item string, was, fields json.RawMessage) error
+}
+
+// TentativeWait is how long after a tentative item is recorded the keeper first looks for it, and how long after
+// it is found absent it looks again (the second absence drops it): a few minutes, long enough for the call that
+// recorded it to finish and replace it, short enough that a draft whose answer was lost is kept soon.
+const TentativeWait = 5 * time.Minute
+
+// tentativePrefix starts a tentative item's key: no service id has a colon after it (a Slack scheduled message's id
+// is Q and alphanumerics).
+const tentativePrefix = "tentative:"
+
+// TentativeItem is the key of the tentative item call records.
+func TentativeItem(call core.CallID) string { return tentativePrefix + string(call) }
+
+// IsTentative reports whether item is a tentative item's key (TentativeItem).
+func IsTentative(item string) bool { return strings.HasPrefix(item, tentativePrefix) }
+
+// KeeperRule is the decision rule of a renewal the keeper runs: the item was made under the policy, and renewing it
+// keeps it as it was made, so the keeper doesn't ask the policy again (an owner who wants it gone deletes it).
+const KeeperRule = "kelso.keeper"
+
+// Renewal is one renewal of a kept item.
+type Renewal struct {
+	// Principal renews: the creating requester while its lineage holds, else the keeper principal (keeper package),
+	// rooted at the creator's chain root.
+	Principal  core.Principal
+	Connection core.ConnectionID
+	Op         string          // the renew op's id
+	Item       string          // the kept item's key: its id, or a TentativeItem
+	Input      json.RawMessage // its input, as kept
+	// Chain and Family are the creating requester's, kept for the renewed item.
+	Chain  []string
+	Family *string
+}
+
+// RenewResult is what a renewal did.
+type RenewResult struct {
+	Response CallResponse
+	// Executed reports that the call reached its execution: a not_found error then means the item is gone (and the
+	// item was dropped with it; Gone).
+	Executed bool
+	// Released is the reason the renew op gave for releasing the item instead of renewing it (manifest
+	// keep.released: the service says it is no longer kelso's to keep); the item was dropped. "" otherwise.
+	Released string
+}
+
+// Renew runs one renewal: the renew op is resolved and described for the principal (steps 2 to 4), decided allowed
+// by KeeperRule instead of the policy, and run through steps 7 to 12 like any call, under the ordinary grants. Only
+// an op that renews through itself (keep.renew) runs here.
+func (p *Pipeline) Renew(ctx context.Context, rn Renewal) (RenewResult, error) {
+	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: rn.Principal, input: rn.Input, renewal: &rn}
+	ctx = core.WithRenewal(core.WithCall(ctx, r.call))
+	if err := r.renew1to5(ctx, rn); err != nil {
+		return RenewResult{}, r.refuse(ctx, err)
+	}
+	resp, err := r.execute(ctx, core.RunRequest{Call: r.call, Descriptor: r.desc, Decision: r.decision, Def: r.def,
+		Op: r.op, Input: r.input, DH: r.dh})
+	return RenewResult{Response: resp, Executed: true, Released: r.released}, err
+}
+
+func (r *run) renew1to5(ctx context.Context, rn Renewal) error {
+	p := r.p
+	r.enter(StepAuthenticate)
+	if r.pr.ID == "" || r.pr.Workspace == "" {
+		return kelso.New(problem.Unauthenticated, "")
+	}
+	r.enter(StepResolve)
+	def, op, err := p.cfg.Catalog.Resolve(ctx, r.pr, string(rn.Connection), rn.Op, 0)
+	if err != nil {
+		return err
+	}
+	if op == nil || def.Keep == nil || def.Keep.Renew != def.Op.ID {
+		return kelso.New(problem.NotFound, "renew op")
+	}
+	r.def, r.op = def, op
+	if r.input, err = CanonicalInput(op, r.input); err != nil {
+		return err
+	}
+	r.enter(StepDescribe)
+	desc, summary, err := p.cfg.Runtime.Describe(ctx, r.pr, def, op, r.input)
+	if err != nil {
+		return err
+	}
+	desc.Now = p.cfg.Clock.Now()
+	r.desc, r.summary = desc, SafeSummary(summary, targetIDs(desc.Targets)...)
+	dh, err := dhOf(r.pr.Workspace, def, r.input)
+	if err != nil {
+		return hashRefusal("body", err)
+	}
+	r.dh = [32]byte(dh)
+	r.enter(StepOutbound)
+	if p.cfg.Outbound != nil {
+		if err := p.cfg.Outbound.CheckOutbound(ctx, desc, r.input); err != nil {
+			return err
+		}
+	}
+	r.enter(StepDecide)
+	r.decision = core.Decision{Outcome: core.OutcomeAllow, Rules: []string{KeeperRule}}
+	r.decided = true
+	return r.checkLocks(ctx, desc)
+}
+
+// recordKeeps runs in the transaction of a successful call's audit entry: the item an unkeep op's input names is
+// dropped, and so are the call's tentative item and the item a renewal renewed; then the item a keep op's output
+// names is recorded (a renewal does both: the old item goes, the renewed one is kept), unless the output says the
+// item was released (keep.released).
+func (r *run) recordKeeps(ctx context.Context, q *store.Queries, output json.RawMessage) error {
+	if err := r.dropKept(ctx, q); err != nil {
+		return err
+	}
+	k, ks := r.def.Keep, r.p.cfg.Keeps
+	if k == nil || ks == nil {
+		return nil
+	}
+	if err := ks.Unkeep(ctx, q, r.pr.Workspace, r.def.Connection.ID, k.Renew, TentativeItem(r.call), nil); err != nil {
+		return err
+	}
+	if rn := r.renewal; rn != nil && rn.Item != "" {
+		if err := ks.Unkeep(ctx, q, r.pr.Workspace, r.def.Connection.ID, k.Renew, rn.Item, nil); err != nil {
+			return err
+		}
+	}
+	var out map[string]any
+	if err := json.Unmarshal(output, &out); err != nil {
+		return kelso.Wrap(problem.Internal, err, "keep: the output is no object")
+	}
+	if why, _ := out[k.Released].(string); k.Released != "" && why != "" {
+		r.released = why // the renewal released the item, dropped above: nothing is kept
+		return nil
+	}
+	item, _ := out[k.ID].(string)
+	atS, _ := out[k.At].(string)
+	at, err := time.Parse(time.RFC3339, atS)
+	if item == "" || err != nil {
+		return kelso.New(problem.Internal, "keep: the output names no item or renewal time")
+	}
+	in := map[string]any{}
+	for _, f := range k.Input {
+		if v, ok := out[f]; ok && v != "" && v != nil {
+			in[f] = v
+		}
+	}
+	input, err := json.Marshal(in)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "keep")
+	}
+	chain, family := r.keptBy()
+	return ks.Keep(ctx, q, store.KeptPutParams{WorkspaceID: string(r.pr.Workspace),
+		ConnectionID: string(r.def.Connection.ID), Op: k.Renew, Item: item, Input: input, RenewAt: at.UTC(),
+		CallID: string(r.call), Chain: chain, FamilyID: family, Now: r.p.cfg.Clock.Now()})
+}
+
+// retract drops the call's tentative item, in a transaction of its own: the service refused the request, so the item
+// was never made (kit.Retract). A renewal's pended fields stay: the next renewal finds no copy there and makes one.
+func (r *run) retract(ctx context.Context) error {
+	k, ks := r.def.Keep, r.p.cfg.Keeps
+	if k == nil || ks == nil || r.renewal != nil {
+		return nil
+	}
+	return ks.Retract(ctx, r.pr.Workspace, r.def.Connection.ID, k.Renew, TentativeItem(r.call))
+}
+
+// keptBy is the chain and token family an item this call keeps is recorded under: the caller's, or for a renewal
+// the creating requester's, kept across renewals.
+func (r *run) keptBy() ([]string, *string) {
+	if rn := r.renewal; rn != nil {
+		return rn.Chain, rn.Family
+	}
+	chain, family := chainIDs(r.pr.Chain), (*string)(nil)
+	if r.pr.Family != "" {
+		f := string(r.pr.Family)
+		family = &f
+	}
+	return chain, family
+}
+
+// tentative commits op code's tentative record (kit.Tentative; core.RunRequest.Tentative), in a transaction of its
+// own, before the op asks the service: a renewal pends the fields on the item it renews; another keep op's call
+// records a tentative item with the fields as its renew op's input. An op that keeps nothing has nothing to record.
+func (r *run) tentative(ctx context.Context, fields json.RawMessage) error {
+	k, ks := r.def.Keep, r.p.cfg.Keeps
+	if k == nil {
+		return kelso.New(problem.Internal, "kit.Tentative in an op that keeps nothing")
+	}
+	var f map[string]any
+	if err := json.Unmarshal(fields, &f); err != nil || f == nil {
+		return kelso.New(problem.Internal, "kit.Tentative: the fields are no object")
+	}
+	if ks == nil {
+		return nil
+	}
+	if rn := r.renewal; rn != nil {
+		return ks.Pend(ctx, r.pr.Workspace, r.def.Connection.ID, k.Renew, rn.Item, rn.Input, fields)
+	}
+	now := r.p.cfg.Clock.Now()
+	chain, family := r.keptBy()
+	return ks.Tentative(ctx, r.pr.Workspace, store.KeptPutParams{WorkspaceID: string(r.pr.Workspace),
+		ConnectionID: string(r.def.Connection.ID), Op: k.Renew, Item: TentativeItem(r.call), Input: fields,
+		RenewAt: now.Add(TentativeWait).UTC(), CallID: string(r.call), Chain: chain, FamilyID: family, Now: now})
+}
+
+// dropKept drops the item an unkeep op's input names.
+func (r *run) dropKept(ctx context.Context, q *store.Queries) error {
+	if r.def.Unkeep == "" || r.p.cfg.Keeps == nil {
+		return nil
+	}
+	var in map[string]any
+	if err := json.Unmarshal(r.input, &in); err != nil {
+		return nil // the op ran on this input: it decodes
+	}
+	item, _ := in[r.def.UnkeepField].(string)
+	if item == "" {
+		return nil
+	}
+	// The item is the one the call names only where its recorded input agrees (the same conversation): a call that
+	// names the id elsewhere found nothing of it, and must not end it.
+	want := map[string]any{}
+	for _, f := range r.def.UnkeepMatch {
+		v, ok := in[f]
+		if !ok || v == nil || v == "" {
+			return nil
+		}
+		want[f] = v
+	}
+	match, err := json.Marshal(want)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "unkeep")
+	}
+	return r.p.cfg.Keeps.Unkeep(ctx, q, r.pr.Workspace, r.def.Connection.ID, r.def.Unkeep, item, match)
+}
+
+// dropGone drops the item an unkeep op's input names when its execution found the item gone (Gone).
+func (r *run) dropGone(ctx context.Context, q *store.Queries, ke *kelso.Error) error {
+	if !Gone(ke) {
+		return nil
+	}
+	return r.dropKept(ctx, q)
+}
+
+// Gone reports whether a failed execution found its item gone in the service: not_found from the connector (its
+// own error or the service's), never a not_found the gateway made, such as a declared read the token's op
+// constraints don't allow ("op"): that is no news about the item, and dropping it would stop its renewal.
+func Gone(err error) bool {
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Code != problem.NotFound || ke.Err == nil {
+		return false
+	}
+	var ce *kit.CallError
+	var se *kit.Error
+	return errors.As(ke.Err, &ce) || errors.As(ke.Err, &se)
+}
+
+func chainIDs(c core.Chain) []string {
+	out := make([]string, len(c.IDs))
+	for i, id := range c.IDs {
+		out[i] = string(id)
+	}
+	return out
+}

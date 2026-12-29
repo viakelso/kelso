@@ -1,0 +1,16 @@
+{
+  "args": {
+    "text": "\"budget draft\""
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "a search word is letters and digits with inner punctuation; operators such as in:, from:, -, quotes and * are not accepted"
+  },
+  "input": {
+    "text": "\"budget draft\""
+  },
+  "op": "slack.search.messages@1",
+  "requests": [],
+  "summary": "Search Slack messages for \"\"budget draft\"\""
+}

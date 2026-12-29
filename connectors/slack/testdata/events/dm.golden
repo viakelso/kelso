@@ -1,0 +1,72 @@
+[
+  {
+    "actor": {
+      "ID": "B0CIBOT001",
+      "Name": ""
+    },
+    "id": "evt_odlvfiyrxt3df5zpcfoiqvwqau",
+    "item": {
+      "bot_id": "B0CIBOT001",
+      "channel": "D0KELSODM1",
+      "subtype": "bot_message",
+      "text": "build passed",
+      "time": "2026-01-15T09:41:30Z",
+      "ts": "1768470090.000050"
+    },
+    "subject": {
+      "ID": "D0KELSODM1:1768470090.000050",
+      "Title": "build passed",
+      "Type": "slack.dm.message",
+      "URL": ""
+    },
+    "time": "2026-01-15T09:41:30.00005Z",
+    "type": "message.created",
+    "version": "1768470090.000050"
+  },
+  {
+    "actor": {
+      "ID": "U0KELSOUSR",
+      "Name": ""
+    },
+    "id": "evt_uy7ccfzjlirunoydnndxkupmvi",
+    "item": {
+      "channel": "D0KELSODM1",
+      "text": "ok\nsecond line",
+      "time": "2026-01-15T09:41:40Z",
+      "ts": "1768470100.000100",
+      "user": "U0KELSOUSR"
+    },
+    "subject": {
+      "ID": "D0KELSODM1:1768470100.000100",
+      "Title": "ok",
+      "Type": "slack.dm.message",
+      "URL": ""
+    },
+    "time": "2026-01-15T09:41:40.0001Z",
+    "type": "message.created",
+    "version": "1768470100.000100"
+  },
+  {
+    "actor": {
+      "ID": "U0OUTSIDER",
+      "Name": ""
+    },
+    "id": "evt_bwoagxnegzxhfnx5vingzusi4e",
+    "item": {
+      "channel": "D0KELSODM1",
+      "text": "one more thing: <!here> please",
+      "time": "2026-01-15T09:42:00Z",
+      "ts": "1768470120.000300",
+      "user": "U0OUTSIDER"
+    },
+    "subject": {
+      "ID": "D0KELSODM1:1768470120.000300",
+      "Title": "one more thing: <!here> please",
+      "Type": "slack.dm.message",
+      "URL": ""
+    },
+    "time": "2026-01-15T09:42:00.0003Z",
+    "type": "message.created",
+    "version": "1768470120.000300"
+  }
+]

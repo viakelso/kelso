@@ -1,0 +1,11 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "give exactly one of issue and team"
+  },
+  "input": {},
+  "op": "linear.comment.list@1",
+  "requests": [],
+  "summary": "List Linear comments (issue –, team –)"
+}

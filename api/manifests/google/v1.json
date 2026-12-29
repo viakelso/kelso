@@ -1,0 +1,1744 @@
+{
+  "account": {
+    "alt": {
+      "id": "/email",
+      "label": "/email",
+      "ok": {
+        "equals": true,
+        "pointer": "/email_verified"
+      },
+      "probe": {
+        "method": "GET",
+        "url": "https://openidconnect.googleapis.com/v1/userinfo"
+      },
+      "when_scopes_lack": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.modify",
+        "https://mail.google.com/"
+      ]
+    },
+    "id": "/emailAddress",
+    "label": "/emailAddress",
+    "lower": true,
+    "probe": {
+      "method": "GET",
+      "path": "/users/me/profile"
+    }
+  },
+  "auth": {
+    "variants": [
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "oauth_app",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_params": {
+            "access_type": "offline",
+            "prompt": "consent"
+          },
+          "authorize_url": "https://accounts.google.com/o/oauth2/v2/auth",
+          "client_auth": "post",
+          "pkce": "S256",
+          "refresh": true,
+          "scopes": [
+            "https://www.googleapis.com/auth/gmail.readonly",
+            "https://www.googleapis.com/auth/gmail.send",
+            "https://www.googleapis.com/auth/gmail.modify",
+            "https://www.googleapis.com/auth/calendar.events",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/drive.readonly",
+            "https://www.googleapis.com/auth/drive",
+            "openid",
+            "email"
+          ],
+          "token_url": "https://oauth2.googleapis.com/token",
+          "userinfo_url": "https://openidconnect.googleapis.com/v1/userinfo"
+        }
+      }
+    ]
+  },
+  "config": [
+    {
+      "default": "100",
+      "description": "The most messages one list, search or draft list page, thread or history record returns, the message ids a message summary's references lists, and the references a reply names, from 1 up. A list page also stays within one op run's request cap (49 messages).",
+      "name": "max_items",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    {
+      "default": "200000",
+      "description": "The longest body one read returns and the longest text one write sends (a mail body; an event's title, description and location), in characters, from 1 up. A mail read asks for less (20000 by default), never more.",
+      "name": "max_body_chars",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    {
+      "default": "100",
+      "description": "The most recipients one message may have, in to, cc and bcc together, and the addresses a read lists per header, from 1 up.",
+      "name": "max_recipients",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    {
+      "default": "200",
+      "description": "The most attendees one event write may name and one event read lists, from 1 up.",
+      "name": "max_attendees",
+      "pattern": "^[1-9][0-9]*$"
+    }
+  ],
+  "contract": 1,
+  "defaults": {
+    "locks": [
+      {
+        "never_pass": [
+          "otp",
+          "auth_link",
+          "auth_mail"
+        ],
+        "scope": {
+          "mailbox": "*"
+        }
+      }
+    ]
+  },
+  "fence": {
+    "default": [
+      "https://gmail.googleapis.com/gmail/v1/",
+      "https://openidconnect.googleapis.com/v1/userinfo",
+      "https://www.googleapis.com/calendar/v3/",
+      "https://www.googleapis.com/drive/v3/",
+      "https://www.googleapis.com/upload/drive/v3/",
+      "https://gmail.googleapis.com/upload/gmail/v1/"
+    ],
+    "oauth": [
+      "https://oauth2.googleapis.com/token"
+    ]
+  },
+  "files": {
+    "max_bytes": 26214400,
+    "max_hops": 0,
+    "max_upload_bytes": 36700160
+  },
+  "headers": {
+    "request": [
+      "If-Match"
+    ]
+  },
+  "id": "google",
+  "limits": {
+    "max_request_bytes": 1048576,
+    "max_response_bytes": 5242880
+  },
+  "ops": [
+    {
+      "content": {
+        "authors": {
+          "items[*].cc[*].name": "items[*].from.address",
+          "items[*].from.name": "items[*].from.address",
+          "items[*].headers[*].value": "items[*].from.address",
+          "items[*].in_reply_to": "items[*].from.address",
+          "items[*].message_id": "items[*].from.address",
+          "items[*].references[*]": "items[*].from.address",
+          "items[*].reply_to[*].name": "items[*].from.address",
+          "items[*].snippet": "items[*].from.address",
+          "items[*].subject": "items[*].from.address",
+          "items[*].to[*].name": "items[*].from.address"
+        },
+        "free_text": [
+          "items[*].subject",
+          "items[*].snippet",
+          "items[*].from.name",
+          "items[*].to[*].name",
+          "items[*].cc[*].name",
+          "items[*].reply_to[*].name",
+          "items[*].headers[*].value",
+          "items[*].message_id",
+          "items[*].in_reply_to",
+          "items[*].references[*]"
+        ],
+        "item": {
+          "fields": {
+            "from_name": "from.name",
+            "snippet": "snippet"
+          },
+          "headers": "headers",
+          "keep": [
+            "from.address",
+            "date",
+            "labels"
+          ],
+          "path": "items[*]",
+          "sender": "from.address",
+          "subject": "subject"
+        },
+        "pii": {
+          "items[*].cc[*].address": "email",
+          "items[*].from.address": "email",
+          "items[*].reply_to[*].address": "email",
+          "items[*].to[*].address": "email"
+        },
+        "scope": {
+          "labels": "labels"
+        }
+      },
+      "covers": [
+        "google.message.get"
+      ],
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.message.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "google.mail.message"
+      },
+      "kind": "read",
+      "rate_group": "gmail",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users/me/messages"
+        },
+        {
+          "method": "GET",
+          "path": "/users/me/messages/{id}"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].cc[*].name": "items[*].from.address",
+          "items[*].from.name": "items[*].from.address",
+          "items[*].headers[*].value": "items[*].from.address",
+          "items[*].in_reply_to": "items[*].from.address",
+          "items[*].message_id": "items[*].from.address",
+          "items[*].references[*]": "items[*].from.address",
+          "items[*].reply_to[*].name": "items[*].from.address",
+          "items[*].snippet": "items[*].from.address",
+          "items[*].subject": "items[*].from.address",
+          "items[*].to[*].name": "items[*].from.address"
+        },
+        "free_text": [
+          "items[*].subject",
+          "items[*].snippet",
+          "items[*].from.name",
+          "items[*].to[*].name",
+          "items[*].cc[*].name",
+          "items[*].reply_to[*].name",
+          "items[*].headers[*].value",
+          "items[*].message_id",
+          "items[*].in_reply_to",
+          "items[*].references[*]"
+        ],
+        "item": {
+          "fields": {
+            "from_name": "from.name",
+            "snippet": "snippet"
+          },
+          "headers": "headers",
+          "keep": [
+            "from.address",
+            "date",
+            "labels"
+          ],
+          "path": "items[*]",
+          "sender": "from.address",
+          "subject": "subject"
+        },
+        "pii": {
+          "items[*].cc[*].address": "email",
+          "items[*].from.address": "email",
+          "items[*].reply_to[*].address": "email",
+          "items[*].to[*].address": "email"
+        },
+        "scope": {
+          "labels": "labels"
+        }
+      },
+      "covers": [
+        "google.message.get"
+      ],
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.message.search",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "google.mail.message"
+      },
+      "kind": "read",
+      "rate_group": "gmail",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users/me/messages"
+        },
+        {
+          "method": "GET",
+          "path": "/users/me/messages/{id}"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "attachments[*].name": "from.address",
+          "body": "from.address",
+          "cc[*].name": "from.address",
+          "from.name": "from.address",
+          "headers[*].value": "from.address",
+          "hidden_text": "from.address",
+          "in_reply_to": "from.address",
+          "links[*]": "from.address",
+          "message_id": "from.address",
+          "references[*]": "from.address",
+          "reply_to[*].name": "from.address",
+          "snippet": "from.address",
+          "subject": "from.address",
+          "to[*].name": "from.address"
+        },
+        "free_text": [
+          "subject",
+          "snippet",
+          "body",
+          "hidden_text",
+          "links[*]",
+          "from.name",
+          "to[*].name",
+          "cc[*].name",
+          "reply_to[*].name",
+          "headers[*].value",
+          "message_id",
+          "in_reply_to",
+          "references[*]",
+          "attachments[*].name"
+        ],
+        "item": {
+          "fields": {
+            "body": "body",
+            "from_name": "from.name",
+            "hidden_text": "hidden_text",
+            "links": "links",
+            "snippet": "snippet"
+          },
+          "headers": "headers",
+          "keep": [
+            "from.address",
+            "date",
+            "labels"
+          ],
+          "path": "",
+          "sender": "from.address",
+          "subject": "subject"
+        },
+        "pii": {
+          "cc[*].address": "email",
+          "from.address": "email",
+          "reply_to[*].address": "email",
+          "to[*].address": "email"
+        },
+        "scope": {
+          "labels": "labels"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.message.get",
+      "identity": {
+        "id": "/id",
+        "type": "google.mail.message"
+      },
+      "kind": "read",
+      "rate_group": "gmail",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users/me/messages/{id}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "message",
+        "part_id"
+      ],
+      "content": {
+        "authors": {
+          "content.text": "file.author",
+          "file.name": "file.author"
+        },
+        "free_text": [
+          "file.name",
+          "file.author",
+          "content.text"
+        ],
+        "pii": {
+          "file.author": "email"
+        }
+      },
+      "effects": [],
+      "file": {
+        "binding": "route"
+      },
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.mail.attachment.download",
+      "identity": {
+        "id": "/file/item/id",
+        "type": "google.mail.message"
+      },
+      "kind": "read",
+      "rate_group": "gmail",
+      "reads": [
+        "google.message.get"
+      ],
+      "resolve": [
+        "attachment_id"
+      ],
+      "risk": 1,
+      "routes": [
+        {
+          "file": true,
+          "method": "GET",
+          "path": "/users/me/messages/{message}/attachments/{attachment_id}"
+        }
+      ],
+      "transfer": {
+        "download": "json_base64",
+        "pointer": "/data"
+      },
+      "version": 1
+    },
+    {
+      "bind": [
+        "to",
+        "cc",
+        "bcc"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "google.message.send",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "gmail",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/users/me/messages/send"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].cc[*].name": "items[*].from.address",
+          "items[*].from.name": "items[*].from.address",
+          "items[*].headers[*].value": "items[*].from.address",
+          "items[*].in_reply_to": "items[*].from.address",
+          "items[*].message_id": "items[*].from.address",
+          "items[*].references[*]": "items[*].from.address",
+          "items[*].reply_to[*].name": "items[*].from.address",
+          "items[*].snippet": "items[*].from.address",
+          "items[*].subject": "items[*].from.address",
+          "items[*].to[*].name": "items[*].from.address"
+        },
+        "free_text": [
+          "items[*].subject",
+          "items[*].snippet",
+          "items[*].from.name",
+          "items[*].to[*].name",
+          "items[*].cc[*].name",
+          "items[*].reply_to[*].name",
+          "items[*].headers[*].value",
+          "items[*].message_id",
+          "items[*].in_reply_to",
+          "items[*].references[*]"
+        ],
+        "item": {
+          "fields": {
+            "from_name": "from.name",
+            "snippet": "snippet"
+          },
+          "headers": "headers",
+          "keep": [
+            "from.address",
+            "date",
+            "labels"
+          ],
+          "path": "items[*]",
+          "sender": "from.address",
+          "subject": "subject"
+        },
+        "pii": {
+          "items[*].cc[*].address": "email",
+          "items[*].from.address": "email",
+          "items[*].reply_to[*].address": "email",
+          "items[*].to[*].address": "email"
+        },
+        "scope": {
+          "labels": "labels"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.thread.get",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "google.mail.message"
+      },
+      "kind": "read",
+      "rate_group": "gmail",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users/me/threads/{id}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].name"
+        ]
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.label.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "google.mail.label"
+      },
+      "kind": "read",
+      "rate_group": "gmail",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users/me/labels"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "id"
+      ],
+      "covers": [
+        "google.message.get"
+      ],
+      "effects": [],
+      "flow": [],
+      "id": "google.message.labels.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "gmail",
+      "reads": [
+        "google.message.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/users/me/messages/{id}/modify"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "google.history.list",
+      "identity": {
+        "id": "/messages/0/id",
+        "list": "/items",
+        "type": "google.mail.message"
+      },
+      "kind": "read",
+      "rate_group": "gmail",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users/me/history"
+        },
+        {
+          "method": "GET",
+          "path": "/users/me/profile"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].summary"
+        ]
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.calendar.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "google.calendar"
+      },
+      "kind": "read",
+      "rate_group": "calendar",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://www.googleapis.com/calendar/v3/",
+          "method": "GET",
+          "path": "/users/me/calendarList"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].attendees[*].name": "items[*].organizer.email",
+          "items[*].description": "items[*].organizer.email",
+          "items[*].location": "items[*].organizer.email",
+          "items[*].organizer.name": "items[*].organizer.email",
+          "items[*].summary": "items[*].organizer.email"
+        },
+        "free_text": [
+          "items[*].summary",
+          "items[*].description",
+          "items[*].location",
+          "items[*].organizer.name",
+          "items[*].attendees[*].name"
+        ],
+        "pii": {
+          "items[*].attendees[*].email": "email",
+          "items[*].organizer.email": "email"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.calendar.event.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "google.calendar.event"
+      },
+      "kind": "read",
+      "rate_group": "calendar",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://www.googleapis.com/calendar/v3/",
+          "method": "GET",
+          "path": "/calendars/{calendar}/events"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "attendees[*].name": "organizer.email",
+          "description": "organizer.email",
+          "location": "organizer.email",
+          "organizer.name": "organizer.email",
+          "summary": "organizer.email"
+        },
+        "free_text": [
+          "summary",
+          "description",
+          "location",
+          "organizer.name",
+          "attendees[*].name"
+        ],
+        "pii": {
+          "attendees[*].email": "email",
+          "organizer.email": "email"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.calendar.event.get",
+      "identity": {
+        "id": "/id",
+        "type": "google.calendar.event",
+        "version": "/etag",
+        "version_order": "equality"
+      },
+      "kind": "read",
+      "rate_group": "calendar",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://www.googleapis.com/calendar/v3/",
+          "method": "GET",
+          "path": "/calendars/{calendar}/events/{event}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "calendar",
+        "attendees"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "google.calendar.event.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "calendar",
+      "risk": 3,
+      "routes": [
+        {
+          "base": "https://www.googleapis.com/calendar/v3/",
+          "method": "POST",
+          "path": "/calendars/{calendar}/events"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "calendar",
+        "attendees"
+      ],
+      "covers": [
+        "google.calendar.event.get"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "google.calendar.event.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "calendar",
+      "reads": [
+        "google.calendar.event.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "base": "https://www.googleapis.com/calendar/v3/",
+          "method": "PATCH",
+          "path": "/calendars/{calendar}/events/{event}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "calendar"
+      ],
+      "covers": [
+        "google.calendar.event.get"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "google.calendar.event.respond",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "calendar",
+      "reads": [
+        "google.calendar.event.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "base": "https://www.googleapis.com/calendar/v3/",
+          "method": "PATCH",
+          "path": "/calendars/{calendar}/events/{event}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "id"
+      ],
+      "covers": [
+        "google.message.get"
+      ],
+      "effects": [],
+      "flow": [],
+      "id": "google.message.trash",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "gmail",
+      "reads": [
+        "google.message.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/users/me/messages/{id}/trash"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "id"
+      ],
+      "covers": [
+        "google.message.get"
+      ],
+      "effects": [],
+      "flow": [],
+      "id": "google.message.untrash",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "gmail",
+      "reads": [
+        "google.message.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/users/me/messages/{id}/untrash"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].subject",
+          "items[*].snippet",
+          "items[*].to[*].name",
+          "items[*].cc[*].name",
+          "items[*].bcc[*].name"
+        ],
+        "pii": {
+          "items[*].bcc[*].address": "email",
+          "items[*].cc[*].address": "email",
+          "items[*].to[*].address": "email"
+        }
+      },
+      "covers": [
+        "google.draft.get"
+      ],
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.draft.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "google.mail.draft"
+      },
+      "kind": "read",
+      "rate_group": "gmail",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users/me/drafts"
+        },
+        {
+          "method": "GET",
+          "path": "/users/me/drafts/{id}"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "free_text": [
+          "subject",
+          "snippet",
+          "body",
+          "in_reply_to",
+          "to[*].name",
+          "cc[*].name",
+          "bcc[*].name",
+          "attachments[*].name"
+        ],
+        "pii": {
+          "bcc[*].address": "email",
+          "cc[*].address": "email",
+          "to[*].address": "email"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.draft.get",
+      "identity": {
+        "id": "/id",
+        "type": "google.mail.draft",
+        "version": "/version",
+        "version_order": "equality"
+      },
+      "kind": "read",
+      "rate_group": "gmail",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users/me/drafts/{id}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "free_text": [
+          "subject",
+          "snippet",
+          "body",
+          "in_reply_to",
+          "to[*].name",
+          "cc[*].name",
+          "bcc[*].name",
+          "attachments[*].name"
+        ],
+        "pii": {
+          "bcc[*].address": "email",
+          "cc[*].address": "email",
+          "to[*].address": "email"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.draft.raw.get",
+      "identity": {
+        "id": "/id",
+        "type": "google.mail.draft",
+        "version": "/version",
+        "version_order": "equality"
+      },
+      "kind": "read",
+      "rate_group": "gmail",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/users/me/drafts/{id}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "to",
+        "cc",
+        "bcc"
+      ],
+      "effects": [],
+      "flow": [],
+      "id": "google.draft.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "gmail",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/users/me/drafts"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "to",
+        "cc",
+        "bcc"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "google.message.attach.send",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "gmail",
+      "risk": 3,
+      "routes": [
+        {
+          "base": "https://gmail.googleapis.com/upload/gmail/v1/",
+          "method": "POST",
+          "path": "/users/me/messages/send",
+          "upload": true
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "to",
+        "cc",
+        "bcc"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [],
+      "id": "google.draft.attach.create",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "rate_group": "gmail",
+      "risk": 2,
+      "routes": [
+        {
+          "base": "https://gmail.googleapis.com/upload/gmail/v1/",
+          "method": "POST",
+          "path": "/users/me/drafts",
+          "upload": true
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "id",
+        "to",
+        "cc",
+        "bcc"
+      ],
+      "covers": [
+        "google.draft.get",
+        "google.draft.raw.get"
+      ],
+      "effects": [],
+      "flow": [],
+      "id": "google.draft.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "locks": [
+        {
+          "field": "id",
+          "name": "google.mail.draft"
+        }
+      ],
+      "rate_group": "gmail",
+      "reads": [
+        "google.draft.get",
+        "google.draft.raw.get"
+      ],
+      "risk": 2,
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/users/me/drafts/{id}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "id"
+      ],
+      "covers": [
+        "google.draft.get"
+      ],
+      "effects": [
+        "destructive",
+        "irreversible"
+      ],
+      "flow": [],
+      "id": "google.draft.delete",
+      "idempotency": "natural",
+      "kind": "write",
+      "locks": [
+        {
+          "field": "id",
+          "name": "google.mail.draft"
+        }
+      ],
+      "rate_group": "gmail",
+      "reads": [
+        "google.draft.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "/users/me/drafts/{id}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "id",
+        "to",
+        "cc",
+        "bcc"
+      ],
+      "covers": [
+        "google.draft.get",
+        "google.draft.raw.get"
+      ],
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "google.draft.send",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "locks": [
+        {
+          "field": "id",
+          "hold": true,
+          "name": "google.mail.draft"
+        }
+      ],
+      "rate_group": "gmail",
+      "reads": [
+        "google.draft.get",
+        "google.draft.raw.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/users/me/drafts/send"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "calendar",
+        "attendees"
+      ],
+      "covers": [
+        "google.calendar.event.get"
+      ],
+      "effects": [
+        "outward",
+        "destructive"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "google.calendar.event.delete",
+      "idempotency": "natural",
+      "kind": "write",
+      "rate_group": "calendar",
+      "reads": [
+        "google.calendar.event.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "base": "https://www.googleapis.com/calendar/v3/",
+          "method": "DELETE",
+          "path": "/calendars/{calendar}/events/{event}"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    }
+  ],
+  "patterns": [
+    {
+      "as": "read",
+      "id": "google.read.calendar_freebusy",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/calendar/v3/freeBusy"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive",
+          "irreversible"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "google.write.mail_delete",
+      "match": {
+        "http": {
+          "methods": [
+            "DELETE"
+          ],
+          "path": "/gmail/v1/users/me/messages/*"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive",
+          "irreversible"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "google.write.mail_batch_delete",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/gmail/v1/users/me/messages/batchDelete"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive",
+          "irreversible"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "google.write.thread_delete",
+      "match": {
+        "http": {
+          "methods": [
+            "DELETE"
+          ],
+          "path": "/gmail/v1/users/me/threads/*"
+        }
+      }
+    },
+    {
+      "as": {
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "google.write.mail_batch_modify",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/gmail/v1/users/me/messages/batchModify"
+        }
+      }
+    },
+    {
+      "as": {
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "google.write.thread_modify",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/gmail/v1/users/me/threads/*/modify"
+        }
+      }
+    },
+    {
+      "as": {
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "google.write.thread_trash",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/gmail/v1/users/me/threads/*/trash"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "google.write.label_create",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/gmail/v1/users/me/labels"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive",
+          "irreversible"
+        ],
+        "kind": "write",
+        "risk": 4
+      },
+      "id": "google.write.drive_delete",
+      "match": {
+        "http": {
+          "methods": [
+            "DELETE"
+          ],
+          "path": "/drive/v3/files/*"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "google.write.drive_create",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/drive/v3/files"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "google.write.drive_update",
+      "match": {
+        "http": {
+          "methods": [
+            "PATCH"
+          ],
+          "path": "/drive/v3/files/*"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "google.write.drive_copy",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/drive/v3/files/*/copy"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "google.write.drive_upload",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/upload/drive/v3/files"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "google.write.drive_upload_update",
+      "match": {
+        "http": {
+          "methods": [
+            "PATCH"
+          ],
+          "path": "/upload/drive/v3/files/*"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "google.write.event_quick_add",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/calendar/v3/calendars/*/events/quickAdd"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "google.write.event_import",
+      "match": {
+        "http": {
+          "methods": [
+            "POST"
+          ],
+          "path": "/calendar/v3/calendars/*/events/import"
+        }
+      }
+    }
+  ],
+  "rate_groups": {
+    "calendar": {
+      "assumption": "Google Calendar API default limit of 600 queries per minute per user for any registered app (10 per second); kelso assumes half of it",
+      "poll_share": 0.5,
+      "rps": 5,
+      "sources_at_cap": 50
+    },
+    "drive": {
+      "assumption": "Google Drive API default limit of 12,000 queries per minute per user (200 per second); kelso assumes 5 per second, as for Calendar",
+      "rps": 5
+    },
+    "gmail": {
+      "assumption": "Gmail API per-user limit of 250 quota units per second for any registered app; users.history.list costs 2 units and messages.get 5, so 10 requests per second stays inside it",
+      "poll_share": 0.5,
+      "rps": 10,
+      "sources_at_cap": 50
+    }
+  },
+  "raw": {
+    "base": "https://gmail.googleapis.com",
+    "bases": [
+      {
+        "base": "https://www.googleapis.com",
+        "prefixes": [
+          "/calendar/v3/",
+          "/drive/v3/",
+          "/upload/drive/v3/"
+        ]
+      }
+    ],
+    "content": [
+      {
+        "content": {
+          "item": {
+            "fields": {
+              "payload": "payload",
+              "raw": "raw",
+              "snippet": "snippet"
+            },
+            "headers": "payload.headers",
+            "keep": [
+              "labelIds",
+              "internalDate"
+            ],
+            "path": "",
+            "sender": "payload.headers[name=From].value",
+            "subject": "payload.headers[name=Subject].value"
+          },
+          "scope": {
+            "labels": "labelIds"
+          }
+        },
+        "match": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/gmail/v1/users/me/messages/*"
+        }
+      },
+      {
+        "content": {
+          "item": {
+            "fields": {
+              "payload": "payload",
+              "snippet": "snippet"
+            },
+            "headers": "payload.headers",
+            "keep": [
+              "labelIds",
+              "internalDate"
+            ],
+            "path": "messages[*]",
+            "sender": "payload.headers[name=From].value",
+            "subject": "payload.headers[name=Subject].value"
+          },
+          "scope": {
+            "labels": "labelIds"
+          }
+        },
+        "match": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/gmail/v1/users/me/threads/*"
+        }
+      },
+      {
+        "content": {
+          "item": {
+            "fields": {
+              "snippet": "snippet"
+            },
+            "path": "threads[*]",
+            "sender": "payload.headers[name=From].value",
+            "subject": "payload.headers[name=Subject].value"
+          }
+        },
+        "match": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/gmail/v1/users/me/threads"
+        }
+      },
+      {
+        "content": {
+          "item": {
+            "fields": {
+              "payload": "payload",
+              "raw": "raw",
+              "snippet": "snippet"
+            },
+            "headers": "payload.headers",
+            "keep": [
+              "labelIds"
+            ],
+            "path": "message",
+            "sender": "payload.headers[name=From].value",
+            "subject": "payload.headers[name=Subject].value"
+          },
+          "scope": {
+            "labels": "labelIds"
+          }
+        },
+        "match": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/gmail/v1/users/me/drafts/*"
+        }
+      }
+    ],
+    "encoded": [
+      {
+        "encoding": "base64url",
+        "key": "data",
+        "prefix": "/gmail/v1/users/me/"
+      },
+      {
+        "encoding": "base64url",
+        "key": "raw",
+        "prefix": "/gmail/v1/users/me/"
+      },
+      {
+        "encoding": "base64url",
+        "key": "image",
+        "prefix": "/drive/v3/"
+      }
+    ],
+    "prefix_rate_groups": {
+      "/calendar/v3/": "calendar",
+      "/drive/v3/": "drive",
+      "/upload/drive/v3/": "drive"
+    },
+    "prefixes": [
+      "/gmail/v1/users/me/messages",
+      "/gmail/v1/users/me/threads",
+      "/gmail/v1/users/me/labels",
+      "/gmail/v1/users/me/drafts",
+      "/gmail/v1/users/me/history",
+      "/gmail/v1/users/me/profile"
+    ],
+    "rate_group": "gmail"
+  },
+  "title": "Google (Gmail, Calendar and Drive)",
+  "version": "1.14.0",
+  "watches": {
+    "google.calendar.event.changed": {
+      "cadence": {
+        "default_s": 120,
+        "max_s": 240,
+        "min_s": 60
+      },
+      "cursor": {
+        "expired": [
+          410
+        ],
+        "from": "/nextSyncToken",
+        "kind": "token"
+      },
+      "deletions": true,
+      "events": {
+        "calendar.event.cancelled": "activity",
+        "calendar.event.created": "activity",
+        "calendar.event.updated": "activity"
+      },
+      "item": {
+        "id": "/id",
+        "list": "/items",
+        "version": "/etag",
+        "version_order": "equality"
+      },
+      "op": "google.calendar.event.list@1",
+      "pages": {
+        "max": 10,
+        "next": "/nextPageToken",
+        "param": "pageToken",
+        "style": "cursor"
+      },
+      "rate_group": "calendar",
+      "request": {
+        "base": "https://www.googleapis.com/calendar/v3/",
+        "method": "GET",
+        "path": "/calendars/{args.calendar}/events",
+        "query": {
+          "maxResults": "250",
+          "syncToken": "{cursor.token}"
+        }
+      },
+      "requests_per_poll": 1,
+      "subject": {
+        "args": {
+          "calendar": "{args.calendar}",
+          "event": "/id"
+        },
+        "id": "the Google Calendar event id (id) within the watched calendar",
+        "ops": [
+          "google.calendar.event.get"
+        ]
+      }
+    },
+    "google.mail.message.received": {
+      "cadence": {
+        "default_s": 30,
+        "max_s": 50,
+        "min_s": 30
+      },
+      "cursor": {
+        "expired": [
+          404
+        ],
+        "from": "/historyId",
+        "kind": "token",
+        "start": {
+          "from": "/historyId",
+          "request": {
+            "method": "GET",
+            "path": "/users/me/profile"
+          }
+        }
+      },
+      "events": {
+        "mail.received": "mail",
+        "mail.sent": "mail"
+      },
+      "item": {
+        "id": "/messages/0/id",
+        "list": "/history",
+        "version": "/id",
+        "version_order": "number"
+      },
+      "op": "google.history.list@1",
+      "pages": {
+        "max": 10,
+        "next": "/nextPageToken",
+        "param": "pageToken",
+        "style": "cursor"
+      },
+      "rate_group": "gmail",
+      "request": {
+        "method": "GET",
+        "path": "/users/me/history",
+        "query": {
+          "historyTypes": "messageAdded",
+          "labelId": "{args.label}",
+          "maxResults": "500",
+          "startHistoryId": "{cursor.token}"
+        }
+      },
+      "requests_per_poll": 1,
+      "subject": {
+        "args": {
+          "id": "/messages/0/id"
+        },
+        "id": "the Gmail message id",
+        "ops": [
+          "google.message.get"
+        ]
+      }
+    }
+  }
+}

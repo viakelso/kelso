@@ -1,0 +1,906 @@
+# Atlassian connector manifest, major 1 (09 Manifest; 31 Several API surfaces). One connection is one Atlassian
+# site and one sign-in; the site's products are its surfaces (31 Several API surfaces): jira (Jira, the ops of the
+# former jira connector), confluence (Confluence Cloud) and mcp (Atlassian's remote MCP server, tier 2r). The Go side
+# is connectors/atlassian (with connectors/atlassian/jira and connectors/atlassian/confluence). Schema:
+# api/manifests/manifest.schema.json; Go types: pkg/manifest. `make generate` writes v1.json, which is what the
+# gateway and the broker load.
+#
+# Op ids are atlassian.<surface>.<noun>.<verb>: the service is an op id's first segment everywhere, the surface its
+# second, and lint keeps every route of a surface's ops under that surface's bases (fence prefix entries named by
+# the routes' base). Both products share the default slot: one API token of the Atlassian account works for every
+# product of the site. Pre-release, the atlassian connector replaced the jira connector at 1.0.0 without a shim: a
+# jira connection is re-created as an atlassian connection.
+#
+# Confluence (1.0.0): Cloud only, REST API v2 (/wiki/api/v2/) and, where v2 has no route, v1 (/wiki/rest/api/: CQL
+# search, attachment download and upload). Targets are the space id and the page id; every page op checks that the
+# page is in the space before it returns or writes anything (connectors/atlassian/confluence). Confluence Data Center
+# is another server and is not supported: Confluence ops refuse a connection that isn't an Atlassian Cloud site.
+#
+# The Jira surface:
+#
+# Two deployments, one manifest. The connection's config names the site's host: a Jira Cloud site
+# (<site>.atlassian.net, an API token of the account with basic auth) or a Data Center server (its own host name, a
+# personal access token). Every op uses REST API version 2, which both deployments serve with plain-text bodies, and the
+# fence holds only that API (https://<host>/rest/api/2/): routes are relative to it;
+# where they differ (Cloud removed /search and paginates projects), an op declares both routes and picks one by the
+# host (connectors/atlassian/jira, Cloud). Data Center under a context path (https://host/jira/) is not supported:
+# config values can't carry a path.
+#
+# Targets are ids, never keys. A project's key and an issue's key change when a project is renamed or an issue
+# moves; their numeric ids don't. Every op that touches an issue takes the project id and the issue id, and checks
+# that the issue is in that project before it returns or writes anything, so a rule on targets.project holds.
+#
+# Field maps: summaries, descriptions, labels and comment bodies are free text, written by whoever can edit the
+# issue; so are display names (people choose them), which are also PII. Status, priority and issue type names come
+# from the site's administrators, not from issue authors, and are left as data. Issues carry (1.3) their due date, their
+# subtasks (id, key, summary, status; a subtask's summary is free text without a known author) and the users their
+# description mentions (mentions: ids as User.ID, people like the assignee, pii person, so data rules can name them and
+# screening reads them as such).
+#
+# Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
+# slots and fence entries with `kelso connections refresh`)
+#   1.4.0  Issue creation (09 Issue creation): atlassian.jira.issue.create; atlassian.jira.project.get lists issue types.
+#   1.3.0  Item versions (23 Item versions): item.version_order on every watch kind, identity.version on the item reads.
+#   1.2.0  Field updates (09 Field updates): atlassian.jira.issue.update, atlassian.jira.issue.field.list and
+#          atlassian.jira.user.lookup.
+#   1.1.0  Cut lists say so (09 Catalog conventions): truncated on objects, omitted and incomplete on every page.
+#   1.0.0  The Jira surface, the Confluence surface and Atlassian's remote MCP server.
+#
+# The Jira surface before 1.0.0, as the jira connector (its versions are the ones the Jira code and documents name)
+#   1.12.0 Remote links (09 Links between items): atlassian.jira.issue.remote_link.list.
+#   1.11.0 Sub-issues: atlassian.jira.issue.children.list; issues carry parent.
+#   1.10.0 Connection settings (09 Connection settings): max_items.
+#   1.9.0  The MCP server's own sign-in, in the slot mcp (Atlassian's server takes only OAuth 2.1 unless the organisation's
+#          admin turned API-token authentication on). While the slot is empty, the server gets the Cloud API token.
+#   1.8.0  Tier 2r: Atlassian's remote MCP server (Cloud only).
+#   1.7.0  Raw tier (31 Classify).
+#   1.6.0  Uploads: atlassian.jira.attachment.upload.
+#   1.5.0  The host field declares *.atlassian.net well-known (26 Owner-confirmed connections).
+#   1.4.1  Watch cadence max_s leaves room under the caps (lint watch_cadence_cap).
+id: atlassian
+version: 1.4.0
+contract: 1
+title: Atlassian
+
+config:
+  - name: host
+    description: "The Atlassian site's host name: <site>.atlassian.net for Atlassian Cloud (Jira and Confluence), or a Jira Data Center server's host."
+    pattern: "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+"
+    well_known: ["*.atlassian.net"]
+  - name: max_items
+    description: "The most labels one labels update adds, and the most it removes, and the most a new issue sets, from 1 up."
+    pattern: "^[1-9][0-9]*$"
+    default: "20"
+
+auth:
+  variants:
+    # Jira Cloud: the account's e-mail address and an API token, as "email:token", sent with basic auth.
+    - id: cloud_token
+      kind: basic
+    # Jira Data Center: a personal access token.
+    - id: server_pat
+      kind: bearer
+      header: { name: Authorization, scheme: Bearer }
+
+# Identity probe for the broker's account pin (06 Identity probe). /self is the account's own REST URL on both
+# deployments: on Cloud it names the stable accountId, on Data Center the user name (a renamed Data Center user reads
+# as another account and the connection must be re-pinned).
+account:
+  probe: { method: GET, path: /myself }
+  id: /self
+  label: /displayName
+
+# 1.7.0: the first entry stays the ops' root (routes are relative to it, and match typed calls only under it); the
+# others are the raw tier's: Jira's REST API 3 and agile API, and Confluence on the same Cloud site (/wiki/). A
+# connection made before 1.7.0 keeps the fence it was created with: its raw requests reach /rest/api/2/ only until an
+# owner refreshes it (09 Connector updates).
+fence:
+  default:
+    - "https://{config.host}/rest/api/2/"
+    - "https://{config.host}/rest/api/3/"
+    - "https://{config.host}/rest/agile/1.0/"
+    - "https://{config.host}/wiki/rest/api/"
+    - "https://{config.host}/wiki/api/v2/"
+    - "https://mcp.atlassian.com/v2/mcp"
+    # Confluence's attachment download path on the site, which v1's download may redirect to (with the
+    # credential, in the fence) before the media host. Only a file step's redirect reaches it: no op route and no raw
+    # prefix lies under it.
+    - "https://{config.host}/wiki/download/attachments/"
+  # 1.9.0: the MCP server's own sign-in (mcp.url, and its authorization server's token and registration endpoints).
+  mcp:
+    - "https://mcp.atlassian.com/v2/mcp"
+    - "https://auth.atlassian.com/oauth/token"
+    - "https://auth.atlassian.com/VCeDsk8ZHncYF1g234fKtc4lNipbBhu3/dcr/register"
+
+# Surfaces (31 Several API surfaces): the site's products behind the one sign-in. Each op, pattern, watch kind
+# and item type names its surface as the second segment of its id; lint keeps every op route and raw pattern of a
+# surface under its bases. Both products share the default slot and its account pin.
+surfaces:
+  - id: jira
+    title: Jira
+    bases: ["https://{config.host}/rest/api/2/", "https://{config.host}/rest/api/3/", "https://{config.host}/rest/agile/1.0/"]
+  - id: confluence
+    title: Confluence
+    bases: [&confluence_v2 "https://{config.host}/wiki/api/v2/", &confluence_v1 "https://{config.host}/wiki/rest/api/"]
+  - id: mcp
+    title: Atlassian MCP server
+    bases: ["https://mcp.atlassian.com/v2/mcp"]
+
+partitions: { field: project }
+
+# Jira Cloud publishes no fixed per-user REST rate; it answers 429 with Retry-After under its cost-based limits.
+# Data Center limits are set by its administrators and are off by default.
+rate_groups:
+  rest:
+    rps: 5
+    assumption: "Jira Cloud's cost-based limits for a user's API token, taken as 5 requests per second (no fixed rate is documented; 429 with Retry-After beyond it); Data Center administrators set their own, off by default"
+    poll_share: 0.5
+    sources_at_cap: 100
+
+headers:
+  request: [Accept, X-Atlassian-Token]
+  response:
+    - Retry-After
+    - X-RateLimit-Limit
+    - X-RateLimit-Remaining
+    - X-RateLimit-Reset
+    - X-Seraph-LoginReason
+
+# Raw tier (1.7.0; 31 Classify). One Atlassian Cloud site serves Jira and Confluence behind one sign-in (31
+# Surfaces), so the raw tier reaches both from the site's root, with paths as Atlassian documents them:
+# /rest/api/2/ and /rest/api/3/ (Jira), /rest/agile/1.0/ (boards and sprints), /wiki/rest/api/ and /wiki/api/v2/
+# (Confluence). The credential is injected as for every op (basic auth with the account's e-mail and API token on
+# Cloud, a bearer personal access token on Data Center, where Confluence is another server and /wiki/ answers 404).
+# Op routes classify the matching raw requests under /rest/api/2/; the patterns below give API 3 the same classes,
+# name the searches Jira serves as POSTs as reads, and classify some writes without an op. Every other GET is an
+# unknown read and every other write an unknown write.
+raw:
+  base: https://{config.host}
+  prefixes: ["/rest/api/2/", "/rest/api/3/", "/rest/agile/1.0/", "/wiki/rest/api/", "/wiki/api/v2/"]
+# Tier 2r (31 Custom MCP servers): Atlassian's remote MCP server, on the Cloud API token.
+mcp:
+  url: https://mcp.atlassian.com/v2/mcp
+  variants: [cloud_token]
+
+patterns:
+  # Tier 2r: tools of Atlassian's remote MCP server, by name (its tool names are camel case).
+  - { id: atlassian.mcp.comment, match: { mcp: { tool: ["addCommentTo*", "createConfluence*Comment"] } },
+      as: { kind: write, risk: 3, effects: [outward] } }
+  - { id: atlassian.mcp.read, match: { mcp: { tool: ["get*", "list*", "search*", "lookup*", "atlassianUserInfo", "fetch"] } },
+      as: read }
+  - { id: atlassian.mcp.write, match: { mcp: { tool: ["create*", "edit*", "update*", "transition*", "add*"] } },
+      as: write }
+  # Searches and bulk reads over POST (API 2).
+  - { id: atlassian.jira.read.v2_search, match: { http: { methods: [POST], path: "/rest/api/2/search" } }, as: read }
+  - { id: atlassian.jira.read.v2_search_jql, match: { http: { methods: [POST], path: "/rest/api/2/search/jql" } }, as: read }
+  - { id: atlassian.jira.read.v2_search_count, match: { http: { methods: [POST], path: "/rest/api/2/search/approximate-count" } }, as: read }
+  - { id: atlassian.jira.read.v2_issue_bulkfetch, match: { http: { methods: [POST], path: "/rest/api/2/issue/bulkfetch" } }, as: read }
+  - { id: atlassian.jira.read.v2_expression_eval, match: { http: { methods: [POST], path: "/rest/api/2/expression/eval" } }, as: read }
+  # Searches and bulk reads over POST (API 3).
+  - { id: atlassian.jira.read.v3_search, match: { http: { methods: [POST], path: "/rest/api/3/search" } }, as: read }
+  - { id: atlassian.jira.read.v3_search_jql, match: { http: { methods: [POST], path: "/rest/api/3/search/jql" } }, as: read }
+  - { id: atlassian.jira.read.v3_search_count, match: { http: { methods: [POST], path: "/rest/api/3/search/approximate-count" } }, as: read }
+  - { id: atlassian.jira.read.v3_issue_bulkfetch, match: { http: { methods: [POST], path: "/rest/api/3/issue/bulkfetch" } }, as: read }
+  - { id: atlassian.jira.read.v3_expression_eval, match: { http: { methods: [POST], path: "/rest/api/3/expression/eval" } }, as: read }
+  # API 3 forms of the ops' writes, with the ops' classes.
+  - { id: atlassian.jira.write.v3_issue_create, match: { http: { methods: [POST], path: "/rest/api/3/issue" } }, as: { kind: write, risk: 3, effects: [outward] } }
+  - { id: atlassian.jira.write.v3_comment, match: { http: { methods: [POST], path: "/rest/api/3/issue/*/comment" } }, as: { kind: write, risk: 3, effects: [outward] } }
+  - { id: atlassian.jira.write.v3_transition, match: { http: { methods: [POST], path: "/rest/api/3/issue/*/transitions" } }, as: { kind: write, risk: 3, effects: [outward] } }
+  - { id: atlassian.jira.write.v3_assign, match: { http: { methods: [PUT], path: "/rest/api/3/issue/*/assignee" } }, as: { kind: write, risk: 2, effects: [outward] } }
+  - { id: atlassian.jira.write.v3_attachment, match: { http: { methods: [POST], path: "/rest/api/3/issue/*/attachments" } }, as: { kind: write, risk: 3, effects: [outward] } }
+  # Writes without an op: editing an issue through API 3 reaches its watchers; deleting is irreversible. Creating
+  # and editing Confluence pages and their footer comments are ops, whose routes classify those requests.
+  - { id: atlassian.jira.write.v2_issue_delete, match: { http: { methods: [DELETE], path: "/rest/api/2/issue/*" } }, as: { kind: write, risk: 4, effects: [destructive, irreversible] } }
+  - { id: atlassian.jira.write.v3_issue_edit, match: { http: { methods: [PUT], path: "/rest/api/3/issue/*" } }, as: { kind: write, risk: 2, effects: [outward] } }
+  - { id: atlassian.jira.write.v3_issue_delete, match: { http: { methods: [DELETE], path: "/rest/api/3/issue/*" } }, as: { kind: write, risk: 4, effects: [destructive, irreversible] } }
+  - { id: atlassian.confluence.write.page_delete, match: { http: { methods: [DELETE], path: "/wiki/api/v2/pages/*" } }, as: { kind: write, risk: 3, effects: [destructive] } }
+  # v1 forms of the typed writes, with the ops' classes, as the API 3 patterns give Jira's: content
+  # create and update (pages, blog posts, comments), an attachment's new version (PUT replaces by name, POST …/data
+  # replaces one), and a content delete (to the trash, or a purge) as destructive like v2's page delete.
+  - { id: atlassian.confluence.write.v1_content_create, match: { http: { methods: [POST], path: "/wiki/rest/api/content" } }, as: { kind: write, risk: 3, effects: [outward] } }
+  - { id: atlassian.confluence.write.v1_content_update, match: { http: { methods: [PUT], path: "/wiki/rest/api/content/*" } }, as: { kind: write, risk: 3, effects: [outward] } }
+  - { id: atlassian.confluence.write.v1_content_delete, match: { http: { methods: [DELETE], path: "/wiki/rest/api/content/*" } }, as: { kind: write, risk: 3, effects: [destructive] } }
+  - { id: atlassian.confluence.write.v1_attachment_replace, match: { http: { methods: [PUT], path: "/wiki/rest/api/content/*/child/attachment" } }, as: { kind: write, risk: 3, effects: [outward] } }
+  - { id: atlassian.confluence.write.v1_attachment_data, match: { http: { methods: [POST], path: "/wiki/rest/api/content/*/child/attachment/*/data" } }, as: { kind: write, risk: 3, effects: [outward] } }
+
+limits:
+  max_request_bytes: 262144
+  max_response_bytes: 4194304
+
+# File downloads (docs/design/25-files.md). atlassian.jira.attachment.download's file step is
+# GET /attachment/content/{attachment} on the site: Jira Cloud answers 303 to Atlassian's media host with a signed,
+# short-lived URL, which the broker follows without the credential (cred: none). Data Center serves attachments at
+# /secure/attachment/…, outside this fence; the op refuses Data Center connections in major 1 (connectors/atlassian/jira,
+# download.go). Host checked against Atlassian's documentation and answers in 2026-12 (setup.yaml).
+files:
+  hosts:
+    - { id: atlassian-media, host: api.media.atlassian.com, cred: none }
+  # Jira's one 303 to the media host; Confluence's v1 download may first redirect to the site's
+  # /wiki/download/attachments/ path (in the fence, with the credential) and then to the media host.
+  max_hops: 2
+  max_upload_bytes: 104857600 # uploads (1.6.0): Jira Cloud's default attachment limit is larger; the broker ceiling caps it
+
+ops:
+  # --- account ---
+  - id: atlassian.jira.user.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    routes: [{ method: GET, path: /myself }]
+
+  # A user by id (1.1.0): its id and display name, never its e-mail address. atlassian.jira.issue.update's approval
+  # statement names the users it sets.
+  - id: atlassian.jira.user.lookup
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    routes: [{ method: GET, path: /user }]
+    content:
+      pii: { name: person }
+
+  # --- projects ---
+  - id: atlassian.jira.project.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: /project/search } # Cloud
+      - { method: GET, path: /project } # Data Center
+    identity: { type: atlassian.jira.project, list: /items, id: /id }
+    content:
+      free_text: ["items[*].name"]
+      scope: { project: "items[*].id" }
+
+  - id: atlassian.jira.project.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/project/{project}" }]
+    identity: { type: atlassian.jira.project, id: /id }
+    content:
+      free_text: [name, description, "issue_types[*].name"]
+      scope: { project: id }
+
+  # --- issues ---
+  # A search names a project, an involvement of the account (assignee, reporter, watcher, mentioned: fixed JQL
+  # fragments, 1.1), a JQL filter, or a mix; without a project it spans the projects the account can browse, and
+  # items carry their project for the content scope. A call without a project has no project target: structured
+  # allow rules on a project don't hold, but a negated CEL allow (!matchesTarget('project', ...)) now passes it.
+  # mentions are ids copied out of the description, so they are free text by the
+  # description's author (content detectors and author rules reach them) as well as people (pii).
+  - id: atlassian.jira.issue.search
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: /search/jql } # Cloud (nextPageToken)
+      - { method: GET, path: /search } # Data Center (startAt)
+    identity: { type: atlassian.jira.issue, list: /items, id: /id }
+    content: &issue_list_content
+      free_text:
+        - "items[*].summary"
+        - "items[*].description"
+        - "items[*].labels[*]"
+        - "items[*].assignee.name"
+        - "items[*].reporter.name"
+        - "items[*].subtasks[*].summary"
+        - "items[*].mentions[*]"
+      authors:
+        "items[*].summary": "items[*].reporter.id"
+        "items[*].description": "items[*].reporter.id"
+        "items[*].mentions[*]": "items[*].reporter.id"
+      pii:
+        "items[*].assignee.name": person
+        "items[*].reporter.name": person
+        "items[*].mentions[*]": person
+      scope: { project: "items[*].project_id" }
+
+  - id: atlassian.jira.issue.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/issue/{issue}" }]
+    identity: { type: atlassian.jira.issue, id: /id, version: /updated, version_order: time }
+    content:
+      free_text: [summary, description, "labels[*]", assignee.name, reporter.name, "subtasks[*].summary", "mentions[*]"]
+      authors: { summary: reporter.id, description: reporter.id, "mentions[*]": reporter.id }
+      pii: { assignee.name: person, reporter.name: person, "mentions[*]": person }
+      scope: { project: project_id }
+
+  # An issue's child issues in its project (sub-issues): the search routes with a JQL the op builds from the project
+  # and issue ids. Items are issues of the project, as a search's.
+  - id: atlassian.jira.issue.children.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes:
+      - { method: GET, path: /search/jql } # Cloud (nextPageToken)
+      - { method: GET, path: /search } # Data Center (startAt)
+    identity: { type: atlassian.jira.issue, list: /items, id: /id }
+    content: *issue_list_content
+
+  # An issue's remote links (1.12.0): links to other services' items. Every text is the adding application's or
+  # person's, and Jira names neither, so none has an author.
+  - id: atlassian.jira.issue.remote_link.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    routes:
+      - { method: GET, path: "/issue/{issue}" } # the project check
+      - { method: GET, path: "/issue/{issue}/remotelink" }
+    identity: { type: atlassian.jira.remote_link, list: /items, id: /id }
+    content:
+      free_text: ["items[*].url", "items[*].title", "items[*].summary", "items[*].relationship", "items[*].global_id",
+        "items[*].application_type", "items[*].application_name"]
+      scope: { project: project_id }
+
+  - id: atlassian.jira.issue.comment.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    routes:
+      - { method: GET, path: "/issue/{issue}" } # the project check
+      - { method: GET, path: "/issue/{issue}/comment" }
+    identity: { type: atlassian.jira.comment, list: /items, id: /id }
+    content:
+      free_text: ["items[*].body", "items[*].author.name"]
+      authors: { "items[*].body": "items[*].author.id" }
+      pii: { "items[*].author.name": person }
+      scope: { project: project_id }
+
+  - id: atlassian.jira.issue.transition.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [private_data]
+    wire: multi
+    routes:
+      - { method: GET, path: "/issue/{issue}" } # the project check and the current status
+      - { method: GET, path: "/issue/{issue}/transitions" }
+    content:
+      scope: { project: project_id }
+
+  # An issue's edit screen (GET /issue/{issue}?expand=editmeta, every field but comments, attachments, work log and
+  # links) and the current value of each field on it: atlassian.jira.issue.update's declared read. The project check
+  # runs on the answer. Values are whatever people put in the fields (text,
+  # users' display names, options); a value carries no author (Jira says who changed a field only in the changelog).
+  - id: atlassian.jira.issue.field.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/issue/{issue}" }]
+    content:
+      free_text: [summary, "fields[*].value", "fields[*].allowed[*].name"]
+      pii: { "fields[*].value": person }
+      scope: { project: project_id }
+
+  # --- attachments ---
+  # The attachment list is the download's metadata step (its declared read). Attachment names are the uploader's
+  # free text, the uploader its author; display names are pii.
+  - id: atlassian.jira.attachment.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/issue/{issue}" }]
+    content:
+      free_text: ["items[*].name", "items[*].author.name"]
+      authors: { "items[*].name": "items[*].author.id" }
+      pii: { "items[*].author.name": person }
+      scope: { project: project_id }
+
+  # Binding "metadata": the attachment must be listed on the issue, which must be in the project (atlassian.jira.attachment.list).
+  # bind holds the file route's one parameter, so an approval names the attachment the approver saw.
+  - id: atlassian.jira.attachment.download
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    transfer: download
+    reads: [atlassian.jira.attachment.list]
+    routes:
+      - { method: GET, path: "/attachment/content/{attachment}", file: true }
+    bind: [attachment]
+    # Op code reads name, size (Jira's exact byte count), type and uploader from atlassian.jira.attachment.list's answer (no
+    # version: an attachment is immutable under its id); its list has no fixed index, so no pointers.
+    file: { binding: metadata }
+    content:
+      free_text: [file.name, file.author, content.text]
+      authors: { file.name: file.author, content.text: file.author }
+      scope: { project: target.project } # the call's project target (kit.FileResult.target)
+
+  # --- uploads (1.6.0; docs/design/25-files.md, Uploads) ---
+  # One multipart POST with the staged file as the part named file. X-Atlassian-Token: no-check is Jira's CSRF guard
+  # for this endpoint. The issue is read first (the project check), as for every write. An attachment is visible to
+  # everyone who can browse the issue: an outward sink.
+  - id: atlassian.jira.attachment.upload
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    bind: [project, issue]
+    reads: [atlassian.jira.issue.get]
+    routes:
+      - { method: POST, path: "/issue/{issue}/attachments", upload: true }
+    content:
+      free_text: ["attachments[*].name", "attachments[*].author.name"]
+      authors: { "attachments[*].name": "attachments[*].author.id" }
+      pii: { "attachments[*].author.name": person }
+      scope: { project: project_id }
+
+  # --- writes ---
+  # Each write reads the issue first (the project check, and the state a natural-idempotent write compares with), and
+  # each preview reads it to name it. Those are declared reads of atlassian.jira.issue.get (a transition also reads
+  # atlassian.jira.issue.transition.list), never the write's own requests: a preview reads content only that way, and an
+  # approval's grant is the write's (1.4.0; 1.3.0 listed the reads as the write's own routes, so a held write's
+  # preview was refused and its run used the grant on the read). The assign preview names the new assignee by id,
+  # with the name when the issue read gives it (the current assignee or the reporter).
+  # A new issue: one POST, bound exactly (wire single). Everyone who can browse the project reads it (on a service
+  # desk, customers may too), as a comment.
+  - id: atlassian.jira.issue.create
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: single
+    idempotency: at_most_once
+    bind: [project, issue_type, assignee]
+    reads: [atlassian.jira.project.get, atlassian.jira.user.lookup]
+    routes:
+      - { method: POST, path: /issue }
+    content:
+      scope: { project: project_id }
+
+  - id: atlassian.jira.issue.comment.create
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    # A comment is readable by everyone who can browse the project (on a service desk, customers too): an outward
+    # sink, so the taint gate (07) asks before a comment in a session that read untrusted content.
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    bind: [project, issue]
+    reads: [atlassian.jira.issue.get]
+    routes:
+      - { method: POST, path: "/issue/{issue}/comment" }
+    content:
+      free_text: [body, author.name]
+      authors: { body: author.id }
+      pii: { author.name: person }
+
+  - id: atlassian.jira.issue.transition
+    version: 1
+    kind: write
+    risk: 3
+    # A transition into a done status closes the issue: a write with its risk tier, never a read.
+    effects: [outward]
+    wire: multi
+    idempotency: natural
+    bind: [project, issue, transition, to]
+    reads: [atlassian.jira.issue.get, atlassian.jira.issue.transition.list] # the current status; the transition still leads to `to`
+    routes:
+      - { method: POST, path: "/issue/{issue}/transitions" }
+    content:
+      scope: { project: project_id }
+
+  - id: atlassian.jira.issue.assign
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    wire: multi
+    idempotency: natural
+    bind: [project, issue, assignee, unassign]
+    reads: [atlassian.jira.issue.get]
+    routes:
+      - { method: PUT, path: "/issue/{issue}/assignee" }
+    content:
+      scope: { project: project_id }
+
+  - id: atlassian.jira.issue.labels.update
+    version: 1
+    kind: write
+    risk: 2
+    effects: [outward]
+    # Labels are text anyone who can browse the project reads; the result returns the issue's whole label set, which
+    # other people wrote.
+    flow: [public_sink, untrusted_content]
+    wire: multi
+    idempotency: natural
+    bind: [project, issue, add, remove]
+    reads: [atlassian.jira.issue.get]
+    routes:
+      - { method: PUT, path: "/issue/{issue}" } # only update.labels is ever sent
+    content:
+      free_text: ["labels[*]"]
+      scope: { project: project_id }
+
+  # Sets fields by Jira field id (PUT /issue/{issue} with fields), each checked against the issue's edit screen
+  # (atlassian.jira.issue.field.list, its declared read): a field it doesn't offer or can't set, and the clearing of
+  # a required one, are refused before anything is sent. Field values are text anyone who can browse the project
+  # reads, and a summary or description can mention and so notify people: risk 3, as a comment.
+  - id: atlassian.jira.issue.update
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink, untrusted_content]
+    wire: multi
+    idempotency: natural
+    bind: [project, issue]
+    reads: [atlassian.jira.issue.field.list, atlassian.jira.user.lookup]
+    routes:
+      - { method: PUT, path: "/issue/{issue}" }
+    content:
+      scope: { project: project_id }
+
+  # --- Confluence (connectors/atlassian/confluence) ---
+  # Cloud only: REST API v2 (base confluence_v2) and v1 where v2 has no route (confluence_v1: CQL search, attachment
+  # download and upload). Targets are the space id and the page id; every page op checks the page is in the space
+  # (the page read, GET /pages/{page}) before it returns or writes anything. Titles, bodies, labels, comments and
+  # attachment names are free text written by whoever can edit the space. People follow Jira's rule: a <role>_id
+  # field is a bare Atlassian account id (v2 names no display names), a <role> field an object of id and display
+  # name (v1, the search's hits), whose name is free text and pii person. A title is mapped to no author: whoever
+  # can edit the page can rename it, and v2 says only who made the current version (updated_by_id, the body's
+  # author). Bodies are storage format (XHTML).
+  - id: atlassian.confluence.space.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: /spaces, base: *confluence_v2 }]
+    identity: { type: atlassian.confluence.space, list: /items, id: /id }
+    content:
+      free_text: ["items[*].name", "items[*].description"]
+      scope: { space: "items[*].id" }
+
+  - id: atlassian.confluence.space.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/spaces/{space}", base: *confluence_v2 }]
+    identity: { type: atlassian.confluence.space, id: /id }
+    content:
+      free_text: [name, description]
+      scope: { space: id }
+
+  - id: atlassian.confluence.page.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    routes: [{ method: GET, path: "/pages/{page}", base: *confluence_v2 }]
+    identity: { type: atlassian.confluence.page, id: /id, version: /version, version_order: number }
+    content:
+      free_text: [title, body, "labels[*]"]
+      authors: { body: updated_by_id }
+      scope: { space: space_id }
+
+  # CQL kelso builds from fields (never the caller's), on v1's content search: v2 has no CQL. An involvement of the
+  # account (mentioned, creator, contributor) is a fixed clause with currentUser(). since is "lastmodified >=
+  # <date>", the date CQL documents ("yyyy-MM-dd HH:mm"), which Confluence reads in the account's time zone: the
+  # first page reads it (GET /user/current) and the op's cursor carries the date to later pages, so every page sends
+  # the same CQL. Items carry who created the page and who made its current version (v1's history.createdBy and
+  # version.by): display names are free text people choose and pii, like Jira's.
+  - id: atlassian.confluence.page.search
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    routes:
+      - { method: GET, path: /user/current, base: *confluence_v1 } # since: the account's time zone
+      - { method: GET, path: /content/search, base: *confluence_v1 }
+    identity: { type: atlassian.confluence.page, list: /items, id: /id }
+    content:
+      free_text: ["items[*].title", "items[*].author.name", "items[*].updated_by.name"]
+      pii:
+        "items[*].author.name": person
+        "items[*].updated_by.name": person
+      scope: { space: "items[*].space_id" }
+
+  - id: atlassian.confluence.page.children.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    routes:
+      - { method: GET, path: "/pages/{page}", base: *confluence_v2 } # the space check
+      - { method: GET, path: "/pages/{page}/children", base: *confluence_v2 }
+    identity: { type: atlassian.confluence.page, list: /items, id: /id }
+    content:
+      free_text: ["items[*].title"]
+      scope: { space: space_id }
+
+  - id: atlassian.confluence.page.comment.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    routes:
+      - { method: GET, path: "/pages/{page}", base: *confluence_v2 } # the space check
+      - { method: GET, path: "/pages/{page}/footer-comments", base: *confluence_v2 }
+    identity: { type: atlassian.confluence.comment, list: /items, id: /id }
+    content:
+      free_text: ["items[*].body"]
+      authors: { "items[*].body": "items[*].author_id" }
+      scope: { space: space_id }
+
+  - id: atlassian.confluence.attachment.list
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    routes:
+      - { method: GET, path: "/pages/{page}", base: *confluence_v2 } # the space check
+      - { method: GET, path: "/pages/{page}/attachments", base: *confluence_v2 }
+    content:
+      free_text: ["items[*].name", "items[*].comment"]
+      authors: { "items[*].name": "items[*].author_id", "items[*].comment": "items[*].author_id" }
+      scope: { space: space_id }
+
+  # The download's metadata step (its declared read): the page in the space, the attachment on the page.
+  - id: atlassian.confluence.attachment.get
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    routes:
+      - { method: GET, path: "/pages/{page}", base: *confluence_v2 } # the space check
+      - { method: GET, path: "/attachments/{attachment}", base: *confluence_v2 }
+    content:
+      free_text: [name, comment]
+      authors: { name: author_id, comment: author_id }
+      scope: { space: space_id }
+
+  # Binding "metadata": atlassian.confluence.attachment.get names the file. The file step is v1's download, which
+  # Confluence Cloud answers with a redirect to Atlassian's media host (files.hosts atlassian-media, cred: none).
+  # bind holds the file route's parameters, so an approval names the page and attachment the approver saw.
+  - id: atlassian.confluence.attachment.download
+    version: 1
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    transfer: download
+    reads: [atlassian.confluence.attachment.get]
+    routes:
+      - { method: GET, path: "/content/{page}/child/attachment/{attachment}/download", base: *confluence_v1, file: true }
+    bind: [page, attachment]
+    file: { binding: metadata }
+    content:
+      free_text: [file.name, file.author, content.text]
+      authors: { file.name: file.author, content.text: file.author }
+      scope: { space: target.space }
+
+  # Writes. Each reads first with declared reads (the page's space check; for a new page the space and the parent),
+  # so its own route is the write alone. Everything written is visible to everyone who can view the space: outward
+  # sinks, so the taint gate (07) asks before one in a session that read untrusted content.
+  #
+  # bind names the target as the write's request carries it (06 Approval statement), so the statement signs it:
+  # spaceId and parentId in a new page's body (the parent is the space's homepage when the caller names none, and
+  # the request always names it), the page in the update's and the upload's path, pageId in a comment's body. The
+  # space of an existing page is not on the wire: the page id binds it, and the declared read checks it.
+  - id: atlassian.confluence.page.create
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    bind: [spaceId, parentId]
+    reads: [atlassian.confluence.space.get, atlassian.confluence.page.get]
+    routes:
+      - { method: POST, path: /pages, base: *confluence_v2 }
+    content:
+      free_text: [title, body]
+      authors: { body: updated_by_id }
+      scope: { space: space_id }
+
+  # The caller's version must be the page's: a page that moved on is refused (conflict) before the write, and the
+  # write sends version + 1, which Confluence checks again. A repeat of an applied update finds the version moved.
+  - id: atlassian.confluence.page.update
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: natural
+    bind: [page]
+    reads: [atlassian.confluence.page.get]
+    routes:
+      - { method: PUT, path: "/pages/{page}", base: *confluence_v2 }
+    content:
+      free_text: [title, body]
+      authors: { body: updated_by_id }
+      scope: { space: space_id }
+
+  - id: atlassian.confluence.page.comment.create
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    bind: [pageId]
+    reads: [atlassian.confluence.page.get]
+    routes:
+      - { method: POST, path: /footer-comments, base: *confluence_v2 }
+    content:
+      free_text: [body]
+      authors: { body: author_id }
+
+  # One multipart POST on v1 (v2 has no upload) with the part named file and X-Atlassian-Token: no-check. A file
+  # name the page already has is refused by Confluence, never replaced.
+  - id: atlassian.confluence.attachment.upload
+    version: 1
+    kind: write
+    risk: 3
+    effects: [outward]
+    flow: [public_sink]
+    wire: multi
+    idempotency: at_most_once
+    transfer: upload
+    bind: [page]
+    reads: [atlassian.confluence.page.get]
+    routes:
+      - { method: POST, path: "/content/{page}/child/attachment", base: *confluence_v1, upload: true }
+    content:
+      free_text: ["attachments[*].name"]
+      authors: { "attachments[*].name": "attachments[*].author_id" }
+
+# Watch kinds (09 Watch specs, 23 Per connector). atlassian.jira.issue.changed (connectors/atlassian/jira, IssueChanged) polls JQL
+# "updated >=" on one project, on the account's involvement across the site (1.1), or on both, oldest change first,
+# re-reading a minute (JQL compares to the minute); the seen-set absorbs the overlap. Comments, status changes and the
+# rest come from the issue's comment list and changelog in the same page; the normaliser maps them onto
+# issue.created, .updated, .closed, .reopened and .commented. JQL can't see deleted issues, so the kind reports no
+# deletions. JQL reads an absolute date in the account's time zone, which the broker doesn't know, so since is
+# rendered as relative minutes, and the first poll reads start_s back. Cloud only: Data Center searches /search with
+# startAt, and a poll spec has one request; the connector refuses a watch on a Data Center connection.
+#
+# Each shape of the arguments has its own request (variants, 1.1): {project} the kind's request, {involvement} and
+# {project, involvement} a variant each, so every JQL the broker sends is fixed text from this file with the
+# project id as the only value from the arguments. The involvement fragments are those of atlassian.jira.issue.search
+# (connectors/atlassian/jira, InvolvementJQL): assignee, reporter and watcher = currentUser(). Mentioned has no fragment: Jira
+# Cloud's comment ~ currentUser() misses mentions written in the new issue view (JRACLOUD-72207),
+# so the mentioned poll reads every issue updated since the cursor (on the site, or in the project) and the
+# normaliser keeps those whose comments mention the connection's pinned account (kit.Connection.Account); while it
+# is unknown, a mentioned watch reports nothing. On a busy site that poll reads more pages (pages.max bounds it).
+#
+# Leaving an involvement (1.3; connectors/atlassian/jira, InvolvementPollJQL): the assignee and reporter polls also read the
+# issues whose field changed away from the account since the cursor ("OR <field> CHANGED FROM currentUser() AFTER
+# <since>"; the reassignment moves the issue's updated time). The normaliser reports such an issue, now neither
+# assigned to (or reported by) the account, as its ordinary event with left_involvement in changes and a version of
+# its own, so an app drops it from the account's view without re-reading. Telling them apart needs the connection's
+# pinned account (kit.Connection.Account); until it is known they arrive without the mark. A later change while the
+# departure is still inside the poll's window is reported marked again (the mark is idempotent). Watchers and mentions
+# have no history JQL can search (watching moves neither the updated time nor the changelog), so those polls can't
+# see an issue leave. Untested against the real service: the relative date inside CHANGED ... AFTER ("-<N>m") is
+# checked only against conformance/fakes; Jira Cloud documents relative dates for history predicates, but confirm
+# once on a real Cloud site before release (if Cloud refuses it, every assignee and reporter watch's poll fails).
+watches:
+  atlassian.jira.issue.changed:
+    op: atlassian.jira.issue.search@1
+    subject:
+      id: "Jira's numeric issue id (id), not the issue key"
+      args: { project: /project_id, issue: /id }
+      ops:
+        - atlassian.jira.issue.get
+        - atlassian.jira.issue.comment.list
+        - atlassian.jira.issue.comment.create
+        - atlassian.jira.issue.transition.list
+        - atlassian.jira.issue.field.list
+        - atlassian.jira.issue.transition
+        - atlassian.jira.issue.assign
+        - atlassian.jira.issue.labels.update
+        - atlassian.jira.issue.update
+    request:
+      method: GET
+      path: /search/jql
+      query: &poll_query
+        jql: 'project = {args.project} AND updated >= "{cursor.since}" ORDER BY updated ASC'
+        fields: "summary,description,status,issuetype,priority,labels,assignee,reporter,project,created,updated,resolution,resolutiondate,comment,duedate,subtasks,parent"
+        expand: changelog
+        maxResults: "50"
+    # Each variant merges the kind's query (<<) and replaces its jql.
+    variants:
+      - when: { involvement: assignee }
+        request:
+          method: GET
+          path: /search/jql
+          query: { <<: *poll_query, jql: '(assignee = currentUser() OR assignee CHANGED FROM currentUser() AFTER "{cursor.since}") AND updated >= "{cursor.since}" ORDER BY updated ASC' }
+      - when: { involvement: reporter }
+        request:
+          method: GET
+          path: /search/jql
+          query: { <<: *poll_query, jql: '(reporter = currentUser() OR reporter CHANGED FROM currentUser() AFTER "{cursor.since}") AND updated >= "{cursor.since}" ORDER BY updated ASC' }
+      - when: { involvement: watcher }
+        request:
+          method: GET
+          path: /search/jql
+          query: { <<: *poll_query, jql: 'watcher = currentUser() AND updated >= "{cursor.since}" ORDER BY updated ASC' }
+      - when: { involvement: mentioned }
+        request:
+          method: GET
+          path: /search/jql
+          query: { <<: *poll_query, jql: 'updated >= "{cursor.since}" ORDER BY updated ASC' }
+      - when: { project: "*", involvement: assignee }
+        request:
+          method: GET
+          path: /search/jql
+          query: { <<: *poll_query, jql: 'project = {args.project} AND (assignee = currentUser() OR assignee CHANGED FROM currentUser() AFTER "{cursor.since}") AND updated >= "{cursor.since}" ORDER BY updated ASC' }
+      - when: { project: "*", involvement: reporter }
+        request:
+          method: GET
+          path: /search/jql
+          query: { <<: *poll_query, jql: 'project = {args.project} AND (reporter = currentUser() OR reporter CHANGED FROM currentUser() AFTER "{cursor.since}") AND updated >= "{cursor.since}" ORDER BY updated ASC' }
+      - when: { project: "*", involvement: watcher }
+        request:
+          method: GET
+          path: /search/jql
+          query: { <<: *poll_query, jql: 'project = {args.project} AND watcher = currentUser() AND updated >= "{cursor.since}" ORDER BY updated ASC' }
+      - when: { project: "*", involvement: mentioned }
+        request:
+          method: GET
+          path: /search/jql
+          query: { <<: *poll_query, jql: 'project = {args.project} AND updated >= "{cursor.since}" ORDER BY updated ASC' }
+    cursor: { kind: since, from: "/issues/*/fields/updated", overlap_s: 60, render: relative_minutes, start_s: 120 }
+    item: { list: /issues, id: /id, version: /fields/updated, version_order: time }
+    pages: { style: cursor, max: 10, next: /nextPageToken, param: nextPageToken }
+    cadence: { min_s: 30, default_s: 60, max_s: 294 }
+    events:
+      issue.created: activity
+      issue.updated: activity
+      issue.closed: activity
+      issue.reopened: activity
+      issue.commented: comment
+    requests_per_poll: 1
+    rate_group: rest

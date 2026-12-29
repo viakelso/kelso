@@ -1,0 +1,59 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000001",
+    "emoji_name": "thumbsup",
+    "post_id": "kelsopost00000000000000001"
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000001",
+    "emoji_name": "thumbsup",
+    "post_id": "kelsopost00000000000000001"
+  },
+  "op": "mattermost.post.react@1",
+  "outputs": [
+    {
+      "created_at": "2026-01-15T09:30:00Z",
+      "emoji_name": "thumbsup",
+      "post_id": "kelsopost00000000000000001",
+      "user_id": "kelsouser00000000000000001"
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Visible to every member of the channel; the post's author may be notified."
+    ],
+    "text": "React with :thumbsup: to post kelsopost00000000000000001 in channel kelsochan00000000000000001"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://chat.mattermost.test/api/v4/posts/kelsopost00000000000000001"
+    },
+    {
+      "body": {
+        "emoji_name": "thumbsup",
+        "post_id": "kelsopost00000000000000001",
+        "user_id": "kelsouser00000000000000001"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://chat.mattermost.test/api/v4/reactions"
+    }
+  ],
+  "summary": "React with :thumbsup: to post kelsopost00000000000000001 in Mattermost channel kelsochan00000000000000001",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000001"
+    ],
+    "emoji_name": [
+      "thumbsup"
+    ],
+    "post_id": [
+      "kelsopost00000000000000001"
+    ]
+  }
+}

@@ -1,0 +1,81 @@
+{
+  "args": {
+    "name": "site",
+    "number": 2,
+    "owner": "kelso-test"
+  },
+  "input": {
+    "name": "site",
+    "number": 2,
+    "owner": "kelso-test"
+  },
+  "op": "github.pull.checks.get@1",
+  "outputs": [
+    {
+      "check_runs": [
+        {
+          "app": "github-actions",
+          "id": 8840101,
+          "name": "test",
+          "status": "in_progress"
+        }
+      ],
+      "ci": {
+        "check_runs": 1,
+        "complete": true,
+        "failing": 0,
+        "pending": 1,
+        "state": "pending",
+        "statuses": 0
+      },
+      "head_sha": "4444444444444444444444444444444444444444",
+      "number": 2,
+      "repo": "kelso-test/site",
+      "statuses": []
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/pulls/2"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/commits/4444444444444444444444444444444444444444/status?per_page=100"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/commits/4444444444444444444444444444444444444444/check-runs?per_page=100"
+    }
+  ],
+  "summary": "Read the CI state of kelso-test/site#2",
+  "targets": {
+    "name": [
+      "site"
+    ],
+    "number": [
+      "2"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/site"
+    ]
+  }
+}

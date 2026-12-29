@@ -1,0 +1,139 @@
+# gitleaks configuration (make check-secrets, scripts/check-secrets.sh): the default rules, minus the findings below.
+#
+# An entry is for a value that is clearly fake, never for a real one, however old. It names the exact value or a shape no
+# real credential has, the rule, and (but for canaries) the files where it can occur, and says why it is no secret. Test credentials should be
+# canaries (CONTRIBUTING.md, Tests), which one entry already covers. The history counts too: an entry stays when its
+# file is gone. (b/)? in the paths: gitleaks names a file so in the diff of a merge that had conflicts.
+title = "kelso"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Canaries, in any file: every fake credential of the tests contains KELSOCANARY (conformance/testkit/canary)"
+targetRules = ["github-pat", "private-key"]
+regexes = [
+  '''^ghp_KELSOCANARY[0-9a-z]+$''',
+  '''^-----BEGIN PRIVATE KEY-----\\n[A-Za-z0-9+/=]*KELSOCANARY[A-Za-z0-9+/=]*\\n-----END PRIVATE KEY-----$''',
+]
+
+[[allowlists]]
+description = "PEM markers around a canary that the test appends in code, so there is no key between them"
+targetRules = ["private-key"]
+condition = "AND"
+paths = ['''^(b/)?screen/detectors/detectors_test\.go$''']
+regexes = ['''^-----BEGIN OPENSSH PRIVATE KEY-----\\n" \+ canary\.New\("k"\) \+ "\\n-----END OPENSSH PRIVATE KEY-----", ""\},\s*\{"-----BEGIN RSA PRIVATE KEY-----$''']
+
+[[allowlists]]
+description = "Ids of the Mattermost fake: a kind and a counter in the 26 characters of a Mattermost id, not tokens"
+targetRules = ["mattermost-access-token"]
+condition = "AND"
+paths = ['''^(b/)?conformance/fakes/mattermost(_files)?\.go$''', '''^(b/)?gateway/internal/events/mattermost_fieldmap_test\.go$''']
+regexes = ['''^kelso(user|bot|team|chan|post|file)0{10,}[0-9]{1,6}$''']
+
+[[allowlists]]
+description = "Amazon's key id shape filled with the alphabet, in a test that errors are redacted"
+targetRules = ["aws-access-token"]
+condition = "AND"
+paths = ['''^(b/)?connectors/kit/errors_test\.go$''']
+regexes = ['''^AKIAABCDEFGHIJKLMNOP$''']
+
+[[allowlists]]
+description = "A JWT whose signature is the word signature, in tests that tokens stay out of answers"
+targetRules = ["jwt", "generic-api-key"]
+condition = "AND"
+paths = ['''^(b/)?gateway/internal/(httpapi|audit)/[a-z_]+_test\.go$''']
+regexes = ['''^eyJhbGciOiJFUzI1NiJ9\.eyJzdWIiOiJvd25lciJ9\.c2lnbmF0dXJl$''']
+
+[[allowlists]]
+description = "Published test vectors: keys, seeds and join tokens made for them, which the implementations are checked against"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '''^(b/)?api/testvectors/(aead|approval|grant|jointoken|receipt-v2|upstream-evidence)\.json$''',
+  '''^(b/)?web/packages/sdk-ts/test/vectors/(go-crosscheck|rfc9180-x25519-sha256-aes256gcm)\.json$''',
+]
+regexes = [
+  '''^004a669b02a6e9e90869be255a1bc39f3913d4728d89905288e0e3513410d70f$''',
+  '''^a401010332200621582060bad640065c6b95535be1e2174478a5b80288fe139541b0b77936d3a5a6e2cc$''',
+  '''^a5010203262001215820b4277c2ca69d5b3f1c45193545c2e119584063c76e9ed47b25a192e8e81d343d2258209f6359dc0f7248013b2a2e2ef1a2f46abab81937c23f3306d70e375450da1e77$''',
+  '''^cf3f88f740fb10cf649be729ed5f8916352f4fccf67e53792e2db21dfb1212d6$''',
+  '''^4d943ffa9f8ee3040fc29cb50548c1ca87c4ff4984e829db99fa166673bd89c5$''',
+  '''^03ea6b1756b529f3e4428eaada34f9d4063abfafe9d61d9251dc73d9c950b52d$''',
+  '''^3101c54c3a4f87439eaac080699ed9bbcc726ffe44e860c0424ccb7e3e2ead7b$''',
+  '''^f50b0609186798729ed0564b36ef2ef8044f1f9d05636874d1f46c819c7a669f$''',
+  '''^a2Vsc28tc2VhbGluZy1rZXktdjEAAAAgsbkNIohgLGGhJk7XxGmSv8qTSYU3vH5DbXK7fmsfyhs$''',
+  '''^(kelso_)?join_b3n7-?qkx2(ma4fz6lw5ptcdr2yhe)?(_|_secret|_a_b_c|_Zq8vT1xK0aR3mN7pL2sW9eYc)?$''',
+]
+
+[[allowlists]]
+description = "Join tokens of the tests: a number and the word secret"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^(b/)?broker/internal/tunnel/tunneltest/gateway\.go$''', '''^(b/)?api/testvectors/jointoken\.json$''']
+regexes = ['''^kelso_join_[12]_secret$''']
+
+[[allowlists]]
+description = "The fake GitLab's upload secrets and a Slack test's key: hex digits in order, up, down and in pairs"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^(b/)?conformance/fakes/gitlab_files\.go$''', '''^(b/)?connectors/gitlab/testdata/''', '''^(b/)?broker/internal/streams/slack_dm_test\.go$''']
+regexes = ['''^(0123456789abcdef){1,2}$''', '''^(fedcba9876543210){2}$''', '''^00112233445566778899aabbccddeeff$''']
+
+[[allowlists]]
+description = "The example key of the WebSocket specification (RFC 6455, 1.3): base64 of 'the sample nonce'"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^(b/)?conformance/fakes/[a-z_]+\.go$''']
+regexes = ['''^dGhlIHNhbXBsZSBub25jZQ==$''']
+
+[[allowlists]]
+description = "Made-up sign-in links and reset tokens in the mails and texts that the screening must recognise"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '''^(b/)?screen/(detectors|filter|normalize)/[a-z_]+_test\.go$''',
+  '''^(b/)?conformance/fakes/(authmail_corpus|gmail_fixtures)\.go$''',
+  '''^(b/)?gateway/internal/(policy/content_widening|pipeline/screenitems)_test\.go$''',
+]
+regexes = [
+  '''^Zk3q9TnVb2Lw8Rx4Hc6Jm1Pa5Ys7Ue0D\.?$''',
+  '''^b7Xq2LmZ9pR4tW8vN3bH6cJ1$''',
+  '''^q9Lm3ZpX7wK2rT8nB4cV6yH1$''',
+  '''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJ4In0\.Q9mZ2pX7wK$''',
+  '''^Xk3pQ9zL2mN8vB4cAbCdEfGh$''',
+  '''^9fQk2LmZ7xR4tW8vN3bH6cJ1$''',
+  '''^Hk29Qz7LmN3pW8xT4vB6$''',
+  '''^eyJraWQiOiJ0b2tlbiIsImFsZyI6$''',
+  '''^aB3dE5gH7jK9mN1pQ3sT$''',
+  '''^abc123def456$''',
+]
+
+[[allowlists]]
+description = "Client secrets of the tests' own identity provider"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^(b/)?gateway/internal/(authn|confirm)/[a-z_]+_test\.go$''']
+regexes = ['''^s3cret-(canary-)?0f9e8d7c$''']
+
+[[allowlists]]
+description = "Made-up authentication strings of a broker, which two people compare aloud; in the history only"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^(b/)?web/apps/admin/e2e/brokers\.spec\.ts$''']
+regexes = ['''^TQ4M-7KXR-2PWZ$''', '''^TQ4M7-KXR2P-WZ9DH-3NF6C$''']
+
+[[allowlists]]
+description = "Not a value but a name: the public label the sealing key's message starts with"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^(b/)?pkg/sas/sas\.go$''', '''^(b/)?web/packages/sdk-ts/src/brokerkey\.ts$''']
+regexes = ['''^kelso-sealing-key-v1$''']
+
+[[allowlists]]
+description = "The OpenAPI document the gateway embeds, compressed, as lines of base64: chance matches in noise. The document itself (api/openapi/kelso.v1.yaml) is checked"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^(b/)?gateway/internal/httpapi/gen/api\.gen\.go$''']
+regexTarget = "line"
+regexes = ['''^(\s*"[A-Za-z0-9+/]+={0,2}",?\s*)+$''']

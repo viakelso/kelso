@@ -1,0 +1,54 @@
+{
+  "args": {
+    "iid": 1,
+    "project": 42,
+    "sha": "1111111111111111111111111111111111111111"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "service",
+    "message": "the account can't approve this merge request (its author can't, or the project's rules don't let it)"
+  },
+  "input": {
+    "iid": 1,
+    "project": 42,
+    "sha": "1111111111111111111111111111111111111111"
+  },
+  "op": "gitlab.mr.approve@1",
+  "preview": {
+    "risk_notes": [
+      "The approval counts toward the merge request's approval rules and is visible to its participants.",
+      "Will be refused: the account can't approve this merge request (its author can't, or the project's rules don't let it)."
+    ],
+    "text": "Approve merge request !1 of project 42 at head 111111111111\nTitle (the author's text): \"Add retry to the uploader\"\nFrom \"retry-uploader\" into \"main\", by \"kelso-gl\"\nHead 111111111111: pipeline \"success\" at 111111111111; merge status \"mergeable\"\nAuto-merge: off\nApprovals left: 1 of 1"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1/approvals"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1/approvals"
+    }
+  ],
+  "summary": "Approve merge request !1 of GitLab project 42 at 1111111111111111111111111111111111111111",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ],
+    "sha": [
+      "1111111111111111111111111111111111111111"
+    ]
+  }
+}

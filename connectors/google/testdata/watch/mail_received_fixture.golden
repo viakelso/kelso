@@ -1,0 +1,90 @@
+[
+  {
+    "Actor": null,
+    "Changes": [
+      "labels"
+    ],
+    "Deleted": false,
+    "Item": {
+      "history_id": "500",
+      "messages": [
+        {
+          "id": "mA",
+          "labels": [
+            "INBOX",
+            "UNREAD"
+          ],
+          "thread_id": "tA"
+        }
+      ]
+    },
+    "Subject": {
+      "ID": "mA",
+      "Title": "",
+      "Type": "google.mail.message",
+      "URL": ""
+    },
+    "Time": "0001-01-01T00:00:00Z",
+    "Type": "mail.received",
+    "Variant": "",
+    "Version": "500"
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "history_id": "504",
+      "messages": [
+        {
+          "id": "mE",
+          "labels": [
+            "SENT",
+            "INBOX"
+          ],
+          "thread_id": "tE",
+          "truncated": {
+            "labels": 3
+          }
+        }
+      ]
+    },
+    "Subject": {
+      "ID": "mE",
+      "Title": "",
+      "Type": "google.mail.message",
+      "URL": ""
+    },
+    "Time": "0001-01-01T00:00:00Z",
+    "Type": "mail.received",
+    "Variant": "",
+    "Version": "504"
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "history_id": "504",
+      "messages": [
+        {
+          "id": "mF",
+          "labels": [
+            "INBOX"
+          ],
+          "thread_id": "tF"
+        }
+      ]
+    },
+    "Subject": {
+      "ID": "mF",
+      "Title": "",
+      "Type": "google.mail.message",
+      "URL": ""
+    },
+    "Time": "0001-01-01T00:00:00Z",
+    "Type": "mail.received",
+    "Variant": "",
+    "Version": "504"
+  }
+]

@@ -1,0 +1,60 @@
+{
+  "input": {},
+  "op": "slack.reaction.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "channel": "D0KELSODM1",
+          "reactions": [
+            {
+              "count": 2,
+              "emoji": "white_check_mark",
+              "users": [
+                "U0KELSOUSR",
+                "U0OUTSIDER"
+              ]
+            }
+          ],
+          "text": "hey, can you review the budget draft today?",
+          "time": "2026-01-15T09:35:00Z",
+          "ts": "1768469700.000600",
+          "user": "U0OUTSIDER"
+        },
+        {
+          "attachment_links": [
+            "https://github.com/kelso-test/widgets/pull/7"
+          ],
+          "channel": "C0KELSOGEN",
+          "links": [
+            "https://gitlab.com/kelso-test/widgets/-/merge_requests/1",
+            "https://github.com/kelso-test/widgets/pull/7/files"
+          ],
+          "reactions": [
+            {
+              "count": 1,
+              "emoji": "eyes",
+              "users": [
+                "U0KELSOUSR"
+              ]
+            }
+          ],
+          "reply_count": 1,
+          "text": "Deploy is at 15:00 today.",
+          "time": "2026-01-15T09:30:00Z",
+          "ts": "1768469400.000100",
+          "user": "U0KELSOUSR"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/reactions.list?full=true&limit=50"
+    }
+  ],
+  "summary": "List Slack messages work reacted to"
+}

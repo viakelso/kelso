@@ -1,0 +1,68 @@
+{
+  "args": {
+    "fields": "full",
+    "issue": "ENG-1"
+  },
+  "input": {
+    "fields": "full",
+    "issue": "ENG-1"
+  },
+  "op": "linear.issue.attachment.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "issue": "ENG-1",
+      "items": [
+        {
+          "created_at": "2026-01-13T06:30:00Z",
+          "id": "00000000-0000-4000-8008-000000000001",
+          "source_type": "github",
+          "subtitle": "#7 by bob-builder",
+          "title": "Fix the last chunk of an upload",
+          "updated_at": "2026-01-13T06:30:00Z",
+          "url": "https://github.com/kelso-test/widgets/pull/7"
+        },
+        {
+          "created_at": "2026-01-14T05:30:00Z",
+          "creator": {
+            "id": "00000000-0000-4000-8002-000000000002",
+            "name": "Bob Builder"
+          },
+          "id": "00000000-0000-4000-8008-000000000002",
+          "title": "Uploader design notes",
+          "updated_at": "2026-01-14T05:30:00Z",
+          "url": "https://docs.example.com/uploader"
+        }
+      ],
+      "team": "ENG"
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "operationName": "IssueAttachments",
+        "query": "query IssueAttachments($id: String!, $first: Int!, $after: String) {\nissue(id: $id) { id identifier team { key } attachments(first: $first, after: $after) {\nnodes { id url title subtitle sourceType createdAt updatedAt creator { id name } } pageInfo { hasNextPage endCursor } } } }",
+        "variables": {
+          "first": 50,
+          "id": "ENG-1"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "List attachments of Linear issue ENG-1",
+  "targets": {
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

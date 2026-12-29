@@ -1,0 +1,17 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.message: is required"
+  },
+  "input": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "x.txt"
+  },
+  "op": "github.file.put@1",
+  "requests": []
+}

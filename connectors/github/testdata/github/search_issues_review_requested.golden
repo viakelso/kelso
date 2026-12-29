@@ -1,0 +1,48 @@
+{
+  "args": {
+    "fields": "full",
+    "involvement": "review-requested",
+    "state": "open",
+    "type": "pr"
+  },
+  "input": {
+    "fields": "full",
+    "involvement": "review-requested",
+    "state": "open",
+    "type": "pr"
+  },
+  "op": "github.search.issues@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "author": "kelso-other",
+          "body": "Inlines the critical CSS. @kelso-octo could you review?",
+          "comments": 0,
+          "id": 8800102,
+          "kind": "pr",
+          "labels": [],
+          "number": 2,
+          "repo": "kelso-test/site",
+          "state": "open",
+          "title": "Speed up the landing page",
+          "updated_at": "2026-01-15T09:30:00Z",
+          "url": "https://github.com/kelso-test/site/pull/2"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/search/issues?order=desc&per_page=30&q=review-requested%3A%40me+is%3Apr+is%3Aopen&sort=updated"
+    }
+  ],
+  "summary": "Search GitHub issues and pull requests (review-requested) of work"
+}

@@ -1,0 +1,60 @@
+{
+  "args": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "iid": 999,
+    "on": "issue",
+    "project": 42
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "404 Issue Not Found",
+    "status": 404
+  },
+  "input": {
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "iid": 999,
+    "on": "issue",
+    "project": 42
+  },
+  "op": "gitlab.upload.create@1",
+  "preview": {
+    "risk_notes": [
+      "Anyone who has the upload's link and can see the project can download it.",
+      "The comment is visible to everyone who can see the issue; GitLab notifies its participants."
+    ],
+    "text": "Upload a file to project 42: \"report.txt\" (26 bytes, text/plain)\nand post it in a comment on issue #999 of project 42"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=report.txt; name=file\r\nContent-Type: text/plain\r\n\r\nnightly report: all green\n\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/form-data; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://gitlab.com/api/v4/projects/42/uploads"
+    },
+    {
+      "body": {
+        "body": "[report.txt](/uploads/060cebf5c54390c18a6d7a0a46cfb3fd/report.txt)"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 404,
+      "url": "https://gitlab.com/api/v4/projects/42/issues/999/notes"
+    }
+  ],
+  "summary": "Upload a file to GitLab project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

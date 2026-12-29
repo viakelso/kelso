@@ -1,0 +1,61 @@
+{
+  "args": {
+    "body": "Draft with a photo.",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "subject": "Photos",
+    "to": [
+      "Ann <ann@example.com>"
+    ]
+  },
+  "input": {
+    "body": "Draft with a photo.",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "subject": "Photos",
+    "to": [
+      "Ann <ann@example.com>"
+    ]
+  },
+  "op": "google.draft.attach.create@1",
+  "outputs": [
+    {
+      "id": "r5107new",
+      "thread_id": "td5107",
+      "version": "md5107"
+    }
+  ],
+  "preview": {
+    "after": "From: work\nTo: ann@example.com (Ann)\nSubject: Photos\n\nDraft with a photo.",
+    "risk_notes": [
+      "Saves a draft in this mailbox only: nothing is sent, and sending it is google.draft.send, decided on its own."
+    ],
+    "text": "From: work\nTo: ann@example.com (Ann)\nSubject: Photos\n\nDraft with a photo.\nAttachment: \"photo.png\" (16 bytes, image/png)"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"message\":{}}\r\n--kelso-BOUNDARY\r\nContent-Type: message/rfc822\r\n\r\nTo: \"Ann\" <ann@example.com>\r\nSubject: Photos\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"kelso-BOUNDARY\"\r\n\r\n--kelso-BOUNDARY\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\nRHJhZnQgd2l0aCBhIHBob3RvLg==\r\n--kelso-BOUNDARY\r\nContent-Type: image/png; name=photo.png\r\nContent-Disposition: attachment; filename=photo.png\r\nContent-Transfer-Encoding: base64\r\n\r\n<file 02a3e298f1533f62 base64_mime>\r\n--kelso-BOUNDARY--\r\n\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/related; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts?uploadType=multipart"
+    }
+  ],
+  "summary": "Save a mail draft with attachments in work to Ann <ann@example.com> cc – bcc –: \"Photos\"",
+  "targets": {
+    "recipient": [
+      "ann@example.com"
+    ],
+    "to": [
+      "ann@example.com"
+    ]
+  }
+}

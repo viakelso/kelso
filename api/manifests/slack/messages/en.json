@@ -1,0 +1,114 @@
+{
+  "slack.auth.get": {
+    "label": "See the connected account",
+    "description": "Read the Slack account the connection signs in as."
+  },
+  "slack.channel.get": {
+    "label": "Read channels",
+    "description": "List channels and read their details."
+  },
+  "slack.channel.list": {
+    "label": "Read channels",
+    "description": "List channels and read their details."
+  },
+  "slack.conversation.mark": {
+    "label": "Mark messages read",
+    "description": "Mark a channel or conversation read up to a message."
+  },
+  "slack.dm.get": {
+    "label": "Find direct conversations",
+    "description": "Find the direct conversation with a user, without opening one."
+  },
+  "slack.dm.message.list": {
+    "label": "Read messages",
+    "description": "Read and search messages, threads and direct messages."
+  },
+  "slack.dm.message.post": {
+    "label": "Send direct messages",
+    "description": "Post a direct message to a user, in your conversation with them."
+  },
+  "slack.dm.open": {
+    "label": "Open direct conversations",
+    "description": "Open or resume a direct conversation with a user; nothing is sent."
+  },
+  "slack.draft.create": {
+    "label": "Save drafts",
+    "description": "Save a message as a draft, scheduled far ahead; kelso renews it before Slack would post it."
+  },
+  "slack.draft.delete": {
+    "label": "Delete drafts",
+    "description": "Delete a draft; nothing reaches anyone."
+  },
+  "slack.draft.get": {
+    "label": "Read drafts",
+    "description": "List and read your drafts and scheduled messages, and when each would post."
+  },
+  "slack.draft.list": {
+    "label": "Read drafts",
+    "description": "List and read your drafts and scheduled messages, and when each would post."
+  },
+  "slack.draft.renew": {
+    "label": "Renew drafts",
+    "description": "Replace a draft with a copy scheduled further ahead; nothing is sent."
+  },
+  "slack.draft.send": {
+    "label": "Send drafts",
+    "description": "Send a draft to its conversation now."
+  },
+  "slack.file.download": {
+    "label": "Download files",
+    "description": "Read and download the files shared in Slack."
+  },
+  "slack.file.info": {
+    "label": "Download files",
+    "description": "Read and download the files shared in Slack."
+  },
+  "slack.file.upload": {
+    "label": "Share files",
+    "description": "Upload a staged file and share it in a conversation."
+  },
+  "slack.files.upload": {
+    "label": "Share several files",
+    "description": "Share several files you staged together in a conversation, as one message."
+  },
+  "slack.message.list": {
+    "label": "Read messages",
+    "description": "Read and search messages, threads and direct messages."
+  },
+  "slack.message.post": {
+    "label": "Post messages",
+    "description": "Post a message in a channel, thread or direct message."
+  },
+  "slack.message.update": {
+    "label": "Edit own messages",
+    "description": "Edit a message the account posted; others see the change."
+  },
+  "slack.reaction.add": {
+    "label": "React to messages",
+    "description": "Add or remove the account's emoji reactions."
+  },
+  "slack.reaction.list": {
+    "label": "Read reactions",
+    "description": "List the messages the account reacted to."
+  },
+  "slack.reaction.remove": {
+    "label": "React to messages",
+    "description": "Add or remove the account's emoji reactions."
+  },
+  "slack.search.messages": {
+    "label": "Read messages",
+    "description": "Read and search messages, threads and direct messages."
+  },
+  "slack.thread.get": {
+    "label": "Read messages",
+    "description": "Read and search messages, threads and direct messages."
+  },
+  "slack.user.get": {
+    "label": "Read people",
+    "description": "List the workspace's people and read their profiles."
+  },
+  "slack.user.list": {
+    "label": "Read people",
+    "description": "List the workspace's people and read their profiles."
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "args": {
+    "body": "x",
+    "commit_id": "1111111111111111111111111111111111111111",
+    "event": "COMMENT",
+    "name": "site",
+    "number": 2,
+    "owner": "kelso-test"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "service",
+    "message": "the pull request's head is no longer the pinned sha"
+  },
+  "input": {
+    "body": "x",
+    "commit_id": "1111111111111111111111111111111111111111",
+    "event": "COMMENT",
+    "name": "site",
+    "number": 2,
+    "owner": "kelso-test"
+  },
+  "op": "github.pull.review.create@1",
+  "preview": {
+    "after": "x",
+    "risk_notes": [
+      "Visible to everyone who can read the repository; GitHub notifies the author and the reviewers.",
+      "Will be refused: the pull request's head is no longer the pinned sha (now: head 444444444444)."
+    ],
+    "text": "Comment in a review of pull request kelso-test/site#2 at head 111111111111\nTitle (the author's text): \"Speed up the landing page\"\nFrom: branch \"fast-landing\" into \"main\"\nAuthor: kelso-other\nSize: 0 commits, 0 files changed, +0 −0\nAuto-merge: on"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/pulls/2"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/pulls/2"
+    }
+  ],
+  "summary": "COMMENT on pull request kelso-test/site#2 at 1111111111111111111111111111111111111111",
+  "targets": {
+    "commit_id": [
+      "1111111111111111111111111111111111111111"
+    ],
+    "event": [
+      "COMMENT"
+    ],
+    "name": [
+      "site"
+    ],
+    "number": [
+      "2"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/site"
+    ],
+    "repo_id": [
+      "7710002"
+    ]
+  }
+}

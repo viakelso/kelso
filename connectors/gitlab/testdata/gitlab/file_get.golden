@@ -1,0 +1,33 @@
+{
+  "args": {
+    "path": "docs/guide.md",
+    "project": 42
+  },
+  "input": {
+    "path": "docs/guide.md",
+    "project": 42
+  },
+  "op": "gitlab.file.get@1",
+  "outputs": [
+    {
+      "blob_id": "3ef0beed2dcb8155d31456644554bbf75dba98ca",
+      "mode": "100644",
+      "name": "guide.md",
+      "path": "docs/guide.md",
+      "project_id": 42
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/repository/tree?page=1&path=docs&per_page=100"
+    }
+  ],
+  "summary": "Read file docs/guide.md of project 42",
+  "targets": {
+    "project": [
+      "42"
+    ]
+  }
+}

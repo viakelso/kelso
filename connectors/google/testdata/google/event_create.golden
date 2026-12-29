@@ -1,0 +1,120 @@
+{
+  "args": {
+    "attendees": [
+      "Ann <ann@example.com>",
+      "bob@example.com",
+      "ANN@example.com"
+    ],
+    "calendar": "primary",
+    "description": "Bring numbers.",
+    "end": "2026-01-22T11:00:00+01:00",
+    "location": "Room 4021",
+    "start": "2026-01-22T10:00:00+01:00",
+    "summary": "Planning",
+    "time_zone": "Europe/Berlin"
+  },
+  "input": {
+    "attendees": [
+      "Ann <ann@example.com>",
+      "bob@example.com",
+      "ANN@example.com"
+    ],
+    "calendar": "primary",
+    "description": "Bring numbers.",
+    "end": "2026-01-22T11:00:00+01:00",
+    "location": "Room 4021",
+    "start": "2026-01-22T10:00:00+01:00",
+    "summary": "Planning",
+    "time_zone": "Europe/Berlin"
+  },
+  "op": "google.calendar.event.create@1",
+  "outputs": [
+    {
+      "attendees": [
+        {
+          "email": "ann@example.com",
+          "name": "Ann",
+          "response": "needs_action"
+        },
+        {
+          "email": "bob@example.com",
+          "response": "needs_action"
+        }
+      ],
+      "created": "2026-01-15T09:30:00Z",
+      "description": "Bring numbers.",
+      "end": {
+        "date_time": "2026-01-22T11:00:00+01:00",
+        "time_zone": "Europe/Berlin"
+      },
+      "etag": "\"3180000000000007\"",
+      "id": "evnew7",
+      "link": "https://www.google.com/calendar/event?eid=evnew7",
+      "location": "Room 4021",
+      "organizer": {
+        "email": "alice.tester@example.com",
+        "self": true
+      },
+      "start": {
+        "date_time": "2026-01-22T10:00:00+01:00",
+        "time_zone": "Europe/Berlin"
+      },
+      "status": "confirmed",
+      "summary": "Planning",
+      "updated": "2026-01-15T09:30:00Z"
+    }
+  ],
+  "preview": {
+    "after": "Calendar: alice.tester@example.com\nTitle: Planning\nWhen: 2026-01-22T10:00:00+01:00 to 2026-01-22T11:00:00+01:00\nWhere: Room 4021\nAttendees: ann@example.com (Ann), bob@example.com\n\nBring numbers.",
+    "risk_notes": [
+      "Mails invitations to 2 attendee(s) as this account; sent mail can't be recalled."
+    ],
+    "text": "Calendar: alice.tester@example.com\nTitle: Planning\nWhen: 2026-01-22T10:00:00+01:00 to 2026-01-22T11:00:00+01:00\nWhere: Room 4021\nAttendees: ann@example.com (Ann), bob@example.com\n\nBring numbers."
+  },
+  "requests": [
+    {
+      "body": {
+        "attendees": [
+          {
+            "displayName": "Ann",
+            "email": "ann@example.com"
+          },
+          {
+            "email": "bob@example.com"
+          }
+        ],
+        "description": "Bring numbers.",
+        "end": {
+          "dateTime": "2026-01-22T11:00:00+01:00",
+          "timeZone": "Europe/Berlin"
+        },
+        "location": "Room 4021",
+        "start": {
+          "dateTime": "2026-01-22T10:00:00+01:00",
+          "timeZone": "Europe/Berlin"
+        },
+        "summary": "Planning"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://www.googleapis.com/calendar/v3/calendars/alice.tester@example.com/events?sendUpdates=all"
+    }
+  ],
+  "summary": "Create event \"Planning\" in calendar primary of work from 2026-01-22T10:00:00+01:00 to 2026-01-22T11:00:00+01:00 with Ann <ann@example.com>, bob@example.com, ANN@example.com",
+  "targets": {
+    "attendee": [
+      "ann@example.com",
+      "bob@example.com"
+    ],
+    "attendees": [
+      "ann@example.com",
+      "bob@example.com"
+    ],
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

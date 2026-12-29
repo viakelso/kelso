@@ -1,0 +1,40 @@
+{
+  "args": {
+    "name": "nope",
+    "owner": "kelso-test"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Not Found",
+    "status": 404
+  },
+  "input": {
+    "name": "nope",
+    "owner": "kelso-test"
+  },
+  "op": "github.repo.get@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 404,
+      "url": "https://api.github.com/repos/kelso-test/nope"
+    }
+  ],
+  "summary": "Read repository kelso-test/nope",
+  "targets": {
+    "name": [
+      "nope"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/nope"
+    ]
+  }
+}

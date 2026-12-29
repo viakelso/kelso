@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.involvement: must be one of assignee, author"
+  },
+  "input": {
+    "involvement": "reviewer"
+  },
+  "op": "gitlab.issue.list@1",
+  "requests": []
+}

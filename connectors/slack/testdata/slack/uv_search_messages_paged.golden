@@ -1,0 +1,56 @@
+{
+  "args": {
+    "limit": 1,
+    "text": "the"
+  },
+  "input": {
+    "limit": 1,
+    "text": "the"
+  },
+  "op": "slack.search.messages@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "channel": "G0KELSOMPM",
+          "permalink": "https://kelso-test.slack.com/archives/G0KELSOMPM/p1768469800000800",
+          "text": "deploy notes are in the doc",
+          "time": "2026-01-15T09:36:40Z",
+          "ts": "1768469800.000800",
+          "user": "U0OUTSIDER"
+        }
+      ],
+      "next": "kc1.AW1hcms6MftqBzF-BpZiq9ZNc5jCJ17mTk9zEmeCuqwt49_lFeio",
+      "total": 3
+    },
+    {
+      "complete": false,
+      "items": [
+        {
+          "channel": "D0KELSODM1",
+          "permalink": "https://kelso-test.slack.com/archives/D0KELSODM1/p1768469700000600",
+          "text": "hey, can you review the budget draft today?",
+          "time": "2026-01-15T09:35:00Z",
+          "ts": "1768469700.000600",
+          "user": "U0OUTSIDER"
+        }
+      ],
+      "next": "kc1.AW1hcms6Mmoe_WFrYU0YGAgQir1A9jxYHV9voYJZpZ0BCiG9ljq9",
+      "total": 3
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/search.messages?count=1&cursor=%2A&highlight=false&query=the&sort=timestamp&sort_dir=desc"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/search.messages?count=1&cursor=mark%3A1&highlight=false&query=the&sort=timestamp&sort_dir=desc"
+    }
+  ],
+  "summary": "Search Slack messages for \"the\""
+}

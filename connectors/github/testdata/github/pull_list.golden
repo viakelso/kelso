@@ -1,0 +1,54 @@
+{
+  "args": {
+    "name": "widgets",
+    "owner": "kelso-test"
+  },
+  "input": {
+    "name": "widgets",
+    "owner": "kelso-test"
+  },
+  "op": "github.pull.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "author": "kelso-octo",
+          "base_ref": "main",
+          "draft": false,
+          "head_ref": "retry",
+          "head_sha": "1111111111111111111111111111111111111111",
+          "id": 8820003,
+          "number": 3,
+          "repo": "kelso-test/widgets",
+          "state": "open",
+          "title": "Add retry to the uploader",
+          "updated_at": "2026-01-15T09:30:00Z"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/pulls?per_page=30"
+    }
+  ],
+  "summary": "List pull requests of kelso-test/widgets",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

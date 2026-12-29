@@ -1,0 +1,48 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000001",
+    "message": "/away is a command, posted as text"
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000001",
+    "message": "/away is a command, posted as text"
+  },
+  "op": "mattermost.post.create@1",
+  "outputs": [
+    {
+      "channel_id": "kelsochan00000000000000001",
+      "created_at": "2026-01-15T09:30:00Z",
+      "id": "kelsonew000000000000000103",
+      "message": "/away is a command, posted as text",
+      "updated_at": "2026-01-15T09:30:00Z",
+      "user_id": "kelsouser00000000000000001"
+    }
+  ],
+  "preview": {
+    "after": "/away is a command, posted as text",
+    "risk_notes": [
+      "Visible to every member of the channel; Mattermost notifies the people it mentions."
+    ],
+    "text": "Post in channel kelsochan00000000000000001"
+  },
+  "requests": [
+    {
+      "body": {
+        "channel_id": "kelsochan00000000000000001",
+        "message": "/away is a command, posted as text"
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://chat.mattermost.test/api/v4/posts"
+    }
+  ],
+  "summary": "Post in Mattermost channel kelsochan00000000000000001: \"/away is a command, posted as text\"",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000001"
+    ]
+  }
+}

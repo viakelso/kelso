@@ -1,0 +1,75 @@
+{
+  "args": {
+    "issue_type": "10001",
+    "project": "10000",
+    "summary": "Document the retry header"
+  },
+  "input": {
+    "issue_type": "10001",
+    "project": "10000",
+    "summary": "Document the retry header"
+  },
+  "op": "atlassian.jira.issue.create@1",
+  "outputs": [
+    {
+      "issue_id": "10109",
+      "key": "KEL-7",
+      "project_id": "10000",
+      "url": "https://jira.kelso.test/browse/KEL-7"
+    }
+  ],
+  "preview": {
+    "after": "Document the retry header",
+    "risk_notes": [
+      "Visible to everyone who can browse the project (on a service desk project, customers may too); Jira notifies the assignee and whoever the project's notification scheme names."
+    ],
+    "text": "New issue in project KEL \"Kelso Board\" (10000)\nType: \"Task\" (10001)"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/project/10000"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/project/10000"
+    },
+    {
+      "body": {
+        "fields": {
+          "issuetype": {
+            "id": "10001"
+          },
+          "project": {
+            "id": "10000"
+          },
+          "summary": "Document the retry header"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://jira.kelso.test/rest/api/2/issue"
+    }
+  ],
+  "summary": "Create a Jira issue in project 10000: \"Document the retry header\"",
+  "targets": {
+    "issue_type": [
+      "10001"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

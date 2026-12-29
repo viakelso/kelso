@@ -1,0 +1,1993 @@
+[
+  {
+    "id": "telegram.bot.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "joins_groups": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "reads_all_group_messages": {
+          "type": "boolean"
+        },
+        "username": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "username",
+        "reads_all_group_messages",
+        "joins_groups"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read the Telegram bot of {connection}",
+    "version": 1
+  },
+  {
+    "id": "telegram.bot.membership.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "At most this many changes (1 to 100; 0 or absent is 100).",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "by": {
+                "additionalProperties": false,
+                "properties": {
+                  "bot": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "chat": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              },
+              "date": {
+                "type": "string"
+              },
+              "in": {
+                "type": "boolean"
+              },
+              "new": {
+                "type": "string"
+              },
+              "old": {
+                "type": "string"
+              },
+              "update_id": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "update_id",
+              "chat",
+              "date",
+              "old",
+              "new",
+              "in"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Peek at the pending chat membership changes of Telegram bot {connection}",
+    "version": 1
+  },
+  {
+    "id": "telegram.chat.admin.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "chat_id": {
+          "description": "The chat's numeric id: a user's id for a private chat, a negative id for a group, -100… for a supergroup or channel. A @username is not accepted.",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "chat_id"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "chat": {
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "anonymous": {
+                "type": "boolean"
+              },
+              "can_edit_posts": {
+                "type": "boolean"
+              },
+              "can_post": {
+                "type": "boolean"
+              },
+              "custom_title": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "user": {
+                "additionalProperties": false,
+                "properties": {
+                  "bot": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "user",
+              "status"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "chat",
+        "items"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List the administrators of Telegram chat {chat_id}",
+    "version": 1
+  },
+  {
+    "id": "telegram.chat.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "chat_id": {
+          "description": "The chat's numeric id: a user's id for a private chat, a negative id for a group, -100… for a supergroup or channel. A @username is not accepted.",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "chat_id"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "forum": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read Telegram chat {chat_id}",
+    "version": 1
+  },
+  {
+    "id": "telegram.chat.membership.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "chat_id": {
+          "description": "The chat's numeric id: a user's id for a private chat, a negative id for a group, -100… for a supergroup or channel. A @username is not accepted.",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "chat_id"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "bot_id": {
+          "type": "integer"
+        },
+        "can_edit_posts": {
+          "type": "boolean"
+        },
+        "chat": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "chat",
+        "bot_id",
+        "status",
+        "can_edit_posts"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read the bot's membership in Telegram chat {chat_id}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "telegram.document.send",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "caption": {
+          "description": "A caption shown under the file, plain text, up to 1024 characters.",
+          "maxLength": 1024,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "chat_id": {
+          "description": "The chat's numeric id: a user's id for a private chat, a negative id for a group, -100… for a supergroup or channel. A @username is not accepted.",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "file": {
+          "additionalProperties": false,
+          "description": "The file to upload, staged first: {\"stage\": \"stg_…\"}. The CLI stages file@=path (or file@=- for stdin) itself.",
+          "properties": {
+            "sha256": {
+              "description": "The staged file's SHA-256 (lower-case hex). Optional: kelso fills it from the stage, and refuses a different one.",
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "stage": {
+              "description": "A staged file: the stage id that kelso file stage or POST /v1/stages answered (stg_…).",
+              "pattern": "^stg_[a-z2-7]{26}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "stage"
+          ],
+          "type": "object",
+          "x-kelso": [
+            "stage"
+          ]
+        }
+      },
+      "required": [
+        "chat_id",
+        "file"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "chat": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "username": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
+        "date": {
+          "type": "string"
+        },
+        "edit_date": {
+          "type": "string"
+        },
+        "file": {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "additionalProperties": {},
+              "type": "object"
+            },
+            "op": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "args"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "from": {
+          "additionalProperties": false,
+          "properties": {
+            "bot": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "username": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "media": {
+          "type": "string"
+        },
+        "media_group_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "integer"
+        },
+        "new_chat_title": {
+          "type": "string"
+        },
+        "reply_to": {
+          "type": "integer"
+        },
+        "sender_chat": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "username": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "service": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "integer"
+        },
+        "unchanged": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "message_id",
+        "chat"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Send a file to Telegram chat {chat_id}",
+    "version": 1
+  },
+  {
+    "id": "telegram.file.download",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "deliver": {
+          "description": "How to return the file: metadata (default) answers name, size and type only; inline returns small text files screened; handle returns a short-lived URL to fetch the bytes.",
+          "enum": [
+            "metadata",
+            "inline",
+            "handle"
+          ],
+          "type": "string"
+        },
+        "file_id": {
+          "description": "The file's file_id, as a message's photo, document, audio, video or voice names it. Ids are per bot.",
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "file_name": {
+          "description": "The file's name, as the message's file reference names it (a document's file_name). Without it the download is named after Telegram's storage path (file_3.pdf).",
+          "maxLength": 255,
+          "type": "string"
+        }
+      },
+      "required": [
+        "file_id"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "type": "string"
+            },
+            "deliver": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "fallback": {
+              "type": "string"
+            },
+            "handle": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "screened": {
+              "type": "boolean"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "deliver"
+          ],
+          "type": "object"
+        },
+        "file": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "item": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "id"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "size": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "target": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "file",
+        "content"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Download Telegram file {file_id}",
+    "version": 1
+  },
+  {
+    "id": "telegram.file.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "file_id": {
+          "description": "The file's file_id, as a message's photo, document, audio, video or voice names it. Ids are per bot.",
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "file_name": {
+          "description": "The file's name, as the message's file reference names it (a document's file_name); echoed as file_name. getFile has no name: without it only the storage path (file_3.pdf) names the file.",
+          "maxLength": 255,
+          "type": "string"
+        }
+      },
+      "required": [
+        "file_id"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "file_id": {
+          "type": "string"
+        },
+        "file_name": {
+          "type": "string"
+        },
+        "file_path": {
+          "type": "string"
+        },
+        "file_size": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "file_unique_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file_id",
+        "file_unique_id"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read Telegram file {file_id}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "telegram.media.group.send",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "as": {
+          "description": "How the files go: media (default: as photos and videos when every file is a JPEG or PNG image of at most 10 MB or an MP4 video, which Telegram re-encodes; as documents otherwise) or document (every file as a document, kept byte for byte).",
+          "enum": [
+            "media",
+            "document"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "caption": {
+          "description": "A caption shown under the album, plain text, up to 1024 characters.",
+          "maxLength": 1024,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "chat_id": {
+          "description": "The chat's numeric id: a user's id for a private chat, a negative id for a group, -100… for a supergroup or channel. A @username is not accepted.",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "files": {
+          "description": "The files to upload, each staged first: [{\"stage\": \"stg_…\"}, …]. The CLI stages files@=path once per file itself.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "sha256": {
+                "description": "The staged file's SHA-256 (lower-case hex). Optional: kelso fills it from the stage, and refuses a different one.",
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "stage": {
+                "description": "A staged file: the stage id that kelso file stage or POST /v1/stages answered (stg_…).",
+                "pattern": "^stg_[a-z2-7]{26}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "stage"
+            ],
+            "type": "object"
+          },
+          "minItems": 1,
+          "type": "array",
+          "x-kelso": [
+            "stage"
+          ]
+        }
+      },
+      "required": [
+        "chat_id",
+        "files"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "messages": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "chat": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              },
+              "date": {
+                "type": "string"
+              },
+              "edit_date": {
+                "type": "string"
+              },
+              "file": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "additionalProperties": {},
+                    "type": "object"
+                  },
+                  "op": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "args"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "from": {
+                "additionalProperties": false,
+                "properties": {
+                  "bot": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "media": {
+                "type": "string"
+              },
+              "media_group_id": {
+                "type": "string"
+              },
+              "message_id": {
+                "type": "integer"
+              },
+              "new_chat_title": {
+                "type": "string"
+              },
+              "reply_to": {
+                "type": "integer"
+              },
+              "sender_chat": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "service": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "text": {
+                "type": "string"
+              },
+              "thread_id": {
+                "type": "integer"
+              },
+              "unchanged": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "message_id",
+              "chat"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "messages"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Send files to Telegram chat {chat_id} as an album",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "telegram.message.react",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "chat_id": {
+          "description": "The chat's numeric id: a user's id for a private chat, a negative id for a group, -100… for a supergroup or channel. A @username is not accepted.",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "emoji": {
+          "description": "One of the emoji Telegram accepts as a reaction (👍, ❤, 🔥, 🎉, 👀, …). Empty removes the bot's reaction. A bot has at most one reaction per message; a new one replaces it.",
+          "maxLength": 32,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "message_id": {
+          "description": "The message's id within the chat.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "chat_id",
+        "message_id"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "chat": {
+          "type": "integer"
+        },
+        "emoji": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "chat",
+        "message_id"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "React {emoji} to message {message_id} in Telegram chat {chat_id}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "telegram.message.reply",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "chat_id": {
+          "description": "The chat's numeric id: a user's id for a private chat, a negative id for a group, -100… for a supergroup or channel. A @username is not accepted.",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "message_id": {
+          "description": "The message's id within the chat.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "text": {
+          "description": "The message, as plain text (no Markdown or HTML). A word that starts with / is refused (Telegram makes it a tappable bot command), and so is a t.me link with ?start= or a tg:// link. @names notify their users.",
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "chat_id",
+        "message_id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "chat": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "username": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
+        "date": {
+          "type": "string"
+        },
+        "edit_date": {
+          "type": "string"
+        },
+        "file": {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "additionalProperties": {},
+              "type": "object"
+            },
+            "op": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "args"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "from": {
+          "additionalProperties": false,
+          "properties": {
+            "bot": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "username": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "media": {
+          "type": "string"
+        },
+        "media_group_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "integer"
+        },
+        "new_chat_title": {
+          "type": "string"
+        },
+        "reply_to": {
+          "type": "integer"
+        },
+        "sender_chat": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "username": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "service": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "integer"
+        },
+        "unchanged": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "message_id",
+        "chat"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Reply to message {message_id} in Telegram chat {chat_id}: \"{text|trim:60}\"",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "telegram.message.send",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "chat_id": {
+          "description": "The chat's numeric id: a user's id for a private chat, a negative id for a group, -100… for a supergroup or channel. A @username is not accepted.",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "text": {
+          "description": "The message, as plain text (no Markdown or HTML). A word that starts with / is refused (Telegram makes it a tappable bot command), and so is a t.me link with ?start= or a tg:// link. @names notify their users.",
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "chat_id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "chat": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "username": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
+        "date": {
+          "type": "string"
+        },
+        "edit_date": {
+          "type": "string"
+        },
+        "file": {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "additionalProperties": {},
+              "type": "object"
+            },
+            "op": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "args"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "from": {
+          "additionalProperties": false,
+          "properties": {
+            "bot": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "username": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "media": {
+          "type": "string"
+        },
+        "media_group_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "integer"
+        },
+        "new_chat_title": {
+          "type": "string"
+        },
+        "reply_to": {
+          "type": "integer"
+        },
+        "sender_chat": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "username": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "service": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "integer"
+        },
+        "unchanged": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "message_id",
+        "chat"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Send a message to Telegram chat {chat_id}: \"{text|trim:60}\"",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "telegram.message.update",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "chat_id": {
+          "description": "The chat's numeric id: a user's id for a private chat, a negative id for a group, -100… for a supergroup or channel. A @username is not accepted.",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "message_id": {
+          "description": "The message's id within the chat.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "text": {
+          "description": "The message, as plain text (no Markdown or HTML). A word that starts with / is refused (Telegram makes it a tappable bot command), and so is a t.me link with ?start= or a tg:// link. @names notify their users.",
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "chat_id",
+        "message_id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "chat": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "username": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
+        "date": {
+          "type": "string"
+        },
+        "edit_date": {
+          "type": "string"
+        },
+        "file": {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "additionalProperties": {},
+              "type": "object"
+            },
+            "op": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "args"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "from": {
+          "additionalProperties": false,
+          "properties": {
+            "bot": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "username": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "media": {
+          "type": "string"
+        },
+        "media_group_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "integer"
+        },
+        "new_chat_title": {
+          "type": "string"
+        },
+        "reply_to": {
+          "type": "integer"
+        },
+        "sender_chat": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "username": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "service": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "integer"
+        },
+        "unchanged": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "message_id",
+        "chat"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Edit message {message_id} in Telegram chat {chat_id} to \"{text|trim:60}\"",
+    "version": 1
+  },
+  {
+    "id": "telegram.update.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "chat_id": {
+          "description": "The chat's numeric id: a user's id for a private chat, a negative id for a group, -100… for a supergroup or channel. A @username is not accepted.",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "limit": {
+          "description": "At most this many of the chat's updates (1 to 100; 0 or absent is 100).",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "chat_id"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "chat": {
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "chat": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "message": {
+                "additionalProperties": false,
+                "properties": {
+                  "date": {
+                    "type": "string"
+                  },
+                  "edit_date": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "args": {
+                        "additionalProperties": {},
+                        "type": "object"
+                      },
+                      "op": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "op",
+                      "args"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "from": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bot": {
+                        "type": "boolean"
+                      },
+                      "id": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "username": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "media": {
+                    "type": "string"
+                  },
+                  "media_group_id": {
+                    "type": "string"
+                  },
+                  "message_id": {
+                    "type": "integer"
+                  },
+                  "new_chat_title": {
+                    "type": "string"
+                  },
+                  "reply_to": {
+                    "type": "integer"
+                  },
+                  "sender_chat": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string"
+                      },
+                      "username": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "service": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "thread_id": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "message_id"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "reaction": {
+                "additionalProperties": false,
+                "properties": {
+                  "actor_chat": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string"
+                      },
+                      "username": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "date": {
+                    "type": "string"
+                  },
+                  "message_id": {
+                    "type": "integer"
+                  },
+                  "new": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "old": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "truncated": {
+                    "additionalProperties": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+                    "type": "object"
+                  },
+                  "user": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bot": {
+                        "type": "boolean"
+                      },
+                      "id": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "username": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "message_id",
+                  "date",
+                  "old",
+                  "new"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "update_id": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "update_id",
+              "kind",
+              "chat"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "chat",
+        "items"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Peek at the pending updates of Telegram chat {chat_id}",
+    "version": 1
+  }
+]

@@ -1,0 +1,375 @@
+// Package state holds the broker-local trust state and decides every change to it (06 Broker-local state and the
+// trust boundary): connection records with their resolved fences, ceilings and account pins, the broker settings
+// with the creation cap, the account index, and the hash-chained change log.
+//
+// Changes come from two sources. Over the tunnel the gateway may create a connection whose fence takes no config
+// (its ceiling clipped to the creation cap), narrow records and settings, and put credentials subject to the
+// account pin and the account index (Apply, CommitCredential). The broker's local operator may do anything
+// (the Local* methods). Every change, applied or refused, is appended to the change log, and every outcome is queued
+// for the next StateReport.
+//
+// The package does no network I/O. The identity probe that learns a credential's account id is a Prober supplied by
+// the caller (the broker's outbound package).
+package state
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base32"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/hpke"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// Change sources (ChangeLogEntry.source).
+const (
+	SourceTunnel = "tunnel"
+	SourceLocal  = "local"
+)
+
+// DefaultMaxInflight is the broker-wide in-flight cap written at join (06 Ceiling).
+const DefaultMaxInflight = 32
+
+// Limits on held state. Excess is refused, never silently dropped.
+const (
+	// PendingTTL is how long a CREDENTIAL proposal waits for the grant that names it.
+	PendingTTL = 10 * time.Minute
+	// MaxPending bounds the CREDENTIAL proposals waiting for their grant.
+	MaxPending = 256
+	// MaxQueuedOutcomes bounds the outcomes waiting for the next StateReport; the oldest are dropped first (the
+	// change log keeps them all).
+	MaxQueuedOutcomes = 4096
+)
+
+// ChangeError is a refused change with its ChangeOutcome code (brokerlocal.Code*), or a grant refusal code for
+// credential actions. Reason is structural and never contains secrets or object content.
+type ChangeError struct {
+	Code   string
+	Reason string
+	Err    error // an underlying sentinel such as store.ErrVersionConflict, or nil
+}
+
+// Unwrap returns the underlying sentinel.
+func (e *ChangeError) Unwrap() error { return e.Err }
+
+func (e *ChangeError) Error() string {
+	if e.Reason == "" {
+		return "state: refused: " + e.Code
+	}
+	return "state: refused: " + e.Code + ": " + e.Reason
+}
+
+func refuse(code, reason string) *ChangeError { return &ChangeError{Code: code, Reason: reason} }
+
+// Code returns the ChangeError code of err, or "" for other errors.
+func Code(err error) string {
+	var ce *ChangeError
+	if errors.As(err, &ce) {
+		return ce.Code
+	}
+	return ""
+}
+
+// ReasonOf returns a change error's reason for people, or the error's text.
+func ReasonOf(err error) string {
+	var ce *ChangeError
+	if errors.As(err, &ce) && ce.Reason != "" {
+		return ce.Reason
+	}
+	return err.Error()
+}
+
+// Unreachable is the error of a probe that couldn't reach the connection's server: Target is the endpoint as the
+// fence names it (submission://smtp.example.com:465) and Cause how it failed (no address, connection refused,
+// connect timeout, no answer). Both come from the connection's config and the broker's own dial, never from a
+// service's answer, so the refusal may name them: the owner learns it is the network, not the credential.
+type Unreachable struct {
+	Target string
+	Cause  string
+}
+
+func (u *Unreachable) Error() string { return u.Target + ": " + u.Cause }
+
+// UnreachableHint ends an endpoint_unreachable refusal's reason: what the owner checks.
+const UnreachableHint = "; check the host, the port and the broker host's network"
+
+// probeRefusal is the refusal of a failed identity probe: endpoint_unreachable naming the endpoint when the probe
+// couldn't reach the server, else account_probe_failed.
+func probeRefusal(err error) *ChangeError {
+	if u, ok := errors.AsType[*Unreachable](err); ok {
+		return refuse(brokerlocal.CodeEndpointUnreachable, u.Error()+UnreachableHint)
+	}
+	return refuse(brokerlocal.CodeAccountProbeFailed, "")
+}
+
+// Account is what an identity probe learned about a credential (06 Identity probe).
+type Account struct {
+	ID    string // compared with the pin; joined with ":" when the manifest names several pointers
+	Label string // display only; never compared
+	// Kind is "person" or "bot" when the manifest declares how to tell (account.kind), else empty; display and the
+	// gateway's choice of account for an op's actors, never compared with the pin.
+	Kind string
+	// Context is where the account is (Slack's workspace), display only.
+	Context string
+	// Admin reports that the account administers the service (a Mattermost system admin; account.admin): a
+	// warning shown on the connection, never compared with the pin and never a refusal.
+	Admin bool
+}
+
+// ProbeRequest is one identity probe: a request inside the connection's fence, sent with the new credential.
+type ProbeRequest struct {
+	Record   brokerlocal.ConnectionRecord
+	Manifest manifest.Manifest
+	Slot     string
+	Kind     string // store.KindToken or store.KindOAuth2
+	Secret   []byte
+	Scopes   []string
+	// Stream is set when Slot is a socket-mode stream's own slot (SocketSlot): an app-level token, which names no
+	// account. The probe is then the stream's connect call, and a success reports no account.
+	Stream *manifest.Stream
+}
+
+// SocketSlot returns the socket-mode stream whose own credential slot (not the default one) is slot (23 Near real
+// time: Slack's app-level token in the stream slot). Such a token belongs to the service app, not to an account:
+// the identity probe can't run with it (Slack's auth.test answers for another identity, or not at all), so the
+// slot is checked with the stream's connect call and binds no account. What it streams is still the pinned
+// account's: the socket's hello names the app (one stream per app per broker), and every message passes the
+// target filter against the sources' canonical arguments, whose workspace comes from the pin.
+func SocketSlot(m manifest.Manifest, slot string) (manifest.Stream, bool) {
+	return manifest.SocketSlot(m, slot)
+}
+
+// Prober runs identity probes. Probes are broker-internal: no grant, not subject to the ceiling's access level, and
+// they never leave the record's fence. Any failure (network, 401, unexpected shape) is an error.
+type Prober interface {
+	Probe(ctx context.Context, req ProbeRequest) (Account, error)
+}
+
+// Renewer returns a slot's OAuth credential renewed first when its access token is about to expire (the OAuth
+// manager's Prepare). A *RenewRefused error means the service's token endpoint refused the renewal.
+type Renewer func(ctx context.Context, con, slot string) (store.Credential, error)
+
+// RenewRefused is the error of a renewal the service's token endpoint refused, with the refusal code to report:
+// grant.RefusalOAuthRefreshRejected (the refresh token expired or was revoked) or grant.RefusalOAuthClientRejected
+// (the app's client id or secret). Err is the token request's error; it carries no token.
+type RenewRefused struct {
+	Code string
+	Err  error
+}
+
+func (e *RenewRefused) Error() string {
+	return "state: the service refused to renew the credential: " + e.Code
+}
+func (e *RenewRefused) Unwrap() error { return e.Err }
+
+// Config configures New.
+type Config struct {
+	Store     *store.Store
+	Manifests *Manifests
+	Workspace string // the broker's workspace ("wsp_…")
+	BrokerID  string // the broker's id ("brk_…")
+	// Sealing opens HPKE blobs sealed to the broker's X25519 sealing key (06 Putting a credential in).
+	Sealing hpke.Opener
+	Prober  Prober
+	// Signer is the broker identity key (key id = BrokerID); it signs change log checkpoints.
+	Signer    grant.Signer
+	ChangeLog ChangeLogOptions
+	Now       func() time.Time
+	// Sources keeps source records; optional. Without it SOURCE proposals are refused
+	// "unsupported" and the state digest covers no sources.
+	Sources SourceStore
+}
+
+// State is the broker-local state. It is safe for concurrent use; changes are serialised.
+type State struct {
+	st        *store.Store
+	ms        *Manifests
+	workspace string
+	broker    string
+	sealing   hpke.Opener
+	prober    Prober
+	now       func() time.Time
+	chain     *store.Chain
+	sources   SourceStore
+
+	mu       sync.Mutex // serialises changes (but no network call) and guards the fields below
+	pending  map[string]pendingCredential
+	outcomes []*brokerv1.ChangeOutcome
+
+	offer *brokerlocal.ApproverSet // Welcome.approvers of the current gateway session, never pinned by itself
+
+	gwFileProtocol atomic.Uint32 // Welcome.file_protocol of the current gateway session (local.go)
+
+	renewer atomic.Pointer[Renewer] // renews OAuth credentials before a check probes them (SetRenewer)
+
+	refMu      sync.Mutex // guards the refusal log budget
+	refSeen    map[string]time.Time
+	refBucket  bucket
+	suppressed uint64
+}
+
+// bucket is a token bucket: rate tokens a second up to burst.
+type bucket struct {
+	rate, burst float64
+	tokens      float64
+	last        time.Time
+}
+
+func (b *bucket) take(now time.Time) bool {
+	if b.last.IsZero() {
+		b.tokens = b.burst
+	} else if dt := now.Sub(b.last).Seconds(); dt > 0 {
+		b.tokens = min(b.burst, b.tokens+dt*b.rate)
+	}
+	b.last = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+type pendingCredential struct {
+	con     string
+	slot    string
+	sealed  []byte
+	expires time.Time
+}
+
+// New returns the state over an opened store. A store without broker settings gets the defaults that `kelso-broker
+// join` writes (the default creation cap, max_inflight 32), recorded in the change log as a local change.
+func New(_ context.Context, c Config) (*State, error) {
+	if c.Store == nil || c.Manifests == nil || c.Workspace == "" || c.BrokerID == "" || c.Prober == nil || c.Signer == nil {
+		return nil, errors.New("state: store, manifests, workspace, broker id, prober and identity signer are required")
+	}
+	if c.Signer.KeyID() != c.BrokerID {
+		return nil, errors.New("state: identity signer is not this broker")
+	}
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	chain, err := store.NewChain(c.Store, ChangeLogSpec(c.ChangeLog), c.Signer, c.Now)
+	if err != nil {
+		return nil, err
+	}
+	s := &State{st: c.Store, ms: c.Manifests, workspace: c.Workspace, broker: c.BrokerID, sealing: c.Sealing,
+		prober: c.Prober, now: c.Now, chain: chain, sources: c.Sources, pending: map[string]pendingCredential{},
+		refSeen: map[string]time.Time{}, refBucket: bucket{rate: RefusalLogRate, burst: RefusalLogBurst}}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err = s.update(func(tx *store.Tx) error {
+		if _, ok, err := tx.Settings(); err != nil || ok {
+			return err
+		}
+		def := brokerlocal.BrokerSettings{V: brokerlocal.Version, CreationCap: brokerlocal.DefaultCreationCap(),
+			MaxInflight: DefaultMaxInflight}
+		if err := tx.PutSettings(def); err != nil {
+			return err
+		}
+		d, err := brokerlocal.SettingsDigest(def)
+		if err != nil {
+			return err
+		}
+		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindSettings,
+			ID: brokerlocal.SettingsID, NewDigest: d.SHA256[:], Outcome: brokerlocal.OutcomeAppliedLocally})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("state: initialise settings: %w", err)
+	}
+	return s, nil
+}
+
+// Store returns the underlying store.
+func (s *State) Store() *store.Store { return s.st }
+
+// Manifests returns the manifests the broker enforces.
+func (s *State) Manifests() *Manifests { return s.ms }
+
+// Record returns a connection record.
+func (s *State) Record(id string) (brokerlocal.ConnectionRecord, bool, error) {
+	var r brokerlocal.ConnectionRecord
+	var ok bool
+	err := s.st.View(func(tx *store.Tx) error {
+		var err error
+		r, ok, err = tx.Record(id)
+		return err
+	})
+	return r, ok, err
+}
+
+// Records returns every connection record, sorted by id.
+func (s *State) Records() ([]brokerlocal.ConnectionRecord, error) {
+	var out []brokerlocal.ConnectionRecord
+	err := s.st.View(func(tx *store.Tx) error {
+		var err error
+		out, err = tx.Records()
+		return err
+	})
+	return out, err
+}
+
+// Settings returns the broker settings.
+func (s *State) Settings() (brokerlocal.BrokerSettings, error) {
+	var st brokerlocal.BrokerSettings
+	err := s.st.View(func(tx *store.Tx) error {
+		var ok bool
+		var err error
+		st, ok, err = tx.Settings()
+		if err == nil && !ok {
+			err = fmt.Errorf("%w: broker settings", store.ErrNotFound)
+		}
+		return err
+	})
+	return st, err
+}
+
+// newConnectionID returns a fresh "con_" id: 16 random bytes in lower-case base32, the gateway's id shape.
+func newConnectionID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails (Go 1.24+)
+	return "con_" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b[:]))
+}
+
+// queue adds an outcome for the next StateReport. Callers hold s.mu.
+func (s *State) queue(o *brokerv1.ChangeOutcome) {
+	if len(s.outcomes) >= MaxQueuedOutcomes {
+		s.outcomes = s.outcomes[1:]
+	}
+	s.outcomes = append(s.outcomes, o)
+}
+
+// grantRefusal maps a change code to the grant refusal code an ExecResult carries for a credential action.
+func grantRefusal(err error) string {
+	switch Code(err) {
+	case brokerlocal.CodeAccountMismatch:
+		return grant.RefusalAccountMismatch
+	case brokerlocal.CodeAccountPinnedElsewhere:
+		return grant.RefusalAccountPinnedElsewhere
+	case brokerlocal.CodeAccountProbeFailed:
+		return grant.RefusalAccountProbeFailed
+	case brokerlocal.CodeEndpointUnreachable:
+		return grant.RefusalEndpointUnreachable
+	case brokerlocal.CodeSealMismatch:
+		return grant.RefusalSealMismatch
+	case brokerlocal.CodeAppSecretLocalOnly:
+		return grant.RefusalLocalOnly
+	case grant.RefusalChangeRequired, grant.RefusalStoreUnavailable, grant.RefusalConnectionUnknown,
+		grant.RefusalRequestMismatch:
+		return Code(err)
+	}
+	return grant.RefusalStoreUnavailable
+}
+
+// SetRenewer installs the OAuth renewer Check uses (the OAuth manager is built after the state). Without one, Check
+// probes an OAuth credential as stored.
+func (s *State) SetRenewer(r Renewer) { s.renewer.Store(&r) }

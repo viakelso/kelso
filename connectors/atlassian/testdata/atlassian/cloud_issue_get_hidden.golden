@@ -1,0 +1,36 @@
+{
+  "args": {
+    "issue": "10106",
+    "project": "10002"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Issue does not exist or you do not have permission to see it.",
+    "status": 404
+  },
+  "input": {
+    "issue": "10106",
+    "project": "10002"
+  },
+  "op": "atlassian.jira.issue.get@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 404,
+      "url": "https://kelso-test.atlassian.net/rest/api/2/issue/10106?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent"
+    }
+  ],
+  "summary": "Read Jira issue 10106 in project 10002",
+  "targets": {
+    "issue": [
+      "10106"
+    ],
+    "project": [
+      "10002"
+    ]
+  }
+}

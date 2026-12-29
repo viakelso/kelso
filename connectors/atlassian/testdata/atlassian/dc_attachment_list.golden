@@ -1,0 +1,61 @@
+{
+  "args": {
+    "issue": "10101",
+    "project": "10000"
+  },
+  "input": {
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.attachment.list@1",
+  "outputs": [
+    {
+      "issue_id": "10101",
+      "issue_key": "KEL-1",
+      "items": [
+        {
+          "author": {
+            "id": "bob",
+            "name": "Bob Other"
+          },
+          "created": "2026-01-14T10:00:00.000+0000",
+          "id": "30001",
+          "name": "notes.txt",
+          "size": 43,
+          "type": "text/plain"
+        },
+        {
+          "author": {
+            "id": "alice",
+            "name": "Alice Tester"
+          },
+          "created": "2026-01-14T10:00:00.000+0000",
+          "id": "30002",
+          "name": "report.pdf",
+          "size": 29,
+          "type": "application/pdf"
+        }
+      ],
+      "project_id": "10000"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/issue/10101?fields=attachment%2Cproject"
+    }
+  ],
+  "summary": "List the attachments of Jira issue 10101 in project 10000",
+  "targets": {
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

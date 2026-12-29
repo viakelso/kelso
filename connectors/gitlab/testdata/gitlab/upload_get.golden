@@ -1,0 +1,40 @@
+{
+  "args": {
+    "filename": "design.pdf",
+    "project": 42,
+    "secret": "0123456789abcdef0123456789abcdef"
+  },
+  "input": {
+    "filename": "design.pdf",
+    "project": 42,
+    "secret": "0123456789abcdef0123456789abcdef"
+  },
+  "op": "gitlab.upload.get@1",
+  "outputs": [
+    {
+      "filename": "design.pdf",
+      "project_id": 42,
+      "secret": "0123456789abcdef0123456789abcdef",
+      "type": "application/pdf"
+    }
+  ],
+  "requests": [
+    {
+      "method": "HEAD",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/uploads/0123456789abcdef0123456789abcdef/design.pdf"
+    }
+  ],
+  "summary": "Read upload design.pdf of project 42",
+  "targets": {
+    "filename": [
+      "design.pdf"
+    ],
+    "project": [
+      "42"
+    ],
+    "secret": [
+      "0123456789abcdef0123456789abcdef"
+    ]
+  }
+}

@@ -1,0 +1,60 @@
+# The independent rebuild (docs/design/17-engineering-standards.md, Release): every release run's build is rebuilt from
+# its tag on other infrastructure (an arm64 runner; the release builds on amd64) with scripts/release/build-verify.sh,
+# which compares every digest and fails on any difference. It runs after each release run, or by hand for a given run.
+# Nothing is published.
+#
+# Actions are pinned by commit (the tag is in the comment); Go, Node and pnpm come from build-toolchain.sh, checked
+# against the SHA-256 pins in scripts/release/build.env. The job reads the repository and the release run's artifact,
+# nothing else, and only for a release run started by a tag push. No cache is used. The arm64 runner is other hardware
+# on the same provider: a stop-gap for a rebuild on different infrastructure.
+name: rebuild
+
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The release tag to rebuild (vX.Y.Z[-pre])
+        required: true
+        type: string
+      run_id:
+        description: The release workflow run whose artifact is compared
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  rebuild:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    env:
+      VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.event.workflow_run.head_branch }}
+      RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.run_id || github.event.workflow_run.id }}
+    steps:
+      - name: Check the inputs
+        run: |
+          set -euo pipefail
+          [[ $VERSION =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a release tag: $VERSION" >&2; exit 1; }
+          [[ $RUN_ID =~ ^[0-9]+$ ]] || { echo "not a run id: $RUN_ID" >&2; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ env.VERSION }}
+          fetch-depth: 0
+      - name: Install the pinned toolchain, checked by SHA-256 (scripts/release/build.env)
+        run: scripts/release/build-toolchain.sh "$RUNNER_TEMP/toolchain" >>"$GITHUB_PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: reference
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+      - name: Rebuild and compare every digest
+        run: scripts/release/build-verify.sh "$VERSION" reference

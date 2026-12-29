@@ -1,0 +1,46 @@
+{
+  "args": {
+    "fields": {
+      "Assignee": [
+        "00000000-0000-4000-8000-0000000000ff"
+      ],
+      "Name": "x"
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "page": "7a5c0000-0000-4000-8000-000000000001"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.fields.Assignee: no user 00000000-0000-4000-8000-0000000000ff the integration can see (notion.user.get)"
+  },
+  "input": {
+    "fields": {
+      "Assignee": [
+        "00000000-0000-4000-8000-0000000000ff"
+      ],
+      "Name": "x"
+    },
+    "if_updated_at": "2026-01-15T09:30:00.000Z",
+    "page": "7a5c0000-0000-4000-8000-000000000001"
+  },
+  "op": "notion.page.update@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.notion.com/v1/pages/7a5c0000-0000-4000-8000-000000000001"
+    },
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://api.notion.com/v1/users/00000000-0000-4000-8000-0000000000ff"
+    }
+  ],
+  "summary": "Update properties of Notion page 7a5c0000-0000-4000-8000-000000000001 (if unchanged since 2026-01-15T09:30:00.000Z)",
+  "targets": {
+    "page": [
+      "7a5c0000-0000-4000-8000-000000000001"
+    ]
+  }
+}

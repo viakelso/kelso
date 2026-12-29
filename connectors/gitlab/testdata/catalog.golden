@@ -1,0 +1,5999 @@
+[
+  {
+    "id": "gitlab.file.download",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "deliver": {
+          "description": "How to return the file: metadata (default) answers name, size and type only; inline returns small text files screened; handle returns a short-lived URL to fetch the bytes.",
+          "enum": [
+            "metadata",
+            "inline",
+            "handle"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "description": "The file's path in the repository, relative to its root (docs/guide.md).",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "ref": {
+          "description": "A branch or tag name of the project (not a commit sha); the project's default branch when absent.",
+          "maxLength": 255,
+          "pattern": "^[^\\s\\x00-\\x1f\\x7f~^:?*\\[\\\\]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "path"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "type": "string"
+            },
+            "deliver": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "fallback": {
+              "type": "string"
+            },
+            "handle": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "screened": {
+              "type": "boolean"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "deliver"
+          ],
+          "type": "object"
+        },
+        "file": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "item": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "id"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "size": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "target": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "file",
+        "content"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Download file {path} of project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.file.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "The file's path in the repository, relative to its root (docs/guide.md).",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "ref": {
+          "description": "A branch or tag name of the project (not a commit sha); the project's default branch when absent.",
+          "maxLength": 255,
+          "pattern": "^[^\\s\\x00-\\x1f\\x7f~^:?*\\[\\\\]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "path"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "blob_id": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "path",
+        "name",
+        "blob_id"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read file {path} of project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.file.put",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "description": "The branch to commit to (start_branch creates it).",
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "file": {
+          "additionalProperties": false,
+          "description": "The file to upload, staged first: {\"stage\": \"stg_…\"}. The CLI stages file@=path (or file@=- for stdin) itself.",
+          "properties": {
+            "sha256": {
+              "description": "The staged file's SHA-256 (lower-case hex). Optional: kelso fills it from the stage, and refuses a different one.",
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "stage": {
+              "description": "A staged file: the stage id that kelso file stage or POST /v1/stages answered (stg_…).",
+              "pattern": "^stg_[a-z2-7]{26}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "stage"
+          ],
+          "type": "object",
+          "x-kelso": [
+            "stage"
+          ]
+        },
+        "message": {
+          "description": "The commit message.",
+          "maxLength": 65536,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "path": {
+          "description": "The file's path in the repository, with / between directories (no leading /).",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "replace": {
+          "description": "Replace an existing file (update); without it the file must not exist yet (create).",
+          "type": "boolean",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "start_branch": {
+          "description": "Create branch from this branch first (GitLab refuses an existing branch).",
+          "maxLength": 255,
+          "type": "string",
+          "x-kelso": [
+            "free_text"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "path",
+        "branch",
+        "message",
+        "file"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "web_url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "path",
+        "branch",
+        "commit"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Commit a file to GitLab project {project}: {path}: \"{message|trim:60}\"",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.issue.assignees.update",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignee_ids": {
+          "description": "Numeric user ids of the new assignees, at most the connection's max_items; they replace the current ones. An empty list unassigns everyone.",
+          "items": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "type": "array",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid",
+        "assignee_ids"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "confidential": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "due_date": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "milestone": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "iid": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "iid",
+            "title"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "moved_to_id": {
+          "type": "integer"
+        },
+        "notes": {
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "iid",
+        "project_id",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "assignees",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "Set the assignees of issue #{iid} of GitLab project {project} to {assignee_ids}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.issue.children.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "iid": {
+                "type": "integer"
+              },
+              "project_id": {
+                "type": "integer"
+              },
+              "state": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "iid",
+              "project_id",
+              "title",
+              "state",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        },
+        "progress": {
+          "additionalProperties": false,
+          "description": "Counts of the child items when this page holds them all: total, completed (closed) and percent_completed.",
+          "properties": {
+            "completed": {
+              "type": "integer"
+            },
+            "percent_completed": {
+              "type": "integer"
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "completed",
+            "percent_completed"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "project": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project",
+        "iid",
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List child items of issue #{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.issue.close",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "confidential": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "due_date": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "milestone": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "iid": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "iid",
+            "title"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "moved_to_id": {
+          "type": "integer"
+        },
+        "notes": {
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "iid",
+        "project_id",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "assignees",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "Close issue #{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.issue.create",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignee_ids": {
+          "description": "Numeric user ids to assign, members of the project (gitlab.project.member.list), at most the connection's max_items; GitLab notifies them. GitLab Free assigns only the first.",
+          "items": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "description": {
+          "description": "Issue text (Markdown). A line that starts with / is refused, as in a note: GitLab would run it as a quick action.",
+          "maxLength": 1048576,
+          "type": "string",
+          "x-kelso": [
+            "free_text"
+          ]
+        },
+        "labels": {
+          "description": "Labels to set (no commas or control characters), at most the connection's max_items. A label the project doesn't have is created.",
+          "items": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\x2C\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "type": "array",
+          "x-kelso": [
+            "free_text"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "title": {
+          "description": "Issue title.",
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "title"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "confidential": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "due_date": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "milestone": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "iid": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "iid",
+            "title"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "moved_to_id": {
+          "type": "integer"
+        },
+        "notes": {
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "iid",
+        "project_id",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "assignees",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Open an issue in GitLab project {project}: \"{title|trim:60}\"",
+    "version": 1
+  },
+  {
+    "id": "gitlab.issue.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "confidential": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "due_date": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "milestone": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "iid": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "iid",
+            "title"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "moved_to_id": {
+          "type": "integer"
+        },
+        "notes": {
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "iid",
+        "project_id",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "assignees",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read issue #{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.issue.labels.update",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "add": {
+          "description": "Labels to add (no commas or control characters), at most the connection's max_items. A label the project doesn't have is created.",
+          "items": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\x2C\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "type": "array",
+          "x-kelso": [
+            "free_text"
+          ]
+        },
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "remove": {
+          "description": "Labels to remove (no commas or control characters), at most the connection's max_items.",
+          "items": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\x2C\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "confidential": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "due_date": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "milestone": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "iid": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "iid",
+            "title"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "moved_to_id": {
+          "type": "integer"
+        },
+        "notes": {
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "iid",
+        "project_id",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "assignees",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "Change the labels of issue #{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.issue.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "involvement": {
+          "description": "Only issues the account is involved in: assignee (assigned to it) or author (it opened them). Required without a project.",
+          "enum": [
+            "assignee",
+            "author"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "labels": {
+          "description": "Only issues with all of these labels (no commas or control characters), at most the connection's max_items.",
+          "items": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\x2C\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "type": "array",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "order_by": {
+          "description": "Sort by created_at (default) or updated_at, newest first.",
+          "enum": [
+            "created_at",
+            "updated_at"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path). Without it, involvement lists across every project the account can see.",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "search": {
+          "description": "Only issues whose title or description contains this text.",
+          "maxLength": 200,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "state": {
+          "description": "opened (default), closed or all.",
+          "enum": [
+            "opened",
+            "closed",
+            "all"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "assignees": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "username"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "author": {
+                "type": "string"
+              },
+              "confidential": {
+                "type": "boolean"
+              },
+              "description": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "iid": {
+                "type": "integer"
+              },
+              "labels": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "notes": {
+                "type": "integer"
+              },
+              "project_id": {
+                "type": "integer"
+              },
+              "state": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "iid",
+              "project_id",
+              "title",
+              "state",
+              "author",
+              "labels",
+              "assignees",
+              "notes"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List GitLab issues (project {project}, involvement {involvement})",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.issue.note.create",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "description": "Note text (Markdown). A line that starts with / is refused: GitLab would run it as a quick action (close, label, merge, move…), which this op must not do; write the slash after other text or in inline code on a line that starts with something else.",
+          "maxLength": 100000,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "internal": {
+          "description": "An internal note, visible only to project members with at least the Reporter role.",
+          "type": "boolean",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid",
+        "body"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "internal": {
+          "type": "boolean"
+        },
+        "on": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "system": {
+          "type": "boolean"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "author",
+        "body",
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Comment on issue #{iid} of GitLab project {project}: \"{body|trim:60}\"",
+    "version": 1
+  },
+  {
+    "id": "gitlab.issue.note.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "sort": {
+          "description": "asc (default, oldest first) or desc.",
+          "enum": [
+            "asc",
+            "desc"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "iid": {
+                "type": "integer"
+              },
+              "internal": {
+                "type": "boolean"
+              },
+              "on": {
+                "type": "string"
+              },
+              "project_id": {
+                "type": "integer"
+              },
+              "system": {
+                "type": "boolean"
+              },
+              "updated_at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "author",
+              "body",
+              "project_id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List notes on issue #{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.issue.parent.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "iid": {
+          "type": "integer"
+        },
+        "parent": {
+          "additionalProperties": false,
+          "properties": {
+            "group_id": {
+              "type": "integer"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "iid": {
+              "type": "integer"
+            },
+            "project_id": {
+              "type": "integer"
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "iid",
+            "type"
+          ],
+          "type": "object"
+        },
+        "project": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project",
+        "iid",
+        "parent"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read the parent of issue #{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.issue.react",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "name": {
+          "description": "The emoji's name without colons, as GitLab names it: thumbsup, tada, eyes.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9_+-]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid",
+        "name"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "user"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "React :{name}: to issue #{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.issue.reopen",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "confidential": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "due_date": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "milestone": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "iid": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "iid",
+            "title"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "moved_to_id": {
+          "type": "integer"
+        },
+        "notes": {
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "iid",
+        "project_id",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "assignees",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "Reopen issue #{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.issue.update",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "additionalProperties": false,
+          "description": "The fields to set, by GitLab's names: title, description, due_date, labels, assignee_ids, state_event, milestone_id. A field left out is left alone; null clears it where it can be empty. Confidentiality is not set here: it changes who can read the issue.",
+          "properties": {
+            "assignee_ids": {
+              "description": "The issue's assignees: a list of numeric user ids, at most the connection's max_items. They replace the current ones; null or [] unassigns everyone."
+            },
+            "description": {
+              "description": "The description (Markdown): a string of at most 1048576 characters; null clears it. A line that starts with / is refused, as in a note: GitLab would run it as a quick action.",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "due_date": {
+              "description": "The due date, YYYY-MM-DD; null removes it."
+            },
+            "labels": {
+              "description": "The issue's labels: a list of names (no commas or control characters), at most the connection's max_items. They replace the current labels; null or [] removes them all. A label the project doesn't have is created.",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "milestone_id": {
+              "description": "The global id of one of the project's milestones (an issue read's milestone.id, gitlab.milestone.get); null removes the milestone. A group milestone is not set by this op."
+            },
+            "state_event": {
+              "description": "close or reopen. Can't be cleared."
+            },
+            "title": {
+              "description": "The title: a string of 1 to 255 characters. Can't be cleared.",
+              "x-kelso": [
+                "free_text"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "if_updated_at": {
+          "description": "The item's last-update time as you read it (its updated_at), required: the approval statement carries it, and the update is refused with conflict, nothing sent, if the item changed since (unless every field already has its value: then nothing is sent and the update succeeds).",
+          "format": "date-time",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid",
+        "fields",
+        "if_updated_at"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "issue": {
+          "additionalProperties": false,
+          "properties": {
+            "assignees": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "username"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "author": {
+              "type": "string"
+            },
+            "closed_at": {
+              "type": "string"
+            },
+            "confidential": {
+              "type": "boolean"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "due_date": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "iid": {
+              "type": "integer"
+            },
+            "labels": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "milestone": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "iid": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "iid",
+                "title"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "moved_to_id": {
+              "type": "integer"
+            },
+            "notes": {
+              "type": "integer"
+            },
+            "project_id": {
+              "type": "integer"
+            },
+            "state": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "updated_at": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "iid",
+            "project_id",
+            "title",
+            "state",
+            "author",
+            "labels",
+            "assignees",
+            "notes"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "issue",
+        "changed"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Update fields of issue #{iid} of GitLab project {project} (if unchanged since {if_updated_at})",
+    "version": 1
+  },
+  {
+    "id": "gitlab.milestone.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "milestone": {
+          "description": "The milestone's global id (an issue read's milestone.id), not its per-project iid.",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "milestone"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "due_date": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "iid",
+        "project_id",
+        "title",
+        "state"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read milestone {milestone} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.mr.approvals.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "approvals_left": {
+          "type": "integer"
+        },
+        "approvals_required": {
+          "type": "integer"
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "approved_by": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "user_can_approve": {
+          "type": "boolean"
+        },
+        "user_has_approved": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "project_id",
+        "iid",
+        "approved",
+        "approvals_required",
+        "approvals_left",
+        "approved_by",
+        "user_has_approved",
+        "user_can_approve"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read the approvals of merge request !{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward",
+      "irreversible"
+    ],
+    "id": "gitlab.mr.approve",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "sha": {
+          "description": "The head commit the approval or merge is for (40 or 64 hex digits, gitlab.mr.get's sha): refused if the head has moved.",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid",
+        "sha"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "approvals_left": {
+          "type": "integer"
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "user_has_approved": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "changed",
+        "user_has_approved",
+        "approved",
+        "approvals_left"
+      ],
+      "type": "object"
+    },
+    "risk": 4,
+    "summary": "Approve merge request !{iid} of GitLab project {project} at {sha}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.mr.assignees.update",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignee_ids": {
+          "description": "Numeric user ids of the new assignees, at most the connection's max_items; they replace the current ones. An empty list unassigns everyone.",
+          "items": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "type": "array",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid",
+        "assignee_ids"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "auto_merge": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "has_conflicts": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "head_pipeline": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "sha": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "sha"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "integer"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "merge_commit_sha": {
+          "type": "string"
+        },
+        "merge_status": {
+          "type": "string"
+        },
+        "merged_at": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "reviewers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "source_branch": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "target_branch": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "iid",
+        "project_id",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "source_branch",
+        "target_branch",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "Set the assignees of merge request !{iid} of GitLab project {project} to {assignee_ids}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.mr.close",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "auto_merge": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "has_conflicts": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "head_pipeline": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "sha": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "sha"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "integer"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "merge_commit_sha": {
+          "type": "string"
+        },
+        "merge_status": {
+          "type": "string"
+        },
+        "merged_at": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "reviewers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "source_branch": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "target_branch": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "iid",
+        "project_id",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "source_branch",
+        "target_branch",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "Close merge request !{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.mr.closing_issue.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "iid": {
+                "type": "integer"
+              },
+              "project_id": {
+                "type": "integer"
+              },
+              "state": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "iid",
+              "project_id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        },
+        "project": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project",
+        "iid",
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List issues closed by merge request !{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.mr.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "auto_merge": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "has_conflicts": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "head_pipeline": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "sha": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "sha"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "integer"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "merge_commit_sha": {
+          "type": "string"
+        },
+        "merge_status": {
+          "type": "string"
+        },
+        "merged_at": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "reviewers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "source_branch": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "target_branch": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "iid",
+        "project_id",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "source_branch",
+        "target_branch",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read merge request !{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.mr.labels.update",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "add": {
+          "description": "Labels to add (no commas or control characters), at most the connection's max_items. A label the project doesn't have is created.",
+          "items": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\x2C\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "type": "array",
+          "x-kelso": [
+            "free_text"
+          ]
+        },
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "remove": {
+          "description": "Labels to remove (no commas or control characters), at most the connection's max_items.",
+          "items": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\x2C\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "auto_merge": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "has_conflicts": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "head_pipeline": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "sha": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "sha"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "integer"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "merge_commit_sha": {
+          "type": "string"
+        },
+        "merge_status": {
+          "type": "string"
+        },
+        "merged_at": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "reviewers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "source_branch": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "target_branch": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "iid",
+        "project_id",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "source_branch",
+        "target_branch",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "Change the labels of merge request !{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.mr.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "description": "The connection's account (numeric user id), for involvement reviewer; filled from the connection when empty, and refused if it names another user.",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "involvement": {
+          "description": "Only merge requests the account is involved in: assignee, reviewer (its review is requested) or author. Required without a project.",
+          "enum": [
+            "assignee",
+            "reviewer",
+            "author"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "labels": {
+          "description": "Only merge requests with all of these labels (no commas or control characters), at most the connection's max_items.",
+          "items": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\x2C\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "type": "array",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "order_by": {
+          "description": "Sort by created_at (default) or updated_at, newest first.",
+          "enum": [
+            "created_at",
+            "updated_at"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path). Without it, involvement lists across every project the account can see.",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "search": {
+          "description": "Only merge requests whose title or description contains this text.",
+          "maxLength": 200,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "state": {
+          "description": "opened (default), closed, merged, locked or all.",
+          "enum": [
+            "opened",
+            "closed",
+            "merged",
+            "locked",
+            "all"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "assignees": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "username"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "author": {
+                "type": "string"
+              },
+              "auto_merge": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "description": {
+                "type": "string"
+              },
+              "draft": {
+                "type": "boolean"
+              },
+              "has_conflicts": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "id": {
+                "type": "integer"
+              },
+              "iid": {
+                "type": "integer"
+              },
+              "labels": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "merge_status": {
+                "type": "string"
+              },
+              "notes": {
+                "type": "integer"
+              },
+              "project_id": {
+                "type": "integer"
+              },
+              "reviewers": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "username"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "sha": {
+                "type": "string"
+              },
+              "source_branch": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "target_branch": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "iid",
+              "project_id",
+              "title",
+              "state",
+              "author",
+              "labels",
+              "source_branch",
+              "target_branch",
+              "notes"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List GitLab merge requests (project {project}, involvement {involvement})",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward",
+      "irreversible"
+    ],
+    "id": "gitlab.mr.merge",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "sha": {
+          "description": "The head commit the approval or merge is for (40 or 64 hex digits, gitlab.mr.get's sha): refused if the head has moved.",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "squash": {
+          "description": "Squash the commits into one (if the project allows it).",
+          "type": "boolean",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid",
+        "sha"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "merge_commit_sha": {
+          "type": "string"
+        },
+        "merged": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "merged",
+        "changed"
+      ],
+      "type": "object"
+    },
+    "risk": 4,
+    "summary": "Merge merge request !{iid} of GitLab project {project} at {sha} (squash {squash})",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.mr.note.create",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "description": "Note text (Markdown). A line that starts with / is refused: GitLab would run it as a quick action (close, label, merge, move…), which this op must not do; write the slash after other text or in inline code on a line that starts with something else.",
+          "maxLength": 100000,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "internal": {
+          "description": "An internal note, visible only to project members with at least the Reporter role.",
+          "type": "boolean",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid",
+        "body"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "internal": {
+          "type": "boolean"
+        },
+        "on": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "system": {
+          "type": "boolean"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "author",
+        "body",
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Comment on merge request !{iid} of GitLab project {project}: \"{body|trim:60}\"",
+    "version": 1
+  },
+  {
+    "id": "gitlab.mr.note.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "sort": {
+          "description": "asc (default, oldest first) or desc.",
+          "enum": [
+            "asc",
+            "desc"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "iid": {
+                "type": "integer"
+              },
+              "internal": {
+                "type": "boolean"
+              },
+              "on": {
+                "type": "string"
+              },
+              "project_id": {
+                "type": "integer"
+              },
+              "system": {
+                "type": "boolean"
+              },
+              "updated_at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "author",
+              "body",
+              "project_id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List notes on merge request !{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.mr.pipeline.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "created_at": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "iid": {
+                "type": "integer"
+              },
+              "project_id": {
+                "type": "integer"
+              },
+              "ref": {
+                "type": "string"
+              },
+              "sha": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "project_id",
+              "status",
+              "sha"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List pipelines of merge request !{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.mr.react",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "name": {
+          "description": "The emoji's name without colons, as GitLab names it: thumbsup, tada, eyes.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9_+-]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid",
+        "name"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "user"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "React :{name}: to merge request !{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.mr.reopen",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "author": {
+          "type": "string"
+        },
+        "auto_merge": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "has_conflicts": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "head_pipeline": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "sha": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "sha"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "integer"
+        },
+        "iid": {
+          "type": "integer"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "merge_commit_sha": {
+          "type": "string"
+        },
+        "merge_status": {
+          "type": "string"
+        },
+        "merged_at": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "reviewers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "username"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "source_branch": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "target_branch": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "iid",
+        "project_id",
+        "title",
+        "state",
+        "author",
+        "labels",
+        "source_branch",
+        "target_branch",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "Reopen merge request !{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.mr.unapprove",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "iid": {
+          "description": "The issue's or merge request's number within the project (its iid, as in #12 or !12).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "iid"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "approvals_left": {
+          "type": "integer"
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "user_has_approved": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "changed",
+        "user_has_approved",
+        "approved",
+        "approvals_left"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "Withdraw the approval of merge request !{iid} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.note.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "note": {
+                "additionalProperties": false,
+                "properties": {
+                  "author": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "integer"
+                  },
+                  "iid": {
+                    "type": "integer"
+                  },
+                  "internal": {
+                    "type": "boolean"
+                  },
+                  "on": {
+                    "type": "string"
+                  },
+                  "project_id": {
+                    "type": "integer"
+                  },
+                  "system": {
+                    "type": "boolean"
+                  },
+                  "updated_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "author",
+                  "body",
+                  "project_id"
+                ],
+                "type": "object"
+              },
+              "project_id": {
+                "type": "integer"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "note",
+              "project_id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List recent notes in GitLab project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.pipeline.job.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "include_retried": {
+          "description": "Include the earlier runs of retried jobs (GitLab leaves them out by default).",
+          "type": "boolean",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pipeline": {
+          "description": "The pipeline's id, as its URL shows it (/-/pipelines/<id>), not its per-project iid.",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "status": {
+          "description": "Only jobs in these statuses (GitLab's scope), at most the connection's max_items.",
+          "items": {
+            "enum": [
+              "created",
+              "pending",
+              "running",
+              "failed",
+              "success",
+              "canceled",
+              "skipped",
+              "waiting_for_resource",
+              "manual"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "pipeline"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "allow_failure": {
+                "type": "boolean"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "duration": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "failure_reason": {
+                "type": "string"
+              },
+              "finished_at": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "pipeline_id": {
+                "type": "integer"
+              },
+              "project_id": {
+                "type": "integer"
+              },
+              "stage": {
+                "type": "string"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "pipeline_id",
+              "project_id",
+              "name",
+              "stage",
+              "status",
+              "allow_failure"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List jobs of pipeline {pipeline} of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.project.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "archived": {
+          "type": "boolean"
+        },
+        "default_branch": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "last_activity_at": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "visibility": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "name",
+        "visibility"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read GitLab project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.project.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "include_archived": {
+          "description": "Also list archived projects.",
+          "type": "boolean",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "search": {
+          "description": "Only projects whose name or path contains this text.",
+          "maxLength": 100,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "archived": {
+                "type": "boolean"
+              },
+              "default_branch": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "last_activity_at": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "visibility": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "path",
+              "name",
+              "visibility"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List GitLab projects of {connection}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.project.member.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "users": {
+          "description": "Only these user ids (GitLab's user_ids), at most the connection's max_items.",
+          "items": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "type": "array",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "access_level": {
+                "type": "integer"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "project_id": {
+                "type": "integer"
+              },
+              "state": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "project_id",
+              "username",
+              "access_level"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List members of GitLab project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.todo.done",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "todo": {
+          "description": "The to-do's id, as gitlab.todo.list returns it.",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "todo"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string"
+        },
+        "target": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "iid": {
+              "type": "integer"
+            },
+            "state": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "target_type": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "target_type",
+        "target",
+        "author",
+        "state",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "Mark the GitLab account's to-do {todo} as done",
+    "version": 1
+  },
+  {
+    "id": "gitlab.todo.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "Only to-dos raised by this action.",
+          "enum": [
+            "assigned",
+            "mentioned",
+            "build_failed",
+            "marked",
+            "approval_required",
+            "unmergeable",
+            "directly_addressed",
+            "merge_train_removed",
+            "review_requested",
+            "member_access_requested",
+            "review_submitted"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "fields": {
+          "description": "How much of each object to return: minimal, standard (default) or full.",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path). Without it, involvement lists across every project the account can see.",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "state": {
+          "description": "pending (default) or done.",
+          "enum": [
+            "pending",
+            "done"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "type": {
+          "description": "Only to-dos about this kind of item.",
+          "enum": [
+            "Issue",
+            "MergeRequest",
+            "Commit",
+            "Epic",
+            "DesignManagement::Design",
+            "AlertManagement::Alert"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "project_id": {
+                "type": "integer"
+              },
+              "state": {
+                "type": "string"
+              },
+              "target": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "iid": {
+                    "type": "integer"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "target_type": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "action",
+              "target_type",
+              "target",
+              "author",
+              "state",
+              "created_at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "List the GitLab account's to-dos (state {state}, project {project}, action {action})",
+    "version": 1
+  },
+  {
+    "effects": [
+      "outward"
+    ],
+    "id": "gitlab.upload.create",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "comment": {
+          "description": "Text of the comment before the file's link (Markdown; with on). A line starting with / is refused (quick actions).",
+          "maxLength": 1000000,
+          "type": "string",
+          "x-kelso": [
+            "free_text",
+            "summary"
+          ]
+        },
+        "file": {
+          "additionalProperties": false,
+          "description": "The file to upload, staged first: {\"stage\": \"stg_…\"}. The CLI stages file@=path (or file@=- for stdin) itself.",
+          "properties": {
+            "sha256": {
+              "description": "The staged file's SHA-256 (lower-case hex). Optional: kelso fills it from the stage, and refuses a different one.",
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "stage": {
+              "description": "A staged file: the stage id that kelso file stage or POST /v1/stages answered (stg_…).",
+              "pattern": "^stg_[a-z2-7]{26}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "stage"
+          ],
+          "type": "object",
+          "x-kelso": [
+            "stage"
+          ]
+        },
+        "iid": {
+          "description": "The issue's or merge request's iid (with on).",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "on": {
+          "description": "Post the file in a comment on an issue or a merge request: issue or merge_request (with iid). Without it the file is only uploaded and its Markdown returned.",
+          "enum": [
+            "issue",
+            "merge_request"
+          ],
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "file"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "full_path": {
+          "type": "string"
+        },
+        "markdown": {
+          "type": "string"
+        },
+        "note": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "iid": {
+              "type": "integer"
+            },
+            "internal": {
+              "type": "boolean"
+            },
+            "on": {
+              "type": "string"
+            },
+            "project_id": {
+              "type": "integer"
+            },
+            "system": {
+              "type": "boolean"
+            },
+            "updated_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "author",
+            "body",
+            "project_id"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "alt",
+        "url",
+        "markdown"
+      ],
+      "type": "object"
+    },
+    "risk": 3,
+    "summary": "Upload a file to GitLab project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.upload.download",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "deliver": {
+          "description": "How to return the file: metadata (default) answers name, size and type only; inline returns small text files screened; handle returns a short-lived URL to fetch the bytes.",
+          "enum": [
+            "metadata",
+            "inline",
+            "handle"
+          ],
+          "type": "string"
+        },
+        "filename": {
+          "description": "The upload's file name: the last part of its Markdown link, unescaped. A name that contains a percent sign can't be downloaded.",
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "secret": {
+          "description": "The upload's secret: the 32 hex digits after /uploads/ in its Markdown link.",
+          "maxLength": 32,
+          "minLength": 32,
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "secret",
+        "filename"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "type": "string"
+            },
+            "deliver": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "fallback": {
+              "type": "string"
+            },
+            "handle": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "screened": {
+              "type": "boolean"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "deliver"
+          ],
+          "type": "object"
+        },
+        "file": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "item": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "id"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "x-kelso": [
+                "free_text"
+              ]
+            },
+            "size": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "target": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "file",
+        "content"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Download upload {filename} of project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.upload.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "filename": {
+          "description": "The upload's file name: the last part of its Markdown link, unescaped. A name that contains a percent sign can't be downloaded.",
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "project": {
+          "description": "Numeric project id, as the project's overview page shows it (not its path).",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "secret": {
+          "description": "The upload's secret: the 32 hex digits after /uploads/ in its Markdown link.",
+          "maxLength": 32,
+          "minLength": 32,
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "secret",
+        "filename"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "filename": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "integer"
+        },
+        "secret": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "secret",
+        "filename"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read upload {filename} of project {project}",
+    "version": 1
+  },
+  {
+    "id": "gitlab.user.get",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "bot": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "username"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read the GitLab account of {connection}",
+    "version": 1
+  }
+]

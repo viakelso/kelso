@@ -1,0 +1,82 @@
+{
+  "args": {
+    "fields": {
+      "title": "x"
+    },
+    "if_updated_at": "2026-01-14T09:30:00Z",
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "service",
+    "message": "the item changed since if_updated_at; read it again"
+  },
+  "input": {
+    "fields": {
+      "title": "x"
+    },
+    "if_updated_at": "2026-01-14T09:30:00Z",
+    "name": "widgets",
+    "number": 1,
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.update@1",
+  "preview": {
+    "after": "title: \"x\"",
+    "before": "title: \"Crash on start with an empty config\"",
+    "risk_notes": [
+      "GitHub notifies the participants and new assignees.",
+      "Labels, assignments and state changes can start the repository's automation (workflows, bots)."
+    ],
+    "text": "Update kelso-test/widgets#1 \"Crash on start with an empty config\", as read at its update 2026-01-15T09:30:00Z; it changed since the caller read it (if_updated_at 2026-01-14T09:30:00Z), so the update will be refused unless every field already has its value"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues/1"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues/1"
+    }
+  ],
+  "summary": "Update fields of kelso-test/widgets#1 (if unchanged since 2026-01-14T09:30:00Z)",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "number": [
+      "1"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ],
+    "repo_id": [
+      "7710001"
+    ]
+  }
+}

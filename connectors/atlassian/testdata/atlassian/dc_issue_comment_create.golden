@@ -1,0 +1,72 @@
+{
+  "args": {
+    "body": "Fixed on main.\nPlease retest.",
+    "issue": "10101",
+    "project": "10000"
+  },
+  "input": {
+    "body": "Fixed on main.\nPlease retest.",
+    "issue": "10101",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.comment.create@1",
+  "outputs": [
+    {
+      "author": {
+        "id": "alice",
+        "name": "Alice Tester"
+      },
+      "body": "Fixed on main.\nPlease retest.",
+      "created": "2026-01-15T09:30:00.000+0000",
+      "id": "20001",
+      "updated": "2026-01-15T09:30:00.000+0000"
+    }
+  ],
+  "preview": {
+    "after": "Fixed on main.\nPlease retest.",
+    "risk_notes": [
+      "Visible to everyone who can browse the issue (on a service desk project, customers too); Jira notifies its watchers.",
+      "The body is wiki markup: [~…] mentions notify those users, and !https://…! images are fetched from that site by every viewer's browser."
+    ],
+    "text": "Comment on KEL-1 \"Crash on start when the config is empty\" (issue 10101 in project KEL, 10000)"
+  },
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/issue/10101?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://jira.kelso.test/rest/api/2/issue/10101?fields=summary%2Cdescription%2Cstatus%2Cissuetype%2Cpriority%2Clabels%2Cassignee%2Creporter%2Cproject%2Ccreated%2Cupdated%2Cresolution%2Cresolutiondate%2Ccomment%2Cduedate%2Csubtasks%2Cparent"
+    },
+    {
+      "body": {
+        "body": "Fixed on main.\nPlease retest."
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 201,
+      "url": "https://jira.kelso.test/rest/api/2/issue/10101/comment"
+    }
+  ],
+  "summary": "Comment on Jira issue 10101 in project 10000: \"Fixed on main. Please retest.\"",
+  "targets": {
+    "issue": [
+      "10101"
+    ],
+    "project": [
+      "10000"
+    ]
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "args": {
+    "issue": "ENG-99"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "entity not found",
+    "status": 200
+  },
+  "input": {
+    "issue": "ENG-99"
+  },
+  "op": "linear.issue.attachment.list@1",
+  "requests": [
+    {
+      "body": {
+        "operationName": "IssueAttachments",
+        "query": "query IssueAttachments($id: String!, $first: Int!, $after: String) {\nissue(id: $id) { id identifier team { key } attachments(first: $first, after: $after) {\nnodes { id url title subtitle sourceType createdAt updatedAt creator { id name } } pageInfo { hasNextPage endCursor } } } }",
+        "variables": {
+          "first": 50,
+          "id": "ENG-99"
+        }
+      },
+      "header": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.linear.app/graphql"
+    }
+  ],
+  "summary": "List attachments of Linear issue ENG-99",
+  "targets": {
+    "issue": [
+      "ENG-99"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

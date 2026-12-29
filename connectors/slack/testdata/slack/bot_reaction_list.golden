@@ -1,0 +1,18 @@
+{
+  "error": {
+    "class": "source_forbidden",
+    "kind": "service",
+    "message": "missing_scope (needed: reactions:read)",
+    "status": 200
+  },
+  "input": {},
+  "op": "slack.reaction.list@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/reactions.list?full=true&limit=50"
+    }
+  ],
+  "summary": "List Slack messages bot reacted to"
+}

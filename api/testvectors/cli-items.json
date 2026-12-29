@@ -1,0 +1,853 @@
+{
+  "description": "The item grammar of generated commands (24 Generated service commands; docs/design/36-contracts.md); the CLI's parser must pass every case. Each case names an input schema of `schemas`, the arguments after the op's verb (`kelso github issue create <argv>`), as one argv element each, and either the input object it sends or the error code (`usage` or `file_refused`, both exit 2). `files` are written into a fresh working directory, `stdin` is the process's stdin (not a terminal), and `${KELSO_CONFIG_DIR}` is the profile directory in use, holding its login files (config.json, tokens.json). `closest` is the key an unknown-key error must suggest. Integers are exact (json.Number): `big` keeps 12345678901234567890, which a float64 can't hold.",
+  "schemas": {
+    "issue_get": {
+      "type": "object",
+      "required": [
+        "owner",
+        "name",
+        "number"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "owner": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "fields": {
+          "type": "string",
+          "enum": [
+            "minimal",
+            "standard",
+            "full"
+          ]
+        }
+      }
+    },
+    "issue_create": {
+      "type": "object",
+      "required": [
+        "owner",
+        "name",
+        "title"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "owner": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "assignees": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "milestone": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "typed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "n": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "big": {
+          "type": "integer"
+        },
+        "ratio": {
+          "type": "number"
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "fields": {
+          "type": "object",
+          "properties": {
+            "priority": {
+              "type": "string"
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "owner": {
+              "type": "object",
+              "properties": {
+                "login": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "target": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "issue"
+              ],
+              "properties": {
+                "issue": {
+                  "type": "integer"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "pull"
+              ],
+              "properties": {
+                "pull": {
+                  "type": "integer"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "typed-by-schema",
+      "schema": "issue_get",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "number=412"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "number": 412
+      }
+    },
+    {
+      "name": "any-order",
+      "schema": "issue_get",
+      "argv": [
+        "number=412",
+        "name=api",
+        "owner=acme"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "number": 412
+      }
+    },
+    {
+      "name": "equals-in-value",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=a=b"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "a=b"
+      }
+    },
+    {
+      "name": "empty-string",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title="
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": ""
+      }
+    },
+    {
+      "name": "empty-for-integer",
+      "schema": "issue_get",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "number="
+      ],
+      "error": "usage"
+    },
+    {
+      "name": "leading-at-is-text",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "body=@octo please look"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "x",
+        "body": "@octo please look"
+      }
+    },
+    {
+      "name": "null-for-nullable",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "body=null"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "x",
+        "body": null
+      }
+    },
+    {
+      "name": "string-null-by-json",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "body:=\"null\""
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "x",
+        "body": "null"
+      }
+    },
+    {
+      "name": "null-word-for-non-nullable-string",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=null"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "null"
+      }
+    },
+    {
+      "name": "quotes-are-literal",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=say \"hi\""
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "say \"hi\""
+      }
+    },
+    {
+      "name": "repeated-keys-make-an-array",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "labels=bug",
+        "labels=p1"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "x",
+        "labels": [
+          "bug",
+          "p1"
+        ]
+      }
+    },
+    {
+      "name": "one-key-one-element",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "assignees=octo"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "x",
+        "assignees": [
+          "octo"
+        ]
+      }
+    },
+    {
+      "name": "no-comma-split",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "labels=needs, review"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "x",
+        "labels": [
+          "needs, review"
+        ]
+      }
+    },
+    {
+      "name": "array-item-json-list-refused",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "labels=[\"board\"]"
+      ],
+      "error": "usage"
+    },
+    {
+      "name": "array-item-json-object-refused",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "labels={\"a\":1}"
+      ],
+      "error": "usage"
+    },
+    {
+      "name": "array-item-bracket-text-is-text",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "labels=[WIP]"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "x",
+        "labels": [
+          "[WIP]"
+        ]
+      }
+    },
+    {
+      "name": "array-list-by-json",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "labels:=[\"board\"]"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "x",
+        "labels": [
+          "board"
+        ]
+      }
+    },
+    {
+      "name": "boolean",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "draft=true"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "x",
+        "draft": true
+      }
+    },
+    {
+      "name": "boolean-not-a-boolean",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "draft=yes"
+      ],
+      "error": "usage"
+    },
+    {
+      "name": "nullable-integer-null",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "milestone=null"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "x",
+        "milestone": null
+      }
+    },
+    {
+      "name": "nullable-integer",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "milestone=5"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "x",
+        "milestone": 5
+      }
+    },
+    {
+      "name": "integer-or-string-keeps-text",
+      "schema": "typed",
+      "argv": [
+        "id=007"
+      ],
+      "input": {
+        "id": "007"
+      }
+    },
+    {
+      "name": "big-integer-exact",
+      "schema": "typed",
+      "argv": [
+        "big=12345678901234567890"
+      ],
+      "input": {
+        "big": 12345678901234567890
+      }
+    },
+    {
+      "name": "integer-above-maximum",
+      "schema": "typed",
+      "argv": [
+        "n=11"
+      ],
+      "error": "usage"
+    },
+    {
+      "name": "integer-not-a-number",
+      "schema": "typed",
+      "argv": [
+        "n=abc"
+      ],
+      "error": "usage"
+    },
+    {
+      "name": "integer-fraction",
+      "schema": "typed",
+      "argv": [
+        "n=1.5"
+      ],
+      "error": "usage"
+    },
+    {
+      "name": "number",
+      "schema": "typed",
+      "argv": [
+        "ratio=0.5"
+      ],
+      "input": {
+        "ratio": 0.5
+      }
+    },
+    {
+      "name": "raw-json-forces-a-type",
+      "schema": "typed",
+      "argv": [
+        "n:=3"
+      ],
+      "input": {
+        "n": 3
+      }
+    },
+    {
+      "name": "raw-json-object",
+      "schema": "typed",
+      "argv": [
+        "fields:={\"priority\":\"P1\"}"
+      ],
+      "input": {
+        "fields": {
+          "priority": "P1"
+        }
+      }
+    },
+    {
+      "name": "nested-keys",
+      "schema": "typed",
+      "argv": [
+        "meta.owner.login=octo",
+        "meta.owner.id=7"
+      ],
+      "input": {
+        "meta": {
+          "owner": {
+            "login": "octo",
+            "id": 7
+          }
+        }
+      }
+    },
+    {
+      "name": "array-of-objects-by-json",
+      "schema": "typed",
+      "argv": [
+        "rows:=[{\"a\":1}]"
+      ],
+      "input": {
+        "rows": [
+          {
+            "a": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "array-of-objects-needs-json",
+      "schema": "typed",
+      "argv": [
+        "rows=x"
+      ],
+      "error": "usage"
+    },
+    {
+      "name": "object-needs-json",
+      "schema": "typed",
+      "argv": [
+        "fields=P1"
+      ],
+      "error": "usage"
+    },
+    {
+      "name": "one-of-needs-json",
+      "schema": "typed",
+      "argv": [
+        "target=4"
+      ],
+      "error": "usage"
+    },
+    {
+      "name": "one-of-by-json",
+      "schema": "typed",
+      "argv": [
+        "target:={\"issue\":4}"
+      ],
+      "input": {
+        "target": {
+          "issue": 4
+        }
+      }
+    },
+    {
+      "name": "repeated-integers",
+      "schema": "typed",
+      "argv": [
+        "tags=1",
+        "tags=2"
+      ],
+      "input": {
+        "tags": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "name": "bad-json",
+      "schema": "typed",
+      "argv": [
+        "fields:={priority:P1}"
+      ],
+      "error": "usage"
+    },
+    {
+      "name": "file-text",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "body@=body.md"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "x",
+        "body": "Fixed in #415\n"
+      },
+      "files": {
+        "body.md": "Fixed in #415\n"
+      }
+    },
+    {
+      "name": "stdin-text",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "body@=-"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "title": "x",
+        "body": "from stdin\n"
+      },
+      "stdin": "from stdin\n"
+    },
+    {
+      "name": "file-json",
+      "schema": "typed",
+      "argv": [
+        "fields:@=f.json"
+      ],
+      "input": {
+        "fields": {
+          "priority": "P2"
+        }
+      },
+      "files": {
+        "f.json": "{\"priority\":\"P2\"}\n"
+      }
+    },
+    {
+      "name": "missing-file",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "body@=missing.md"
+      ],
+      "error": "usage"
+    },
+    {
+      "name": "stdin-twice",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title@=-",
+        "body@=-"
+      ],
+      "error": "usage",
+      "stdin": "x"
+    },
+    {
+      "name": "stdin-and-input-stdin",
+      "schema": "issue_create",
+      "argv": [
+        "--input",
+        "-",
+        "body@=-"
+      ],
+      "error": "usage",
+      "stdin": "{}"
+    },
+    {
+      "name": "item-and-flag",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "--title",
+        "y"
+      ],
+      "error": "usage"
+    },
+    {
+      "name": "unknown-key",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "titel=x"
+      ],
+      "error": "usage",
+      "closest": "title"
+    },
+    {
+      "name": "empty-key",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "=x"
+      ],
+      "error": "usage"
+    },
+    {
+      "name": "item-named-like-global-flag",
+      "schema": "issue_get",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "number=1",
+        "fields=standard"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "number": 1,
+        "fields": "standard"
+      }
+    },
+    {
+      "name": "flag-form-of-such-item",
+      "schema": "issue_get",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "number=1",
+        "--in-fields",
+        "standard"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "number": 1,
+        "fields": "standard"
+      }
+    },
+    {
+      "name": "flag-form",
+      "schema": "issue_get",
+      "argv": [
+        "--owner",
+        "acme",
+        "--name",
+        "api",
+        "--number",
+        "9"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "number": 9
+      }
+    },
+    {
+      "name": "items-override-input",
+      "schema": "issue_get",
+      "argv": [
+        "--input",
+        "{\"owner\":\"x\",\"name\":\"api\",\"number\":1}",
+        "number=2",
+        "owner=acme"
+      ],
+      "input": {
+        "owner": "acme",
+        "name": "api",
+        "number": 2
+      }
+    },
+    {
+      "name": "file-in-config-dir",
+      "schema": "issue_create",
+      "argv": [
+        "owner=acme",
+        "name=api",
+        "title=x",
+        "body@=${KELSO_CONFIG_DIR}/tokens.json"
+      ],
+      "error": "file_refused"
+    },
+    {
+      "name": "input-file-in-config-dir",
+      "schema": "issue_create",
+      "argv": [
+        "--input",
+        "@${KELSO_CONFIG_DIR}/config.json"
+      ],
+      "error": "file_refused"
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+[
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "created": "2026-01-14T10:00:00.000+0000",
+      "id": "10225",
+      "key": "",
+      "labels": [],
+      "project_id": "10000",
+      "status": "To Do",
+      "status_category": "new",
+      "summary": "kept",
+      "updated": "2026-01-15T10:00:00.000+0000"
+    },
+    "Subject": {
+      "ID": "10225",
+      "Title": "kept",
+      "Type": "atlassian.jira.issue",
+      "URL": ""
+    },
+    "Time": "2026-01-15T10:00:00Z",
+    "Type": "issue.updated",
+    "Variant": "",
+    "Version": "2026-01-15T10:00:00.000+0000"
+  }
+]

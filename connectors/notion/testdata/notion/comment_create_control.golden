@@ -1,0 +1,23 @@
+{
+  "args": {
+    "body": "a\u001b[31mb",
+    "page": "7a5c0000-0000-4000-8000-000000000001"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "body: text, not blank, without control characters other than newline and tab"
+  },
+  "input": {
+    "body": "a\u001b[31mb",
+    "page": "7a5c0000-0000-4000-8000-000000000001"
+  },
+  "op": "notion.comment.create@1",
+  "requests": [],
+  "summary": "Comment on Notion page 7a5c0000-0000-4000-8000-000000000001: \"a [31mb\"",
+  "targets": {
+    "page": [
+      "7a5c0000-0000-4000-8000-000000000001"
+    ]
+  }
+}

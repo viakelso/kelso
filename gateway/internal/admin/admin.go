@@ -1,0 +1,205 @@
+// Package admin serves broker and connection administration (httpapi.Admin): broker groups, join tokens, broker
+// approval and revocation, connection creation and adoption, narrowing, disabling and removal, credentials sealed
+// to a broker, and the OAuth flow whose callback the gateway routes back to the broker (06 Who can change it,
+// Putting a credential in, OAuth apps and callback routing).
+//
+// The gateway never widens what a broker enforces: creation is clipped to the broker's creation cap, a ceiling or
+// settings change over the tunnel must narrow, and every widening is a local command the response names
+// (local_*_command). Secrets pass through sealed to the broker (HPKE) and are never logged or stored here.
+package admin
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"maps"
+	"sync"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/catalog"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/httpapi"
+	"viakelso.com/kelso/gateway/internal/opruntime"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+)
+
+// Hub is what administration needs from the tunnel hub (tunnelhub.Hub).
+type Hub interface {
+	NewJoinToken(ctx context.Context, group string, by core.PrincipalID, ttl time.Duration) (tunnelhub.IssuedJoinToken, error)
+	Propose(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error)
+	Offer(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) error
+	Execute(ctx context.Context, req core.ExecRequest) (core.ExecResult, error)
+	Connected() []core.BrokerID
+	Disconnect(brk core.BrokerID)
+	// ApproverCreds returns the credential ids a connected broker reported pinned (26 Pinned approvers).
+	ApproverCreds(wsp core.WorkspaceID, brk core.BrokerID) ([][]byte, bool)
+	// Management returns what a connected broker reported of its management mode and locks (27).
+	Management(wsp core.WorkspaceID, brk core.BrokerID) (tunnelhub.Management, bool)
+}
+
+// AppRules are the grant rules of users' consents to apps (27 Connection grant rules for apps).
+type AppRules interface {
+	// RuleApps names the apps a connection joins when p adds it.
+	RuleApps(ctx context.Context, q *store.Queries, p core.Principal, con core.ConnectionRef) ([]core.AppRef, error)
+	// ConnectionAdded joins it to them in the transaction that adds it; Announce tells them after the commit.
+	ConnectionAdded(ctx context.Context, q *store.Queries, p core.Principal, con core.ConnectionRef) ([]core.AppRef, error)
+	Announce(ctx context.Context, p core.Principal, apps []core.AppRef, con core.ConnectionRef)
+}
+
+// Config wires an Admin.
+type Config struct {
+	Workspace core.WorkspaceID
+	Tx        tunnelhub.Tx
+	Hub       Hub
+	Registry  *catalog.Registry // the connector manifests the gateway knows
+	Policy    core.PolicyStore  // a new connection gets its policy entry; grants name the active version
+	Audit     core.AuditLog     // optional
+	// Apps, optional, puts a connection a user adds into the app grants whose rules match it (*apps.Registry).
+	Apps AppRules
+	// Events, optional, announces connection.state.changed (SweepConnectionStates).
+	Events core.EventSink
+	Grants opruntime.GrantSigner // signs the credential grants
+	// Owners, optional, gives owner confirmations their approvers and WebAuthn options (26 Owner-confirmed
+	// connections). Without it, connections on hosts that aren't well-known are created only on the broker host.
+	Owners core.OwnerPasskeys
+	// HandOffs, optional, keeps owner confirmations the CLI hands to a browser (28 Owner confirmations from the CLI).
+	HandOffs core.ConfirmationHandOffs
+	// Origin is the gateway's canonical origin: the grant issuer, the join command's --gateway and the base of the
+	// OAuth callback.
+	Origin string
+	// TunnelOrigin is the origin brokers dial when the tunnel has its own listener (serve --tunnel-origin): the join
+	// command's --gateway. Empty: Origin.
+	TunnelOrigin string
+	// GID is the gateway identity hash (ADR-0025) join tokens name.
+	GID   []byte
+	Clock core.Clock
+	Log   *slog.Logger
+	// CatalogChanged, optional, is called after a change that alters what principals' catalogs show (a connection
+	// created, adopted, narrowed, disabled or removed, its account, a broker approved or revoked): the MCP surface
+	// re-reads open subscriptions (mcpserver.Server.CatalogChanged). It must not block.
+	CatalogChanged func()
+	// CheckTimeout bounds how long Check now waits for the broker's probe (CheckConnection): the gateway's
+	// --check-timeout. Zero: DefaultCheckTimeout.
+	CheckTimeout time.Duration
+	// Rule, optional, is the two-person rule (*twoperson.Service): while it holds, raising an approval limit is held
+	// for a second owner or admin (core.LimitWidens; kelso.settings.limits@1, Ops). Without it such a raise is
+	// refused.
+	Rule SettingsRule
+}
+
+// SettingsRule is the two-person rule as the workspace settings use it.
+type SettingsRule interface {
+	// Holds reports, in q's transaction, whether the rule holds a widening now.
+	Holds(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) (bool, error)
+	// HoldFor holds p's change as an approval of op for another owner or admin.
+	HoldFor(ctx context.Context, p core.Principal, op string, bind map[string]string, summary string, reasons []string) (core.Approval, error)
+}
+
+// Admin implements httpapi.Admin. It is safe for concurrent use.
+type Admin struct {
+	cfg   Config
+	oauth *oauthStates
+
+	checkMu  sync.Mutex
+	checking map[string]bool      // connections with a Check now probe in flight (CheckConnection)
+	probed   map[string]time.Time // when a member last probed a connection without recording it (CheckConnection)
+}
+
+var _ httpapi.Admin = (*Admin)(nil)
+
+// New returns an Admin.
+func New(cfg Config) (*Admin, error) {
+	if cfg.Workspace == "" || cfg.Tx == nil || cfg.Hub == nil || cfg.Registry == nil || cfg.Policy == nil ||
+		cfg.Grants == nil || cfg.Origin == "" || len(cfg.GID) != 32 {
+		return nil, kelso.New(problem.Internal, "admin: Workspace, Tx, Hub, Registry, Policy, Grants, Origin and GID are required")
+	}
+	if cfg.Clock == nil {
+		cfg.Clock = core.SystemClock{}
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.CatalogChanged == nil {
+		cfg.CatalogChanged = func() {}
+	}
+	return &Admin{cfg: cfg, oauth: newOAuthStates(), checking: map[string]bool{}, probed: map[string]time.Time{}}, nil
+}
+
+func (a *Admin) now() time.Time { return a.cfg.Clock.Now().UTC() }
+
+func (a *Admin) tx(ctx context.Context, fn func(q *store.Queries) error) error {
+	return a.cfg.Tx(ctx, a.cfg.Workspace, fn)
+}
+
+// caller returns the authenticated principal of this workspace.
+func (a *Admin) caller(ctx context.Context) (core.Principal, error) {
+	p, ok := core.PrincipalFrom(ctx)
+	if !ok || p.Workspace != a.cfg.Workspace {
+		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+	}
+	return p, nil
+}
+
+// audit appends an admin entry in the caller's transaction.
+func (a *Admin) audit(ctx context.Context, q *store.Queries, event string, by core.PrincipalID, fields map[string]any) error {
+	if a.cfg.Audit == nil {
+		return nil
+	}
+	f := maps.Clone(fields)
+	if f == nil {
+		f = map[string]any{}
+	}
+	f["actor"] = string(by)
+	if err := a.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: a.cfg.Workspace, Kind: core.AuditAdmin, Event: event,
+		Time: a.now(), Fields: f}); err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	return nil
+}
+
+func internal(err error) error {
+	if err == nil {
+		return nil
+	}
+	var e *kelso.Error
+	if errors.As(err, &e) {
+		return err
+	}
+	return kelso.Wrap(problem.Internal, err, "")
+}
+
+// equalString compares two strings in constant time.
+func equalString(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+
+func ptr[T any](v T) *T { return &v }
+
+func optional(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func connected(h Hub) map[core.BrokerID]bool {
+	out := map[core.BrokerID]bool{}
+	for _, b := range h.Connected() {
+		out[b] = true
+	}
+	return out
+}
+
+// labels decodes a JSON object of strings (broker group labels, host claims); anything else is empty.
+func labels(raw json.RawMessage) map[string]string {
+	m := map[string]string{}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &m)
+	}
+	return m
+}

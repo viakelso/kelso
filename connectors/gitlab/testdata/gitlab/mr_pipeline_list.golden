@@ -1,0 +1,54 @@
+{
+  "args": {
+    "iid": 1,
+    "project": 42
+  },
+  "input": {
+    "iid": 1,
+    "project": 42
+  },
+  "op": "gitlab.mr.pipeline.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "id": 9001,
+          "iid": 12,
+          "project_id": 42,
+          "ref": "retry-uploader",
+          "sha": "1111111111111111111111111111111111111111",
+          "source": "merge_request_event",
+          "status": "success",
+          "updated_at": "2026-01-13T14:09:00.000Z"
+        },
+        {
+          "id": 8990,
+          "iid": 11,
+          "project_id": 42,
+          "ref": "refs/merge-requests/1/head",
+          "sha": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+          "source": "merge_request_event",
+          "status": "failed",
+          "updated_at": "2026-01-12T09:07:00.000Z"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1/pipelines?per_page=20"
+    }
+  ],
+  "summary": "List pipelines of merge request !1 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

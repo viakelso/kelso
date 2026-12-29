@@ -1,0 +1,65 @@
+{
+  "args": {
+    "body": "Hi Ann,\n\nhere they are.\n",
+    "cc": [
+      "bob@example.com"
+    ],
+    "subject": "Notes from today",
+    "to": [
+      "Ann <ann@example.com>"
+    ]
+  },
+  "input": {
+    "body": "Hi Ann,\n\nhere they are.\n",
+    "cc": [
+      "bob@example.com"
+    ],
+    "subject": "Notes from today",
+    "to": [
+      "Ann <ann@example.com>"
+    ]
+  },
+  "op": "google.message.send@1",
+  "outputs": [
+    {
+      "id": "sent1",
+      "labels": [
+        "SENT"
+      ],
+      "thread_id": "sent1"
+    }
+  ],
+  "preview": {
+    "after": "Hi Ann,\n\nhere they are.\n",
+    "risk_notes": [
+      "Sends mail as this account to 2 recipient(s); sent mail can't be recalled."
+    ],
+    "text": "From: work\nTo: ann@example.com (Ann)\nCc: bob@example.com\nSubject: Notes from today\n\nHi Ann,\n\nhere they are.\n"
+  },
+  "requests": [
+    {
+      "body": {
+        "raw": "VG86ICJBbm4iIDxhbm5AZXhhbXBsZS5jb20-DQpDYzogYm9iQGV4YW1wbGUuY29tDQpTdWJqZWN0OiBOb3RlcyBmcm9tIHRvZGF5DQpNSU1FLVZlcnNpb246IDEuMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PSJVVEYtOCINCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IGJhc2U2NA0KDQpTR2tnUVc1dUxBMEtEUXBvWlhKbElIUm9aWGtnWVhKbExnMEsNCg=="
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+    }
+  ],
+  "summary": "Send mail from work to Ann <ann@example.com> cc bob@example.com bcc –: \"Notes from today\"",
+  "targets": {
+    "cc": [
+      "bob@example.com"
+    ],
+    "recipient": [
+      "ann@example.com",
+      "bob@example.com"
+    ],
+    "to": [
+      "ann@example.com"
+    ]
+  }
+}

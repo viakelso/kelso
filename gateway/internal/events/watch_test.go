@@ -1,0 +1,763 @@
+package events
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/idempotency"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+)
+
+var project42 = map[string]any{"project": 42}
+
+// Acceptance: a watch for a read op that policy answers with ask or deny is refused; the descriptor is the read
+// op's with ctx.watch.
+func TestWatchPolicyDecidesCreation(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	var seen []core.Descriptor
+	for _, out := range []core.Outcome{core.OutcomeAsk, core.OutcomeAskJudge, core.OutcomeDeny} {
+		w.policy.Func = func(d core.Descriptor, _ core.DecisionContext) core.Decision {
+			seen = append(seen, d)
+			return core.Decision{Outcome: out, Rules: []string{"r-" + string(out)}}
+		}
+		_, err := w.create(p, sub, project42, "issue.updated")
+		if codeOf(err) != problem.WatchNotAllowed {
+			t.Fatalf("%s: err = %v, want watch_not_allowed", out, err)
+		}
+	}
+	for _, d := range seen {
+		if d.Ctx == nil || !d.Ctx.Watch || d.Op == nil || d.Op.ID != testOp || d.Principal.ID != p.ID {
+			t.Fatalf("descriptor = %+v", d)
+		}
+		if d.Args["project"] == nil {
+			t.Fatalf("descriptor args = %v", d.Args)
+		}
+	}
+	if w.liveSources() != 0 || len(w.audited(core.EventWatchCreated)) != 0 {
+		t.Fatal("a refused watch left a source or an entry")
+	}
+	w.policy.Func = nil
+	wt := w.mustCreate(p, sub, project42, "issue.updated")
+	if wt.Status != core.WatchActive || wt.CapS != 300 || wt.Subscription != sub {
+		t.Fatalf("watch = %+v", wt)
+	}
+	if e := w.audited(core.EventWatchCreated); len(e) != 1 || e[0].Fields["watch"] != string(wt.ID) {
+		t.Fatalf("watch.created = %+v", e)
+	}
+}
+
+// Acceptance: a policy activation that denies a watch pauses it, and a later one that allows it resumes it.
+func TestWatchReevaluation(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	wt := w.mustCreate(p, sub, project42, "issue.updated")
+	w.sync()
+	deny := true
+	w.policy.Func = func(d core.Descriptor, _ core.DecisionContext) core.Decision {
+		if deny && d.Ctx != nil && d.Ctx.Watch {
+			return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"no-watch"}}
+		}
+		return core.Decision{Outcome: core.OutcomeAllow}
+	}
+	n, err := w.watches.Reevaluate(w.ctx, w.wsp, [32]byte{1})
+	if err != nil || n != 1 {
+		t.Fatalf("Reevaluate = %d, %v", n, err)
+	}
+	got, _ := w.watches.Get(w.ctx, p, wt.ID)
+	if got.Status != core.WatchPaused || got.PausedReason != core.PausePolicy {
+		t.Fatalf("after deny: %+v", got)
+	}
+	if w.liveSources() != 0 {
+		t.Fatal("a paused watch still holds its source")
+	}
+	w.sync()
+	if last := w.tunnel.proposals(); len(last) != 2 || !isRemoval(t, last[1]) {
+		t.Fatalf("the source wasn't removed at the broker: %d proposals", len(last))
+	}
+	if evs := w.readRaw(p, sub); len(evs) != 1 || evs[0]["type"] != "watch.paused" || evs[0]["subject"] != string(wt.ID) {
+		t.Fatalf("the subscriber wasn't told: %+v", evs)
+	}
+	deny = false
+	if n, err := w.watches.Reevaluate(w.ctx, w.wsp, [32]byte{2}); err != nil || n != 0 {
+		t.Fatalf("Reevaluate = %d, %v", n, err)
+	}
+	got, _ = w.watches.Get(w.ctx, p, wt.ID)
+	if got.Status != core.WatchActive || got.Source == wt.Source || w.liveSources() != 1 {
+		t.Fatalf("after allow: %+v (live %d)", got, w.liveSources())
+	}
+	if len(w.audited(core.EventWatchPaused)) != 1 || len(w.audited(core.EventWatchResumed)) != 1 {
+		t.Fatal("pause and resume not audited")
+	}
+}
+
+func isRemoval(t *testing.T, p *brokerv1.ChangeProposal) bool {
+	t.Helper()
+	rec, err := brokerlocal.DecodeSource(p.GetObject())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.GetKind() == brokerv1.ChangeProposal_SOURCE && rec.Removal()
+}
+
+// Acceptance: two watches with equal arguments create one source; deleting both removes it at the broker. Watches
+// of another root never share it.
+func TestWatchesShareSourcePerRoot(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	a := w.mustCreate(p, sub, map[string]any{"project": 42, "labels": []any{"b", "a"}}, "issue.updated")
+	b := w.mustCreate(p, sub, map[string]any{"project": 42.0, "labels": []any{"a", "b", "a"}}, "issue.closed")
+	if a.Source != b.Source {
+		t.Fatalf("equal canonical arguments got two sources: %s %s", a.Source, b.Source)
+	}
+	other := w.user(w.newUser(), "")
+	osub := w.subscription(other, "full")
+	c := w.mustCreate(other, osub, map[string]any{"project": 42, "labels": []any{"a", "b"}}, "issue.updated")
+	if c.Source == a.Source {
+		t.Fatal("two roots share a source")
+	}
+	w.sync()
+	props := w.tunnel.proposals()
+	if len(props) != 2 {
+		t.Fatalf("%d proposals, want 2", len(props))
+	}
+	rec, err := brokerlocal.DecodeSource(props[0].GetObject())
+	if err != nil || rec.Removal() || rec.Kind != testKind || rec.Root == "" || rec.CapS != 300 ||
+		rec.Cadence.MinS != 30 || rec.Cadence.MaxS != 294 || props[0].GetConnectionId() != string(w.con) {
+		t.Fatalf("record = %+v, %v", rec, err)
+	}
+	if s := w.source(a.Source); s.Status != "active" || s.BrokerID == nil || *s.BrokerID != "brk_test" || s.Sync != "none" {
+		t.Fatalf("source after sync = %+v", s)
+	}
+	if err := w.watches.Delete(w.ctx, p, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.source(a.Source); s.Status == "removed" {
+		t.Fatal("the source went while a watch holds it")
+	}
+	if err := w.watches.Delete(w.ctx, p, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.source(a.Source); s.Status != "removed" {
+		t.Fatalf("source = %s after its last watch", s.Status)
+	}
+	w.sync()
+	props = w.tunnel.proposals()
+	if len(props) != 3 || !isRemoval(t, props[2]) {
+		t.Fatalf("no removal at the broker: %d", len(props))
+	}
+	if rec, _ := brokerlocal.DecodeSource(props[2].GetObject()); rec.ID != string(a.Source) {
+		t.Fatalf("removed %s", rec.ID)
+	}
+}
+
+// The source's cap is the tightest of its watches' event types, and loosens when that watch goes.
+func TestSourceCapFollowsWatches(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	a := w.mustCreate(p, sub, project42, "issue.updated")
+	w.sync()
+	b := w.mustCreate(p, sub, project42, "issue.commented")
+	if b.CapS != 60 || b.Source != a.Source {
+		t.Fatalf("watch = %+v", b)
+	}
+	// max_s leaves the poll and the margin under the cap (latency.PollInterval: 60 − 0.5 − 5).
+	if s := w.source(a.Source); s.CapS != 60 || s.MaxS != 54 || s.MinS != 30 {
+		t.Fatalf("tightened source = %+v", s)
+	}
+	w.sync()
+	props := w.tunnel.proposals()
+	if rec, _ := brokerlocal.DecodeSource(props[len(props)-1].GetObject()); rec.CapS != 60 || rec.ID != string(a.Source) {
+		t.Fatalf("tightened record = %+v", rec)
+	}
+	if err := w.watches.Delete(w.ctx, p, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.source(a.Source); s.CapS != 300 || s.MaxS != 294 {
+		t.Fatalf("loosened source = %+v", s)
+	}
+	// An update to a tighter event set moves the cap the same way.
+	if _, err := w.watches.Update(w.ctx, p, a.ID, core.WatchPatch{Events: []string{"issue.commented", "issue.updated"}}); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.source(a.Source); s.CapS != 60 {
+		t.Fatalf("updated source cap = %d", s.CapS)
+	}
+}
+
+// Acceptance (isolation): a watch can feed only a subscription of its own chain, and another chain can't see,
+// change or delete it (not_found); an admin sees its metadata and may pause and delete it.
+func TestWatchOwnership(t *testing.T) {
+	w := newWorld(t)
+	y := w.newUser()
+	appX, appZ, pat, other := w.user(y, "app_x"), w.user(y, "app_z"), w.user(y, ""), w.user(w.newUser(), "")
+	pat.ClientID = "pat_" + string(y)[4:]
+	subX := w.subscription(appX, "full")
+	for _, c := range []core.Principal{appZ, pat, other} {
+		if _, err := w.create(c, subX, project42, "issue.updated"); codeOf(err) != problem.NotFound {
+			t.Fatalf("%s attached a watch to app X's subscription: %v", c.ClientID, err)
+		}
+	}
+	wt := w.mustCreate(appX, subX, project42, "issue.updated")
+	for _, c := range []core.Principal{appZ, pat, other} {
+		if _, err := w.watches.Get(w.ctx, c, wt.ID); codeOf(err) != problem.NotFound {
+			t.Fatalf("get by %s: %v", c.ClientID, err)
+		}
+		if _, err := w.watches.Pause(w.ctx, c, wt.ID); codeOf(err) != problem.NotFound {
+			t.Fatalf("pause by %s: %v", c.ClientID, err)
+		}
+		if err := w.watches.Delete(w.ctx, c, wt.ID); codeOf(err) != problem.NotFound {
+			t.Fatalf("delete by %s: %v", c.ClientID, err)
+		}
+		subZ := w.subscription(c, "full")
+		if _, err := w.watches.Update(w.ctx, appX, wt.ID, core.WatchPatch{Subscription: &subZ}); codeOf(err) != problem.NotFound {
+			t.Fatalf("moved to %s's subscription: %v", c.ClientID, err)
+		}
+		if page, err := w.watches.List(w.ctx, c, core.WatchFilter{}); err != nil || len(page.Items) != 0 {
+			t.Fatalf("list by %s: %d, %v", c.ClientID, len(page.Items), err)
+		}
+	}
+	if page, err := w.watches.List(w.ctx, appX, core.WatchFilter{}); err != nil || len(page.Items) != 1 || !page.Complete {
+		t.Fatalf("own list: %+v, %v", page, err)
+	}
+	admin := w.user(w.newUser(), "")
+	admin.Scopes = append(admin.Scopes, core.ScopeAdminConnections)
+	if got, err := w.watches.Get(w.ctx, admin, wt.ID); err != nil || got.ID != wt.ID {
+		t.Fatalf("admin get: %v", err)
+	}
+	if _, err := w.watches.Resume(w.ctx, admin, wt.ID); codeOf(err) != problem.NotFound {
+		t.Fatalf("admin resumed another chain's watch: %v", err)
+	}
+	if got, err := w.watches.Pause(w.ctx, admin, wt.ID); err != nil || got.PausedReason != core.PauseUser {
+		t.Fatalf("admin pause: %+v %v", got, err)
+	}
+	if _, err := w.watches.Get(w.ctx, appX, "wat_nonsense"); codeOf(err) != problem.NotFound {
+		t.Fatalf("malformed id: %v", err)
+	}
+	if err := w.watches.Delete(w.ctx, admin, wt.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// WatchRequest.Created runs in the creating transaction: it sees the new watch, and its error undoes the creation.
+func TestWatchCreatedHook(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.newUser(), "")
+	sub := w.subscription(p, "full")
+	var seen string
+	req := core.WatchRequest{Connection: string(w.con), Kind: testKind, Args: project42,
+		Events: []string{"issue.updated"}, Subscription: sub}
+	req.Created = func(ctx context.Context, q *store.Queries, id string) error {
+		rows, err := q.WatchGet(ctx, string(w.wsp), id)
+		if err != nil || len(rows) != 1 {
+			t.Errorf("the hook doesn't see the watch: %d %v", len(rows), err)
+		}
+		seen = id
+		return errors.New("undo")
+	}
+	if _, err := w.watches.Create(w.ctx, p, req); err == nil || seen == "" {
+		t.Fatalf("created: %q %v", seen, err)
+	}
+	if page, err := w.watches.List(w.ctx, p, core.WatchFilter{}); err != nil || len(page.Items) != 0 {
+		t.Fatalf("left behind: %+v %v", page, err)
+	}
+}
+
+// Concurrent creations under one Idempotency-Key, recorded in the creating transaction as the API does: one watch
+// exists, its key names it, and a creation the service refuses leaves its key unfinished.
+func TestWatchCreationsUnderOneKey(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.newUser(), "")
+	sub := w.subscription(p, "full")
+	k, err := idempotency.New(w.st.WithWorkspace, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, h := idempotency.Scope(p), sha256.Sum256([]byte("one"))
+	create := func(key string, events ...string) error {
+		prior, err := k.Begin(w.ctx, w.wsp, scope, key, h)
+		if err != nil || prior != nil {
+			return err
+		}
+		defer k.Running(w.wsp, scope, key)()
+		_, err = w.watches.Create(w.ctx, p, core.WatchRequest{Connection: string(w.con), Kind: testKind, Args: project42,
+			Events: events, Subscription: sub, Created: func(ctx context.Context, q *store.Queries, id string) error {
+				return k.FinishIn(ctx, q, w.wsp, scope, key, h, idempotency.Outcome{Status: 201, Ref: id})
+			}})
+		return err
+	}
+	const n = 8
+	errs := make(chan error)
+	for range n {
+		go func() { errs <- create("k1", "issue.updated") }()
+	}
+	for range n {
+		if err := <-errs; err != nil && codeOf(err) != problem.Conflict {
+			t.Errorf("create: %v", err)
+		}
+	}
+	page, err := w.watches.List(w.ctx, p, core.WatchFilter{})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("watches: %+v %v", page.Items, err)
+	}
+	e, err := k.Lookup(w.ctx, w.wsp, scope, "k1")
+	if err != nil || e.State != idempotency.Finished || e.Outcome.Ref != string(page.Items[0].ID) {
+		t.Fatalf("lookup: %+v %v", e, err)
+	}
+	if err := create("k2", "nope"); codeOf(err) != problem.InvalidInput {
+		t.Fatalf("refused: %v", err)
+	}
+	if e, err := k.Lookup(w.ctx, w.wsp, scope, "k2"); err != nil || e.State != idempotency.InFlight {
+		t.Fatalf("lookup of a refused one: %+v %v", e, err)
+	}
+}
+
+// Without events:watch, or for a chain not rooted at a user, no watch is created.
+func TestWatchNeedsScopeAndUserRoot(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	ro := p
+	ro.Scopes = []string{core.ScopeEventsRead}
+	if _, err := w.create(ro, sub, project42, "issue.updated"); codeOf(err) != problem.InsufficientScope {
+		t.Fatalf("err = %v", err)
+	}
+	svc := p
+	svc.Chain.IDs = []core.PrincipalID{"svc_x"}
+	if _, err := w.create(svc, sub, project42, "issue.updated"); codeOf(err) != problem.WatchNotAllowed {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Bad requests: an unknown kind, events outside the kind, arguments the connector refuses.
+func TestWatchRequestChecks(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	if _, err := w.watches.Create(w.ctx, p, core.WatchRequest{Connection: string(w.con), Kind: "gitlab.pull.changed",
+		Args: project42, Events: []string{"issue.updated"}, Subscription: sub}); codeOf(err) != problem.WatchKindUnknown {
+		t.Fatalf("unknown kind: %v", err)
+	}
+	for _, evs := range [][]string{nil, {"pull.merged"}, {"issue.updated", "nope"}} {
+		if _, err := w.create(p, sub, project42, evs...); codeOf(err) != problem.InvalidInput {
+			t.Fatalf("events %v: %v", evs, err)
+		}
+	}
+	for _, args := range []map[string]any{nil, {"project": "x"}, {"project": -1}, {"project": 1, "labels": []any{1}}} {
+		if _, err := w.create(p, sub, args, "issue.updated"); codeOf(err) != problem.InvalidInput {
+			t.Fatalf("args %v: %v", args, err)
+		}
+	}
+	if _, err := w.create(p, "sub_nope", project42, "issue.updated"); codeOf(err) != problem.NotFound {
+		t.Fatalf("unknown subscription: %v", err)
+	}
+	w.cat.Hide[p.Root()] = true
+	if _, err := w.create(p, sub, project42, "issue.updated"); codeOf(err) != problem.NotFound {
+		t.Fatalf("invisible connection: %v", err)
+	}
+}
+
+// An app chain needs the user's consent to the connection (consent_required otherwise).
+func TestWatchConsent(t *testing.T) {
+	w := newWorld(t)
+	apps := &fakesApps{}
+	w.watches.cfg.Apps = apps
+	app := w.user(w.owner, "app_board")
+	sub := w.subscription(app, "full")
+	if _, err := w.create(app, sub, project42, "issue.updated"); codeOf(err) != problem.ConsentRequired {
+		t.Fatalf("no consent: %v", err)
+	}
+	apps.consents = []core.AppConsent{{App: "app_board", Connections: []core.ConnectionID{"con_other"}}}
+	if _, err := w.create(app, sub, project42, "issue.updated"); codeOf(err) != problem.ConsentRequired {
+		t.Fatalf("unticked connection: %v", err)
+	}
+	apps.consents[0].Connections = append(apps.consents[0].Connections, w.con)
+	wt := w.mustCreate(app, sub, project42, "issue.updated")
+	if n, err := w.watches.PauseForChain(w.ctx, w.wsp, app.Root(), "app_board", []core.ConnectionID{"con_other"}, core.PauseConsent); err != nil || n != 0 {
+		t.Fatalf("PauseForChain of another connection = %d, %v", n, err)
+	}
+	if n, err := w.watches.PauseForChain(w.ctx, w.wsp, app.Root(), "app_board", []core.ConnectionID{w.con}, core.PauseConsent); err != nil || n != 1 {
+		t.Fatalf("PauseForChain = %d, %v", n, err)
+	}
+	if got, _ := w.watches.Get(w.ctx, app, wt.ID); got.PausedReason != core.PauseConsent {
+		t.Fatalf("watch = %+v", got)
+	}
+	apps.consents = nil
+	if _, err := w.watches.Resume(w.ctx, app, wt.ID); codeOf(err) != problem.ConsentRequired {
+		t.Fatalf("resumed without consent: %v", err)
+	}
+}
+
+// Acceptance (limits): each limit answers limit_exceeded naming it.
+func TestWatchLimits(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+
+	// poll_budget: 0.056 polls a second fit three sources at the 60 s cap (each polled every 54.5 s,
+	// latency.PollRate).
+	for i := 1; i <= 3; i++ {
+		w.mustCreate(p, sub, map[string]any{"project": i}, "issue.commented")
+	}
+	if _, err := w.create(p, sub, map[string]any{"project": 4}, "issue.commented"); codeOf(err) != problem.LimitExceeded ||
+		detailOf(err) != problem.LimitPollBudget {
+		t.Fatalf("poll budget: %v", err)
+	}
+	// A looser source at the 300 s cap (1/294.5) doesn't fit in what is left (0.056 - 3/54.5) either.
+	if _, err := w.create(p, sub, map[string]any{"project": 5}, "issue.updated"); codeOf(err) != problem.LimitExceeded {
+		t.Fatalf("poll budget at 300 s: %v", err)
+	}
+	// Another watch on an existing source costs no budget.
+	w.mustCreate(p, sub, map[string]any{"project": 1}, "issue.updated")
+
+	// watches per source.
+	w.watches.cfg.Limits.PerSource = 3
+	w.mustCreate(p, sub, map[string]any{"project": 1}, "issue.closed")
+	if _, err := w.create(p, sub, map[string]any{"project": 1}, "issue.updated", "issue.closed"); codeOf(err) != problem.LimitExceeded ||
+		detailOf(err) != problem.LimitWatchesPerSource {
+		t.Fatalf("watches per source: %v", err)
+	}
+	// watches per owner and per workspace.
+	w.watches.cfg.Limits.PerOwner = 6
+	if _, err := w.create(p, sub, map[string]any{"project": 2}, "issue.updated"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.create(p, sub, map[string]any{"project": 2}, "issue.closed"); codeOf(err) != problem.LimitExceeded ||
+		detailOf(err) != problem.LimitWatches || settingOf(err) != core.SettingWatchesPerPrincipal {
+		t.Fatalf("watches per owner: %v", err)
+	}
+	w.watches.cfg.Limits.PerWorkspace = 6
+	q := w.user(w.newUser(), "")
+	qsub := w.subscription(q, "full")
+	if _, err := w.create(q, qsub, map[string]any{"project": 2}, "issue.updated"); codeOf(err) != problem.LimitExceeded ||
+		detailOf(err) != problem.LimitWatches || settingOf(err) != core.SettingWatchesPerWorkspace {
+		t.Fatalf("watches per workspace: %v", err)
+	}
+	// sources per connection.
+	w.watches.cfg.Limits.PerWorkspace, w.watches.cfg.Limits.PerOwner = 100, 100
+	w.sources.cfg.PerConnection = 3
+	if _, err := w.create(q, qsub, map[string]any{"project": 2}, "issue.updated"); codeOf(err) != problem.LimitExceeded ||
+		detailOf(err) != problem.LimitSources {
+		t.Fatalf("sources per connection: %v", err)
+	}
+}
+
+// The watches per principal and per workspace are workspace settings, not a cap fixed in code. The workspace's value
+// replaces the gateway's default; a refusal names the setting and its value; reaching four fifths of a limit is audited
+// once, a refusal at most once an hour.
+func TestWatchLimitSettings(t *testing.T) {
+	w := newWorld(t)
+	w.watches.cfg.Limits.PerOwner = 5 // the gateway's default here
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	for range 4 {
+		w.mustCreate(p, sub, project42, "issue.updated")
+	}
+	near := w.audited(EventWatchLimitNear)
+	if len(near) != 1 || near[0].Fields["setting"] != core.SettingWatchesPerPrincipal || near[0].Fields["limit"] != 5 ||
+		near[0].Fields["count"] != 3 || near[0].Fields["principal"] != string(w.owner) {
+		t.Fatalf("near: %+v", near)
+	}
+	w.mustCreate(p, sub, project42, "issue.updated")
+	refused := func(setting string, limit int) {
+		t.Helper()
+		_, err := w.create(p, sub, project42, "issue.updated")
+		var ke *kelso.Error
+		if !errors.As(err, &ke) || ke.Code != problem.LimitExceeded || ke.Detail != problem.LimitWatches ||
+			ke.Setting != setting || ke.Limit != limit {
+			t.Fatalf("refusal: %v", err)
+		}
+	}
+	refused(core.SettingWatchesPerPrincipal, 5)
+	refused(core.SettingWatchesPerPrincipal, 5)
+	if r := w.audited(EventWatchLimitReached); len(r) != 1 || r[0].Fields["setting"] != core.SettingWatchesPerPrincipal ||
+		r[0].Fields["count"] != 5 || r[0].Fields["suppressed"] != 0 {
+		t.Fatalf("reached, once: %+v", r)
+	}
+	refused(core.SettingWatchesPerPrincipal, 5)
+	w.clock.Advance(LimitReachedEvery)
+	refused(core.SettingWatchesPerPrincipal, 5)
+	// The entry an hour later counts the two refusals the throttle left unaudited: retrying hides no number.
+	if r := w.audited(EventWatchLimitReached); len(r) != 2 || r[1].Fields["suppressed"] != 2 {
+		t.Fatalf("reached, an hour later: %+v", r)
+	}
+	if len(w.audited(EventWatchLimitNear)) != 1 {
+		t.Fatal("near audited again")
+	}
+
+	// The workspace raises the setting: its value replaces the gateway's default.
+	ten, six := int32(10), int32(6)
+	w.q(func(q *store.Queries) error {
+		_, err := q.WorkspaceSetLimits(w.ctx, store.WorkspaceSetLimitsParams{WorkspaceID: string(w.wsp), WatchesPerPrincipal: &ten})
+		return err
+	})
+	w.mustCreate(p, sub, project42, "issue.updated")
+	// And sets the workspace's: six watches are there, the seventh is refused naming it.
+	w.q(func(q *store.Queries) error {
+		_, err := q.WorkspaceSetLimits(w.ctx, store.WorkspaceSetLimitsParams{WorkspaceID: string(w.wsp), WatchesPerPrincipal: &ten,
+			WatchesPerWorkspace: &six})
+		return err
+	})
+	refused(core.SettingWatchesPerWorkspace, 6)
+	// A refusal at the workspace's limit names the principal whose create it was, throttled per principal: another
+	// principal's refusal is audited too, so one principal's retries can't hide who else runs into the limit.
+	if r := w.audited(EventWatchLimitReached); len(r) != 3 || r[2].Fields["principal"] != string(w.owner) ||
+		r[2].Fields["count"] != 6 {
+		t.Fatalf("workspace reached: %+v", r)
+	}
+	q := w.user(w.newUser(), "")
+	if _, err := w.create(q, w.subscription(q, "full"), project42, "issue.updated"); settingOf(err) != core.SettingWatchesPerWorkspace {
+		t.Fatalf("another principal at the workspace's limit: %v", err)
+	}
+	if r := w.audited(EventWatchLimitReached); len(r) != 4 || r[3].Fields["principal"] != string(q.Root()) {
+		t.Fatalf("another principal's refusal: %+v", r)
+	}
+}
+
+// Pause and resume by the owner: a paused watch holds no source; resuming evaluates policy again.
+func TestWatchPauseResume(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	wt := w.mustCreate(p, sub, project42, "issue.updated")
+	got, err := w.watches.Pause(w.ctx, p, wt.ID)
+	if err != nil || got.Status != core.WatchPaused || got.PausedReason != core.PauseUser || got.SourceStatus != "" {
+		t.Fatalf("pause: %+v %v", got, err)
+	}
+	if w.liveSources() != 0 {
+		t.Fatal("paused watch holds a source")
+	}
+	w.policy.Func = func(core.Descriptor, core.DecisionContext) core.Decision {
+		return core.Decision{Outcome: core.OutcomeAsk}
+	}
+	if _, err := w.watches.Resume(w.ctx, p, wt.ID); codeOf(err) != problem.WatchNotAllowed {
+		t.Fatalf("resume under ask: %v", err)
+	}
+	w.policy.Func = nil
+	got, err = w.watches.Resume(w.ctx, p, wt.ID)
+	if err != nil || got.Status != core.WatchActive || got.SourceStatus == "" {
+		t.Fatalf("resume: %+v %v", got, err)
+	}
+	w.sync()
+	if got, _ = w.watches.Get(w.ctx, p, wt.ID); got.SourceStatus != core.SourceActive {
+		t.Fatalf("source status = %s", got.SourceStatus)
+	}
+}
+
+// Enforcement: a disabled connection and a revoked token family pause the watches they carry.
+func TestWatchEnforce(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	a := w.mustCreate(p, sub, project42, "issue.updated")
+	fam := "fam_" + "aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	pf := w.user(w.newUser(), "")
+	pf.Family = core.FamilyID(fam)
+	fsub := w.subscription(pf, "full")
+	b := w.mustCreate(pf, fsub, project42, "issue.updated")
+	// The family doesn't exist (gone counts as revoked): Enforce pauses b only.
+	if n, err := w.watches.Enforce(w.ctx, w.wsp); err != nil || n != 1 {
+		t.Fatalf("Enforce = %d, %v", n, err)
+	}
+	if got, _ := w.watches.Get(w.ctx, pf, b.ID); got.PausedReason != core.PauseRevoked {
+		t.Fatalf("b = %+v", got)
+	}
+	w.q(func(q *store.Queries) error {
+		return q.ConnectionSetStatus(w.ctx, "disabled", w.clock.Now(), string(w.wsp), string(w.con))
+	})
+	if n, err := w.watches.Enforce(w.ctx, w.wsp); err != nil || n != 1 {
+		t.Fatalf("Enforce = %d, %v", n, err)
+	}
+	if got, _ := w.watches.Get(w.ctx, p, a.ID); got.PausedReason != core.PauseConnection {
+		t.Fatalf("a = %+v", got)
+	}
+}
+
+// Sync: a refused proposal fails the source with the broker's code; an unreachable broker leaves it for later;
+// BrokerUp proposes what is pending; Renew renews live sources and proposes lapsed ones again.
+func TestSourceSync(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	w.tunnel.Unavailable = true
+	wt := w.mustCreate(p, sub, project42, "issue.updated")
+	w.sources.Wait()
+	if s := w.source(wt.Source); s.Sync != "propose" || s.Status != "pending" {
+		t.Fatalf("source = %+v", s)
+	}
+	w.tunnel.Unavailable = false
+	if err := w.sources.BrokerUp(w.ctx, w.wsp, "brk_test", 0); err != nil || len(w.tunnel.proposals()) != 0 {
+		t.Fatalf("a broker without the watch protocol got sources: %v", err)
+	}
+	if err := w.sources.BrokerUp(w.ctx, w.wsp, "brk_test", 1); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.source(wt.Source); s.Sync != "none" || s.Status != "active" {
+		t.Fatalf("after BrokerUp: %+v", s)
+	}
+	w.clock.Advance(time.Hour)
+	if err := w.sources.Renew(w.ctx, w.wsp); err != nil || len(w.tunnel.Renewals) != 1 ||
+		w.tunnel.Renewals[0].GetExpUnix() != w.clock.Now().Add(SourceLifetime).Unix() {
+		t.Fatalf("renew: %v %+v", err, w.tunnel.Renewals)
+	}
+	w.clock.Advance(2 * SourceLifetime)
+	if err := w.sources.Renew(w.ctx, w.wsp); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.source(wt.Source); s.Sync != "propose" || s.StateReason != "lapsed" {
+		t.Fatalf("lapsed source = %+v", s)
+	}
+	w.sources.Wait()
+	w.tunnel.Status, w.tunnel.Code = "refused", "ceiling_denies\x00!"
+	w.sync()
+	s := w.source(wt.Source)
+	if s.Status != "failing" || s.StateReason != "ceiling_denies" || s.Sync != "none" {
+		t.Fatalf("refused source = %+v", s)
+	}
+	if e := w.audited(core.EventSourceFailing); len(e) != 1 {
+		t.Fatalf("source.failing = %d", len(e))
+	}
+}
+
+// The source record proposed is valid for the broker, and its args are the dCBOR of the canonical arguments.
+func TestSourceRecordShape(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	w.mustCreate(p, sub, map[string]any{"labels": []any{"z", "y"}, "project": 7}, "issue.commented")
+	w.sync()
+	props := w.tunnel.proposals()
+	rec, err := brokerlocal.DecodeSource(props[0].GetObject())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := brokerlocal.Marshal(map[string]any{"labels": []any{"y", "z"}, "project": int64(7)})
+	if string(rec.Args) != string(want) || rec.CapS != 60 || rec.Exp != uint64(w.clock.Now().Add(SourceLifetime).Unix()) {
+		t.Fatalf("record = %+v", rec)
+	}
+	s := w.source(core.SourceID(rec.ID))
+	if h := sha256.Sum256(rec.Args); !slices.Equal(h[:], s.ArgsHash) {
+		t.Fatal("args hash")
+	}
+}
+
+// fakesApps is an AppRegistry with only ConsentOf.
+type fakesApps struct {
+	core.AppRegistry
+	consents []core.AppConsent
+}
+
+func (a *fakesApps) ConsentOf(_ context.Context, _ core.WorkspaceID, _ core.UserID, app core.AppID) (core.AppConsent, error) {
+	for _, c := range a.consents {
+		if c.App == app {
+			return c, nil
+		}
+	}
+	return core.AppConsent{}, kelso.New(problem.NotFound, "")
+}
+
+// A user acting as themself in a web session (a member's: events:read, no events:watch) lists, pauses and deletes
+// every watch rooted at them, whichever of their apps created it, but no one else's, and can't resume or change one.
+func TestWatchesOfTheUsersOwnWebSession(t *testing.T) {
+	w := newWorld(t)
+	y := w.newUser()
+	appX := w.user(y, "app_x")
+	mine := w.mustCreate(appX, w.subscription(appX, "full"), project42, "issue.updated")
+	z := w.newUser()
+	appZ := w.user(z, "app_x")
+	theirs := w.mustCreate(appZ, w.subscription(appZ, "full"), project42, "issue.updated")
+
+	web := core.Principal{Workspace: w.wsp, ID: core.PrincipalID(y), Kind: ids.KindUser, Level: "standard",
+		Roles: []string{"member"}, Scopes: []string{core.ScopeEventsRead, core.ScopeOpsRead}, WebSession: "wss_y",
+		Chain: core.Chain{IDs: []core.PrincipalID{core.PrincipalID(y)}}}
+	page, err := w.watches.List(w.ctx, web, core.WatchFilter{})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != mine.ID {
+		t.Fatalf("the user's list: %+v %v", page, err)
+	}
+	if _, err := w.watches.Pause(w.ctx, web, theirs.ID); codeOf(err) != problem.NotFound {
+		t.Fatalf("paused another user's watch: %v", err)
+	}
+	if err := w.watches.Delete(w.ctx, web, theirs.ID); codeOf(err) != problem.NotFound {
+		t.Fatalf("deleted another user's watch: %v", err)
+	}
+	if got, err := w.watches.Pause(w.ctx, web, mine.ID); err != nil || got.PausedReason != core.PauseUser {
+		t.Fatalf("pause own: %+v %v", got, err)
+	}
+	if _, err := w.watches.Resume(w.ctx, web, mine.ID); codeOf(err) != problem.InsufficientScope {
+		t.Fatalf("resume without events:watch: %v", err)
+	}
+	// A token of the same user (not their web session) controls only its own client's watches.
+	token := w.user(y, "")
+	if err := w.watches.Delete(w.ctx, token, mine.ID); codeOf(err) != problem.NotFound {
+		t.Fatalf("a token deleted its app's watch: %v", err)
+	}
+	// And only with events:watch: events:read, which every token holds, doesn't pause or delete even the client's own.
+	appRead := appX
+	appRead.Scopes = []string{core.ScopeEventsRead}
+	if _, err := w.watches.Pause(w.ctx, appRead, mine.ID); codeOf(err) != problem.InsufficientScope {
+		t.Fatalf("pause with events:read alone: %v", err)
+	}
+	if err := w.watches.Delete(w.ctx, appRead, mine.ID); codeOf(err) != problem.InsufficientScope {
+		t.Fatalf("delete with events:read alone: %v", err)
+	}
+	if err := w.watches.Delete(w.ctx, web, mine.ID); err != nil {
+		t.Fatalf("delete own: %v", err)
+	}
+}
+
+// Two creates at once at one below a limit: the workspace's lock serialises the count, so one is created and the
+// other refused, never both (per principal and per workspace).
+func TestWatchLimitConcurrentCreates(t *testing.T) {
+	w := newWorld(t)
+	w.watches.cfg.Limits.PerOwner = 4
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	for range 3 {
+		w.mustCreate(p, sub, project42, "issue.updated")
+	}
+	race := func(ps []core.Principal, subs []core.SubscriptionID) (created, refused int) {
+		t.Helper()
+		errs := make(chan error, len(ps))
+		for i := range ps {
+			go func() {
+				_, err := w.create(ps[i], subs[i], project42, "issue.updated")
+				errs <- err
+			}()
+		}
+		for range ps {
+			switch err := <-errs; {
+			case err == nil:
+				created++
+			case codeOf(err) == problem.LimitExceeded:
+				refused++
+			default:
+				t.Fatalf("create: %v", err)
+			}
+		}
+		return created, refused
+	}
+	if c, r := race([]core.Principal{p, p}, []core.SubscriptionID{sub, sub}); c != 1 || r != 1 {
+		t.Fatalf("per principal at limit-1: %d created, %d refused", c, r)
+	}
+	// The workspace holds 4; at 5 two other principals race for the last.
+	w.watches.cfg.Limits.PerWorkspace = 5
+	a, b := w.user(w.newUser(), ""), w.user(w.newUser(), "")
+	if c, r := race([]core.Principal{a, b}, []core.SubscriptionID{w.subscription(a, "full"), w.subscription(b, "full")}); c != 1 || r != 1 {
+		t.Fatalf("per workspace at limit-1: %d created, %d refused", c, r)
+	}
+}

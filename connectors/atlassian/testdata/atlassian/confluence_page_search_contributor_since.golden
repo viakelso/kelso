@@ -1,0 +1,53 @@
+{
+  "args": {
+    "fields": "minimal",
+    "involvement": "contributor",
+    "since": "2026-01-12T11:30:00Z"
+  },
+  "input": {
+    "fields": "minimal",
+    "involvement": "contributor",
+    "since": "2026-01-12T11:30:00Z"
+  },
+  "op": "atlassian.confluence.page.search@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "id": "1004",
+          "space_id": "98306",
+          "space_key": "OPS",
+          "title": "On-call runbook",
+          "version": 2
+        },
+        {
+          "id": "1002",
+          "space_id": "98305",
+          "space_key": "ENG",
+          "title": "Release process",
+          "version": 5
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/rest/api/user/current"
+    },
+    {
+      "header": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://kelso-test.atlassian.net/wiki/rest/api/content/search?cql=type+%3D+page+AND+contributor+%3D+currentUser%28%29+AND+lastmodified+%3E%3D+%222026-01-12+06%3A30%22+ORDER+BY+lastmodified+DESC&expand=space%2Cversion&limit=25"
+    }
+  ],
+  "summary": "Search Confluence pages, involvement contributor, modified since 2026-01-12T11:30:00Z"
+}

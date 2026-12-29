@@ -1,0 +1,54 @@
+{
+  "args": {
+    "channel": "C0KELSOGEN",
+    "thread_ts": "1768469400.000100"
+  },
+  "input": {
+    "channel": "C0KELSOGEN",
+    "thread_ts": "1768469400.000100"
+  },
+  "op": "slack.message.list@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "complete": true,
+      "items": [
+        {
+          "attachment_links": [
+            "https://github.com/kelso-test/widgets/pull/7"
+          ],
+          "links": [
+            "https://gitlab.com/kelso-test/widgets/-/merge_requests/1",
+            "https://github.com/kelso-test/widgets/pull/7/files"
+          ],
+          "reply_count": 1,
+          "text": "Deploy is at 15:00 today.",
+          "thread_ts": "1768469400.000100",
+          "time": "2026-01-15T09:30:00Z",
+          "ts": "1768469400.000100",
+          "user": "U0KELSOUSR"
+        },
+        {
+          "text": "Reply: thanks!",
+          "thread_ts": "1768469400.000100",
+          "time": "2026-01-15T09:31:00Z",
+          "ts": "1768469460.000200",
+          "user": "U0KELSOUSR"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.replies?channel=C0KELSOGEN&limit=50&ts=1768469400.000100"
+    }
+  ],
+  "summary": "Read messages in Slack channel C0KELSOGEN",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

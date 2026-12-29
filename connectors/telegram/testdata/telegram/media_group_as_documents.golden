@@ -1,0 +1,106 @@
+{
+  "args": {
+    "as": "document",
+    "chat_id": -1001000000042,
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ]
+  },
+  "input": {
+    "as": "document",
+    "chat_id": -1001000000042,
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "stage": "stg_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ]
+  },
+  "op": "telegram.media.group.send@1",
+  "outputs": [
+    {
+      "messages": [
+        {
+          "chat": {
+            "id": -1001000000042,
+            "title": "Widgets Team",
+            "type": "supergroup",
+            "username": "widgets_team"
+          },
+          "date": "2026-01-15T09:30:00Z",
+          "file": {
+            "args": {
+              "file_id": "AgACAgIAAxkBAAIHjJWdbgD6gh2SB8D",
+              "file_name": "one.png"
+            },
+            "op": "telegram.file.download"
+          },
+          "from": {
+            "bot": true,
+            "id": 7000000001,
+            "name": "Kelso Test",
+            "username": "kelso_test_bot"
+          },
+          "media": "document",
+          "media_group_id": "13000000000000019",
+          "message_id": 19
+        },
+        {
+          "chat": {
+            "id": -1001000000042,
+            "title": "Widgets Team",
+            "type": "supergroup",
+            "username": "widgets_team"
+          },
+          "date": "2026-01-15T09:30:00Z",
+          "file": {
+            "args": {
+              "file_id": "AgACAgIAAxkBAAImmvGzvzqE5Jke89h",
+              "file_name": "two.png"
+            },
+            "op": "telegram.file.download"
+          },
+          "from": {
+            "bot": true,
+            "id": 7000000001,
+            "name": "Kelso Test",
+            "username": "kelso_test_bot"
+          },
+          "media": "document",
+          "media_group_id": "13000000000000019",
+          "message_id": 20
+        }
+      ]
+    }
+  ],
+  "preview": {
+    "risk_notes": [
+      "Everyone in the chat can download the files, and Telegram notifies them."
+    ],
+    "text": "Send 2 files to Telegram chat -1001000000042 as an album\ndocument: \"one.png\" (15 bytes, image/png)\ndocument: \"two.png\" (15 bytes, image/png)"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=one.png; name=file0\r\nContent-Type: image/png\r\n\r\n<file 1e325675b803ea08>\r\n--kelso-BOUNDARY\r\nContent-Disposition: form-data; filename=two.png; name=file1\r\nContent-Type: image/png\r\n\r\n<file 9a6bc6cefcea1392>\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/form-data; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://api.telegram.org/sendMediaGroup?chat_id=-1001000000042&media=%5B%7B%22media%22%3A%22attach%3A%2F%2Ffile0%22%2C%22type%22%3A%22document%22%7D%2C%7B%22media%22%3A%22attach%3A%2F%2Ffile1%22%2C%22type%22%3A%22document%22%7D%5D"
+    }
+  ],
+  "summary": "Send files to Telegram chat -1001000000042 as an album",
+  "targets": {
+    "chat_id": [
+      "-1001000000042"
+    ]
+  }
+}

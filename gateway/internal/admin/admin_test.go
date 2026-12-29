@@ -1,0 +1,2182 @@
+package admin_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"viakelso.com/kelso/api/manifests"
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/connectors/atlassian"
+	"viakelso.com/kelso/connectors/github"
+	"viakelso.com/kelso/connectors/google"
+	"viakelso.com/kelso/connectors/kit"
+	mailc "viakelso.com/kelso/connectors/mail"
+	"viakelso.com/kelso/connectors/notion"
+	"viakelso.com/kelso/gateway/internal/admin"
+	"viakelso.com/kelso/gateway/internal/authn"
+	"viakelso.com/kelso/gateway/internal/catalog"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/routing"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/hpke"
+	"viakelso.com/kelso/pkg/manifest"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+)
+
+type signer struct {
+	kid  string
+	priv ed25519.PrivateKey
+}
+
+func (s signer) KeyID() string { return s.kid }
+func (s signer) Sign(_ context.Context, m []byte) ([]byte, error) {
+	return ed25519.Sign(s.priv, m), nil
+}
+func (s signer) GrantSigner(context.Context, core.WorkspaceID) (grant.Signer, error) { return s, nil }
+
+// fakeBroker is the hub with one broker behind it: it keeps the records the gateway proposes (clipped to the
+// default creation cap, narrowing only), holds credential proposals, and verifies every grant it receives.
+type fakeBroker struct {
+	t   *testing.T
+	wsp core.WorkspaceID
+	brk core.BrokerID
+	ks  grant.Keyset
+
+	mu           sync.Mutex
+	online       bool
+	records      map[string]brokerlocal.ConnectionRecord
+	held         map[string]*brokerv1.ChangeProposal // change id → CREDENTIAL proposal
+	grants       []grant.Grant
+	actions      []*brokerv1.CredentialAction
+	states       map[string]string // OAuth state → connection
+	settings     int
+	pinned       bool                     // put and rotate answer account_pinned_elsewhere
+	unreachable  string                   // put and rotate answer endpoint_unreachable with this detail
+	checkRefusal string                   // check answers this refusal when set
+	checkHangs   bool                     // check never answers: Execute waits for its context
+	waits        []time.Duration          // how long each Execute's context had left when it came
+	checkAdmin   bool                     // check reports an administrator's account
+	checkKind    string                   // check reports this account kind ("" for bot)
+	pins         *brokerlocal.ApproverSet // pinned approvers; a CREATE with a statement is verified against them
+	creates      []*brokerv1.ChangeProposal
+	refreshes    []*brokerv1.ChangeProposal
+	mgmt         tunnelhub.Management // what the broker reports of its management (27); zero: remote
+	creationCap  *brokerlocal.Ceiling // the cap a CREATE is clipped to; nil: brokerlocal.DefaultCreationCap
+}
+
+func (f *fakeBroker) NewJoinToken(context.Context, string, core.PrincipalID, time.Duration) (tunnelhub.IssuedJoinToken, error) {
+	return tunnelhub.IssuedJoinToken{Token: "kelso_join_abc_secret", ID: "join_abc", Group: "bgr_x",
+		ExpiresAt: time.Unix(1_900_000_000, 0), TrustBundleHash: make([]byte, 32)}, nil
+}
+
+func (f *fakeBroker) Connected() []core.BrokerID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.online {
+		return nil
+	}
+	return []core.BrokerID{f.brk}
+}
+
+func (f *fakeBroker) Management(wsp core.WorkspaceID, brk core.BrokerID) (tunnelhub.Management, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.online || wsp != f.wsp || brk != f.brk {
+		return tunnelhub.Management{}, false
+	}
+	m := f.mgmt
+	if m.Mode == "" {
+		m.Mode = brokerlocal.ModeRemote
+	}
+	return m, true
+}
+
+func (f *fakeBroker) ApproverCreds(wsp core.WorkspaceID, brk core.BrokerID) ([][]byte, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.online || wsp != f.wsp || brk != f.brk || f.pins == nil {
+		return nil, false
+	}
+	var out [][]byte
+	for _, a := range f.pins.Approvers {
+		out = append(out, a.Cred)
+	}
+	return out, true
+}
+
+func (f *fakeBroker) Disconnect(core.BrokerID) {
+	f.mu.Lock()
+	f.online = false
+	f.mu.Unlock()
+}
+
+func (f *fakeBroker) Propose(_ context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.online || wsp != f.wsp || brk != f.brk {
+		return nil, kelso.New(problem.BrokerUnavailable, "")
+	}
+	out := &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Kind: p.GetKind(), Id: p.GetConnectionId(), Status: "applied"}
+	refuse := func(code string) (*brokerv1.ChangeOutcome, error) {
+		out.Status, out.Code = "refused", code
+		return out, nil
+	}
+	switch p.GetKind() {
+	case brokerv1.ChangeProposal_CREATE:
+		rec, err := brokerlocal.DecodeRecord(p.GetObject())
+		if err != nil || rec.ID != p.GetConnectionId() {
+			return refuse(brokerlocal.CodeInvalidObject)
+		}
+		f.creates = append(f.creates, p)
+		switch {
+		case f.mgmt.Mode == brokerlocal.ModeLocal:
+			return refuse(brokerlocal.CodeModeLocal)
+		case f.mgmt.Mode == brokerlocal.ModeConfirmed && len(p.GetStatement()) == 0:
+			return refuse(brokerlocal.CodeConfirmationRequired)
+		}
+		if _, ok := f.records[rec.ID]; ok {
+			return refuse(brokerlocal.CodeConnectionExists)
+		}
+		if len(p.GetStatement()) > 0 {
+			if f.pins == nil {
+				return refuse(brokerlocal.CodeApproversUnpinned)
+			}
+			if _, _, err := brokerlocal.VerifyConfirmation(p.GetStatement(), p.GetEvidence(), brokerlocal.Expect{Workspace: string(wsp),
+				Broker: string(brk), Object: p.GetObject(), Now: time.Now()}, *f.pins); err != nil {
+				return refuse(brokerlocal.CodeConfirmationInvalid)
+			}
+		}
+		limit := brokerlocal.DefaultCreationCap()
+		if f.creationCap != nil {
+			limit = *f.creationCap
+		}
+		next, clipped, err := brokerlocal.Clip(rec, limit)
+		if err != nil {
+			return refuse(brokerlocal.CodeWideningRequiresLocal)
+		}
+		f.records[rec.ID] = next
+		if clipped {
+			out.Status = "clipped"
+			out.Object, _ = brokerlocal.Marshal(next)
+		}
+	case brokerv1.ChangeProposal_NARROW:
+		next, err := brokerlocal.DecodeRecord(p.GetObject())
+		prev, ok := f.records[p.GetConnectionId()]
+		if err != nil || !ok {
+			return refuse(brokerlocal.CodeInvalidObject)
+		}
+		if ok, _ := brokerlocal.IsNarrowing(prev, next); !ok {
+			return refuse(brokerlocal.CodeWideningRequiresLocal)
+		}
+		f.records[next.ID] = next
+	case brokerv1.ChangeProposal_REFRESH:
+		next, err := brokerlocal.DecodeRecord(p.GetObject())
+		prev, ok := f.records[p.GetConnectionId()]
+		if err != nil || !ok || next.ID != prev.ID {
+			return refuse(brokerlocal.CodeInvalidObject)
+		}
+		f.refreshes = append(f.refreshes, p)
+		switch {
+		case f.mgmt.Mode == brokerlocal.ModeLocal:
+			return refuse(brokerlocal.CodeModeLocal)
+		case f.mgmt.Mode == brokerlocal.ModeConfirmed && len(p.GetStatement()) == 0:
+			return refuse(brokerlocal.CodeConfirmationRequired)
+		case f.mgmt.Mode != brokerlocal.ModeConfirmed && len(p.GetStatement()) > 0:
+			return refuse(brokerlocal.CodeInvalidObject)
+		}
+		if len(p.GetStatement()) > 0 {
+			if f.pins == nil {
+				return refuse(brokerlocal.CodeApproversUnpinned)
+			}
+			if _, _, err := brokerlocal.VerifyConfirmation(p.GetStatement(), p.GetEvidence(), brokerlocal.Expect{Workspace: string(wsp),
+				Broker: string(brk), Object: p.GetObject(), Now: time.Now()}, *f.pins); err != nil {
+				return refuse(brokerlocal.CodeConfirmationInvalid)
+			}
+		}
+		want := prev
+		want.Fence, want.Slots = next.Fence, next.Slots
+		a, _ := brokerlocal.Marshal(want)
+		b, _ := brokerlocal.Marshal(next)
+		if !bytes.Equal(a, b) {
+			return refuse(brokerlocal.CodeInvalidObject)
+		}
+		f.records[next.ID] = next
+	case brokerv1.ChangeProposal_SETTINGS:
+		if _, err := brokerlocal.DecodeSettings(p.GetObject()); err != nil {
+			return refuse(brokerlocal.CodeInvalidObject)
+		}
+		f.settings++
+	default:
+		return refuse(brokerlocal.CodeInvalidObject)
+	}
+	return out, nil
+}
+
+func (f *fakeBroker) Offer(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.held[p.GetChangeId()] = p
+	return nil
+}
+
+func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.ExecResult, error) {
+	f.mu.Lock()
+	if dl, ok := ctx.Deadline(); ok {
+		f.waits = append(f.waits, time.Until(dl))
+	}
+	hang := f.checkHangs && req.Exec.GetCredential().GetOp() == "check"
+	f.mu.Unlock()
+	if hang { // a broker that is connected but doesn't answer
+		<-ctx.Done()
+		return core.ExecResult{}, ctx.Err()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	refused := func(code string) (core.ExecResult, error) {
+		return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_REFUSED,
+			Refusal: code}}, nil
+	}
+	g, err := grant.Verify(req.Exec.GetGrant(), f.ks)
+	if err != nil {
+		return refused(grant.RefusalCode(err))
+	}
+	if err := grant.CheckClaims(g, grant.Expect{Audience: string(f.brk), Workspace: string(f.wsp), Now: time.Now(),
+		Boot: time.Now().Add(-time.Hour)}); err != nil {
+		return refused(grant.RefusalCode(err))
+	}
+	a := req.Exec.GetCredential()
+	if a == nil || g.Act.K != grant.ActionCredential || a.GetOp() != g.Act.Op || a.GetSlot() != g.Act.Slot {
+		return refused(grant.RefusalRequestMismatch)
+	}
+	f.grants = append(f.grants, g)
+	f.actions = append(f.actions, a)
+	res := &brokerv1.CredentialResult{}
+	switch a.GetOp() {
+	case "put", "rotate":
+		p := f.held[a.GetChangeId()]
+		if p == nil || g.Act.Change != a.GetChangeId() || p.GetConnectionId() != g.Con || p.GetSlot() != a.GetSlot() {
+			return refused(grant.RefusalRequestMismatch)
+		}
+		delete(f.held, a.GetChangeId())
+		if a.GetSlot() == "app" { // the OAuth app's client id and secret: stored without a probe
+			res.ClientId = "Iv1.web"
+			break
+		}
+		if f.pinned {
+			return refused(grant.RefusalAccountPinnedElsewhere)
+		}
+		if f.unreachable != "" {
+			return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_REFUSED,
+				Refusal: grant.RefusalEndpointUnreachable, RefusalDetail: f.unreachable}}, nil
+		}
+		res.AccountId = "1234"
+	case "check":
+		if f.checkRefusal != "" {
+			return refused(f.checkRefusal)
+		}
+		res.AccountId, res.AccountLabel, res.AccountKind, res.AccountContext = "1234", "octocat", "bot", "Acme"
+		res.AccountAdmin = f.checkAdmin
+		if f.checkKind != "" {
+			res.AccountKind = f.checkKind
+		}
+	case "oauth.begin":
+		state := string(f.brk) + "." + g.Con + "." + hex.EncodeToString(randBytes(16)) // random, as the broker's
+		f.states[state] = g.Con
+		res.State, res.AuthorizeUrl, res.ClientId = state, "https://auth.fakes.test/authorize?state="+state, "client-1"
+		res.Scopes = []string{"repo", "read:org", "openid"}
+	case "oauth.complete":
+		sh := sha256.Sum256([]byte(a.GetOauthState()))
+		if f.states[a.GetOauthState()] != g.Con || string(g.Act.SH) != string(sh[:]) || a.GetOauthCode() == "" {
+			return refused(grant.RefusalOAuthStateUnknown) // as the broker's oauth.Complete answers
+		}
+		delete(f.states, a.GetOauthState())
+		if code, ok := strings.CutPrefix(a.GetOauthCode(), "refuse:"); ok { // any refusal after the state was taken
+			return refused(code)
+		}
+		switch a.GetOauthCode() {
+		case "pinned": // the account is on another connection: refused after the state was taken
+			return refused(grant.RefusalAccountPinnedElsewhere)
+		case "client": // the token endpoint refused the app's client secret
+			return refused(grant.RefusalOAuthClientRejected)
+		case "narrow": // the person unticked a scope on the consent screen
+			res.Scopes = []string{"repo", "https://www.googleapis.com/auth/userinfo.email"}
+		case "person": // the person signed in with their own account (a user token)
+			res.AccountKind = "person"
+		case "iss": // RFC 9207: the broker gets the callback's iss
+			if a.GetOauthIss() != "https://auth.fakes.test" {
+				return refused(grant.RefusalRequestMismatch)
+			}
+		}
+		res.AccountId = "5678"
+	}
+	return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_OK,
+		Credential: res, Receipt: []byte("receipt of " + req.Exec.GetExecId())}}, nil
+}
+
+type world struct {
+	t      *testing.T
+	ctx    context.Context
+	db     *testkit.DB
+	st     *store.Store
+	wsp    core.WorkspaceID
+	owner  core.PrincipalID
+	group  string
+	broker *fakeBroker
+	audit  *fakes.AuditLog
+	policy *fakes.PolicyStore
+	admin  *admin.Admin
+	clock  *fakes.Clock
+	cfg    admin.Config // the admin's configuration: another instance on the same database is admin.New(w.cfg)
+	// changed counts CatalogChanged calls.
+	changed int
+}
+
+// githubRegistry is the registry of the tests: GitHub, Jira, whose fence takes a host (26), Notion, whose MCP server
+// takes its own sign-in, mail, and Google, whose config is settings no fence template uses.
+func githubRegistry(t *testing.T) *catalog.Registry {
+	t.Helper()
+	var srcs []catalog.Source
+	for _, c := range []kit.Connector{github.Connector(), atlassian.Connector(), notion.Connector(), mailc.Connector(), google.Connector()} {
+		mf, err := manifests.Get(c.ID, c.Major)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := manifest.Decode(mf.JSON)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srcs = append(srcs, catalog.Source{Connector: c, Manifest: m, Digest: mf.Digest})
+	}
+	reg, err := catalog.NewRegistry(srcs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reg
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	return newWorldWith(t, nil)
+}
+
+// newWorldWith is newWorld with a change to the admin's config.
+func newWorldWith(t *testing.T, change func(*admin.Config)) *world {
+	t.Helper()
+	ctx := context.Background()
+	db := testkit.NewDB(t, migrations.FS)
+	st, err := store.Open(ctx, db.AppDSN, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	res, err := st.Bootstrap(ctx, store.BootstrapParams{WorkspaceName: "Test", OwnerHandle: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gpub, gpriv, _ := ed25519.GenerateKey(rand.Reader)
+	wsp := core.WorkspaceID(res.WorkspaceID)
+	w := &world{t: t, ctx: ctx, db: db, st: st, wsp: wsp, owner: core.PrincipalID(res.OwnerID),
+		group: ids.New(ids.PrefixBrokerGroup), audit: &fakes.AuditLog{}, policy: &fakes.PolicyStore{Tx: st.WithWorkspace}}
+	w.q(func(q *store.Queries) error {
+		_, err := q.BrokerGroupInsert(w.ctx, store.BrokerGroupInsertParams{WorkspaceID: string(w.wsp), ID: w.group, Name: "default",
+			Labels: json.RawMessage(`{}`), RequiredAssurance: "none", Now: time.Now()})
+		return err
+	})
+	brk := w.addBroker("active")
+	w.broker = &fakeBroker{t: t, wsp: wsp, brk: brk, online: true, records: map[string]brokerlocal.ConnectionRecord{},
+		held: map[string]*brokerv1.ChangeProposal{}, states: map[string]string{},
+		ks: grant.Keyset{V: 1, Wsp: string(wsp), Seq: 1, Keys: []grant.KeysetKey{{Kid: "key_g", Alg: -8, Pub: gpub}}}}
+	gid := sha256.Sum256([]byte("gateway identity"))
+	w.clock = fakes.NewClock(time.Now())
+	cfg := admin.Config{Workspace: wsp, Tx: st.WithWorkspace, Hub: w.broker, Registry: githubRegistry(t),
+		Policy: w.policy, Audit: w.audit, Grants: signer{"key_g", gpriv}, Origin: "https://gw.test", GID: gid[:],
+		CatalogChanged: func() { w.changed++ }, Clock: w.clock}
+	if change != nil {
+		change(&cfg)
+	}
+	w.cfg = cfg
+	w.admin, err = admin.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// q runs fn in the workspace's scope; the fixtures go through the store's queries like the code under test.
+func (w *world) q(fn func(q *store.Queries) error) {
+	w.t.Helper()
+	if err := w.st.WithWorkspace(w.ctx, w.wsp, fn); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *world) addBroker(status string) core.BrokerID {
+	b := ids.New(ids.PrefixBroker)
+	w.q(func(q *store.Queries) error {
+		_, err := q.BrokerInsert(w.ctx, store.BrokerInsertParams{WorkspaceID: string(w.wsp), ID: b, GroupID: w.group,
+			IdentityPub: []byte{1}, SealingPub: []byte{2}, SealingPubSig: []byte{3}, Status: status, Assurance: "none",
+			Version: "v1.2.3", Sas: "apple-banana-cherry", HostClaims: json.RawMessage(`{}`), JoinTokenID: ids.New(ids.PrefixJoinToken),
+			JoinGid: []byte{4}, Now: time.Now()})
+		return err
+	})
+	return core.BrokerID(b)
+}
+
+// roleScopes are the scopes a web session of a user with these built-in roles holds (authn.ScopesFor).
+func roleScopes(roles ...string) []string {
+	var perms []string
+	for _, r := range roles {
+		for _, p := range store.BuiltinRoles[r] {
+			perms = append(perms, string(p))
+		}
+	}
+	return authn.ScopesFor(perms)
+}
+
+// as is a request context of the owner.
+func (w *world) as() context.Context {
+	return core.WithPrincipal(w.ctx, core.Principal{Workspace: w.wsp, ID: w.owner, Kind: ids.KindUser, Roles: []string{"owner"}, Scopes: roleScopes("owner"),
+		Chain: core.Chain{IDs: []core.PrincipalID{w.owner}}})
+}
+
+// get reads a connection as the owner.
+func (w *world) get(ref string) gen.Connection {
+	w.t.Helper()
+	res, err := w.admin.GetConnection(w.as(), gen.GetConnectionRequestObject{Connection: ref})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return res.(gen.GetConnection200JSONResponse).Body
+}
+
+func (w *world) events() []string {
+	var out []string
+	for _, e := range w.audit.Entries() {
+		out = append(out, e.Event)
+	}
+	return out
+}
+
+func (w *world) create(label string, preset gen.Shortcut, ceiling *gen.Ceiling) gen.Connection {
+	w.t.Helper()
+	res, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "github", Label: label, Shortcut: &preset, Ceiling: ceiling}})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return gen.Connection(res.(gen.CreateConnection201JSONResponse))
+}
+
+func TestCreateConnectionIsClippedAndRecorded(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutTrustedWrites, nil)
+	if c.Status != gen.ConnectionStatusActive || c.Origin != gen.ConnectionOriginTunnel || c.StoredCeiling == nil ||
+		c.StoredCeiling.Access != gen.CeilingAccessRead || c.RequestedCeiling.Access != gen.CeilingAccessReadWrite {
+		t.Fatalf("%+v", c)
+	}
+	rec := w.broker.records[c.Id]
+	if rec.Ceiling.Access != brokerlocal.AccessRead || len(rec.Fence["default"]) != 2 || rec.Scope != "shared" {
+		t.Fatalf("record %+v", rec)
+	}
+	// The catalog sees it, with the broker that holds it.
+	cc, err := routing.NewConnections(w.st.WithWorkspace).Get(w.ctx, w.wsp, "work")
+	if err != nil || cc.Status != catalog.StatusActive || cc.Ref.Access != "read" {
+		t.Fatalf("%+v %v", cc, err)
+	}
+	if _, err := w.policy.EnsureConnection(w.ctx, w.wsp, core.ConnectionRef{Label: "work"}, "trusted-writes", nil, w.owner); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.events(); len(got) != 1 || got[0] != "connection.created" {
+		t.Fatalf("audit %v", got)
+	}
+	// The label is taken.
+	_, err = w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "github", Label: "work"}})
+	if kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("duplicate label: %v", err)
+	}
+}
+
+// A personal connection's record carries root_principals: [owner] (14 Shared and personal connections), whatever
+// ceiling the admin asked for.
+// The connector list carries each op's risk and floor flag, so the new-connection form can explain the presets.
+func TestListConnectorsCarriesOps(t *testing.T) {
+	w := newWorld(t)
+	w.q(func(q *store.Queries) error {
+		return q.BrokerHello(w.ctx, store.BrokerHelloParams{Version: "v1.2.3", StateDigest: []byte{1},
+			Manifests: json.RawMessage(`[{"id":"github","version":"1.0.0","digest":"AA=="}]`), StoreMode: "local",
+			Now: time.Now(), WorkspaceID: string(w.wsp), ID: string(w.broker.brk)})
+	})
+	res, err := w.admin.ListConnectors(w.as(), gen.ListConnectorsRequestObject{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := res.(gen.ListConnectors200JSONResponse).Items
+	if len(items) != 1 || items[0].Connector != "github" || len(items[0].Ops) == 0 {
+		t.Fatalf("items %+v", items)
+	}
+	ops := map[string]gen.ConnectorOp{}
+	prev := 0
+	for _, o := range items[0].Ops {
+		if o.Risk < prev {
+			t.Fatal("ops are not ordered by risk")
+		}
+		prev, ops[o.Id] = o.Risk, o
+	}
+	if o := ops["github.issue.get"]; o.Kind != gen.ConnectorOpKindRead || o.Risk != 1 || o.Critical || o.Title == "" {
+		t.Fatalf("issue.get %+v", o)
+	}
+	if o := ops["github.issue.comment.create"]; o.Kind != gen.ConnectorOpKindWrite || o.Risk != 3 || o.Critical {
+		t.Fatalf("comment.create %+v", o)
+	}
+	if o := ops["github.pull.merge"]; o.Risk != 4 || !o.Critical || o.Explicit != nil {
+		t.Fatalf("pull.merge %+v", o)
+	}
+	// Each op carries its action categories (design 30): a read, an outward write, a risky action.
+	cats := func(id string) string { return fmt.Sprint(ops[id].Categories) }
+	if cats("github.issue.get") != "[read]" || !strings.Contains(cats("github.issue.comment.create"), "outward") ||
+		cats("github.pull.merge") == "" || !strings.Contains(cats("github.pull.merge"), "high_risk") {
+		t.Fatalf("categories: get %s, comment %s, merge %s", cats("github.issue.get"), cats("github.issue.comment.create"), cats("github.pull.merge"))
+	}
+	// The cross-repository search is explicit (no permission setting allows it); the approval is a risky action.
+	if o := ops["github.search.issues"]; o.Explicit == nil || !*o.Explicit {
+		t.Fatalf("search.issues %+v", o)
+	}
+	if o := ops["github.pull.approve"]; !o.Critical {
+		t.Fatalf("pull.approve %+v", o)
+	}
+}
+
+// The list names the broker groups, those without a connector too, and whether a group takes only confirmed creates:
+// what the new-connection form needs, read by a member who may not list brokers.
+func TestListConnectorsNamesTheGroups(t *testing.T) {
+	w := newWorld(t)
+	for _, tc := range []struct {
+		mode    string
+		offline bool
+		want    bool
+	}{{brokerlocal.ModeRemote, false, false}, {brokerlocal.ModeConfirmed, false, true}, {brokerlocal.ModeLocal, false, false},
+		{brokerlocal.ModeConfirmed, true, false}} {
+		w.broker.mu.Lock()
+		w.broker.mgmt.Mode, w.broker.online = tc.mode, !tc.offline
+		w.broker.mu.Unlock()
+		res, err := w.admin.ListConnectors(w.as(), gen.ListConnectorsRequestObject{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		list := res.(gen.ListConnectors200JSONResponse)
+		if len(list.Items) != 0 || len(list.BrokerGroups) != 1 || list.BrokerGroups[0].Name != "default" || list.BrokerGroups[0].Id == "" ||
+			list.BrokerGroups[0].ConfirmationRequired != tc.want {
+			t.Errorf("mode %s, offline %v: %+v", tc.mode, tc.offline, list)
+		}
+	}
+}
+
+func TestCreatePersonalConnectionBindsTheOwner(t *testing.T) {
+	w := newWorld(t)
+	personal := gen.ConnectionCreateScopePersonal
+	res, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "github", Label: "mine", Scope: &personal}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := gen.Connection(res.(gen.CreateConnection201JSONResponse))
+	rec := w.broker.records[c.Id]
+	if rec.Scope != brokerlocal.ScopePersonal || rec.Owner != string(w.owner) ||
+		len(rec.Ceiling.RootPrincipals) != 1 || rec.Ceiling.RootPrincipals[0] != rec.Owner {
+		t.Fatalf("record %+v", rec)
+	}
+}
+
+// A connection's owner is named on GET and list (owner_name), so a viewer who isn't the owner reads whose account a
+// person's connection acts as (06 Identity probe); a shared connection without an owner names nobody.
+func TestConnectionNamesItsOwner(t *testing.T) {
+	w := newWorld(t)
+	personal := gen.ConnectionCreateScopePersonal
+	if _, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "github", Label: "mine", Scope: &personal}}); err != nil {
+		t.Fatal(err)
+	}
+	w.create("work", gen.ShortcutReadOnly, nil)
+	if got := w.get("mine"); got.OwnerName == nil || *got.OwnerName == "" {
+		t.Fatalf("owner_name: %v", got.OwnerName)
+	}
+	res, err := w.admin.ListConnections(w.as(), gen.ListConnectionsRequestObject{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range res.(gen.ListConnections200JSONResponse).Items {
+		if (c.Owner != nil) != (c.OwnerName != nil) {
+			t.Fatalf("%s: owner %v, owner_name %v", c.Label, c.Owner, c.OwnerName)
+		}
+	}
+}
+
+func TestCreateConnectionRefusals(t *testing.T) {
+	w := newWorld(t)
+	for _, c := range []struct {
+		name string
+		body gen.ConnectionCreate
+		code problem.Code
+	}{
+		{"bad label", gen.ConnectionCreate{BrokerGroup: "default", Connector: "github", Label: "-x"}, problem.InvalidInput},
+		{"upper-case label", gen.ConnectionCreate{BrokerGroup: "default", Connector: "github", Label: "Work"}, problem.InvalidInput},
+		{"label with a dot", gen.ConnectionCreate{BrokerGroup: "default", Connector: "github", Label: "work.gh"}, problem.InvalidInput},
+		{"connection id as label", gen.ConnectionCreate{BrokerGroup: "default", Connector: "github", Label: ids.New(ids.PrefixConnection)}, problem.InvalidInput},
+		{"unknown connector", gen.ConnectionCreate{BrokerGroup: "default", Connector: "nope", Label: "a"}, problem.InvalidInput},
+		{"unknown group", gen.ConnectionCreate{BrokerGroup: "nope", Connector: "github", Label: "a"}, problem.NotFound},
+		{"owner of a shared connection", gen.ConnectionCreate{BrokerGroup: "default", Connector: "github", Label: "a", Owner: ptr("usr_x")}, problem.InvalidInput},
+	} {
+		_, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &c.body})
+		if kelso.CodeOf(err) != c.code {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	w.broker.Disconnect(w.broker.brk)
+	_, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "github", Label: "offline"}})
+	if kelso.CodeOf(err) != problem.BrokerUnavailable {
+		t.Fatalf("offline: %v", err)
+	}
+	if len(w.events()) != 0 {
+		t.Fatalf("audit %v", w.events())
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func TestNarrowOnlyNarrows(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	narrower := *c.StoredCeiling
+	narrower.Ops = []string{"issues.*"}
+	res, err := w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work", Body: &narrower})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gen.Connection(res.(gen.NarrowConnectionCeiling200JSONResponse)); len(got.StoredCeiling.Ops) != 1 ||
+		w.broker.records[c.Id].Ceiling.Ops[0] != "issues.*" {
+		t.Fatalf("%+v", got.StoredCeiling)
+	}
+	wider := narrower
+	wider.Access = gen.CeilingAccessReadWrite
+	_, err = w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work", Body: &wider})
+	var ke *kelso.Error
+	if kelso.CodeOf(err) != problem.InvalidInput || !asErr(err, &ke) || ke.Refusal != brokerlocal.CodeWideningRequiresLocal ||
+		!strings.Contains(ke.Detail, "kelso-broker ceiling apply --connection "+c.Id) {
+		t.Fatalf("widening: %v", err)
+	}
+	// A stale If-Match is a conflict.
+	_, err = w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work", Body: &narrower,
+		Params: gen.NarrowConnectionCeilingParams{IfMatch: ptr(`"00"`)}})
+	if kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("if-match: %v", err)
+	}
+}
+
+// A connection made over the tunnel is clipped to the broker's creation cap, which sets files and max_file_bytes
+// (kelso-broker join). The stored ceiling the API shows carries them, so sending it back with one field lowered
+// narrows; the file fields the request leaves as they were are kept at the broker.
+func TestNarrowKeepsFileFields(t *testing.T) {
+	w := newWorld(t)
+	limit := brokerlocal.DefaultCreationCap()
+	n := uint64(25 << 20)
+	limit.Files, limit.MaxFileBytes = brokerlocal.TierRead, &n
+	w.broker.creationCap = &limit
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	if c.StoredCeiling.MaxFileBytes == nil || *c.StoredCeiling.MaxFileBytes != int64(n) || c.StoredCeiling.Files == nil ||
+		*c.StoredCeiling.Files != gen.CeilingFilesRead {
+		t.Fatalf("stored %+v", c.StoredCeiling)
+	}
+	narrower := *c.StoredCeiling
+	narrower.Rate.Rps = 1
+	if _, err := w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work", Body: &narrower}); err != nil {
+		t.Fatal(err)
+	}
+	rec := w.broker.records[c.Id].Ceiling
+	if rec.Rate.RPS != 1 || rec.MaxFileBytes == nil || *rec.MaxFileBytes != n || rec.Files != brokerlocal.TierRead {
+		t.Fatalf("record %+v", rec)
+	}
+	// Lowering max_file_bytes and files narrows; raising max_file_bytes or dropping it (the manifest's cap) widens.
+	smaller := narrower
+	smaller.MaxFileBytes = ptr(int64(1 << 20))
+	if _, err := w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work", Body: &smaller}); err != nil {
+		t.Fatal(err)
+	}
+	for name, mut := range map[string]func(*gen.Ceiling){
+		"raised":  func(c *gen.Ceiling) { c.MaxFileBytes = ptr(int64(2 << 20)) },
+		"dropped": func(c *gen.Ceiling) { c.MaxFileBytes = nil },
+		"upload":  func(c *gen.Ceiling) { c.Files = ptr(gen.CeilingFilesAllow) },
+	} {
+		wider := smaller
+		mut(&wider)
+		_, err := w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work", Body: &wider})
+		var ke *kelso.Error
+		if !asErr(err, &ke) || ke.Refusal != brokerlocal.CodeWideningRequiresLocal {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	off := smaller
+	off.Files = ptr(gen.CeilingFilesDeny)
+	if _, err := w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work", Body: &off}); err != nil ||
+		w.broker.records[c.Id].Ceiling.Files != brokerlocal.TierDeny {
+		t.Fatalf("files off: %v", err)
+	}
+}
+
+func asErr(err error, target **kelso.Error) bool {
+	return errors.As(err, target)
+}
+
+func TestDisableAndRemove(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	res, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: "work"})
+	if err != nil || res.(gen.DisableConnection200JSONResponse).Status != gen.ConnectionStatusDisabled ||
+		w.broker.records[c.Id].Status != brokerlocal.StatusDisabled {
+		t.Fatalf("%v %v", res, err)
+	}
+	// Removal works with the broker offline.
+	w.broker.Disconnect(w.broker.brk)
+	if _, err := w.admin.RemoveConnection(w.as(), gen.RemoveConnectionRequestObject{Connection: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	// Its page still reads (status removed, with the host command); every change refuses it.
+	if got, err := w.admin.GetConnection(w.as(), gen.GetConnectionRequestObject{Connection: "work"}); err != nil ||
+		got.(gen.GetConnection200JSONResponse).Body.Status != gen.ConnectionStatusRemoved {
+		t.Fatalf("removed: %v %v", got, err)
+	}
+	if _, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: "work"}); kelso.CodeOf(err) != problem.NotFound {
+		t.Fatalf("disable a removed connection: %v", err)
+	}
+	w.broker.online = true
+	// The label stays reserved: a new connection must not inherit policy entries or token grants naming it.
+	_, err = w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "github", Label: "work", Shortcut: ptrShortcut(gen.ShortcutTrustedWrites)}})
+	if kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("reusing a removed label: %v", err)
+	}
+	if l, err := w.admin.ListConnections(w.as(), gen.ListConnectionsRequestObject{}); err != nil ||
+		len(l.(gen.ListConnections200JSONResponse).Items) != 0 {
+		t.Fatalf("list %v %v", l, err)
+	}
+	w.create("work-2", gen.ShortcutReadOnly, nil)
+}
+
+func ptrShortcut(p gen.Shortcut) *gen.Shortcut { return &p }
+
+// A rename moves the label and the policy; the old label stays reserved to the connection; a policy refusal undoes
+// it.
+func TestRenameConnection(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	w.create("other", gen.ShortcutReadOnly, nil)
+	rename := func(ref, label string) (gen.Connection, error) {
+		res, err := w.admin.RenameConnection(w.as(), gen.RenameConnectionRequestObject{Connection: ref,
+			Body: &gen.RenameConnectionJSONRequestBody{Label: label}})
+		if err != nil {
+			return gen.Connection{}, err
+		}
+		return gen.Connection(res.(gen.RenameConnection200JSONResponse)), nil
+	}
+	got, err := rename("work", "work-github")
+	if err != nil || got.Label != "work-github" || got.Id != c.Id {
+		t.Fatalf("rename: %+v %v", got, err)
+	}
+	if !slices.Equal(w.policy.Renamed, []string{"work->work-github"}) {
+		t.Fatalf("policy renames %v", w.policy.Renamed)
+	}
+	if ev := w.events(); ev[len(ev)-1] != "connection.renamed" {
+		t.Fatalf("audit %v", ev)
+	}
+	// The old label resolves to nothing, and nobody may take it: not a new connection, not another rename.
+	if _, err := w.admin.GetConnection(w.as(), gen.GetConnectionRequestObject{Connection: "work"}); kelso.CodeOf(err) != problem.NotFound {
+		t.Fatalf("old label: %v", err)
+	}
+	_, err = w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "github", Label: "work", Shortcut: ptrShortcut(gen.ShortcutReadOnly)}})
+	if kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("create with a retired label: %v", err)
+	}
+	if _, err := rename("other", "work"); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("rename to a retired label: %v", err)
+	}
+	if _, err := rename("other", "work-github"); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("rename to a label in use: %v", err)
+	}
+	if _, err := rename("other", "Bad label"); kelso.CodeOf(err) != problem.InvalidInput {
+		t.Fatalf("bad label: %v", err)
+	}
+	// A policy refusal (a condition reads the label) leaves the connection as it was.
+	w.policy.RenameRefused = kelso.New(problem.Conflict, "rule r1: its condition reads connection.label")
+	if _, err := rename("work-github", "gh"); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("policy refusal: %v", err)
+	}
+	w.policy.RenameRefused = nil
+	// A failure after the row's rename, before the commit (a crash): the rename rolls back with the policy, so the
+	// connection keeps its label and the policy that names it. (The real audit log writes in that transaction too;
+	// this fake records at once.)
+	renames := len(w.policy.Renamed)
+	w.policy.RenameFailAfter = errors.New("crash before commit")
+	if _, err := rename("work-github", "gh"); err == nil {
+		t.Fatal("a failed rename succeeded")
+	}
+	if now := w.get(c.Id); now.Label != "work-github" || len(w.policy.Renamed) != renames {
+		t.Fatalf("after the failure: label %s, policy renames %v", now.Label, w.policy.Renamed)
+	}
+	w.policy.RenameFailAfter = nil
+	if _, err := rename("work-github", "gh"); err != nil {
+		t.Fatalf("gh after the failure: %v", err)
+	}
+	// A connection may take back a label it held; others still may not.
+	if got, err := rename("gh", "work"); err != nil || got.Label != "work" {
+		t.Fatalf("back to its own former label: %+v %v", got, err)
+	}
+	if _, err := rename("other", "gh"); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("another connection took a retired label: %v", err)
+	}
+}
+
+// An account another connection of the broker holds: the refusal names that connection and the one host command that
+// frees the account, first for an active holder, then for one removed here (the broker keeps blocking with it until
+// the host deletes it). The removed connection's page carries the same command.
+func TestPinnedAccountRefusalNamesTheHolder(t *testing.T) {
+	w := newWorld(t)
+	first := w.create("work", gen.ShortcutReadOnly, nil)
+	w.create("work-2", gen.ShortcutReadOnly, nil)
+	put := func(label string) error {
+		target, err := w.admin.GetSealTarget(w.as(), gen.GetSealTargetRequestObject{Connection: label})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealed := base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))
+		_, err = w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: label,
+			Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: target.(gen.GetSealTarget200JSONResponse).Broker, Op: gen.Put,
+				Slot: "default", Sealed: sealed}})
+		return err
+	}
+	if err := put("work"); err != nil {
+		t.Fatal(err)
+	}
+	w.broker.pinned = true
+	var ke *kelso.Error
+	err := put("work-2")
+	if !asErr(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != grant.RefusalAccountPinnedElsewhere ||
+		!strings.Contains(ke.Detail, "Held by work ("+first.Id+")") || !strings.Contains(ke.Detail, "--allow-shared-account=true") {
+		t.Fatalf("live holder: %v", err)
+	}
+	free := "kelso-broker connection delete --connection " + first.Id
+	if !strings.Contains(ke.Detail, "work ("+first.Id+"): remove it here, then free it on the broker host with "+free) {
+		t.Fatalf("live holder command: %s", ke.Detail)
+	}
+	// Removed here (the fake broker is offline so its record report doesn't replace the row's account): disabled at
+	// the broker, which still blocks; only the host's delete frees the account.
+	w.broker.Disconnect(w.broker.brk)
+	if _, err := w.admin.RemoveConnection(w.as(), gen.RemoveConnectionRequestObject{Connection: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	w.broker.online = true
+	err = put("work-2")
+	if !asErr(err, &ke) || !strings.Contains(ke.Detail, "Still held at the broker by work ("+first.Id+
+		") (removed here): free it on the broker host with "+free) {
+		t.Fatalf("removed holder: %v", err)
+	}
+	got, err := w.admin.GetConnection(w.as(), gen.GetConnectionRequestObject{Connection: first.Id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := got.(gen.GetConnection200JSONResponse).Body; v.Status != gen.ConnectionStatusRemoved || v.LocalDeleteCommand == nil ||
+		*v.LocalDeleteCommand != free {
+		t.Fatalf("removed connection: %+v", v)
+	}
+}
+
+// Check now: the broker probes the stored credential; the outcome (ok with the account, failing with the refusal)
+// becomes the connection's health with the time of the check, and a refusal is the outcome, not an error.
+func TestCheckConnectionRecordsHealth(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	if got := w.get("work"); got.Health != "unknown" || got.HealthCheckedAt != nil {
+		t.Fatalf("a new connection: %s %v", got.Health, got.HealthCheckedAt)
+	}
+	check := func() gen.Connection {
+		t.Helper()
+		out, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "work"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gen.Connection(out.(gen.CheckConnection200JSONResponse))
+	}
+	got := check()
+	if got.Health != "ok" || got.HealthCheckedAt == nil || got.HealthCode != nil || got.AccountLabel == nil || *got.AccountLabel != "octocat" ||
+		got.AccountKind == nil || *got.AccountKind != gen.ConnectionAccountKindBot || got.AccountContext == nil || *got.AccountContext != "Acme" ||
+		got.AccountAdmin != nil {
+		t.Fatalf("checked: %+v", got)
+	}
+	if g := w.broker.grants[len(w.broker.grants)-1]; g.Con != c.Id || g.Act.Op != "check" || g.Act.Slot != "default" {
+		t.Fatalf("grant %+v", g.Act)
+	}
+	if ev := w.events(); ev[len(ev)-1] != "connection.checked" {
+		t.Fatalf("audit %v", ev)
+	}
+	// Within the check interval a click answers the last result without asking the broker again.
+	w.broker.mu.Lock()
+	w.broker.checkRefusal = grant.RefusalChangeRequired
+	w.broker.mu.Unlock()
+	grants, events := len(w.broker.grants), len(w.events())
+	w.clock.Advance(admin.CheckInterval - time.Second)
+	if got := check(); got.Health != "ok" || len(w.broker.grants) != grants || len(w.events()) != events {
+		t.Fatalf("a repeated check probed again: %s, %d grants, %d events", got.Health, len(w.broker.grants)-grants, len(w.events())-events)
+	}
+	w.clock.Advance(time.Second)
+	if got := check(); got.Health != "failing" || got.HealthCode == nil || *got.HealthCode != grant.RefusalChangeRequired {
+		t.Fatalf("refused check: %+v %v", got.Health, got.HealthCode)
+	}
+	if _, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "work",
+		Body: &gen.CheckConnectionJSONRequestBody{Slot: ptr("app")}}); kelso.CodeOf(err) != problem.InvalidInput {
+		t.Fatalf("app slot: %v", err)
+	}
+}
+
+// Check now with a broker that is connected but doesn't answer: after the check timeout, not the credential
+// timeout, the outcome is offline (broker_unavailable), recorded as the connection's health, and not an error.
+func TestCheckConnectionBrokerSilentIsOffline(t *testing.T) {
+	w := newWorldWith(t, func(c *admin.Config) { c.CheckTimeout = 100 * time.Millisecond })
+	w.create("work", gen.ShortcutReadOnly, nil)
+	w.broker.mu.Lock()
+	w.broker.checkHangs = true
+	w.broker.mu.Unlock()
+	start := time.Now()
+	out, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("the check waited %s", d)
+	}
+	got := gen.Connection(out.(gen.CheckConnection200JSONResponse))
+	if got.Health != "offline" || got.HealthCode == nil || *got.HealthCode != string(problem.BrokerUnavailable) || got.HealthCheckedAt == nil {
+		t.Fatalf("a silent broker: %+v %v", got.Health, got.HealthCode)
+	}
+	if ev := w.events(); ev[len(ev)-1] != "connection.checked" {
+		t.Fatalf("audit %v", ev)
+	}
+}
+
+// Check now waits its --check-timeout even when that is longer than a credential action's 30 s, so a mail
+// connection with a longer sign_in_timeout gets the probe's answer (32 Settings).
+func TestCheckTimeoutLongerThanCredentialTimeout(t *testing.T) {
+	w := newWorldWith(t, func(c *admin.Config) { c.CheckTimeout = 45 * time.Second })
+	w.create("work", gen.ShortcutReadOnly, nil)
+	if _, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	w.broker.mu.Lock()
+	defer w.broker.mu.Unlock()
+	if n := len(w.broker.waits); n == 0 || w.broker.waits[n-1] < 40*time.Second {
+		t.Fatalf("the check's waits %v, want about 45s", w.broker.waits)
+	}
+	// The broker bounds a request by its grant's lim.tmo (30 s when it has none), so the grant carries the wait:
+	// without it the broker would end a slow probe at 30 s, and the owner would read account_probe_failed.
+	g := w.broker.grants[len(w.broker.grants)-1]
+	if g.Lim == nil || g.Lim.Tmo == nil || *g.Lim.Tmo != 45_000 {
+		t.Fatalf("the check's grant limits %+v, want tmo 45000", g.Lim)
+	}
+}
+
+// The workspace settings show the gateway's check timeout, which the admin page's Check now waits on (plus a
+// margin): the default, or --check-timeout when set.
+func TestWorkspaceSettingsShowCheckTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		set  time.Duration
+		want int
+	}{{0, int(admin.DefaultCheckTimeout.Milliseconds())}, {90 * time.Second, 90_000}} {
+		w := newWorldWith(t, func(c *admin.Config) { c.CheckTimeout = tc.set })
+		s, err := w.admin.GetWorkspaceSettings(w.as(), gen.GetWorkspaceSettingsRequestObject{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.(gen.GetWorkspaceSettings200JSONResponse).CheckTimeoutMs; got == nil || *got != tc.want {
+			t.Fatalf("check-timeout %s: check_timeout_ms %v, want %d", tc.set, got, tc.want)
+		}
+	}
+}
+
+// An administrator's token (a Mattermost system admin) is a warning on the connection, and only while the probe says
+// so: nothing is refused.
+func TestCheckConnectionShowsAnAdminToken(t *testing.T) {
+	w := newWorld(t)
+	w.create("work", gen.ShortcutReadOnly, nil)
+	check := func() gen.Connection {
+		t.Helper()
+		out, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "work"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gen.Connection(out.(gen.CheckConnection200JSONResponse))
+	}
+	w.broker.mu.Lock()
+	w.broker.checkAdmin = true
+	w.broker.mu.Unlock()
+	if got := check(); got.AccountAdmin == nil || !*got.AccountAdmin || got.Health != "ok" {
+		t.Fatalf("an admin's token: %v %s", got.AccountAdmin, got.Health)
+	}
+	if got := w.get("work"); got.AccountAdmin == nil || !*got.AccountAdmin {
+		t.Fatalf("the connection: %v", got.AccountAdmin)
+	}
+	w.broker.mu.Lock()
+	w.broker.checkAdmin = false
+	w.broker.mu.Unlock()
+	w.clock.Advance(admin.CheckInterval)
+	if got := check(); got.AccountAdmin != nil || got.Health != "ok" {
+		t.Fatalf("no longer an admin: %v %s", got.AccountAdmin, got.Health)
+	}
+}
+
+// RFC 9207: the callback's iss reaches the broker with the code, which compares it with the issuer it signed in
+// with.
+func TestOAuthCallbackPassesTheIssuer(t *testing.T) {
+	w := newWorld(t)
+	w.create("work", gen.ShortcutReadOnly, nil)
+	begin := func() string {
+		res, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimPrefix(res.(gen.BeginConnectionOAuth200JSONResponse).AuthorizeUrl, "https://auth.fakes.test/authorize?state=")
+	}
+	loc := func(iss string) string {
+		t.Helper()
+		r, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{
+			State: begin(), Code: ptr("iss"), Iss: ptr(iss)}})
+		if err != nil {
+			return err.Error()
+		}
+		out, ok := r.(gen.OauthCallback303Response)
+		if !ok || out.Headers.Location == nil {
+			t.Fatalf("answer %T", r)
+		}
+		return *out.Headers.Location
+	}
+	if got := loc("https://auth.fakes.test"); !strings.Contains(got, "result=connected") {
+		t.Fatalf("with the issuer: %s", got)
+	}
+	if got := loc("https://elsewhere.example"); strings.Contains(got, "result=connected") {
+		t.Fatalf("another issuer connected: %s", got)
+	}
+}
+
+// A sign-in that pins a person's account on a shared connection is audited (connection.person_token_shared) at
+// the callback, which has no signed-in caller, with the flow's starter as the actor.
+func TestOAuthCallbackAuditsASharedPersonToken(t *testing.T) {
+	w := newWorld(t)
+	w.create("work", gen.ShortcutReadOnly, nil)
+	res, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := strings.TrimPrefix(res.(gen.BeginConnectionOAuth200JSONResponse).AuthorizeUrl, "https://auth.fakes.test/authorize?state=")
+	if _, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{
+		State: state, Code: ptr("person")}}); err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, e := range w.audit.Entries() {
+		if e.Event == "connection.person_token_shared" {
+			found = true
+			if e.Fields["actor"] != string(w.owner) {
+				t.Fatalf("actor %q, want the flow's starter %q", e.Fields["actor"], w.owner)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("not audited: %v", w.events())
+	}
+}
+
+// A shared connection whose probe finds a person's account (14 Shared and personal connections) is
+// marked on its view and its health report, and the probe's outcome is audited, until the workspace allows shared
+// person accounts (a setting changed with a step-up at the HTTP layer, audited with its values).
+func TestCheckConnectionRefusesASharedPersonToken(t *testing.T) {
+	w := newWorld(t)
+	w.create("work", gen.ShortcutReadOnly, nil)
+	w.broker.mu.Lock()
+	w.broker.checkKind = "person"
+	w.broker.mu.Unlock()
+	out, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gen.Connection(out.(gen.CheckConnection200JSONResponse)); got.PersonTokenShared == nil || !*got.PersonTokenShared ||
+		got.Health != "ok" {
+		t.Fatalf("checked: %v %s", got.PersonTokenShared, got.Health)
+	}
+	if !slices.Contains(w.events(), "connection.person_token_shared") {
+		t.Fatalf("audit %v", w.events())
+	}
+	got := w.get("work")
+	if got.PersonTokenShared == nil || got.State == nil || *got.State != gen.ConnectionStateUnavailable {
+		t.Fatalf("the connection: %v %v", got.PersonTokenShared, got.State)
+	}
+	hr, err := w.admin.GetConnectionHealth(w.as(), gen.GetConnectionHealthRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := gen.ConnectionHealthReport(hr.(gen.GetConnectionHealth200JSONResponse))
+	if len(r.Issues) == 0 || r.Issues[0].Code != gen.ConnectionHealthIssueCodePersonTokenShared || r.Issues[0].Severity != gen.Error ||
+		r.Issues[0].Fix.Action != gen.ConnectionHealthFixActionWorkspaceSetting || r.State != gen.ConnectionHealthReportStateFailing {
+		t.Fatalf("health %+v", r)
+	}
+
+	if s, err := w.admin.GetWorkspaceSettings(w.as(), gen.GetWorkspaceSettingsRequestObject{}); err != nil ||
+		s.(gen.GetWorkspaceSettings200JSONResponse).SharedPersonAccounts {
+		t.Fatalf("settings %+v %v", s, err)
+	}
+	if _, err := w.admin.UpdateWorkspaceSettings(w.as(), gen.UpdateWorkspaceSettingsRequestObject{}); kelso.CodeOf(err) != problem.InvalidInput {
+		t.Fatalf("no body: %v", err)
+	}
+	// admin:connections is also a member's (personal connections): only an admin or owner changes the setting,
+	// as themself.
+	yes := true
+	for _, p := range []core.Principal{
+		{Workspace: w.wsp, ID: "usr_member", Kind: ids.KindUser, Roles: []string{"member"}, Scopes: roleScopes("member"),
+			Chain: core.Chain{IDs: []core.PrincipalID{"usr_member"}}},
+		{Workspace: w.wsp, ID: "agt_x", Kind: ids.KindAgent, Roles: []string{"owner"}, Scopes: roleScopes("owner"),
+			Chain: core.Chain{IDs: []core.PrincipalID{w.owner, "agt_x"}}},
+	} {
+		if _, err := w.admin.UpdateWorkspaceSettings(core.WithPrincipal(w.ctx, p), gen.UpdateWorkspaceSettingsRequestObject{
+			Body: &gen.WorkspaceSettingsUpdate{SharedPersonAccounts: &yes}}); kelso.CodeOf(err) != problem.LevelRequired {
+			t.Fatalf("%s %v: %v", p.ID, p.Roles, err)
+		}
+	}
+	set := func(on bool) {
+		t.Helper()
+		s, err := w.admin.UpdateWorkspaceSettings(w.as(), gen.UpdateWorkspaceSettingsRequestObject{
+			Body: &gen.WorkspaceSettingsUpdate{SharedPersonAccounts: &on}})
+		if err != nil || s.(gen.UpdateWorkspaceSettings200JSONResponse).SharedPersonAccounts != on {
+			t.Fatalf("set %v: %+v %v", on, s, err)
+		}
+	}
+	set(true)
+	if ev := w.events(); ev[len(ev)-1] != "workspace.settings_changed" {
+		t.Fatalf("audit %v", ev)
+	}
+	n := len(w.events())
+	set(true) // no change, no entry
+	if len(w.events()) != n {
+		t.Fatalf("an unchanged setting was audited: %v", w.events()[n:])
+	}
+	if got := w.get("work"); got.PersonTokenShared != nil || *got.State == gen.ConnectionStateUnavailable {
+		t.Fatalf("allowed: %v %v", got.PersonTokenShared, *got.State)
+	}
+	set(false)
+	if got := w.get("work"); got.PersonTokenShared == nil {
+		t.Fatal("refused again: not marked")
+	}
+}
+
+func TestCredentialPutIsSealedAndGranted(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	target, err := w.admin.GetSealTarget(w.as(), gen.GetSealTargetRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg := target.(gen.GetSealTarget200JSONResponse)
+	if tg.Broker != string(w.broker.brk) || tg.Suite != admin.SealSuite || tg.JoinTokenId == "" {
+		t.Fatalf("%+v", tg)
+	}
+	sealed := base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))
+	res, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
+		Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "default", Sealed: sealed}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if md := res.(gen.PutConnectionCredential200JSONResponse); md.AccountId == nil || *md.AccountId != "1234" {
+		t.Fatalf("%+v", md)
+	}
+	// The connection shows the account the broker pinned at once, before its next report.
+	if got := w.get("work"); got.AccountId == nil || *got.AccountId != "1234" {
+		t.Fatalf("account after put: %+v", got.AccountId)
+	}
+	g := w.broker.grants[0]
+	if g.Con != c.Id || g.Act.Op != "put" || g.Act.Change == "" || g.Chain.Root != string(w.owner) || g.Iss != "https://gw.test" ||
+		len(w.broker.held) != 0 {
+		t.Fatalf("grant %+v", g)
+	}
+	for _, c := range []struct {
+		name string
+		body gen.PutConnectionCredentialJSONRequestBody
+		code problem.Code
+	}{
+		{"other broker", gen.PutConnectionCredentialJSONRequestBody{Broker: "brk_other", Op: gen.Put, Slot: "default", Sealed: sealed}, problem.Conflict},
+		{"short blob", gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "default", Sealed: "AA"}, problem.InvalidInput},
+		{"bad op", gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: "delete", Slot: "default", Sealed: sealed}, problem.InvalidInput},
+		{"not a slot of the connector", gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "token", Sealed: sealed}, problem.InvalidInput},
+	} {
+		_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work", Body: &c.body})
+		if kelso.CodeOf(err) != c.code {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	// A probe that couldn't reach the server: broker_refused endpoint_unreachable, the detail naming the endpoint and
+	// how; a detail that isn't short printable text is left out.
+	for _, c := range []struct{ detail, want string }{
+		{"submission://smtp.example.com:465: connect timeout (no answer in 8s); check the host",
+			"The broker could not reach submission://smtp.example.com:465: connect timeout (no answer in 8s); check the host"},
+		{"bad\ndetail", grant.RefusalEndpointUnreachable},
+	} {
+		w.broker.mu.Lock()
+		w.broker.unreachable = c.detail
+		w.broker.mu.Unlock()
+		_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
+			Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Rotate, Slot: "default", Sealed: sealed}})
+		var ke *kelso.Error
+		if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != grant.RefusalEndpointUnreachable || ke.Detail != c.want {
+			t.Fatalf("unreachable %q: %v", c.detail, err)
+		}
+	}
+	w.broker.mu.Lock()
+	w.broker.unreachable = ""
+	w.broker.mu.Unlock()
+	// The OAuth app's client id and secret go the same way (sealed together); the connection then shows the client id.
+	res, err = w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
+		Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "app", Sealed: sealed}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if md := res.(gen.PutConnectionCredential200JSONResponse); md.ClientId == nil || *md.ClientId != "Iv1.web" || md.AccountId != nil {
+		t.Fatalf("app put: %+v", md)
+	}
+	if got := w.get("work"); got.AppClientId == nil || *got.AppClientId != "Iv1.web" || got.AccountId == nil || *got.AccountId != "1234" {
+		t.Fatalf("after the app put: client %v, account %v", got.AppClientId, got.AccountId)
+	}
+	// The connection names its connector's slots, so the admin offers the right one.
+	if got := w.get("work"); got.CredentialSlots == nil || !slices.Contains(*got.CredentialSlots, "default") {
+		t.Fatalf("credential slots %v", got.CredentialSlots)
+	}
+	// And its connector's setup guide, joined with the manifest: the OAuth variant's kind and scopes, and the token
+	// variant with the scopes of the OAuth variant.
+	got := w.get("work")
+	if got.Setup == nil || len(got.Setup.Variants) != 2 {
+		t.Fatalf("setup guide %+v", got.Setup)
+	}
+	for _, v := range got.Setup.Variants {
+		if len(v.Steps) == 0 || v.Title == "" || v.Scopes == nil || !slices.Contains(*v.Scopes, "repo") {
+			t.Errorf("setup variant %+v", v)
+		}
+		if want := map[string]string{"oauth_app": "oauth2", "pat": "bearer"}[v.Variant]; v.Kind != want {
+			t.Errorf("setup variant %s: kind %s, want %s", v.Variant, v.Kind, want)
+		}
+		// The OAuth variant's steps carry the wizard's phases and its troubleshooting; a token variant has neither.
+		oauth := v.Kind == "oauth2"
+		if (v.Steps[0].Phase != nil) != oauth || (v.Troubleshooting != nil) != oauth {
+			t.Errorf("setup variant %s: phase %v, troubleshooting %v", v.Variant, v.Steps[0].Phase, v.Troubleshooting)
+		}
+		if oauth && (*v.Steps[0].Phase != gen.ConnectorSetupStepPhaseCreate || *v.Steps[len(v.Steps)-1].Phase != gen.ConnectorSetupStepPhaseSignIn ||
+			!slices.ContainsFunc(*v.Troubleshooting, func(tr gen.ConnectorSetupTrouble) bool { return tr.When == gen.OauthClientRejected })) {
+			t.Errorf("setup variant %s: steps %+v, troubleshooting %+v", v.Variant, v.Steps, *v.Troubleshooting)
+		}
+	}
+}
+
+func TestOAuthCallbackRoutesTheCodeToTheBroker(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	res, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	begin := res.(gen.BeginConnectionOAuth200JSONResponse)
+	state := strings.TrimPrefix(begin.AuthorizeUrl, "https://auth.fakes.test/authorize?state=")
+	if begin.Broker != string(w.broker.brk) || !strings.HasPrefix(state, string(w.broker.brk)+"."+c.Id+".") {
+		t.Fatalf("%+v", begin)
+	}
+	// A state that names another broker, an unknown connection or no broker at all is refused without reaching a
+	// broker.
+	n := len(w.broker.grants)
+	for _, forged := range []string{
+		"brk_" + strings.Repeat("a", 26) + "." + c.Id + ".forged",
+		string(w.broker.brk) + ".con_" + strings.Repeat("a", 26) + ".forged",
+		"forged",
+	} {
+		if _, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{
+			State: forged, Code: ptr("code")}}); kelso.CodeOf(err) != problem.OAuthStateUnknown {
+			t.Fatalf("forged %s: %v", forged, err)
+		}
+	}
+	if len(w.broker.grants) != n {
+		t.Fatal("a forged state reached the broker")
+	}
+	// A well-formed state for a connection the named broker holds goes to that broker, which alone knows whether it
+	// began the flow (06 State routing: the local operator may have, with `kelso-broker oauth start`). Here it
+	// didn't, and refuses; the grant's chain is the broker itself, since no gateway principal began the flow.
+	audited := len(w.events())
+	if _, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{
+		State: string(w.broker.brk) + "." + c.Id + ".forged", Code: ptr("code")}}); kelso.CodeOf(err) != problem.OAuthStateUnknown {
+		t.Fatalf("the broker accepted a state it never handed out, or the refusal says more than oauth_state_unknown: %v", err)
+	}
+	if len(w.broker.grants) != n+1 || w.broker.grants[n].Chain.Root != string(w.broker.brk) {
+		t.Fatalf("grants %d, chain %+v", len(w.broker.grants), w.broker.grants[len(w.broker.grants)-1].Chain)
+	}
+	// The anonymous caller's refusals leave no audit entry (the log is append-only), and a callback without a code
+	// or with the provider's error never reaches the broker.
+	if got := w.events(); len(got) != audited {
+		t.Fatalf("a forged callback was audited: %v", got[audited:])
+	}
+	for _, p := range []gen.OauthCallbackParams{
+		{State: string(w.broker.brk) + "." + c.Id + ".forged"},
+		{State: string(w.broker.brk) + "." + c.Id + ".forged", Code: ptr(strings.Repeat("c", 5000))},
+		{State: string(w.broker.brk) + "." + c.Id + ".forged", Error: ptr("access_denied")},
+	} {
+		_, _ = w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: p})
+	}
+	if len(w.broker.grants) != n+1 || len(w.events()) != audited {
+		t.Fatalf("a callback without a usable code reached the broker (%d grants) or the log (%v)", len(w.broker.grants), w.events())
+	}
+	if !w.admin.OAuthStateBegun(w.ctx, state) || w.admin.OAuthStateBegun(w.ctx, "forged") ||
+		w.admin.OAuthStateBegun(w.ctx, string(w.broker.brk)+"."+c.Id+".forged") {
+		t.Fatal("only the state the gateway handed out is begun")
+	}
+	out, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{State: state, Code: ptr("code")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.admin.OAuthStateBegun(w.ctx, state) {
+		t.Fatal("a state is still begun after its callback")
+	}
+	if loc := *out.(gen.OauthCallback303Response).Headers.Location; loc != "/oauth-done?connection="+c.Id+"&result=connected" {
+		t.Fatalf("the callback sent the browser to %s", loc)
+	}
+	if got := w.get("work"); got.AccountId == nil || *got.AccountId != "5678" {
+		t.Fatalf("account after OAuth: %+v", got.AccountId)
+	}
+	g := w.broker.grants[len(w.broker.grants)-1]
+	sh := sha256.Sum256([]byte(state))
+	if g.Act.Op != "oauth.complete" || string(g.Act.SH) != string(sh[:]) || g.Chain.Root != string(w.owner) {
+		t.Fatalf("grant %+v", g)
+	}
+	if got := w.events(); len(got) != audited+1 || got[audited] != "connection.oauth_completed" {
+		t.Fatalf("the completed flow's audit: %v", got[audited:])
+	}
+	// The entry records the execution as a call entry does, for reconciliation with the broker's receipts.
+	f := w.audit.Entries()[audited].Fields
+	result, _ := f["result"].(map[string]any)
+	if f["grant"] != hex.EncodeToString(g.Gid) || f["call"] != g.Call || result["status"] != "ok" || f["broker"] != string(w.broker.brk) {
+		t.Fatalf("the completed flow's audit fields: %v", f)
+	}
+	if rh, _ := f["receipt"].(string); len(rh) != 64 {
+		t.Fatalf("no receipt hash: %v", f)
+	}
+	// The state is single use: this instance forgets it, and a replay goes to the broker, which consumed it.
+	if _, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{State: state, Code: ptr("code")}}); err == nil {
+		t.Fatal("replay accepted")
+	}
+	if g := w.broker.grants[len(w.broker.grants)-1]; g.Chain.Root != string(w.broker.brk) {
+		t.Fatalf("replay grant chain %+v", g.Chain)
+	}
+}
+
+// The result page learns why a sign-in failed, from codes only (06 OAuth apps: Errors the setup wizard explains):
+// the provider's error parameter classified into a fixed set (never echoed), the broker's refusal of the code
+// exchange, and a warning when the service granted fewer scopes than the broker asked for.
+func TestOAuthCallbackExplainsWhatWentWrong(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	begin := func() string {
+		res, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimPrefix(res.(gen.BeginConnectionOAuth200JSONResponse).AuthorizeUrl, "https://auth.fakes.test/authorize?state=")
+	}
+	done := "/oauth-done?connection=" + c.Id + "&"
+	for _, tc := range []struct {
+		code, err *string
+		want      string
+	}{
+		{err: ptr("redirect_uri_mismatch"), want: done + "reason=redirect_uri_mismatch&result=denied"},
+		{err: ptr("access_denied"), want: done + "reason=access_denied&result=denied"},
+		{err: ptr("invalid_scope"), want: done + "reason=invalid_scope&result=denied"},
+		{err: ptr("admin_policy_enforced"), want: done + "reason=app_blocked&result=denied"},
+		{err: ptr("<script>alert(1)</script>"), want: done + "reason=provider_error&result=denied"},
+		{code: ptr("client"), want: done + "reason=oauth_client_rejected&result=refused"},
+		{code: ptr("narrow"), want: done + "reason=scopes_missing&result=connected"},
+		{code: ptr("code"), want: done + "result=connected"},
+	} {
+		out, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{
+			State: begin(), Code: tc.code, Error: tc.err}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loc := *out.(gen.OauthCallback303Response).Headers.Location; loc != tc.want {
+			t.Errorf("the callback sent the browser to %s, want %s", loc, tc.want)
+		}
+	}
+	// A provider's error for a state this instance didn't hand out names no connection, but still its class.
+	out, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{
+		State: string(w.broker.brk) + "." + c.Id + ".elsewhere", Error: ptr("redirect_uri_mismatch")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loc := *out.(gen.OauthCallback303Response).Headers.Location; loc != "/oauth-done?reason=redirect_uri_mismatch&result=denied" {
+		t.Errorf("anonymous: %s", loc)
+	}
+}
+
+// The principal that began a sign-in reads how it ended by its flow id (getConnectionOAuthFlow, for the CLI): pending
+// until the callback, then the result page's codes; nobody else sees it, and an unanswered one expires.
+func TestOAuthFlowOutcomeForItsBeginner(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	begin := func() (state, flow string) {
+		res, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := res.(gen.BeginConnectionOAuth200JSONResponse)
+		if r.Flow == nil || !regexp.MustCompile(`^oaf_[A-Za-z0-9_-]{22}$`).MatchString(*r.Flow) || r.ExpiresAt == nil || !r.ExpiresAt.Equal(w.clock.Now().Add(admin.OAuthStateTTL)) {
+			t.Fatalf("begin: flow %v, expires %v", r.Flow, r.ExpiresAt)
+		}
+		if strings.Contains(r.AuthorizeUrl, *r.Flow) {
+			t.Fatal("the flow id is not the state")
+		}
+		return strings.TrimPrefix(r.AuthorizeUrl, "https://auth.fakes.test/authorize?state="), *r.Flow
+	}
+	status := func(ctx context.Context, con, flow string) (gen.GetConnectionOAuthFlow200JSONResponse, error) {
+		res, err := w.admin.GetConnectionOAuthFlow(ctx, gen.GetConnectionOAuthFlowRequestObject{Connection: con, Flow: flow})
+		if err != nil {
+			return gen.GetConnectionOAuthFlow200JSONResponse{}, err
+		}
+		return res.(gen.GetConnectionOAuthFlow200JSONResponse), nil
+	}
+	callback := func(state string, code, perr *string) {
+		if _, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{State: state, Code: code, Error: perr}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	state, flow := begin()
+	if s, err := status(w.as(), "work", flow); err != nil || s.Status != "pending" || s.Result != nil || s.Connection != c.Id {
+		t.Fatalf("before the callback: %+v %v", s, err)
+	}
+	callback(state, ptr("narrow"), nil)
+	s, err := status(w.as(), c.Id, flow)
+	if err != nil || s.Status != "done" || *s.Result != "connected" || s.Reason == nil || *s.Reason != "scopes_missing" || s.DoneAt == nil {
+		t.Fatalf("after a narrow grant: %+v %v", s, err)
+	}
+	// Someone else, another connection's path, an unknown flow: not_found alike.
+	other := core.WithPrincipal(w.ctx, core.Principal{Workspace: w.wsp, ID: "usr_zzzzzzzzzzzzzzzzzzzzzzzzzz", Kind: ids.KindUser, Roles: []string{"owner"}, Scopes: roleScopes("owner"),
+		Chain: core.Chain{IDs: []core.PrincipalID{"usr_zzzzzzzzzzzzzzzzzzzzzzzzzz"}}})
+	w.create("other", gen.ShortcutReadOnly, nil)
+	for _, tc := range []struct {
+		ctx       context.Context
+		con, flow string
+	}{{other, "work", flow}, {w.as(), "other", flow}, {w.as(), "work", "oaf_AAAAAAAAAAAAAAAAAAAAAA"}} {
+		if _, err := status(tc.ctx, tc.con, tc.flow); kelso.CodeOf(err) != problem.NotFound {
+			t.Errorf("%s %s: %v, want not_found", tc.con, tc.flow, err)
+		}
+	}
+
+	// The outcome is recorded once: a replayed callback doesn't change it.
+	state, flow = begin()
+	callback(state, nil, ptr("redirect_uri_mismatch"))
+	callback(state, ptr("code"), nil)
+	if s, _ := status(w.as(), "work", flow); *s.Result != "denied" || *s.Reason != "redirect_uri_mismatch" {
+		t.Errorf("denied: %+v", s)
+	}
+	state, flow = begin()
+	callback(state, ptr("client"), nil)
+	if s, _ := status(w.as(), "work", flow); *s.Result != "refused" || *s.Reason != "oauth_client_rejected" {
+		t.Errorf("refused: %+v", s)
+	}
+
+	// Unanswered, it expires with the state; the sweep deletes it OAuthStateTTL later.
+	_, flow = begin()
+	w.clock.Advance(admin.OAuthStateTTL)
+	if s, err := status(w.as(), "work", flow); err != nil || s.Status != "expired" {
+		t.Errorf("expired: %+v %v", s, err)
+	}
+	if n, err := w.admin.SweepOAuthFlows(w.ctx); err != nil || n != 0 {
+		t.Errorf("swept %d before the outcome's time: %v", n, err)
+	}
+	w.clock.Advance(admin.OAuthStateTTL)
+	if n, err := w.admin.SweepOAuthFlows(w.ctx); err != nil || n != 4 {
+		t.Errorf("sweep: %d %v", n, err)
+	}
+	if _, err := status(w.as(), "work", flow); kelso.CodeOf(err) != problem.NotFound {
+		t.Errorf("swept: %v", err)
+	}
+}
+
+// Behind several gateway instances, and after a restart, the instance that receives the service's answer records it
+// in the flow's row, and the instance the CLI asks reads it: the real reason, scopes_missing included (the row has
+// the scopes asked for).
+func TestOAuthFlowOutcomeAcrossInstances(t *testing.T) {
+	w := newWorld(t)
+	w.create("work", gen.ShortcutReadOnly, nil)
+	other, err := admin.New(w.cfg) // another instance, or this one after a restart: none of the first one's memory
+	if err != nil {
+		t.Fatal(err)
+	}
+	begin := func() (state, flow string) {
+		res, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := res.(gen.BeginConnectionOAuth200JSONResponse)
+		return strings.TrimPrefix(r.AuthorizeUrl, "https://auth.fakes.test/authorize?state="), *r.Flow
+	}
+	status := func(a *admin.Admin, flow string) gen.GetConnectionOAuthFlow200JSONResponse {
+		res, err := a.GetConnectionOAuthFlow(w.as(), gen.GetConnectionOAuthFlowRequestObject{Connection: "work", Flow: flow})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.(gen.GetConnectionOAuthFlow200JSONResponse)
+	}
+	for _, tc := range []struct {
+		code, perr     *string
+		result, reason string
+	}{
+		{code: ptr("narrow"), result: "connected", reason: "scopes_missing"},
+		{code: ptr("client"), result: "refused", reason: "oauth_client_rejected"},
+		{perr: ptr("access_denied"), result: "denied", reason: "access_denied"},
+	} {
+		state, flow := begin()
+		// The row has the state's SHA-256, never the state (oauth_flows has no column for it).
+		sh := sha256.Sum256([]byte(state))
+		w.q(func(q *store.Queries) error {
+			f, err := q.OAuthFlowByState(w.ctx, string(w.wsp), sh[:], w.get("work").Id)
+			if err != nil || f.FlowID != flow || string(f.PrincipalID) != string(w.owner) {
+				t.Errorf("the flow's row: %+v %v", f, err)
+			}
+			return nil
+		})
+		if s := status(other, flow); s.Status != "pending" {
+			t.Fatalf("the other instance doesn't see the flow begun: %+v", s)
+		}
+		if _, err := other.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{State: state, Code: tc.code, Error: tc.perr}}); err != nil {
+			t.Fatal(err)
+		}
+		for i, a := range []*admin.Admin{w.admin, other} {
+			if s := status(a, flow); s.Status != "done" || *s.Result != tc.result || s.Reason == nil || *s.Reason != tc.reason {
+				t.Errorf("%s at instance %d: %+v", tc.reason, i, s)
+			}
+		}
+	}
+}
+
+// A denial sent to an instance that didn't hand out the state is unchecked (anyone who saw the state in the address
+// bar can send one), so it holds only until a checked outcome arrives: the real answer, at the instance that began
+// the flow or through the broker, replaces it; another unchecked denial doesn't, and nothing replaces a checked one.
+func TestOAuthFlowUncheckedDenialGivesWayToTheAnswer(t *testing.T) {
+	w := newWorld(t)
+	w.create("work", gen.ShortcutReadOnly, nil)
+	other, err := admin.New(w.cfg) // an instance that didn't hand the state out
+	if err != nil {
+		t.Fatal(err)
+	}
+	begin := func() (state, flow string) {
+		res, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := res.(gen.BeginConnectionOAuth200JSONResponse)
+		return strings.TrimPrefix(r.AuthorizeUrl, "https://auth.fakes.test/authorize?state="), *r.Flow
+	}
+	callback := func(a *admin.Admin, state string, code, perr *string) {
+		t.Helper()
+		if _, err := a.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{State: state, Code: code, Error: perr}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outcome := func(what, flow, result, reason string) {
+		t.Helper()
+		res, err := w.admin.GetConnectionOAuthFlow(w.as(), gen.GetConnectionOAuthFlowRequestObject{Connection: "work", Flow: flow})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := res.(gen.GetConnectionOAuthFlow200JSONResponse)
+		if s.Status != "done" || *s.Result != result || (reason == "") != (s.Reason == nil) || (s.Reason != nil && *s.Reason != reason) {
+			t.Fatalf("%s: %+v, want %s %s", what, s, result, reason)
+		}
+	}
+
+	// The answer reaches the instance that began the flow after an unchecked denial elsewhere.
+	state, flow := begin()
+	callback(other, state, nil, ptr("access_denied"))
+	outcome("an unchecked denial", flow, "denied", "access_denied")
+	callback(other, state, nil, ptr("server_error"))
+	outcome("a second unchecked denial", flow, "denied", "access_denied")
+	callback(w.admin, state, ptr("ok"), nil)
+	outcome("the answer after an unchecked denial", flow, "connected", "")
+	callback(other, state, nil, ptr("access_denied"))
+	outcome("an unchecked denial after the answer", flow, "connected", "")
+
+	// The answer reaches another instance (through the broker, which checks the state) after an unchecked denial.
+	state, flow = begin()
+	callback(other, state, nil, ptr("access_denied"))
+	callback(other, state, ptr("narrow"), nil)
+	outcome("the broker's answer after an unchecked denial", flow, "connected", "scopes_missing")
+
+	// A denial at the instance that began the flow is checked (it consumed the state): it stays.
+	state, flow = begin()
+	callback(w.admin, state, nil, ptr("access_denied"))
+	callback(other, state, nil, ptr("server_error"))
+	outcome("a checked denial", flow, "denied", "access_denied")
+}
+
+// A flow the broker began (kelso-broker oauth start) that the broker refuses after it took the state shows the
+// reason, not "unknown state": the caller held a state the broker issued, so nothing leaks.
+func TestOAuthCallbackShowsTheBrokersRefusalOfABrokerBegunFlow(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	state := string(w.broker.brk) + "." + c.Id + ".begun-at-the-broker"
+	w.broker.mu.Lock()
+	w.broker.states[state] = c.Id
+	w.broker.mu.Unlock()
+	audited := len(w.events())
+	out, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{State: state, Code: ptr("pinned")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loc := *out.(gen.OauthCallback303Response).Headers.Location; loc != "/oauth-done?connection="+c.Id+"&reason=account_pinned_elsewhere&result=refused" {
+		t.Fatalf("the callback sent the browser to %s", loc)
+	}
+	if got := w.events(); len(got) != audited+1 || got[audited] != "connection.oauth_completed" {
+		t.Fatalf("the refused flow's audit: %v", got[audited:])
+	}
+	// A state the broker never issued still says only oauth_state_unknown.
+	if _, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{
+		State: string(w.broker.brk) + "." + c.Id + ".forged", Code: ptr("pinned")}}); kelso.CodeOf(err) != problem.OAuthStateUnknown {
+		t.Fatalf("forged: %v", err)
+	}
+}
+
+// Every broker refusal of a callback shows the result page with its code and writes connection.oauth_completed when
+// the caller held a state this instance began; for a state the broker began, only the refusals the broker makes
+// after it took the state do, and the others stay oauth_state_unknown without an audit entry.
+func TestOAuthCallbackShowsEveryRefusal(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	all := []string{grant.RefusalGrantInvalid, grant.RefusalUnknownKid, grant.RefusalWrongAudience,
+		grant.RefusalGrantExpired, grant.RefusalGrantReplayed, grant.RefusalConnectionUnknown,
+		grant.RefusalStoreUnavailable, grant.RefusalCeilingDenied, grant.RefusalRateLimited,
+		grant.RefusalRequestMismatch, grant.RefusalChangeRequired, grant.RefusalStateMismatch,
+		grant.RefusalRouteMismatch, grant.RefusalEvidenceUnsupported, grant.RefusalFenceViolation,
+		grant.RefusalSSRFBlocked, grant.RefusalUpstreamError, grant.RefusalResponseTooLarge,
+		grant.RefusalAccountMismatch, grant.RefusalOAuthStateUnknown, grant.RefusalAccountPinnedElsewhere,
+		grant.RefusalAccountProbeFailed, grant.RefusalLocalOnly, grant.RefusalSealMismatch,
+		grant.RefusalOAuthClientRejected, grant.RefusalOAuthRedirectMismatch, grant.RefusalOAuthCodeRejected,
+		grant.RefusalConflict}
+	for code := range admin.RefusedAfterStateCodes {
+		if !slices.Contains(all, code) {
+			t.Fatalf("refusedAfterStateCodes has %s, which this test doesn't know", code)
+		}
+	}
+	for _, code := range []string{grant.RefusalRequestMismatch, grant.RefusalChangeRequired, grant.RefusalLocalOnly,
+		grant.RefusalOAuthClientRejected, grant.RefusalAccountPinnedElsewhere} {
+		if !admin.RefusedAfterStateCodes[code] { // oauth.Complete's refusals after its take
+			t.Errorf("%s is missing from refusedAfterStateCodes", code)
+		}
+	}
+	want := "/oauth-done?connection=" + c.Id + "&reason=%s&result=refused"
+	callback := func(state, code string) (gen.OauthCallbackResponseObject, int, error) {
+		audited := len(w.events())
+		out, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{
+			State: state, Code: ptr("refuse:" + code)}})
+		got := w.events()[audited:]
+		for _, e := range got {
+			if e != "connection.oauth_completed" {
+				t.Errorf("%s: audit %v", code, got)
+			}
+		}
+		return out, len(got), err
+	}
+	for _, code := range all {
+		// A state this instance began.
+		res, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := strings.TrimPrefix(res.(gen.BeginConnectionOAuth200JSONResponse).AuthorizeUrl, "https://auth.fakes.test/authorize?state=")
+		out, n, err := callback(state, code)
+		if err != nil {
+			t.Fatalf("%s, began here: %v", code, err)
+		}
+		if loc := *out.(gen.OauthCallback303Response).Headers.Location; loc != fmt.Sprintf(want, code) || n != 1 {
+			t.Errorf("%s, began here: sent the browser to %s, %d audit entries", code, loc, n)
+		}
+		// A state the broker began.
+		state = string(w.broker.brk) + "." + c.Id + ".at-the-broker-" + code
+		w.broker.mu.Lock()
+		w.broker.states[state] = c.Id
+		w.broker.mu.Unlock()
+		out, n, err = callback(state, code)
+		if admin.RefusedAfterStateCodes[code] {
+			if err != nil {
+				t.Fatalf("%s, began at the broker: %v", code, err)
+			}
+			if loc := *out.(gen.OauthCallback303Response).Headers.Location; loc != fmt.Sprintf(want, code) || n != 1 {
+				t.Errorf("%s, began at the broker: sent the browser to %s, %d audit entries", code, loc, n)
+			}
+		} else if kelso.CodeOf(err) != problem.OAuthStateUnknown || n != 0 {
+			t.Errorf("%s, began at the broker: %v, %d audit entries", code, err, n)
+		}
+	}
+}
+
+func TestAdoptALocallyCreatedConnection(t *testing.T) {
+	w := newWorld(t)
+	con := ids.New(ids.PrefixConnection)
+	rec := brokerlocal.ConnectionRecord{V: 1, ID: con, Connector: "github", Major: 1, Config: map[string]string{},
+		Fence: map[string][]brokerlocal.FenceEntry{"default": {{Scheme: "https", Host: "api.github.com", PathPrefix: "/"}}},
+		Slots: []string{"default"}, Scope: "shared", Ceiling: brokerlocal.DefaultCreationCap(), Status: "active"}
+	obj, err := brokerlocal.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: con, Object: obj,
+			Label: "local-gh"}}}); err != nil {
+		t.Fatal(err)
+	}
+	// The adoption names the record shown (the view's record_digest); none, or one the broker
+	// has since replaced, adopts nothing.
+	shown := w.recordDigest("local-gh")
+	for _, r := range []string{"", strings.Repeat("0", 64)} {
+		_, err := w.admin.AdoptConnection(w.as(), gen.AdoptConnectionRequestObject{Connection: "local-gh",
+			Body: &gen.ConnectionAdopt{Label: "gh", Record: r, Scope: gen.ConnectionAdoptScopeShared}})
+		if want := map[bool]problem.Code{true: problem.InvalidInput, false: problem.Conflict}[r == ""]; kelso.CodeOf(err) != want {
+			t.Fatalf("record %q: %v", r, err)
+		}
+	}
+	res, err := w.admin.AdoptConnection(w.as(), gen.AdoptConnectionRequestObject{Connection: "local-gh",
+		Body: &gen.ConnectionAdopt{Label: "gh", Record: shown, Shortcut: ptrShortcut(gen.ShortcutReadOnly), Scope: gen.ConnectionAdoptScopeShared}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The broker's report names the account and its kind; a person's is not adopted as shared (person_token_shared)
+	// unless the workspace allows it, and is as the person's own.
+	person := ids.New(ids.PrefixConnection)
+	prec := rec
+	prec.ID, prec.Account = person, "1234"
+	pobj, _ := brokerlocal.Marshal(prec)
+	if err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: person, Object: pobj,
+			Label: "local-me", AccountKind: "person", AccountLabel: "alex"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.admin.AdoptConnection(w.as(), gen.AdoptConnectionRequestObject{Connection: "local-me",
+		Body: &gen.ConnectionAdopt{Label: "me", Record: w.recordDigest("local-me"), Shortcut: ptrShortcut(gen.ShortcutReadOnly), Scope: gen.ConnectionAdoptScopeShared}}); kelso.CodeOf(err) != problem.PersonTokenShared {
+		t.Fatalf("a person's token adopted as shared: %v", err)
+	}
+	// Adoption re-checks the members the pending connection already has: it isn't made personal while someone
+	// other than its new owner is a member.
+	seed := func(sql string) {
+		t.Helper()
+		if err := testkit.Seed(w.ctx, w.db.Admin, fstest.MapFS{"seed.sql": {Data: []byte("-- +goose Up\n" + sql + ";\n")}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed(fmt.Sprintf(`INSERT INTO connection_members (workspace_id, id, connection_id, principal_id, access)
+	  VALUES ('%s', '%s', '%s', '%s', 'read')`, w.wsp, ids.New(ids.PrefixMember), person, ids.New(ids.PrefixUser)))
+	if _, err := w.admin.AdoptConnection(w.as(), gen.AdoptConnectionRequestObject{Connection: "local-me",
+		Body: &gen.ConnectionAdopt{Label: "me", Record: w.recordDigest("local-me"), Shortcut: ptrShortcut(gen.ShortcutReadOnly), Scope: gen.ConnectionAdoptScopePersonal}}); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("adopted as personal with another member: %v", err)
+	}
+	seed(fmt.Sprintf(`DELETE FROM connection_members WHERE workspace_id = '%s' AND connection_id = '%s'`, w.wsp, person))
+	if _, err := w.admin.AdoptConnection(w.as(), gen.AdoptConnectionRequestObject{Connection: "local-me",
+		Body: &gen.ConnectionAdopt{Label: "me", Record: w.recordDigest("local-me"), Shortcut: ptrShortcut(gen.ShortcutReadOnly), Scope: gen.ConnectionAdoptScopePersonal}}); err != nil {
+		t.Fatalf("a person's token adopted as their own: %v", err)
+	}
+	if c := gen.Connection(res.(gen.AdoptConnection200JSONResponse)); c.Status != gen.ConnectionStatusActive || c.Label != "gh" ||
+		c.AdoptedAt == nil || c.Origin != gen.ConnectionOriginLocal {
+		t.Fatalf("%+v", c)
+	}
+	if _, err := w.admin.AdoptConnection(w.as(), gen.AdoptConnectionRequestObject{Connection: "gh",
+		Body: &gen.ConnectionAdopt{Label: "gh", Record: shown, Shortcut: ptrShortcut(gen.ShortcutReadOnly), Scope: gen.ConnectionAdoptScopeShared}}); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("adopt twice: %v", err)
+	}
+	// The local operator disables it: the gateway mirrors that and keeps the new record.
+	rec.Status = brokerlocal.StatusDisabled
+	obj, _ = brokerlocal.Marshal(rec)
+	if err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_NARROW, Id: con, Object: obj}}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := w.admin.GetConnection(w.as(), gen.GetConnectionRequestObject{Connection: "gh"})
+	d := sha256.Sum256(obj)
+	if err != nil || got.(gen.GetConnection200JSONResponse).Body.Status != gen.ConnectionStatusDisabled ||
+		*got.(gen.GetConnection200JSONResponse).Headers.ETag != `"`+hex.EncodeToString(d[:])+`"` {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestBrokerApprovalChecksTheSAS(t *testing.T) {
+	w := newWorld(t)
+	b := w.addBroker("pending")
+	_, err := w.admin.ApproveBroker(w.as(), gen.ApproveBrokerRequestObject{Broker: string(b), Body: &gen.ApproveBrokerJSONRequestBody{Sas: "apple-banana-grape"}})
+	if kelso.CodeOf(err) != problem.InvalidInput {
+		t.Fatalf("wrong sas: %v", err)
+	}
+	res, err := w.admin.ApproveBroker(w.as(), gen.ApproveBrokerRequestObject{Broker: string(b), Body: &gen.ApproveBrokerJSONRequestBody{Sas: "Apple Banana Cherry"}})
+	if err != nil || res.(gen.ApproveBroker200JSONResponse).Status != gen.BrokerStatusActive ||
+		res.(gen.ApproveBroker200JSONResponse).Version != "v1.2.3" {
+		t.Fatalf("%v %v", res, err)
+	}
+	if _, err := w.admin.ApproveBroker(w.as(), gen.ApproveBrokerRequestObject{Broker: string(b), Body: &gen.ApproveBrokerJSONRequestBody{Sas: "apple-banana-cherry"}}); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("twice: %v", err)
+	}
+	rv, err := w.admin.RevokeBroker(w.as(), gen.RevokeBrokerRequestObject{Broker: string(w.broker.brk)})
+	if err != nil || rv.(gen.RevokeBroker200JSONResponse).Status != gen.BrokerStatusRevoked || len(w.broker.Connected()) != 0 {
+		t.Fatalf("revoke %v %v", rv, err)
+	}
+	list, err := w.admin.ListBrokers(w.as(), gen.ListBrokersRequestObject{Params: gen.ListBrokersParams{Status: ptr(gen.BrokerStatusActive)}})
+	if err != nil || len(list.(gen.ListBrokers200JSONResponse).Items) != 1 {
+		t.Fatalf("list %v %v", list, err)
+	}
+}
+
+// Brokers get names, move between groups with the connections they hold, and groups change name, labels and
+// required assurance; each is audited.
+func TestBrokerRenameMoveAndGroupSettings(t *testing.T) {
+	w := newWorld(t)
+	held := w.create("work-github", gen.ShortcutApproveWrites, nil)
+	if held.Broker == nil || *held.Broker != string(w.broker.brk) {
+		t.Fatalf("connection not held by the broker: %+v", held.Broker)
+	}
+	brk := string(w.broker.brk)
+
+	rn, err := w.admin.RenameBroker(w.as(), gen.RenameBrokerRequestObject{Broker: brk, Body: &gen.BrokerRename{Name: "office-nas"}})
+	if err != nil || rn.(gen.RenameBroker200JSONResponse).Name == nil || *rn.(gen.RenameBroker200JSONResponse).Name != "office-nas" {
+		t.Fatalf("rename %v %v", rn, err)
+	}
+	if _, err := w.admin.RenameBroker(w.as(), gen.RenameBrokerRequestObject{Broker: brk, Body: &gen.BrokerRename{Name: "Office NAS"}}); kelso.CodeOf(err) != problem.InvalidInput {
+		t.Fatalf("bad name: %v", err)
+	}
+	other := w.addBroker("active")
+	if _, err := w.admin.RenameBroker(w.as(), gen.RenameBrokerRequestObject{Broker: string(other), Body: &gen.BrokerRename{Name: "office-nas"}}); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("taken name: %v", err)
+	}
+
+	cg, err := w.admin.CreateBrokerGroup(w.as(), gen.CreateBrokerGroupRequestObject{Body: &gen.CreateBrokerGroupJSONRequestBody{Name: "corp-vpn"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	corp := cg.(gen.CreateBrokerGroup201JSONResponse).Id
+	// A group's settings: labels and a name; an assurance above a member broker's is refused.
+	up, err := w.admin.UpdateBrokerGroup(w.as(), gen.UpdateBrokerGroupRequestObject{Group: "corp-vpn", Body: &gen.BrokerGroupUpdate{
+		Name: ptr("corp"), Labels: &map[string]string{"network": "corp"}}})
+	if err != nil || up.(gen.UpdateBrokerGroup200JSONResponse).Name != "corp" || (*up.(gen.UpdateBrokerGroup200JSONResponse).Labels)["network"] != "corp" {
+		t.Fatalf("update %v %v", up, err)
+	}
+	if _, err := w.admin.UpdateBrokerGroup(w.as(), gen.UpdateBrokerGroupRequestObject{Group: "corp", Body: &gen.BrokerGroupUpdate{Name: ptr("default")}}); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("name taken: %v", err)
+	}
+	attested := gen.BrokerGroupUpdateRequiredAssurancePlatformAttested
+	if _, err := w.admin.UpdateBrokerGroup(w.as(), gen.UpdateBrokerGroupRequestObject{Group: "default", Body: &gen.BrokerGroupUpdate{RequiredAssurance: &attested}}); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("assurance above members: %v", err)
+	}
+
+	// The move takes the held connection along and closes the tunnel so the broker reconnects into the group.
+	mv, err := w.admin.MoveBroker(w.as(), gen.MoveBrokerRequestObject{Broker: brk, Body: &gen.BrokerMove{Group: "corp"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := mv.(gen.MoveBroker200JSONResponse)
+	if m.Broker.Group != corp || m.From != w.group || len(m.Connections) != 1 || m.Connections[0] != held.Id {
+		t.Fatalf("moved %+v", m)
+	}
+	if got := w.get(held.Id); got.BrokerGroup != corp {
+		t.Fatalf("connection group %s, want %s", got.BrokerGroup, corp)
+	}
+	if len(w.broker.Connected()) != 0 {
+		t.Fatal("the moved broker's tunnel was not closed")
+	}
+	if _, err := w.admin.UpdateBrokerGroup(w.as(), gen.UpdateBrokerGroupRequestObject{Group: "corp", Body: &gen.BrokerGroupUpdate{RequiredAssurance: &attested}}); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("assurance above the moved broker: %v", err)
+	}
+	if _, err := w.admin.UpdateBrokerGroup(w.as(), gen.UpdateBrokerGroupRequestObject{Group: "default", Body: &gen.BrokerGroupUpdate{RequiredAssurance: &attested}}); err == nil {
+		t.Fatal("the default group still has an active broker below platform-attested")
+	}
+	if _, err := w.admin.MoveBroker(w.as(), gen.MoveBrokerRequestObject{Broker: brk, Body: &gen.BrokerMove{Group: "nowhere"}}); kelso.CodeOf(err) != problem.NotFound {
+		t.Fatalf("unknown group: %v", err)
+	}
+	ev := strings.Join(w.events(), " ")
+	for _, e := range []string{"broker.renamed", "broker_group.updated", "broker.moved"} {
+		if !strings.Contains(ev, e) {
+			t.Fatalf("no %s in %s", e, ev)
+		}
+	}
+}
+
+func TestJoinTokenCommandPinsTheGateway(t *testing.T) {
+	w := newWorld(t)
+	res, err := w.admin.CreateJoinToken(w.as(), gen.CreateJoinTokenRequestObject{Group: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := res.(gen.CreateJoinToken201JSONResponse)
+	for _, want := range []string{"kelso-broker join --gateway https://gw.test", "--token " + tok.Token,
+		"--gateway-identity kelso-gw:", "--trust-bundle-hash " + tok.TrustBundleHash} {
+		if !strings.Contains(tok.Command, want) {
+			t.Errorf("command %q lacks %q", tok.Command, want)
+		}
+	}
+	for _, e := range w.audit.Entries() {
+		for _, v := range e.Fields {
+			if s, ok := v.(string); ok && strings.Contains(s, "secret") {
+				t.Fatal("the token secret is in the audit log")
+			}
+		}
+	}
+	if _, err := w.admin.CreateJoinToken(w.as(), gen.CreateJoinTokenRequestObject{Group: "default",
+		Body: &gen.CreateJoinTokenJSONRequestBody{Ttl: ptr("3h")}}); kelso.CodeOf(err) != problem.InvalidInput {
+		t.Fatalf("ttl: %v", err)
+	}
+}
+
+func TestBrokerGroupsAndSettings(t *testing.T) {
+	w := newWorld(t)
+	if _, err := w.admin.CreateBrokerGroup(w.as(), gen.CreateBrokerGroupRequestObject{Body: &gen.CreateBrokerGroupJSONRequestBody{
+		Name: "lab", Labels: &map[string]string{"site": "lab"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.admin.CreateBrokerGroup(w.as(), gen.CreateBrokerGroupRequestObject{Body: &gen.CreateBrokerGroupJSONRequestBody{
+		Name: "lab"}}); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("dup: %v", err)
+	}
+	gs, err := w.admin.ListBrokerGroups(w.as(), gen.ListBrokerGroupsRequestObject{})
+	if err != nil || len(gs.(gen.ListBrokerGroups200JSONResponse).Items) != 2 {
+		t.Fatalf("%v %v", gs, err)
+	}
+	cap := gen.Ceiling{Access: gen.CeilingAccessRead, Ops: []string{"*"}, Raw: gen.CeilingRawDeny, Mcp: gen.CeilingMcpDeny}
+	if _, err := w.admin.NarrowBrokerSettings(w.as(), gen.NarrowBrokerSettingsRequestObject{Broker: string(w.broker.brk),
+		Body: &gen.BrokerSettings{CreationCap: cap, MaxInflight: 4}}); err != nil || w.broker.settings != 1 {
+		t.Fatalf("settings: %v", err)
+	}
+}
+
+// Without a withheld store no withheld values are kept: a release request says so instead of pretending the id is
+// unknown.
+func TestContentReleaseIsNotAvailable(t *testing.T) {
+	w := newWorld(t)
+	_, err := w.admin.RequestContentRelease(w.as(), gen.RequestContentReleaseRequestObject{
+		Body: &gen.RequestContentReleaseJSONRequestBody{WithheldId: "w_9f2k"}})
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Code != problem.NotFound || ke.Detail != admin.ContentReleaseUnavailable {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestConnectionAccountLabelIsDisplayEscaped(t *testing.T) {
+	w := newWorld(t)
+	label := "octo\u202ecat\nadmin"
+	w.q(func(q *store.Queries) error {
+		_, err := q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: ids.New(ids.PrefixConnection),
+			Label: "gh", Connector: "github", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: w.group,
+			Config: json.RawMessage(`{}`), Status: "active", Health: "ok", Origin: "tunnel", AccountLabel: &label, Now: time.Now()})
+		return err
+	})
+	got, err := w.admin.GetConnection(w.as(), gen.GetConnectionRequestObject{Connection: "gh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := got.(gen.GetConnection200JSONResponse).Body.AccountLabel; l == nil || *l != `octo\u{202E}cat\u{000A}admin` {
+		t.Fatalf("account label %v", l)
+	}
+}
+
+// TestCatalogChangesAreSignalled: every admin change to what catalogs show tells the MCP surface (CatalogChanged), so
+// open subscriptions/listen streams re-read at once; reads and refused changes don't.
+func TestCatalogChangesAreSignalled(t *testing.T) {
+	w := newWorld(t)
+	step := func(name string, fn func() error) {
+		t.Helper()
+		n := w.changed
+		if err := fn(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if w.changed != n+1 {
+			t.Fatalf("%s: CatalogChanged called %d times", name, w.changed-n)
+		}
+	}
+	var c gen.Connection
+	step("create", func() error { c = w.create("work", gen.ShortcutReadOnly, nil); return nil })
+	n := w.changed
+	w.get("work")
+	if _, err := w.admin.ListConnections(w.as(), gen.ListConnectionsRequestObject{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: "nope"}); err == nil {
+		t.Fatal("disabled an unknown connection")
+	}
+	if w.changed != n {
+		t.Fatal("a read or a refused change signalled a catalog change")
+	}
+	target, err := w.admin.GetSealTarget(w.as(), gen.GetSealTargetRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))
+	step("credential put", func() error {
+		_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
+			Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: target.(gen.GetSealTarget200JSONResponse).Broker,
+				Op: gen.Put, Slot: "default", Sealed: sealed}})
+		return err
+	})
+	step("narrow", func() error {
+		narrower := *c.StoredCeiling
+		narrower.Ops = []string{"issues.*"}
+		_, err := w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work",
+			Body: &narrower})
+		return err
+	})
+	step("disable", func() error {
+		_, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: "work"})
+		return err
+	})
+	step("remove", func() error {
+		_, err := w.admin.RemoveConnection(w.as(), gen.RemoveConnectionRequestObject{Connection: "work"})
+		return err
+	})
+	pending := w.addBroker("pending")
+	step("approve broker", func() error {
+		_, err := w.admin.ApproveBroker(w.as(), gen.ApproveBrokerRequestObject{Broker: string(pending),
+			Body: &gen.ApproveBrokerJSONRequestBody{Sas: "apple-banana-cherry"}})
+		return err
+	})
+	step("revoke broker", func() error {
+		_, err := w.admin.RevokeBroker(w.as(), gen.RevokeBrokerRequestObject{Broker: string(pending)})
+		return err
+	})
+}
+
+func randBytes(n int) []byte {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return b
+}
+
+// A connector whose accounts are all of one kind (account.kind.constant, Telegram's bots) shows that kind on its
+// connections before any probe has reported one.
+func TestConnectionShowsTheConstantKind(t *testing.T) {
+	w := newWorldWith(t, func(cfg *admin.Config) {
+		var srcs []catalog.Source
+		for _, c := range []kit.Connector{github.Connector(), atlassian.Connector(), notion.Connector()} {
+			mf, err := manifests.Get(c.ID, c.Major)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, err := manifest.Decode(mf.JSON)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.ID == "github" {
+				m.Account.Kind = &manifest.AccountKind{Constant: manifest.ActorBot}
+			}
+			srcs = append(srcs, catalog.Source{Connector: c, Manifest: m, Digest: mf.Digest})
+		}
+		reg, err := catalog.NewRegistry(srcs...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Registry = reg
+	})
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	if c.AccountKind == nil || *c.AccountKind != gen.ConnectionAccountKindBot {
+		t.Fatalf("created: kind %v", c.AccountKind)
+	}
+	if got := w.get("work"); got.AccountKind == nil || *got.AccountKind != gen.ConnectionAccountKindBot {
+		t.Fatalf("read: kind %v", got.AccountKind)
+	}
+}
+
+// A sign-in names its slot (a vendor MCP server's own, such as Notion's "mcp"), which must be one of the connector's; a
+// callback for a state this instance didn't hand out goes to the broker for the slot the state names
+// ("<brk>.<con>.<slot>~<random>"), the default slot otherwise.
+func TestOAuthSlot(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	for _, slot := range []string{"nope", "Bad Slot"} {
+		if _, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work",
+			Body: &gen.BeginConnectionOAuthJSONRequestBody{Slot: ptr(slot)}}); kelso.CodeOf(err) != problem.InvalidInput {
+			t.Fatalf("slot %q: %v", slot, err)
+		}
+	}
+	if _, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work",
+		Body: &gen.BeginConnectionOAuthJSONRequestBody{Slot: ptr("default")}}); err != nil {
+		t.Fatal(err)
+	}
+	for state, slot := range map[string]string{
+		string(w.broker.brk) + "." + c.Id + ".mcp~forged": "mcp",
+		string(w.broker.brk) + "." + c.Id + ".forged":     "default",
+	} {
+		_, _ = w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{
+			State: state, Code: ptr("code")}})
+		w.broker.mu.Lock()
+		a, g := w.broker.actions[len(w.broker.actions)-1], w.broker.grants[len(w.broker.grants)-1]
+		w.broker.mu.Unlock()
+		if a.GetOp() != "oauth.complete" || a.GetSlot() != slot || g.Act.Slot != slot {
+			t.Fatalf("%s: completed %s for slot %q", state, a.GetOp(), a.GetSlot())
+		}
+	}
+}
+
+// A connection whose connector's MCP server takes its own credential names that slot (mcp_sign_in_slot), so the admin
+// offers the server's sign-in; one whose server takes the connection's own credential names none.
+func TestConnectionNamesTheMCPSignInSlot(t *testing.T) {
+	w := newWorld(t)
+	if c := w.create("work", gen.ShortcutReadOnly, nil); c.McpSignInSlot != nil {
+		t.Fatalf("github: %q", *c.McpSignInSlot)
+	}
+	preset := gen.ShortcutReadOnly
+	res, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "notion", Label: "notes", Shortcut: &preset}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := gen.Connection(res.(gen.CreateConnection201JSONResponse)); c.McpSignInSlot == nil || *c.McpSignInSlot != "mcp" {
+		t.Fatalf("notion: %v", c.McpSignInSlot)
+	}
+}
+
+// recordDigest is the record_digest a connection's view shows, as an adopting client reads it.
+func (w *world) recordDigest(ref string) string {
+	w.t.Helper()
+	res, err := w.admin.GetConnection(w.as(), gen.GetConnectionRequestObject{Connection: ref})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	v := res.(gen.GetConnection200JSONResponse).Body
+	if v.RecordDigest == nil {
+		w.t.Fatalf("%s: no record_digest", ref)
+	}
+	return *v.RecordDigest
+}

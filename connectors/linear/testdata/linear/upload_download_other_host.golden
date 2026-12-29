@@ -1,0 +1,26 @@
+{
+  "args": {
+    "issue": "ENG-1",
+    "url": "https://uploads.linear.app.evil.example/00000000-0000-4000-8001-000000000001/00000000-0000-4000-8009-000000000001/a.png"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.url: not a file URL on uploads.linear.app, or its name holds a character kelso doesn't put in a path (';', '\\', a %XX escape)"
+  },
+  "input": {
+    "issue": "ENG-1",
+    "url": "https://uploads.linear.app.evil.example/00000000-0000-4000-8001-000000000001/00000000-0000-4000-8009-000000000001/a.png"
+  },
+  "op": "linear.upload.download@1",
+  "requests": [],
+  "summary": "Download a file of Linear issue ENG-1",
+  "targets": {
+    "issue": [
+      "ENG-1"
+    ],
+    "team": [
+      "ENG"
+    ]
+  }
+}

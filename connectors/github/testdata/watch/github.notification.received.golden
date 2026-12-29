@@ -1,0 +1,155 @@
+[
+  {
+    "Actor": null,
+    "Changes": [
+      "ci_activity"
+    ],
+    "Deleted": false,
+    "Item": {
+      "id": "1005",
+      "reason": "ci_activity",
+      "repo": "kelso-test/widgets",
+      "subject_type": "CheckSuite",
+      "title": "CI failed on main",
+      "unread": true,
+      "updated_at": "2026-01-15T10:04:00Z"
+    },
+    "Subject": {
+      "ID": "1005",
+      "Title": "CI failed on main",
+      "Type": "github.notification",
+      "URL": ""
+    },
+    "Time": "2026-01-15T10:04:00Z",
+    "Type": "notification.updated",
+    "Variant": "",
+    "Version": "2026-01-15T10:04:00Z"
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "id": "1007",
+      "reason": "mention",
+      "repo": "kelso-test/widgets",
+      "subject_type": "Issue",
+      "title": "Subject in another repository than the thread",
+      "unread": true,
+      "updated_at": "2026-01-15T10:04:00Z"
+    },
+    "Subject": {
+      "ID": "1007",
+      "Title": "Subject in another repository than the thread",
+      "Type": "github.notification",
+      "URL": ""
+    },
+    "Time": "2026-01-15T10:04:00Z",
+    "Type": "notification.mentioned",
+    "Variant": "",
+    "Version": "2026-01-15T10:04:00Z"
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "id": "1006",
+      "reason": "Weird Reason!",
+      "repo": "kelso-test/widgets",
+      "subject_type": "Release",
+      "title": "Release 1.2",
+      "unread": true,
+      "updated_at": "2026-01-15T10:04:30Z"
+    },
+    "Subject": {
+      "ID": "1006",
+      "Title": "Release 1.2",
+      "Type": "github.notification",
+      "URL": ""
+    },
+    "Time": "2026-01-15T10:04:30Z",
+    "Type": "notification.updated",
+    "Variant": "",
+    "Version": "2026-01-15T10:04:30Z"
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "id": "1002",
+      "last_read_at": "2026-01-15T09:30:00Z",
+      "number": 3,
+      "reason": "review_requested",
+      "repo": "kelso-test/widgets",
+      "subject_type": "PullRequest",
+      "title": "Add retry to the uploader",
+      "unread": true,
+      "updated_at": "2026-01-15T10:05:00Z",
+      "url": "https://github.com/kelso-test/widgets/pull/3"
+    },
+    "Subject": {
+      "ID": "1002",
+      "Title": "Add retry to the uploader",
+      "Type": "github.notification",
+      "URL": "https://github.com/kelso-test/widgets/pull/3"
+    },
+    "Time": "2026-01-15T10:05:00Z",
+    "Type": "notification.review_requested",
+    "Variant": "",
+    "Version": "2026-01-15T10:05:00Z"
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "id": "1004",
+      "number": 2,
+      "reason": "team_mention",
+      "repo": "kelso-test/site",
+      "subject_type": "Issue",
+      "title": "Team, please look",
+      "unread": true,
+      "updated_at": "2026-01-15T10:05:30Z",
+      "url": "https://github.com/kelso-test/site/issues/2"
+    },
+    "Subject": {
+      "ID": "1004",
+      "Title": "Team, please look",
+      "Type": "github.notification",
+      "URL": "https://github.com/kelso-test/site/issues/2"
+    },
+    "Time": "2026-01-15T10:05:30Z",
+    "Type": "notification.mentioned",
+    "Variant": "",
+    "Version": "2026-01-15T10:05:30Z"
+  },
+  {
+    "Actor": null,
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "id": "1003",
+      "number": 1,
+      "reason": "mention",
+      "repo": "kelso-test/widgets",
+      "subject_type": "Issue",
+      "title": "Crash on start when config is empty",
+      "unread": true,
+      "updated_at": "2026-01-15T10:06:00Z",
+      "url": "https://github.com/kelso-test/widgets/issues/1"
+    },
+    "Subject": {
+      "ID": "1003",
+      "Title": "Crash on start when config is empty",
+      "Type": "github.notification",
+      "URL": "https://github.com/kelso-test/widgets/issues/1"
+    },
+    "Time": "2026-01-15T10:06:00Z",
+    "Type": "notification.mentioned",
+    "Variant": "",
+    "Version": "2026-01-15T10:06:00Z"
+  }
+]

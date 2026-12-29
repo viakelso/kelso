@@ -1,0 +1,1535 @@
+{
+  "account": {
+    "id": "/result/id",
+    "kind": {
+      "constant": "bot"
+    },
+    "label": "/result/username",
+    "ok": {
+      "equals": true,
+      "pointer": "/ok"
+    },
+    "probe": {
+      "method": "GET",
+      "path": "/getMe"
+    }
+  },
+  "auth": {
+    "variants": [
+      {
+        "id": "bot_token",
+        "kind": "path",
+        "path": {
+          "prefix": "bot"
+        }
+      }
+    ]
+  },
+  "classify": {
+    "get_reads": false
+  },
+  "contract": 1,
+  "fence": {
+    "default": [
+      "https://api.telegram.org/"
+    ]
+  },
+  "files": {
+    "max_bytes": 20971520,
+    "max_hops": 0,
+    "max_upload_bytes": 52428800,
+    "path": {
+      "prefix": "file/bot"
+    }
+  },
+  "id": "telegram",
+  "limits": {
+    "max_request_bytes": 65536,
+    "max_response_bytes": 4194304
+  },
+  "ops": [
+    {
+      "content": {
+        "pii": {
+          "name": "person",
+          "username": "person"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "telegram.bot.get",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/getMe"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "title",
+          "description"
+        ],
+        "pii": {
+          "name": "person",
+          "username": "person"
+        },
+        "scope": {
+          "chat_id": "id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "telegram.chat.get",
+      "identity": {
+        "id": "/id",
+        "type": "telegram.chat"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/getChat"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].custom_title"
+        ],
+        "pii": {
+          "items[*].user.name": "person",
+          "items[*].user.username": "person"
+        },
+        "scope": {
+          "chat_id": "chat"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "telegram.chat.admin.list",
+      "identity": {
+        "id": "/user/id",
+        "list": "/items",
+        "type": "telegram.user"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/getChatAdministrators"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "scope": {
+          "chat_id": "chat"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "telegram.chat.membership.get",
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/getMe"
+        },
+        {
+          "method": "GET",
+          "path": "/getChatMember"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].message.new_chat_title": "items[*].message.from.id",
+          "items[*].message.text": "items[*].message.from.id"
+        },
+        "free_text": [
+          "items[*].chat.title",
+          "items[*].message.text",
+          "items[*].message.sender_chat.title",
+          "items[*].message.new_chat_title",
+          "items[*].reaction.actor_chat.title"
+        ],
+        "pii": {
+          "items[*].chat.name": "person",
+          "items[*].chat.username": "person",
+          "items[*].message.from.name": "person",
+          "items[*].message.from.username": "person",
+          "items[*].reaction.user.name": "person",
+          "items[*].reaction.user.username": "person"
+        },
+        "scope": {
+          "chat_id": "chat"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "telegram.update.list",
+      "identity": {
+        "id": "/update_id",
+        "list": "/items",
+        "type": "telegram.update"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/getUpdates"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].chat.title"
+        ],
+        "pii": {
+          "items[*].by.name": "person",
+          "items[*].by.username": "person",
+          "items[*].chat.name": "person",
+          "items[*].chat.username": "person"
+        },
+        "scope": {
+          "chat_id": "items[*].chat.id"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "telegram.bot.membership.list",
+      "identity": {
+        "id": "/update_id",
+        "list": "/items",
+        "type": "telegram.update"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/getUpdates"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "chat_id"
+      ],
+      "content": {
+        "authors": {
+          "text": "from.id"
+        },
+        "free_text": [
+          "text",
+          "chat.title"
+        ],
+        "pii": {
+          "chat.name": "person",
+          "chat.username": "person",
+          "from.name": "person",
+          "from.username": "person"
+        },
+        "scope": {
+          "chat_id": "chat.id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "telegram.message.send",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/sendMessage"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "chat_id"
+      ],
+      "content": {
+        "authors": {
+          "text": "from.id"
+        },
+        "free_text": [
+          "text",
+          "chat.title"
+        ],
+        "pii": {
+          "chat.name": "person",
+          "chat.username": "person",
+          "from.name": "person",
+          "from.username": "person"
+        },
+        "scope": {
+          "chat_id": "chat.id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "telegram.message.reply",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/sendMessage"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "chat_id"
+      ],
+      "content": {
+        "authors": {
+          "text": "from.id"
+        },
+        "free_text": [
+          "text",
+          "chat.title"
+        ],
+        "pii": {
+          "chat.name": "person",
+          "chat.username": "person",
+          "from.name": "person",
+          "from.username": "person"
+        },
+        "scope": {
+          "chat_id": "chat.id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "telegram.message.update",
+      "idempotency": "natural",
+      "kind": "write",
+      "reads": [
+        "telegram.chat.get",
+        "telegram.chat.membership.get"
+      ],
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/editMessageText"
+        }
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "chat_id",
+        "message_id"
+      ],
+      "content": {
+        "scope": {
+          "chat_id": "chat"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "id": "telegram.message.react",
+      "idempotency": "natural",
+      "kind": "write",
+      "risk": 2,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/setMessageReaction"
+        }
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "chat_id"
+      ],
+      "content": {
+        "authors": {
+          "caption": "from.id",
+          "text": "from.id"
+        },
+        "free_text": [
+          "text",
+          "caption",
+          "chat.title"
+        ],
+        "pii": {
+          "chat.name": "person",
+          "chat.username": "person",
+          "from.name": "person",
+          "from.username": "person"
+        },
+        "scope": {
+          "chat_id": "chat.id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "telegram.document.send",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/sendDocument",
+          "upload": true
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "chat_id"
+      ],
+      "content": {
+        "authors": {
+          "messages[*].caption": "messages[*].from.id",
+          "messages[*].text": "messages[*].from.id"
+        },
+        "free_text": [
+          "messages[*].text",
+          "messages[*].caption",
+          "messages[*].chat.title"
+        ],
+        "pii": {
+          "messages[*].chat.name": "person",
+          "messages[*].chat.username": "person",
+          "messages[*].from.name": "person",
+          "messages[*].from.username": "person"
+        },
+        "scope": {
+          "chat_id": "messages[*].chat.id"
+        }
+      },
+      "effects": [
+        "outward"
+      ],
+      "flow": [
+        "public_sink"
+      ],
+      "id": "telegram.media.group.send",
+      "idempotency": "at_most_once",
+      "kind": "write",
+      "risk": 3,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/sendMediaGroup",
+          "upload": true
+        }
+      ],
+      "transfer": "upload",
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "free_text": [
+          "file_name"
+        ]
+      },
+      "effects": [],
+      "id": "telegram.file.get",
+      "identity": {
+        "id": "/file_unique_id",
+        "type": "telegram.file"
+      },
+      "kind": "read",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/getFile"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "bind": [
+        "file_path"
+      ],
+      "content": {
+        "free_text": [
+          "file.name",
+          "content.text"
+        ]
+      },
+      "effects": [],
+      "file": {
+        "binding": "connection",
+        "size": "/file_size",
+        "version": "/file_unique_id"
+      },
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "telegram.file.download",
+      "kind": "read",
+      "reads": [
+        "telegram.file.get"
+      ],
+      "risk": 1,
+      "routes": [
+        {
+          "file": true,
+          "method": "GET",
+          "path": "/{file_path+}"
+        }
+      ],
+      "transfer": "download",
+      "version": 1
+    }
+  ],
+  "partitions": {
+    "field": "chat_id"
+  },
+  "patterns": [
+    {
+      "as": "read",
+      "id": "telegram.read.get_me",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getMe"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_chat",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getChat"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_chat_administrators",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getChatAdministrators"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_chat_member",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getChatMember"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_chat_member_count",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getChatMemberCount"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_file",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getFile"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_user_profile_photos",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getUserProfilePhotos"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_my_commands",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getMyCommands"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_my_name",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getMyName"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_my_description",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getMyDescription"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_my_short_description",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getMyShortDescription"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_my_default_administrator_rights",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getMyDefaultAdministratorRights"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_chat_menu_button",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getChatMenuButton"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_sticker_set",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getStickerSet"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_custom_emoji_stickers",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getCustomEmojiStickers"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_forum_topic_icon_stickers",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getForumTopicIconStickers"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_user_chat_boosts",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getUserChatBoosts"
+        }
+      }
+    },
+    {
+      "as": "read",
+      "id": "telegram.read.get_webhook_info",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/getWebhookInfo"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.send_message",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendMessage"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.forward_message",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/forwardMessage"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.forward_messages",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/forwardMessages"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.copy_message",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/copyMessage"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.copy_messages",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/copyMessages"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.send_photo",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendPhoto"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.send_audio",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendAudio"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.send_document",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendDocument"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.send_video",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendVideo"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.send_animation",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendAnimation"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.send_voice",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendVoice"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.send_video_note",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendVideoNote"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.send_media_group",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendMediaGroup"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.send_location",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendLocation"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.send_venue",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendVenue"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.send_contact",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendContact"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.send_poll",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendPoll"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.send_dice",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendDice"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.send_sticker",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendSticker"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.edit_message_text",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/editMessageText"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.edit_message_caption",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/editMessageCaption"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.edit_message_media",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/editMessageMedia"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.edit_message_reply_markup",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/editMessageReplyMarkup"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.edit_message_live_location",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/editMessageLiveLocation"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.stop_message_live_location",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/stopMessageLiveLocation"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.stop_poll",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/stopPoll"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 2
+      },
+      "id": "telegram.write.set_message_reaction",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/setMessageReaction"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "outward"
+        ],
+        "kind": "write",
+        "risk": 2
+      },
+      "id": "telegram.write.answer_callback_query",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/answerCallbackQuery"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.answer_inline_query",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/answerInlineQuery"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.pin_chat_message",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/pinChatMessage"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.set_chat_title",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/setChatTitle"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.set_chat_description",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/setChatDescription"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.create_forum_topic",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/createForumTopic"
+        }
+      }
+    },
+    {
+      "as": "outward",
+      "id": "telegram.write.edit_forum_topic",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/editForumTopic"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [],
+        "kind": "write",
+        "risk": 1
+      },
+      "id": "telegram.write.send_chat_action",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/sendChatAction"
+        }
+      }
+    },
+    {
+      "as": "write",
+      "id": "telegram.write.unpin_chat_message",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/unpinChatMessage"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive",
+          "irreversible"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "telegram.write.delete_message",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/deleteMessage"
+        }
+      }
+    },
+    {
+      "as": {
+        "effects": [
+          "destructive",
+          "irreversible"
+        ],
+        "kind": "write",
+        "risk": 3
+      },
+      "id": "telegram.write.delete_messages",
+      "match": {
+        "http": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "path": "/deleteMessages"
+        }
+      }
+    }
+  ],
+  "rate_groups": {
+    "api": {
+      "assumption": "The Bot API allows about 30 messages per second per bot, about one per second per chat and 20 per minute per group; reads are undocumented and assumed to share that budget.",
+      "poll_share": 0.5,
+      "rps": 10,
+      "sources_at_cap": 100
+    }
+  },
+  "raw": {
+    "base": "https://api.telegram.org",
+    "prefixes": [
+      "/getMe",
+      "/getChat",
+      "/getChatAdministrators",
+      "/getChatMember",
+      "/getChatMemberCount",
+      "/getFile",
+      "/getUserProfilePhotos",
+      "/getMyCommands",
+      "/getMyName",
+      "/getMyDescription",
+      "/getMyShortDescription",
+      "/getMyDefaultAdministratorRights",
+      "/getChatMenuButton",
+      "/getStickerSet",
+      "/getCustomEmojiStickers",
+      "/getForumTopicIconStickers",
+      "/getUserChatBoosts",
+      "/getWebhookInfo",
+      "/sendMessage",
+      "/forwardMessage",
+      "/forwardMessages",
+      "/copyMessage",
+      "/copyMessages",
+      "/sendPhoto",
+      "/sendAudio",
+      "/sendDocument",
+      "/sendVideo",
+      "/sendAnimation",
+      "/sendVoice",
+      "/sendVideoNote",
+      "/sendMediaGroup",
+      "/sendLocation",
+      "/sendVenue",
+      "/sendContact",
+      "/sendPoll",
+      "/sendDice",
+      "/sendSticker",
+      "/editMessageText",
+      "/editMessageCaption",
+      "/editMessageMedia",
+      "/editMessageReplyMarkup",
+      "/editMessageLiveLocation",
+      "/stopMessageLiveLocation",
+      "/stopPoll",
+      "/sendChatAction",
+      "/setMessageReaction",
+      "/pinChatMessage",
+      "/unpinChatMessage",
+      "/answerCallbackQuery",
+      "/deleteMessage",
+      "/deleteMessages",
+      "/unpinAllChatMessages",
+      "/leaveChat",
+      "/banChatMember",
+      "/unbanChatMember",
+      "/restrictChatMember",
+      "/promoteChatMember",
+      "/setChatAdministratorCustomTitle",
+      "/banChatSenderChat",
+      "/unbanChatSenderChat",
+      "/setChatPermissions",
+      "/exportChatInviteLink",
+      "/createChatInviteLink",
+      "/editChatInviteLink",
+      "/revokeChatInviteLink",
+      "/approveChatJoinRequest",
+      "/declineChatJoinRequest",
+      "/setChatPhoto",
+      "/deleteChatPhoto",
+      "/setChatTitle",
+      "/setChatDescription",
+      "/setChatStickerSet",
+      "/deleteChatStickerSet",
+      "/createForumTopic",
+      "/editForumTopic",
+      "/closeForumTopic",
+      "/reopenForumTopic",
+      "/deleteForumTopic",
+      "/unpinAllForumTopicMessages",
+      "/setMyCommands",
+      "/deleteMyCommands",
+      "/setMyName",
+      "/setMyDescription",
+      "/setMyShortDescription",
+      "/setChatMenuButton",
+      "/setMyDefaultAdministratorRights",
+      "/answerInlineQuery"
+    ]
+  },
+  "streams": [
+    {
+      "connect": {
+        "method": "GET",
+        "path": "/getUpdates",
+        "query": {
+          "allowed_updates": "[\"message\",\"edited_message\",\"channel_post\",\"edited_channel_post\",\"message_reaction\",\"my_chat_member\"]",
+          "limit": "100",
+          "offset": "{cursor.offset}",
+          "timeout": "50"
+        }
+      },
+      "kind": "telegram.updates",
+      "mechanism": "long_poll",
+      "resume": "/update_id",
+      "targets": {
+        "chat_id": "/*/chat/id"
+      },
+      "timeout_s": 50
+    }
+  ],
+  "title": "Telegram",
+  "version": "1.10.0",
+  "watches": {
+    "telegram.update.membership_changed": {
+      "cadence": {
+        "default_s": 1,
+        "max_s": 24,
+        "min_s": 1
+      },
+      "cursor": {
+        "from": "/result/*/update_id",
+        "kind": "offset"
+      },
+      "events": {
+        "membership.changed": "activity"
+      },
+      "item": {
+        "id": "/update_id",
+        "list": "/result",
+        "version": "/update_id",
+        "version_order": "fixed"
+      },
+      "op": "telegram.bot.membership.list@1",
+      "pages": {
+        "max": 1,
+        "style": "none"
+      },
+      "rate_group": "api",
+      "request": {
+        "method": "GET",
+        "path": "/getUpdates",
+        "query": {
+          "allowed_updates": "[\"message\",\"edited_message\",\"channel_post\",\"edited_channel_post\",\"message_reaction\",\"my_chat_member\"]",
+          "limit": "100",
+          "offset": "{cursor.offset}",
+          "timeout": "50"
+        }
+      },
+      "requests_per_poll": 1,
+      "stream": "telegram.updates",
+      "stream_match": {
+        "targets": {},
+        "where": {
+          "pointer": "/my_chat_member/chat/type",
+          "types": [
+            "private",
+            "group",
+            "supergroup",
+            "channel"
+          ]
+        }
+      },
+      "subject": {
+        "id": "the update's update_id, in decimal"
+      }
+    },
+    "telegram.update.received": {
+      "cadence": {
+        "default_s": 1,
+        "max_s": 24,
+        "min_s": 1
+      },
+      "cursor": {
+        "from": "/result/*/update_id",
+        "kind": "offset"
+      },
+      "events": {
+        "message.created": "chat",
+        "message.edited": "chat",
+        "message.reacted": "chat"
+      },
+      "item": {
+        "id": "/update_id",
+        "list": "/result",
+        "version": "/update_id",
+        "version_order": "fixed"
+      },
+      "op": "telegram.update.list@1",
+      "pages": {
+        "max": 1,
+        "style": "none"
+      },
+      "rate_group": "api",
+      "request": {
+        "method": "GET",
+        "path": "/getUpdates",
+        "query": {
+          "allowed_updates": "[\"message\",\"edited_message\",\"channel_post\",\"edited_channel_post\",\"message_reaction\",\"my_chat_member\"]",
+          "limit": "100",
+          "offset": "{cursor.offset}",
+          "timeout": "50"
+        }
+      },
+      "requests_per_poll": 1,
+      "stream": "telegram.updates",
+      "subject": {
+        "id": "the update's update_id, in decimal"
+      }
+    }
+  }
+}

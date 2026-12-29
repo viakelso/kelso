@@ -1,0 +1,65 @@
+{
+  "args": {
+    "iid": 1,
+    "limit": 1,
+    "project": 42
+  },
+  "input": {
+    "iid": 1,
+    "limit": 1,
+    "project": 42
+  },
+  "op": "gitlab.mr.closing_issue.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "iid": 1,
+      "items": [
+        {
+          "author": "kelso-gl",
+          "id": 5001,
+          "iid": 1,
+          "project_id": 42,
+          "state": "opened",
+          "title": "Crash on start when config is empty",
+          "url": "https://gitlab.com/kelso-test/widgets/-/issues/1"
+        }
+      ],
+      "next": "kc1.ATKfZpssxLoedH1Q1kWAKRkKOiNQJt2MRsY9yEo9OZK1hQ",
+      "project": 42
+    },
+    {
+      "complete": true,
+      "iid": 1,
+      "items": [
+        {
+          "id": 5101,
+          "iid": 1,
+          "project_id": 45
+        }
+      ],
+      "project": 42
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1/closes_issues?per_page=1"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gitlab.com/api/v4/projects/42/merge_requests/1/closes_issues?page=2&per_page=1"
+    }
+  ],
+  "summary": "List issues closed by merge request !1 of GitLab project 42",
+  "targets": {
+    "iid": [
+      "1"
+    ],
+    "project": [
+      "42"
+    ]
+  }
+}

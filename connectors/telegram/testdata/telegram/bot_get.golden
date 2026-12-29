@@ -1,0 +1,21 @@
+{
+  "input": {},
+  "op": "telegram.bot.get@1",
+  "outputs": [
+    {
+      "id": 7000000001,
+      "joins_groups": true,
+      "name": "Kelso Test",
+      "reads_all_group_messages": false,
+      "username": "kelso_test_bot"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.telegram.org/getMe"
+    }
+  ],
+  "summary": "Read the Telegram bot of work"
+}

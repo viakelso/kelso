@@ -1,0 +1,12 @@
+# 24 Examples: two GitHubs in one project.
+[profile.home]
+gateway = "https://kelso.home.example"
+
+[profile.home.accounts.github]
+work = "con_7h2kaaaaaaaaaaaaaaaaaaaaaa"
+oss  = "con_3m9qaaaaaaaaaaaaaaaaaaaaaa"
+
+[[folder]]
+path = "~/src/api/"
+profiles = ["home"]
+note = "Upstream issues and PRs are github@work; the fork octo/api is github@oss."

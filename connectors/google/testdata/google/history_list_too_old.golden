@@ -1,0 +1,23 @@
+{
+  "args": {
+    "start_history_id": "1"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Requested entity was not found.",
+    "status": 404
+  },
+  "input": {
+    "start_history_id": "1"
+  },
+  "op": "google.history.list@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/history?historyTypes=messageAdded&maxResults=100&startHistoryId=1"
+    }
+  ],
+  "summary": "List mail added in work after history id 1 with label –"
+}

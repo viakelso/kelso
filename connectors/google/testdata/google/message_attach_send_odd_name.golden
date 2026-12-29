@@ -1,0 +1,64 @@
+{
+  "args": {
+    "body": "y",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "subject": "x",
+    "to": [
+      "ann@example.com"
+    ]
+  },
+  "input": {
+    "body": "y",
+    "files": [
+      {
+        "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "subject": "x",
+    "to": [
+      "ann@example.com"
+    ]
+  },
+  "op": "google.message.attach.send@1",
+  "outputs": [
+    {
+      "id": "sent8",
+      "labels": [
+        "SENT"
+      ],
+      "thread_id": "sent8"
+    }
+  ],
+  "preview": {
+    "after": "y",
+    "risk_notes": [
+      "Sends mail as this account to 1 recipient(s); sent mail can't be recalled.",
+      "The recipients get the attached files as they were staged."
+    ],
+    "text": "From: work\nTo: ann@example.com\nSubject: x\n\ny\nAttachment: \"Grüße \\\"final\\\".txt\" (1 bytes, text/plain)"
+  },
+  "requests": [
+    {
+      "body": "--kelso-BOUNDARY\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{}\r\n--kelso-BOUNDARY\r\nContent-Type: message/rfc822\r\n\r\nTo: ann@example.com\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"kelso-BOUNDARY\"\r\n\r\n--kelso-BOUNDARY\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\neQ==\r\n--kelso-BOUNDARY\r\nContent-Type: text/plain; name*=utf-8''Gr%C3%BC%C3%9Fe%20%22final%22.txt\r\nContent-Disposition: attachment; filename*=utf-8''Gr%C3%BC%C3%9Fe%20%22final%22.txt\r\nContent-Transfer-Encoding: base64\r\n\r\n<file ca978112ca1bbdca base64_mime>\r\n--kelso-BOUNDARY--\r\n\r\n--kelso-BOUNDARY--\r\n",
+      "header": {
+        "Content-Type": "multipart/related; boundary=kelso-BOUNDARY"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart"
+    }
+  ],
+  "summary": "Send mail with attachments from work to ann@example.com cc – bcc –: \"x\"",
+  "targets": {
+    "recipient": [
+      "ann@example.com"
+    ],
+    "to": [
+      "ann@example.com"
+    ]
+  }
+}

@@ -1,0 +1,180 @@
+{
+  "description": "Step-up request_hash (05 Step-up): base64url(SHA-256(JCS({workspace, method, route, params, body, expected_version}))). workspace is the request's workspace id; route is the OpenAPI route template; params are the path and query parameters as strings; body is the full JSON body as sent, nothing stripped (credential put includes the sealed ciphertext), except that the value at each of the route's write-only paths (the properties its request schema marks writeOnly, by position: openapi.WriteOnlyPaths) is replaced by \"sha256:\" + base64url(SHA-256(JCS(value))); a key of the same name elsewhere, in a free-form object too, is kept; expected_version is the If-Match value or null. jcs shows the RFC 8785 form, which is also what the gateway stores and a hand-off shows.",
+  "vectors": [
+    {
+      "name": "adopt",
+      "workspace": "wsp_wwwwwwwwwwwwwwwwwwwwwwwwww",
+      "method": "POST",
+      "route": "/v1/admin/connections/{connection}/adopt",
+      "params": {
+        "connection": "con_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "body": {
+        "label": "github-org",
+        "scope": "shared",
+        "preset": "approve-writes"
+      },
+      "jcs": "{\"body\":{\"label\":\"github-org\",\"preset\":\"approve-writes\",\"scope\":\"shared\"},\"expected_version\":null,\"method\":\"POST\",\"params\":{\"connection\":\"con_aaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"route\":\"/v1/admin/connections/{connection}/adopt\",\"workspace\":\"wsp_wwwwwwwwwwwwwwwwwwwwwwwwww\"}",
+      "request_hash": "1R6tjWs1E_1ql0lIGCMW5XLNQhMJfyYPS-Hfd9ufuPE"
+    },
+    {
+      "name": "credential-put-with-sealed",
+      "workspace": "wsp_wwwwwwwwwwwwwwwwwwwwwwwwww",
+      "method": "POST",
+      "route": "/v1/admin/connections/{connection}/credentials",
+      "params": {
+        "connection": "con_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "body": {
+        "broker": "brk_bbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "slot": "default",
+        "op": "put",
+        "sealed": "3q2-7wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLw"
+      },
+      "jcs": "{\"body\":{\"broker\":\"brk_bbbbbbbbbbbbbbbbbbbbbbbbbb\",\"op\":\"put\",\"sealed\":\"3q2-7wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLw\",\"slot\":\"default\"},\"expected_version\":null,\"method\":\"POST\",\"params\":{\"connection\":\"con_aaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"route\":\"/v1/admin/connections/{connection}/credentials\",\"workspace\":\"wsp_wwwwwwwwwwwwwwwwwwwwwwwwww\"}",
+      "request_hash": "WQyQ2I9VNIsmJeoX1TtTNlgRbqxvGhBcCxwW4ScUyQg"
+    },
+    {
+      "name": "no-body-with-if-match",
+      "workspace": "wsp_wwwwwwwwwwwwwwwwwwwwwwwwww",
+      "method": "DELETE",
+      "route": "/v1/admin/connections/{connection}",
+      "params": {
+        "connection": "con_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "body": null,
+      "expected_version": "\"v7\"",
+      "jcs": "{\"body\":null,\"expected_version\":\"\\\"v7\\\"\",\"method\":\"DELETE\",\"params\":{\"connection\":\"con_aaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"route\":\"/v1/admin/connections/{connection}\",\"workspace\":\"wsp_wwwwwwwwwwwwwwwwwwwwwwwwww\"}",
+      "request_hash": "ZYKHy06s5a3J2jdLEDFFNf0gkATsnzXVv88EDJa7Pac"
+    },
+    {
+      "name": "numbers-unicode-nesting",
+      "workspace": "wsp_wwwwwwwwwwwwwwwwwwwwwwwwww",
+      "method": "PUT",
+      "route": "/v1/admin/policy/{version}",
+      "params": {
+        "dry_run": "true",
+        "version": "pv_1"
+      },
+      "body": {
+        "z": [
+          3,
+          1.5,
+          -0,
+          1e2
+        ],
+        "a": {
+          "é": "café 😀",
+          "b": true,
+          "n": null
+        },
+        "line": "a\nb\u001f"
+      },
+      "jcs": "{\"body\":{\"a\":{\"b\":true,\"n\":null,\"é\":\"café 😀\"},\"line\":\"a\\nb\\u001f\",\"z\":[3,1.5,0,100]},\"expected_version\":null,\"method\":\"PUT\",\"params\":{\"dry_run\":\"true\",\"version\":\"pv_1\"},\"route\":\"/v1/admin/policy/{version}\",\"workspace\":\"wsp_wwwwwwwwwwwwwwwwwwwwwwwwww\"}",
+      "request_hash": "840B9RhPBJslI_OMw2dVlFOZEmufKY5UV35lOVvaU7Y"
+    },
+    {
+      "name": "write-only-client-secret",
+      "workspace": "wsp_wwwwwwwwwwwwwwwwwwwwwwwwww",
+      "method": "PUT",
+      "route": "/v1/admin/identity-providers/{idp}",
+      "params": {
+        "idp": "idp_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "body": {
+        "issuer": "https://login.example.com",
+        "client_id": "kelso",
+        "client_auth": "client_secret_basic",
+        "client_secret": "s3cr3t-provider-client-secret"
+      },
+      "expected_version": "\"v3\"",
+      "jcs": "{\"body\":{\"client_auth\":\"client_secret_basic\",\"client_id\":\"kelso\",\"client_secret\":\"sha256:MZi2-mrXc78RssfGBKceJm_lFCwtLOPAA10JUZU2hN0\",\"issuer\":\"https://login.example.com\"},\"expected_version\":\"\\\"v3\\\"\",\"method\":\"PUT\",\"params\":{\"idp\":\"idp_aaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"route\":\"/v1/admin/identity-providers/{idp}\",\"workspace\":\"wsp_wwwwwwwwwwwwwwwwwwwwwwwwww\"}",
+      "request_hash": "q0kaqNPK5VuMRLTSIVv0Alr0Cey6LdYje2sBRY6L7YI"
+    },
+    {
+      "name": "write-only-by-position",
+      "workspace": "wsp_wwwwwwwwwwwwwwwwwwwwwwwwww",
+      "method": "PUT",
+      "route": "/v1/admin/settings/confirmations",
+      "params": {},
+      "body": {
+        "acknowledged": true,
+        "plain": "kept",
+        "nested": {
+          "client_secret": "n3sted",
+          "keep": 1
+        },
+        "list": [
+          {
+            "client_secret": "in-array"
+          },
+          {
+            "acknowledged": false
+          },
+          "text"
+        ],
+        "client_secret": {
+          "value": "obj3ct",
+          "kid": "k1"
+        }
+      },
+      "jcs": "{\"body\":{\"acknowledged\":\"sha256:tb6kG2xiP3wJ8b8k3K5Y66s8DN2QrZZrxDpFtEhn4Ss\",\"client_secret\":{\"kid\":\"k1\",\"value\":\"obj3ct\"},\"list\":[{\"client_secret\":\"in-array\"},{\"acknowledged\":false},\"text\"],\"nested\":{\"client_secret\":\"n3sted\",\"keep\":1},\"plain\":\"kept\"},\"expected_version\":null,\"method\":\"PUT\",\"params\":{},\"route\":\"/v1/admin/settings/confirmations\",\"workspace\":\"wsp_wwwwwwwwwwwwwwwwwwwwwwwwww\"}",
+      "request_hash": "ydYExzkVblhSlNOFqv_92Gx_c9PC4uATDFslL-NHKKY"
+    },
+    {
+      "name": "write-only-notification-destinations",
+      "workspace": "wsp_wwwwwwwwwwwwwwwwwwwwwwwwww",
+      "method": "POST",
+      "route": "/v1/me/notifications/destinations",
+      "params": {},
+      "body": {
+        "kind": "webhook",
+        "webhook": {
+          "url": "https://hooks.example.com/services/T0/B0/x1",
+          "secret": "whsec_s3cret"
+        },
+        "ntfy": {
+          "server": "https://ntfy.sh",
+          "topic": "t0p1c",
+          "token": "tk_ntfy"
+        },
+        "telegram": {
+          "bot_token": "123:b0t",
+          "chat_id": "@chan"
+        }
+      },
+      "expected_version": null,
+      "jcs": "{\"body\":{\"kind\":\"webhook\",\"ntfy\":{\"server\":\"https://ntfy.sh\",\"token\":\"sha256:KfJU6zk3jV77i_dLocPZvtF4tgGM8RIEIaCUYtBrWYk\",\"topic\":\"sha256:ht5KN06Vz9ERoeQTKl-wJBlJfyXL0cSd-pF2IW7m2WA\"},\"telegram\":{\"bot_token\":\"sha256:C8RHNLxHT4EGwpY8wXKkLpO943B4ehuUlvHZsmbvDL8\",\"chat_id\":\"@chan\"},\"webhook\":{\"secret\":\"sha256:Te0oUFSDpD6hbR34cD_XWPsGIDpsGk6A8snwRq2KWmY\",\"url\":\"sha256:RgXAJ8pjUBzlInWMXPjwq78Zjw7LqWVgy_eOdNW6Olc\"}},\"expected_version\":null,\"method\":\"POST\",\"params\":{},\"route\":\"/v1/me/notifications/destinations\",\"workspace\":\"wsp_wwwwwwwwwwwwwwwwwwwwwwwwww\"}",
+      "request_hash": "a_BUjbZp7bNtOaadEke0KaS4CbPZF4r4yO718DB94LY"
+    },
+    {
+      "name": "free-form-keys-kept",
+      "workspace": "wsp_wwwwwwwwwwwwwwwwwwwwwwwwww",
+      "method": "PUT",
+      "route": "/v1/connections/{connection}/policy",
+      "params": {
+        "connection": "con_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "body": {
+        "rules": [
+          {
+            "match": {
+              "op": "http.request",
+              "args": {
+                "url": "https://hooks.example.org/allowed",
+                "token": "t",
+                "code": "c",
+                "secret": "s",
+                "topic": "x"
+              }
+            },
+            "verdict": "allow"
+          }
+        ]
+      },
+      "expected_version": "\"pe_1\"",
+      "jcs": "{\"body\":{\"rules\":[{\"match\":{\"args\":{\"code\":\"c\",\"secret\":\"s\",\"token\":\"t\",\"topic\":\"x\",\"url\":\"https://hooks.example.org/allowed\"},\"op\":\"http.request\"},\"verdict\":\"allow\"}]},\"expected_version\":\"\\\"pe_1\\\"\",\"method\":\"PUT\",\"params\":{\"connection\":\"con_aaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"route\":\"/v1/connections/{connection}/policy\",\"workspace\":\"wsp_wwwwwwwwwwwwwwwwwwwwwwwwww\"}",
+      "request_hash": "doOEEmRi2qz_zsV6gR23L2AftJEDRVRTg0MyIvllAnQ"
+    }
+  ]
+}

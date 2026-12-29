@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.name: does not match the pattern ^[a-z0-9_+-]+$"
+  },
+  "input": {
+    "iid": 1,
+    "name": ":thumbsup:",
+    "project": 42
+  },
+  "op": "gitlab.issue.react@1",
+  "requests": []
+}

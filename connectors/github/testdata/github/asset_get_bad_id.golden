@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.asset: does not match the pattern ^[1-9][0-9]*$"
+  },
+  "input": {
+    "asset": "012",
+    "name": "widgets",
+    "owner": "kelso-test"
+  },
+  "op": "github.release.asset.get@1",
+  "requests": []
+}

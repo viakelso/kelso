@@ -1,0 +1,23 @@
+{
+  "args": {
+    "channel_id": "kelsochan00000000000000001",
+    "message": "   \n"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "the message is empty"
+  },
+  "input": {
+    "channel_id": "kelsochan00000000000000001",
+    "message": "   \n"
+  },
+  "op": "mattermost.post.create@1",
+  "requests": [],
+  "summary": "Post in Mattermost channel kelsochan00000000000000001: \"–\"",
+  "targets": {
+    "channel_id": [
+      "kelsochan00000000000000001"
+    ]
+  }
+}

@@ -1,0 +1,602 @@
+{
+ "data": {
+  "issues": {
+   "nodes": [
+    {
+     "id": "00000000-0000-4000-8006-00000000000b",
+     "identifier": "ENG-11",
+     "title": "Cycle move",
+     "description": "Details of cycle move.",
+     "url": "https://linear.app/kelso-test/issue/eng-11",
+     "priority": 2,
+     "dueDate": null,
+     "createdAt": "2026-01-15T09:00:00.000Z",
+     "updatedAt": "2026-01-15T09:02:00.000Z",
+     "completedAt": null,
+     "canceledAt": null,
+     "archivedAt": null,
+     "trashed": false,
+     "team": {
+      "key": "ENG"
+     },
+     "state": {
+      "id": "00000000-0000-4000-8004-000000000002",
+      "name": "Todo",
+      "type": "unstarted"
+     },
+     "assignee": {
+      "id": "00000000-0000-4000-8002-000000000001",
+      "name": "Alice Tester"
+     },
+     "creator": {
+      "id": "00000000-0000-4000-8002-000000000002",
+      "name": "Bob Builder"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "id": "00000000-0000-4000-8005-000000000001",
+        "name": "bug"
+       }
+      ]
+     },
+     "history": {
+      "nodes": [
+       {
+        "createdAt": "2026-01-15T09:02:00.000Z",
+        "actor": {
+         "id": "00000000-0000-4000-8002-000000000001",
+         "name": "Alice Tester"
+        },
+        "fromState": null,
+        "toState": null,
+        "fromStateId": null,
+        "toStateId": null,
+        "fromAssigneeId": null,
+        "toAssigneeId": null,
+        "fromTitle": null,
+        "toTitle": null,
+        "updatedDescription": false,
+        "fromPriority": null,
+        "toPriority": null,
+        "fromDueDate": null,
+        "toDueDate": null,
+        "fromEstimate": null,
+        "toEstimate": null,
+        "fromProjectId": null,
+        "toProjectId": null,
+        "fromCycleId": "00000000-0000-4000-8009-000000000001",
+        "toCycleId": "00000000-0000-4000-8009-000000000002",
+        "fromParentId": null,
+        "toParentId": null,
+        "addedLabelIds": [],
+        "removedLabelIds": [],
+        "archived": false,
+        "trashed": false
+       }
+      ]
+     }
+    },
+    {
+     "id": "00000000-0000-4000-8006-00000000000a",
+     "identifier": "ENG-10",
+     "title": "New intake form",
+     "description": "Details of new intake form.",
+     "url": "https://linear.app/kelso-test/issue/eng-10",
+     "priority": 2,
+     "dueDate": null,
+     "createdAt": "2026-01-15T09:01:00.000Z",
+     "updatedAt": "2026-01-15T09:01:00.000Z",
+     "completedAt": null,
+     "canceledAt": null,
+     "archivedAt": null,
+     "trashed": false,
+     "team": {
+      "key": "ENG"
+     },
+     "state": {
+      "id": "00000000-0000-4000-8004-000000000002",
+      "name": "Todo",
+      "type": "unstarted"
+     },
+     "assignee": {
+      "id": "00000000-0000-4000-8002-000000000001",
+      "name": "Alice Tester"
+     },
+     "creator": {
+      "id": "00000000-0000-4000-8002-000000000002",
+      "name": "Bob Builder"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "id": "00000000-0000-4000-8005-000000000001",
+        "name": "bug"
+       }
+      ]
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "00000000-0000-4000-8006-00000000000c",
+     "identifier": "ENG-12",
+     "title": "Closed one",
+     "description": "Details of closed one.",
+     "url": "https://linear.app/kelso-test/issue/eng-12",
+     "priority": 2,
+     "dueDate": null,
+     "createdAt": "2026-01-15T09:00:00.000Z",
+     "updatedAt": "2026-01-15T09:03:00.000Z",
+     "completedAt": "2026-01-15T09:03:00.000Z",
+     "canceledAt": null,
+     "archivedAt": null,
+     "trashed": false,
+     "team": {
+      "key": "ENG"
+     },
+     "state": {
+      "id": "00000000-0000-4000-8004-000000000004",
+      "name": "Done",
+      "type": "completed"
+     },
+     "assignee": {
+      "id": "00000000-0000-4000-8002-000000000001",
+      "name": "Alice Tester"
+     },
+     "creator": {
+      "id": "00000000-0000-4000-8002-000000000002",
+      "name": "Bob Builder"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "id": "00000000-0000-4000-8005-000000000001",
+        "name": "bug"
+       }
+      ]
+     },
+     "history": {
+      "nodes": [
+       {
+        "createdAt": "2026-01-15T09:03:00.000Z",
+        "actor": {
+         "id": "00000000-0000-4000-8002-000000000001",
+         "name": "Alice Tester"
+        },
+        "fromState": {
+         "type": "started"
+        },
+        "toState": {
+         "type": "completed"
+        },
+        "fromStateId": "00000000-0000-4000-8004-000000000003",
+        "toStateId": "00000000-0000-4000-8004-000000000004",
+        "fromAssigneeId": null,
+        "toAssigneeId": null,
+        "fromTitle": null,
+        "toTitle": null,
+        "updatedDescription": false,
+        "fromPriority": null,
+        "toPriority": null,
+        "fromDueDate": null,
+        "toDueDate": null,
+        "fromEstimate": null,
+        "toEstimate": null,
+        "fromProjectId": null,
+        "toProjectId": null,
+        "fromCycleId": null,
+        "toCycleId": null,
+        "fromParentId": null,
+        "toParentId": null,
+        "addedLabelIds": [],
+        "removedLabelIds": [],
+        "archived": false,
+        "trashed": false
+       }
+      ]
+     }
+    },
+    {
+     "id": "00000000-0000-4000-8006-00000000000d",
+     "identifier": "ENG-13",
+     "title": "Reopened one",
+     "description": "Details of reopened one.",
+     "url": "https://linear.app/kelso-test/issue/eng-13",
+     "priority": 2,
+     "dueDate": null,
+     "createdAt": "2026-01-15T09:00:00.000Z",
+     "updatedAt": "2026-01-15T09:04:00.000Z",
+     "completedAt": null,
+     "canceledAt": null,
+     "archivedAt": null,
+     "trashed": false,
+     "team": {
+      "key": "ENG"
+     },
+     "state": {
+      "id": "00000000-0000-4000-8004-000000000002",
+      "name": "Todo",
+      "type": "unstarted"
+     },
+     "assignee": {
+      "id": "00000000-0000-4000-8002-000000000001",
+      "name": "Alice Tester"
+     },
+     "creator": {
+      "id": "00000000-0000-4000-8002-000000000002",
+      "name": "Bob Builder"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "id": "00000000-0000-4000-8005-000000000001",
+        "name": "bug"
+       }
+      ]
+     },
+     "history": {
+      "nodes": [
+       {
+        "createdAt": "2026-01-15T09:04:00.000Z",
+        "actor": {
+         "id": "00000000-0000-4000-8002-000000000001",
+         "name": "Alice Tester"
+        },
+        "fromState": {
+         "type": "completed"
+        },
+        "toState": {
+         "type": "unstarted"
+        },
+        "fromStateId": "00000000-0000-4000-8004-000000000004",
+        "toStateId": "00000000-0000-4000-8004-000000000002",
+        "fromAssigneeId": null,
+        "toAssigneeId": null,
+        "fromTitle": null,
+        "toTitle": null,
+        "updatedDescription": false,
+        "fromPriority": null,
+        "toPriority": null,
+        "fromDueDate": null,
+        "toDueDate": null,
+        "fromEstimate": null,
+        "toEstimate": null,
+        "fromProjectId": null,
+        "toProjectId": null,
+        "fromCycleId": null,
+        "toCycleId": null,
+        "fromParentId": null,
+        "toParentId": null,
+        "addedLabelIds": [],
+        "removedLabelIds": [],
+        "archived": false,
+        "trashed": false
+       }
+      ]
+     }
+    },
+    {
+     "id": "00000000-0000-4000-8006-00000000000e",
+     "identifier": "ENG-14",
+     "title": "Trashed one",
+     "description": "Details of trashed one.",
+     "url": "https://linear.app/kelso-test/issue/eng-14",
+     "priority": 2,
+     "dueDate": null,
+     "createdAt": "2026-01-15T09:00:00.000Z",
+     "updatedAt": "2026-01-15T09:05:00.000Z",
+     "completedAt": null,
+     "canceledAt": null,
+     "archivedAt": "2026-01-15T09:05:00.000Z",
+     "trashed": true,
+     "team": {
+      "key": "ENG"
+     },
+     "state": {
+      "id": "00000000-0000-4000-8004-000000000002",
+      "name": "Todo",
+      "type": "unstarted"
+     },
+     "assignee": {
+      "id": "00000000-0000-4000-8002-000000000001",
+      "name": "Alice Tester"
+     },
+     "creator": {
+      "id": "00000000-0000-4000-8002-000000000002",
+      "name": "Bob Builder"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "id": "00000000-0000-4000-8005-000000000001",
+        "name": "bug"
+       }
+      ]
+     },
+     "history": {
+      "nodes": [
+       {
+        "createdAt": "2026-01-15T09:05:00.000Z",
+        "actor": {
+         "id": "00000000-0000-4000-8002-000000000001",
+         "name": "Alice Tester"
+        },
+        "fromState": null,
+        "toState": null,
+        "fromStateId": null,
+        "toStateId": null,
+        "fromAssigneeId": null,
+        "toAssigneeId": null,
+        "fromTitle": null,
+        "toTitle": null,
+        "updatedDescription": false,
+        "fromPriority": null,
+        "toPriority": null,
+        "fromDueDate": null,
+        "toDueDate": null,
+        "fromEstimate": null,
+        "toEstimate": null,
+        "fromProjectId": null,
+        "toProjectId": null,
+        "fromCycleId": null,
+        "toCycleId": null,
+        "fromParentId": null,
+        "toParentId": null,
+        "addedLabelIds": [],
+        "removedLabelIds": [],
+        "archived": false,
+        "trashed": true
+       }
+      ]
+     }
+    },
+    {
+     "id": "00000000-0000-4000-8006-00000000000f",
+     "identifier": "ENG-15",
+     "title": "Many fields",
+     "description": "Details of many fields.",
+     "url": "https://linear.app/kelso-test/issue/eng-15",
+     "priority": 2,
+     "dueDate": null,
+     "createdAt": "2026-01-15T09:00:00.000Z",
+     "updatedAt": "2026-01-15T09:06:00.000Z",
+     "completedAt": null,
+     "canceledAt": null,
+     "archivedAt": null,
+     "trashed": false,
+     "team": {
+      "key": "ENG"
+     },
+     "state": {
+      "id": "00000000-0000-4000-8004-000000000003",
+      "name": "In Progress",
+      "type": "started"
+     },
+     "assignee": {
+      "id": "00000000-0000-4000-8002-000000000001",
+      "name": "Alice Tester"
+     },
+     "creator": {
+      "id": "00000000-0000-4000-8002-000000000002",
+      "name": "Bob Builder"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "id": "00000000-0000-4000-8005-000000000001",
+        "name": "bug"
+       }
+      ]
+     },
+     "history": {
+      "nodes": [
+       {
+        "createdAt": "2026-01-15T09:06:00.000Z",
+        "actor": {
+         "id": "00000000-0000-4000-8002-000000000001",
+         "name": "Alice Tester"
+        },
+        "fromState": null,
+        "toState": null,
+        "fromStateId": null,
+        "toStateId": null,
+        "fromAssigneeId": null,
+        "toAssigneeId": "00000000-0000-4000-8002-000000000001",
+        "fromTitle": "Old",
+        "toTitle": "Many fields",
+        "updatedDescription": true,
+        "fromPriority": 1,
+        "toPriority": 2,
+        "fromDueDate": null,
+        "toDueDate": "2026-02-01",
+        "fromEstimate": null,
+        "toEstimate": null,
+        "fromProjectId": null,
+        "toProjectId": null,
+        "fromCycleId": null,
+        "toCycleId": null,
+        "fromParentId": null,
+        "toParentId": null,
+        "addedLabelIds": [
+         "00000000-0000-4000-8005-000000000001"
+        ],
+        "removedLabelIds": [],
+        "archived": false,
+        "trashed": false,
+        "fromSlaStartedAt": null,
+        "toSlaStartedAt": "2026-01-15T09:06:00.000Z"
+       }
+      ]
+     }
+    },
+    {
+     "id": "00000000-0000-4000-8006-000000000010",
+     "identifier": "ENG-16",
+     "title": "Closed without history",
+     "description": "Details of closed without history.",
+     "url": "https://linear.app/kelso-test/issue/eng-16",
+     "priority": 2,
+     "dueDate": null,
+     "createdAt": "2026-01-15T09:00:00.000Z",
+     "updatedAt": "2026-01-15T09:07:00.000Z",
+     "completedAt": "2026-01-15T09:07:00.000Z",
+     "canceledAt": null,
+     "archivedAt": null,
+     "trashed": false,
+     "team": {
+      "key": "ENG"
+     },
+     "state": {
+      "id": "00000000-0000-4000-8004-000000000004",
+      "name": "Done",
+      "type": "completed"
+     },
+     "assignee": {
+      "id": "00000000-0000-4000-8002-000000000001",
+      "name": "Alice Tester"
+     },
+     "creator": {
+      "id": "00000000-0000-4000-8002-000000000002",
+      "name": "Bob Builder"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "id": "00000000-0000-4000-8005-000000000001",
+        "name": "bug"
+       }
+      ]
+     },
+     "history": {
+      "nodes": [
+       {
+        "createdAt": "2026-01-15T09:00:00.000Z",
+        "actor": {
+         "id": "00000000-0000-4000-8002-000000000001",
+         "name": "Alice Tester"
+        },
+        "fromState": null,
+        "toState": null,
+        "fromStateId": null,
+        "toStateId": null,
+        "fromAssigneeId": null,
+        "toAssigneeId": null,
+        "fromTitle": null,
+        "toTitle": null,
+        "updatedDescription": false,
+        "fromPriority": null,
+        "toPriority": null,
+        "fromDueDate": null,
+        "toDueDate": null,
+        "fromEstimate": null,
+        "toEstimate": null,
+        "fromProjectId": null,
+        "toProjectId": null,
+        "fromCycleId": null,
+        "toCycleId": null,
+        "fromParentId": null,
+        "toParentId": null,
+        "addedLabelIds": [],
+        "removedLabelIds": [],
+        "archived": false,
+        "trashed": false
+       }
+      ]
+     }
+    },
+    {
+     "id": "00000000-0000-4000-8006-000000000011",
+     "identifier": "ENG-17",
+     "title": "Plain update",
+     "description": "Details of plain update.",
+     "url": "https://linear.app/kelso-test/issue/eng-17",
+     "priority": 2,
+     "dueDate": null,
+     "createdAt": "2026-01-15T09:00:00.000Z",
+     "updatedAt": "2026-01-15T09:08:00.000Z",
+     "completedAt": null,
+     "canceledAt": null,
+     "archivedAt": null,
+     "trashed": false,
+     "team": {
+      "key": "ENG"
+     },
+     "state": {
+      "id": "00000000-0000-4000-8004-000000000002",
+      "name": "Todo",
+      "type": "unstarted"
+     },
+     "assignee": {
+      "id": "00000000-0000-4000-8002-000000000001",
+      "name": "Alice Tester"
+     },
+     "creator": {
+      "id": "00000000-0000-4000-8002-000000000002",
+      "name": "Bob Builder"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "id": "00000000-0000-4000-8005-000000000001",
+        "name": "bug"
+       }
+      ]
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "not-a-uuid",
+     "identifier": "ENG-18",
+     "updatedAt": "2026-01-15T09:09:00.000Z"
+    },
+    "not an object",
+    {
+     "id": "00000000-0000-4000-8006-000000000013",
+     "identifier": "ENG-19",
+     "title": "Bad time",
+     "description": "Details of bad time.",
+     "url": "https://linear.app/kelso-test/issue/eng-19",
+     "priority": 2,
+     "dueDate": null,
+     "createdAt": "2026-01-15T09:00:00.000Z",
+     "updatedAt": "yesterday",
+     "completedAt": null,
+     "canceledAt": null,
+     "archivedAt": null,
+     "trashed": false,
+     "team": {
+      "key": "ENG"
+     },
+     "state": {
+      "id": "00000000-0000-4000-8004-000000000002",
+      "name": "Todo",
+      "type": "unstarted"
+     },
+     "assignee": {
+      "id": "00000000-0000-4000-8002-000000000001",
+      "name": "Alice Tester"
+     },
+     "creator": {
+      "id": "00000000-0000-4000-8002-000000000002",
+      "name": "Bob Builder"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "id": "00000000-0000-4000-8005-000000000001",
+        "name": "bug"
+       }
+      ]
+     },
+     "history": {
+      "nodes": []
+     }
+    }
+   ]
+  }
+ }
+}

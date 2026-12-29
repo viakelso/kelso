@@ -1,0 +1,74 @@
+{
+  "args": {
+    "involvement": "author",
+    "since": "2026-01-15T09:30:00Z",
+    "type": "issue"
+  },
+  "input": {
+    "involvement": "author",
+    "since": "2026-01-15T09:30:00Z",
+    "type": "issue"
+  },
+  "op": "github.search.issues@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "author": "kelso-octo",
+          "comments": 3,
+          "id": 8800001,
+          "kind": "issue",
+          "labels": [
+            "P1",
+            "needs triage",
+            "area/api"
+          ],
+          "number": 1,
+          "repo": "kelso-test/widgets",
+          "state": "closed",
+          "title": "Crash on start when config is empty",
+          "updated_at": "2026-01-15T09:30:00Z"
+        },
+        {
+          "author": "kelso-octo",
+          "comments": 0,
+          "id": 9000001,
+          "kind": "issue",
+          "labels": [
+            "bug"
+          ],
+          "number": 7,
+          "repo": "kelso-test/widgets",
+          "state": "open",
+          "title": "Uploader drops the last chunk",
+          "updated_at": "2026-01-15T09:30:00Z"
+        },
+        {
+          "author": "kelso-octo",
+          "comments": 0,
+          "id": 9000002,
+          "kind": "issue",
+          "labels": [],
+          "number": 8,
+          "repo": "kelso-test/widgets",
+          "state": "open",
+          "title": "Follow-up",
+          "updated_at": "2026-01-15T09:30:00Z"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/search/issues?order=desc&per_page=30&q=author%3A%40me+is%3Aissue+updated%3A%3E%3D2026-01-15T09%3A30%3A00Z&sort=updated"
+    }
+  ],
+  "summary": "Search GitHub issues and pull requests (author) of work"
+}

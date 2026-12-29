@@ -1,0 +1,58 @@
+{
+  "args": {
+    "chat_id": -1001000000042,
+    "message_id": 999,
+    "text": "On it."
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "the message to reply to is not in the chat",
+    "status": 400
+  },
+  "input": {
+    "chat_id": -1001000000042,
+    "message_id": 999,
+    "text": "On it."
+  },
+  "op": "telegram.message.reply@1",
+  "preview": {
+    "after": "On it.",
+    "risk_notes": [
+      "Everyone in the chat sees it, and Telegram notifies them.",
+      "Sent as plain text with link previews off.",
+      "The author of the message replied to is notified."
+    ],
+    "text": "Reply to message 999 in Telegram chat -1001000000042"
+  },
+  "requests": [
+    {
+      "body": {
+        "chat_id": -1001000000042,
+        "link_preview_options": {
+          "is_disabled": true
+        },
+        "reply_parameters": {
+          "allow_sending_without_reply": false,
+          "message_id": 999
+        },
+        "text": "On it."
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 400,
+      "url": "https://api.telegram.org/sendMessage"
+    }
+  ],
+  "summary": "Reply to message 999 in Telegram chat -1001000000042: \"On it.\"",
+  "targets": {
+    "chat_id": [
+      "-1001000000042"
+    ],
+    "message_id": [
+      "999"
+    ]
+  }
+}

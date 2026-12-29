@@ -1,0 +1,30 @@
+{
+  "args": {
+    "project": 43,
+    "title": "x"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "404 Project Not Found",
+    "status": 404
+  },
+  "input": {
+    "project": 43,
+    "title": "x"
+  },
+  "op": "gitlab.issue.create@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://gitlab.com/api/v4/projects/43"
+    }
+  ],
+  "summary": "Open an issue in GitLab project 43: \"x\"",
+  "targets": {
+    "project": [
+      "43"
+    ]
+  }
+}

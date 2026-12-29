@@ -1,0 +1,21 @@
+{
+  "args": {
+    "page": "7a5c0000-0000-4000-8000-0000000000f1"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "name the block or the property"
+  },
+  "input": {
+    "page": "7a5c0000-0000-4000-8000-0000000000f1"
+  },
+  "op": "notion.file.download@1",
+  "requests": [],
+  "summary": "Download a file of Notion page 7a5c0000-0000-4000-8000-0000000000f1 (database –, block –, property – #–)",
+  "targets": {
+    "page": [
+      "7a5c0000-0000-4000-8000-0000000000f1"
+    ]
+  }
+}

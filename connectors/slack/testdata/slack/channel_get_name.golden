@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.channel: does not match the pattern ^[CGD][A-Z0-9]+$"
+  },
+  "input": {
+    "channel": "#general"
+  },
+  "op": "slack.channel.get@1",
+  "requests": []
+}

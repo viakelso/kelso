@@ -1,0 +1,66 @@
+{
+  "args": {
+    "id": "m07plain",
+    "remove": [
+      "INBOX",
+      "unread"
+    ]
+  },
+  "input": {
+    "id": "m07plain",
+    "remove": [
+      "INBOX",
+      "unread"
+    ]
+  },
+  "op": "google.message.labels.update@1",
+  "outputs": [
+    {
+      "id": "m07plain",
+      "labels": [],
+      "thread_id": "tm07plain"
+    }
+  ],
+  "preview": {
+    "before": "INBOX",
+    "risk_notes": [
+      "Changes labels in this mailbox only; it can be undone.",
+      "Data rules can be scoped to labels: after this change, rules for INBOX, UNREAD may apply to this message differently (a removed label no longer withholds it).",
+      "Archived mail leaves the inbox but stays in All Mail."
+    ],
+    "text": "Message: m07plain\nFrom: \"Bob Colleague\" <bob@example.com>\nSubject: Lunch on Friday?\nChange: archive, mark as read\nRemoves labels: INBOX, UNREAD\n"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m07plain?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References&metadataHeaders=Auto-Submitted&metadataHeaders=X-Auto-Response-Suppress&metadataHeaders=List-Id&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m07plain?format=full"
+    },
+    {
+      "body": {
+        "addLabelIds": [],
+        "removeLabelIds": [
+          "INBOX",
+          "UNREAD"
+        ]
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 200,
+      "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/m07plain/modify"
+    }
+  ],
+  "summary": "Change labels of mail message m07plain in work: add –, remove INBOX, unread",
+  "targets": {
+    "id": [
+      "m07plain"
+    ]
+  }
+}

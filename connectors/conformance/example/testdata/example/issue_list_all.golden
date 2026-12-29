@@ -1,0 +1,72 @@
+{
+  "args": {
+    "owner": "kelso-test",
+    "repo": "widgets",
+    "state": "all"
+  },
+  "input": {
+    "owner": "kelso-test",
+    "repo": "widgets",
+    "state": "all"
+  },
+  "op": "example.issue.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "author": "kelso-octo",
+          "number": 1,
+          "state": "open",
+          "title": "Crash on start when config is empty"
+        },
+        {
+          "author": "drive-by-contributor",
+          "number": 2,
+          "state": "open",
+          "title": "Docs typo"
+        },
+        {
+          "author": "kelso-octo",
+          "number": 3,
+          "state": "open",
+          "title": "Add retry to the uploader"
+        },
+        {
+          "author": "drive-by-contributor",
+          "number": 4,
+          "state": "open",
+          "title": "CI fails after token rotation"
+        },
+        {
+          "author": "drive-by-contributor",
+          "number": 5,
+          "state": "open",
+          "title": "Odd output"
+        },
+        {
+          "author": "kelso-other",
+          "number": 6,
+          "state": "closed",
+          "title": "Old question"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets/issues?per_page=30&state=all"
+    }
+  ],
+  "summary": "List all issues of kelso-test/widgets",
+  "targets": {
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "widgets"
+    ]
+  }
+}

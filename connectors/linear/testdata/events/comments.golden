@@ -1,0 +1,95 @@
+[
+  {
+    "Actor": {
+      "ID": "00000000-0000-4000-8002-000000000002",
+      "Name": "Bob Builder"
+    },
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "body": "First comment.",
+      "created_at": "2026-01-15T09:02:00Z",
+      "id": "00000000-0000-4000-8007-000000000014",
+      "issue": "ENG-1",
+      "team": "ENG",
+      "updated_at": "2026-01-15T09:02:00Z",
+      "url": "https://linear.app/kelso-test/issue/eng-1#comment-00000014",
+      "user": {
+        "id": "00000000-0000-4000-8002-000000000002",
+        "name": "Bob Builder"
+      }
+    },
+    "Subject": {
+      "ID": "00000000-0000-4000-8007-000000000014",
+      "Title": "ENG-1",
+      "Type": "linear.comment",
+      "URL": "https://linear.app/kelso-test/issue/eng-1#comment-00000014"
+    },
+    "Time": "2026-01-15T09:02:00Z",
+    "Type": "issue.commented",
+    "Variant": "",
+    "Version": "2026-01-15T09:02:00.000Z"
+  },
+  {
+    "Actor": {
+      "ID": "00000000-0000-4000-8002-000000000001",
+      "Name": "Alice Tester"
+    },
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "body": "Second.",
+      "created_at": "2026-01-15T09:03:00Z",
+      "id": "00000000-0000-4000-8007-000000000015",
+      "issue": "ENG-1",
+      "team": "ENG",
+      "updated_at": "2026-01-15T09:03:00Z",
+      "url": "https://linear.app/kelso-test/issue/eng-1#comment-00000015",
+      "user": {
+        "id": "00000000-0000-4000-8002-000000000001",
+        "name": "Alice Tester"
+      }
+    },
+    "Subject": {
+      "ID": "00000000-0000-4000-8007-000000000015",
+      "Title": "ENG-1",
+      "Type": "linear.comment",
+      "URL": "https://linear.app/kelso-test/issue/eng-1#comment-00000015"
+    },
+    "Time": "2026-01-15T09:03:00Z",
+    "Type": "issue.commented",
+    "Variant": "",
+    "Version": "2026-01-15T09:03:00.000Z"
+  },
+  {
+    "Actor": {
+      "ID": "00000000-0000-4000-8002-000000000002",
+      "Name": "Bob Builder"
+    },
+    "Changes": null,
+    "Deleted": false,
+    "Item": {
+      "body": "Edited later.",
+      "created_at": "2026-01-15T09:05:00Z",
+      "id": "00000000-0000-4000-8007-000000000017",
+      "issue": "ENG-2",
+      "team": "ENG",
+      "updated_at": "2026-01-15T09:09:00Z",
+      "url": "https://linear.app/kelso-test/issue/eng-2#comment-00000017",
+      "user": {
+        "id": "00000000-0000-4000-8002-000000000002",
+        "name": "Bob Builder"
+      }
+    },
+    "Subject": {
+      "ID": "00000000-0000-4000-8007-000000000017",
+      "Title": "ENG-2",
+      "Type": "linear.comment",
+      "URL": "https://linear.app/kelso-test/issue/eng-2#comment-00000017"
+    },
+    "Time": "2026-01-15T09:05:00Z",
+    "Type": "issue.commented",
+    "Variant": "",
+    "Version": "2026-01-15T09:05:00.000Z"
+  }
+]

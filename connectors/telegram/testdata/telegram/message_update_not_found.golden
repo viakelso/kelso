@@ -1,0 +1,61 @@
+{
+  "args": {
+    "chat_id": -1001000000042,
+    "message_id": 999,
+    "text": "Rewritten."
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "there is no such message in the chat",
+    "status": 400
+  },
+  "input": {
+    "chat_id": -1001000000042,
+    "message_id": 999,
+    "text": "Rewritten."
+  },
+  "op": "telegram.message.update@1",
+  "preview": {
+    "after": "Rewritten.",
+    "risk_notes": [
+      "The current text isn't shown: the Bot API has no way to read a message.",
+      "Telegram lets the bot edit only messages it sent. In a channel where the bot may edit others' posts the edit is refused before anything is changed, since the Bot API doesn't say whose a post is.",
+      "Chat members see that the message was edited; Telegram doesn't notify them again.",
+      "Sent as plain text with link previews off."
+    ],
+    "text": "Replace the text of message 999 in Telegram chat -1001000000042"
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.telegram.org/getChat?chat_id=-1001000000042"
+    },
+    {
+      "body": {
+        "chat_id": -1001000000042,
+        "link_preview_options": {
+          "is_disabled": true
+        },
+        "message_id": 999,
+        "text": "Rewritten."
+      },
+      "header": {
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "status": 400,
+      "url": "https://api.telegram.org/editMessageText"
+    }
+  ],
+  "summary": "Edit message 999 in Telegram chat -1001000000042 to \"Rewritten.\"",
+  "targets": {
+    "chat_id": [
+      "-1001000000042"
+    ],
+    "message_id": [
+      "999"
+    ]
+  }
+}

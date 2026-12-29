@@ -1,0 +1,346 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	"viakelso.com/kelso/broker/internal/mail"
+	"viakelso.com/kelso/broker/internal/outbound"
+	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/tunnel"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/gatewayid"
+	"viakelso.com/kelso/pkg/keywrap/localfile"
+	"viakelso.com/kelso/pkg/netguard"
+)
+
+type joinArgs struct {
+	Gateway         string
+	Token           string
+	GatewayIdentity string
+	TrustBundleHash string
+	BindingOnly     bool
+	CAFile          string
+	AllowPrivate    []string
+	Rejoin          bool
+}
+
+// join enrols this host with a gateway (06 Registration). It prints the broker id and the short authentication
+// string before it registers, so the operator can compare them with the admin page while the broker waits for
+// approval. Nothing is written to broker.json until the gateway approved the broker and the trust bundle matched.
+func join(ctx context.Context, dir string, in joinArgs, opts options, stdout io.Writer) error {
+	if in.Gateway == "" || in.Token == "" || in.GatewayIdentity == "" || in.TrustBundleHash == "" {
+		return errors.New("join needs --gateway, --token (or KELSO_JOIN_TOKEN or KELSO_JOIN_TOKEN_FILE), --gateway-identity and --trust-bundle-hash")
+	}
+	origin, err := gatewayid.CanonicalOrigin(in.Gateway)
+	if err != nil {
+		return fmt.Errorf("--gateway: %w", err)
+	}
+	tokenID, err := tunnel.JoinTokenID(in.Token)
+	if err != nil {
+		return err
+	}
+	gid, err := parseGID(in.GatewayIdentity)
+	if err != nil {
+		return fmt.Errorf("--gateway-identity: %w", err)
+	}
+	if _, err := parseHash(in.TrustBundleHash); err != nil {
+		return fmt.Errorf("--trust-bundle-hash: %w", err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := checkDir(dir); err != nil {
+		return err
+	}
+	_, err = os.Stat(filepath.Join(dir, configFile))
+	joined := err == nil
+	if _, err := os.Stat(filepath.Join(dir, storeFile)); err == nil {
+		joined = true // a store sealed to this identity: it joined once, even if its config is gone
+	}
+	if _, err := os.Stat(filepath.Join(dir, configFile)); err == nil && !in.Rejoin {
+		return fmt.Errorf("%s already holds a joined broker; pass --rejoin to enrol it again (keeps its identity and state)", dir)
+	}
+	id, err := loadOrCreateIdentity(filepath.Join(dir, identityFile))
+	if err != nil {
+		return err
+	}
+	cfg := &config{V: 1, Gateway: origin, GatewayIdentity: gatewayid.Fingerprint(gid),
+		JoinGatewayIdentity: gatewayid.Fingerprint(gid), BindingOnly: in.BindingOnly,
+		CAFile: in.CAFile, OutboundAllowPrivate: in.AllowPrivate, FilesCapPending: !joined} // files.go
+	roots, err := gatewayRoots(cfg, opts.gatewayRoots)
+	if err != nil {
+		return err
+	}
+	gw := &tunnel.Gateway{URL: origin, GID: gid, RootCAs: roots, BindingOnly: in.BindingOnly, Proxy: proxyFromEnv()}
+	attempt := func(id *tunnel.Identity, p pendingJoin) (*tunnel.Joined, error) {
+		code, err := id.SAS(gid, p.TokenID)
+		if err != nil {
+			return nil, err
+		}
+		_, _ = fmt.Fprintf(stdout, "Broker:  %s\nSAS:     %s\nGateway: %s (%s)\n\n", id.BrokerID(), code, origin,
+			gatewayid.Fingerprint(gid))
+		_, _ = fmt.Fprintln(stdout, "To approve this broker, sign in to the admin, open Brokers and type the SAS above into the card of the\n"+
+			"broker waiting from this host; the gateway checks it against this broker. The admin page never shows the SAS.")
+		hash, err := parseHash(p.TrustBundleHash)
+		if err != nil {
+			return nil, err
+		}
+		j := &tunnel.Join{Gateway: gw, ID: id, Token: p.Token, TrustBundleHash: hash, Version: version,
+			HostClaims: hostClaims(), Poll: opts.joinPoll, Pending: func() {
+				_, _ = fmt.Fprintln(stdout, "Waiting for an admin to approve this broker…")
+			}}
+		res, err := j.Run(ctx)
+		if err == nil {
+			cfg.JoinTokenID, cfg.TrustBundleHash = p.TokenID, p.TrustBundleHash
+		}
+		return res, err
+	}
+	fresh := pendingJoin{V: 1, Gateway: origin, GatewayIdentity: gatewayid.Fingerprint(gid), Token: in.Token,
+		TokenID: tokenID, TrustBundleHash: in.TrustBundleHash}
+	var res *tunnel.Joined
+	// An earlier join of this identity that was interrupted while it waited for approval left its join token here:
+	// the gateway bound that token to this identity, so the join resumes with it (and its SAS, the one the admin page
+	// shows) instead of the new token, which the gateway would refuse for this identity.
+	if prev, ok := loadPendingJoin(dir); ok && prev.Token != in.Token && prev.Gateway == origin &&
+		prev.GatewayIdentity == fresh.GatewayIdentity {
+		_, _ = fmt.Fprintf(stdout, "Resuming the join this host started earlier with join token %s.\n", prev.TokenID)
+		res, err = attempt(id, prev)
+		if err != nil && !tunnel.Refused(err) {
+			return err
+		}
+		if err != nil {
+			_, _ = fmt.Fprintf(stdout, "The gateway refused the earlier join (%v); joining with the new token.\n\n", err)
+			if tunnel.Revoked(err) {
+				if id, err = replaceIdentity(dir, joined, stdout); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if res == nil {
+		if err := savePendingJoin(dir, fresh); err != nil {
+			return err
+		}
+		res, err = attempt(id, fresh)
+		if err != nil && tunnel.Revoked(err) {
+			if id, err = replaceIdentity(dir, joined, stdout); err != nil {
+				return err
+			}
+			res, err = attempt(id, fresh)
+		}
+		if err != nil && tunnel.Denied(err) {
+			// The gateway binds a join token to the first identity that uses it, and an identity to its token: an
+			// earlier join of this host that is still pending or active at the gateway under another token (one
+			// consumed or deleted since) blocks this one. Revoking it lets the next join start fresh. The gateway
+			// gives the same answer for an unknown, expired or used-up token, so both causes are named.
+			return fmt.Errorf("%w\nCheck that the join token is new and unused. If it is, this host's broker %s may be "+
+				"pending or active at the gateway with another join token: revoke it in the admin (Brokers), then run "+
+				"the join again with a new token", err, id.BrokerID())
+		}
+		if err != nil {
+			return err
+		}
+	}
+	cfg.BrokerID, cfg.Workspace, cfg.Group = res.BrokerID, res.Workspace, res.Group
+	cfg.GatewayIdentity = gatewayid.Fingerprint(res.GID)
+	if cfg.Group == "" {
+		return errors.New("the gateway sent no broker group in the group configuration")
+	}
+	if err := initStore(ctx, dir, cfg, id, opts.log, res.TrustBundle, res.Approvers); err != nil {
+		return err
+	}
+	printJoinedApprovers(stdout, res)
+	if err := writeFileAtomic(filepath.Join(dir, certFile), res.Certificate, 0o600); err != nil {
+		return err
+	}
+	if err := cfg.save(dir); err != nil {
+		return err
+	}
+	_ = os.Remove(filepath.Join(dir, pendingJoinFile))
+	_, _ = fmt.Fprintf(stdout, "\nJoined workspace %s, group %s. Start the broker with: kelso-broker run\n", cfg.Workspace, cfg.Group)
+	return nil
+}
+
+// pendingJoinFile holds the join token of a join that has not finished: the gateway binds a token to the first
+// identity that registers with it and refuses that identity with any other token, so an interrupted join resumes
+// with this one. It is removed once the broker joined.
+const pendingJoinFile = "join-pending.json"
+
+type pendingJoin struct {
+	V               int    `json:"v"`
+	Gateway         string `json:"gateway"`
+	GatewayIdentity string `json:"gateway_identity"`
+	Token           string `json:"token"`
+	TokenID         string `json:"token_id"`
+	TrustBundleHash string `json:"trust_bundle_hash"`
+}
+
+func loadPendingJoin(dir string) (pendingJoin, bool) {
+	var p pendingJoin
+	b, err := os.ReadFile(filepath.Join(dir, pendingJoinFile)) //nolint:gosec // G304: the broker's own state directory
+	if err != nil || json.Unmarshal(b, &p) != nil || p.V != 1 {
+		return pendingJoin{}, false
+	}
+	if id, err := tunnel.JoinTokenID(p.Token); err != nil || id != p.TokenID {
+		return pendingJoin{}, false
+	}
+	return p, true
+}
+
+// pendingStatus is status for a broker that has not joined yet but started to: the join waits for an admin's
+// approval, which needs the SAS, so it prints that and returns an error (the broker is not running), and scripts
+// waiting for a broker keep waiting. It returns nil when there is no pending join or the broker has joined.
+func pendingStatus(dir string, out io.Writer) error {
+	if _, err := os.Stat(filepath.Join(dir, configFile)); err == nil {
+		return nil
+	}
+	p, ok := loadPendingJoin(dir)
+	if !ok {
+		return nil
+	}
+	id, err := tunnel.LoadIdentity(filepath.Join(dir, identityFile))
+	if err != nil {
+		return nil //nolint:nilerr // no identity: nothing pending that status can describe
+	}
+	gid, err := gatewayid.ParseFingerprint(p.GatewayIdentity)
+	if err != nil {
+		return nil //nolint:nilerr // a malformed pending join: the next join replaces it
+	}
+	code, err := id.SAS(gid, p.TokenID)
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(out, "Join pending: to approve it, an admin opens Brokers in the admin and types the SAS below.\n"+
+		"Broker:     %s\nGateway:    %s (%s)\nJoin token: %s\nSAS:        %s\n"+
+		"If the join command no longer runs, run kelso-broker join again: it resumes with that token.\n",
+		id.BrokerID(), p.Gateway, p.GatewayIdentity, p.TokenID, code)
+	return errors.New("not joined yet: the join is pending")
+}
+
+func savePendingJoin(dir string, p pendingJoin) error {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(dir, pendingJoinFile), b, 0o600)
+}
+
+// replaceIdentity sets aside an identity the gateway revoked before it ever joined, so the join can start again with
+// a new one; the admin then approves a new broker with a new SAS. A broker that has joined keeps its identity: an
+// admin revoked it on purpose.
+func replaceIdentity(dir string, joined bool, stdout io.Writer) (*tunnel.Identity, error) {
+	if joined {
+		return nil, errors.New("an admin revoked this broker; it cannot join again with this identity")
+	}
+	path := filepath.Join(dir, identityFile)
+	// The revoked key is kept beside the state, not deleted: it is what the gateway's records of that broker name.
+	kept := fmt.Sprintf("%s.revoked-%d", path, time.Now().Unix())
+	if err := os.Rename(path, kept); err != nil {
+		return nil, err
+	}
+	_, _ = fmt.Fprintf(stdout, "An admin revoked this broker before it joined; creating a new broker identity (the old key is kept as %s).\n", kept)
+	_ = os.Remove(filepath.Join(dir, pendingJoinFile))
+	return loadOrCreateIdentity(path)
+}
+
+func loadOrCreateIdentity(path string) (*tunnel.Identity, error) {
+	id, err := tunnel.LoadIdentity(path)
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if id, err = tunnel.NewIdentity(); err != nil {
+		return nil, err
+	}
+	return id, id.Save(path)
+}
+
+// initStore creates the keyring and the store and pins the trust bundle.
+func initStore(ctx context.Context, dir string, cfg *config, id *tunnel.Identity, log *slog.Logger, trustBundle []byte,
+	approvers *brokerlocal.ApproverSet) error {
+	kp := filepath.Join(dir, keyringFile)
+	if _, err := os.Stat(kp); errors.Is(err, os.ErrNotExist) {
+		if err := localfile.Create(kp); err != nil {
+			return err
+		}
+	}
+	kr, err := localfile.New(kp)
+	if err != nil {
+		return err
+	}
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
+	}
+	st, err := openStore(ctx, dir, log, store.Options{KeyWrapper: kr, Workspace: cfg.Workspace, BrokerGroup: cfg.Group})
+	if err != nil {
+		return fmt.Errorf("store: %w", err)
+	}
+	defer func() { _ = st.Close() }()
+	out, err := outbound.New(outbound.Config{Dialer: &netguard.Dialer{}}, st)
+	if err != nil {
+		return err
+	}
+	ms, err := state.EmbeddedManifests()
+	if err != nil {
+		return err
+	}
+	mt, err := mail.New(mail.Config{Dialer: &netguard.Dialer{}, Credentials: st.Credential})
+	if err != nil {
+		return err
+	}
+	s, err := state.New(ctx, state.Config{Store: st, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
+		Sealing: id.Sealing, Prober: mail.Prober{Mail: mt, Next: out}, Signer: id.Signer()})
+	if err != nil {
+		return err
+	}
+	if err := tunnel.ResetKeyset(st); err != nil { // a re-join starts again from the new bundle's keyset
+		return err
+	}
+	if err := s.PinTrustBundle(trustBundle); err != nil {
+		return err
+	}
+	// The owners' passkeys, trusted at join like the trust bundle (26 Pinned approvers). A join without a valid set
+	// clears the pins of an earlier join: they belonged to the gateway that join trusted.
+	set := brokerlocal.ApproverSet{}
+	if approvers != nil {
+		set = *approvers
+	}
+	if _, err := s.PinApprovers(set); err != nil {
+		return err
+	}
+	return nil
+}
+
+// printJoinedApprovers says which owner passkeys the join pinned.
+func printJoinedApprovers(w io.Writer, res *tunnel.Joined) {
+	switch {
+	case res.ApproversInvalid:
+		_, _ = fmt.Fprintln(w, "\nThe gateway sent owner passkeys that are not valid; none is pinned (earlier pins are removed). Connections to\n"+
+			"self-hosted services are added on this host (kelso-broker connection add) until owner passkeys are pinned:\n"+
+			"kelso-broker approvers show, then kelso-broker approvers pin --expect <its digest>.")
+	case res.Approvers == nil || len(res.Approvers.Approvers) == 0:
+		_, _ = fmt.Fprintln(w, "\nNo owner passkey is pinned (earlier pins are removed): connections to self-hosted services are added on\n"+
+			"this host (kelso-broker connection add), or from the admin once owner passkeys are pinned:\n"+
+			"kelso-broker approvers show, then kelso-broker approvers pin --expect <its digest>.")
+	default:
+		_, _ = fmt.Fprintln(w, "\nPinned owner passkeys (they may confirm connections to self-hosted services from the admin):")
+		writeApprovers(w, *res.Approvers)
+	}
+}
+
+// hostClaims are shown to the admin for display only.
+func hostClaims() map[string]string {
+	h, _ := os.Hostname()
+	return map[string]string{"hostname": h, "os": goos()}
+}

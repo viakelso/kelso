@@ -1,0 +1,1257 @@
+package watch_test
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"fmt"
+	"math"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/watch"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/brokerlog"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/latency"
+	"viakelso.com/kelso/pkg/watchwire"
+)
+
+// pathReqs returns the recorded requests for path, in order.
+func pathReqs(h *harness, path string) []recorded {
+	var out []recorded
+	for _, r := range h.svc.requests() {
+		if r.Path == path {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// maxGap returns the longest time between consecutive requests.
+func maxGap(rs []recorded) time.Duration {
+	var g time.Duration
+	for i := 1; i < len(rs); i++ {
+		g = max(g, rs[i].At.Sub(rs[i-1].At))
+	}
+	return g
+}
+
+func TestPollDeliversCommitsAndReceipts(t *testing.T) {
+	h := newHarness(t)
+	h.svc.putIssue("p1", 1, "one")
+	h.svc.putIssue("p1", 2, "two")
+	rec := h.issueSource(h.conA, usrA, "p1", 60)
+	expectApplied(t, h.source(rec))
+	b, _, _ := h.gw.received()
+	if got := itemIDs(t, b, rec.ID, "", "/id"); len(got) != 2 {
+		t.Fatalf("items %v", got)
+	}
+	if b[0].GetEpoch() == 0 || b[0].GetSeq() != 1 || b[0].GetGap() {
+		t.Fatalf("batch %d/%d gap %v", b[0].GetEpoch(), b[0].GetSeq(), b[0].GetGap())
+	}
+	r := verifyReceipt(t, h, b[0].GetReceipt())
+	if r.V != grant.ReceiptV2 || r.Call != grant.ReceiptCallPoll || r.Src != rec.ID || r.Con != h.conA ||
+		r.Op != "sample.issue.list@1" || r.Out != "ok" || r.St != http.StatusOK || len(r.Gid) != 16 || len(r.RH) != 32 {
+		t.Fatalf("receipt %+v", r)
+	}
+	enc, err := watchwire.EncodePages(b[0].GetPages())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := sha256Sum(enc); !bytes.Equal(r.RespD, d) {
+		t.Fatal("respd isn't the hash of the batch's pages")
+	}
+	// Each version comes once, though the overlap returns it again: one edit per poll, polled within the cap.
+	for i := range 6 {
+		h.advance(time.Minute, 5*time.Second)
+		h.svc.putIssue("p1", 1, fmt.Sprintf("one, edit %d", i))
+	}
+	h.advance(5*time.Minute, 5*time.Second)
+	b, _, _ = h.gw.received()
+	got := itemIDs(t, b, rec.ID, "", "/id")
+	if len(got) != 8 {
+		t.Fatalf("items %v, want 2 + 6 versions", got)
+	}
+	cur, _, _, err := h.srcs.Committed(h.st, rec.ID)
+	if err != nil || len(cur) == 0 {
+		t.Fatalf("committed %x %v", cur, err)
+	}
+	if !bytes.Equal(cur, b[len(b)-1].GetCursorAfter()) {
+		t.Fatal("the committed cursor isn't the last acked batch's")
+	}
+}
+
+func TestSourceRefusals(t *testing.T) {
+	h := newHarness(t)
+	for _, tc := range []struct {
+		name string
+		edit func(r *brokerlocal.SourceRecord)
+		code string
+	}{
+		{"ceiling denies the root", func(r *brokerlocal.SourceRecord) { r.Con, r.Root = h.conB, usrA }, grant.RefusalCeilingDenied},
+		{"unknown kind", func(r *brokerlocal.SourceRecord) { r.Kind = "sample.issue.vanished" }, watch.CodeWatchKindUnknown},
+		{"cadence under min_s", func(r *brokerlocal.SourceRecord) { r.Cadence.MinS = 15 }, brokerlocal.CodeInvalidObject},
+		{"cap under the class", func(r *brokerlocal.SourceRecord) { r.CapS, r.Cadence.MaxS = 45, 39 }, brokerlocal.CodeInvalidObject},
+		{"cap over the record's", func(r *brokerlocal.SourceRecord) { r.CapS = 901 }, brokerlocal.CodeInvalidObject},
+		{"unknown connection", func(r *brokerlocal.SourceRecord) { r.Con = "con_zzzzzzzzzzzzzzzzzzzzzzzzzz" }, grant.RefusalConnectionUnknown},
+		{"args miss the template", func(r *brokerlocal.SourceRecord) { r.Args = args(t, map[string]any{"other": "x"}) }, brokerlocal.CodeInvalidObject},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := h.issueSource(h.conA, usrA, "p1", 60)
+			tc.edit(&rec)
+			o := h.source(rec)
+			if o.GetStatus() != brokerlocal.OutcomeRefused || o.GetCode() != tc.code {
+				t.Fatalf("outcome %s %s, want rejected %s", o.GetStatus(), o.GetCode(), tc.code)
+			}
+		})
+	}
+	if rs := h.svc.requests(); len(rs) != 0 {
+		t.Fatalf("refused sources polled: %v", rs)
+	}
+	// A cap looser than the kind's event caps is an owner's accepted latency (a watch's max_latency_s): applied.
+	loose := h.issueSource(h.conA, usrA, "p1", 900)
+	loose.Cadence.MaxS = 894
+	expectApplied(t, h.source(loose))
+}
+
+// TestFence checks that no poll leaves the fence, the kind's read routes or the source's connection's credentials,
+// whatever the service's Link header says.
+func TestFence(t *testing.T) {
+	for _, link := range []string{
+		`<https://evil.sample.test/api/projects/p1/issues?page=2>; rel="next"`,
+		`<https://api.sample.test/stream/projects/p1/issues?page=2>; rel="next"`,
+		`<https://api.sample.test/api/channels/c1/messages>; rel="next"`,
+		`<http://api.sample.test/api/projects/p1/issues?page=2>; rel="next"`,
+		`<https://api.sample.test:8443/api/projects/p1/issues?page=2>; rel="next"`,
+		`<https://user@api.sample.test/api/projects/p1/issues?page=2>; rel="next"`,
+		`<https://api.sample.test/api/projects/p1/issues/../../channels/c1/messages>; rel="next"`,
+		`<//evil.sample.test/x>; rel="next"`,
+	} {
+		t.Run(link, func(t *testing.T) {
+			h := newHarness(t)
+			h.svc.putIssue("p1", 1, "one")
+			h.svc.link = func(*http.Request) string { return link }
+			a := h.issueSource(h.conA, usrA, "p1", 60)
+			b := h.issueSource(h.conB, usrB, "p1", 60)
+			expectApplied(t, h.source(a))
+			expectApplied(t, h.source(b))
+			h.advance(5*time.Minute, 5*time.Second)
+			for _, r := range h.svc.requests() {
+				if r.Host != host || r.Path != "/api/projects/p1/issues" || r.Method != http.MethodGet {
+					t.Fatalf("request left the routes: %+v", r)
+				}
+				if r.Auth != "Bearer "+h.tokA && r.Auth != "Bearer "+h.tokB {
+					t.Fatalf("request with a foreign credential: %q", r.Auth)
+				}
+			}
+			for _, id := range []string{a.ID, b.ID} {
+				st, _ := h.sch.Status(id)
+				if st.State != watch.StateFailing || st.Reason != grant.RefusalRouteMismatch {
+					t.Fatalf("status %+v", st)
+				}
+			}
+			bs, _, sts := h.gw.received()
+			if len(bs) != 0 {
+				t.Fatalf("a refused poll emitted %d batches", len(bs))
+			}
+			if len(sts) != 2 || sts[0].GetState() != watch.StateFailing {
+				t.Fatalf("statuses %v", sts)
+			}
+		})
+	}
+}
+
+// TestCredentialsPerConnection checks that each source's polls carry its own connection's credential.
+func TestCredentialsPerConnection(t *testing.T) {
+	h := newHarness(t)
+	a := h.issueSource(h.conA, usrA, "pa", 60)
+	b := h.issueSource(h.conB, usrB, "pb", 60)
+	expectApplied(t, h.source(a))
+	expectApplied(t, h.source(b))
+	h.advance(10*time.Minute, 5*time.Second)
+	ra, rb := pathReqs(h, "/api/projects/pa/issues"), pathReqs(h, "/api/projects/pb/issues")
+	if len(ra) < 5 || len(rb) < 5 {
+		t.Fatalf("polls %d %d", len(ra), len(rb))
+	}
+	for _, r := range ra {
+		if r.Auth != "Bearer "+h.tokA {
+			t.Fatal("source A polled with another credential")
+		}
+	}
+	for _, r := range rb {
+		if r.Auth != "Bearer "+h.tokB {
+			t.Fatal("source B polled with another credential")
+		}
+	}
+}
+
+func TestNoAckNoCommitResendsSameBatch(t *testing.T) {
+	h := newHarness(t)
+	h.gw.autoAck = false
+	h.svc.putIssue("p1", 1, "one")
+	rec := h.issueSource(h.conA, usrA, "p1", 60)
+	expectApplied(t, h.source(rec))
+	b, _, _ := h.gw.received()
+	if len(b) != 1 {
+		t.Fatalf("batches %d", len(b))
+	}
+	first := b[0]
+	// More changes than the unacked window holds.
+	for i := range 8 {
+		h.svc.putIssue("p1", 10+i, "more")
+		h.advance(35*time.Second, 5*time.Second)
+	}
+	b, _, _ = h.gw.received()
+	seqs := map[uint64]bool{}
+	for _, x := range b {
+		seqs[x.GetSeq()] = true
+	}
+	if len(seqs) > watchwire.MaxUnacked {
+		t.Fatalf("%d unacked batches", len(seqs))
+	}
+	resent := 0
+	for _, x := range b[1:] {
+		if x.GetSeq() == first.GetSeq() {
+			if !proto.Equal(x, first) {
+				t.Fatal("re-sent batch differs")
+			}
+			resent++
+		}
+	}
+	if resent == 0 {
+		t.Fatal("no re-send after the ack timeout")
+	}
+	if cur, _, _, _ := h.srcs.Committed(h.st, rec.ID); len(cur) != 0 {
+		t.Fatal("the cursor moved without an ack")
+	}
+	// A crash before any ack: the new run takes a new epoch and queues every item again, each once.
+	oldEpoch := first.GetEpoch()
+	n := len(b)
+	h.restart()
+	h.sch.Ack(&brokerv1.WatchAck{SourceId: rec.ID, Seq: 1, Epoch: oldEpoch})
+	h.settle()
+	if cur, _, _, _ := h.srcs.Committed(h.st, rec.ID); len(cur) != 0 {
+		t.Fatal("an ack of the old epoch moved the cursor")
+	}
+	h.gw.mu.Lock()
+	h.gw.acked = len(h.gw.batches)
+	h.gw.autoAck = true
+	h.gw.mu.Unlock()
+	h.advance(5*time.Minute, 5*time.Second)
+	b, _, _ = h.gw.received()
+	var fresh []*brokerv1.WatchBatch
+	sent := map[uint64]*brokerv1.WatchBatch{}
+	for _, x := range b[n:] {
+		if x.GetEpoch() == oldEpoch {
+			continue // old-epoch re-sends before the restart
+		}
+		if y := sent[x.GetSeq()]; y != nil {
+			if !proto.Equal(x, y) {
+				t.Fatal("a re-sent batch differs")
+			}
+			continue
+		}
+		sent[x.GetSeq()] = x
+		if x.GetEpoch() != oldEpoch+1 {
+			t.Fatalf("epoch %d after %d", x.GetEpoch(), oldEpoch)
+		}
+		fresh = append(fresh, x)
+	}
+	got := itemIDs(t, fresh, rec.ID, "", "/id")
+	seen := map[string]int{}
+	for _, id := range got {
+		seen[id]++
+	}
+	if len(seen) != 9 {
+		t.Fatalf("items after the restart: %v", got)
+	}
+	for id, c := range seen {
+		if c != 1 {
+			t.Fatalf("item %s queued %d times", id, c)
+		}
+	}
+	if cur, _, _, _ := h.srcs.Committed(h.st, rec.ID); len(cur) == 0 {
+		t.Fatal("the cursor didn't move after acks")
+	}
+}
+
+func TestRejectedAckMarksGap(t *testing.T) {
+	h := newHarness(t)
+	h.gw.autoAck = false
+	h.svc.putIssue("p1", 1, "one")
+	rec := h.issueSource(h.conA, usrA, "p1", 60)
+	expectApplied(t, h.source(rec))
+	b, _, _ := h.gw.received()
+	h.sch.Ack(&brokerv1.WatchAck{SourceId: rec.ID, Seq: b[0].GetSeq(), Epoch: b[0].GetEpoch(), Rejected: true, Reason: "too_large"})
+	h.settle()
+	if cur, _, _, _ := h.srcs.Committed(h.st, rec.ID); !bytes.Equal(cur, b[0].GetCursorAfter()) {
+		t.Fatal("a rejected batch isn't committed")
+	}
+	h.svc.putIssue("p1", 2, "two")
+	h.advance(2*time.Minute, 5*time.Second)
+	b, _, _ = h.gw.received()
+	if len(b) < 2 || !b[1].GetGap() || b[1].GetSeq() != 2 {
+		t.Fatalf("the batch after a rejected one: %v", b[1:])
+	}
+}
+
+// TestLatencyAfterIdleHour checks the caps: after an idle hour a chat message arrives within 30 s and a comment
+// within 60 s, and no interval between polls exceeds cap − margin.
+func TestLatencyAfterIdleHour(t *testing.T) {
+	h := newHarness(t)
+	chat := h.messageSource(h.conA, "c1")
+	comment := h.issueSource(h.conB, usrB, "p1", 60)
+	expectApplied(t, h.source(chat))
+	expectApplied(t, h.source(comment))
+	h.advance(time.Hour, time.Second)
+	for _, c := range []struct {
+		path string
+		cap  time.Duration
+	}{{"/api/channels/c1/messages", 30 * time.Second}, {"/api/projects/p1/issues", 60 * time.Second}} {
+		rs := pathReqs(h, c.path)
+		if len(rs) < int(time.Hour/c.cap) {
+			t.Fatalf("%s: %d polls in an hour", c.path, len(rs))
+		}
+		if g := maxGap(rs); g > c.cap-latency.Margin {
+			t.Fatalf("%s: %v between polls, cap %v", c.path, g, c.cap)
+		}
+	}
+	posted := h.clk.Now()
+	ts := h.svc.postMessage("c1", "hello")
+	h.svc.putIssue("p1", 7, "commented")
+	var chatAt, commentAt time.Time
+	for i := 0; i < 90 && (chatAt.IsZero() || commentAt.IsZero()); i++ {
+		h.advance(time.Second, time.Second)
+		b, _, _ := h.gw.received()
+		if chatAt.IsZero() && contains(itemIDs(t, b, chat.ID, "/messages", "/ts"), ts) {
+			chatAt = h.clk.Now()
+		}
+		if commentAt.IsZero() && contains(itemIDs(t, b, comment.ID, "", "/id"), "7") {
+			commentAt = h.clk.Now()
+		}
+	}
+	if chatAt.IsZero() || chatAt.Sub(posted) > 30*time.Second {
+		t.Fatalf("chat after %v", chatAt.Sub(posted))
+	}
+	if commentAt.IsZero() || commentAt.Sub(posted) > 60*time.Second {
+		t.Fatalf("comment after %v", commentAt.Sub(posted))
+	}
+}
+
+func contains(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRetryAfterBeyondCapDegrades(t *testing.T) {
+	h := newHarness(t)
+	rec := h.messageSource(h.conA, "c1")
+	expectApplied(t, h.source(rec))
+	h.svc.fail(fault{status: http.StatusTooManyRequests, header: http.Header{"Retry-After": {"600"}}})
+	h.advance(30*time.Second, time.Second)
+	st, _ := h.sch.Status(rec.ID)
+	if st.State != watch.StateDegraded || st.Reason != "retry_after" || st.Expected < 10*time.Minute {
+		t.Fatalf("status %+v", st)
+	}
+	n := len(pathReqs(h, "/api/channels/c1/messages"))
+	h.advance(9*time.Minute, 5*time.Second)
+	if m := len(pathReqs(h, "/api/channels/c1/messages")); m != n {
+		t.Fatalf("%d polls during Retry-After", m-n)
+	}
+	h.advance(2*time.Minute, 5*time.Second)
+	st, _ = h.sch.Status(rec.ID)
+	if st.State != watch.StateOK {
+		t.Fatalf("status after Retry-After %+v", st)
+	}
+	_, _, sts := h.gw.received()
+	if len(sts) != 2 || sts[0].GetState() != watch.StateDegraded || sts[0].GetExpectedLatencyS() < 600 ||
+		sts[1].GetState() != watch.StateOK {
+		t.Fatalf("statuses %v", sts)
+	}
+}
+
+func TestBackoffOnServerErrors(t *testing.T) {
+	h := newHarness(t)
+	rec := h.messageSource(h.conA, "c1")
+	expectApplied(t, h.source(rec))
+	for range 6 {
+		h.svc.fail(fault{status: http.StatusBadGateway})
+	}
+	h.advance(10*time.Minute, time.Second)
+	st, _ := h.sch.Status(rec.ID)
+	if st.State != watch.StateOK {
+		t.Fatalf("status %+v", st)
+	}
+	if rs := pathReqs(h, "/api/channels/c1/messages"); len(rs) < 10 {
+		t.Fatalf("%d polls", len(rs))
+	}
+	// 401 is failing until the credential works again.
+	h.svc.mu.Lock()
+	h.svc.tokens[h.tokA] = false
+	h.svc.mu.Unlock()
+	h.advance(time.Minute, time.Second)
+	if st, _ := h.sch.Status(rec.ID); st.State != watch.StateFailing || st.Reason != "unauthorized" {
+		t.Fatalf("status %+v", st)
+	}
+}
+
+// TestEmptyPollsSummarized runs 1000 empty polls: each has a receipt in some PollSummary's range, the summaries'
+// hashes match the receipts, and no batch is sent.
+func TestEmptyPollsSummarized(t *testing.T) {
+	h := newHarness(t)
+	rec := h.messageSource(h.conA, "c1")
+	expectApplied(t, h.source(rec))
+	for len(pathReqs(h, "/api/channels/c1/messages")) < 1000 {
+		h.advance(time.Minute, 5*time.Second)
+	}
+	h.sch.Summaries().Flush(rec.ID)
+	b, sums, _ := h.gw.received()
+	if len(b) != 0 {
+		t.Fatalf("%d batches from empty polls", len(b))
+	}
+	var seqs []uint64
+	var receipts [][]byte
+	err := h.st.View(func(tx *store.Tx) error {
+		return tx.Entries(store.ReceiptLog, 1, func(at uint64, val []byte) error {
+			e, err := brokerlog.DecodeReceiptEntry(val)
+			if err != nil {
+				return err
+			}
+			r := verifyReceipt(t, h, e.Receipt)
+			if r.Src == rec.ID {
+				seqs = append(seqs, at)
+				receipts = append(receipts, e.Receipt)
+				if r.Out != "ok" || r.Call != grant.ReceiptCallPoll {
+					t.Fatalf("receipt %+v", r)
+				}
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(seqs) < 1000 {
+		t.Fatalf("%d receipts", len(seqs))
+	}
+	polls := 0
+	for _, s := range sums {
+		if s.GetSourceId() != rec.ID || s.GetPolls() == 0 || s.GetPolls() > watchwire.MaxSummaryPolls {
+			t.Fatalf("summary %v", s)
+		}
+		polls += int(s.GetPolls())
+		var in [][]byte
+		for i, q := range seqs {
+			if q >= s.GetFirstReceipt() && q <= s.GetLastReceipt() {
+				in = append(in, receipts[i])
+			}
+		}
+		if len(in) != int(s.GetPolls()) {
+			t.Fatalf("summary %v covers %d receipts", s, len(in))
+		}
+		if hh := watchwire.ReceiptsHash(in); !bytes.Equal(hh[:], s.GetReceiptsHash()) {
+			t.Fatalf("summary %v: hash mismatch", s)
+		}
+	}
+	if polls != len(seqs) {
+		t.Fatalf("summaries cover %d polls of %d", polls, len(seqs))
+	}
+}
+
+// TestPollStorm puts 60 sources on one connection: its polls stay within the poll share of its rate group, and a
+// source on another connection keeps its cadence.
+func TestPollStorm(t *testing.T) {
+	h := newHarness(t)
+	for i := range 60 {
+		expectApplied(t, h.source(h.issueSource(h.conA, usrA, fmt.Sprintf("s%d", i), 60)))
+	}
+	other := h.messageSource(h.conB, "c1")
+	other.Root = usrB
+	expectApplied(t, h.source(other))
+	start := h.clk.Now()
+	h.advance(10*time.Minute, time.Second)
+	window := h.clk.Now().Sub(start)
+	a := 0
+	for _, r := range h.svc.requests() {
+		if r.Auth == "Bearer "+h.tokA && r.At.After(start) {
+			a++
+		}
+	}
+	// share 0.5 of min(group 2 rps, ceiling 10 rps), with a burst of one poll.
+	if limit := int(window.Seconds()*1) + 1; a > limit {
+		t.Fatalf("%d polls in %v on one connection, budget %d", a, window, limit)
+	}
+	if a < int(window.Seconds())/2 {
+		t.Fatalf("only %d polls in %v: the budget is underused", a, window)
+	}
+	if g := maxGap(pathReqs(h, "/api/channels/c1/messages")); g > 30*time.Second-latency.Margin {
+		t.Fatalf("the other connection's source waited %v", g)
+	}
+}
+
+func TestLapseAndRenew(t *testing.T) {
+	h := newHarness(t)
+	live := h.messageSource(h.conA, "c1")
+	live.Exp = uint64(h.clk.Now().Add(2 * time.Minute).Unix())
+	gone := h.messageSource(h.conB, "c2")
+	gone.Root = usrB
+	gone.Exp = live.Exp
+	expectApplied(t, h.source(live))
+	expectApplied(t, h.source(gone))
+	h.advance(time.Minute, time.Second)
+	// A renewal of a live source moves its exp (clamped to 24 h).
+	h.sch.Renew(&brokerv1.SourceRenew{SourceId: live.ID, ExpUnix: h.clk.Now().Add(48 * time.Hour).Unix()})
+	h.settle()
+	h.advance(5*time.Minute, time.Second)
+	if st, _ := h.sch.Status(live.ID); st.State != watch.StateOK {
+		t.Fatalf("renewed source %+v", st)
+	}
+	if st, _ := h.sch.Status(gone.ID); st.State != watch.StateLapsed {
+		t.Fatalf("unrenewed source %+v", st)
+	}
+	exp := time.Unix(int64(gone.Exp), 0)
+	for _, r := range pathReqs(h, "/api/channels/c2/messages") {
+		if !r.At.Before(exp) {
+			t.Fatalf("poll at %v after exp %v", r.At, exp)
+		}
+	}
+	// A lapsed source isn't renewed: the gateway creates it again (23 Source records, Renewal).
+	n := len(pathReqs(h, "/api/channels/c2/messages"))
+	h.sch.Renew(&brokerv1.SourceRenew{SourceId: gone.ID, ExpUnix: h.clk.Now().Add(time.Hour).Unix()})
+	h.settle()
+	h.advance(time.Minute, time.Second)
+	if st, _ := h.sch.Status(gone.ID); st.State != watch.StateLapsed {
+		t.Fatalf("lapsed source after a renewal %+v", st)
+	}
+	if m := len(pathReqs(h, "/api/channels/c2/messages")); m != n {
+		t.Fatal("a lapsed source polled again")
+	}
+	recs, err := h.srcs.List(h.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		if r.ID == live.ID && time.Unix(int64(r.Exp), 0).After(h.clk.Now().Add(24*time.Hour)) {
+			t.Fatalf("renewal not clamped: exp %v", time.Unix(int64(r.Exp), 0))
+		}
+	}
+	_, _, sts := h.gw.received()
+	if len(sts) != 1 || sts[0].GetSourceId() != gone.ID || sts[0].GetState() != watch.StateLapsed {
+		t.Fatalf("statuses %v", sts)
+	}
+	// The gateway creates it again under a new id: the lapsed record with the same key gives way.
+	again := gone
+	again.ID, again.Exp = srcID(), uint64(h.clk.Now().Add(time.Hour).Unix())
+	expectApplied(t, h.source(again))
+	h.advance(time.Minute, time.Second)
+	if m := len(pathReqs(h, "/api/channels/c2/messages")); m == n {
+		t.Fatal("the re-created source doesn't poll")
+	}
+	if recs, err = h.srcs.List(h.st); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		if r.ID == gone.ID {
+			t.Fatal("the lapsed record stays beside its replacement")
+		}
+	}
+}
+
+func TestTunnelDownPausesWithoutLoss(t *testing.T) {
+	h := newHarness(t)
+	rec := h.messageSource(h.conA, "c1")
+	expectApplied(t, h.source(rec))
+	var want []string
+	want = append(want, h.svc.postMessage("c1", "before"))
+	h.advance(time.Minute, time.Second)
+	h.sch.Disconnected()
+	h.gw.mu.Lock()
+	h.gw.fail = true
+	h.gw.mu.Unlock()
+	h.settle()
+	n := len(pathReqs(h, "/api/channels/c1/messages"))
+	for i := range 5 {
+		h.advance(2*time.Minute, 5*time.Second)
+		want = append(want, h.svc.postMessage("c1", fmt.Sprintf("while down %d", i)))
+	}
+	if m := len(pathReqs(h, "/api/channels/c1/messages")); m != n {
+		t.Fatalf("%d polls while the tunnel was down", m-n)
+	}
+	h.gw.mu.Lock()
+	h.gw.fail = false
+	h.gw.mu.Unlock()
+	h.sch.Connected(h.gw)
+	h.advance(time.Minute, time.Second)
+	b, _, _ := h.gw.received()
+	got := itemIDs(t, b, rec.ID, "/messages", "/ts")
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("items %v, want %v", got, want)
+	}
+}
+
+func TestRemovedSourceStops(t *testing.T) {
+	h := newHarness(t)
+	rec := h.messageSource(h.conA, "c1")
+	expectApplied(t, h.source(rec))
+	h.advance(time.Minute, time.Second)
+	gone := rec
+	gone.Exp = 0
+	if o := h.source(gone); o.GetStatus() != brokerlocal.OutcomeApplied {
+		t.Fatalf("removal %s %s", o.GetStatus(), o.GetCode())
+	}
+	n := len(pathReqs(h, "/api/channels/c1/messages"))
+	h.advance(5*time.Minute, 5*time.Second)
+	if m := len(pathReqs(h, "/api/channels/c1/messages")); m != n {
+		t.Fatalf("%d polls after removal", m-n)
+	}
+	if _, ok := h.sch.Status(rec.ID); ok {
+		t.Fatal("removed source still scheduled")
+	}
+}
+
+func sha256Sum(b []byte) []byte {
+	d := sha256.Sum256(b)
+	return d[:]
+}
+
+// TestOffsetPollsFromCommit (its route and request name a second fence base): an offset cursor confirms items at
+// the service (a poll with offset n deletes every
+// update below n), so the scheduler never polls past an unacked batch, and a crash before the ack loses nothing.
+func TestOffsetPollsFromCommit(t *testing.T) {
+	h := newHarness(t)
+	h.gw.autoAck = false
+	h.svc.pushUpdate("one")
+	h.svc.pushUpdate("two")
+	rec := h.updateSource(h.conA)
+	expectApplied(t, h.source(rec))
+	b, _, _ := h.gw.received()
+	if len(b) != 1 {
+		t.Fatalf("batches %d", len(b))
+	}
+	h.svc.pushUpdate("three")
+	h.advance(3*time.Minute, 5*time.Second)
+	for _, r := range pathReqs(h, "/v2/updates") {
+		if r.Query != "" && r.Query != "offset=" {
+			t.Fatalf("polled %q before the batch's ack", r.Query)
+		}
+	}
+	if n := h.svc.pending(); n != 3 {
+		t.Fatalf("%d updates left at the service before any ack", n)
+	}
+	// A crash before the ack: the new run polls from the committed (empty) offset again.
+	oldEpoch := b[0].GetEpoch()
+	n := len(b)
+	h.restart()
+	h.gw.mu.Lock()
+	h.gw.acked = len(h.gw.batches)
+	h.gw.autoAck = true
+	h.gw.mu.Unlock()
+	h.advance(3*time.Minute, 5*time.Second)
+	b, _, _ = h.gw.received()
+	var fresh []*brokerv1.WatchBatch
+	sent := map[uint64]bool{}
+	for _, x := range b[n:] {
+		if x.GetEpoch() != oldEpoch && !sent[x.GetSeq()] {
+			sent[x.GetSeq()] = true
+			fresh = append(fresh, x) // each batch once, without its re-sends
+		}
+	}
+	got := map[string]int{}
+	for _, id := range itemIDs(t, fresh, rec.ID, "/result", "/update_id") {
+		got[id]++
+	}
+	if len(got) != 3 || got["1"] != 1 || got["2"] != 1 || got["3"] != 1 {
+		t.Fatalf("updates after the restart: %v", got)
+	}
+	// Acked: the next poll confirms them at the service.
+	if n := h.svc.pending(); n != 0 {
+		t.Fatalf("%d updates left at the service after the acks", n)
+	}
+	if cur, _, _, _ := h.srcs.Committed(h.st, rec.ID); !bytes.Contains(cur, []byte(`"4"`)) {
+		t.Fatalf("committed cursor %s", cur)
+	}
+}
+
+// TestPollsShareTheCeiling: polls take from the ceiling's limiter, so calls and polls on a connection together
+// never exceed its rate.
+func TestPollsShareTheCeiling(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	for i := range 20 {
+		expectApplied(t, h.source(h.messageSource(h.conA, fmt.Sprintf("c%d", i))))
+	}
+	rate := brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 4} // conA's ceiling
+	start := h.clk.Now()
+	calls := 0
+	for range 120 {
+		// Calls take what the ceiling leaves: all but a token or so a second.
+		for range 9 {
+			if release, err := h.lim.Acquire(h.conA, rate); err == nil {
+				release()
+				calls++
+			}
+		}
+		h.advance(time.Second, time.Second)
+	}
+	window := h.clk.Now().Sub(start)
+	polls := 0
+	for _, r := range h.svc.requests() {
+		if r.Auth == "Bearer "+h.tokA && r.At.After(start) {
+			polls++
+		}
+	}
+	if limit := int(window.Seconds()*float64(rate.RPS)) + int(rate.Burst); calls+polls > limit {
+		t.Fatalf("%d calls and %d polls in %v, ceiling %d", calls, polls, window, limit)
+	}
+	if polls == 0 {
+		t.Fatal("no polls in the ceiling's room")
+	}
+}
+
+// TestPollsAndCallsShareTheRateGroup: op calls and polls of a connection draw from one budget per rate group
+// (23 Cadence, budgets and backoff). Calls come first: polls never take the share kept for calls, so calls at the
+// rest of the group's rate are never refused while polls run; under heavy calls, calls and polls together stay
+// within the group's rate, and polls keep their floor: a poll that would miss its cap claims its requests, so the
+// admitted sources still poll at their caps and none reports poll_budget.
+func TestPollsAndCallsShareTheRateGroup(t *testing.T) {
+	h := newHarness(t, withGroups)
+	m, ok := h.ms.Get("sample", 1)
+	if !ok {
+		t.Fatal("no sample manifest")
+	}
+	const group = "rest" // 2 rps, poll share 0.5
+	rps := m.Manifest.RateGroups[group].RPS
+	for i := range 20 {
+		// 20 sources at a 30 s cap would poll 0.67 rps; the share is 1 rps.
+		expectApplied(t, h.source(h.messageSource(h.conA, fmt.Sprintf("c%d", i))))
+	}
+	polls := func(from time.Time) int {
+		n := 0
+		for _, r := range h.svc.requests() {
+			if r.Auth == "Bearer "+h.tokA && r.At.After(from) {
+				n++
+			}
+		}
+		return n
+	}
+	// Calls at the rest of the group's rate: never refused.
+	start := h.clk.Now()
+	for i := range 120 {
+		if err := h.groups.Call(h.conA, &m.Manifest, group, h.clk.Now()); err != nil {
+			t.Fatalf("call %d refused while polls ran: %v", i, err)
+		}
+		h.advance(time.Second, time.Second)
+	}
+	if polls(start) == 0 {
+		t.Fatal("no polls beside the calls")
+	}
+	// Heavy calls: calls and polls together within the group's rate and burst; the polls yield.
+	start = h.clk.Now()
+	calls, refused := 0, 0
+	for range 120 {
+		for range 5 {
+			if err := h.groups.Call(h.conA, &m.Manifest, group, h.clk.Now()); err != nil {
+				if grant.RefusalCode(err) != grant.RefusalRateLimited {
+					t.Fatalf("refusal %v", err)
+				}
+				refused++
+				continue
+			}
+			calls++
+		}
+		h.advance(time.Second, time.Second)
+	}
+	window := h.clk.Now().Sub(start).Seconds()
+	limit := int(window*rps + m.Manifest.RateGroups[group].BurstOf())
+	p := polls(start)
+	if calls+p > limit || refused == 0 {
+		t.Fatalf("%d calls (%d refused) and %d polls in %.0f s, group budget %d", calls, refused, p, window, limit)
+	}
+	// 20 sources at their 30 s caps: at least 4 polls each in 120 s.
+	if want := 20 * int(window) / 30; p < want {
+		t.Fatalf("%d polls under heavy calls in %.0f s, want at least %d (the sources' caps)", p, window, want)
+	}
+	_, _, sts := h.gw.received()
+	for _, st := range sts {
+		if st.GetState() == watch.StateDegraded && st.GetReason() == "poll_budget" {
+			t.Fatalf("a source missed its cap under heavy calls: %v", st)
+		}
+	}
+}
+
+// TestBudgetStarvedSourceDegrades: sources that the poll share can't serve within their cap report degraded with
+// reason poll_budget and an expected latency over the cap.
+func TestBudgetStarvedSourceDegrades(t *testing.T) {
+	h := newHarness(t)
+	for i := range 40 {
+		// 40 sources at a 30 s cap need 1.6 rps of the 1 rps poll share.
+		expectApplied(t, h.source(h.messageSource(h.conA, fmt.Sprintf("c%d", i))))
+	}
+	h.advance(5*time.Minute, time.Second)
+	_, _, sts := h.gw.received()
+	starved := 0
+	for _, st := range sts {
+		if st.GetState() == watch.StateDegraded && st.GetReason() == "poll_budget" {
+			if st.GetExpectedLatencyS() <= 30 {
+				t.Fatalf("status %v", st)
+			}
+			starved++
+		}
+	}
+	if starved == 0 {
+		t.Fatalf("no source reported poll_budget; statuses %v", sts)
+	}
+}
+
+// TestSharedBudgetStarvesAsShared: two connections whose sources each fit their own poll share, once they share one
+// budget (ShareBudget: one Slack app), draw on it together; the sources it can't serve within their caps report
+// degraded with reason poll_budget_shared, and each connection reports the shared budget to the gateway
+// (BudgetShare, one opaque key for both), again on every new session.
+func TestSharedBudgetStarvesAsShared(t *testing.T) {
+	h := newHarness(t)
+	for i := range 20 {
+		// 20 sources at a 30 s cap need 0.82 rps of a connection's 1 rps poll share; 40 need 1.6.
+		expectApplied(t, h.source(h.messageSource(h.conA, fmt.Sprintf("a%d", i))))
+		expectApplied(t, h.source(sourceOfB(h.messageSource(h.conB, fmt.Sprintf("b%d", i)))))
+	}
+	h.sch.ShareBudget(h.conA, "sample\x00A0APP")
+	h.sch.ShareBudget(h.conB, "sample\x00A0APP")
+	h.advance(5*time.Minute, time.Second)
+	_, _, sts := h.gw.received()
+	starved := 0
+	for _, st := range sts {
+		if st.GetState() == watch.StateDegraded && st.GetReason() == watch.ReasonPollBudget {
+			t.Fatalf("a source of a shared budget reported its connection's own: %v", st)
+		}
+		if st.GetState() == watch.StateDegraded && st.GetReason() == watch.ReasonPollBudgetShared {
+			starved++
+		}
+	}
+	if starved == 0 {
+		t.Fatalf("no source reported poll_budget_shared; statuses %v", sts)
+	}
+	keys := map[string]string{}
+	for _, b := range h.gw.budgetShares() {
+		keys[b.GetConnectionId()] = b.GetShare()
+	}
+	if k := keys[h.conA]; len(k) != 64 || keys[h.conB] != k || strings.Contains(k, "A0APP") {
+		t.Fatalf("budget shares %v", keys)
+	}
+	n := len(h.gw.budgetShares())
+	h.restartSession()
+	h.settle()
+	if got := len(h.gw.budgetShares()) - n; got != 2 {
+		t.Fatalf("%d budget shares reported on the new session, want 2", got)
+	}
+}
+
+// TestBudgetShareReports: a connection with sources on a budget of its own says so ("") once a session, so a gateway
+// drops a share it kept from an earlier session; one that starts sharing reports the key, and one that leaves its
+// app reports "" again.
+func TestBudgetShareReports(t *testing.T) {
+	h := newHarness(t)
+	expectApplied(t, h.source(h.messageSource(h.conA, "a")))
+	h.settle()
+	last := func() map[string]string {
+		out := map[string]string{}
+		for _, b := range h.gw.budgetShares() {
+			out[b.GetConnectionId()] = b.GetShare()
+		}
+		return out
+	}
+	if got, ok := last()[h.conA]; !ok || got != "" || len(h.gw.budgetShares()) != 1 {
+		t.Fatalf("own budget: %v", h.gw.budgetShares())
+	}
+	h.settle()
+	if n := len(h.gw.budgetShares()); n != 1 {
+		t.Fatalf("own budget reported %d times in one session", n)
+	}
+	h.sch.ShareBudget(h.conA, "sample\x00A0APP")
+	h.settle()
+	if k := last()[h.conA]; len(k) != 64 {
+		t.Fatalf("shared: %q", k)
+	}
+	h.sch.ShareBudget(h.conA, "")
+	h.settle()
+	if k, ok := last()[h.conA]; !ok || k != "" {
+		t.Fatalf("left the app: %q", k)
+	}
+	n := len(h.gw.budgetShares())
+	h.restartSession()
+	h.settle()
+	if got := h.gw.budgetShares()[n:]; len(got) != 1 || got[0].GetShare() != "" {
+		t.Fatalf("new session: %v", got)
+	}
+}
+
+// TestShareBudgetCarriesTheConnectionsBudget: a connection's polls before its stream named the app it belongs to
+// were made against the app's limit, so when it starts sharing, the shared budget starts from what its own had left
+// rather than a fresh burst; a second connection joining is charged what it had used.
+func TestShareBudgetCarriesTheConnectionsBudget(t *testing.T) {
+	h := newHarness(t)
+	for i := range 5 {
+		expectApplied(t, h.source(h.messageSource(h.conA, fmt.Sprintf("a%d", i))))
+		expectApplied(t, h.source(sourceOfB(h.messageSource(h.conB, fmt.Sprintf("b%d", i)))))
+	}
+	h.settle() // every source polled once, at the clock's time: each connection's budget is down by its 5 polls
+	const group = "rest"
+	a, _, okA := h.sch.BudgetTokens(h.conA, group)
+	b, burstB, okB := h.sch.BudgetTokens(h.conB, group)
+	if !okA || !okB || b >= burstB {
+		t.Fatalf("budgets after the first polls: a %v (%v), b %v of %v (%v)", a, okA, b, burstB, okB)
+	}
+	h.sch.ShareBudget(h.conA, "sample\x00A0APP")
+	if got, _, _ := h.sch.BudgetTokens(h.conA, group); got != a {
+		t.Fatalf("the shared budget started at %v, want the connection's %v", got, a)
+	}
+	h.sch.ShareBudget(h.conB, "sample\x00A0APP")
+	// b's own budget was short of its burst by what it polled; the shared one is charged that.
+	if got, want := first(h.sch.BudgetTokens(h.conB, group)), a-(burstB-b); math.Abs(got-want) > 1e-9 {
+		t.Fatalf("after b joined: %v tokens, want %v (a's %v less b's use, %v left of %v)", got, want, a, b, burstB)
+	}
+}
+
+func first[T any](v T, _ ...any) T { return v }
+
+// sourceOfB is a source of the second connection, whose ceiling serves usrB's chain.
+func sourceOfB(r brokerlocal.SourceRecord) brokerlocal.SourceRecord {
+	r.Root = usrB
+	return r
+}
+
+// TestRestartKeepsSummariesAndGap: summaries open at a crash, and a rejected ack's gap, survive the restart.
+func TestRestartKeepsSummariesAndGap(t *testing.T) {
+	h := newHarness(t)
+	h.gw.autoAck = false
+	empty := h.messageSource(h.conA, "c1")
+	expectApplied(t, h.source(empty))
+	h.advance(2*time.Minute, 5*time.Second) // empty polls, counted in an open summary
+	before := len(pathReqs(h, "/api/channels/c1/messages"))
+	h.svc.putIssue("p1", 1, "one")
+	rec := h.issueSource(h.conA, usrA, "p1", 60)
+	expectApplied(t, h.source(rec))
+	h.advance(time.Minute, 5*time.Second)
+	b, _, _ := h.gw.received()
+	if len(b) == 0 {
+		t.Fatal("no batch")
+	}
+	h.sch.Ack(&brokerv1.WatchAck{SourceId: rec.ID, Seq: b[0].GetSeq(), Epoch: b[0].GetEpoch(), Rejected: true, Reason: "too_large"})
+	h.settle()
+	h.restart()
+	h.gw.mu.Lock()
+	h.gw.autoAck = true
+	h.gw.mu.Unlock()
+	h.svc.putIssue("p1", 2, "two")
+	h.advance(2*time.Minute, 5*time.Second)
+	h.sch.Summaries().Flush(empty.ID)
+	b, sums, _ := h.gw.received()
+	var after []*brokerv1.WatchBatch
+	for _, x := range b {
+		if x.GetSourceId() == rec.ID && x.GetEpoch() != b[0].GetEpoch() {
+			after = append(after, x)
+		}
+	}
+	if len(after) == 0 || !after[0].GetGap() {
+		t.Fatalf("the first batch after a restart that followed a rejected ack: %v", after)
+	}
+	polls := 0
+	for _, s := range sums {
+		if s.GetSourceId() == empty.ID {
+			polls += int(s.GetPolls())
+		}
+	}
+	if total := len(pathReqs(h, "/api/channels/c1/messages")); polls != total || total <= before {
+		t.Fatalf("summaries cover %d of %d empty polls (%d before the restart)", polls, total, before)
+	}
+}
+
+// TestBurstBeyondPageLimit: a burst bigger than a poll's pages arrives whole, each item once and without a gap: a
+// full poll advances to the newest item it read and the next poll lists the rest of the ascending listing.
+func TestBurstBeyondPageLimit(t *testing.T) {
+	h := newHarness(t)
+	h.svc.mu.Lock()
+	h.svc.perPage = 3 // 5 pages of 3: 15 items a poll
+	h.svc.mu.Unlock()
+	rec := h.issueSource(h.conA, usrA, "p1", 60)
+	expectApplied(t, h.source(rec))
+	for i := range 50 {
+		h.svc.putIssue("p1", 100+i, "burst")
+		h.clk.Advance(time.Second)
+	}
+	h.advance(5*time.Minute, 5*time.Second)
+	b, _, _ := h.gw.received()
+	sent := map[uint64]bool{}
+	var once []*brokerv1.WatchBatch
+	for _, x := range b {
+		if x.GetSourceId() != rec.ID || sent[x.GetSeq()] {
+			continue
+		}
+		sent[x.GetSeq()] = true
+		if x.GetGap() {
+			t.Fatalf("batch %d marked gap", x.GetSeq())
+		}
+		once = append(once, x)
+	}
+	got := map[string]int{}
+	for _, id := range itemIDs(t, once, rec.ID, "", "/id") {
+		got[id]++
+	}
+	if len(got) != 50 {
+		t.Fatalf("%d of 50 items in %d batches", len(got), len(once))
+	}
+	for id, n := range got {
+		if n != 1 {
+			t.Fatalf("item %s delivered %d times", id, n)
+		}
+	}
+}
+
+// fanOutManifest makes sample.message.created a fan-out over the channel listing with a recency search
+// (each.first), charged to the search group when firstGroup is set: a rate group polls may use once in 100 s.
+func fanOutManifest(firstGroup string) hopt {
+	return func(h *harness) {
+		var err error
+		h.ms, err = state.NewManifests([]state.ManifestSource{{JSON: manifestJSON(h.t, func(m map[string]any) {
+			for _, o := range m["ops"].([]any) {
+				if op := o.(map[string]any); op["id"] == "sample.message.list" {
+					op["routes"] = append(op["routes"].([]any), map[string]any{"method": "GET", "path": "/channels"},
+						map[string]any{"method": "GET", "path": "/search"})
+				}
+			}
+			m["rate_groups"].(map[string]any)["search"] = map[string]any{"rps": 0.02, "poll_share": 0.5,
+				"assumption": "test service: a search tier", "sources_at_cap": 1}
+			w := m["watches"].(map[string]any)["sample.message.created"].(map[string]any)
+			delete(w, "stream")
+			w["requests_per_poll"] = 4
+			first := map[string]any{"op": "sample.message.list@1", "request": map[string]any{"method": "GET", "path": "/search"},
+				"list": "/matches", "id": "/channel", "item": "/ts", "at": "/ts"}
+			if firstGroup != "" {
+				first["rate_group"] = firstGroup
+			}
+			w["each"] = map[string]any{"request": map[string]any{"method": "GET", "path": "/channels"}, "list": "/channels",
+				"id": "/id", "arg": "channel", "into": "/channel", "max": 2, "pages": map[string]any{"style": "none", "max": 1},
+				"first": first}
+		})}})
+		if err != nil {
+			h.t.Fatal(err)
+		}
+	}
+}
+
+// TestFanOutRecencyChargedToItsGroup: a fan-out's recency request with a rate group of its own (Slack's DM poll's
+// search.messages, Tier 2) is charged there, not to the kind's group: once that group's poll share is spent the
+// polls go on without it (the turns carry them, never waiting for the search's budget), so the searches stay within
+// the group's rate however often the source polls. Without a group of its own every poll sends it.
+func TestFanOutRecencyChargedToItsGroup(t *testing.T) {
+	count := func(h *harness) (lists, searches int) {
+		for _, r := range h.svc.requests() {
+			switch r.Path {
+			case "/api/channels":
+				lists++
+			case "/api/search":
+				searches++
+			}
+		}
+		return lists, searches
+	}
+	run := func(group string) (int, int) {
+		h := newHarness(t, withGroups, fanOutManifest(group))
+		h.svc.postMessage("c1", "hello")
+		h.svc.postMessage("c2", "hi")
+		src := h.messageSource(h.conA, "c1")
+		src.Args = args(t, map[string]any{})
+		expectApplied(t, h.source(src))
+		h.advance(10*time.Minute, time.Second)
+		return count(h)
+	}
+	lists, searches := run("search")
+	// 10 minutes at a 30 s cap: a poll at least every 30 s. The search group's poll share is 0.01 a second: its
+	// burst and 6 more.
+	if lists < 20 {
+		t.Fatalf("%d polls in 10 minutes: the fan-out waited for the search group's budget", lists)
+	}
+	if searches < 1 || searches > 7 {
+		t.Errorf("%d searches in %d polls: want 1..7, the search group's poll share", searches, lists)
+	}
+	lists, searches = run("")
+	if lists < 20 || searches != lists {
+		t.Errorf("without a group of its own: %d searches in %d polls, want one a poll", searches, lists)
+	}
+}
+
+// TestFanOutListingOverTheCap: a fan-out's listing that is the array itself and answers more than the manifest's
+// response cap (an account in very many channels) doesn't fail the poll: the broker hands the poll the cap's first
+// bytes, the containers they hold whole are read, and the batches report a gap; the source stays ok. Before, every
+// poll was refused response_too_large and nothing arrived.
+func TestFanOutListingOverTheCap(t *testing.T) {
+	h := newHarness(t, func(h *harness) {
+		var err error
+		h.ms, err = state.NewManifests([]state.ManifestSource{{JSON: manifestJSON(h.t, func(m map[string]any) {
+			for _, o := range m["ops"].([]any) {
+				if op := o.(map[string]any); op["id"] == "sample.message.list" {
+					op["routes"] = append(op["routes"].([]any), map[string]any{"method": "GET", "path": "/channels"})
+				}
+			}
+			m["limits"] = map[string]any{"max_response_bytes": 400}
+			w := m["watches"].(map[string]any)["sample.message.created"].(map[string]any)
+			delete(w, "stream")
+			w["requests_per_poll"] = 5
+			w["each"] = map[string]any{"request": map[string]any{"method": "GET", "path": "/channels", "query": map[string]any{"bare": "1"}},
+				"list": "", "id": "/id", "arg": "channel", "into": "/channel", "max": 4, "pages": map[string]any{"style": "none", "max": 1}}
+		})}})
+		if err != nil {
+			h.t.Fatal(err)
+		}
+	})
+	// 40 channels list as about 760 bytes, of the 400 the manifest allows: the first 20 or so are read.
+	for i := range 40 {
+		h.svc.postMessage(fmt.Sprintf("channel-%02d", i), "hello")
+	}
+	src := h.messageSource(h.conA, "c1")
+	src.Args = args(t, map[string]any{})
+	expectApplied(t, h.source(src))
+	h.advance(5*time.Minute, time.Second)
+	b, _, sts := h.gw.received()
+	gap, pages := false, 0
+	for _, x := range b {
+		if x.GetSourceId() == src.ID {
+			gap = gap || x.GetGap()
+			pages += len(x.GetPages())
+		}
+	}
+	if pages == 0 || !gap {
+		t.Fatalf("%d pages, gap %v: want the channels that fit read and a gap", pages, gap)
+	}
+	for _, st := range sts {
+		if st.GetSourceId() == src.ID && st.GetState() != watch.StateOK {
+			t.Errorf("status %v: a listing over the cap is a gap, not a failing source", st)
+		}
+	}
+	for _, r := range h.svc.requests() {
+		if r.Path == "/api/channels/channel-39/messages" {
+			t.Error("a channel past the cut was read")
+		}
+	}
+}
+
+// heldPoll holds the service's answers, lets the clock bring the next poll of the channel's messages and waits until
+// that poll's request reached the service.
+func heldPoll(t *testing.T, h *harness, path string) chan struct{} {
+	t.Helper()
+	hold := make(chan struct{})
+	h.svc.mu.Lock()
+	h.svc.hold = hold
+	h.svc.mu.Unlock()
+	n := len(pathReqs(h, path))
+	deadline := time.Now().Add(20 * time.Second)
+	for len(pathReqs(h, path)) == n {
+		if time.Now().After(deadline) {
+			t.Fatal("no poll reached the service")
+		}
+		h.clk.Advance(5 * time.Second)
+		time.Sleep(time.Millisecond)
+	}
+	return hold
+}
+
+// summarized checks that the summaries the gateway received cover every poll receipt of src in the receipt log,
+// each once: a poll no summary covers is poll_unlogged at reconcile.
+func summarized(t *testing.T, h *harness, src string) {
+	t.Helper()
+	seqs := pollReceipts(t, h, src)
+	_, sums, _ := h.gw.received()
+	covered := map[uint64]int{}
+	polls := 0
+	for _, s := range sums {
+		if s.GetSourceId() != src {
+			continue
+		}
+		polls += int(s.GetPolls())
+		for _, q := range seqs {
+			if q >= s.GetFirstReceipt() && q <= s.GetLastReceipt() {
+				covered[q]++
+			}
+		}
+	}
+	for _, q := range seqs {
+		if covered[q] != 1 {
+			t.Fatalf("poll receipt %d is in %d summaries (%d receipts, summaries count %d polls)", q, covered[q], len(seqs), polls)
+		}
+	}
+	if polls != len(seqs) {
+		t.Fatalf("summaries count %d polls, the log has %d receipts", polls, len(seqs))
+	}
+}
+
+// pollReceipts returns the receipt log positions of src's polls.
+func pollReceipts(t *testing.T, h *harness, src string) []uint64 {
+	t.Helper()
+	var seqs []uint64
+	err := h.st.View(func(tx *store.Tx) error {
+		return tx.Entries(store.ReceiptLog, 1, func(at uint64, val []byte) error {
+			e, err := brokerlog.DecodeReceiptEntry(val)
+			if err != nil {
+				return err
+			}
+			if e.Receipt != nil && verifyReceipt(t, h, e.Receipt).Src == src {
+				seqs = append(seqs, at)
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return seqs
+}
+
+// A poll the broker's shutdown cuts short still has its receipt (it may have reached the service): its count is
+// stored before the scheduler returns, so the summary after the restart covers it.
+func TestShutdownCountsTheInflightPoll(t *testing.T) {
+	h := newHarness(t)
+	rec := h.messageSource(h.conA, "c1")
+	expectApplied(t, h.source(rec))
+	h.advance(time.Minute, 5*time.Second)
+	before := len(pollReceipts(t, h, rec.ID))
+	heldPoll(t, h, "/api/channels/c1/messages")
+	h.svc.mu.Lock()
+	h.svc.hold = nil // the held answer still waits, until the shutdown ends its request
+	h.svc.mu.Unlock()
+	h.stop()
+	h.open()
+	if n := len(pollReceipts(t, h, rec.ID)); n != before+1 {
+		t.Fatalf("%d poll receipts after the shutdown, %d before it: the cut poll's is missing", n, before)
+	}
+	h.start()
+	h.advance(time.Minute, 5*time.Second)
+	h.sch.Summaries().Flush(rec.ID)
+	summarized(t, h, rec.ID)
+}
+
+// A poll still running when its source is removed ends after the source's last summary was sent: its receipt goes
+// in a summary of its own, which the gateway logs for a source removed less than a day before.
+func TestRemovalCountsTheInflightPoll(t *testing.T) {
+	h := newHarness(t)
+	rec := h.messageSource(h.conA, "c1")
+	expectApplied(t, h.source(rec))
+	h.advance(time.Minute, 5*time.Second)
+	hold := heldPoll(t, h, "/api/channels/c1/messages")
+	gone := rec
+	gone.Exp = 0
+	if o := h.apply(gone); o.GetStatus() != brokerlocal.OutcomeApplied {
+		t.Fatalf("removal %s %s", o.GetStatus(), o.GetCode())
+	}
+	close(hold)
+	h.settle()
+	summarized(t, h, rec.ID)
+}

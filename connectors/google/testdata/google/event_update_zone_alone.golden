@@ -1,0 +1,25 @@
+{
+  "args": {
+    "calendar": "primary",
+    "event": "evholiday04",
+    "time_zone": "Europe/Berlin"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.time_zone: give it with a new start and end"
+  },
+  "input": {
+    "calendar": "primary",
+    "event": "evholiday04",
+    "time_zone": "Europe/Berlin"
+  },
+  "op": "google.calendar.event.update@1",
+  "requests": [],
+  "summary": "Change event evholiday04 of calendar primary in work: \"–\" – – attendees – removing –",
+  "targets": {
+    "calendar": [
+      "alice.tester@example.com"
+    ]
+  }
+}

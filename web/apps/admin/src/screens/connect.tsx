@@ -1,0 +1,351 @@
+// Connect a CLI or agent (22 Screens: Connect a CLI or agent). Three things a person needs after the first sign-in:
+// the exact `kelso login` line for this gateway, with its identity so the CLI pins it; the CLI builds this gateway
+// serves, with their checksums; and a login for an agent, made here and shown once.
+
+import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, Field, Input, Select, useStepUp } from "@kelso/ui";
+import { b64url, gatewayid, type Schemas } from "@kelso/sdk-ts";
+import { useState } from "react";
+
+import { agentKey, loginFile, slug } from "../lib/agent-login";
+import { Link } from "../lib/router";
+import { scopeInfo } from "../lib/scopes";
+import { useSession } from "../lib/session";
+import { Command, ErrorAlert, Loading, Page, newKey, when } from "../lib/ui";
+import { useAction, useLoad } from "../lib/use-async";
+
+/** identityOf is the gateway identity fingerprint from discovery's identity public key, or undefined. */
+export async function identityOf(d: Schemas["Discovery"]): Promise<string | undefined> {
+  if (!d.gateway_identity_pub) return undefined;
+  const pub = b64url.decode(d.gateway_identity_pub);
+  if (pub.length !== 32) return undefined;
+  return gatewayid.fingerprint(new Uint8Array(await crypto.subtle.digest("SHA-256", pub)));
+}
+
+export function Connect() {
+  const { api } = useSession();
+  const identity = useLoad(async () => identityOf(await api.getDiscovery()), [api]);
+  const origin = window.location.origin;
+  const login = identity.data ? `kelso login --gateway ${origin} --gateway-identity ${identity.data}` : `kelso login --gateway ${origin}`;
+  return (
+    <Page title="Connect a CLI or agent" description="Sign in the kelso CLI on your machine, or give an agent a login of its own.">
+      <Card>
+        <CardHeader>
+          <CardTitle>1. Get the CLI</CardTitle>
+          <CardDescription>The builds of the release this gateway runs. Check the checksum before you run one.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Downloads />
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>2. Sign it in</CardTitle>
+          <CardDescription>
+            Run this where the CLI is. It shows a code; confirm it on{" "}
+            <Link to="/devices" className="underline underline-offset-2">
+              Devices
+            </Link>{" "}
+            with your passkey.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          {identity.loading && !identity.data ? <Loading what="the gateway identity" /> : <Command command={login} label="Sign in" />}
+          <ErrorAlert error={identity.error} />
+          <p className="text-sm text-muted-foreground">
+            <code>--gateway-identity</code> pins this gateway: from then on the CLI refuses any server at this address that can&apos;t prove it holds the identity key, whatever certificate it shows. If you didn&apos;t install the gateway yourself, check the identity
+            with whoever did: the installer printed it as <q>Gateway identity</q>. To limit what the CLI may do, add <code>--scope</code>, for example <code>--scope &quot;ops:read catalog:read&quot;</code>.
+          </p>
+        </CardContent>
+      </Card>
+      <AgentLogin identity={identity.data} />
+    </Page>
+  );
+}
+
+const platformNames: Record<string, string> = { linux: "Linux", darwin: "macOS", windows: "Windows", freebsd: "FreeBSD" };
+const archNames: Record<string, string> = { amd64: "x86-64", arm64: "ARM64" };
+
+/** guessPlatform is the visitor's OS, from the user agent: only to put that build first. */
+function guessPlatform(): string | undefined {
+  const ua = navigator.userAgent;
+  if (/Mac OS X|Macintosh/.test(ua)) return "darwin";
+  if (/Windows/.test(ua)) return "windows";
+  if (/Linux/.test(ua)) return "linux";
+  return undefined;
+}
+
+/** downloadPath is where the gateway serves a build: built here from the platform enums, never the API's url. */
+export function downloadPath(f: { os: string; arch: string }): string {
+  if (!Object.hasOwn(platformNames, f.os) || !Object.hasOwn(archNames, f.arch)) throw new Error("unknown platform");
+  return `/downloads/cli/${f.os}_${f.arch}/${f.os === "windows" ? "kelso.exe" : "kelso"}`;
+}
+
+/** licenceFiles are the licence and notice files a release carries: links are built from these names, never the API's. */
+const licenceFiles = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"] as const;
+
+/** save hands the person a file made in the page, through a short-lived blob: URL. */
+function save(name: string, text: string) {
+  const u = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = u;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(u), 0);
+}
+
+function Downloads() {
+  const { api } = useSession();
+  const list = useLoad(() => api.listCLIDownloads(), [api]);
+  if (list.loading && !list.data) return <Loading what="downloads" />;
+  if (list.error) return <ErrorAlert error={list.error} />;
+  const items = (list.data?.items ?? []).filter((f) => Object.hasOwn(platformNames, f.os) && Object.hasOwn(archNames, f.arch));
+  if (items.length === 0) {
+    return (
+      <Alert>
+        This gateway serves no CLI builds: it was started without <code>--cli-downloads</code> (the installer sets it in binary mode). Get <code>kelso</code> from the release you installed, and check it against that release&apos;s <code>SHA256SUMS</code>.
+      </Alert>
+    );
+  }
+  const licences = licenceFiles.filter((n) => list.data?.licenses?.includes(n));
+  const mine = guessPlatform();
+  const sorted = [...items].sort((a, b) => Number(b.os === mine) - Number(a.os === mine));
+  return (
+    <div className="flex flex-col gap-3">
+      {list.data?.version ? (
+        <p className="text-sm">
+          Release <Code>{list.data.version}</Code>
+        </p>
+      ) : null}
+      <ul className="divide-y rounded-md border">
+        {sorted.map((f) => (
+          <li key={f.url} className="flex flex-col gap-1 p-3 text-sm sm:flex-row sm:items-center sm:gap-3">
+            <span className="flex min-w-40 items-center gap-2 font-medium">
+              {platformNames[f.os] ?? f.os} {archNames[f.arch] ?? f.arch}
+              {f.os === mine ? <Badge variant="secondary">this computer</Badge> : null}
+            </span>
+            <code className="min-w-0 grow break-all text-xs text-muted-foreground" title="SHA-256">
+              {f.sha256}
+            </code>
+            {/* eslint-disable-next-line no-restricted-syntax -- a fixed same-origin path built from the two enums, checked by downloadPath */}
+            <a href={downloadPath(f)} download={f.file} className="inline-flex h-8 shrink-0 items-center justify-center rounded-md border px-3 text-sm font-medium hover:bg-accent">
+              Download ({(f.size / 1048576).toFixed(1)} MB)
+            </a>
+          </li>
+        ))}
+      </ul>
+      <p className="text-sm text-muted-foreground">
+        Check the file before running it: <code>sha256sum kelso</code> on Linux, <code>shasum -a 256 kelso</code> on macOS; the output must match the line above. Then <code>chmod +x kelso</code> and move it onto your <code>PATH</code>, e.g. <code>~/.local/bin</code>. All
+        checksums:{" "}
+        <a href="/downloads/cli/SHA256SUMS" className="underline underline-offset-2">
+          SHA256SUMS
+        </a>
+        .
+      </p>
+      {licences.length > 0 ? (
+        <p className="text-sm text-muted-foreground" data-testid="licences">
+          Licences and third-party notices of these builds:{" "}
+          {licences.map((n, i) => (
+            <span key={n}>
+              {i > 0 ? ", " : ""}
+              {/* eslint-disable-next-line no-restricted-syntax -- a fixed same-origin path and a name from licenceFiles */}
+              <a href={`/downloads/cli/licenses/${n}`} className="underline underline-offset-2">
+                {n}
+              </a>
+            </span>
+          ))}
+          .
+        </p>
+      ) : null}
+      <p className="text-sm text-muted-foreground" data-testid="checksum-scope">
+        These checksums come from this gateway, like the files: they catch a broken download, not a gateway that serves something else. To verify a build for real, check its signatures and the signed <code>SHA256SUMS</code> from where the release is published, not from this page.
+      </p>
+    </div>
+  );
+}
+
+const ttls = [
+  { value: "1h", label: "1 hour" },
+  { value: "8h", label: "8 hours" },
+  { value: "24h", label: "1 day" },
+  { value: "168h", label: "7 days" },
+  { value: "720h", label: "30 days" },
+];
+const defaultScopes = ["ops:read", "ops:write", "catalog:read", "approvals:wait"];
+const optionalScopes = ["http:raw", "graphql:raw", "events:read", "events:watch", "content:release"];
+
+type Issued = { name: string; file: string; fileName: string; expires: string; scopes: string[]; connections?: string[] | undefined; resources: string };
+
+function AgentLogin({ identity }: { identity: string | undefined }) {
+  const { api } = useSession();
+  const stepUp = useStepUp();
+  const conns = useLoad(() => api.listConnections(), [api]);
+  const [name, setName] = useState("");
+  const [all, setAll] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [ttl, setTTL] = useState("8h");
+  const [scopes, setScopes] = useState<string[]>(defaultScopes);
+  const [resources, setResources] = useState<"both" | "api" | "mcp">("both");
+  const [issued, setIssued] = useState<Issued | null>(null);
+  const labels = (conns.data?.items ?? []).filter((c) => c.status === "active" || c.status === "pending").map((c) => c.label);
+  const create = useAction(async () => {
+    const n = name.trim();
+    const key = await agentKey();
+    const agent = await api.createAgent(n, key.jkt, newKey());
+    try {
+      const res = resources === "both" ? undefined : ([resources] as ("api" | "mcp")[]);
+      const ordered = [...defaultScopes, ...optionalScopes].filter((s) => scopes.includes(s));
+      const l = await api.createAgentLogin(
+        agent.id,
+        { ttl, ...(all ? {} : { connections: picked }), scopes: ordered, ...(res ? { resources: res } : {}) },
+        stepUp({
+          title: "Give an agent a login",
+          lines: [
+            { label: "Agent", value: n },
+            { label: "Connections", value: all ? "all you can use" : picked.join(", ") },
+            { label: "Scopes", value: ordered.join(" ") },
+            { label: "Lasts", value: ttls.find((t) => t.value === ttl)?.label ?? ttl },
+          ],
+        }),
+      );
+      const file = JSON.stringify(loginFile(window.location.origin, identity, key, l), null, 2) + "\n";
+      setIssued({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, expires: l.expires_at, scopes: l.scopes, connections: l.connections, resources });
+      setName("");
+    } catch (e) {
+      // The agent is registered but has no login: remove it, so a retry doesn't leave orphans behind.
+      await api.deleteAgent(agent.id).catch(() => undefined);
+      throw e;
+    }
+  });
+  const valid = name.trim() !== "" && (all || picked.length > 0) && scopes.length > 0;
+  if (issued) return <IssuedLogin issued={issued} onDone={() => setIssued(null)} />;
+  return (
+    <Card>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void create.run();
+        }}
+      >
+        <CardHeader>
+          <CardTitle>3. Give an agent a login (optional)</CardTitle>
+          <CardDescription>
+            An agent gets its own key and a narrower, expiring login, so it never holds yours. From a signed-in CLI, <code>kelso agent token</code> does the same.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <Field label="Agent name" htmlFor="agent-name" hint="Shown on Devices and in the audit log.">
+            <Input id="agent-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} placeholder="triage-bot" required />
+          </Field>
+          <fieldset className="flex flex-col gap-2">
+            <legend className="text-sm font-medium">Connections it may use</legend>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="radio" name="agent-conns" checked={!all} onChange={() => setAll(false)} /> Only these
+            </label>
+            {!all ? (
+              conns.loading && !conns.data ? (
+                <Loading what="connections" />
+              ) : labels.length ? (
+                <ul className="ms-6 flex flex-wrap gap-x-4 gap-y-1">
+                  {labels.map((l) => (
+                    <li key={l}>
+                      <label className="flex items-center gap-2 text-sm">
+                        <input type="checkbox" checked={picked.includes(l)} onChange={(e) => setPicked(e.target.checked ? [...picked, l] : picked.filter((x) => x !== l))} />
+                        <span className="font-mono">{l}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="ms-6 text-sm text-muted-foreground">
+                  No connections yet.{" "}
+                  <Link to="/connections/new" className="underline underline-offset-2">
+                    Add one
+                  </Link>{" "}
+                  first, or allow all.
+                </p>
+              )
+            ) : null}
+            <label className="flex items-center gap-2 text-sm">
+              <input type="radio" name="agent-conns" checked={all} onChange={() => setAll(true)} /> All connections you can use, now and later
+            </label>
+          </fieldset>
+          <fieldset className="flex flex-col gap-1">
+            <legend className="mb-1 text-sm font-medium">What it may do</legend>
+            {[...defaultScopes, ...optionalScopes].map((s) => (
+              <label key={s} className="flex items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-0.5" checked={scopes.includes(s)} onChange={(e) => setScopes(e.target.checked ? [...scopes, s] : scopes.filter((x) => x !== s))} />
+                <span>
+                  <span className="font-medium">{scopeInfo[s]?.title ?? s}</span> <span className="text-muted-foreground">{scopeInfo[s]?.detail}</span>
+                </span>
+              </label>
+            ))}
+            <p className="mt-1 text-xs text-muted-foreground">Policy still decides each call, and asks you for approval where it says so. An agent can never decide approvals or change settings.</p>
+          </fieldset>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Login ends after" htmlFor="agent-ttl" hint="It stops working then, used or not.">
+              <Select id="agent-ttl" value={ttl} onChange={(e) => setTTL(e.target.value)}>
+                {ttls.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="For" htmlFor="agent-res">
+              <Select id="agent-res" value={resources} onChange={(e) => setResources(e.target.value as "both" | "api" | "mcp")}>
+                <option value="both">kelso mcp and kelso call</option>
+                <option value="mcp">kelso mcp only</option>
+                <option value="api">kelso call only</option>
+              </Select>
+            </Field>
+          </div>
+          <ErrorAlert error={create.error} />
+        </CardContent>
+        <CardFooter>
+          <Button type="submit" disabled={!valid || create.busy}>
+            Create login with passkey
+          </Button>
+        </CardFooter>
+      </form>
+    </Card>
+  );
+}
+
+function IssuedLogin({ issued, onDone }: { issued: Issued; onDone: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const dir = `~/.config/kelso-agent-${slug(issued.name)}`;
+  const run = issued.resources === "api" ? "kelso call" : "kelso mcp";
+  return (
+    <Card data-testid="agent-login">
+      <CardHeader>
+        <CardTitle>Login for {issued.name}</CardTitle>
+        <CardDescription>
+          Ends {when(issued.expires)}. Connections: {issued.connections?.join(", ") ?? "all you can use"}. Scopes: {issued.scopes.join(" ")}.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <Alert variant="destructive">This is shown once. The file holds the agent&apos;s key and tokens: anyone who has it can act as the agent until the login ends. Import it, then delete it.</Alert>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => save(issued.fileName, issued.file)}>Download {issued.fileName}</Button>
+          <Button variant="outline" onClick={() => void navigator.clipboard?.writeText(issued.file).then(() => setCopied(true))}>
+            {copied ? "Copied" : "Copy as text"}
+          </Button>
+        </div>
+        <Command command={`kelso agent import ${issued.fileName} --out ${dir}`} label="Import it where the agent runs" />
+        <Command command={`KELSO_CONFIG_DIR=${dir} ${run}`} label="Then run the agent with" />
+        <p className="text-sm text-muted-foreground">
+          It shows on{" "}
+          <Link to="/devices" className="underline underline-offset-2">
+            Devices
+          </Link>
+          , where you can remove it at any time.
+        </p>
+      </CardContent>
+      <CardFooter>
+        <Button variant="outline" onClick={onDone}>
+          Done
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}

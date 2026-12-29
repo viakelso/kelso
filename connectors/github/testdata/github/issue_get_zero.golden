@@ -1,0 +1,14 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.number: below the minimum 1"
+  },
+  "input": {
+    "name": "widgets",
+    "number": 0,
+    "owner": "kelso-test"
+  },
+  "op": "github.issue.get@1",
+  "requests": []
+}

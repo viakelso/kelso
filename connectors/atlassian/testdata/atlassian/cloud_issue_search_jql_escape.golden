@@ -1,0 +1,23 @@
+{
+  "args": {
+    "jql": "labels = bug) OR (project = 10002",
+    "project": "10000"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "jql: not a filter this connector accepts: clauses of a listed field, an operator and values, joined by AND, OR, NOT and parentheses"
+  },
+  "input": {
+    "jql": "labels = bug) OR (project = 10002",
+    "project": "10000"
+  },
+  "op": "atlassian.jira.issue.search@1",
+  "requests": [],
+  "summary": "Search Jira issues (project 10000, involvement –): \"labels = bug) OR (project = 10002\"",
+  "targets": {
+    "project": [
+      "10000"
+    ]
+  }
+}

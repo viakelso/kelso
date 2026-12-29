@@ -1,0 +1,206 @@
+[
+  {
+    "actor": {
+      "id": "7003",
+      "name": "alice-dev"
+    },
+    "item": {
+      "author": "alice-dev",
+      "draft": true,
+      "id": 6101,
+      "iid": 11,
+      "labels": [],
+      "notes": 0,
+      "project_id": 42,
+      "source_branch": "faster-uploads",
+      "state": "opened",
+      "target_branch": "main",
+      "title": "Draft: faster uploads",
+      "updated_at": "2026-01-15T09:31:00.500Z"
+    },
+    "subject": {
+      "id": "6101",
+      "title": "Draft: faster uploads",
+      "type": "gitlab.mr",
+      "url": "https://gitlab.com/kelso-test/widgets/-/merge_requests/11"
+    },
+    "time": "2026-01-15T09:31:00.5Z",
+    "type": "pull.created",
+    "version": "2026-01-15T09:31:00.500Z"
+  },
+  {
+    "item": {
+      "assignees": [
+        {
+          "id": 7001,
+          "username": "kelso-gl"
+        }
+      ],
+      "author": "kelso-gl",
+      "id": 6001,
+      "iid": 1,
+      "labels": [
+        "needs-review"
+      ],
+      "notes": 3,
+      "project_id": 42,
+      "reviewers": [
+        {
+          "id": 7003,
+          "username": "alice-dev"
+        }
+      ],
+      "source_branch": "retry-uploader",
+      "state": "opened",
+      "target_branch": "main",
+      "title": "Add retry to the uploader",
+      "updated_at": "2026-01-15T09:32:00.000Z"
+    },
+    "subject": {
+      "id": "6001",
+      "title": "Add retry to the uploader",
+      "type": "gitlab.mr",
+      "url": "https://gitlab.com/kelso-test/widgets/-/merge_requests/1"
+    },
+    "time": "2026-01-15T09:32:00Z",
+    "type": "pull.updated",
+    "version": "2026-01-15T09:32:00.000Z"
+  },
+  {
+    "actor": {
+      "id": "7003",
+      "name": "alice-dev"
+    },
+    "changes": [
+      "state"
+    ],
+    "item": {
+      "author": "kelso-gl",
+      "id": 6002,
+      "iid": 2,
+      "labels": [],
+      "notes": 0,
+      "project_id": 42,
+      "source_branch": "base-image",
+      "state": "merged",
+      "target_branch": "main",
+      "title": "Bump the base image",
+      "updated_at": "2026-01-15T09:33:01.000Z"
+    },
+    "subject": {
+      "id": "6002",
+      "title": "Bump the base image",
+      "type": "gitlab.mr",
+      "url": "https://gitlab.com/kelso-test/widgets/-/merge_requests/2"
+    },
+    "time": "2026-01-15T09:33:01Z",
+    "type": "pull.merged",
+    "version": "2026-01-15T09:33:01.000Z"
+  },
+  {
+    "item": {
+      "author": "kelso-gl",
+      "id": 6003,
+      "iid": 3,
+      "labels": [],
+      "notes": 0,
+      "project_id": 42,
+      "source_branch": "x",
+      "state": "merged",
+      "target_branch": "main",
+      "title": "Merged earlier, commented now",
+      "updated_at": "2026-01-15T09:34:00.000Z"
+    },
+    "subject": {
+      "id": "6003",
+      "title": "Merged earlier, commented now",
+      "type": "gitlab.mr",
+      "url": "https://gitlab.com/kelso-test/widgets/-/merge_requests/3"
+    },
+    "time": "2026-01-15T09:34:00Z",
+    "type": "pull.updated",
+    "version": "2026-01-15T09:34:00.000Z"
+  },
+  {
+    "actor": {
+      "id": "7001",
+      "name": "kelso-gl"
+    },
+    "changes": [
+      "state"
+    ],
+    "item": {
+      "author": "alice-dev",
+      "id": 6004,
+      "iid": 4,
+      "labels": [],
+      "notes": 0,
+      "project_id": 42,
+      "source_branch": "old",
+      "state": "closed",
+      "target_branch": "main",
+      "title": "Superseded",
+      "updated_at": "2026-01-15T09:35:00.000Z"
+    },
+    "subject": {
+      "id": "6004",
+      "title": "Superseded",
+      "type": "gitlab.mr",
+      "url": "https://gitlab.com/kelso-test/widgets/-/merge_requests/4"
+    },
+    "time": "2026-01-15T09:35:00Z",
+    "type": "pull.closed",
+    "version": "2026-01-15T09:35:00.000Z"
+  },
+  {
+    "changes": [
+      "state"
+    ],
+    "item": {
+      "author": "kelso-gl",
+      "id": 6005,
+      "iid": 5,
+      "labels": [],
+      "notes": 0,
+      "project_id": 42,
+      "source_branch": "lock",
+      "state": "locked",
+      "target_branch": "main",
+      "title": "Locked during the merge",
+      "updated_at": "2026-01-15T09:36:00.000Z"
+    },
+    "subject": {
+      "id": "6005",
+      "title": "Locked during the merge",
+      "type": "gitlab.mr",
+      "url": "https://gitlab.com/kelso-test/widgets/-/merge_requests/5"
+    },
+    "time": "2026-01-15T09:36:00Z",
+    "type": "pull.updated",
+    "version": "2026-01-15T09:36:00.000Z"
+  },
+  {
+    "item": {
+      "author": "kelso-gl",
+      "id": 6006,
+      "iid": 6,
+      "labels": [],
+      "notes": 0,
+      "project_id": 42,
+      "source_branch": "again",
+      "state": "opened",
+      "target_branch": "main",
+      "title": "Reopened",
+      "updated_at": "2026-01-15T09:37:00.000Z"
+    },
+    "subject": {
+      "id": "6006",
+      "title": "Reopened",
+      "type": "gitlab.mr",
+      "url": "https://gitlab.com/kelso-test/widgets/-/merge_requests/6"
+    },
+    "time": "2026-01-15T09:37:00Z",
+    "type": "pull.updated",
+    "version": "2026-01-15T09:37:00.000Z"
+  }
+]
