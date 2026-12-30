@@ -871,6 +871,22 @@ func TestDownloadInlineEmpty(t *testing.T) {
 	}
 }
 
+// Text returned inline counts with its copies until the response it is part of is written.
+func TestInlineTextCountsUntilAnswered(t *testing.T) {
+	e := newDLEnv(t, dlOpts{})
+	ctx, answered := core.HoldAnswers(context.Background(), core.MCPCopies)
+	if _, err := e.call(t, ctx, dlInput("inline"), ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.budget.Used(); n != core.MCPCopies*5 {
+		t.Fatalf("%d bytes counted for a text of 5", n)
+	}
+	answered()
+	if n := e.budget.Used(); n != 0 {
+		t.Fatalf("%d bytes left behind", n)
+	}
+}
+
 func TestDownloadMemoryBudget(t *testing.T) {
 	e := newDLEnv(t, dlOpts{budget: 8})
 	rel, err := e.budget.Reserve("wsp_t", 6)

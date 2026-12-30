@@ -37,7 +37,7 @@ const (
 	HelloTimeout   = 30 * time.Second // the first frame
 	ProtocolMajor  = 1
 	sendBuffer     = 64
-	maxInflightCap = 1024
+	maxInflightCap = 1024 // calls and streams in flight at one broker, whatever its Hello says
 )
 
 // DefaultSendTimeout is the default of Config.SendTimeout.
@@ -74,8 +74,8 @@ type Locators interface {
 	AddLocator(ctx context.Context, kind store.LocatorKind, publicID string, wsp ids.WorkspaceID, expires *time.Time) error
 	Locate(ctx context.Context, kind store.LocatorKind, publicID string) (ids.WorkspaceID, error)
 	Located(ctx context.Context, kind store.LocatorKind) ([]string, error)
-	KeepLocator(ctx context.Context, kind store.LocatorKind, publicID string) error
-	DropLocator(ctx context.Context, kind store.LocatorKind, publicID string) error
+	KeepLocator(ctx context.Context, kind store.LocatorKind, publicID string, wsp ids.WorkspaceID) error
+	DropLocator(ctx context.Context, kind store.LocatorKind, publicID string, wsp ids.WorkspaceID) error
 }
 
 // StateSink is told what a broker reports about its local state: every StateReport (object digests and change

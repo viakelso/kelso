@@ -53,7 +53,7 @@ func (s *Service) Authenticate(ctx context.Context, r *http.Request) (core.Princ
 			n++
 		}
 	}
-	if n != 1 || cookie == "" || len(cookie) > 128 {
+	if n != 1 || !sessionCookie(cookie) { // a made-up one that isn't even of the form costs no read
 		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
 	}
 	if err := checkBrowserRequest(r, rp.Origin); err != nil {
@@ -61,7 +61,7 @@ func (s *Service) Authenticate(ctx context.Context, r *http.Request) (core.Princ
 	}
 	now := s.now()
 	var ws identitydb.GetSessionForWorkspaceRow
-	err = s.itx(ctx, func(q *identitydb.Queries) error {
+	err = s.cfg.Identity.WithWebSession(ctx, func(q *identitydb.Queries) error {
 		var err error
 		ws, err = q.GetSessionForWorkspace(ctx, s.wsp(), sha([]byte(cookie)), now)
 		if store.IsNotFound(err) || (err == nil && ws.AccountStatus != "active") {
@@ -93,7 +93,7 @@ func (s *Service) Authenticate(ctx context.Context, r *http.Request) (core.Princ
 	// unattended session alive (22 Web admin).
 	idleAt := ws.IdleExpiresAt
 	if now.Sub(ws.LastSeenAt) >= touchEvery && r.Header.Get(BackgroundHeader) != "1" {
-		if err := s.itx(ctx, func(q *identitydb.Queries) error {
+		if err := s.cfg.Identity.WithIdentityFor(ctx, s.cfg.Workspace, func(q *identitydb.Queries) error {
 			return q.TouchAccountSession(ctx, now, now.Add(s.cfg.IdleTimeout), ws.ID)
 		}); err != nil {
 			return core.Principal{}, internal("touch web session", err)

@@ -256,12 +256,12 @@ func TestLocate(t *testing.T) {
 		t.Error("an unknown kind was accepted")
 	}
 
-	if err := idn.DropLocator(ctx, store.LocatorInvite, "same"); err != nil {
+	if err := idn.DropLocator(ctx, store.LocatorInvite, "same", a.ID); err != nil {
 		t.Fatal(err)
 	}
 	locate(store.LocatorInvite, "same", "")
 	locate(store.LocatorPAT, "same", b.ID)
-	if err := idn.DropLocator(ctx, store.LocatorInvite, "same"); err != nil {
+	if err := idn.DropLocator(ctx, store.LocatorInvite, "same", a.ID); err != nil {
 		t.Errorf("dropping it twice: %v", err)
 	}
 	// The sweep takes what expired and nothing else: a locator without an expiry is a join token's or a broker CA's.

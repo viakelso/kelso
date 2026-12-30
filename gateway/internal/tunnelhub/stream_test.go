@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -25,8 +27,9 @@ type streamPeer struct {
 	t *testing.T
 	s *session
 	// running counts what the test runs beside itself on the session (p.running.Go): the reader has a body's end before
-	// its sender is done, and only then is the stream's memory given back.
+	// its sender is done, and a stream is off the session's list only then.
 	running sync.WaitGroup
+	started []*Stream
 }
 
 func newStreamPeer(t *testing.T, hello *brokerv1.Hello) *streamPeer {
@@ -37,11 +40,13 @@ func newStreamPeer(t *testing.T, hello *brokerv1.Hello) *streamPeer {
 	t.Cleanup(func() {
 		s.close()
 		p.running.Wait()
+		for _, st := range p.started {
+			st.Close()
+		}
 		h.responses.mu.Lock()
-		all := h.responses.all
-		h.responses.mu.Unlock()
-		if open := s.streams.len(); all != uint64(open)*streamMemory {
-			t.Errorf("%d bytes counted for %d open streams", all, open)
+		defer h.responses.mu.Unlock()
+		if h.responses.all != 0 {
+			t.Errorf("%d bytes counted after every stream was closed", h.responses.all)
 		}
 	})
 	return p
@@ -83,6 +88,9 @@ func (p *streamPeer) start(id string, res *brokerv1.ExecResult) (*Stream, error)
 		}
 	}
 	o := <-ch
+	if o.st != nil {
+		p.started = append(p.started, o.st)
+	}
 	return o.st, o.err
 }
 
@@ -141,6 +149,60 @@ func TestStreamDeliversBodyAndTrailer(t *testing.T) {
 	p.running.Wait()
 	if p.s.streams.len() != 0 {
 		t.Fatal("finished stream still registered")
+	}
+}
+
+// A file that arrived whole stays counted while its reader is slow, and no longer than that: neither the broker's trailer
+// nor half of the body ends it, the last byte or Close does, and once.
+func TestStreamCountsUntilItIsRead(t *testing.T) {
+	body := bytes.Repeat([]byte("f"), 2*ChunkSize)
+	for name, end := range map[string]func(*Stream) error{
+		"read":   func(st *Stream) error { _, err := io.ReadAll(st); return err },
+		"closed": func(st *Stream) error { st.Close(); return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newStreamPeer(t, &brokerv1.Hello{FileProtocol: 1})
+			st, err := p.start("c.f1", streamResult())
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.sendBody("c.f1", body, ChunkSize, trailerFor("c.f1", body))
+			if _, err := io.ReadFull(st, make([]byte, ChunkSize)); err != nil {
+				t.Fatal(err)
+			}
+			if n := p.s.h.responses.all; n != streamMemory || p.s.streams.len() != 0 {
+				t.Fatalf("%d bytes counted for a file half read, %d in flight", n, p.s.streams.len())
+			}
+			if err := end(st); err != nil {
+				t.Fatal(err)
+			}
+			if n := p.s.h.responses.all; n != 0 {
+				t.Fatalf("%d bytes still counted", n)
+			}
+		})
+	}
+}
+
+// A reader that is ahead of the trailer ends the count with it.
+func TestStreamReadBeforeItsTrailer(t *testing.T) {
+	p := newStreamPeer(t, &brokerv1.Hello{FileProtocol: 1})
+	st, err := p.start("c.f1", streamResult())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("a small file")
+	p.sendBody("c.f1", body, ChunkSize, nil)
+	if _, err := io.ReadFull(st, make([]byte, len(body))); err != nil {
+		t.Fatal(err)
+	}
+	if n := p.s.h.responses.all; n != streamMemory {
+		t.Fatalf("%d bytes counted before the trailer", n)
+	}
+	if err := p.s.onTrailer(trailerFor("c.f1", body)); err != nil {
+		t.Fatal(err)
+	}
+	if n := p.s.h.responses.all; n != 0 {
+		t.Fatalf("%d bytes still counted", n)
 	}
 }
 
@@ -369,6 +431,83 @@ func TestExecuteStreamRefusesOldBroker(t *testing.T) {
 	}
 	if _, ok := h.FileProtocol("wsp_01", "brk_none"); ok {
 		t.Fatal("FileProtocol of an unconnected broker")
+	}
+}
+
+// Calls and downloads that come at once for a broker's last place don't both get it. They are held up at the memory's lock,
+// so a download that looked for a place before that and takes it afterwards is caught.
+func TestTheLastPlaceIsTakenOnce(t *testing.T) {
+	for _, limit := range []int{1, maxInflightCap} {
+		for what, download := range map[string][2]bool{"a call and a download": {false, true}, "two downloads": {true, true}} {
+			t.Run(what+" at "+strconv.Itoa(limit), func(t *testing.T) {
+				p := newStreamPeer(t, &brokerv1.Hello{MaxInflight: uint32(limit)})
+				s, mem := p.s, p.s.h.responses
+				for n := range limit - 1 {
+					id := "held_" + strconv.Itoa(n)
+					held, err := s.begin(t.Context(), id, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer s.finish(t.Context(), id, held)
+				}
+				before := mem.all
+				for round := range 20 {
+					ctx, stop := context.WithCancel(t.Context())
+					var wg sync.WaitGroup
+					refused, called := make(chan error, 2), make(chan func(), 2)
+					mem.mu.Lock()
+					for i := range 2 {
+						i = (i + round) % 2 // each is the first at the lock in turn
+						download := download[i]
+						id := fmt.Sprintf("last_%d_%d", round, i)
+						wg.Go(func() {
+							if download {
+								_, err := s.executeStream(ctx, core.ExecRequest{Exec: &brokerv1.ExecRequest{ExecId: id}})
+								if !errors.Is(err, context.Canceled) {
+									refused <- err
+								}
+								return
+							}
+							if c, err := s.begin(ctx, id, nil); err != nil {
+								refused <- err
+							} else {
+								called <- func() { s.finish(ctx, id, c) }
+							}
+						})
+					}
+					time.Sleep(5 * time.Millisecond) // both are at the lock; one that isn't yet makes the round prove less
+					mem.mu.Unlock()
+					admitted, done := 0, func() {}
+					for range 2 {
+						select {
+						case err := <-refused:
+							var ke *kelso.Error
+							if !errors.As(err, &ke) || ke.Detail != InflightLimitDetail {
+								t.Errorf("refused with %v", err)
+							}
+						case done = <-called:
+							admitted++
+						case <-s.send: // the download goes out
+							admitted++
+						case <-time.After(5 * time.Second):
+							t.Error("neither sent nor refused")
+						}
+					}
+					stop()
+					wg.Wait()
+					done()
+					for len(s.send) > 0 { // the download's cancel
+						<-s.send
+					}
+					if admitted != 1 {
+						t.Fatalf("%d of two got the last place", admitted)
+					}
+					if n := len(s.execs) + s.streams.len(); n != limit-1 || mem.all != before {
+						t.Fatalf("left behind: %d in flight, want %d, and %d bytes, want %d", n, limit-1, mem.all, before)
+					}
+				}
+			})
+		}
 	}
 }
 

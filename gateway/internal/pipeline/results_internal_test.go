@@ -1,11 +1,17 @@
 package pipeline
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
+	"time"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/screen"
 )
 
@@ -57,5 +63,113 @@ func TestResultsFor(t *testing.T) {
 	}
 	if _, _, ok := r.For(t.Context(), wsp, agent, in); ok {
 		t.Fatal("an internal op's value was handed out twice")
+	}
+}
+
+// The results kept have fair parts too: many results of one workspace, or large ones, push out its own older ones and none
+// of another workspace.
+func TestResultsHaveFairParts(t *testing.T) {
+	const a, b = core.WorkspaceID("wsp_a"), core.WorkspaceID("wsp_b")
+	kept := func(r *Results, wsp core.WorkspaceID) (out string) {
+		for i := range 10 {
+			if _, ok := r.entries[resultKey{wsp, core.ApprovalID(fmt.Sprint(i))}]; ok {
+				out += fmt.Sprint(i)
+			}
+		}
+		return out
+	}
+	put := func(r *Results, clock *fakes.Clock, wsp core.WorkspaceID, i, size int) {
+		clock.Advance(time.Second)
+		r.put(wsp, core.ApprovalID(fmt.Sprint(i)), CallResponse{Output: make(json.RawMessage, size-1<<10)}, nil, true)
+	}
+	want := func(r *Results, wa, wb string) {
+		t.Helper()
+		if ka, kb := kept(r, a), kept(r, b); ka != wa || kb != wb {
+			t.Fatalf("kept %q and %q, want %q and %q", ka, kb, wa, wb)
+		}
+	}
+
+	clock := fakes.NewClock(time.Unix(1_800_000_000, 0))
+	r := NewResults(clock, 0, 4)
+	put(r, clock, b, 0, 2<<10)
+	for i := range 5 {
+		put(r, clock, a, i, 2<<10)
+	}
+	want(r, "234", "0") // b's is the oldest
+	put(r, clock, b, 1, 2<<10)
+	want(r, "34", "01") // for a new one of b's too, a gives up its own
+
+	// With a place for fewer results than workspaces, a new one costs somebody its only one.
+	r = NewResults(clock, 0, 2)
+	put(r, clock, a, 0, 2<<10)
+	put(r, clock, b, 0, 2<<10)
+	put(r, clock, "wsp_c", 0, 2<<10)
+	if n := len(kept(r, a)) + len(kept(r, b)); n != 1 || kept(r, "wsp_c") != "0" {
+		t.Fatalf("%d of the others kept", n)
+	}
+
+	const mib = 1 << 20
+	r = NewResults(clock, 0, 0)
+	r.size = 4 * mib
+	put(r, clock, b, 0, mib)
+	for i := range 4 {
+		put(r, clock, a, i, mib)
+	}
+	want(r, "123", "0")
+	put(r, clock, a, 6, 3*mib)
+	want(r, "6", "0")
+	put(r, clock, a, 7, 20*mib) // larger than everything: a workspace always keeps its latest
+	want(r, "7", "0")
+	put(r, clock, a, 8, 20*mib)
+	want(r, "8", "0")
+	put(r, clock, b, 1, mib)
+	want(r, "8", "01")
+	clock.Advance(DefaultResultTTL + time.Second)
+	put(r, clock, b, 2, mib)
+	want(r, "", "2")
+	if n := r.held.Held(); n != mib {
+		t.Fatalf("%d bytes counted", n)
+	}
+}
+
+// Clients that ask for one large result again and again, and read none of the answers, get no more copies than fit. Another
+// workspace still gets its own result, and a refused one is kept.
+func TestResultsBeingReadCount(t *testing.T) {
+	const a, b, id, size = core.WorkspaceID("wsp_a"), core.WorkspaceID("wsp_b"), core.ApprovalID("apr"), 1 << 20
+	r := NewResults(nil, 0, 0)
+	r.size = 6 * size
+	for _, wsp := range []core.WorkspaceID{a, b} {
+		r.put(wsp, id, CallResponse{Output: make(json.RawMessage, size-1<<10)}, nil, false)
+	}
+	take := func(wsp core.WorkspaceID, once bool) (answered func(), err error) {
+		t.Helper()
+		ctx, answered := core.HoldAnswers(t.Context(), core.APICopies)
+		e, ok := r.read(ctx, resultKey{wsp, id}, once)
+		if !ok {
+			t.Fatal("the result is gone")
+		}
+		return answered, e.err
+	}
+	var answered []func()
+	for range 2 {
+		end, err := take(a, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answered = append(answered, end)
+	}
+	_, err := take(a, true)
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Code != problem.RateLimited || !ke.Sent || ke.ReachedService() == kelso.ReachedNo {
+		t.Fatalf("a third reader: %v", err)
+	}
+	if _, err := take(b, false); err != nil {
+		t.Fatalf("another workspace: %v", err)
+	}
+	for _, end := range answered {
+		end()
+	}
+	if _, err := take(a, true); err != nil {
+		t.Fatalf("after the others were answered: %v", err)
 	}
 }

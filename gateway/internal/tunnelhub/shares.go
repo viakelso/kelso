@@ -32,11 +32,11 @@ const ResponseMemoryDetail = "the gateway is receiving as many responses as it h
 // streamMemory is the most one streamed execution buffers (credit.go).
 const streamMemory = InitialWindow + CreditStep
 
-// memory counts the responses being received, by workspace.
+// memory counts the responses being received and those not yet passed on, by workspace.
 //
 // The size of an answer is known only when the call has run. So there are two bounds: past most, a workspace over its
 // part gets no new call through, which is refused before it is sent; past twice most, its answers are given up too, and
-// that can lose the outcome of a write.
+// that can lose the outcome of a write. So that no small answer is, a call counts one before it is sent.
 type memory struct {
 	most uint64
 
@@ -49,8 +49,7 @@ func newMemory(most uint64) *memory {
 	return &memory{most: most, held: map[core.WorkspaceID]uint64{}}
 }
 
-// admit counts n bytes for a new call of wsp, or refuses it while the memory is used up and wsp has its part. n is 0 for a
-// call whose answer has no size yet.
+// admit counts n bytes for a new call of wsp, or refuses it while the memory is used up and wsp has its part.
 func (m *memory) admit(wsp core.WorkspaceID, n uint64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -61,14 +60,17 @@ func (m *memory) admit(wsp core.WorkspaceID, n uint64) error {
 	return nil
 }
 
-// take counts n bytes of an answer that has begun, or reports that there is no room for them. A workspace that holds
-// nothing always gets one answer in, however small the parts are.
-func (m *memory) take(wsp core.WorkspaceID, n uint64) bool {
+// take counts the n bytes of an answer that has begun instead of the had its call counted, or reports that there is no room
+// for them. There always is for an answer no larger than what its call counted, and for the one answer of a workspace that
+// holds nothing else, however small the parts are.
+func (m *memory) take(wsp core.WorkspaceID, had, n uint64) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if n > 0 && m.all+n > 2*m.most && m.held[wsp] > 0 && m.held[wsp]+n > 2*m.most/uint64(len(m.held)) {
+	rest := m.held[wsp] - had
+	if n > had && m.all-had+n > 2*m.most && rest > 0 && rest+n > 2*m.most/uint64(len(m.held)) {
 		return false
 	}
+	m.drop(wsp, had)
 	m.add(wsp, n)
 	return true
 }
@@ -83,6 +85,10 @@ func (m *memory) add(wsp core.WorkspaceID, n uint64) {
 func (m *memory) give(wsp core.WorkspaceID, n uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.drop(wsp, n)
+}
+
+func (m *memory) drop(wsp core.WorkspaceID, n uint64) {
 	m.all -= n
 	if m.held[wsp] -= n; m.held[wsp] == 0 {
 		delete(m.held, wsp)

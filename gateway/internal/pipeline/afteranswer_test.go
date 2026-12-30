@@ -132,8 +132,13 @@ func TestFailureAfterTheAnswerEndsTheApprovalUnknown(t *testing.T) {
 		Verdict: "approve", Evidence: []byte{1}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.ExecuteApproved(ctx, w.wsp, resp.Approval.ID); kelso.CodeOf(err) != problem.UnknownOutcome {
+	request, answered := core.HoldAnswers(ctx, 1) // of the approver, who doesn't wait for the call's answer
+	defer answered()
+	if _, err := p.ExecuteApproved(request, w.wsp, resp.Approval.ID); kelso.CodeOf(err) != problem.UnknownOutcome {
 		t.Fatalf("execute: %v", err)
+	}
+	if len(w.router.Requests) == 0 || w.router.Held() != 0 {
+		t.Fatalf("%d calls, %d answers held by the approver's request", len(w.router.Requests), w.router.Held())
 	}
 	if a, _ := w.approvals.Get(ctx, w.wsp, resp.Approval.ID); a.Status != core.ApprovalUnknown {
 		t.Fatalf("approval %s", a.Status)

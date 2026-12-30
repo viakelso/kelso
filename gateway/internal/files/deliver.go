@@ -88,7 +88,11 @@ type plan struct {
 // HTTP implements core.FileDeliverer.
 func (dl *Deliverer) HTTP(ctx context.Context, w http.ResponseWriter, d core.FileDelivery) (core.FileSent, error) {
 	limit := int64(core.FileScreenMax)
-	pl, release, err := dl.prepare(ctx, d, limit, true)
+	copies := int64(1)
+	if d.TextLike {
+		copies = 2 // the screened text beside the file's
+	}
+	pl, release, err := dl.prepare(ctx, d, limit, true, copies)
 	if err != nil {
 		return core.FileSent{}, err
 	}
@@ -170,22 +174,23 @@ func (dl *Deliverer) Blob(ctx context.Context, d core.FileDelivery, max int64) (
 	if d.Size > max {
 		return nil, core.FileSent{}, kelso.New(problem.FileTooLargeForMCP, "")
 	}
-	pl, release, err := dl.prepare(ctx, d, max, false)
+	pl, release, err := dl.prepare(ctx, d, max, false, core.AnswerCopies(ctx))
 	if err != nil {
 		return nil, core.FileSent{}, err
 	}
-	defer release()
+	defer core.UntilAnswered(ctx, release) // the caller writes the content into its response
 	if err := dl.commit(ctx, d, pl); err != nil {
 		return nil, core.FileSent{}, err
 	}
-	out := bytes.Clone(pl.body)
+	out := pl.body // prepare's own, and nothing else keeps it
 	return out, core.FileSent{Size: int64(len(out)), SHA256: sha256.Sum256(out),
 		Transformed: pl.transformed || pl.withheld, Taint: pl.taint, Withheld: pl.withheld, Untrusted: pl.untrusted}, nil
 }
 
 // prepare buffers and decides (steps 1 and 2). stream says the rest of a binary file over limit may follow the
-// buffer (HTTP); without it a file over limit is file_too_large_for_mcp.
-func (dl *Deliverer) prepare(ctx context.Context, d core.FileDelivery, limit int64, stream bool) (*plan, func(), error) {
+// buffer (HTTP); without it a file over limit is file_too_large_for_mcp. copies is how many times the buffer counts
+// against the budget, for what is made of it.
+func (dl *Deliverer) prepare(ctx context.Context, d core.FileDelivery, limit int64, stream bool, copies int64) (*plan, func(), error) {
 	if d.Source == nil {
 		return nil, nil, kelso.New(problem.Internal, "files: no source")
 	}
@@ -209,7 +214,7 @@ func (dl *Deliverer) prepare(ctx context.Context, d core.FileDelivery, limit int
 		return pl, func() {}, nil
 	}
 	// One byte more than the buffer: readUpTo's probe for the end of the transfer.
-	release, err := dl.cfg.Budget.Reserve(d.Workspace, want+1)
+	release, err := dl.cfg.Budget.Reserve(d.Workspace, copies*(want+1))
 	if err != nil {
 		return nil, nil, err
 	}

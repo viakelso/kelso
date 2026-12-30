@@ -2,8 +2,6 @@ package authn
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"time"
 
@@ -162,7 +160,7 @@ func (s *Service) UpstreamEnrolCode(ctx context.Context, code string, c core.Cli
 	if _, err := s.dir.member(ctx, *u.AccountID, s.cfg.Workspace); err != nil {
 		return "", "", s.failed(ctx, c, "user", "", nil)
 	}
-	if err := s.cfg.Identity.DropLocator(ctx, store.LocatorEnrolCode, codeID); err != nil {
+	if err := s.cfg.Identity.DropLocator(ctx, store.LocatorEnrolCode, codeID, s.cfg.Workspace); err != nil {
 		return "", "", internal("delete locator", err)
 	}
 	return core.UserID(u.ID), codeID, nil
@@ -341,9 +339,7 @@ func (s *Service) startUpstreamSession(ctx context.Context, account string, user
 		return nil, kelso.New(problem.InvalidDPoP, "a DPoP proof is required to start a web session")
 	}
 	now := s.now()
-	secret := make([]byte, 32)
-	_, _ = rand.Read(secret)
-	ns := newSession{id: ids.New(ids.PrefixWebSession), cookie: base64.RawURLEncoding.EncodeToString(secret),
+	ns := newSession{id: ids.New(ids.PrefixWebSession), cookie: newSessionCookie(),
 		idle: now.Add(s.cfg.IdleTimeout), abs: now.Add(s.cfg.AbsoluteTimeout)}
 	idt, err := s.cfg.Upstream.SealIDToken(ctx, res, ns.id)
 	if err != nil {

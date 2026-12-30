@@ -59,7 +59,10 @@ type pending struct {
 	seq    uint32
 	out    chan core.ExecResult // buffered 1
 	failed bool                 // the response body broke the protocol
+	whole  bool                 // the response body arrived to its end
 	held   uint64               // the body size counted in session.assembling until the body is done
+	copies uint64               // how many times its size the body counts in Hub.responses (core.AnswerCopies)
+	memory uint64               // what is counted there until whoever asked has been answered
 }
 
 func newSession(h *Hub, p peer, group string, hello *brokerv1.Hello) *session {
@@ -118,29 +121,65 @@ func unknownOutcome(id string) core.ExecResult {
 		Refusal: "tunnel_dropped"}}
 }
 
+// begin registers the execution id of ctx's request, with cr for an upload, or refuses it before anything is sent. Every
+// execution whose answer is assembled here begins with it and ends with finish.
+func (s *session) begin(ctx context.Context, id string, cr *uploadCredit) (*pending, error) {
+	p := &pending{out: make(chan core.ExecResult, 1), copies: uint64(core.AnswerCopies(ctx))} //nolint:gosec // G115: a few
+	small := p.counts(tunnelwire.SmallBody)
+	if err := s.h.responses.admit(s.wsp, small); err != nil {
+		return nil, err
+	}
+	begun := false
+	defer func() {
+		if !begun {
+			s.h.responses.give(s.wsp, small)
+		}
+	}()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, dup := s.execs[id]; dup {
+		return nil, kelso.New(problem.Internal, "")
+	}
+	if s.full() {
+		return nil, inflightLimited()
+	}
+	begun, p.memory = true, small
+	s.execs[id] = p
+	if cr != nil {
+		if s.uploads == nil {
+			s.uploads = map[string]*uploadCredit{}
+		}
+		s.uploads[id] = cr
+	}
+	return p, nil
+}
+
+// full reports, with s.mu held, whether the broker has as many calls and streams in flight as it takes, and at most
+// maxInflightCap: what a broker says of itself, or leaves out, doesn't lift the gateway's own limit.
+func (s *session) full() bool {
+	most := s.hello.GetMaxInflight()
+	if most == 0 || most > maxInflightCap {
+		most = maxInflightCap
+	}
+	return len(s.execs)+s.streams.len() >= int(most)
+}
+
+// counts is what an answer of size bytes counts in the response memory. An execution that doesn't say how many copies are
+// made of its answer counts the most.
+func (p *pending) counts(size uint64) uint64 {
+	if p.copies == 0 {
+		return core.MCPCopies * size
+	}
+	return p.copies * size
+}
+
 func (s *session) execute(ctx context.Context, req core.ExecRequest) (core.ExecResult, error) {
-	if err := s.h.responses.admit(s.wsp, 0); err != nil {
+	id := req.Exec.GetExecId()
+	p, err := s.begin(ctx, id, nil)
+	if err != nil {
 		return core.ExecResult{}, err
 	}
-	id := req.Exec.GetExecId()
-	p := &pending{out: make(chan core.ExecResult, 1)}
-	s.mu.Lock()
-	if _, dup := s.execs[id]; dup {
-		s.mu.Unlock()
-		return core.ExecResult{}, kelso.New(problem.Internal, "")
-	}
-	if n := s.hello.GetMaxInflight(); n > 0 && len(s.execs) >= int(min(n, maxInflightCap)) {
-		s.mu.Unlock()
-		return core.ExecResult{}, inflightLimited()
-	}
-	s.execs[id] = p
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.execs, id)
-		s.release(p)
-		s.mu.Unlock()
-	}()
+	defer s.finish(ctx, id, p)
 	if err := s.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Exec{Exec: req.Exec}}); err != nil {
 		if errors.Is(err, errClosed) {
 			return core.ExecResult{}, kelso.New(problem.BrokerUnavailable, "the broker disconnected")
@@ -225,8 +264,9 @@ func (s *session) onResult(r *brokerv1.ExecResult) error {
 	p.result = r
 	maxr := s.h.cfg.MaxResponse
 	size := bodySize(r, maxr)
+	inline := uint64(len(r.GetMcp().GetResult())) // an answer inside the result itself, at most a frame
 	if size > maxr || s.assembling+tunnelwire.Counted(size) > tunnelwire.Window(maxr) ||
-		!s.h.responses.take(s.wsp, tunnelwire.Counted(size)) {
+		!s.h.responses.take(s.wsp, p.memory, p.counts(max(size, inline))) {
 		// Too large to assemble, beyond the session's window of bodies in transit (a broker that keeps to
 		// Welcome.max_response_body never sends one past it), or more than its workspace's part of the gateway's used-up
 		// response memory (shares.go): this execution alone fails, with response_too_large; its chunks are dropped as
@@ -247,7 +287,9 @@ func (s *session) onResult(r *brokerv1.ExecResult) error {
 			Receipt: r.GetReceipt()}})
 		return nil
 	}
+	p.memory = p.counts(max(size, inline))
 	if size == 0 {
+		p.whole = true
 		deliver(p, core.ExecResult{Result: r})
 		return nil
 	}
@@ -260,8 +302,26 @@ func (s *session) onResult(r *brokerv1.ExecResult) error {
 // longer awaited.
 func (s *session) release(p *pending) {
 	s.assembling -= p.held
-	s.h.responses.give(s.wsp, p.held)
 	p.held = 0
+}
+
+// finish ends the execution of id. A body that arrived whole is now its caller's, and stays counted until the request it
+// was for has been answered.
+func (s *session) finish(ctx context.Context, id string, p *pending) {
+	s.mu.Lock()
+	delete(s.execs, id)
+	delete(s.uploads, id)
+	s.release(p)
+	n, whole := p.memory, p.whole
+	s.mu.Unlock()
+	give := func() { s.h.responses.give(s.wsp, n) }
+	switch {
+	case n == 0:
+	case whole:
+		core.UntilAnswered(ctx, give)
+	default:
+		give()
+	}
 }
 
 // onBody appends a response body chunk; chunks must arrive in order and add up to the announced size.
@@ -297,6 +357,7 @@ func (s *session) onBody(b *brokerv1.ExecBody) error {
 			deliver(p, unknownOutcome(b.GetExecId()))
 			return errors.New("tunnelhub: response body shorter than announced")
 		}
+		p.whole = true
 		if m := p.result.GetMcp(); m.GetResultSize() > 0 {
 			// An MCP answer that followed in chunks: it is the result's again, as if it had come inline.
 			p.result.Mcp = &brokerv1.McpResult{Result: p.body}

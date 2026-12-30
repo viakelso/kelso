@@ -24,7 +24,8 @@ import (
 // the op runtime), and the approval is finished with the outcome. The result is kept in Results for the
 // requester's wait.
 func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (CallResponse, error) {
-	ctx = audit.OneLimit(ctx) // not the limit of the request that decided it
+	ctx, end := core.HoldAnswers(audit.OneLimit(ctx), core.APICopies) // neither the limit nor the answers of the request that decided it
+	defer end()                                                       // the result kept then counts in Results
 	cl, err := p.cfg.Approvals.Claim(ctx, wsp, id)
 	if err != nil {
 		return CallResponse{}, err
@@ -219,8 +220,11 @@ func (r *run) dhFor(def core.OpDef, input json.RawMessage) []byte {
 }
 
 // Results keeps the outcome of approved calls for the requester's wait (GET /v1/approvals/{id}/wait) for a short
-// time, in memory. It is the only place the gateway holds an op output after the response, it is bounded, and an
-// entry is handed out to the requesting principal only (the leaf of the requester chain; the caller checks it).
+// time, in memory. It is the only place the gateway holds an op output after the response, and an entry is handed out to
+// the requesting principal only (the leaf of the requester chain; the caller checks it). It is bounded in number and in
+// size, and several workspaces have fair parts of both: what is dropped for a new result is an older one of the workspace
+// that has more than its part, whose requester then learns the outcome only. That can be a workspace's only result just when
+// there are more workspaces with results than places.
 type Results struct {
 	// taints raises a reader's session when the result reaches another work session than the call's (For); the
 	// pipeline sets it from Config.Taints.
@@ -229,7 +233,10 @@ type Results struct {
 	ttl     time.Duration
 	max     int
 	clock   core.Clock
-	entries map[resultKey]resultEntry
+	entries map[resultKey]*resultEntry
+	size    int64 // of all entries, in bytes, and of all being read
+	held    core.Parts
+	reading core.Parts
 }
 
 type resultKey struct {
@@ -242,7 +249,11 @@ type resultEntry struct {
 	err  error
 	read bool // the call was a read (For)
 	at   time.Time
+	size int64
 }
+
+// ResultBytes is the memory for the results kept, in bytes, and again that for the copies made while they are read.
+const ResultBytes = 64 << 20
 
 // DefaultResultTTL is how long a result waits for its requester.
 const DefaultResultTTL = 10 * time.Minute
@@ -258,44 +269,110 @@ func NewResults(clock core.Clock, ttl time.Duration, maxEntries int) *Results {
 	if maxEntries <= 0 {
 		maxEntries = 1000
 	}
-	return &Results{ttl: ttl, max: maxEntries, clock: clock, entries: map[resultKey]resultEntry{}}
+	return &Results{ttl: ttl, max: maxEntries, clock: clock, entries: map[resultKey]*resultEntry{},
+		size: ResultBytes}
 }
 
 func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, resp CallResponse, err error, read bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.clock.Now()
+	now, key := s.clock.Now(), resultKey{wsp, id}
 	for k, e := range s.entries {
-		if now.Sub(e.at) > s.ttl {
-			delete(s.entries, k)
+		if k == key || now.Sub(e.at) > s.ttl {
+			s.drop(k)
 		}
 	}
 	if len(s.entries) >= s.max {
-		var oldest resultKey
-		var at time.Time
-		for k, e := range s.entries {
-			if at.IsZero() || e.at.Before(at) {
-				oldest, at = k, e.at
+		count := map[core.WorkspaceID]int{}
+		most := wsp
+		for k := range s.entries {
+			if count[k.wsp]++; count[k.wsp] > count[most] {
+				most = k.wsp
 			}
 		}
-		delete(s.entries, oldest)
+		s.dropOldest(most)
 	}
-	s.entries[resultKey{wsp, id}] = resultEntry{resp: resp, err: err, read: read, at: now}
+	e := &resultEntry{resp: resp, err: err, read: read, at: now, size: resultSize(resp)}
+	for !s.held.Take(wsp, e.size, s.size) && s.dropOldest(wsp) { // one that holds nothing has room
+	}
+	s.entries[key] = e
+}
+
+// dropOldest drops the oldest result of wsp, with s.mu held, and reports whether there was one.
+func (s *Results) dropOldest(wsp core.WorkspaceID) bool {
+	var oldest resultKey
+	var at time.Time
+	for k, e := range s.entries {
+		if k.wsp == wsp && (at.IsZero() || e.at.Before(at)) {
+			oldest, at = k, e.at
+		}
+	}
+	if at.IsZero() {
+		return false
+	}
+	s.drop(oldest)
+	return true
+}
+
+// drop forgets the result k, with s.mu held.
+func (s *Results) drop(k resultKey) {
+	e := s.entries[k]
+	delete(s.entries, k)
+	s.held.Give(k.wsp, e.size)
+}
+
+// errReading refuses a result while its workspace is being sent as many as it has memory for. The call ran, so it says
+// what to repeat.
+func errReading() error {
+	return &kelso.Error{Code: problem.RateLimited, Sent: true, Reached: kelso.ReachedUnknown,
+		Detail: "the call ran, but the gateway is sending as many results as it has memory for; wait for the approval again, don't repeat the call"}
+}
+
+// read returns the result k for ctx's request, and forgets it when once is set. Its copies count until the request is
+// answered: many slow readers of one large result must not take all memory.
+func (s *Results) read(ctx context.Context, k resultKey, once bool) (resultEntry, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.entries[k]
+	if e == nil {
+		return resultEntry{}, false
+	}
+	if s.clock.Now().Sub(e.at) > s.ttl {
+		s.drop(k)
+		return resultEntry{}, false
+	}
+	n := core.AnswerCopies(ctx) * e.size
+	if !s.reading.Take(k.wsp, n, s.size) {
+		return resultEntry{err: errReading()}, true
+	}
+	core.UntilAnswered(ctx, func() { s.reading.Give(k.wsp, n) })
+	if once {
+		s.drop(k)
+	}
+	return *e, true
+}
+
+// resultSize is about what a result takes in memory: its content, and something for what comes with it.
+func resultSize(r CallResponse) int64 {
+	n := 1<<10 + len(r.Output)
+	if r.Internal != nil {
+		n += len(r.Internal.Result)
+	}
+	if sc := r.Screening; sc != nil {
+		n += 256 * (len(sc.Fields) + len(sc.Unscreened) + len(sc.Items))
+	}
+	return int64(n)
 }
 
 // Take returns and removes the result of an approved call. ok is false when there is none (not executed yet,
 // expired, or already taken).
 func (s *Results) Take(wsp core.WorkspaceID, id core.ApprovalID) (CallResponse, error, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	k := resultKey{wsp, id}
-	e, ok := s.entries[k]
-	if !ok || s.clock.Now().Sub(e.at) > s.ttl {
-		delete(s.entries, k)
-		return CallResponse{}, nil, false
-	}
-	delete(s.entries, k)
-	return e.resp, e.err, true
+	return s.take(context.Background(), wsp, id)
+}
+
+func (s *Results) take(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (CallResponse, error, bool) {
+	e, ok := s.read(ctx, resultKey{wsp, id}, true)
+	return e.resp, e.err, ok
 }
 
 // sameFile reports whether a fresh download descriptor's file part is the approved one: delivery, declared type,
@@ -344,19 +421,14 @@ func (s *Results) For(ctx context.Context, wsp core.WorkspaceID, p core.Principa
 	}
 	if strings.HasPrefix(a.Op, core.InternalOpPrefix) {
 		if a.MadeBy(p) && a.Session == p.Session {
-			return s.Take(wsp, a.ID)
+			return s.take(ctx, wsp, a.ID)
 		}
 		return CallResponse{}, nil, false
 	}
 	if !a.MadeBy(p) && !rootOwn(p, a.Requester.Root()) {
 		return CallResponse{}, nil, false
 	}
-	s.mu.Lock()
-	e, ok := s.entries[resultKey{wsp, a.ID}]
-	if ok && s.clock.Now().Sub(e.at) > s.ttl {
-		ok = false
-	}
-	s.mu.Unlock()
+	e, ok := s.read(ctx, resultKey{wsp, a.ID}, false)
 	if !ok {
 		return CallResponse{}, nil, false
 	}

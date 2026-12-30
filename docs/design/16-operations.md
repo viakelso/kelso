@@ -432,35 +432,63 @@ limits are fixed; together they stay below the smallest default connection pool 
 
 ### Fair parts of several workspaces
 
-Workspaces on one gateway share its database connections, its broker sessions and the memory for responses. A workspace
-alone may use all of them, up to the sizes below. Only when something is used up does each workspace get a part. None of
+Workspaces on one gateway share its database connections, its broker sessions, and the memory for responses and files. A
+workspace alone may use all of them, up to the sizes below. Only when something is used up does each workspace get a part. None of
 this is a setting: the sizes follow from the database's connection pool and `--max-response-mib`.
 
 | Shared | Size | When it is used up |
 |---|---|---|
-| connections of the database pool | the pool's | the next free one goes to the waiting workspace that holds the fewest, and among equals they take turns; this covers every transaction in a workspace, those for broker frames as well |
+| connections of each database pool | the pool's | the next free one goes to the waiting workspace that holds the fewest, and among equals they take turns; this covers every transaction in a workspace, those for broker frames as well |
 | broker sessions of a gateway process | 2048 | a new session takes the place of one of the workspace with the most, the one with the least in flight; a workspace that has as many as any other is refused, and its broker tries again |
-| file contents the gateway holds: a file's first 2 MiB while it is screened and sent, inline text, files read over MCP, uploads being staged | 64 MiB | a workspace that would be over its equal part is refused: `rate_limited`, and its client tries again. One that holds nothing always gets one file through |
-| responses on their way through the gateway | 16 times the response size, at least 320 MiB (the default); a streamed file counts 1.25 MiB | a workspace that has its equal part gets no new call through: `rate_limited`, before anything is sent |
+| file contents the gateway holds: a file's first 2 MiB while it is screened and sent (twice for text), inline text (three times, six over MCP), files read over MCP (six times), uploads being staged | 64 MiB | a workspace that would be over its equal part is refused: `rate_limited`, and its client tries again. One that holds nothing always gets one file through |
+| responses on their way through the gateway | 16 times the response size, at least 320 MiB (the default); an answer counts three times, over MCP six times; a streamed file counts 1.25 MiB | a workspace that has its equal part gets no new call through: `rate_limited`, before anything is sent |
+| results of approved calls, kept up to 15 minutes for whoever asked | 64 MiB, and 10000 results | the oldest results of a workspace over its part are dropped, but not its latest, except when all 10000 places are taken by as many workspaces: then one of them loses its only one. Who asked then learns that the call ran, not what it returned |
+| such results being read, each counted three times, over MCP six times | 64 MiB | a workspace over its part can't read another one until a reader is done: `rate_limited`, which says that the call ran and only the wait is to be repeated |
 
 - The size of an answer is known only after the call ran. So calls that were already sent may take the memory to twice
   that size. Beyond it, an answer over its workspace's part is given up alone: its caller gets `unknown_outcome` with the
   refusal `response_too_large`, for a read as well, and a write is settled when its receipt is reconciled.
+- **A call counts 64 KiB before it is sent,** three or six times like any answer, and then what its answer has. So answers
+  up to that size are never given up, and still can't pile up past the memory. By default about 1700 calls over the API or
+  850 over MCP can wait for their answers at once. One broker gets at most as many calls and downloads at a time as it says
+  (`max_inflight`, 32 by default), and never more than 1024: also if it says more, or nothing.
 - **What a gateway can take at most** for responses being received: with one workspace twice the size above, 640 MiB by
   default. With several it is more, since each may fill its own part beside what the others already hold: the second up
   to a half of that, the third a third, and so on. By default that is 960 MiB with two workspaces, about 1.3 GiB with four
-  and 1.7 GiB with eight. It is a ceiling and nothing is reserved. One broker session takes at most twice the response
-  size (40 MiB by default) and 1.25 MiB for each file streamed at that moment, so a gateway with a few brokers stays far
-  below it. Not counted: answers up to 64 KiB, an answer that is complete and being screened or written to its client,
-  and a file that has arrived and waits for a slow client. On a host with little memory, lower the brokers'
-  `max_inflight` and the response size; a response size below the default doesn't lower the ceiling.
+  and 1.7 GiB with eight. Beyond it only the first answer of a workspace gets in that holds nothing else, however large.
+  Over one broker session answers of at most twice the response size (40 MiB by default) are arriving at once. The memory
+  for files and the two for results of approved calls come on top, by the same rule for several workspaces: 64 MiB each
+  with one, 96 MiB with two, and one file or result of each workspace beyond that where it is larger than its part. On a
+  host with little memory, lower the brokers' `max_inflight` and the response size; a response size below the default
+  doesn't lower the ceiling.
+- **An example:** the basic budget of a gateway with the defaults is 320 MiB for responses and three times 64 MiB, together
+  512 MiB. That is where it begins to refuse, not the ceiling: with two workspaces, large answers of calls already sent can
+  bring what is counted to about 1.2 GiB (960 MiB and three times 96 MiB). Nor is it the size of the process: garbage that
+  isn't collected yet can take as much again. So a machine with 4 GiB should have about 2.5 GiB free for such a gateway,
+  beside the database and everything else that runs there, and about 1.7 GiB with one workspace.
+- **An agent that is told to wait** (`rate_limited` with `retry_after`) should repeat its calls one after the other, not
+  all at once: together they would use up the workspace's part again.
+- **What an answer counts:** more than its size, because copies are made of it: the screened one, and those in the
+  response as it is written. Over MCP a result is in the response twice, as text and as structured content. Three and six
+  times its size are what was measured when the first byte is written (2.3 and 5.6 times), rounded up; 5.1 times for a
+  file read over MCP. While a response is put together it can need up to about twice that for a moment, which is not
+  counted.
+- **How long a response counts:** an answer until the request it was for has been answered, so also while it is screened
+  and while a slow client takes it, until the client is given up ([above](#request-limits)). Several answers for one
+  request count together until then. Work that belongs to no request, such as a poll of a watch, counts once and until its
+  answer arrived. A streamed file counts until its last byte was passed on or it is closed, though the broker may be done
+  with it long before.
 - A session that gives up its place ends as one does in a restart: its broker connects again, and is refused while its
   workspace has its part.
-- **Before a second workspace can be active** on a gateway, two things listed here as open must be closed: what is not
-  counted for a slow client, and the identity side's connections.
 - A part is a workspace's, not an owner's: whoever has many workspaces has many parts.
-- Not shared out: the identity side's database connections (sign-ins, refreshes and broker joins look up workspaces
-  there), processor time, connections of clients, and request bodies (a limit of their own, above).
+- The identity side has a pool of its own, with the same turns. Work for a workspace waits in that workspace's line. What
+  runs before a workspace is known can't: the lookup of a credential's workspace waits in a line for that kind of
+  credential, the lookup of a web session in one of its own, and a sign-in in one for everything else. So the refreshes
+  and the web sessions of a busy workspace hold up neither a sign-in nor the use of a code. They can hold up the same
+  lookups of another workspace, each of which is the read of one row. So can a stranger who has no workspace, with
+  made-up refresh tokens or cookies, because the lookup is what tells whether they are real; one that hasn't even the
+  form of a real one is refused before it.
+- Not shared out: processor time, connections of clients, and request bodies (a limit of their own, above).
 
 ## Refresh retries
 
