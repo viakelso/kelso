@@ -79,6 +79,9 @@ This will be the first public release. **There is no upgrade path from an instal
   the broker" for good: the broker says that it has no such connection, the gateway stops asking, and
   `deleted_at_broker` on the connection says so. If the record comes back, as from a restored store, the broker is told
   again. Both need this version; until the broker is updated, the gateway goes on asking.
+- When a broker comes back with a store from a backup, a disabling or removal since that backup is owed again,
+  and an edit on the host doesn't enable the connection before the broker has confirmed it. The audit log says
+  `broker.store_restored`.
 - An event's id is made only of what the event always shows. The ids of Mattermost's reaction events therefore change
   with this version: one that was read before the update can arrive once more under its new id. Two reactions to one post
   within the same millisecond are now one event. A subscription without content names `left_involvement` in `changes` for

@@ -88,9 +88,28 @@ ORDER BY c.id LIMIT @lim;
 
 -- name: ConnectionStopConfirmed :execrows
 -- The broker made the gateway's disabling stop, read before it was proposed: from here on an enabling on its host counts,
--- unless the gateway has disabled the connection again since. No row when that was confirmed before.
-UPDATE connections SET stops_confirmed = least(@stop::bigint, stops)
-WHERE workspace_id = @workspace_id AND id = @id AND broker_id = @broker_id::text AND stops_confirmed < least(@stop::bigint, stops);
+-- unless the gateway has disabled the connection again since. No row when that was confirmed before, or by a run of the
+-- broker before the one the gateway knows: the store may have been restored since. run and revision are the outcome's place.
+UPDATE connections SET stops_confirmed = least(@stop::bigint, stops), confirmed_stop = least(@stop::bigint, stops),
+                       confirmed_run = @run::bigint, confirmed_revision = @revision::bigint
+WHERE workspace_id = @workspace_id AND id = @id AND broker_id = @broker_id::text AND stops_confirmed < least(@stop::bigint, stops)
+  AND (@run::bigint = 0 OR @run::bigint >= record_run);
+
+-- name: ConnectionsStopLost :many
+-- The connections whose last stop a broker confirmed in an earlier run than @run, at a later place than the one its store
+-- started that run from: the store was restored from before the stop. One that is active here was enabled since.
+SELECT id FROM connections
+WHERE workspace_id = @workspace_id AND broker_id = @broker_id::text AND status IN ('disabled', 'removed')
+  AND stops_confirmed = stops AND confirmed_stop = stops AND confirmed_run > 0 AND confirmed_run < @run::bigint
+  AND confirmed_revision > @started::bigint;
+
+-- name: ConnectionsStopAgain :execrows
+-- Stops those of ConnectionsStopLost again, which the caller has locked. By a new number: a late confirmation of the old
+-- stop doesn't count, and nothing kept holds it back (KeptHoldsStop), since that was ended before the old one was confirmed.
+UPDATE connections SET stops = stops + 1, updated_at = @now
+WHERE workspace_id = @workspace_id AND broker_id = @broker_id::text AND status IN ('disabled', 'removed')
+  AND stops_confirmed = stops AND confirmed_stop = stops AND confirmed_run > 0 AND confirmed_run < @run::bigint
+  AND confirmed_revision > @started::bigint;
 
 -- name: ConnectionDeletedAtBroker :exec
 -- The connection's broker has no such connection, as of that place in its order. That confirms no stop: a restored store or

@@ -157,6 +157,13 @@ The design:
 | Broker store | an export sealed to a recovery key (later) | per broker host; or re-connect credentials instead |
 | Audit integrity | checkpoints + witness cosignatures (R3) | a restored database must verify against the last cosigned checkpoint; if it doesn't (restore from an older backup), the gateway starts in **read-only audit-gap mode** until an admin acknowledges the gap with step-up, which is logged (later, after the witnesses) |
 
+**A broker's store from a backup** is older than what the gateway knows. When the broker connects, the gateway by itself has
+it disable again every connection that was disabled or removed since the backup
+([06](06-broker-protocol-and-grants.md#change-proposals)). If you enable a connection in the restored store before the
+broker has connected, it stays disabled: enable it once more when its page no longer says that the broker hasn't disabled
+it. Connect a restored broker before you change anything in its store: after many changes and a restart without a
+connection, the gateway can't tell that the store was restored.
+
 Later, a single gateway backup command produces the dump and the sealed keyring together; restore drills (R3) are
 part of the release checklist for the compose stack: a test restores a backup into a fresh stack and runs the
 conformance suite. Until then no backup or restore runs in the tests, and **the commands below have not been run

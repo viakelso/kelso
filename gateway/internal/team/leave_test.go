@@ -133,6 +133,9 @@ func TestRemoveRunsTheLeaveProcedure(t *testing.T) {
 	if rec, ok := got[string(personal)]; !ok || rec.Status != brokerlocal.StatusDisabled || len(got) != 1 {
 		t.Fatalf("narrowed at the broker: %+v", got)
 	}
+	if !e.scalar(`SELECT stops = 1 AND confirmed_stop = stops AND confirmed_run = 1 AND confirmed_revision = 1 FROM connections WHERE id = $1`, string(personal)).(bool) {
+		t.Error("the stop is confirmed without the broker's place")
+	}
 	checks := map[string]string{
 		"family": `SELECT count(*) FROM token_families WHERE id = '` + fam + `' AND revoked_at IS NULL`,
 		"agent":  `SELECT count(*) FROM agents WHERE id = '` + agent + `' AND status = 'active'`,

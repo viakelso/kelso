@@ -994,6 +994,23 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
     of the deletion. An unconfirmed disabling is then owed as before: the broker is sent it, and until it has made it no edit
     on its host enables the connection. A deletion doesn't count as a write, so a record from the same place is from before it.
   - **A broker before this** answers `invalid_object` or an empty record. The gateway then goes on asking, ever later.
+- **A store from before a disabling.** A confirmed disabling is owed again when the broker comes back with a store that was
+  restored from a backup older than it.
+  - **How the gateway sees it.** It keeps the place of the outcome that confirmed the disabling. The count of writes in a
+    store only goes back by a restore, so a store that starts a later run before that place is from before the disabling.
+    Where it starts is told by the whole report: its `record_revision` or, if lower, the write before the first of its
+    changes. That is decided before any of the report is stored, for every report of the run.
+  - **What follows.** Every disabled or removed connection of the broker whose disabling is lost gets a new one, all in the
+    transaction of the report, and the restore is audited as `broker.store_restored` with their number. An edit on the
+    host doesn't enable the connection before the broker has confirmed that. A connection that was enabled on the host
+    since the disabling is left alone.
+  - **What is no restore.** A new run alone, changes that weren't reported yet, and a disabling whose place isn't known,
+    because a gateway from before this confirmed it. A confirmation from a run before the one the gateway has heard from
+    doesn't count: the disabling stays owed.
+  - **An enabling in the restored store** before its first report looks like any other edit there. The connection stays
+    disabled, and the operator enables it once more after the broker has confirmed.
+  - **Limit.** A restore isn't seen if the restored store passes the place before the gateway hears of its first writes: it
+    was edited while it couldn't reach the gateway, and then restarted, or more changes piled up than the broker keeps.
 - **Enabling** is a change on the broker's host. It enables the connection at the gateway, audited as
   `connection.enabled_at_broker`, unless a disabling waits for its confirmation. Then the connection stays disabled
   (`connection.kept_disabled`, once per disabling), the broker is sent the disabling, and the operator enables the

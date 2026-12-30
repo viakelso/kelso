@@ -1164,3 +1164,136 @@ func TestAnOlderGatewayEndsADeletion(t *testing.T) {
 		})
 	}
 }
+
+// confirmAt has the broker's run 1 make the gateway's last disabling as that write.
+func (w *recordWorld) confirmAt(stop, revision int64) {
+	w.t.Helper()
+	if err := w.st.BrokerDisabled(w.ctx, w.wsp, w.brk, w.con, core.Disabled{Stop: stop, Object: w.edited(disabled), Place: core.PlaceOf(1, revision)}); err != nil {
+		w.t.Fatal(err)
+	}
+	w.last = max(w.last, revision)
+}
+
+func (w *recordWorld) count(event string) (n int) {
+	for _, e := range w.events() {
+		if e == event {
+			n++
+		}
+	}
+	return n
+}
+
+// A stop is owed again, once, when the broker comes back with a store from before it, whatever its first report brings. An
+// edit on the host doesn't enable the connection before the broker has confirmed that.
+func TestAStoreFromBeforeAStopIsStoppedAgain(t *testing.T) {
+	for _, status := range []string{"disabled", "removed"} {
+		for name, back := range map[string]func(w *recordWorld, narrow []byte){
+			"its digest": func(w *recordWorld, _ []byte) { w.restored(w.last-1, holds(w.con, w.original)) },
+			"an edit":    func(w *recordWorld, narrow []byte) { w.restored(w.last, change("applied_locally", w.con, narrow)) },
+			"another connection's edit first": func(w *recordWorld, narrow []byte) {
+				r := change("applied_locally", w.con, narrow)
+				other := &brokerv1.ChangeOutcome{Kind: brokerv1.ChangeProposal_CREDENTIAL, Status: "applied_locally", Id: ids.New(ids.PrefixConnection)}
+				r.Changes = append([]*brokerv1.ChangeOutcome{other}, r.Changes...)
+				w.restored(w.last+1, r)
+			},
+		} {
+			t.Run(status+", "+name, func(t *testing.T) {
+				w := newRecordWorld(t)
+				w.report(holds(w.con, w.original))
+				if status == "disabled" {
+					w.stop()
+				} else {
+					w.q(w.end)
+				}
+				stop := w.row().Stops
+				w.confirmAt(stop, w.last+1)
+				if routing.StopOwed(w.row()) {
+					t.Fatal("not confirmed")
+				}
+				back(w, w.edited(narrower))
+				w.wantOwed(status)
+				if c := w.row(); c.Stops != stop+1 {
+					t.Errorf("stop %d after %d", c.Stops, stop)
+				}
+				w.confirmAt(stop, w.last) // late, of the old stop
+				w.wantOwed(status)
+				if w.count(routing.EventStoreRestored) != 1 || w.count(routing.EventEnabledAtBroker) != 0 {
+					t.Errorf("entries %v", w.events())
+				}
+				w.restored(w.last+2, holds(w.con, w.edited(narrower)))
+				if err := w.st.BrokerDisabled(w.ctx, w.wsp, w.brk, w.con, core.Disabled{Stop: stop + 1, Object: w.edited(disabled), Place: core.PlaceOf(2, w.last+3)}); err != nil {
+					t.Fatal(err)
+				}
+				w.restored(w.last+3, holds(w.con, w.edited(disabled)))
+				if c := w.row(); c.Stops != stop+1 || routing.StopOwed(c) || !routing.DisabledAtBroker(c) || w.count(routing.EventStoreRestored) != 1 {
+					t.Errorf("once confirmed: stop %d, owed %v, entries %v", c.Stops, routing.StopOwed(c), w.events())
+				}
+			})
+		}
+	}
+}
+
+// A new run of the broker is no restore: neither what it reports first, nor a refusal, which names the last write and made
+// none, nor a stop whose place isn't known makes a new stop. An enabling the host made while the broker was away counts.
+func TestARestartStopsNothingAgain(t *testing.T) {
+	refused := &brokerv1.ChangeOutcome{Kind: brokerv1.ChangeProposal_NARROW, Status: "refused", Code: "connection_unknown", Id: "con_x"}
+	for name, c := range map[string]struct {
+		confirm func(w *recordWorld)
+		back    func(w *recordWorld)
+		status  string
+	}{
+		"the same store": {nil, func(w *recordWorld) { w.restored(w.last, holds(w.con, w.edited(disabled))) }, "disabled"},
+		"a refusal": {nil, func(w *recordWorld) {
+			r := holds(w.con, w.edited(disabled))
+			refused.RecordRevision = w.last
+			r.Changes = []*brokerv1.ChangeOutcome{refused}
+			w.restored(w.last, r)
+		}, "disabled"},
+		"an edit not reported yet": {nil, func(w *recordWorld) {
+			w.restored(w.last+1, change("applied_locally", w.con, w.edited(func(r *brokerlocal.ConnectionRecord) { disabled(r); narrower(r) })))
+		}, "disabled"},
+		"an enabling not reported yet": {nil, func(w *recordWorld) { w.restored(w.last+1, change("applied_locally", w.con, w.original)) }, "active"},
+		"no place, an empty store":     {(*recordWorld).confirm, func(w *recordWorld) { w.restored(1, &brokerv1.StateReport{}) }, "disabled"},
+		"no place, an early store":     {(*recordWorld).confirm, func(w *recordWorld) { w.restored(1, holds(w.con, w.edited(disabled))) }, "disabled"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRecordWorld(t)
+			w.report(holds(w.con, w.original))
+			w.stop()
+			if c.confirm != nil {
+				c.confirm(w)
+			} else {
+				w.confirmAt(1, w.last+1)
+			}
+			c.back(w)
+			if r := w.row(); r.Stops != 1 || routing.StopOwed(r) || r.Status != c.status || w.count(routing.EventStoreRestored) != 0 {
+				t.Errorf("stop %d, owed %v, status %s, entries %v", r.Stops, routing.StopOwed(r), r.Status, w.events())
+			}
+		})
+	}
+}
+
+// The confirmation of a stop comes late, from a run before the one the gateway has heard from: the store may be from
+// before it, so the stop stays owed.
+func TestAConfirmationOfAnEarlierRunDoesNotCount(t *testing.T) {
+	w := newRecordWorld(t)
+	w.report(holds(w.con, w.original))
+	w.stop()
+	w.restored(1, holds(w.con, w.original))
+	w.confirmAt(1, w.last+1)
+	w.wantOwed("disabled")
+}
+
+// The host had enabled the connection since the stop. A store from before both doesn't bring the stop back.
+func TestAStoreFromBeforeAnEnablingStopsNothing(t *testing.T) {
+	w := newRecordWorld(t)
+	w.report(holds(w.con, w.original))
+	w.stop()
+	w.confirmAt(1, w.last+1)
+	w.report(change("applied_locally", w.con, w.original))
+	w.wantStatus("after the enabling", "active")
+	w.restored(1, holds(w.con, w.original))
+	if c := w.row(); c.Status != "active" || c.Stops != 1 || routing.StopOwed(c) || w.count(routing.EventStoreRestored) != 0 {
+		t.Errorf("status %s, stop %d, owed %v, entries %v", c.Status, c.Stops, routing.StopOwed(c), w.events())
+	}
+}

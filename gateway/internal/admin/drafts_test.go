@@ -203,8 +203,8 @@ func TestTellBrokerOfAnotherWorkspace(t *testing.T) {
 	if !elsewhere.TellBroker(w.ctx, w.wsp, core.ConnectionID(c.Id)) || w.broker.records[c.Id].Status != brokerlocal.StatusDisabled {
 		t.Fatalf("at the broker: %s", w.broker.records[c.Id].Status)
 	}
-	if got := w.connection(c.Id); got.StopsConfirmed != got.Stops {
-		t.Fatalf("confirmed %d of %d", got.StopsConfirmed, got.Stops)
+	if got := w.connection(c.Id); got.StopsConfirmed != got.Stops || got.ConfirmedStop != got.Stops || got.ConfirmedRun != got.RecordRun || got.ConfirmedRevision != got.RecordRevision {
+		t.Fatalf("confirmed %d of %d, at run %d, revision %d", got.StopsConfirmed, got.Stops, got.ConfirmedRun, got.ConfirmedRevision)
 	}
 	if es := w.events(); es[len(es)-1] != "connection.disabled_at_broker" {
 		t.Fatalf("audited %v", es)

@@ -485,8 +485,9 @@ type Querier interface {
 	// Returns the number of this disabling. A removed one stays removed: this stop only tells its broker at once.
 	ConnectionStop(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
 	// The broker made the gateway's disabling stop, read before it was proposed: from here on an enabling on its host counts,
-	// unless the gateway has disabled the connection again since. No row when that was confirmed before.
-	ConnectionStopConfirmed(ctx context.Context, stop int64, workspaceID string, iD string, brokerID string) (int64, error)
+	// unless the gateway has disabled the connection again since. No row when that was confirmed before, or by a run of the
+	// broker before the one the gateway knows: the store may have been restored since. run and revision are the outcome's place.
+	ConnectionStopConfirmed(ctx context.Context, arg ConnectionStopConfirmedParams) (int64, error)
 	ConnectionStopNoted(ctx context.Context, workspaceID string, iD string) error
 	// Per connection (every one, or @connection_id's alone): its sources by state, the latest batch any of them
 	// delivered, since when one has failed and why, and its watches, active and paused (paused by policy counted apart:
@@ -502,6 +503,12 @@ type Querier interface {
 	// (KeptHoldsStop). In pages by id
 	// (@after), and only of @brokers, those that can be told: however many wait for another broker, they hide none of these.
 	ConnectionsOwed(ctx context.Context, arg ConnectionsOwedParams) ([]ConnectionsOwedRow, error)
+	// Stops those of ConnectionsStopLost again, which the caller has locked. By a new number: a late confirmation of the old
+	// stop doesn't count, and nothing kept holds it back (KeptHoldsStop), since that was ended before the old one was confirmed.
+	ConnectionsStopAgain(ctx context.Context, arg ConnectionsStopAgainParams) (int64, error)
+	// The connections whose last stop a broker confirmed in an earlier run than @run, at a later place than the one its store
+	// started that run from: the store was restored from before the stop. One that is active here was enabled since.
+	ConnectionsStopLost(ctx context.Context, workspaceID string, brokerID string, run int64, started int64) ([]string, error)
 	// approved → consumed, once, recording the family issued for it.
 	ConsumeDeviceAuthorization(ctx context.Context, arg ConsumeDeviceAuthorizationParams) (DeviceAuthorization, error)
 	ConsumeEnrolCode(ctx context.Context, now time.Time, workspaceID string, secretHash []byte) (EnrolCode, error)

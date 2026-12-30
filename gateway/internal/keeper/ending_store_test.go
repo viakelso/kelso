@@ -188,7 +188,7 @@ func (w *dbWorld) gatewaysOn(n int, s keeper.Items) *gateways {
 				g.told++
 				g.mu.Unlock()
 				return w.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
-					_, err := q.ConnectionStopConfirmed(ctx, 1, string(wsp), string(con), w.brk)
+					_, err := q.ConnectionStopConfirmed(ctx, store.ConnectionStopConfirmedParams{Stop: 1, WorkspaceID: string(wsp), ID: string(con), BrokerID: w.brk})
 					return err
 				}) == nil
 			},
