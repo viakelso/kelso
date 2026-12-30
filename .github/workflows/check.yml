@@ -2,8 +2,8 @@
 # parallel jobs: a hosted runner has 4 CPUs, and all of check at once on it starves the end-to-end tests, which bound
 # delivery and page actions in wall time. scripts/ci-guard.mjs (make ci-guard) fails when the jobs leave a part out.
 # The one check to require is `gate`; the names of the other jobs change with the shards.
-# A draft pull request runs only the cheap jobs, leaks and lint; the others are skipped, so its gate fails. Everything
-# runs once it is marked ready for review.
+# A draft pull request runs only the cheap jobs, leaks and lint; the others are skipped, and its last job has another name
+# than `gate`, so the required check is missing. Everything runs once it is marked ready for review.
 # Actions are pinned by commit; the tag is in the comment.
 name: check
 
@@ -205,8 +205,11 @@ jobs:
   # The one result to require for a merge. It runs whatever happened to the jobs it needs and passes only when every one
   # of them succeeded: GitHub counts a skipped job as passed, also a required one. In a cancelled run it ends as
   # cancelled, which doesn't pass either; with always() that run would wait for a runner first, and the newer run for it.
+  # On a draft it reports leaks and lint under another name: a `gate` that passed, or was skipped, would let the pull
+  # request be merged between "ready for review" and the start of the full run, which tests the same commit.
   gate:
     if: ${{ !cancelled() }}
+    name: "${{ github.event.pull_request.draft && 'draft: full checks not run' || 'gate' }}"
     needs: [generate, lint, analysis, go, stack, web-static, web-e2e, leaks]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -217,6 +220,10 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           DRAFT: ${{ github.event.pull_request.draft }}
         run: |
-          if [[ $DRAFT == true ]]; then echo "::notice::A draft runs only leaks and lint. Mark it ready for review to run the rest."; fi
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          jq -e 'length > 0 and all(.[]; .result == "success")' <<<"$NEEDS"
+          if [[ $DRAFT == true ]]; then
+            echo "::notice::A draft runs only leaks and lint. Mark it ready for review to run the rest."
+            jq -e '.leaks.result == "success" and .lint.result == "success"' <<<"$NEEDS"
+          else
+            jq -e 'length > 0 and all(.[]; .result == "success")' <<<"$NEEDS"
+          fi
