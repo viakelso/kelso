@@ -202,9 +202,10 @@ source-record = {
 - **Renewal.** The gateway renews each live source hourly with a `SourceRenew` (the source id and a new `exp`). It
   is not signed: it travels in the mutually authenticated tunnel session, which only the gateway the broker joined
   can hold, and it can only move `exp`, clamped to 24 hours after the broker receives it. The broker persists the
-  clamped `exp` before applying it, so a restarted broker keeps it. The source digest leaves `exp` out (it hashes
-  the record with `exp` set to 0), so renewals move no state digest and log no change. A gateway that disappears
-  leaves no poller behind for longer than a day.
+  clamped `exp` before applying it, so a restarted broker keeps it. It clamps the `exp` of a proposal too, and its
+  outcome (`clipped`) brings the record it stored, whose `exp` the gateway takes. The source digest leaves `exp` out
+  (it hashes the record with `exp` set to 0), so renewals move no state digest and log no change. A gateway that
+  disappears leaves no poller behind for longer than a day.
 - **No grant per poll.** A grant lives at most 60 s ([06](06-broker-protocol-and-grants.md#grant-format)), which
   doesn't fit a standing poll. The source record is the standing authority, bounded by the ceiling, the manifest's
   poll spec and its own `exp`. Each poll still runs verification steps 5–12 (connection, ceiling, manifest route,

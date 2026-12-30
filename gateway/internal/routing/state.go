@@ -204,8 +204,8 @@ func (s *State) brokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 		at := core.PlaceOf(run, r.GetRecordRevision())
 		kept := map[string]string{} // the connections active on the host that stay disabled here, with their labels
 		for _, c := range r.GetChanges() {
-			if c.GetKind() == brokerv1.ChangeProposal_SETTINGS || len(c.GetObject()) == 0 {
-				continue
+			if c.GetKind() == brokerv1.ChangeProposal_SETTINGS || c.GetKind() == brokerv1.ChangeProposal_SOURCE || len(c.GetObject()) == 0 {
+				continue // no connection record: who proposed a source stores what the broker made of it (events.Sources)
 			}
 			rec, err := brokerlocal.DecodeRecord(c.GetObject())
 			if err != nil || ids.Check(ids.PrefixConnection, rec.ID) != nil {
