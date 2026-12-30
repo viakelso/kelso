@@ -27,12 +27,15 @@ off taint by waiting. That reason speaks against a **clean** session, not agains
    from it for another resource, in a session that the grant itself started.
 2. **The new session starts where the old one was:** with its taint and its confidentiality mark. Pseudonyms and withheld
    items stay behind, so the new session is not a child of the old one. The old session names the new one
-   (`continued_by`). It is continued once, so two renewals at once end up in one session.
+   (`continued_by`). It is continued once, so two renewals at once end up in one session. The new one is given the length
+   the old one was given, so a short session doesn't become a long one.
 3. **Both are one session for taint.** What a call that began in the old session reads is raised in the new one too, and a
    decision still made under the old one sees the taint of the new one. Access tokens issued before the change act in the
    new session until they expire.
 4. **A session that was closed stays closed.** `closed_at` tells it apart from one that ran out. The token endpoint
-   answers `invalid_grant`. Closing an earlier session of an app closes the ones it went on in.
+   answers `invalid_grant`. Closing an earlier session of an app closes the ones it went on in. A token of an ended
+   session can't be exchanged either, for the app or for an agent and whatever session is asked for, so an exchange
+   opens no way past the end.
 5. **Nobody else's session goes on.** Agents, child profiles and all others keep the limits, and a person starts their
    sessions. But the token endpoint renews nothing that every request then refuses: it answers `invalid_grant`, with the
    cause `session_ended` for a client that proved who it is.
@@ -45,12 +48,14 @@ off taint by waiting. That reason speaks against a **clean** session, not agains
 - An app stays connected as long as its grant lives: until the person or an admin ends it, or it doesn't renew for 30
   days. Until now the 7 days also ended an app that nobody remembered. What ends one now is the list of the person's
   apps, and the admin's.
-- **An automated app keeps its taint for good.** It reads under the session it writes in, and nothing cleans that session
-  any more, whereas connecting again used to. Where the protection against steering is on, its outward writes then always
+- **An automated app keeps its taint for as long as it stays connected.** It reads under the session it writes in, and
+  neither time nor the app itself gives it a clean one: an app starts no session and its token stays in its own
+  ([05](../design/05-identity-and-tokens.md#work-sessions)). Until now the end of the session led to a new sign-in, and so
+  to a clean session, after 7 days at the latest. Where the protection against steering is on, its outward writes then always
   ask, after a detector hit every write asks, and opaque writes are refused; its agents start at its taint. That is what
   the protection is for. Such an app should read with its agents and not with its own token
-  ([23](../design/23-events-and-watches.md#an-app-that-keeps-its-taint)). A person gives it a clean session by connecting
-  it again.
+  ([23](../design/23-events-and-watches.md#an-app-that-keeps-its-taint)). Only a person gives it a clean session, by
+  connecting it again.
 - A pending approval is lost when the session goes on, at the latest after 7 days. The app asks again.
 - An agent that an app starts shortly before the app's session ends has a short life, as before. The app starts another.
 - An agent that an outdated client keeps alive by renewing only now fails at the token endpoint and no longer at the

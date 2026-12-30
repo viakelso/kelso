@@ -55,6 +55,23 @@ type env struct {
 	conB   core.ConnectionID
 	jwks   *jwksServer
 	keyOf  map[string]*tokenstest.Key
+	// between, when set, runs once between the two rounds of a grant (tokens.withRefreshIDs).
+	between func()
+}
+
+// betweenRounds is a locator table that only calls env.between: a grant writes the locator between its two rounds.
+type betweenRounds struct{ e *env }
+
+func (b betweenRounds) AddLocator(context.Context, store.LocatorKind, string, ids.WorkspaceID, *time.Time) error {
+	if f := b.e.between; f != nil {
+		b.e.between = nil
+		f()
+	}
+	return nil
+}
+
+func (b betweenRounds) Locate(context.Context, store.LocatorKind, string) (ids.WorkspaceID, error) {
+	return b.e.wsp, nil
 }
 
 func setup(t *testing.T, opts ...func(*tokens.Config)) *env {
@@ -89,7 +106,7 @@ func setup(t *testing.T, opts ...func(*tokens.Config)) *env {
 		o(&cfg)
 	}
 	e.svc, err = tokens.New(cfg, tokens.Deps{Store: st, Keys: km,
-		Clock: e.clock, Audit: e.audit, StepUp: &fakes.Authenticator{}, Apps: e.reg, Children: children})
+		Clock: e.clock, Audit: e.audit, StepUp: &fakes.Authenticator{}, Apps: e.reg, Children: children, Locators: betweenRounds{e}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +189,8 @@ type client struct {
 	dpop *tokenstest.Key
 	aud  string // assertion audience; default issuer
 	// mintTaint is the kelso_session_taint mintAgent sends.
-	mintTaint string
+	mintTaint     string
+	exchangeTaint string // kelso_session_taint of other
 }
 
 func jwksOf(keys map[string]*tokenstest.Key) json.RawMessage {

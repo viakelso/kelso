@@ -1095,7 +1095,9 @@ app can do:
 - **Let the person decide.** A tainted write waits for an approval, which the app can show.
 - **Be registered as what it is.** If no model reads under the app's own token, only its code and people, then it is
   `interactive`, and the admin can say so. That is a widening and needs a step-up.
-- **Be connected again.** That is a person's act and starts a clean session. An app must not ask for it routinely.
+- **Be connected again.** That is a person's act and starts a clean session. Nothing else does: the app starts no session
+  for itself, and its token stays in its own ([05](05-identity-and-tokens.md#work-sessions)). An app must not ask for it
+  routinely.
 
 ### Audit
 

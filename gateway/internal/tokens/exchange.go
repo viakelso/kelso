@@ -112,6 +112,7 @@ func (s *Service) spendActor(ctx context.Context, q *store.Queries, wsp ids.Work
 //     DPoP-bound token can't be exchanged; for an unbound subject it is by the agent's key;
 //   - scopes, connections, ops, IP prefixes and the expiry may only narrow (refused otherwise), agents never get
 //     admin or deciding scopes, and the chain stays within MaxChainLen;
+//   - the subject's work session is open, whatever session is asked for (checkExchangeSession);
 //   - the work session follows the rules of 05 Work sessions (resolveSession).
 func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req core.TokenRequest) (core.TokenResult, error) {
 	if req.SubjectTokenType != TokenTypeAccess || req.SubjectToken == "" {
@@ -192,7 +193,8 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 			return asOAuth(err)
 		}
 		leaf := l.leaf()
-		if _, err := s.enterSession(ctx, q, l); err != nil {
+		ws, err := s.enterSession(ctx, q, l)
+		if err != nil {
 			return asOAuth(err)
 		}
 		if ok, err := tokenMatchesFamily(ctx, q, subj, l); err != nil {
@@ -227,6 +229,9 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		}
 		if disabled {
 			return asOAuth(errUserDisabled)
+		}
+		if err := s.checkExchangeSession(ctx, l, ws); err != nil {
+			return err
 		}
 		if err := s.spendActor(ctx, q, wsp, actor); err != nil {
 			return err
@@ -363,7 +368,8 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 			return asOAuth(err)
 		}
 		leaf := l.leaf()
-		if _, err := s.enterSession(ctx, q, l); err != nil {
+		ws, err := s.enterSession(ctx, q, l)
+		if err != nil {
 			return asOAuth(err)
 		}
 		if ok, err := tokenMatchesFamily(ctx, q, subj, l); err != nil {
@@ -387,6 +393,9 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		}
 		if disabled {
 			return asOAuth(errUserDisabled)
+		}
+		if err := s.checkExchangeSession(ctx, l, ws); err != nil {
+			return err
 		}
 		served := resourceScopes(aud, s.issuer)
 		scopes := reqScopes

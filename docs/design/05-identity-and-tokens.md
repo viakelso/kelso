@@ -489,6 +489,9 @@ scope taint and pseudonyms ([ADR-0017](../adr/0017-work-sessions.md)). kelso def
 - The token endpoint doesn't renew a family whose session has ended: every request with the new token would be refused. It
   answers `invalid_grant`, with `code: session_ended` and `can_pass: false` for a client that proved who it is. The
   refused refresh token stays unused.
+- It doesn't exchange a token whose session has ended either, whatever `kelso_session` asks for, and answers the same. If
+  the session can still go on ([below](#an-apps-session-goes-on)), it answers `invalid_grant` without a `code`: a renewal
+  then gives a token that can be exchanged.
 
 **Who may start or join a session.** If an agent could start a fresh session, it could launder taint: read untrusted
 content, then trade its token for a clean one and write. So:
@@ -529,7 +532,8 @@ session when the last one has ended by its TTL, or has less left than an access 
   created and the app joined. Those end at their limits, and nothing starts another one for them by itself.
 - **When:** in the renewal's transaction, after the client, the key, the grant and the user were checked. A refused
   renewal starts nothing.
-- **What goes along:** the taint and the confidentiality mark. Pseudonyms and withheld items don't, and the new session is
+- **What goes along:** the taint, the confidentiality mark and the length the old session was given (at least an access
+  token's life, at most the longest a session may have). Pseudonyms and withheld items don't, and the new session is
   not a child of the old one.
 - **One line of sessions:** the old session names the new one (`continued_by`), once. A second renewal at the same time,
   and the app's other families, get the same new session. Taint raised on the old session later (a call that was under

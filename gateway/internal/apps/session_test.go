@@ -8,8 +8,10 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/taint"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
@@ -79,7 +81,7 @@ func (c *client) mustRefresh(rt string) core.TokenResult {
 // other exchanges the app's token for a family of its own for /mcp, in the same session.
 func (c *client) other(at, session string) (core.TokenResult, error) {
 	r := c.tokenReq(core.TokenRequest{GrantType: tokens.GrantTokenExchange, SubjectToken: at,
-		SubjectTokenType: tokens.TokenTypeAccess, Resource: issuer + "/mcp", KelsoSession: session}, false)
+		SubjectTokenType: tokens.TokenTypeAccess, Resource: issuer + "/mcp", KelsoSession: session, KelsoSessionTaint: c.exchangeTaint}, false)
 	r.DPoP = c.dpop.Proof(r.Method, r.URL, tokenstest.ProofOpts{AccessToken: at, IAT: c.e.clock.Now()})
 	res, err := c.e.svc.Token(c.e.ctx, c.e.wsp, r)
 	if err == nil {
@@ -126,9 +128,7 @@ func TestAppGoesOnWhenItsSessionEndsByTime(t *testing.T) {
 			tok := c.connect(e.owner, "ops:read", nil)
 			first := e.mustVerify(tok.AccessToken).Session
 			e.raise(first, core.TaintHigh)
-			if _, err := e.db.Admin.Exec(e.ctx, `UPDATE work_sessions SET conf_max = 'private' WHERE id = $1`, string(first)); err != nil {
-				t.Fatal(err)
-			}
+			storetest.SetSessionConf(t, e.db, string(first), "private")
 			last := first
 			for range 3 {
 				created := len(e.started())
@@ -498,10 +498,15 @@ func TestJoinedSessionDoesNotGoOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mcp, err := c.other(tok.AccessToken, string(ws.ID))
+	mcp, err := c.other(tok.AccessToken, "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	p, err := e.verifyAt(mcp.AccessToken, "/mcp", "/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.SetFamilySession(t, e.db, string(p.Family), string(ws.ID))
 	e.clock.Advance(55 * time.Minute)
 	if mcp = c.mustRefresh(mcp.RefreshToken); mcp.Session != ws.ID {
 		t.Fatalf("moved to %s", mcp.Session)
@@ -510,4 +515,175 @@ func TestJoinedSessionDoesNotGoOn(t *testing.T) {
 	_, err = c.refresh(mcp.RefreshToken)
 	ended(t, err)
 	c.mustRefresh(tok.RefreshToken) // the app itself is still connected
+}
+
+// A token of an ended session buys nothing, whatever session is asked for: not for the app, nor for an agent. After a
+// close that is final; when only the time ran out, a renewal still helps, so the answer doesn't call the session ended.
+func TestNoExchangeAfterTheSessionEnded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		end   func(*env, core.SessionID)
+		final bool
+	}{
+		"closed": {func(e *env, id core.SessionID) {
+			if err := e.svc.CloseSession(e.ctx, e.web(e.owner), id); err != nil {
+				e.t.Fatal(err)
+			}
+		}, true},
+		"ended by time": {func(e *env, id core.SessionID) {
+			storetest.EndSessionAt(e.t, e.db, string(id), e.clock.Now())
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			reg := registration(tokenstest.NewES256(), core.ScopeOpsRead, core.ScopeAgentsMint)
+			c := e.register(&reg)
+			tok := c.connect(e.owner, "ops:read agents:mint", nil)
+			p := e.mustVerify(tok.AccessToken)
+			open, err := e.svc.CreateSession(e.ctx, e.web(e.owner), core.SessionRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.clock.Advance(time.Minute)
+			tc.end(e, p.Session)
+			created := len(e.started())
+			refused := func(who, session string, err error) {
+				t.Helper()
+				if tc.final {
+					ended(t, err)
+					return
+				}
+				var oe *core.OAuthError
+				if !errors.As(err, &oe) || oe.Code != "invalid_grant" || oe.Problem != "" || oe.CanPass != nil {
+					t.Errorf("%s, kelso_session %q: got %+v, want a bare invalid_grant", who, session, err)
+				}
+			}
+			for _, session := range []string{"", "new", "child", string(p.Session), string(open.ID)} {
+				_, err := c.other(tok.AccessToken, session)
+				refused("the app", session, err)
+				_, _, err = c.mintAgent(p, tok.AccessToken, session, "")
+				refused("an agent", session, err)
+			}
+			if n := len(e.started()); n != created {
+				t.Fatalf("%d sessions started", n-created)
+			}
+			if tc.final {
+				return
+			}
+			tok2 := c.mustRefresh(tok.RefreshToken)
+			for _, at := range []string{tok2.AccessToken, tok.AccessToken} { // the earlier token acts in the new session
+				if r, err := c.other(at, ""); err != nil || r.Session != tok2.Session {
+					t.Fatalf("after the renewal: in %s, not in %s: %v", r.Session, tok2.Session, err)
+				}
+				if _, _, err := c.mintAgent(p, at, "child", ""); err != nil {
+					t.Fatalf("an agent after the renewal: %v", err)
+				}
+			}
+			if err := e.svc.CloseSession(e.ctx, e.web(e.owner), tok2.Session); err != nil {
+				t.Fatal(err)
+			}
+			_, err = c.other(tok.AccessToken, "")
+			ended(t, err)
+		})
+	}
+}
+
+// A session that goes on gets the length the last one was given: a short one must not grow by a renewal.
+func TestNextSessionIsNoLonger(t *testing.T) {
+	for given, want := range map[time.Duration]time.Duration{time.Hour: time.Hour, 2 * longest: longest, time.Minute: tokenTTL} {
+		e := setup(t)
+		c := e.register(nil)
+		tok := c.connect(e.owner, "ops:read", nil)
+		storetest.EndSessionAt(t, e.db, string(tok.Session), e.clock.Now().Add(given))
+		for range 2 {
+			e.clock.Advance(idle + time.Minute)
+			tok = c.mustRefresh(tok.RefreshToken)
+			ws := e.session(tok.Session)
+			if got := ws.ExpiresAt.Sub(e.clock.Now()); got != want {
+				t.Errorf("after one of %s: %s, want %s", given, got, want)
+			}
+			e.mustVerify(tok.AccessToken)
+		}
+	}
+}
+
+// during runs grant while a transaction that ran hold, between the grant's two rounds, is still open: the second round
+// has read the state from before it, and meets its locks.
+func (e *env) during(hold func(q *store.Queries) error, grant func()) {
+	e.t.Helper()
+	held := make(chan error, 1)
+	e.between = func() {
+		ready := make(chan struct{})
+		go func() {
+			held <- e.st.WithWorkspace(e.ctx, e.wsp, func(q *store.Queries) error {
+				err := hold(q)
+				close(ready)
+				time.Sleep(300 * time.Millisecond)
+				return err
+			})
+		}()
+		<-ready
+	}
+	grant()
+	if err := <-held; err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// A starting taint asked for in an exchange reaches the session that a renewal at the same moment started.
+func TestTaintOfAnExchangeFollows(t *testing.T) {
+	e := setup(t)
+	c := e.register(nil)
+	tok := c.connect(e.owner, "ops:read", nil)
+	first := e.mustVerify(tok.AccessToken).Session
+	next := ids.New(ids.PrefixSession)
+	c.exchangeTaint = string(core.TaintHigh)
+	e.during(func(q *store.Queries) error {
+		old, err := q.LockWorkSession(e.ctx, string(e.wsp), string(first))
+		if err != nil {
+			return err
+		}
+		if _, err := q.InsertWorkSession(e.ctx, store.InsertWorkSessionParams{WorkspaceID: string(e.wsp), ID: next,
+			RootPrincipalID: old.RootPrincipalID, CreatorFamilyID: old.CreatorFamilyID, Taint: old.Taint, ConfMax: old.ConfMax,
+			CreatedAt: e.clock.Now(), ExpiresAt: e.clock.Now().Add(longest)}); err != nil {
+			return err
+		}
+		_, err = q.ContinueWorkSession(e.ctx, next, string(e.wsp), old.ID)
+		return err
+	}, func() {
+		if r, err := c.other(tok.AccessToken, ""); err != nil || r.Session != first {
+			t.Fatalf("the exchange read %s, not the session from before the renewal: %v", r.Session, err)
+		}
+	})
+	if got := e.session(core.SessionID(next)).Taint; got != "high" {
+		t.Fatalf("the next session is %s", got)
+	}
+}
+
+// A family revoked while it renews gets no session.
+func TestRevokedWhileItRenews(t *testing.T) {
+	e := setup(t)
+	c := e.register(nil)
+	tok := c.connect(e.owner, "ops:read", nil)
+	mcp, err := c.other(tok.AccessToken, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fam, err := e.verifyAt(mcp.AccessToken, "/mcp", "/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Advance(idle + time.Minute)
+	created := len(e.started())
+	e.during(func(q *store.Queries) error {
+		now, why := e.clock.Now(), "test"
+		_, err := q.RevokeTokenFamilyTree(e.ctx, &now, &why, string(e.wsp), string(fam.Family))
+		return err
+	}, func() {
+		if _, err := c.refresh(mcp.RefreshToken); oauthCode(err) != "invalid_grant" {
+			t.Fatalf("got %v", err)
+		}
+	})
+	if n := len(e.started()); n != created {
+		t.Fatal("a session was started for a revoked family")
+	}
 }

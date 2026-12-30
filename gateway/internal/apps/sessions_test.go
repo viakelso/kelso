@@ -7,17 +7,8 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
-	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 )
-
-// exchangeOwn exchanges the app's token for one of its own for /mcp, with the given kelso_session.
-func (c *client) exchangeOwn(at, session string) (core.TokenResult, error) {
-	r := c.tokenReq(core.TokenRequest{GrantType: tokens.GrantTokenExchange, SubjectToken: at,
-		SubjectTokenType: tokens.TokenTypeAccess, Resource: issuer + "/mcp", KelsoSession: session}, false)
-	r.DPoP = c.dpop.Proof(r.Method, r.URL, tokenstest.ProofOpts{AccessToken: at, IAT: c.e.clock.Now()})
-	return c.e.svc.Token(c.e.ctx, c.e.wsp, r)
-}
 
 // An app starts no session, for itself or for an agent, while no policy rule can grant it that (05 Work sessions), and
 // its own tokens stay in its own session. An agent it starts takes the state of that session along.
@@ -46,7 +37,7 @@ func TestAppStartsNoSession(t *testing.T) {
 				t.Errorf("POST /v1/sessions: %v", err)
 			}
 			for name, session := range map[string]string{"new": "new", "an agent's": string(before.Session), "a person's": string(persons.ID)} {
-				if r, err := c.exchangeOwn(tok.AccessToken, session); oauthCode(err) != "invalid_scope" {
+				if r, err := c.other(tok.AccessToken, session); oauthCode(err) != "invalid_scope" {
 					t.Errorf("the app's own token, session %s: %v %v", name, r.Session, err)
 				}
 			}
@@ -55,7 +46,7 @@ func TestAppStartsNoSession(t *testing.T) {
 			}
 
 			for _, session := range []string{"", string(p.Session)} {
-				if r, err := c.exchangeOwn(tok.AccessToken, session); err != nil || r.Session != p.Session {
+				if r, err := c.other(tok.AccessToken, session); err != nil || r.Session != p.Session {
 					t.Errorf("the app's own token, session %q: in %s, not in its own: %v", session, r.Session, err)
 				}
 			}

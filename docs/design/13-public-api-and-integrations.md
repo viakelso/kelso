@@ -188,7 +188,8 @@ write whose first one is done. So does a wait for an approved call that failed, 
 | Code | HTTP | Meaning |
 |---|---|---|
 | `invalid_input` | 400 | schema violations (paths and messages, never values) |
-| `unauthenticated`, `invalid_dpop` | 401 | the token isn't accepted; for an app, [renew once](#when-an-apps-access-ends) |
+| `unauthenticated` | 401 | the token isn't accepted; for an app, [renew once](#when-an-apps-access-ends) |
+| `invalid_dpop` | 401 | the DPoP proof isn't accepted. Renewing doesn't help: repeat the request with a new proof, and with the nonce from the `DPoP-Nonce` header when the detail is `use_dpop_nonce` |
 | `insufficient_scope`, `level_required` | 403 | with step-up hint |
 | `policy_denied`, `floor_denied`, `taint_denied` | 403 | the deciding rule's id, never more |
 | `source_forbidden` | 403 | the service refused (permission at the service) |
@@ -362,8 +363,11 @@ contract:
 | Answer | Means | What the app does |
 |---|---|---|
 | a request: 401 `unauthenticated`, for example with detail `session ended` | the access token is no longer accepted: expired, its session ended, or the access is gone. The answer doesn't say whether it can be renewed | renew once with the refresh token, then repeat the request with the new access token. If the token endpoint refuses, its answer decides. If the repeated request gets 401 again, stop and report it; don't renew in a loop |
-| the token endpoint: 400 `invalid_grant` | the access is over for good: revoked, 30 days without a renewal, or its session was closed (`code: session_ended`) | delete both tokens and ask the person to connect the app again. Trying again never helps |
+| the token endpoint, for a renewal: 400 `invalid_grant` | the access is over for good: revoked, 30 days without a renewal, or its session was closed (`code: session_ended`) | delete both tokens and ask the person to connect the app again. Trying again never helps |
 | the token endpoint: 400 `unauthorized_client` with `code: user_disabled` and `can_pass: true` | an admin disabled the person | keep the refresh token and try again later |
+| the token endpoint, for an exchange: 400 `invalid_grant` | the access token presented is no longer accepted | renew once, then exchange the new access token. If the renewal is refused, its answer decides |
+| the token endpoint: 400 `use_dpop_nonce` | the proof needs the server's nonce | repeat the request with a new proof that has the nonce from the `DPoP-Nonce` header |
+| the token endpoint: any other 400, or a 401: `invalid_client`, `invalid_dpop_proof`, `invalid_request`, `invalid_scope`, `invalid_target`, `unauthorized_client` without a `code` | a fault in the request or in the app's registration: its assertion, its proof, a scope it doesn't have. It says nothing about the person's access | keep the tokens, report the fault and correct it. Don't ask the person to connect again |
 | the token endpoint: 429, a 5xx, or no answer | nothing was decided | keep the refresh token and send the same one again, soon: a repeat within 30 seconds by the same client with the same DPoP key gets the answer that was lost |
 
 - Renew from one place. A refresh token is good for one renewal, and using an old one ends the access.

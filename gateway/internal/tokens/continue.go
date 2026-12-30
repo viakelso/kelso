@@ -59,9 +59,9 @@ func (s *Service) enterSession(ctx context.Context, q *store.Queries, l *lineage
 	return &ws, nil
 }
 
-// errRenewalSessionEnded refuses the renewal of a family whose work session is over: every request with the tokens
-// would be refused. The cause is named only to a client that proved who it is.
-func errRenewalSessionEnded(ctx context.Context, l *lineage) error {
+// errSessionOver refuses a grant to a family whose work session is over for good: every request with its tokens is
+// refused. The cause is named only to a client that proved who it is.
+func errSessionOver(ctx context.Context, l *lineage) error {
 	e := oauthErr("invalid_grant", "session ended")
 	if l.leaf().DpopJkt != nil || clientAuthenticated(ctx, deref(l.leaf().ClientID)) {
 		no := false
@@ -94,9 +94,22 @@ func (s *Service) checkRenewalSession(ctx context.Context, q *store.Queries, l *
 		return err
 	}
 	if !s.sessionUsable(*ws, l.root) && !l.goesOn(*ws) {
-		return errRenewalSessionEnded(ctx, l)
+		return errSessionOver(ctx, l)
 	}
 	return nil
+}
+
+// checkExchangeSession refuses the exchange of a token whose work session (ws, nil without one) has ended, by time or by a
+// close: it could otherwise carry the access into a session that is open. The caller has passed every check of the client
+// and the key.
+func (s *Service) checkExchangeSession(ctx context.Context, l *lineage, ws *store.WorkSession) error {
+	switch {
+	case ws == nil || s.sessionUsable(*ws, l.root):
+		return nil
+	case l.goesOn(*ws): // not over: a renewal gives a token that can be exchanged
+		return oauthErr("invalid_grant", "subject_token")
+	}
+	return errSessionOver(ctx, l)
 }
 
 // renewSession gives a renewed family, whose stored session is stored, a session that outlives the access token (ttl):
@@ -147,12 +160,14 @@ func (s *Service) continueSession(ctx context.Context, q *store.Queries, l *line
 		return old, nil
 	}
 	if !l.goesOn(old) {
-		return store.WorkSession{}, errRenewalSessionEnded(ctx, l)
+		return store.WorkSession{}, errSessionOver(ctx, l)
 	}
+	// As long as the old one was given, so that a short one stays short, but long enough for the access token.
+	length := max(min(old.ExpiresAt.Sub(old.CreatedAt), s.cfg.SessionMax), ttl)
 	now := s.now()
 	ws, err := q.InsertWorkSession(ctx, store.InsertWorkSessionParams{WorkspaceID: string(l.wsp),
 		ID: ids.New(ids.PrefixSession), RootPrincipalID: old.RootPrincipalID, CreatorFamilyID: old.CreatorFamilyID,
-		Taint: old.Taint, ConfMax: old.ConfMax, CreatedAt: now, ExpiresAt: now.Add(s.cfg.SessionMax)})
+		Taint: old.Taint, ConfMax: old.ConfMax, CreatedAt: now, ExpiresAt: now.Add(length)})
 	if err != nil {
 		return store.WorkSession{}, kelso.Wrap(problem.Internal, err, "")
 	}
