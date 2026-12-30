@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/gateway/internal/authn"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -345,16 +346,85 @@ func TestActorTokenBuysOneExchange(t *testing.T) {
 		t.Fatalf("%d of %d exchanges with one actor token succeeded", won, len(errs))
 	}
 
-	// The next exchange after they expired deletes the rows.
+	// An exchange deletes the rows of tokens that expired more than a minute ago by the database's clock.
 	if n := rows(); n != 5 {
 		t.Fatalf("%d actor tokens recorded, want 5", n)
 	}
-	e.clock.Advance(2 * time.Minute)
+	if _, err := e.db.Admin.Exec(e.ctx, `UPDATE agent_actor_jtis SET expires_at = clock_timestamp() - v.age
+		FROM (SELECT jti_hash, CASE row_number() OVER (ORDER BY jti_hash) WHEN 1 THEN interval '30 s' ELSE interval '90 s' END AS age
+			FROM agent_actor_jtis) v WHERE v.jti_hash = agent_actor_jtis.jti_hash`); err != nil {
+		t.Fatal(err)
+	}
 	if err := exchangeAt(e.svc, actor(0), ""); err != nil {
 		t.Fatal(err)
 	}
-	if n := rows(); n != 1 {
-		t.Fatalf("%d actor tokens kept, want the last one", n)
+	if n := rows(); n != 2 {
+		t.Fatalf("%d actor tokens kept, want the last one and the one that just expired", n)
+	}
+}
+
+// The clocks of a gateway's processes may differ, and one may be set back, without an actor token buying two exchanges:
+// the database's time decides its expiry and when it is forgotten.
+func TestActorTokenOnceWhateverTheClocks(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// Offsets from the database's clock: of the process that gets the token twice, and of the one whose exchange in
+		// between deletes old rows.
+		first, other time.Duration
+		oneProcess   bool // it is the same process, its clock set forward and back
+		refused      bool // the shared time refuses the token the first time already
+	}{
+		{name: "the other one two minutes ahead", other: 2 * time.Minute},
+		{name: "the first one two minutes behind", first: -2 * time.Minute, refused: true},
+		{name: "the first one twenty seconds behind", first: -20 * time.Second},
+		{name: "one clock set forward and back", other: 2 * time.Minute, oneProcess: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := setup(t)
+			start := time.Now().UTC().Truncate(time.Second)
+			e.clock.Set(start.Add(-3 * time.Minute)) // so that the login is good by every clock below
+			e.restart()
+			dev, dk, dp := e.device("ops:read")
+			a, ak := e.agent(dp, "a")
+			process := func() (*tokens.Service, *testkit.Clock) {
+				clock := testkit.NewClock(start.Add(-3 * time.Minute)) // started before any proof below
+				svc, err := tokens.New(tokens.Config{Issuer: issuer, DisableDPoPNonces: true}, tokens.Deps{Store: e.st, Keys: e.keys,
+					Clock: clock, Audit: e.audit, StepUp: e.stepUp})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return svc, clock
+			}
+			first, firstClock := process()
+			other, otherClock := first, firstClock
+			if !c.oneProcess {
+				other, otherClock = process()
+			}
+			// The agent's clock agrees with that of the process it calls.
+			actor := func(offset time.Duration) string {
+				return ak.ActorToken(string(a.ID), issuer+"/oauth2/token", start.Add(offset), 50*time.Second)
+			}
+			exchange := func(svc *tokens.Service, clock *testkit.Clock, offset time.Duration, actor string) error {
+				clock.Set(start.Add(offset))
+				req := e.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantTokenExchange,
+					SubjectToken: dev.AccessToken, SubjectTokenType: tokens.TokenTypeAccess, ActorToken: actor, ActorTokenType: tokens.TokenTypeJWT,
+					Resource: issuer + "/v1"})
+				req.DPoP = e.proof(dk, req.Method, req.URL, tokenstest.ProofOpts{AccessToken: dev.AccessToken, IAT: clock.Now()})
+				_, err := svc.Token(e.ctx, e.wsp, req)
+				return err
+			}
+			token := actor(c.first)
+			err := exchange(first, firstClock, c.first, token)
+			if c.refused && (oauthCode(err) != "invalid_request" || oauthDesc(err) != "actor_token") || !c.refused && err != nil {
+				t.Fatalf("the first exchange: %v", err)
+			}
+			if err := exchange(other, otherClock, c.other, actor(c.other)); err != nil {
+				t.Fatalf("the exchange in between: %v", err)
+			}
+			if err := exchange(first, firstClock, c.first, token); oauthCode(err) != "invalid_request" || oauthDesc(err) != "actor_token" {
+				t.Fatalf("the token again: %v", err)
+			}
+		})
 	}
 }
 

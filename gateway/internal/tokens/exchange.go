@@ -69,23 +69,26 @@ func (s *Service) verifyActor(token string) (verifiedActor, error) {
 	return verifiedActor{agent: ids.AgentID(c.Sub), jkt: jkt, jti: c.Jti, expires: exp}, nil
 }
 
-// actorKeep is how long the jti of an expired actor token is kept: more than the clocks of two processes may differ, so
-// none forgets a token that another still accepts.
+// actorKeep is how long the jti of an expired actor token is kept, in case the database's clock is set back.
 const actorKeep = time.Minute
 
 // spendActor records an actor token's jti in the exchange's transaction: the token buys one exchange, whichever process
-// serves it, and one that is refused or fails spends nothing.
+// serves it, and an exchange that is rolled back spends nothing.
+//
+// The clocks of gateways may differ by any amount, so the database's time decides both whether the token has expired and
+// which rows go. It is read after the insert: had another process just deleted the token's row as expired, this time is
+// later still, and the token is refused. verifyActor's check by this process's clock only spares the transaction.
 func (s *Service) spendActor(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, a verifiedActor) error {
-	if err := q.PruneActorJTIs(ctx, string(wsp), s.now().Add(-actorKeep)); err != nil {
-		return oauthInternal(err)
-	}
 	h := sha256.Sum256([]byte(a.jti))
-	n, err := q.SpendActorJTI(ctx, string(wsp), string(a.agent), h[:], a.expires)
+	now, err := q.SpendActorJTI(ctx, string(wsp), string(a.agent), h[:], a.expires)
+	if store.IsNotFound(err) || err == nil && !a.expires.After(now) {
+		return oauthErr("invalid_request", "actor_token")
+	}
 	if err != nil {
 		return oauthInternal(err)
 	}
-	if n == 0 {
-		return oauthErr("invalid_request", "actor_token")
+	if err := q.PruneActorJTIs(ctx, string(wsp), now.Add(-actorKeep)); err != nil {
+		return oauthInternal(err)
 	}
 	return nil
 }

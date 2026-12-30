@@ -32,7 +32,8 @@ const (
 	redirect = "https://board.test/cb"
 )
 
-var t0 = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+// t0 is where the test clock starts: far ahead of the database's own, which also checks an actor token's expiry.
+var t0 = time.Date(2126, 12, 1, 12, 0, 0, 0, time.UTC)
 
 // env is a workspace with the real token service, the registry, child sessions over fake taints, and fake watches and
 // subscriptions that record what revocation did.

@@ -158,16 +158,18 @@ RETURNING *;
 -- name: GetAgent :one
 SELECT * FROM agents WHERE workspace_id = @workspace_id AND id = @id;
 
--- name: SpendActorJTI :execrows
--- Records an actor token's jti; zero rows means it was used before. Two exchanges with one token at the same time take
--- turns on the row, and the second is refused once the first commits.
+-- name: SpendActorJTI :one
+-- Records an actor token's jti; no row means it was used before. Two exchanges with one token at the same time take
+-- turns on the row, and the second is refused once the first commits. It returns the database's time, read once the row
+-- is there: the caller checks the token's expiry and prunes by it, so the gateways' own clocks don't matter.
 INSERT INTO agent_actor_jtis (workspace_id, agent_id, jti_hash, expires_at)
 VALUES (@workspace_id, @agent_id, @jti_hash, @expires_at)
-ON CONFLICT (workspace_id, agent_id, jti_hash) DO NOTHING;
+ON CONFLICT (workspace_id, agent_id, jti_hash) DO NOTHING
+RETURNING clock_timestamp()::timestamptz AS now;
 
 -- name: PruneActorJTIs :exec
--- Forgets the workspace's actor tokens that expired before @before. Rows another exchange is deleting are skipped, so
--- exchanges never wait for each other here.
+-- Forgets the workspace's actor tokens that expired before @before, a time of the database's clock. Rows another
+-- exchange is deleting are skipped, so exchanges never wait for each other here.
 DELETE FROM agent_actor_jtis t
 USING (
   SELECT o.agent_id, o.jti_hash FROM agent_actor_jtis o

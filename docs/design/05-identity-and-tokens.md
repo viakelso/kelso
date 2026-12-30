@@ -331,8 +331,10 @@ published with regexes so GitHub/GitLab secret scanning and pre-commit scanners 
   restart gets `use_dpop_nonce`, and the client repeats the request with the new nonce, whatever its clock says. (With
   several instances, a client that changes instance repeats a request the same way; route each client with affinity.)
   Actor tokens carry no nonce. Each buys one exchange: its `jti` is recorded in the transaction of that exchange, which
-  holds for all processes of a gateway and across a restart, and is deleted after the token has expired. A refused
-  exchange spends nothing.
+  holds for all processes of a gateway and across a restart. In that transaction the database's time decides whether the
+  token has expired, and which `jti`s are deleted: those of tokens that expired more than a minute ago. So the clocks of
+  the gateway's processes may differ by any amount without a token counting twice. A token is accepted only while both
+  the process's clock and the database's allow it. A refused exchange spends nothing.
   `htu`/`htm` are checked against the normalised request. The `ath` claim binds the proof to the token.
 
 ## Act chains
