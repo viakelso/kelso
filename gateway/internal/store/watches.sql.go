@@ -1438,6 +1438,83 @@ func (q *Queries) WatchSubscriptionOwner(ctx context.Context, workspaceID string
 	return items, nil
 }
 
+const watchSubscriptionOwners = `-- name: WatchSubscriptionOwners :many
+SELECT id, root_principal_id, client, content FROM subscriptions WHERE workspace_id = $1 AND id = ANY($2::text[])
+`
+
+type WatchSubscriptionOwnersRow struct {
+	ID              string
+	RootPrincipalID string
+	Client          string
+	Content         string
+}
+
+// The owning chain and content of the subscriptions a source feeds, without a lock: it is taken by
+// WatchSubscriptionsLock, over all of them at once.
+func (q *Queries) WatchSubscriptionOwners(ctx context.Context, workspaceID string, ids []string) ([]WatchSubscriptionOwnersRow, error) {
+	rows, err := q.db.Query(ctx, watchSubscriptionOwners, workspaceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WatchSubscriptionOwnersRow{}
+	for rows.Next() {
+		var i WatchSubscriptionOwnersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RootPrincipalID,
+			&i.Client,
+			&i.Content,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const watchSubscriptionsLock = `-- name: WatchSubscriptionsLock :many
+SELECT id, root_principal_id, client, content FROM subscriptions WHERE workspace_id = $1 AND id = ANY($2::text[])
+ORDER BY id FOR UPDATE
+`
+
+type WatchSubscriptionsLockRow struct {
+	ID              string
+	RootPrincipalID string
+	Client          string
+	Content         string
+}
+
+// Locks the subscriptions a batch may be queued for, in id order, as every path that locks several does. FOR UPDATE from
+// the start: a weaker lock made stronger by the enqueue would deadlock two sources that feed one subscription.
+func (q *Queries) WatchSubscriptionsLock(ctx context.Context, workspaceID string, ids []string) ([]WatchSubscriptionsLockRow, error) {
+	rows, err := q.db.Query(ctx, watchSubscriptionsLock, workspaceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WatchSubscriptionsLockRow{}
+	for rows.Next() {
+		var i WatchSubscriptionsLockRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RootPrincipalID,
+			&i.Client,
+			&i.Content,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const watchUpdate = `-- name: WatchUpdate :exec
 UPDATE watches SET events = $1::text[], subscription_id = $2::text, source_id = $3,
                    cap_s = $4, max_latency_s = $5, principal = $6, policy_decision = $7,

@@ -9503,7 +9503,10 @@ components:
           type: array
           maxItems: 64
           items: { type: string }
-          description: System event types (13 Events) added by type, filtered by what the principal may see.
+          description: |
+            System event types (13 Events) added by type, filtered by what the principal may see. subscription.gap comes
+            without being added, whenever the subscription lost events or a source that feeds it missed changes: every
+            client must expect it, and must ignore a system type it doesn't know.
         content:
           type: string
           enum: [full, none]
@@ -9524,7 +9527,10 @@ components:
         id: { type: string, pattern: "^sub_[a-z2-7]{26}$" }
         name: { type: string }
         content: { type: string, enum: [full, none] }
-        system_types: { type: array, items: { type: string } }
+        system_types:
+          type: array
+          items: { type: string }
+          description: The types added. subscription.gap comes without being added.
         ttl_s: { type: integer }
         watches: { type: integer, description: Number of watches feeding it. }
         unacked: { type: integer }

@@ -6574,7 +6574,11 @@ export interface components {
         };
         SubscriptionCreate: {
             name?: string;
-            /** @description System event types (13 Events) added by type, filtered by what the principal may see. */
+            /**
+             * @description System event types (13 Events) added by type, filtered by what the principal may see. subscription.gap comes
+             *     without being added, whenever the subscription lost events or a source that feeds it missed changes: every
+             *     client must expect it, and must ignore a system type it doesn't know.
+             */
             system_types?: string[];
             /**
              * @description none delivers thin events (ids, types, subjects); admins only.
@@ -6598,6 +6602,7 @@ export interface components {
             name?: string;
             /** @enum {string} */
             content: "full" | "none";
+            /** @description The types added. subscription.gap comes without being added. */
             system_types: string[];
             ttl_s: number;
             /** @description Number of watches feeding it. */

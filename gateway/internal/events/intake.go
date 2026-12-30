@@ -299,8 +299,20 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 		if known, err = q.WatchBatchGet(ctx, string(wsp), h.src.ID, epoch, seq); err != nil {
 			return err
 		}
-		subs, err = in.subscribers(ctx, q, wsp, h.src.ID)
-		return err
+		ws, err := q.WatchesOfSource(ctx, string(wsp), h.src.ID)
+		if err != nil {
+			return err
+		}
+		rows, err := q.WatchSubscriptionOwners(ctx, string(wsp), subscriptionsOf(ws))
+		if err != nil {
+			return err
+		}
+		owners := make([]store.WatchSubscriptionsLockRow, len(rows))
+		for i, r := range rows {
+			owners[i] = store.WatchSubscriptionsLockRow(r)
+		}
+		subs = in.subscribers(ctx, ws, owners)
+		return nil
 	}); err != nil {
 		return nil, err
 	}
@@ -363,11 +375,17 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 			return nil
 		}
 		mismatch := len(known) > 0 // only a broker fault re-uses (source, epoch, seq): processed anyway, the queue dedupes
-		// The watches may have changed while the batch was screened: queue only for subscriptions still fed.
-		cur, err := in.subscribers(ctx, q, wsp, h.src.ID)
+		locked, err := in.lockSubscriptions(ctx, q, wsp, h.src.ID, gap)
 		if err != nil {
 			return err
 		}
+		// The watches may have changed while the batch was screened or waited for a lock: queue only for subscriptions
+		// still fed.
+		ws, err := q.WatchesOfSource(ctx, string(wsp), h.src.ID)
+		if err != nil {
+			return err
+		}
+		cur := in.subscribers(ctx, ws, locked)
 		live := map[core.SubscriptionID]bool{}
 		for _, s := range cur {
 			live[s.sub] = true
@@ -389,15 +407,14 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 			}
 		}
 		if gap {
-			ev, to, err := in.gapEvent(ctx, q, wsp, h.src, epoch, seq, mismatch, cur, now)
+			ev, err := in.gapEvent(ctx, q, wsp, h.src, epoch, seq, mismatch, now)
 			if err != nil {
 				return err
 			}
-			for _, sub := range to {
+			for _, sub := range gapSubscriptions(cur, locked) {
 				events[sub] = append(events[sub], ev)
 			}
 		}
-		// Enqueue locks each subscription's row: in id order, as every path that locks several subscriptions does.
 		for _, sub := range slices.Sorted(maps.Keys(events)) {
 			if err := in.cfg.Sink.Enqueue(ctx, q, wsp, sub, events[sub]); err != nil {
 				return err
@@ -443,11 +460,60 @@ func u63(epoch, seq uint64) (int64, int64, error) {
 	return int64(epoch), int64(seq), nil
 }
 
-// subscribers returns the subscriptions the source's active watches feed, with their owners.
-func (in *Intake) subscribers(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, src string) ([]*subscriber, error) {
+// subscriptionsOf returns the ids of the subscriptions the watches feed.
+func subscriptionsOf(ws []store.Watch) []string {
+	out := make([]string, len(ws))
+	for i, w := range ws {
+		out[i] = w.SubscriptionID
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// lockSubscriptions locks every subscription a batch of the source may be queued for, and returns them: those its active
+// watches feed and, with a gap, those of the same owners that added the gap's type.
+func (in *Intake) lockSubscriptions(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, src string, gap bool) ([]store.WatchSubscriptionsLockRow, error) {
 	ws, err := q.WatchesOfSource(ctx, string(wsp), src)
 	if err != nil {
 		return nil, err
+	}
+	lock := subscriptionsOf(ws)
+	if gap {
+		asked, err := q.SubsForSystemType(ctx, string(wsp), TypeGap)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range asked {
+			if slices.ContainsFunc(ws, func(w store.Watch) bool { return w.RootPrincipalID == r.RootPrincipalID && w.Client == r.Client }) {
+				lock = append(lock, r.ID)
+			}
+		}
+	}
+	return q.WatchSubscriptionsLock(ctx, string(wsp), lock)
+}
+
+// gapSubscriptions are the subscriptions a gap of the source goes to: every one it feeds (cur), whether or not it asked
+// for the type, since a loss nobody hears of is the worse surprise, and the others locked for it (lockSubscriptions)
+// whose owner the source still feeds.
+func gapSubscriptions(cur []*subscriber, locked []store.WatchSubscriptionsLockRow) []core.SubscriptionID {
+	owners := map[core.OwnerKey]bool{}
+	for _, s := range cur {
+		owners[ownerOf(s.owner)] = true
+	}
+	var out []core.SubscriptionID
+	for _, r := range locked {
+		if owners[core.OwnerKey{Root: core.PrincipalID(r.RootPrincipalID), Client: r.Client}] {
+			out = append(out, core.SubscriptionID(r.ID))
+		}
+	}
+	return out
+}
+
+// subscribers returns the subscriptions among rows that a source's active watches ws feed, with their owners.
+func (in *Intake) subscribers(ctx context.Context, ws []store.Watch, rows []store.WatchSubscriptionsLockRow) []*subscriber {
+	of := map[string]store.WatchSubscriptionsLockRow{}
+	for _, r := range rows {
+		of[r.ID] = r
 	}
 	by := map[core.SubscriptionID]*subscriber{}
 	var out []*subscriber
@@ -462,18 +528,15 @@ func (in *Intake) subscribers(ctx context.Context, q *store.Queries, wsp core.Wo
 			in.cfg.Log.WarnContext(ctx, "watch without an owner principal", "watch", w.ID)
 			continue
 		}
-		rows, err := q.WatchSubscriptionOwner(ctx, string(wsp), string(sub))
-		if err != nil {
-			return nil, err
-		}
-		if len(rows) == 0 || rows[0].RootPrincipalID != w.RootPrincipalID || rows[0].Client != w.Client {
+		r, ok := of[w.SubscriptionID]
+		if !ok || r.RootPrincipalID != w.RootPrincipalID || r.Client != w.Client {
 			continue // not the watch's chain's: never fed
 		}
-		s := &subscriber{sub: sub, thin: rows[0].Content == string(core.ContentNone), owner: p, watches: []store.Watch{w}}
+		s := &subscriber{sub: sub, thin: r.Content == string(core.ContentNone), owner: p, watches: []store.Watch{w}}
 		by[sub] = s
 		out = append(out, s)
 	}
-	return out, nil
+	return out
 }
 
 // screened is one event screened for one masking profile.
@@ -611,18 +674,17 @@ func (in *Intake) screenOne(ctx context.Context, p core.Principal, def core.OpDe
 }
 
 // gapEvent is the event that tells of missed changes of a source (an expired sync token, an overflow, an event the
-// checks refused), and the subscriptions it goes to: those of the owners the source feeds (cur) that added its type. It
-// is queued in the transaction that accepts the batch, so neither is stored without the other.
+// checks refused). It is queued in the transaction that accepts the batch, so neither is stored without the other.
 //
 // Its from is when the source's previous batch was accepted (where the missed changes may start), its to when this one
 // was; dropped counts queued events kelso dropped, which a source gap has none of (the broker can't count what it
 // missed).
 func (in *Intake) gapEvent(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, src store.Source, epoch, seq int64,
-	mismatch bool, cur []*subscriber, now time.Time) (core.QueuedEvent, []core.SubscriptionID, error) {
+	mismatch bool, now time.Time) (core.QueuedEvent, error) {
 	from := src.CreatedAt
 	last, err := q.WatchBatchLastAccepted(ctx, string(wsp), src.ID, now)
 	if err != nil {
-		return core.QueuedEvent{}, nil, err
+		return core.QueuedEvent{}, err
 	}
 	if len(last) > 0 {
 		from = last[0]
@@ -630,29 +692,11 @@ func (in *Intake) gapEvent(ctx context.Context, q *store.Queries, wsp core.Works
 	id := ids.New(ids.PrefixEvent) // of a second batch under one number: a gap of its own, whatever the first had
 	if !mismatch {
 		if id, err = gapID(src.ID, epoch, seq); err != nil {
-			return core.QueuedEvent{}, nil, err
+			return core.QueuedEvent{}, err
 		}
 	}
-	ev, err := systemEventWithID(id, TypeGap, src.ID, map[string]any{"sources": []map[string]any{{"source": src.ID, "kind": src.Kind,
+	return systemEventWithID(id, TypeGap, src.ID, map[string]any{"sources": []map[string]any{{"source": src.ID, "kind": src.Kind,
 		"from": rfc3339(from), "to": rfc3339(now)}}, "dropped": 0}, now)
-	if err != nil {
-		return core.QueuedEvent{}, nil, err
-	}
-	owners := map[core.OwnerKey]bool{}
-	for _, s := range cur {
-		owners[ownerOf(s.owner)] = true
-	}
-	rows, err := q.SubsForSystemType(ctx, string(wsp), TypeGap)
-	if err != nil {
-		return core.QueuedEvent{}, nil, err
-	}
-	var to []core.SubscriptionID
-	for _, r := range rows {
-		if owners[core.OwnerKey{Root: core.PrincipalID(r.RootPrincipalID), Client: r.Client}] {
-			to = append(to, core.SubscriptionID(r.ID))
-		}
-	}
-	return ev, to, nil
 }
 
 // gapID is the id of a batch's gap event, the same whenever the batch is processed, so a queue keeps one copy. It is made

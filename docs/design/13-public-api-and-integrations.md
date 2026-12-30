@@ -282,7 +282,9 @@ queues with cursors and acks ([23](23-events-and-watches.md#subscriptions-and-de
   opts in with `?ack=on_resume`. One stream per subscription.
 - A subscription belongs to the chain that created it (user and app, PAT or agent); cursors are opaque and bound to
   their subscription.
-- Unacked events wait up to 3 days (at most 7); overflow is reported as a `subscription.gap` event.
+- Unacked events wait up to 3 days (at most 7); overflow is reported as a `subscription.gap` event. That type
+  reaches every subscription that lost something, asked for or not: every client must expect it, and must ignore a
+  system type it doesn't know.
 - **Webhooks** (R2b) read from the same queue; a `2xx` is the ack. They follow the **Standard Webhooks**
   specification (`webhook-id`, `webhook-timestamp`, `webhook-signature` with HMAC-SHA256; ±5 min tolerance).
   Delivery is at-least-once from a transactional outbox, with exponential backoff for 3 days, then the endpoint is

@@ -135,6 +135,17 @@ RETURNING id, source_id, connection_id, kind, chain, client;
 -- the race to a delete sees not_found, not a foreign key error.
 SELECT root_principal_id, client, content FROM subscriptions WHERE workspace_id = @workspace_id AND id = @id FOR KEY SHARE;
 
+-- name: WatchSubscriptionOwners :many
+-- The owning chain and content of the subscriptions a source feeds, without a lock: it is taken by
+-- WatchSubscriptionsLock, over all of them at once.
+SELECT id, root_principal_id, client, content FROM subscriptions WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[]);
+
+-- name: WatchSubscriptionsLock :many
+-- Locks the subscriptions a batch may be queued for, in id order, as every path that locks several does. FOR UPDATE from
+-- the start: a weaker lock made stronger by the enqueue would deadlock two sources that feed one subscription.
+SELECT id, root_principal_id, client, content FROM subscriptions WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[])
+ORDER BY id FOR UPDATE;
+
 -- name: WatchActivePolicyHash :many
 -- The hash of the workspace's active policy version.
 SELECT v.hash FROM policy_active a JOIN policy_versions v ON v.workspace_id = a.workspace_id AND v.id = a.version_id
