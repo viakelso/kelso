@@ -80,6 +80,11 @@ type Answer struct {
 	Operation string `json:"operation"`
 	Times     int    `json:"times,omitempty"` // 1 when absent
 
+	// Only requests with this user's token or assertion get it; everybody else's leave it. Not with Raw, which comes before
+	// the gateway knows whose request it is.
+	Workspace string `json:"workspace,omitempty"`
+	User      string `json:"user,omitempty"` // external_id
+
 	// A refusal, in the form of the operation. The request has no effect.
 	Code    string `json:"code,omitempty"`
 	Detail  string `json:"detail,omitempty"`
@@ -141,6 +146,7 @@ type Entry struct {
 	Status    int       `json:"status"`    // 0: the answer was lost
 	Code      string    `json:"code,omitempty"`
 	Workspace string    `json:"workspace,omitempty"`
-	User      string    `json:"user,omitempty"` // external_id
-	Ran       string    `json:"ran,omitempty"`  // the op, when the service was called
+	User      string    `json:"user,omitempty"`    // external_id
+	Session   string    `json:"session,omitempty"` // of a request for one connect session
+	Ran       string    `json:"ran,omitempty"`     // the op, when the service was called
 }

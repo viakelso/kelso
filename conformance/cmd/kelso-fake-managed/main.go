@@ -100,6 +100,11 @@ func check(ctx context.Context, dir, product string, limits *managed.Ceiling) er
 	if err != nil {
 		return err
 	}
+	used, err := json.Marshal(limits)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("ceiling %s\n", used)
 	for _, f := range found {
 		fmt.Println("FAIL", f)
 	}

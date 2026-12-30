@@ -70,9 +70,11 @@ func TestSampleProduct(t *testing.T) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	if err := run(ctx, []string{"check", "-dir", dir, "-product", product}); err != nil {
-		stop()
-		t.Fatalf("%v\n%s", err, out)
+	for range 2 { // a developer runs it again without starting everything anew
+		if err := run(ctx, []string{"check", "-dir", dir, "-product", product}); err != nil {
+			stop()
+			t.Fatalf("%v\n%s", err, out)
+		}
 	}
 }
 

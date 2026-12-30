@@ -302,6 +302,12 @@ func (g *Gateway) do(o managed.Order) (managed.Reply, error) {
 		if n.Raw != nil && (n.Raw.Status < 200 || n.Raw.Status > 599) {
 			return r, errors.New("a raw answer needs a status from 200 to 599")
 		}
+		if (n.User == "") != (n.Workspace == "") {
+			return r, errors.New("an answer for one user needs workspace and user")
+		}
+		if _, isUser := g.userRoutes()[n.Operation]; n.User != "" && (n.Raw != nil || (!isUser && n.Operation != managed.UserToken && n.Operation != managed.UserRequest)) {
+			return r, errors.New("an answer for one user is one to their token or assertion, and not raw")
+		}
 		n.Times = max(n.Times, 1)
 		g.answers = append(g.answers, n)
 	case managed.Decide, managed.Refuse:

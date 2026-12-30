@@ -64,7 +64,7 @@ func (g *Gateway) serveToken(w http.ResponseWriter, r *http.Request, f url.Value
 	if f.Get("grant_type") == grantUser {
 		e.Operation = managed.UserToken
 	}
-	if a := g.scripted(true, e.Operation); a != nil {
+	if a := g.scripted(true, e, e.Operation); a != nil {
 		g.inFront(w, e, a.Raw)
 		return
 	}
@@ -72,7 +72,7 @@ func (g *Gateway) serveToken(w http.ResponseWriter, r *http.Request, f url.Value
 	q, bad := g.admit(r, f, e)
 	var script *managed.Answer
 	if bad == nil {
-		script = g.scripted(false, e.Operation)
+		script = g.scripted(false, e, e.Operation)
 	}
 	var m map[string]any
 	if bad == nil && (script == nil || script.Lost) {
@@ -96,11 +96,14 @@ func (g *Gateway) serveToken(w http.ResponseWriter, r *http.Request, f url.Value
 	}
 }
 
-// scripted takes the next prepared answer for one of the names of an operation, if it is a raw one or not, as asked.
-func (g *Gateway) scripted(raw bool, names ...string) *managed.Answer {
+// scripted takes the next prepared answer for a request, which has one of the names, if it is a raw one or not, as asked.
+func (g *Gateway) scripted(raw bool, e *managed.Entry, names ...string) *managed.Answer {
 	for i := range g.answers {
 		if slices.Contains(names, g.answers[i].Operation) {
 			a := g.answers[i]
+			if !raw && a.User != "" && (a.User != e.User || a.Workspace != e.Workspace) {
+				continue
+			}
 			if (a.Raw != nil) != raw {
 				return nil // its turn comes at the other place
 			}
@@ -159,7 +162,7 @@ func (g *Gateway) serveAPI(w http.ResponseWriter, r *http.Request, body []byte) 
 	if _, isUser := g.userRoutes()[id]; isUser {
 		names = append(names, managed.UserRequest)
 	}
-	if a := g.scripted(true, names...); a != nil {
+	if a := g.scripted(true, e, names...); a != nil {
 		g.inFront(w, e, a.Raw)
 		return
 	}
@@ -180,7 +183,7 @@ func (g *Gateway) serveAPI(w http.ResponseWriter, r *http.Request, body []byte) 
 		refuse(bad)
 		return
 	}
-	script := g.scripted(false, names...)
+	script := g.scripted(false, e, names...)
 	if script != nil && !script.Lost {
 		bad := g.script(script)
 		g.note(e, bad.writeProblem(w), bad)
@@ -242,6 +245,7 @@ func (g *Gateway) manage(c *call, id string, route manageRoute) (int, any, *refu
 	if !slices.Contains(c.t.Scopes, scopeManage) && g.has("key set") {
 		return 0, nil, no(problem.InsufficientScope, scopeManage)
 	}
+	c.e.Session = c.params["session"]
 	if route.states != "" {
 		w, bad := g.owned(c.a, c.params["ws"])
 		if bad != nil {

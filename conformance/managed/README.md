@@ -47,7 +47,8 @@ go run ./cmd/kelso-fake-managed check -dir /tmp/fake -product http://127.0.0.1:3
 ```
 
 The cases connect `github` and call `github.issue.update` without an approval, so a ceiling without that connector, the
-scope `ops:write` or `"write": "allow"` is refused before the first case. No case tests an approval at kelso, under any
+scope `ops:write` or `"write": "allow"`, or with fewer than 100 `users` or `destructions` an hour, is refused before the
+first case. No case tests an approval at kelso, under any
 ceiling: one that does will set `ask` itself.
 
 The return address is the product's own, not a test route. The routes should call the code the product really runs: a
@@ -55,17 +56,40 @@ second implementation behind them tests nothing.
 [product-server.test.ts](../../web/packages/sdk-ts/test/examples/product-server.test.ts) has them for the TypeScript
 sample, and `make sdk-ts-dev` runs the suite against it.
 
+`POST /people/{person}/call` is a new write each time. It answers when the product has finished with that write, whatever
+became of it: what the product does later in the background is counted for the next call or not seen at all. A product
+that isn't sure whether a write ran doesn't answer 2xx, so the suite can't tell whether it then says the right thing to
+the person.
+
+You can run the suite again and again against the same product and fake. The people are new each time, and the deletions
+of earlier runs may be repeated. `check` prints the ceiling it used.
+
+A product in Go: `net/http` sends a POST with an `Idempotency-Key` again by itself if a connection it had used before
+ends without an answer. The proof is then used twice and refused, so the product sees `unauthenticated` where the answer
+was lost. A client with `DisableKeepAlives`, or a request without `GetBody`, leaves the repeating to the product.
+
 ### What the suite leaves to the product
 
 - **A write that is answered with `unauthenticated`.** The product may send it once more with a new assertion, or never
   repeat it by itself and ask what became of it, or let a person decide. The suite wants it sent once or twice, never
-  carried out twice, and no further assertions after that.
-- **A write whose answer was lost.** The product may repeat it with the same idempotency key, look its outcome up, or
-  leave it open. It must have run once.
-- **Its own deletions after a restore.** It may repeat one more than once, but never delete what it hadn't deleted.
-- **Who else it serves.** Requests are counted for the person of the case, whom the suite knows by the workspace and the
-  subject the product used when it connected the account. Others may use the product meanwhile; only a call for somebody
-  else at the moment of the lost answer can take that answer, and the case then says so.
+  carried out twice, and no further assertions after that. The product may ask for the outcome twice with the user's
+  token, since that is refused too. It doesn't say that the write ran.
+- **A write whose answer was lost.** The product need not know that it ran. It may send it again at once with the same
+  idempotency key, look its outcome up (up to 10 times), or show it as unknown. But it keeps the access and the
+  connection, never sends the write again as a new one, also not later, and carries out the next call.
+- **Its own deletions after a restore.** Each is repeated, once or more often. The deletion of a workspace covers those
+  of its users. Nothing else of the suite's people is deleted.
+
+### Who else may use the product meanwhile
+
+The suite knows its own people by the workspace and the subject the product used when it connected their account, and
+counts only their requests. Other customers may connect, call and delete at the same time. But:
+
+- **Nobody else may write for the suite's people.** A write for one of them that the suite didn't order is a finding.
+- **Some orders are for everybody at the fake:** the restores stop the app for a moment and take back what others did
+  since the backup, unreadable answers go to any request, and time moves on. Others see errors then.
+- **Two sign-ins at the same moment** can take each other's prepared answer of the fake service. Let nobody else go
+  through its page while the suite runs.
 
 ## From info.json to a product
 
@@ -145,6 +169,7 @@ order '{"do": "suspend", "workspace": "wsp_…"}'
 order '{"do": "advance", "seconds": 660}'
 order '{"do": "answer", "answer": {"operation": "user_token", "code": "check_unavailable"}}'
 order '{"do": "answer", "answer": {"operation": "callOp", "lost": true}}'
+order '{"do": "answer", "answer": {"operation": "callOp", "lost": true, "workspace": "wsp_…", "user": "person-1"}}'
 order '{"do": "answer", "answer": {"operation": "callOp", "raw": {"status": 502, "body": "<h1>Bad gateway</h1>"}}}'
 order '{"do": "limit", "account": "583231"}'
 order '{"do": "backup"}'
@@ -155,6 +180,7 @@ order '{"do": "log"}'
 - Every refusal of design 37 can be ordered, with the history of now, of before the restore, one never seen or none.
   It takes the place of the live check: a caller, proof or assertion that isn't good, or is used again, still gets its
   ordinary refusal, and the ordered one waits for the next good request.
+- `workspace` and `user` in an answer keep it for that user's requests; those of others leave it. Not with `raw`.
 - `lost`: the request has its effect and the connection ends without an answer.
 - `raw`: any status and body, as from a proxy before the gateway. It isn't part of the contract, and the request doesn't
   reach the gateway: nothing is checked and no signature is spent.
