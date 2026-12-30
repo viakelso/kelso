@@ -201,6 +201,7 @@ func (c *runCtx) fileStep(fr *fileRequest, meta kit.FileMeta, atMost int64) (*Tr
 			return tr, kelso.Wrap(problem.Transient, err, "broker timeout")
 		}
 		// The router refused before sending (no broker, in-flight limit, a broker without the file protocol).
+		c.openGrant(-1)
 		return nil, err
 	}
 	// The file step's grant is logged on its file.fetched entry only, never in the call's grants (each grant on exactly
@@ -241,6 +242,7 @@ func (c *runCtx) fileStepRanNothing(r *brokerv1.ExecResult, gid, rh []byte) bool
 		}
 		return false
 	}
+	c.openGrant(-1)
 	return true
 }
 
@@ -274,6 +276,7 @@ func (c *runCtx) signFile(gid []byte, slot string, rh []byte, xfer string, maxb,
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "sign grant")
 	}
+	c.openGrant(1)
 	return signed, nil
 }
 

@@ -38,6 +38,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
@@ -290,6 +291,27 @@ func (r *Runtime) Plan(ctx context.Context, p core.Principal, def core.OpDef, op
 
 // Run implements core.OpRuntime.
 func (r *Runtime) Run(ctx context.Context, call core.RunRequest) (core.RunResult, error) {
+	var open atomic.Int64
+	res, err := r.run(context.WithValue(ctx, openGrantsKey{}, &open), call)
+	res.NothingSent = open.Load() == 0
+	return res, err
+}
+
+// openGrantsKey is the context key of a run's open grants (*atomic.Int64): those signed and not known to have run
+// nothing. Signing counts one, so a sending path that doesn't say what became of its grant leaves the run uncertain.
+type openGrantsKey struct{}
+
+// openGrant counts d open grants of the run.
+func (c *runCtx) openGrant(d int64) {
+	if c.Context == nil {
+		return
+	}
+	if n, ok := c.Value(openGrantsKey{}).(*atomic.Int64); ok {
+		n.Add(d)
+	}
+}
+
+func (r *Runtime) run(ctx context.Context, call core.RunRequest) (core.RunResult, error) {
 	d := call.Descriptor
 	if call.Raw != nil {
 		return r.runRaw(ctx, call)
@@ -358,7 +380,9 @@ func (r *Runtime) Run(ctx context.Context, call core.RunRequest) (core.RunResult
 		} else {
 			failed = rc.unconfirmed(ErrorFor(rc.uploadRefusal(err)))
 		}
-		res.BrokenOff = !kit.IsNotDone(err) && rc.brokenOff(failed)
+		if !kit.IsNotDone(err) {
+			res.BrokenOff, failed = rc.brokenOff(failed), rc.withoutWait(failed)
+		}
 		return res, failed
 	}
 	b, err := json.Marshal(out)
@@ -497,6 +521,7 @@ type runCtx struct {
 	upAnswer   *kit.Response         // the service's answer when the last request sent was an upload step
 	paced      time.Duration         // How long the run waited for the ceiling's pace (pace)
 	wrote      bool                  // the service answered a write of the run's own and didn't refuse it (brokenOff)
+	earlier    bool                  // the last answer came after one that set wrote (withoutWait)
 	stopped    bool                  // after that, a request of the run's own failed without the service's answer (brokenOff)
 }
 
@@ -642,16 +667,14 @@ func (c *runCtx) hold() time.Duration {
 	return 0
 }
 
-// unexecuted gives an approved run's grant back to its statement when no broker executed it (ReturnGrant): the
+// unexecuted closes a grant no broker executed (openGrant) and gives an approved run's back to its statement
+// (ReturnGrant): the
 // router refused it before sending (notSent), or the broker refused it with a refusal that sends nothing
 // (ranNothing) and proved it (refusalProof). A grant that may have run (an answer, a failure, an unknown outcome),
 // or whose refusal isn't proved, stays counted. gid and rh are the grant's id and request hash, which the proof's
 // receipt must name. A failed return leaves the grant counted: the run's next grant then fails closed if the
 // statement is used up.
 func (c *runCtx) unexecuted(notSent bool, r *brokerv1.ExecResult, gid, rh []byte) {
-	if c.call.Approval == "" {
-		return
-	}
 	wsp := c.call.Descriptor.Workspace
 	if !notSent {
 		if !ranNothing(r) {
@@ -662,15 +685,18 @@ func (c *runCtx) unexecuted(notSent bool, r *brokerv1.ExecResult, gid, rh []byte
 		ctx, cancel := audit.Outlive(c)
 		defer cancel()
 		if err := c.rt.refusalProof(ctx, wsp, c.broker, c.call.Call, r, gid, rh); err != nil {
-			if c.rt.cfg.OnGrantKept != nil {
+			if c.call.Approval != "" && c.rt.cfg.OnGrantKept != nil {
 				c.rt.cfg.OnGrantKept(wsp, c.broker, c.call.Call, r.GetRefusal(), err)
 			}
 			return
 		}
 	}
-	ctx, cancel := audit.Outlive(c)
-	defer cancel()
-	_ = c.rt.cfg.Approvals.ReturnGrant(ctx, wsp, c.call.Approval)
+	c.openGrant(-1)
+	if c.call.Approval != "" {
+		ctx, cancel := audit.Outlive(c)
+		defer cancel()
+		_ = c.rt.cfg.Approvals.ReturnGrant(ctx, wsp, c.call.Approval)
+	}
 }
 
 // ranNothing reports whether the broker's answer says its grant ran nothing at the service: refused (the status
@@ -848,6 +874,7 @@ func (c *runCtx) response(res core.ExecResult, gid, rh []byte) (*kit.Response, e
 	c.httpStatus = c.status
 	c.blank = isBlank(c.status, res.Body)
 	// A refusal made no change; a 5xx or a 408 may have.
+	c.earlier = c.wrote
 	c.wrote = c.wrote || c.status < 400 || c.status >= 500 || c.status == http.StatusRequestTimeout
 	c.mu.Unlock()
 	header := http.Header{}
@@ -950,6 +977,7 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 	if err != nil {
 		return nil, nil, kelso.Wrap(problem.Internal, err, "sign grant")
 	}
+	c.openGrant(1)
 	return signed, gid, nil
 }
 

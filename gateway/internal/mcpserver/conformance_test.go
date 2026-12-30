@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/mcpserver"
 	"viakelso.com/kelso/gateway/internal/system"
@@ -254,6 +255,39 @@ func TestHeldCallRunsAfterApproval(t *testing.T) {
 	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: mcpserver.ToolApprovalWait, Arguments: map[string]any{"approval_id": id, "timeout_s": 0}})
 	if sc := structured(t, res); err != nil || res.IsError || sc["status"] != "ok" {
 		t.Fatalf("second wait: %v %+v", err, res)
+	}
+}
+
+// Once the gateway no longer keeps a failed call's error, its wait still says that the service may have been reached.
+func TestFailedApprovalWithoutItsErrorWarns(t *testing.T) {
+	w := newWorld(t)
+	w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_OK,
+			Http: &brokerv1.HttpResponse{Status: 422}}, Body: []byte(`{}`)}, nil
+	}
+	cs := w.client(w.principal(), mcpserver.Revision, nil)
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "github_issue_comment_create",
+		Arguments: map[string]any{"owner": "acme", "name": "api", "number": 7, "body": "LGTM"}})
+	if err != nil || res.IsError {
+		t.Fatalf("call: %v %+v", err, res)
+	}
+	id := core.ApprovalID(structured(t, res)["approval_id"].(string))
+	if _, err := w.approvals.Decide(t.Context(), w.principal(), core.DecisionInput{IDs: []core.ApprovalID{id},
+		Verdict: "approve", Evidence: []byte{1}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.pipe.ExecuteApproved(t.Context(), w.wsp, id); err == nil {
+		t.Fatal("executed")
+	}
+	_, _, _ = w.results.Take(w.wsp, id) // the gateway forgets the error
+	res, err = cs.CallTool(t.Context(), &mcp.CallToolParams{Name: mcpserver.ToolApprovalWait,
+		Arguments: map[string]any{"approval_id": string(id), "timeout_s": 0}})
+	if err != nil || !res.IsError {
+		t.Fatalf("wait: %v %+v", err, res)
+	}
+	if sc := structured(t, res); sc["result_code"] != "invalid_input" || sc["reached_service"] != "unknown" ||
+		!strings.Contains(texts(res)[0], "check its effect before calling again") {
+		t.Fatalf("wait %v %q", sc, texts(res))
 	}
 }
 

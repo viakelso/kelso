@@ -24,7 +24,7 @@ async function setup(opts: { accessTTL?: number } = {}) {
   const dpopKey = await memoryKeyStore().loadOrCreate();
   const jkt = await thumbprint(dpopKey.jwk);
   const log: { path: string; status: number; form?: URLSearchParams }[] = [];
-  const state = { nonce: "n-1", issued: 0, refreshes: 0, valid: new Set<string>(), refresh: "", codes: new Map<string, string>() };
+  const state = { nonce: "n-1", issued: 0, refreshes: 0, disabled: false, valid: new Set<string>(), refresh: "", codes: new Map<string, string>() };
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
   const fetchFn: typeof fetch = async (input, init) => {
@@ -49,6 +49,10 @@ async function setup(opts: { accessTTL?: number } = {}) {
       const ac = part(as, 1);
       if (form.get("client_assertion_type") !== assertionType || !(await verifyES256(as, clientKey.publicJwk)) || ac.aud !== issuer || ac.iss !== "app_test" || ac.sub !== "app_test") {
         return json(401, { error: "invalid_client" });
+      }
+      if (state.disabled) {
+        log.push({ path: u.pathname, status: 400, form });
+        return json(400, { error: "unauthorized_client", code: "user_disabled", can_pass: true });
       }
       let ok = false;
       if (form.get("grant_type") === "authorization_code") {
@@ -163,6 +167,20 @@ describe("refresh", () => {
     expect(after).toBeGreaterThan(before);
     for (let i = 0; i < 3; i++) await app.call("GET", "/v1/me").catch(() => undefined);
     expect(log.filter((l) => l.path === "/oauth2/token").length).toBe(after);
+  });
+
+  it("a disabled user's refusal says that it can pass, and the refresh token is kept for then", async () => {
+    const { signIn, app, state } = await setup();
+    await signIn();
+    state.disabled = true;
+    const err = (await app.refresh().catch((e: unknown) => e)) as OAuthError;
+    expect(err).toBeInstanceOf(OAuthError);
+    expect(err).toMatchObject({ error: "unauthorized_client", code: "user_disabled", canPass: true });
+    state.disabled = false;
+    expect((await app.refresh()).refreshToken).toBe("rt-2");
+    state.refresh = "rt-revoked";
+    const ended = (await app.refresh().catch((e: unknown) => e)) as OAuthError;
+    expect([ended.error, ended.code, ended.canPass]).toEqual(["invalid_grant", undefined, undefined]);
   });
 
   it("a problem answer is an ApiError with the code", async () => {

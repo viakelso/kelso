@@ -32,6 +32,7 @@ type replayMeta struct {
 	Code     string            `json:"code,omitempty"`
 	Rule     string            `json:"rule,omitempty"`
 	Refusal  string            `json:"refusal,omitempty"`
+	Reached  string            `json:"reached,omitempty"` // kelso.Reached; a record without it is unknown
 
 	Watch        string `json:"watch,omitempty"`
 	Subscription string `json:"subscription,omitempty"`
@@ -74,6 +75,13 @@ func (s *Server) idempotent(ctx context.Context, p core.Principal, key string, r
 	keys, scope := s.cfg.Idempotency, idempotency.Scope(p)
 	prior, err := keys.Begin(ctx, p.Workspace, scope, key, h)
 	if err != nil {
+		// The key may belong to a request that is running or was sent: this one ran nothing, but no can't be said of
+		// what the key stands for.
+		if ke := (*kelso.Error)(nil); errors.As(err, &ke) {
+			c := *ke
+			c.Reached = kelso.ReachedUnknown
+			return nil, &c
+		}
 		return nil, err
 	}
 	if prior != nil {
@@ -165,6 +173,8 @@ func (s *Server) GetIdempotencyKey(ctx context.Context, req gen.GetIdempotencyKe
 		out.State = gen.IdempotencyOutcomeStateInProgress
 	case idempotency.Lost:
 		out.State = gen.IdempotencyOutcomeStateUnknownOutcome
+		unknown := gen.IdempotencyOutcomeReachedServiceUnknown
+		out.ReachedService = &unknown
 	case idempotency.Finished:
 		if out, err = s.lookupOutcome(ctx, p, e.Outcome); err != nil {
 			return nil, err
@@ -198,11 +208,20 @@ func (s *Server) lookupOutcome(ctx context.Context, p core.Principal, o idempote
 	out := gen.IdempotencyOutcome{State: gen.IdempotencyOutcomeStateDone, Call: nonEmpty(m.Call),
 		Approval: nonEmpty(m.Approval), Watch: nonEmpty(m.Watch), Subscription: nonEmpty(m.Subscription)}
 	done := func(st gen.IdempotencyOutcomeStatus) { out.Status = &st }
-	failed := func(code string) {
+	// What the call's own answer said about the service (Problem, reached_service).
+	reached := func(r kelso.Reached) {
+		out.ReachedService = (*gen.IdempotencyOutcomeReachedService)(nonEmpty(string(r)))
+	}
+	failed := func(code string, r kelso.Reached) {
 		if code == string(problem.UnknownOutcome) {
 			out.State = gen.IdempotencyOutcomeStateUnknownOutcome
+			reached(kelso.ReachedUnknown)
 			return
 		}
+		if r != kelso.ReachedNo {
+			r = kelso.ReachedUnknown // also a record that doesn't say
+		}
+		reached(r)
 		done(gen.IdempotencyOutcomeStatusFailed)
 		if code == "" {
 			code = string(problem.Internal)
@@ -230,21 +249,31 @@ func (s *Server) lookupOutcome(ctx context.Context, p core.Principal, o idempote
 			done(gen.IdempotencyOutcomeStatusOk)
 		case core.ApprovalDenied:
 			done(gen.IdempotencyOutcomeStatusDenied)
+			reached(kelso.ReachedNo)
 		case core.ApprovalExpired:
 			done(gen.IdempotencyOutcomeStatusExpired)
+			reached(kelso.ReachedNo)
 		case core.ApprovalCancelled:
 			done(gen.IdempotencyOutcomeStatusCancelled)
+			reached(kelso.ReachedNo)
 		case core.ApprovalFailed:
 			code := ""
 			if a.Result != nil {
 				code = a.Result.Code
 			}
-			failed(code)
+			// The approval doesn't keep it; the call's error does, for as long as the approval wait can have it.
+			var ke *kelso.Error
+			r := kelso.ReachedUnknown
+			if _, rerr, ok := s.cfg.Results.For(ctx, p.Workspace, p, a); ok && errors.As(rerr, &ke) {
+				r = ke.ReachedService()
+			}
+			failed(code, r)
 		default: // unknown, and any status added later: never a claim that the call ran or didn't
 			out.State = gen.IdempotencyOutcomeStateUnknownOutcome
+			reached(kelso.ReachedUnknown)
 		}
 	default:
-		failed(m.Code)
+		failed(m.Code, kelso.Reached(m.Reached))
 	}
 	return out, nil
 }
@@ -268,7 +297,7 @@ func outcomeOf(res gen.CallOpResponseObject, err error) (idempotency.Outcome, bo
 			status = info.Status
 		}
 		meta, _ := json.Marshal(replayMeta{Code: string(e.Code), Call: e.Call, Approval: e.Approval, Rule: e.Rule,
-			Refusal: e.Refusal})
+			Refusal: e.Refusal, Reached: string(e.ReachedService())})
 		return idempotency.Outcome{Status: status, Ref: firstNonEmpty(e.Call, e.Approval), Meta: meta}, true
 	}
 	switch r := res.(type) {
@@ -313,6 +342,9 @@ func (s *Server) replay(ctx context.Context, p core.Principal, o idempotency.Out
 	}
 	e := kelso.New(code, replayedDetail)
 	e.Call, e.Approval, e.Rule, e.Refusal = m.Call, m.Approval, m.Rule, m.Refusal
+	if e.Reached = kelso.ReachedUnknown; m.Reached == string(kelso.ReachedNo) {
+		e.Reached = kelso.ReachedNo
+	}
 	return nil, e
 }
 
@@ -322,8 +354,8 @@ func (s *Server) replay(ctx context.Context, p core.Principal, o idempotency.Out
 // still holds it for the requester, or the problem; denied and cancelled are approval_closed, expired is
 // approval_expired (as kelso_approval_wait answers them).
 func (s *Server) replayHeld(ctx context.Context, p core.Principal, a core.Approval, call string) (gen.CallOpResponseObject, error) {
-	ended := func(code problem.Code, detail string) error {
-		return &kelso.Error{Code: code, Detail: detail, Call: string(a.Call), Approval: string(a.ID)}
+	ended := func(code problem.Code, detail string, reached kelso.Reached) error {
+		return &kelso.Error{Code: code, Detail: detail, Call: string(a.Call), Approval: string(a.ID), Reached: reached}
 	}
 	switch a.Status {
 	case core.ApprovalPending, core.ApprovalApproved, core.ApprovalExecuting:
@@ -333,9 +365,9 @@ func (s *Server) replayHeld(ctx context.Context, p core.Principal, a core.Approv
 		info(ctx).header.Set("Location", out.Approval.WaitUrl)
 		return gen.CallOp202JSONResponse(out), nil
 	case core.ApprovalDenied, core.ApprovalCancelled:
-		return nil, ended(problem.ApprovalClosed, string(a.Status))
+		return nil, ended(problem.ApprovalClosed, string(a.Status), kelso.ReachedNo)
 	case core.ApprovalExpired:
-		return nil, ended(problem.ApprovalExpired, "")
+		return nil, ended(problem.ApprovalExpired, "", kelso.ReachedNo)
 	}
 	if resp, rerr, ok := s.cfg.Results.For(ctx, p.Workspace, p, a); ok {
 		if rerr != nil {
@@ -361,10 +393,10 @@ func (s *Server) replayHeld(ctx context.Context, p core.Principal, a core.Approv
 		if a.Result != nil && a.Result.Code != "" {
 			code = problem.Code(a.Result.Code)
 		}
-		return nil, ended(code, replayedDetail)
+		return nil, ended(code, replayedDetail, kelso.ReachedUnknown)
 	}
 	// unknown, and any status added later: never a claim that the call ran or didn't
-	return nil, ended(problem.UnknownOutcome, replayedDetail)
+	return nil, ended(problem.UnknownOutcome, replayedDetail, kelso.ReachedUnknown)
 }
 
 func firstNonEmpty(a, b string) string {

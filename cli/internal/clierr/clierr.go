@@ -36,18 +36,20 @@ const (
 
 // Error is a CLI failure as printed on stderr.
 type Error struct {
-	Code       string               `json:"code"`
-	Message    string               `json:"message"`
-	Hint       string               `json:"hint,omitempty"`
-	Status     int                  `json:"status,omitempty"`
-	Detail     string               `json:"detail,omitempty"`
-	Approval   string               `json:"approval,omitempty"`
-	Refusal    string               `json:"refusal,omitempty"`
-	RetryAfter *int                 `json:"retry_after,omitempty"`
-	FitCapS    *int                 `json:"fit_cap_s,omitempty"`
-	Setting    string               `json:"setting,omitempty"`
-	Limit      *int                 `json:"limit,omitempty"`
-	Errors     []kelso.ProblemError `json:"errors,omitempty"`
+	Code     string `json:"code"`
+	Message  string `json:"message"`
+	Hint     string `json:"hint,omitempty"`
+	Status   int    `json:"status,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+	Approval string `json:"approval,omitempty"`
+	Refusal  string `json:"refusal,omitempty"`
+	// ReachedService is the problem's reached_service: "no", "unknown", or "" when the gateway didn't say.
+	ReachedService string               `json:"reached_service,omitempty"`
+	RetryAfter     *int                 `json:"retry_after,omitempty"`
+	FitCapS        *int                 `json:"fit_cap_s,omitempty"`
+	Setting        string               `json:"setting,omitempty"`
+	Limit          *int                 `json:"limit,omitempty"`
+	Errors         []kelso.ProblemError `json:"errors,omitempty"`
 	// Choices are the candidates of an ambiguity or of an unusable choice (accounts, profiles).
 	Choices []kelso.Choice `json:"choices,omitempty"`
 	// Next are the commands that would fix or continue the call, as argv arrays (24 Output): built only from
@@ -98,6 +100,9 @@ func From(err error) *Error {
 	case errors.Is(err, kelso.ErrDeviceExpired):
 		return New("expired_token", ExitDenied, "the sign-in code expired", "run `kelso login` again")
 	case errors.As(err, &oe):
+		if info, ok := problem.Lookup(problem.Code(oe.Cause)); ok {
+			return FromProblem(&kelso.Problem{Code: oe.Cause, Title: info.Title, Status: oe.Status})
+		}
 		exit := ExitOther
 		if info, ok := problem.Lookup(problem.Code(oe.Code)); ok { // a gateway code (rate_limited) keeps its exit
 			exit = info.ExitCode
@@ -127,6 +132,9 @@ func From(err error) *Error {
 	return New("internal", ExitOther, err.Error(), "")
 }
 
+// CheckFirst is the hint for a refused call that may have reached the service.
+const CheckFirst = "the service may have received the request; if it was a write, check there before retrying"
+
 // FromProblem maps a gateway problem with the registry's exit code.
 func FromProblem(p *kelso.Problem) *Error {
 	exit := ExitOther
@@ -148,9 +156,16 @@ func FromProblem(p *kelso.Problem) *Error {
 	case p.Code == "too_many_pending" && p.Setting != "":
 		hint = settingHint(p.Setting, p.Limit, "wait until some are decided or cancelled (`kelso approvals list`)")
 	}
+	if p.ReachedService == "unknown" && p.Code != "unknown_outcome" { // its own hint says so
+		if hint == "" || hint == "retry later" {
+			hint = CheckFirst
+		} else {
+			hint = CheckFirst + "; " + hint
+		}
+	}
 	return &Error{
 		Code: p.Code, Exit: exit, Message: msg, Hint: hint, Status: p.Status, Detail: p.Detail,
-		Approval: p.Approval, Refusal: p.Refusal, RetryAfter: p.RetryAfter, FitCapS: p.FitCapS, Setting: p.Setting, Limit: p.Limit, Errors: p.Errors,
+		Approval: p.Approval, Refusal: p.Refusal, ReachedService: p.ReachedService, RetryAfter: p.RetryAfter, FitCapS: p.FitCapS, Setting: p.Setting, Limit: p.Limit, Errors: p.Errors,
 		Choices: p.Choices, Next: p.Next,
 	}
 }
@@ -230,6 +245,8 @@ func hintFor(code string) string {
 		return "`kelso connections list` and `kelso ops list` show what this token can see"
 	case "step_up_required":
 		return "this change needs a passkey confirmation"
+	case "user_disabled":
+		return "an admin disabled this user; the sign-in works again once they enable it"
 	case "policy_denied", "floor_denied", "taint_denied":
 		return "`kelso policy explain` shows which rule decided"
 	case "unknown_outcome":

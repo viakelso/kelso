@@ -162,3 +162,18 @@ func errRequestCap(op manifest.Op, limit int) error {
 	return kelso.New(problem.UnknownOutcome, "request_cap: the write needed more than "+strconv.Itoa(limit)+
 		" requests in one op run; some were sent")
 }
+
+// withoutWait takes the wait off the error of a write when the service had answered an earlier request of it: a wait says
+// that the same call may be sent again, and that would repeat what is done (an upload whose note is rate limited). A
+// write whose only request was refused keeps it.
+func (c *runCtx) withoutWait(err error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var ke *kelso.Error
+	if c.op.Kind == manifest.KindRead || !c.earlier || !errors.As(err, &ke) || ke.RetryAfter == 0 {
+		return err
+	}
+	e := *ke
+	e.RetryAfter = 0
+	return &e
+}

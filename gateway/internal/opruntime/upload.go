@@ -486,6 +486,7 @@ func (c *runCtx) Upload(req *kit.Request, body kit.UploadBody) (answer *kit.Resp
 			c.addUploadGrant(gid, target)
 			return nil, kelso.Wrap(problem.UnknownOutcome, err, "broker timeout")
 		}
+		c.unexecuted(true, nil, nil, nil)
 		return nil, err
 	}
 	c.addUploadGrant(gid, target)

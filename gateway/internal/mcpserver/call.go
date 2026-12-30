@@ -298,10 +298,10 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 			ToolApprovalWait+" again with the same approval_id; do not call the op again.")
 	case core.ApprovalDenied, core.ApprovalCancelled:
 		return sess.errorResult(ctx, &kelso.Error{Code: problem.ApprovalClosed, Detail: string(ap.Status),
-			Approval: string(ap.ID), Call: string(ap.Call)})
+			Approval: string(ap.ID), Call: string(ap.Call), Reached: kelso.ReachedNo})
 	case core.ApprovalExpired:
 		return sess.errorResult(ctx, &kelso.Error{Code: problem.ApprovalExpired, Approval: string(ap.ID),
-			Call: string(ap.Call)})
+			Call: string(ap.Call), Reached: kelso.ReachedNo})
 	}
 	// executed, failed or unknown. The op output belongs to the principal that made the call and the user it acts
 	// for (pipeline Results.For); anyone else waiting on the same approval sees its status only. An internal op's
@@ -323,11 +323,13 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 	text := "Approval " + string(ap.ID) + " was " + string(ap.Status) + "; the gateway no longer keeps its result " +
 		"(it keeps it for a while after the call ran), or it belongs to the agent that made the call."
 	if ap.Status == core.ApprovalFailed {
+		out["reached_service"] = string(kelso.ReachedUnknown) // the error that said more is gone
 		// The code and reason the gateway kept on the approval, so the agent learns why
 		if r := ap.Result; r != nil && (r.Code != "" || r.Summary != "") {
 			out["result_code"], out["reason"] = r.Code, r.Summary
 			text = "Approval " + string(ap.ID) + " was approved but the call failed: " + strings.TrimSuffix(r.Code+": "+r.Summary, ": ")
 		}
+		text = strings.TrimSuffix(text, ".") + ". " + checkFirst
 		return &mcp.CallToolResult{IsError: true, StructuredContent: structured(out, "").StructuredContent,
 			Content: []mcp.Content{&mcp.TextContent{Text: text}}}
 	}

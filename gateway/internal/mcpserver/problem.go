@@ -6,6 +6,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 )
 
 // ProblemType is the type URI prefix of every problem (the REST API's).
@@ -22,6 +23,9 @@ type Problem struct {
 	Call       *string `json:"call,omitempty"`
 	Approval   *string `json:"approval,omitempty"`
 	RetryAfter *int    `json:"retry_after,omitempty"`
+	// ReachedService is "no" or "unknown": whether a request of the call may have reached the service.
+	ReachedService *string `json:"reached_service,omitempty"`
+	CanPass        *bool   `json:"can_pass,omitempty"` // whether the same request may succeed later as it is
 	// Choices are the accounts that could run the op (account_ambiguous, account_unknown, outside_focus).
 	Choices []Choice `json:"choices,omitempty"`
 }
@@ -48,7 +52,9 @@ func problemOf(err error) Problem {
 	if code != problem.Internal {
 		p.Detail, p.Refusal = nonEmpty(ke.Detail), nonEmpty(ke.Refusal)
 	}
+	p.CanPass = ke.CanPass()
 	p.Call, p.Approval = nonEmpty(ke.Call), nonEmpty(ke.Approval)
+	p.ReachedService = nonEmpty(string(ke.ReachedService()))
 	for _, c := range ke.Choices {
 		p.Choices = append(p.Choices, Choice{Ref: c.Ref, ID: c.ID, Label: c.Label, Identity: cleanIdentity(c.Identity)})
 	}
@@ -86,6 +92,10 @@ func choices(cs []Choice) string {
 	return strings.Join(parts, ", ")
 }
 
+// checkFirst warns of a refused call that may have reached the service: the refusal may be about a later request of a
+// write that is done in part.
+const checkFirst = "The service may have received the request: if it was a write, check its effect before calling again."
+
 // line is the one-line actionable text of a refused tool call (13 Errors: "a one-line actionable text"). It names
 // the code and the safe detail only.
 func line(p Problem) string {
@@ -100,10 +110,17 @@ func line(p Problem) string {
 	if p.RetryAfter != nil {
 		retry = "Retry in " + strconv.Itoa(*p.RetryAfter) + " s."
 	}
+	unknown := deref(p.ReachedService) == string(kelso.ReachedUnknown) && problem.Code(p.Code) != problem.UnknownOutcome
+	if unknown {
+		retry = checkFirst + " If it was a read: " + strings.ToLower(retry[:1]) + retry[1:]
+	}
 	var s string
 	switch problem.Code(p.Code) {
 	case problem.InvalidInput, problem.TargetUnresolved:
 		s = with("Invalid input") + ". Fix the arguments and call again."
+		if unknown {
+			s = with("Invalid input") + ". " + checkFirst + " Then fix the arguments and call again."
+		}
 	case problem.NotFound:
 		s = "Not found: the connection or operation doesn't exist or isn't visible to this agent."
 		if d != "" && d != "op" && d != "connection" {
@@ -152,6 +169,9 @@ func line(p Problem) string {
 		s = "Internal error in the gateway. " + retry
 	default:
 		s = with(p.Title) + "."
+	}
+	if unknown && !strings.Contains(s, checkFirst) {
+		s += " " + checkFirst
 	}
 	if c := deref(p.Call); c != "" {
 		s += " Call " + c + "."

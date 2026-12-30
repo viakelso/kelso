@@ -113,6 +113,29 @@ func TestLimitSettingHint(t *testing.T) {
 	}
 }
 
+// The hint doesn't invite a retry of a write the service may have received.
+func TestReachedServiceHint(t *testing.T) {
+	for _, code := range problem.Codes() {
+		e := FromProblem(&kelso.Problem{Code: string(code), Detail: "d", ReachedService: "unknown"})
+		if code == problem.UnknownOutcome {
+			if !strings.Contains(e.Hint, "check the service before retrying") {
+				t.Errorf("%s: %+v", code, e)
+			}
+			continue
+		}
+		if e.ReachedService != "unknown" || !strings.HasPrefix(e.Hint, "the service may have received the request; if it was a write, check there before retrying") ||
+			strings.Contains(e.Hint, "retry later") {
+			t.Errorf("%s: %+v", code, e)
+		}
+	}
+	if e := FromProblem(&kelso.Problem{Code: "policy_denied", ReachedService: "unknown"}); !strings.Contains(e.Hint, "kelso policy explain") {
+		t.Errorf("the code's own hint is gone: %+v", e)
+	}
+	if e := FromProblem(&kelso.Problem{Code: "transient", ReachedService: "no"}); e.ReachedService != "no" || e.Hint != "retry later" {
+		t.Errorf("not reached: %+v", e)
+	}
+}
+
 // A TLS handshake that fails on the gateway's certificate says so, with the flag a local-CA gateway needs, instead
 // of "cannot reach the gateway".
 func TestUntrustedCertificateIsNotUnreachable(t *testing.T) {
@@ -160,5 +183,10 @@ func TestRateLimitedOAuthError(t *testing.T) {
 	}
 	if e := From(&kelso.OAuthError{Code: "invalid_grant"}); e.Exit != ExitDenied || e.RetryAfter != nil {
 		t.Fatalf("invalid_grant: %+v", e)
+	}
+	// A cause with a code of its own is the error, not the standard code that covers it.
+	if e := From(&kelso.OAuthError{Status: 400, Code: "unauthorized_client", Cause: "user_disabled"}); e.Code != "user_disabled" ||
+		e.Exit != ExitDenied || !strings.Contains(e.Hint, "once they enable it") {
+		t.Fatalf("user_disabled: %+v", e)
 	}
 }

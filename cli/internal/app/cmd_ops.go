@@ -1014,6 +1014,10 @@ func (inv *invocation) finishWait(w *api.ApprovalWait) error {
 		if why := approvalFailure(w.Approval); why != "" {
 			inv.note("approval %s %s: %s", w.Approval.Id, w.Approval.Status, why)
 		}
+		if w.Approval.Status == api.ApprovalStatusFailed && (w.Problem == nil || w.Problem.ReachedService == nil ||
+			*w.Problem.ReachedService != api.ProblemReachedServiceNo) {
+			inv.note("%s", clierr.CheckFirst)
+		}
 		if w.Approval.Status == api.ApprovalStatusUnknown {
 			return exitStatus(clierr.ExitUnknownOutcome)
 		}

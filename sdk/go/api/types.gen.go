@@ -2534,6 +2534,24 @@ func (e HeldMailDecision) Valid() bool {
 	}
 }
 
+// Defines values for IdempotencyOutcomeReachedService.
+const (
+	IdempotencyOutcomeReachedServiceNo      IdempotencyOutcomeReachedService = "no"
+	IdempotencyOutcomeReachedServiceUnknown IdempotencyOutcomeReachedService = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the IdempotencyOutcomeReachedService enum.
+func (e IdempotencyOutcomeReachedService) Valid() bool {
+	switch e {
+	case IdempotencyOutcomeReachedServiceNo:
+		return true
+	case IdempotencyOutcomeReachedServiceUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for IdempotencyOutcomeState.
 const (
 	IdempotencyOutcomeStateDone           IdempotencyOutcomeState = "done"
@@ -2804,6 +2822,24 @@ func (e ManagedConnectorOauthApp) Valid() bool {
 	case Host:
 		return true
 	case Own:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedOutcomeReachedService.
+const (
+	ManagedOutcomeReachedServiceNo      ManagedOutcomeReachedService = "no"
+	ManagedOutcomeReachedServiceUnknown ManagedOutcomeReachedService = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the ManagedOutcomeReachedService enum.
+func (e ManagedOutcomeReachedService) Valid() bool {
+	switch e {
+	case ManagedOutcomeReachedServiceNo:
+		return true
+	case ManagedOutcomeReachedServiceUnknown:
 		return true
 	default:
 		return false
@@ -3383,6 +3419,24 @@ func (e PolicyRuleDraftKind) Valid() bool {
 	case PolicyRuleDraftKindAskWrites:
 		return true
 	case PolicyRuleDraftKindReadOnly:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProblemReachedService.
+const (
+	ProblemReachedServiceNo      ProblemReachedService = "no"
+	ProblemReachedServiceUnknown ProblemReachedService = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the ProblemReachedService enum.
+func (e ProblemReachedService) Valid() bool {
+	switch e {
+	case ProblemReachedServiceNo:
+		return true
+	case ProblemReachedServiceUnknown:
 		return true
 	default:
 		return false
@@ -6729,8 +6783,11 @@ type IdempotencyOutcome struct {
 	Call *string `json:"call,omitempty"`
 
 	// Code With status failed: the problem's code.
-	Code  *string                 `json:"code,omitempty"`
-	State IdempotencyOutcomeState `json:"state"`
+	Code *string `json:"code,omitempty"`
+
+	// ReachedService Whether a request of the call may have reached the service, as the call's own answer said it (Problem, reached_service). With status failed as that problem says; no with denied, expired and cancelled; unknown with state unknown_outcome. Absent for a call that ran (ok, tool_error), one that is still open, and a watch or subscription. Read a missing or any other value of a failed call as unknown.
+	ReachedService *IdempotencyOutcomeReachedService `json:"reached_service,omitempty"`
+	State          IdempotencyOutcomeState           `json:"state"`
 
 	// Status With state done. ok and tool_error: the call ran (CallResult.status). failed: it ended with the problem
 	// `code`; a request may have been sent. denied, expired, cancelled: its approval ended so, and nothing
@@ -6743,6 +6800,9 @@ type IdempotencyOutcome struct {
 	// Watch The id of the watch the request created.
 	Watch *string `json:"watch,omitempty"`
 }
+
+// IdempotencyOutcomeReachedService Whether a request of the call may have reached the service, as the call's own answer said it (Problem, reached_service). With status failed as that problem says; no with denied, expired and cancelled; unknown with state unknown_outcome. Absent for a call that ran (ok, tool_error), one that is still open, and a watch or subscription. Read a missing or any other value of a failed call as unknown.
+type IdempotencyOutcomeReachedService string
 
 // IdempotencyOutcomeState defines model for IdempotencyOutcome.State.
 type IdempotencyOutcomeState string
@@ -7166,8 +7226,11 @@ type ManagedOutcome struct {
 	Code *string `json:"code,omitempty"`
 
 	// History The database's past this answer was read from. It changes when a backup is restored; two of them can only be equal or different. It decides whether a refusal may end an access (37 When the history changes).
-	History HistoryId           `json:"history"`
-	State   ManagedOutcomeState `json:"state"`
+	History HistoryId `json:"history"`
+
+	// ReachedService Whether a request of the call may have reached the service, as the call's own answer said it (Problem, reached_service). With status failed as that problem says; no with denied, expired and cancelled; unknown with state unknown_outcome. Absent for a call that ran (ok, tool_error), one that is still open, and a watch or subscription. Read a missing or any other value of a failed call as unknown.
+	ReachedService *ManagedOutcomeReachedService `json:"reached_service,omitempty"`
+	State          ManagedOutcomeState           `json:"state"`
 
 	// Status With state done. ok and tool_error: the call ran (CallResult.status). failed: it ended with the problem
 	// `code`; a request may have been sent. denied, expired, cancelled: its approval ended so, and nothing
@@ -7180,6 +7243,9 @@ type ManagedOutcome struct {
 	// Watch The id of the watch the request created.
 	Watch *string `json:"watch,omitempty"`
 }
+
+// ManagedOutcomeReachedService Whether a request of the call may have reached the service, as the call's own answer said it (Problem, reached_service). With status failed as that problem says; no with denied, expired and cancelled; unknown with state unknown_outcome. Absent for a call that ran (ok, tool_error), one that is still open, and a watch or subscription. Read a missing or any other value of a failed call as unknown.
+type ManagedOutcomeReachedService string
 
 // ManagedOutcomeState defines model for ManagedOutcome.State.
 type ManagedOutcomeState string
@@ -8019,7 +8085,7 @@ type Problem struct {
 	Approval *string `json:"approval,omitempty"`
 	Call     *string `json:"call,omitempty"`
 
-	// CanPass user_disabled, and the refusals of a managed workspace (37 Refusals): whether the same request may succeed later as it is. Absent where the problem doesn't say.
+	// CanPass user_disabled, and the refusals of a managed workspace (37 Refusals): whether the same request may succeed later as it is. Absent where the problem doesn't say, as for a call or an approval that ended with user_disabled, which is over.
 	CanPass *bool `json:"can_pass,omitempty"`
 
 	// Choices The candidates of an ambiguity or the allowed alternatives of a refusal. From the gateway, for account_ambiguous, account_unknown, outside_focus and actor_mismatch: the connections of the op's service the token can see that could run the op (visible connections only, so nothing a catalog read wouldn't show). From the CLI, also for its local references, and profile names in ref for profile_ambiguous and profile_not_allowed.
@@ -8049,6 +8115,9 @@ type Problem struct {
 	// Next CLI-side: the exact commands that would fix or continue the call, each an argv array. Built only from the caller's own arguments and kelso-generated references, never from service text, and never naming a wider profile than the one in use. The gateway never sends it.
 	Next *[][]string `json:"next,omitempty"`
 
+	// ReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
+	ReachedService *ProblemReachedService `json:"reached_service,omitempty"`
+
 	// Refusal The broker refusal code
 	Refusal *string `json:"refusal,omitempty"`
 
@@ -8063,6 +8132,9 @@ type Problem struct {
 	// Type https://viakelso.com/errors/<code>
 	Type string `json:"type"`
 }
+
+// ProblemReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
+type ProblemReachedService string
 
 // Proof defines model for Proof.
 type Proof struct {

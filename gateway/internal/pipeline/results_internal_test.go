@@ -23,7 +23,7 @@ func TestResultsFor(t *testing.T) {
 	taints := &fakes.Taints{}
 	r := NewResults(nil, 0, 0)
 	r.taints = taints
-	r.put(wsp, id, CallResponse{Call: "call_a", Screening: &screen.Screening{Session: &screen.SessionState{ID: "ses_a", Taint: string(core.TaintHigh)}}}, nil)
+	r.put(wsp, id, CallResponse{Call: "call_a", Screening: &screen.Screening{Session: &screen.SessionState{ID: "ses_a", Taint: string(core.TaintHigh)}}}, nil, false)
 	for name, c := range map[string]struct {
 		p    core.Principal
 		want bool
@@ -48,7 +48,7 @@ func TestResultsFor(t *testing.T) {
 		t.Fatalf("the root's device read the result in session ses_b, whose taint is %q", got)
 	}
 	in := core.Approval{ID: "apr_b", Requester: agent.Chain, Session: "ses_a", Op: core.InternalOpPrefix + "content.release@1"}
-	r.put(wsp, in.ID, CallResponse{Call: "call_b"}, nil)
+	r.put(wsp, in.ID, CallResponse{Call: "call_b"}, nil, false)
 	if _, _, ok := r.For(t.Context(), wsp, core.Principal{ID: "dev_b", Kind: ids.KindDevice, Chain: chain("usr_a", "dev_b")}, in); ok {
 		t.Fatal("the root read an internal op's value")
 	}

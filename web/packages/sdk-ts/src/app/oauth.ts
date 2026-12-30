@@ -63,12 +63,18 @@ export class OAuthError extends Error {
   readonly status: number;
   readonly error: string;
   readonly description: string | undefined;
-  constructor(status: number, error: string, description?: string) {
+  /** code is kelso's stable code for the cause, when it has one: user_disabled. */
+  readonly code: string | undefined;
+  /** canPass says, with code, whether the same request may succeed later as it is: wait, the user need not sign in again. */
+  readonly canPass: boolean | undefined;
+  constructor(status: number, error: string, description?: string, cause: { code?: string; canPass?: boolean } = {}) {
     super(`oauth: ${error}${description ? `: ${description}` : ""}`);
     this.name = "OAuthError";
     this.status = status;
     this.error = error;
     this.description = description;
+    this.code = cause.code;
+    this.canPass = cause.canPass;
   }
 }
 
@@ -230,7 +236,7 @@ export class AppClient {
    * refresh rotates the refresh token. Concurrent callers of this instance share one request (see TokenStore for
    * several processes). When kelso refuses the refresh token (invalid_grant: revoked, expired, or ended by reuse
    * detection), it is dropped from the store, so later calls don't ask again: they fail until the user signs in
-   * again (authorize).
+   * again (authorize). Any other refusal keeps it: with canPass (a disabled user) the same refresh works later.
    */
   refresh(): Promise<Tokens> {
     this.refreshing ??= (async () => {
@@ -316,7 +322,10 @@ export class AppClient {
         j = {};
       }
       if (res.status !== 200) {
-        throw new OAuthError(res.status, typeof j.error === "string" ? j.error : "server_error", typeof j.error_description === "string" ? j.error_description : undefined);
+        throw new OAuthError(res.status, typeof j.error === "string" ? j.error : "server_error", typeof j.error_description === "string" ? j.error_description : undefined, {
+          ...(typeof j.code === "string" ? { code: j.code } : {}),
+          ...(typeof j.can_pass === "boolean" ? { canPass: j.can_pass } : {}),
+        });
       }
       if (typeof j.access_token !== "string" || !j.access_token || typeof j.token_type !== "string" || j.token_type.toLowerCase() !== "dpop") {
         throw new OAuthError(res.status, "invalid_response", "the token response is not a DPoP-bound token");

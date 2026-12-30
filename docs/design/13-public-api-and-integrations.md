@@ -131,6 +131,12 @@ scopes of the request it looks up: `ops:read` or `ops:write` for a call, `events
 | `done` + `watch` or `subscription` | the creation's id |
 | `unknown_outcome` | it may or may not have taken effect: check at the service before sending it under another key |
 
+A call that didn't succeed also has `reached_service` ([Errors](#errors)), as its own answer said it, so a client that
+lost that answer isn't left to guess: with `failed` what the problem said, `no` with `denied`, `expired` and
+`cancelled`, and `unknown` with `unknown_outcome`. For a failed approval that is `unknown` once kelso no longer keeps
+the call's error, as for the approval wait. The lookup leaves out what is about the refusal and not the outcome (the
+rule, the broker's code); a repeat with the key gives them.
+
 A held call is followed to where its approval is now, so the answer moves from `held` to `done` without a retry.
 
 ### Call response
@@ -159,9 +165,25 @@ RFC 9457 problem details, with a stable `code`:
   "code": "policy_denied",
   "detail": "rule bots-never-write",
   "call": "call_4d…",
+  "reached_service": "no",
   "retry_after": null
 }
 ```
+
+`reached_service` says whether a request of the refused call may have reached the service:
+
+- `no`: certainly not. The call was refused before kelso sent anything, or every request it signed was refused by the
+  gateway's router before sending or by the broker with a proved refusal that sends nothing
+  ([06](06-broker-protocol-and-grants.md)). kelso's own declared reads, made to check or preview a call, don't count.
+- `unknown`: one may have. Every other failure of a call is `unknown`, the service's own refusals included, and
+  `unknown_outcome` always is.
+
+A problem that doesn't say (one of no call, or from an older gateway) means `unknown`, and so does any other value. It
+is about this call, not about an earlier one, and `no` is no advice to retry: a denied call stays denied. A replay
+under an `Idempotency-Key` repeats what the first answer said; a key that is in use by another request, or whose request
+is still running, answers `unknown`. When it is `unknown`, the MCP text and the CLI's hint say to check a write at the
+service before sending it again, whatever the code: a service's `invalid_input` can be about the second request of a
+write whose first one is done. So does a wait for an approved call that failed, once kelso no longer keeps its error.
 
 | Code | HTTP | Meaning |
 |---|---|---|
@@ -176,7 +198,7 @@ RFC 9457 problem details, with a stable `code`:
 | `cursor_invalid` | 410 | restart the listing |
 | `masking_required` | 412 | prod connection without a masking profile |
 | `too_many_pending` | 429 | approvals cap |
-| `rate_limited` | 429 | `retry_after`; `RateLimit` headers |
+| `rate_limited` | 429 | `retry_after`, but not for a write whose earlier request the service had answered: check there first; `RateLimit` headers |
 | `broker_unavailable`, `broker_store_unavailable` | 503 | `retry_after`, group last seen |
 | `broker_refused` | 502 | broker refusal code in `detail` ([06](06-broker-protocol-and-grants.md#verification-order-at-the-broker)) |
 | `unknown_outcome` | 502 | an `at_most_once` write timed out, or the service answered it with a 5xx or without confirming it, or a write of any kind was answered and kelso then failed to finish the call, a further request of it included; check at the service before retrying |

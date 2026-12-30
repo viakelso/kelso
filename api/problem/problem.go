@@ -304,6 +304,16 @@ func Codes() []Code {
 	return out
 }
 
+// CanPass says whether a request refused with c may succeed later as it is, nil for a code that doesn't say.
+func CanPass(c Code) *bool {
+	switch c {
+	case UserDisabled:
+		can := true
+		return &can
+	}
+	return nil
+}
+
 // ExitApprovalPending is the CLI exit code for a call held for approval (202, not an error).
 const ExitApprovalPending = 5
 

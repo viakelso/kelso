@@ -397,8 +397,8 @@ func TestMailRunApprovedRouterRefusal(t *testing.T) {
 
 	e = newMailEnv(t, mailc.Connector(), mailServer(250))
 	e.notSent = map[string]error{mailwire.VerbSubmit: kelso.New(problem.BrokerUnavailable, "the broker disconnected")}
-	if _, err := e.runApproved(t, "mail.message.send", sendInput); kelso.CodeOf(err) != problem.BrokerUnavailable {
-		t.Fatalf("no broker: %v", err)
+	if res, err := e.runApproved(t, "mail.message.send", sendInput); kelso.CodeOf(err) != problem.BrokerUnavailable || !res.NothingSent {
+		t.Fatalf("no broker: %v, nothing sent %v (verbs %v)", err, res.NothingSent, e.verbs)
 	}
 	if st := e.approvals; st.used != 1 || st.returned != 1 {
 		t.Fatalf("no broker: %d used, %d returned (verbs %v)", st.used, st.returned, e.verbs)
@@ -450,8 +450,8 @@ func TestMailRunApprovedMidTransfer(t *testing.T) {
 	for _, st := range []brokerv1.ExecResult_Status{brokerv1.ExecResult_FAILED, brokerv1.ExecResult_UNKNOWN_OUTCOME} {
 		e := newMailEnv(t, mailc.Connector(), mailServer(250))
 		e.refuse = map[string]brokerv1.ExecResult_Status{mailwire.VerbSubmit: st}
-		if _, err := e.runApproved(t, "mail.message.send", sendInput); err == nil {
-			t.Fatalf("%s: the send succeeded", st)
+		if res, err := e.runApproved(t, "mail.message.send", sendInput); err == nil || res.NothingSent {
+			t.Fatalf("%s: %v, nothing sent %v", st, err, res.NothingSent)
 		}
 		if a := e.approvals; a.returned != 0 || a.used != len(e.verbs) {
 			t.Fatalf("%s: %d used, %d returned (verbs %v)", st, a.used, a.returned, e.verbs)

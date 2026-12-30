@@ -200,6 +200,45 @@ func TestEveryCodeHasALine(t *testing.T) {
 	if !strings.Contains(sf, "(missing_scope (needed: reactions:read))") {
 		t.Errorf("source_forbidden line %q, want the service's code", sf)
 	}
+	// Once the service may have the request, no code's text just invites another try.
+	for _, code := range []problem.Code{problem.Internal, problem.Transient, problem.RateLimited, problem.BrokerUnavailable} {
+		p := problemOf(&kelso.Error{Code: code, RetryAfter: 2 * time.Second, Reached: kelso.ReachedUnknown})
+		if l := line(p); deref(p.ReachedService) != "unknown" || !strings.Contains(l, "if it was a write, check its effect before calling again") {
+			t.Errorf("%s: %v %q", code, p.ReachedService, l)
+		}
+		p = problemOf(&kelso.Error{Code: code, RetryAfter: 2 * time.Second, Reached: kelso.ReachedNo})
+		if l := line(p); deref(p.ReachedService) != "no" || !strings.HasSuffix(l, ". Retry in 2 s.") {
+			t.Errorf("%s: %v %q", code, p.ReachedService, l)
+		}
+	}
+	// Nor does any other: an upload whose note the service then refused is done, and "call again" would upload it twice.
+	for _, code := range problem.Codes() {
+		for _, detail := range []string{"", "d"} {
+			p := problemOf(&kelso.Error{Code: code, Detail: detail, Refusal: detail, Call: "call_x", Reached: kelso.ReachedUnknown})
+			l := line(p)
+			warn, again := strings.Index(l, "heck its effect before"), strings.Index(l, "all again.")
+			if warn < 0 || strings.Count(l, "heck its effect before") != 1 {
+				t.Errorf("%s: %q doesn't say once to check first", code, l)
+			}
+			if code == problem.InvalidInput && again < warn {
+				t.Errorf("%s: %q invites another call before it warns", code, l)
+			}
+			p = problemOf(&kelso.Error{Code: code, Detail: detail, Reached: kelso.ReachedNo})
+			if l := line(p); code != problem.UnknownOutcome && strings.Contains(l, "heck its effect") {
+				t.Errorf("%s: %q warns of a call that was never sent", code, l)
+			}
+		}
+	}
+	// Only a refused token can pass later; a call or an approval that ended with the same code is over.
+	if p := problemOf(kelso.New(problem.UserDisabled, "")); p.CanPass == nil || !*p.CanPass {
+		t.Errorf("a disabled user's token: can_pass %v", p.CanPass)
+	}
+	for _, e := range []kelso.Error{{Call: "call_x"}, {Approval: "apr_x"}} {
+		e.Code = problem.UserDisabled
+		if p := problemOf(&e); p.CanPass != nil {
+			t.Errorf("%+v says it can pass", e)
+		}
+	}
 	secret := canary.New("cause")
 	p := problemOf(kelso.Wrap(problem.Internal, &json.SyntaxError{}, secret))
 	b, _ := json.Marshal(p)

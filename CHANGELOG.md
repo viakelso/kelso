@@ -48,7 +48,12 @@ This will be the first public release. **There is no upgrade path from an instal
   the workspace's own OpenID Connect provider.
 - Registered apps that act for a person after consent. A person can let an app use the connections they add later, add
   a connection from a link in the app, and let the app sign approvals for them.
+- A client that has proven who it is gets `user_disabled` for a disabled user's token, not the answer of a revoked one:
+  at the token endpoint beside the standard `unauthorized_client`, and on requests as a 403. The token works again once
+  the user is enabled.
 - `Idempotency-Key` on writes, watches and subscriptions, with a lookup of what became of a request.
+- The error of a refused call says in `reached_service` whether the call may have reached the service: `no` when it
+  certainly didn't, else `unknown`. The lookup of an `Idempotency-Key` says the same for a client that lost the answer.
 - A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
   profiles.
 - A public REST API and a Go SDK.
