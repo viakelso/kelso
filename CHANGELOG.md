@@ -64,5 +64,6 @@ This will be the first public release. **There is no upgrade path from an instal
 - A command that died while it changed the gateway's keyring could leave a file `keyring.json.<12 hex digits>.tmp` with
   every key of that time in the state directory, also after a key was retired. `kelso-gateway keys prune-root` now
   removes such files, also when it has nothing to retire, and fails if it can't. On an existing installation run it
-  once, with the gateway stopped. If there was such a file, copies of the state directory may hold it too: delete the
-  ones you no longer need.
+  once, with the gateway stopped. Give it `--backup-retention` with how long you really keep database backups, such as
+  `30d`: with `0` it may retire root key versions that a kept backup still needs. If there was such a file, copies of
+  the state directory may hold it too: delete the ones you no longer need.
