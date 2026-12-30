@@ -81,6 +81,11 @@ describe("what changes", () => {
     expect(actionChanges(preview({ label: "allow" }), preview({ label: "deny" }))[0]).toMatchObject({ label: "Label issues", ops: ["github.issue.label.add", "github.issue.label.remove"], to: "deny" });
     expect(actionChanges(preview({ comment: "ask" }), preview({ comment: undefined }))[0]).toMatchObject({ from: "ask", to: undefined });
   });
+  it("lists an action that becomes stricter only through what it covers", () => {
+    const after = preview({ comment: "allow" });
+    Object.assign(after.services[0]!.categories[0]!.actions![1]!, { effective: "deny", decided_as: ["github.issue.create"] });
+    expect(actionChanges(preview({ comment: "allow" }), after)).toMatchObject([{ label: "Comment on issues", from: "allow", to: "deny" }]);
+  });
   it("lists category changes, a service's only where it has its own value", () => {
     const after = setCategory(setCategory(applyShortcut(base, "full-access"), "outward", "deny", "mail"), "write", undefined, "mail");
     expect(categoryChanges(base, after)).toEqual([

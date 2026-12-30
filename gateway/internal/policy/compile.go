@@ -20,6 +20,7 @@ type Policy struct {
 	perms     *Permissions   // the permissions section, normalised (permissions.go)
 	content   *contentConfig // the masking section, compiled for the content filter
 	fieldMaps *FieldMapIndex // the connectors' field maps, for content fixtures (nil: none)
+	covers    *CoverIndex    // the ops each op covers (nil: none)
 	warnings  []string       // save-time checks the version fails, when compiled as stored (loading)
 	// topDirectInert: the workspace confirms upstream, where top_direct relaxations are inert (ADR-0027 §4;
 	// WithTopDirectInert, personal.go).
@@ -47,6 +48,7 @@ type Option func(*options)
 type options struct {
 	targets   *TargetCanon
 	fieldMaps *FieldMapIndex
+	covers    *CoverIndex
 	// report, when set, gets the save-time checks a stored version fails instead of refusing it (loading).
 	report func(error)
 }
@@ -88,8 +90,8 @@ func Compile(doc *Document, opts ...Option) (*Policy, error) {
 			report(err)
 		}
 	}
-	p.fieldMaps = o.fieldMaps
-	if p.content, err = compileContent(doc); err != nil {
+	p.fieldMaps, p.covers = o.fieldMaps, o.covers
+	if p.content, err = compileContent(doc, o.covers); err != nil {
 		return nil, err
 	}
 	if err := o.fieldMaps.check(o, doc); err != nil {

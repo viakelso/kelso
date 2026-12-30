@@ -192,45 +192,115 @@ func (s *StaticSource) PolicyByHash(_ context.Context, _ core.WorkspaceID, h [32
 //
 // The descriptor's values never appear in reasons.
 //
-// A raw request whose route several ops share, with nothing in it to pick one (core.OpRef.Candidates), is decided
-// as each of them and the strictest decision stands: a rule or a per-action override on any of the ops reaches it,
-// and none can be got around by sending one op's request as another's. When the strictest is ask, every candidate
-// that asks is joined in as asking rules are (intersectApprovers): the approver sets intersect, the largest quorum,
+// A call is decided as its op and as every op that op covers (WithCovers), and a raw request whose route several ops
+// share, with nothing in it to pick one (core.OpRef.Candidates), as each of them and what they cover. The strictest
+// decision stands: a rule or a per-action override on any of the ops reaches the call. When the strictest is ask, every
+// op that asks is joined in as asking rules are (intersectApprovers): the approver sets intersect, the largest quorum,
 // the shortest expiry, a person with a passkey or one touch when any asks for it; sets that intersect to nobody deny.
+// Decision.DecidedAs names the covered ops whose rules are part of the answer.
 func Evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Explanation {
-	if d.Op == nil || len(d.Op.Candidates) < 2 {
-		return evaluate(p, d, dc)
+	as, ok := p.decideAs(d.Op)
+	if !ok {
+		// A candidate that can't be read is an op the request might be and the policy can't decide as: deny.
+		return hardDescriptor(p, "a candidate op of the request's route can't be read")
 	}
-	xs := make([]core.Explanation, 0, len(d.Op.Candidates))
-	best := -1
-	for _, ref := range d.Op.Candidates {
-		id, v, err := manifest.ParseOpRef(ref)
-		if err != nil {
-			// A candidate that can't be read is an op the request might be and the policy can't decide as: deny.
-			return hardDescriptor(p, "a candidate op of the request's route can't be read")
-		}
-		op := *d.Op
-		op.ID, op.Version, op.Candidates = id, v, nil
+	if len(as) < 2 {
+		return evaluate(p, d, dc, decideOwn)
+	}
+	each := dc
+	each.Approved = false // counted once, on the joined decision
+	xs := make([]core.Explanation, 0, len(as))
+	best, highRisk := 0, false
+	for i := range as {
 		one := d
-		one.Op = &op
-		xs = append(xs, evaluate(p, one, dc))
-		if i := len(xs) - 1; best < 0 || xs[i].Decision.Outcome.Restrictiveness() > xs[best].Decision.Outcome.Restrictiveness() {
+		one.Op = &as[i].op
+		side := decideOwn
+		if as[i].coveredBy != "" {
+			side = decideCovered
+			if highRisk {
+				// The call stays as risky as it is whichever covered op's rule asks (humanOnly). Its own ops come first.
+				side = decideCoveredRisky
+			}
+		}
+		xs = append(xs, evaluate(p, one, each, side))
+		if side == decideOwn && slices.Contains(xs[i].Categories, manifest.CategoryHighRisk) {
+			highRisk = true
+		}
+		if xs[i].Decision.Outcome.Restrictiveness() > xs[best].Decision.Outcome.Restrictiveness() {
 			best = i
 		}
 	}
 	x := xs[best]
-	x.Decision.Rules = slices.Clone(x.Decision.Rules)
-	x.Decision.Reasons = slices.Clone(x.Decision.Reasons)
-	if x.Decision.Outcome == core.OutcomeAsk {
+	dec := &x.Decision
+	dec.Rules = slices.Clone(dec.Rules)
+	dec.Reasons = slices.Clone(dec.Reasons)
+	x.Categories, dec.Categories = xs[0].Categories, xs[0].Decision.Categories
+	name := func(a decidedOp) {
+		if a.coveredBy != "" && !slices.Contains(dec.DecidedAs, a.op.ID) {
+			dec.DecidedAs = append(dec.DecidedAs, a.op.ID)
+			dec.Reasons = append(dec.Reasons, "decided as "+a.op.ID+", which "+a.coveredBy+" covers")
+		}
+	}
+	name(as[best])
+	if dec.Outcome == core.OutcomeAsk {
 		for i, o := range xs {
-			if i != best && o.Decision.Outcome == core.OutcomeAsk && x.Decision.Outcome == core.OutcomeAsk {
+			if i != best && o.Decision.Outcome == core.OutcomeAsk && dec.Outcome == core.OutcomeAsk {
 				joinAsk(&x, o)
+				name(as[i])
 			}
 		}
 	}
-	x.Decision.Reasons = append(x.Decision.Reasons,
-		"several ops share the request's route; it is decided as the strictest of "+strings.Join(d.Op.Candidates, ", "))
+	if len(d.Op.Candidates) > 1 {
+		dec.Reasons = append(dec.Reasons,
+			"several ops share the request's route; it is decided as the strictest of "+strings.Join(d.Op.Candidates, ", "))
+	}
+	if dc.Approved && dec.Outcome == core.OutcomeAsk {
+		countApproval(dec)
+	}
 	return x
+}
+
+// decidedOp is one op a call is decided as.
+type decidedOp struct {
+	op        core.OpRef
+	coveredBy string // the op of the call that covers it; empty for the call's own op or a candidate
+}
+
+// decideAs lists the ops a call of op is decided as: the op itself, or each candidate of a raw request's route, then
+// what they cover. ok is false when a candidate can't be read.
+func (p *Policy) decideAs(op *core.OpRef) (as []decidedOp, ok bool) {
+	if op == nil {
+		return nil, true
+	}
+	if len(op.Candidates) < 2 {
+		as = []decidedOp{{op: *op}}
+	} else {
+		for _, ref := range op.Candidates {
+			id, v, err := manifest.ParseOpRef(ref)
+			if err != nil {
+				return nil, false
+			}
+			o := *op
+			o.ID, o.Version, o.Candidates = id, v, nil
+			as = append(as, decidedOp{op: o})
+		}
+	}
+	for _, own := range slices.Clone(as) {
+		for _, c := range p.covers.Covered(own.op.ID) {
+			if slices.ContainsFunc(as, func(a decidedOp) bool { return a.op.ID == c.ID && a.op.Version == c.Version }) {
+				continue
+			}
+			c.ClassifiedBy = op.ClassifiedBy
+			as = append(as, decidedOp{op: c, coveredBy: own.op.ID})
+		}
+	}
+	return as, true
+}
+
+// countApproval re-decides an ask with the approval counted.
+func countApproval(dec *core.Decision) {
+	dec.Outcome = core.OutcomeAllow
+	dec.Reasons = append(dec.Reasons, "approved: the approval is counted")
 }
 
 // hardDescriptor is the decision on a descriptor the policy can't decide: deny.
@@ -305,7 +375,29 @@ func joinAsk(x *core.Explanation, o core.Explanation) {
 	dec.Approvers = out
 }
 
-func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Explanation {
+// decideSide says what evaluate decides a call as.
+type decideSide int
+
+const (
+	decideOwn          decideSide = iota // its own op, or a candidate of its raw route
+	decideCovered                        // an op its own op covers
+	decideCoveredRisky                   // the same, of a high-risk call: a person decides an ask, whatever the covered op's class
+)
+
+// evaluate decides a call as one op. Which op may be called is a question about the call's own op; which rules and
+// protections its effects meet is one about everything it covers too. So each step has a side:
+//
+//	rules, permission settings, unmatched   both: they speak about what an op does, and hold for whatever does it
+//	floor for unknown writes                own only: such a request has no op, so nothing is covered
+//	floor for detokenize and release        own only: it is the call's action, the same whatever is covered
+//	a person for high-risk asks             both: from the call's own class or the covered op's
+//	top_direct                              each op's own entry: it relaxes that op's ask from the settings, and never
+//	                                        lifts the ask of another one, as an allow doesn't
+//	taint gate                              both: it looks at effects (a public sink, a write), which are shared
+//	files                                   own only: the file is the call's, and so is the transfer's direction
+//	hard invariants                         own only: see hardInvariants
+//	approver sets that intersect to nobody  both: they come from the rules
+func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decideSide) core.Explanation {
 	var x core.Explanation
 	dec := &x.Decision
 	dec.PolicyVersion = p.hash
@@ -455,7 +547,7 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Explan
 			raise(core.OutcomeAsk, "floor.unknown_write", "a change kelso doesn't recognise needs a person's approval")
 		}
 	}
-	if outcome != core.OutcomeDeny {
+	if outcome != core.OutcomeDeny && side == decideOwn {
 		switch d.Action {
 		case core.ActionDetokenize:
 			raise(core.OutcomeAsk, "floor.detokenize", "detokenising a pseudonym needs approval")
@@ -467,7 +559,7 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Explan
 	// allow high-risk actions. When one asks, whatever rule asks, it is decided by a person with a passkey; never a
 	// reviewer agent, never self-approval.
 	humanOnly := func() {
-		if highRisk && outcome == core.OutcomeAsk {
+		if (highRisk || side == decideCoveredRisky) && outcome == core.OutcomeAsk {
 			dec.Floor = true
 			appr.spec.HumanOnly = true
 			appr.spec.Reviewers = false
@@ -492,12 +584,18 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Explan
 
 	// 6. Taint gate (taintgate.go).
 	outcome = taintGate(&d, norm, taint, p.perms.steering(d.Connection.Label), outcome, dec, &x)
-	outcome = filesGate(p, &d, outcome, dec, &x) // files.go: types, max_bytes and binary before any byte
+	if side == decideOwn {
+		outcome = filesGate(p, &d, outcome, dec, &x) // files.go: types, max_bytes and binary before any byte
+	}
 	// A high-risk call the settings allowed and a gate made ask is still a person's to decide.
 	humanOnly()
 
 	// 7. Hard invariants: only ever lower to deny.
-	for _, h := range hardInvariants(&d, norm, cc != nil) {
+	var hard []hardFinding
+	if side == decideOwn {
+		hard = hardInvariants(&d, norm, cc != nil)
+	}
+	for _, h := range hard {
 		x.Hard = append(x.Hard, h.why)
 		if outcome != core.OutcomeDeny {
 			outcome = core.OutcomeDeny
@@ -525,11 +623,10 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Explan
 	}
 
 	// 9. Re-decide with the approval counted.
-	if dc.Approved && outcome == core.OutcomeAsk {
-		outcome = core.OutcomeAllow
-		dec.Reasons = append(dec.Reasons, "approved: the approval is counted")
-	}
 	dec.Outcome = outcome
+	if dc.Approved && outcome == core.OutcomeAsk {
+		countApproval(dec)
+	}
 	return x
 }
 
@@ -666,7 +763,16 @@ func hasString(l []string, s string) bool {
 
 type hardFinding struct{ rule, why string }
 
-// hardInvariants are the checks in code that no policy can override (07 step 6).
+// hardInvariants are the checks in code that no policy can override (07 step 6). They belong to the call itself and are
+// checked once, against the op it really calls, never against one that op covers:
+//
+//   - a policy entry, the connection's scope and owner, the token's level, connections and chain, the request path: they
+//     don't depend on the op;
+//   - access: read: the kind of the called op says whether the call writes, and the broker holds it to the same;
+//   - the token's ops: a list of what may be called. A token for github.issue.list needn't name github.pull.list,
+//     which that op covers, and one for github.pull.list alone doesn't get github.issue.list.
+//
+// A raw request with several candidates is checked against each, since any of them may be the op it calls.
 func hardInvariants(d *core.Descriptor, norm normalised, hasEntry bool) []hardFinding {
 	var out []hardFinding
 	p := d.Principal

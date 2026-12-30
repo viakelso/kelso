@@ -168,6 +168,9 @@ func decisionOf(d core.Decision, dh [32]byte, withHash bool) map[string]any {
 		rules = []string{}
 	}
 	m := map[string]any{"outcome": string(d.Outcome), "rules": rules}
+	if len(d.DecidedAs) > 0 {
+		m["decided_as"] = d.DecidedAs
+	}
 	if d.Outcome == core.OutcomeAsk || d.Outcome == core.OutcomeAskJudge {
 		m["approvers"] = d.Approvers
 	}

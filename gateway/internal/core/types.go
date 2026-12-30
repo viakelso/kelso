@@ -456,8 +456,11 @@ var StepUpMethods = []string{StepUpPasskey, StepUpTOTP, StepUpPassword, StepUpNo
 
 // Decision is the result of PolicyEngine.Decide.
 type Decision struct {
-	Outcome       Outcome       `json:"outcome"`
-	Rules         []string      `json:"rules"`      // ids of the deciding rules
+	Outcome Outcome  `json:"outcome"`
+	Rules   []string `json:"rules"` // ids of the deciding rules
+	// DecidedAs names the ops the call's op covers whose rules are part of the decision; empty when only rules on
+	// the op itself decided.
+	DecidedAs     []string      `json:"decided_as,omitempty"`
 	PolicyVersion [32]byte      `json:"-"`          // policy version hash (grant dec.pv)
 	Reasons       []string      `json:"reasons"`    // human-readable; never values
 	Floor         bool          `json:"floor"`      // the floor raised or set the outcome

@@ -7965,6 +7965,10 @@ components:
       properties:
         outcome: { type: string, enum: [allow, ask, ask_judge, deny] }
         rules: { type: array, items: { type: string } }
+        decided_as:
+          type: array
+          items: { type: string }
+          description: The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
         approvers: { $ref: "#/components/schemas/JSONObject" }
         descriptor_hash: { $ref: "#/components/schemas/Hash" }
     CallResult:
@@ -8430,6 +8434,10 @@ components:
               title: { type: string }
               explicit: { type: boolean }
               status: { type: string, enum: [needs_rule, conditional, covered, refused] }
+              decided_as:
+                type: array
+                items: { type: string }
+                description: The operations this one covers (design 09) that the policy is stricter on; the status is theirs.
               reason: { type: string, description: "A check outside the rules that refuses every call (no entry, a write on a read-only connection, no eligible approver)." }
               rules:
                 type: array
@@ -8710,6 +8718,15 @@ components:
           type: string
           enum: [category, override, rules]
           description: What in the settings decides it; rules when the settings don't (permission is then absent).
+        effective:
+          $ref: "#/components/schemas/Permission"
+        decided_as:
+          type: array
+          items: { type: string }
+          description: >-
+            Present with effective when the settings are stricter on operations this one covers (design 09) than on it:
+            a call follows effective, the strictest, and decided_as names those operations. permission stays the
+            action's own setting.
         changed_since_set: { type: boolean }
         coverage:
           type: string
@@ -8964,6 +8981,10 @@ components:
         outcome: { type: string, enum: [allow, ask, ask_judge, deny] }
         rules: { type: array, items: { type: string } }
         reasons: { type: array, items: { type: string } }
+        decided_as:
+          type: array
+          items: { type: string }
+          description: The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
         matched:
           type: array
           items:

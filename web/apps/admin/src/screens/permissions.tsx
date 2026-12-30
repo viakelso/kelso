@@ -587,6 +587,7 @@ function ActionRow({ t, label, action, catName, edit, disabled }: { t: Text; lab
   else if (action.explicit && action.permission === undefined) state = t.notSet;
   else if (action.decided_by === "rules") state = t.ruleDecides;
   else if (!override) state = t.asCategory(catName, action.permission ? t.perm[action.permission] : "—");
+  const follows = action.effective && action.decided_as?.length ? t.follows(action.decided_as, t.perm[action.effective]) : undefined;
   return (
     <li className={cn("flex gap-1.5 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4", showControl || action.explicit ? "flex-col" : "flex-row items-start justify-between gap-3")} data-action={action.label}>
       <div className="flex min-w-0 flex-col">
@@ -599,6 +600,7 @@ function ActionRow({ t, label, action, catName, edit, disabled }: { t: Text; lab
           </span>
         ) : null}
         {state ? <span className="text-xs text-muted-foreground">{state}</span> : null}
+        {follows ? <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{follows}</span> : null}
       </div>
       <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
         {showControl || action.explicit ? (

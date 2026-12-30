@@ -309,7 +309,7 @@ func optList(l []string) *[]string {
 func genExplanation(ex core.Explanation) gen.Explanation {
 	out := gen.Explanation{Outcome: gen.ExplanationOutcome(ex.Decision.Outcome), Rules: ex.Decision.Rules,
 		Reasons: optList(ex.Decision.Reasons), Unmatched: nonEmpty(ex.Unmatched), Floor: optList(ex.Floor),
-		Taint: optList(ex.Taint), Hard: optList(ex.Hard)}
+		Taint: optList(ex.Taint), Hard: optList(ex.Hard), DecidedAs: optList(ex.Decision.DecidedAs)}
 	if out.Rules == nil {
 		out.Rules = []string{}
 	}

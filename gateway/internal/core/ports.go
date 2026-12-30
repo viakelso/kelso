@@ -554,6 +554,8 @@ type OpCoverage struct {
 	// Reason names a check outside the rules that refuses every call: no entry for the connection, a write on a
 	// read-only connection, approver sets that intersect to nobody.
 	Reason string `json:"reason,omitempty"`
+	// DecidedAs names the ops this one covers that the policy is stricter on: they decide the status.
+	DecidedAs []string `json:"decided_as,omitempty"`
 }
 
 // PolicyVersionPage is one page of versions.

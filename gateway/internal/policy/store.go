@@ -146,6 +146,12 @@ func (s *Store) UseFieldMaps(ix *FieldMapIndex) {
 	s.opts = append(s.opts, WithFieldMaps(ix))
 }
 
+// UseCovers makes the policies of a store that is not in use yet follow the ops' covers (the gateway builds the index
+// from its registry). Give NewEngine the same index.
+func (s *Store) UseCovers(ix *CoverIndex) {
+	s.opts = append(s.opts, WithCovers(ix))
+}
+
 // Invalidate drops the cached active policy of a workspace (call it on NOTIFY kelso_policy, payload = workspace id).
 func (s *Store) Invalidate(wsp core.WorkspaceID) {
 	s.mu.Lock()
