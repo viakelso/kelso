@@ -57,7 +57,7 @@ export CGO_ENABLED ?= 1
 GOROOT_SELECTED := $(shell go env GOROOT)
 export PATH := $(GOROOT_SELECTED)/bin:$(PATH)
 
-.PHONY: browser-container tools generate gen-proto gen-sqlc gen-manifests gen-openapi gen-sdk gen-ts gen-writeonly gen-webadmin tidy \
+.PHONY: browser-container browser-image tools generate gen-proto gen-sqlc gen-manifests gen-openapi gen-sdk gen-ts gen-writeonly gen-webadmin tidy \
         check check-part check-prelude check-lane-leaks check-lane-go check-lane-test check-lane-web check-lane-stack \
         fmt vet lint test test-packages test-hooks test-timing vuln brokerdeps buf-lint gencheck gencheck-always nobinaries notenant ci-guard check-names check-secrets web web-static web-e2e web-install webadmin webadmin-always \
         e2e-real sdk-ts-dev check-changed links \
@@ -287,9 +287,13 @@ test-packages:
 	echo "test $(or $(SHARD),$(MODULES))"; go test -race -count=1 -timeout 20m $$pkgs; \
 	case "$(SHARD)" in rest) $(MAKE) --no-print-directory test-timing ;; esac
 
-# Not part of check: real containers with a real browser (Docker 28 or later, amd64, about 3 GB of memory).
+# The image of a browser session, for this machine (browser/image).
+browser-image:
+	scripts/browser-image.sh
+
+# Not part of check: real containers with a real browser (Docker 28 or later, about 4 GB of memory).
 browser-container:
-	cd browser && go vet -tags kelso_container ./containertest && go test -tags kelso_container -count=1 -timeout 20m -v ./containertest
+	cd browser && go vet -tags kelso_container ./internal/containers && go test -tags kelso_container -count=1 -timeout 20m -v ./internal/containers
 
 # The tests of the hooks that only the kelso_e2e builds of the broker and the gateway have.
 test-hooks:

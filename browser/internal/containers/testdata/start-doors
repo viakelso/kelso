@@ -1,5 +1,5 @@
 #!/bin/bash
 # start-doors PORT=SOCKET...: passes ports of this container on to sockets of the test, until the input ends. The test
 # listens on no port of the machine for this, because its firewall may keep containers away.
-for door in "$@"; do socat "TCP4-LISTEN:${door%%=*},fork,reuseaddr" "UNIX-CONNECT:/run/doors/${door#*=}" & done
+for door in "$@"; do socat "TCP4-LISTEN:${door%%=*},fork,reuseaddr,backlog=600" "UNIX-CONNECT:/run/doors/${door#*=}" & done
 cat >/dev/null

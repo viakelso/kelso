@@ -26,7 +26,7 @@ kelso/
 │   └── netguard/             SSRF guard, address classification, resolver pinning
 ├── broker/                   module viakelso.com/kelso/broker: kelso-broker; depends on api, pkg only
 ├── browser/                  module viakelso.com/kelso/browser: the browser host, in progress: kelso-browser-egress,
-│                             kelso-browser-init
+│                             kelso-browser-init, the image and the containers of a session
 ├── gateway/                  module viakelso.com/kelso/gateway: kelso-gateway
 ├── screen/                   module viakelso.com/kelso/screen: the screening library, built into the gateway
 ├── connectors/               module viakelso.com/kelso/connectors: one directory per service or vendor
