@@ -105,6 +105,60 @@ func TestTokenRequestsOfAnotherWorkspace(t *testing.T) {
 	}
 }
 
+// A disabled user of another workspace is told so, and it costs them nothing: the same refresh token and the same actor
+// assertion work once they are enabled again, and the refusals leave no locator.
+func TestDisabledUserOfAnotherWorkspace(t *testing.T) {
+	e, loc, other, k, tok := setupTwo(t)
+	a, ak := e.agent(e.mustVerify(tok.AccessToken, k), "helper")
+	status := func(s string) {
+		t.Helper()
+		if err := e.st.WithWorkspace(e.ctx, other.ID, func(q *store.Queries) error {
+			n, err := q.TeamSetUserStatus(e.ctx, s, e.clock.Now(), string(other.ID), string(other.Owner))
+			if err == nil && n != 1 {
+				err = errors.New("no such user")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertion := ak.ActorToken(string(a.ID), issuer+"/oauth2/token", e.clock.Now(), 30*time.Second)
+	exchange := func() (core.TokenResult, error) {
+		r := e.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantTokenExchange, SubjectToken: tok.AccessToken,
+			SubjectTokenType: tokens.TokenTypeAccess, ActorToken: assertion, ActorTokenType: tokens.TokenTypeJWT,
+			Resource: issuer + "/v1", Scope: "ops:read"})
+		r.DPoP = e.proof(k, r.Method, r.URL, tokenstest.ProofOpts{AccessToken: tok.AccessToken})
+		return e.svc.Token(e.ctx, e.wsp, r)
+	}
+	before := len(loc.rows)
+	status(core.UserDisabled)
+	_, refreshed := e.refreshAs(k, tok.RefreshToken)
+	_, exchanged := exchange()
+	for what, err := range map[string]error{"refresh": refreshed, "exchange": exchanged} {
+		var oe *core.OAuthError
+		if !errors.As(err, &oe) || oe.Problem != problem.UserDisabled {
+			t.Errorf("%s: %+v", what, err)
+		}
+	}
+	if len(loc.rows) != before {
+		t.Errorf("the refusals wrote %d locators", len(loc.rows)-before)
+	}
+	status(core.UserActive)
+	ex, err := exchange()
+	if err != nil {
+		t.Fatalf("the same assertion, enabled again: %v", err)
+	}
+	if q := e.mustVerify(ex.AccessToken, ak); q.Workspace != other.ID || q.ID != core.PrincipalID(a.ID) {
+		t.Fatalf("exchanged into %s as %s", q.Workspace, q.ID)
+	}
+	if _, err := e.refreshAs(k, tok.RefreshToken); err != nil {
+		t.Fatalf("the same refresh token, enabled again: %v", err)
+	}
+	if _, err := exchange(); oauthCode(err) != "invalid_request" {
+		t.Fatalf("the assertion a second time: %v", err)
+	}
+}
+
 // A locator says where to look and nothing else: a wrong secret, a locator that names the wrong workspace, and a missing
 // one get the answer of an unknown token.
 func TestLocatorIsNoAuthority(t *testing.T) {
