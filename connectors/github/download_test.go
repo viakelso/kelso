@@ -240,7 +240,7 @@ func TestForkNetworkShaRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rf := out.(github.RepoFile); rf.SHA != fakes.GitBlobID(fakes.GitHubReleaseGuide) ||
+	if rf := out.(github.RepoFile); openedSHA(ctx.Connection(), rf) != fakes.GitBlobID(fakes.GitHubReleaseGuide) ||
 		rf.Commit != env.GitHub.GitHubCommit(fakes.GitHubOrg, fakes.GitHubRepo, fakes.GitHubReleaseBranch) {
 		t.Errorf("annotated tag %+v", rf)
 	}
@@ -377,11 +377,17 @@ func FuzzFileLookup(f *testing.F) {
 			return
 		}
 		rf := out.(github.RepoFile)
-		if rf.Path != "docs/guide.md" || rf.Name != "guide.md" || rf.Size < 0 || len(rf.SHA) != 40 && len(rf.SHA) != 64 ||
-			strings.Trim(rf.SHA, "0123456789abcdef") != "" || rf.Repo != "kelso-test/widgets" {
+		sha := openedSHA(c.Connection(), rf)
+		if rf.Path != "docs/guide.md" || rf.Name != "guide.md" || rf.Size < 0 || len(sha) != 40 && len(sha) != 64 ||
+			strings.Trim(sha, "0123456789abcdef") != "" || rf.Repo != "kelso-test/widgets" {
 			t.Fatalf("lookup answered %+v", rf)
 		}
 	})
+}
+
+// openedSHA is GitHub's blob sha in a file's sealed sha.
+func openedSHA(conn kit.Connection, f github.RepoFile) string {
+	return conformance.OpenedValue(conn, f.SHA, "github.blob.sha", f.Repo, f.Path)
 }
 
 // twoBodies answers the commit list with the first body and every tree with the second.

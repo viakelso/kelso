@@ -1,0 +1,59 @@
+{
+  "args": {
+    "branch": "release/1.0",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "Update the guide",
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "docs/guide.md",
+    "sha": "3f9290957532dfb10ebc198de11df2746dd283a6"
+  },
+  "error": {
+    "class": "conflict",
+    "kind": "service",
+    "message": "sha is not one github.file.get gave for this repository and path, or it is too old; read the file again"
+  },
+  "input": {
+    "branch": "release/1.0",
+    "file": {
+      "stage": "stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "message": "Update the guide",
+    "name": "widgets",
+    "owner": "kelso-test",
+    "path": "docs/guide.md",
+    "sha": "3f9290957532dfb10ebc198de11df2746dd283a6"
+  },
+  "op": "github.file.put@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets"
+    }
+  ],
+  "summary": "Commit a file to kelso-test/widgets: docs/guide.md: \"Update the guide\"",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "path": [
+      "docs/guide.md"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ],
+    "repo_id": [
+      "7710001"
+    ]
+  }
+}

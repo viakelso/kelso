@@ -130,6 +130,7 @@ func (c *Ctx) overReads(left int) error {
 var _ kit.Ctx = (*Ctx)(nil)
 var _ kit.CursorSealer = (*Ctx)(nil)
 var _ kit.ContentTagger = (*Ctx)(nil)
+var _ kit.ValueSealer = (*Ctx)(nil)
 var _ kit.Clock = (*Ctx)(nil)
 var _ kit.Reader = (*Ctx)(nil)
 var _ kit.OpReader = (*Ctx)(nil)

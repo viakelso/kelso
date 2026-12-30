@@ -74,13 +74,19 @@ type GrantSigner interface {
 // gateway derives them from the workspace MAC key, one per MAC key version; they must never be stored. A sealed cursor
 // names the version that sealed it, so a cursor handed out before a MAC key rotation still opens while the previous
 // version is inside its overlap (ADR-0053).
+//
+// The keys of sealed values (Config.Values) come the same way, from another label.
 type CursorKeys interface {
 	// CursorKey returns the key new cursors are sealed with, and its version.
 	CursorKey(ctx context.Context, wsp core.WorkspaceID) (key []byte, version uint32, err error)
 	// CursorKeyVersion returns the key of one version while it still opens cursors (the active MAC key, or a retiring
-	// one inside its overlap); an error otherwise, which makes the cursor invalid.
+	// one inside its overlap); ErrKeyVersion for any other version, and another error when it can't tell. Either makes
+	// a cursor invalid.
 	CursorKeyVersion(ctx context.Context, wsp core.WorkspaceID, version uint32) ([]byte, error)
 }
+
+// ErrKeyVersion: a key version that is unknown or no longer opens anything (CursorKeys).
+var ErrKeyVersion = errors.New("opruntime: key version is unknown or retired")
 
 // ContentTagKeys returns the keys of kit.ContentTagger, derived from the workspace MAC key and never those of
 // CursorKeys; they must never be stored.
@@ -105,6 +111,7 @@ type Config struct {
 	Signer      GrantSigner
 	Approvals   core.ApprovalService // UseGrant for approved calls
 	Cursors     CursorKeys           // seals pagination cursors
+	Values      CursorKeys           // seals values (kit.ValueSealer), never the keys of Cursors; nil: ops with sealed values fail
 	ContentTags ContentTagKeys       // nil: ops that tag content fail
 	Brokers     BrokerKeys           // optional: receipts are then not verified
 	Clock       core.Clock           // default: the system clock

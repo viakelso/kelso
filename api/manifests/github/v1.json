@@ -1400,10 +1400,6 @@
         "private_data"
       ],
       "id": "github.file.get",
-      "identity": {
-        "id": "/sha",
-        "type": "github.blob"
-      },
       "kind": "read",
       "rate_group": "core",
       "risk": 1,
@@ -1670,7 +1666,7 @@
     "rate_group": "core"
   },
   "title": "GitHub",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "watches": {
     "github.issue.changed": {
       "cadence": {

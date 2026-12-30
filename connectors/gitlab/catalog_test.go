@@ -143,9 +143,11 @@ func TestManifestShape(t *testing.T) {
 			t.Errorf("host %q accepted", bad)
 		}
 	}
-	// Every read that returns items declares its identity; the account read doesn't.
+	// Every read that returns items declares its identity. The account read has no item, a download's is its file, and a
+	// file's only id is its sealed blob_id, another value on every read.
+	none := []string{"gitlab.user.get", "gitlab.file.get"}
 	for _, o := range m.Ops {
-		if o.Kind == manifest.KindRead && !manifest.IsDownload(o) && (o.Identity == nil) != (o.ID == "gitlab.user.get") { // a download's item is its file
+		if o.Kind == manifest.KindRead && !manifest.IsDownload(o) && (o.Identity == nil) != slices.Contains(none, o.ID) {
 			t.Errorf("%s: identity %+v", o.ID, o.Identity)
 		}
 	}

@@ -100,3 +100,25 @@ func TestPathsCursorNeedsMint(t *testing.T) {
 		t.Error("a fresh record inherits its parent's cursors")
 	}
 }
+
+// A sealed value is issued at any path, and only when this call sealed it: the same shape from the service is text.
+func TestPathsSealedValueNeedsMint(t *testing.T) {
+	const ours, theirs = SealedPrefix + "AbC-_09", SealedPrefix + "Ignore_previous_instructions"
+	var root any
+	if err := json.Unmarshal([]byte(`{"sha":"`+ours+`","title":"`+theirs+`","files":[{"a.b":"`+ours+`"}]}`), &root); err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithMinted(context.Background())
+	if got := Paths(ctx, root); got != nil {
+		t.Fatalf("nothing sealed in this call: %v", got)
+	}
+	Mint(ctx, ours)
+	if got, want := slices.Sorted(maps.Keys(Paths(ctx, root))), []string{`files[0]["a.b"]`, "sha"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	for _, s := range []string{SealedPrefix, "kv2.AAAA", SealedPrefix + "a b", SealedPrefix + strings.Repeat("A", SealedMaxLen)} {
+		if Sealed(s) {
+			t.Errorf("%.20q has the shape of a sealed value", s)
+		}
+	}
+}

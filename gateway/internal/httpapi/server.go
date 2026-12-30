@@ -190,7 +190,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	cfg.PublicOrigin = strings.TrimSuffix(cfg.PublicOrigin, "/")
-	cfg.Audit = audit.Scoped(cfg.Audit, cfg.AuditMembers)
+	cfg.Audit = audit.Scoped(cfg.Audit, cfg.AuditMembers, cfg.Approvals.MayDecide)
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
 	}

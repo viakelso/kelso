@@ -1616,10 +1616,6 @@
         "private_data"
       ],
       "id": "gitlab.file.get",
-      "identity": {
-        "id": "/blob_id",
-        "type": "gitlab.file"
-      },
       "kind": "read",
       "risk": 1,
       "routes": [
@@ -2205,7 +2201,7 @@
     ]
   },
   "title": "GitLab",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "watches": {
     "gitlab.issue.changed": {
       "cadence": {

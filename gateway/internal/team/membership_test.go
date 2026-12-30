@@ -89,7 +89,7 @@ func TestPersonalConnectionsStayTheOwners(t *testing.T) {
 				rt.Fatal(err)
 			}
 		}
-		view := audit.Scoped(recordReader{items: []core.AuditRecord{callEntry(t, personal, owner, 1)}}, m)
+		view := audit.Scoped(recordReader{items: []core.AuditRecord{callEntry(t, personal, owner, 1)}}, m, nil)
 		for _, a := range users {
 			// A's own chain and an agent of A's.
 			for _, p := range []core.Principal{e.as(a), agentOf(e, a)} {

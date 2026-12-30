@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"io"
 	"log/slog"
@@ -24,6 +25,7 @@ import (
 
 	"viakelso.com/kelso/api/gen/kelso/broker/v1/brokerv1connect"
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/gateway/internal/opruntime"
 	"viakelso.com/kelso/gateway/internal/routes"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 	"viakelso.com/kelso/gateway/internal/system"
@@ -140,6 +142,12 @@ func TestInitBindRotateAndDiscovery(t *testing.T) {
 	}
 	if k3, err := g.cursors.CursorKeyVersion(ctx, g.cfg.Workspace, v1); err != nil || string(k3) != string(k1) {
 		t.Fatalf("the cursor key by its version: %v", err)
+	}
+	if vk, _, err := g.values.CursorKey(ctx, g.cfg.Workspace); err != nil || len(vk) != 32 || string(vk) == string(k1) {
+		t.Fatalf("sealed value key: %d bytes, %v", len(vk), err)
+	}
+	if _, err := g.values.CursorKeyVersion(ctx, g.cfg.Workspace, v1+1); !errors.Is(err, opruntime.ErrKeyVersion) {
+		t.Fatalf("an unknown key version: %v", err)
 	}
 	// Content tags have their own key: a caller holds both a cursor and a tag.
 	if tk, err := g.tags.ContentTagKey(ctx, g.cfg.Workspace); err != nil || len(tk) != 32 || string(tk) == string(k1) {

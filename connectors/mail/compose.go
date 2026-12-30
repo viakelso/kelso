@@ -22,8 +22,9 @@ type textprotoHeader = textproto.MIMEHeader
 
 func utf8Valid(b []byte) bool { return utf8.Valid(b) }
 
-// draftTag is the label of a draft's content tag: the sha256 field of the draft ops.
-const draftTag = "mail.draft"
+// draftTag is the label of the content tag of the draft at r, the sha256 field of the draft ops: the tag is of its bytes
+// under this ref, so messages with the same bytes have different tags.
+func draftTag(r ref) string { return "mail.draft " + r.String() }
 
 // headerBytes is a message's header section, through the blank line that ends it (all of it when there is none).
 // A line is blank when it holds nothing but its line end (LF or CRLF), as net/textproto reads it, so this section

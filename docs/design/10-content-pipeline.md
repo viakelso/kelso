@@ -142,7 +142,8 @@ and a download result's `content.handle`, `content.url`, `content.expires_at` an
 gateway sets again when screening changes the text), each recognised by its path and its exact shape
 (`pkg/issued`). A cursor must also have been minted in the same call: base64url can
 spell words, so the kit records each cursor it seals on the call's context and only a recorded one is exempt; a
-cursor-shaped string the gateway didn't seal is screened as text. No detector, injection rule, marker or delimiter
+cursor-shaped string the gateway didn't seal is screened as text. A [sealed value](09-connectors.md#catalog-conventions)
+counts the same way, at any path. No detector, injection rule, marker or delimiter
 touches these values, so the caller gets them back byte for byte (a wrapped cursor would come back as
 `cursor_invalid`). The arguments of a file reference (`{"op": "<the connector's download op>", "args": {…}}`,
 [25](25-files.md)) are not free text by their length either: they are the download op's input, which the caller

@@ -326,6 +326,17 @@ func (s *ApprovalService) view(p core.Principal, fa *fakeApproval) core.Approval
 	return core.ApprovalView{Approval: a, CanDecide: open, ByPasskey: open}
 }
 
+// MayDecide implements core.ApprovalService with View's rule: anyone but the requester's chain below its root.
+func (s *ApprovalService) MayDecide(_ context.Context, p core.Principal, id core.ApprovalID) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fa, err := s.get(id)
+	if err != nil || fa.a.Workspace != p.Workspace {
+		return false, nil //nolint:nilerr // an approval that doesn't exist
+	}
+	return !fa.a.Requester.Contains(p.ID) || p.ID == fa.a.Requester.Root(), nil
+}
+
 // List implements core.ApprovalService.
 func (s *ApprovalService) List(_ context.Context, p core.Principal, f core.ApprovalFilter) ([]core.ApprovalView, string, error) {
 	s.mu.Lock()

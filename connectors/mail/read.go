@@ -588,7 +588,7 @@ type RawDraft struct {
 	Cc      []Mailbox `json:"cc,omitempty"`
 	Bcc     []Mailbox `json:"bcc,omitempty"`
 	Subject string    `json:"subject"`
-	SHA256  string    `json:"sha256" doc:"Names exactly these bytes to mail.draft.send. It is keyed, not the plain SHA-256 of raw."`
+	SHA256  string    `json:"sha256" doc:"Names exactly this draft with these bytes to mail.draft.send. It is keyed, not the plain SHA-256 of raw."`
 	Size    int       `json:"size" doc:"The draft's size in bytes."`
 	Raw     string    `json:"raw" doc:"The draft's RFC 5322 text. Empty with raw_exact false when the bytes are not UTF-8."`
 	// RawExact: raw is the draft's bytes exactly; mail.draft.send sends only such a draft.
@@ -614,7 +614,7 @@ var DraftRawGet = kit.Op[DraftRawGetIn, RawDraft]{
 			return RawDraft{}, errGone
 		}
 		d := rawDraftOf(r, res.Raw, listedAddresses(ctx), listedChars(ctx))
-		d.SHA256, err = kit.ContentTag(ctx, draftTag, res.Raw)
+		d.SHA256, err = kit.ContentTag(ctx, draftTag(r), res.Raw)
 		return d, err
 	},
 }

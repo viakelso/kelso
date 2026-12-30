@@ -29,6 +29,10 @@ import (
 //     app sees neither for an inline download, whatever the entry's age: which bytes sha256 is of isn't the same in all
 //     entries, and nothing in an entry says it. For another download they see sha256, and sha256_source only where the
 //     two are equal;
+//   - a decision's statement that binds the service's hash of a file (core.DeciderBinds) is shown to a person who reads the
+//     audit log and to those who may decide the approval. For anyone else the entry and the approval evidence leave out
+//     the statement and what is signed over it, whole: a part of it would verify nothing. A batch's statement is left out
+//     when one of its items is such a one;
 //   - a record whose body one of these rules changed says so (core.AuditRecord.Redacted) and its salt is withheld: the shown
 //     body no longer matches the commitment, and the salt would let a reader test guesses of what is hidden. The
 //     commitment, leaf and chain value stay, so the reader still verifies the log's consistency and that the entry is
@@ -51,14 +55,18 @@ var metadataKeys = map[string]bool{
 // scoped is an AuditReader whose List and ApprovalEvidence apply the member-scoped views.
 type scoped struct {
 	core.AuditReader
-	members core.Membership
+	members   core.Membership
+	mayDecide MayDecide
 }
 
+// MayDecide reports whether p has the right to decide an approval (core.ApprovalService.MayDecide).
+type MayDecide func(ctx context.Context, p core.Principal, id core.ApprovalID) (bool, error)
+
 // Scoped returns r with the member-scoped views applied to List and ApprovalEvidence, using m to find a
-// connection's owner. The reader is the principal in the request's context (core.PrincipalFrom); with none, every
+// connection's owner and mayDecide to find who may decide an approval (nil: nobody). The reader is the principal in the request's context (core.PrincipalFrom); with none, every
 // personal connection's entries are redacted.
-func Scoped(r core.AuditReader, m core.Membership) core.AuditReader {
-	return scoped{AuditReader: r, members: m}
+func Scoped(r core.AuditReader, m core.Membership, mayDecide MayDecide) core.AuditReader {
+	return scoped{AuditReader: r, members: m, mayDecide: mayDecide}
 }
 
 // List implements core.AuditReader.
@@ -68,9 +76,9 @@ func (s scoped) List(ctx context.Context, wsp core.WorkspaceID, q core.AuditQuer
 		return pg, err
 	}
 	p, _ := core.PrincipalFrom(ctx)
-	theirs := map[string]bool{}
+	theirs, decides := map[string]bool{}, map[core.ApprovalID]bool{}
 	for i := range pg.Items {
-		if pg.Items[i], err = s.view(ctx, wsp, p, pg.Items[i], theirs); err != nil {
+		if pg.Items[i], err = s.view(ctx, wsp, p, pg.Items[i], theirs, decides); err != nil {
 			return core.AuditPage{}, err
 		}
 	}
@@ -85,7 +93,7 @@ func (s scoped) ApprovalEvidence(ctx context.Context, wsp core.WorkspaceID, apr 
 		return ev, err
 	}
 	p, _ := core.PrincipalFrom(ctx)
-	theirs := map[string]bool{}
+	theirs, decides := map[string]bool{}, map[core.ApprovalID]bool{}
 	withheld := false
 	for i := range ev.Decisions {
 		d := &ev.Decisions[i]
@@ -96,6 +104,14 @@ func (s scoped) ApprovalEvidence(ctx context.Context, wsp core.WorkspaceID, apr 
 		} else if other, err := s.othersPersonal(ctx, wsp, p, e, theirs); err != nil {
 			return core.ApprovalEvidence{}, err
 		} else if !other {
+			drop, err := s.hidesStatement(ctx, p, e, decides)
+			if err != nil {
+				return core.ApprovalEvidence{}, err
+			}
+			if drop {
+				d.Statement, d.Evidence = nil, nil
+				d.Entry = redacted(d.Entry, withoutStatement(e))
+			}
 			continue
 		}
 		d.Statement, d.Evidence, d.CredentialID = nil, nil, nil
@@ -132,8 +148,67 @@ func (s scoped) othersPersonal(ctx context.Context, wsp core.WorkspaceID, p core
 	return cache[con], nil
 }
 
+// hidesStatement reports whether p isn't shown the statement of the entry e: it binds a value only those who may decide
+// the approval see, or can't be read, and p neither reads the log itself nor may decide every such approval. cache holds
+// the answers of one read, by approval.
+func (s scoped) hidesStatement(ctx context.Context, p core.Principal, e map[string]any, cache map[core.ApprovalID]bool) (bool, error) {
+	v, ok := e["statement"]
+	if !ok || v == nil || v == "" || readsLog(p) {
+		return false, nil
+	}
+	items, ok := statementItems(v)
+	if !ok {
+		return true, nil
+	}
+	for _, st := range items {
+		if len(core.DeciderBinds(st.Op, st.Bind)) == 0 {
+			continue
+		}
+		id := core.ApprovalID(st.Aid)
+		may, known := cache[id]
+		if !known && s.mayDecide != nil {
+			var err error
+			if may, err = s.mayDecide(ctx, p, id); err != nil {
+				return false, fmt.Errorf("audit: who may decide an approval: %w", err)
+			}
+			cache[id] = may
+		}
+		if !may {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// statementItems decodes an entry's statement (base64 of a statement or a batch); false when it is neither.
+func statementItems(v any) ([]evidence.Statement, bool) {
+	s, ok := v.(string)
+	if !ok {
+		return nil, false
+	}
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return nil, false
+	}
+	if st, err := evidence.DecodeStatement(b); err == nil {
+		return []evidence.Statement{st}, true
+	}
+	batch, err := evidence.DecodeBatch(b)
+	return batch.Items, err == nil
+}
+
+// withoutStatement is e without its statement and what is signed over it: the evidence holds the statement's bytes, a
+// client's decision its hash.
+func withoutStatement(e map[string]any) map[string]any {
+	delete(e, "statement")
+	delete(e, "evidence")
+	delete(e, "client_decision")
+	return e
+}
+
 // view returns the record as p may see it.
-func (s scoped) view(ctx context.Context, wsp core.WorkspaceID, p core.Principal, r core.AuditRecord, cache map[string]bool) (core.AuditRecord, error) {
+func (s scoped) view(ctx context.Context, wsp core.WorkspaceID, p core.Principal, r core.AuditRecord, cache map[string]bool,
+	decides map[core.ApprovalID]bool) (core.AuditRecord, error) {
 	if len(r.Entry) == 0 {
 		return r, nil
 	}
@@ -151,6 +226,11 @@ func (s scoped) view(ctx context.Context, wsp core.WorkspaceID, p core.Principal
 	}
 	if other {
 		e = metadataOnly(e)
+		changed = true
+	} else if drop, err := s.hidesStatement(ctx, p, e, decides); err != nil {
+		return core.AuditRecord{}, err
+	} else if drop {
+		e = withoutStatement(e)
 		changed = true
 	}
 	if !changed {

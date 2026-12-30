@@ -137,6 +137,54 @@ func (s *Service) View(ctx context.Context, p core.Principal, id core.ApprovalID
 	return core.ApprovalView{Approval: v, CanDecide: decider && open, ByPasskey: open && byPasskey(p, rec)}, nil
 }
 
+// MayDecide implements core.ApprovalService: the checks a decision of p would meet that don't depend on the approval's
+// state or on what p signs. An app passes only for an approval its person may decide through it, now.
+func (s *Service) MayDecide(ctx context.Context, p core.Principal, id core.ApprovalID) (bool, error) {
+	if ids.Check(ids.PrefixApproval, string(id)) != nil {
+		return false, nil
+	}
+	d, err := ResolveDecider(p)
+	client := err != nil
+	if client {
+		if d, err = ResolveClientDecider(p); err != nil {
+			return false, nil //nolint:nilerr // not one who decides
+		}
+	}
+	rec, _, err := s.load(ctx, p.Workspace, id)
+	if err != nil {
+		return refusal(err)
+	}
+	if client {
+		g, err := s.clientGrantIn(ctx, nil, p)
+		if err != nil {
+			return refusal(err)
+		}
+		if !g.decide {
+			return false, nil
+		}
+		if err := clientMayDecide(d, rec.subject(), true, g.all); err != nil {
+			return false, nil //nolint:nilerr // refused
+		}
+		if err := clientPolicy(rec.spec, rec.ctx.Floor, nil); err != nil {
+			return false, nil //nolint:nilerr // refused
+		}
+	} else if err := CanDecide(d, rec.subject(), true); err != nil {
+		return false, nil //nolint:nilerr // refused
+	}
+	if err := s.resolvedNow(ctx, nil, d, rec); err != nil {
+		return refusal(err)
+	}
+	return true, nil
+}
+
+// refusal is the answer of a check that ended with err: no, unless the check itself failed.
+func refusal(err error) (bool, error) {
+	if c := kelso.CodeOf(err); c == "" || c == problem.Internal {
+		return false, err
+	}
+	return false, nil
+}
+
 // livePreview replaces a's stored preview with the one Config.Previews renders for viewer, display-escaped like any
 // preview, when it renders one. It runs outside any transaction of this service.
 func (s *Service) livePreview(ctx context.Context, viewer core.Principal, a *core.Approval) {

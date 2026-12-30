@@ -11,6 +11,7 @@ import (
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/github"
+	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/pkg/manifest"
 )
 
@@ -44,6 +45,11 @@ const (
 // canary in them would trip secret scanners.
 // repoOnlyToken is the conformance run's token: GitHubLogin with the repo scope only.
 var repoOnlyToken = canary.GitHubPAT("repo-only")
+
+// sealedGuide is the sha github.file.get gives in this suite for content at path of widgets.
+func sealedGuide(path string, content []byte) string {
+	return conformance.SealedValue(kit.Connection{ID: "con_conformance"}, fakes.GitBlobID(content), "github.blob.sha", "kelso-test/widgets", path)
+}
 
 func TestConformance(t *testing.T) {
 	conformance.Run(t, conformance.Suite{
@@ -204,7 +210,9 @@ func TestConformance(t *testing.T) {
 			{Name: "release_asset_upload_unknown_release", Op: "github.release.asset.upload", Input: `{` + widgets + `,"file":{"stage":"stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"},"release":"1"}`, WantError: "not_found"},
 			{Name: "release_asset_upload_bad_release", Op: "github.release.asset.upload", Input: `{` + widgets + `,"file":{"stage":"stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"},"release":"v1.0"}`, WantError: "invalid_input"},
 			{Name: "file_put", Op: "github.file.put", Input: `{` + widgets + `,"file":{"stage":"stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"},"path":"docs/reports/nightly.txt","message":"Add the nightly report"}`},
-			{Name: "file_put_branch", Op: "github.file.put", Input: `{` + widgets + `,"file":{"stage":"stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"},"path":"docs/guide.md","branch":"release/1.0","message":"Update the guide","sha":"` + fakes.GitBlobID(fakes.GitHubReleaseGuide) + `"}`},
+			{Name: "file_put_branch", Op: "github.file.put", Input: `{` + widgets + `,"file":{"stage":"stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"},"path":"docs/guide.md","branch":"release/1.0","message":"Update the guide","sha":"` + sealedGuide("docs/guide.md", fakes.GitHubReleaseGuide) + `"}`},
+			{Name: "file_put_plain_sha", Op: "github.file.put", Input: `{` + widgets + `,"file":{"stage":"stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"},"path":"docs/guide.md","branch":"release/1.0","message":"Update the guide","sha":"` + fakes.GitBlobID(fakes.GitHubReleaseGuide) + `"}`, WantError: "conflict"},
+			{Name: "file_put_sha_of_other_path", Op: "github.file.put", Input: `{` + widgets + `,"file":{"stage":"stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"},"path":"docs/guide.md","branch":"release/1.0","message":"Update the guide","sha":"` + sealedGuide("README.md", fakes.GitHubReleaseGuide) + `"}`, WantError: "conflict"},
 			{Name: "file_put_exists", Op: "github.file.put", Input: `{` + widgets + `,"file":{"stage":"stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"},"path":"README.md","message":"Replace the readme"}`, WantError: "invalid_input"},
 			{Name: "file_put_dots", Op: "github.file.put", Input: `{` + widgets + `,"file":{"stage":"stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"},"path":"docs/../README.md","message":"x"}`, WantError: "target_unresolved"},
 			{Name: "file_put_no_message", Op: "github.file.put", Input: `{` + widgets + `,"file":{"stage":"stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"},"path":"x.txt"}`, WantError: "invalid_input"},

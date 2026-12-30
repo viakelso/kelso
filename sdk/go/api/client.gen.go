@@ -1690,7 +1690,7 @@ type ClientInterface interface {
 
 	// GetApprovalEvidence Everything needed to re-verify an approval offline (kelso audit verify-approval).
 	//
-	// The evidence of a decision confirmed at the identity provider holds the approver's ID token, so only a person with audit:read gets it. An agent or an app, also one that acts as a person, gets that decision with an empty `evidence` and a redacted `entry`. A decision about a personal connection is its owner's: anyone else, admins and auditors too, gets it with an empty `statement`, `evidence` and `credential_id`, a redacted `entry` with only its metadata, and no `passkeys` or `app_keys`. It verifies from an audit export.
+	// The evidence of a decision confirmed at the identity provider holds the approver's ID token, so only a person with audit:read gets it. An agent or an app, also one that acts as a person, gets that decision with an empty `evidence` and a redacted `entry`. A decision about a personal connection is its owner's: anyone else, admins and auditors too, gets it with an empty `statement`, `evidence` and `credential_id`, a redacted `entry` with only its metadata, and no `passkeys` or `app_keys`. It verifies from an audit export. The statement of an approval that binds a repository file's blob sha is for a person with audit:read and for whoever may decide the approval: anyone else, its requester too, gets that decision with an empty `statement` and `evidence` and a redacted `entry`.
 	//
 	// Corresponds with GET /v1/audit/approvals/{approval} (the `GetApprovalEvidence` operationId).
 	GetApprovalEvidence(ctx context.Context, approval ApprovalPath, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -6188,7 +6188,7 @@ func (c *Client) WaitApproval(ctx context.Context, approval ApprovalPath, params
 
 // GetApprovalEvidence Everything needed to re-verify an approval offline (kelso audit verify-approval).
 //
-// The evidence of a decision confirmed at the identity provider holds the approver's ID token, so only a person with audit:read gets it. An agent or an app, also one that acts as a person, gets that decision with an empty `evidence` and a redacted `entry`. A decision about a personal connection is its owner's: anyone else, admins and auditors too, gets it with an empty `statement`, `evidence` and `credential_id`, a redacted `entry` with only its metadata, and no `passkeys` or `app_keys`. It verifies from an audit export.
+// The evidence of a decision confirmed at the identity provider holds the approver's ID token, so only a person with audit:read gets it. An agent or an app, also one that acts as a person, gets that decision with an empty `evidence` and a redacted `entry`. A decision about a personal connection is its owner's: anyone else, admins and auditors too, gets it with an empty `statement`, `evidence` and `credential_id`, a redacted `entry` with only its metadata, and no `passkeys` or `app_keys`. It verifies from an audit export. The statement of an approval that binds a repository file's blob sha is for a person with audit:read and for whoever may decide the approval: anyone else, its requester too, gets that decision with an empty `statement` and `evidence` and a redacted `entry`.
 //
 // Corresponds with GET /v1/audit/approvals/{approval} (the `GetApprovalEvidence` operationId).
 func (c *Client) GetApprovalEvidence(ctx context.Context, approval ApprovalPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -20633,7 +20633,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetApprovalEvidenceWithResponse Everything needed to re-verify an approval offline (kelso audit verify-approval).
 	//
-	// The evidence of a decision confirmed at the identity provider holds the approver's ID token, so only a person with audit:read gets it. An agent or an app, also one that acts as a person, gets that decision with an empty `evidence` and a redacted `entry`. A decision about a personal connection is its owner's: anyone else, admins and auditors too, gets it with an empty `statement`, `evidence` and `credential_id`, a redacted `entry` with only its metadata, and no `passkeys` or `app_keys`. It verifies from an audit export.
+	// The evidence of a decision confirmed at the identity provider holds the approver's ID token, so only a person with audit:read gets it. An agent or an app, also one that acts as a person, gets that decision with an empty `evidence` and a redacted `entry`. A decision about a personal connection is its owner's: anyone else, admins and auditors too, gets it with an empty `statement`, `evidence` and `credential_id`, a redacted `entry` with only its metadata, and no `passkeys` or `app_keys`. It verifies from an audit export. The statement of an approval that binds a repository file's blob sha is for a person with audit:read and for whoever may decide the approval: anyone else, its requester too, gets that decision with an empty `statement` and `evidence` and a redacted `entry`.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -34713,7 +34713,7 @@ func (c *ClientWithResponses) WaitApprovalWithResponse(ctx context.Context, appr
 
 // GetApprovalEvidenceWithResponse Everything needed to re-verify an approval offline (kelso audit verify-approval).
 //
-// The evidence of a decision confirmed at the identity provider holds the approver's ID token, so only a person with audit:read gets it. An agent or an app, also one that acts as a person, gets that decision with an empty `evidence` and a redacted `entry`. A decision about a personal connection is its owner's: anyone else, admins and auditors too, gets it with an empty `statement`, `evidence` and `credential_id`, a redacted `entry` with only its metadata, and no `passkeys` or `app_keys`. It verifies from an audit export.
+// The evidence of a decision confirmed at the identity provider holds the approver's ID token, so only a person with audit:read gets it. An agent or an app, also one that acts as a person, gets that decision with an empty `evidence` and a redacted `entry`. A decision about a personal connection is its owner's: anyone else, admins and auditors too, gets it with an empty `statement`, `evidence` and `credential_id`, a redacted `entry` with only its metadata, and no `passkeys` or `app_keys`. It verifies from an audit export. The statement of an approval that binds a repository file's blob sha is for a person with audit:read and for whoever may decide the approval: anyone else, its requester too, gets that decision with an empty `statement` and `evidence` and a redacted `entry`.
 //
 // Returns a wrapper object for the known response body format(s).
 //

@@ -203,7 +203,7 @@ func TestFileLookupPages(t *testing.T) {
 	}
 	ctx, op, _ := fileCtx(t, env, "gitlab.file.get")
 	out, err := op.Invoke(ctx, json.RawMessage(`{`+widgets+`,"path":"many/f299.txt"}`))
-	if err != nil || out.(gitlab.RepoFile).BlobID != fakes.GitBlobID([]byte("299")) || len(ctx.Sent) != 3 {
+	if err != nil || openedBlob(ctx.Connection(), out.(gitlab.RepoFile)) != fakes.GitBlobID([]byte("299")) || len(ctx.Sent) != 3 {
 		t.Fatalf("%+v %v, sent %d", out, err, len(ctx.Sent))
 	}
 	ctx, op, _ = fileCtx(t, env, "gitlab.file.get")
@@ -367,7 +367,7 @@ func TestRefIsABranchOrTag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rf := out.(gitlab.RepoFile); rf.BlobID != fakes.GitBlobID(fakes.GitLabReleaseGuide) ||
+	if rf := out.(gitlab.RepoFile); openedBlob(ctx.Connection(), rf) != fakes.GitBlobID(fakes.GitLabReleaseGuide) ||
 		rf.Commit != fakes.GitLabCommit(fakes.GitLabProject, fakes.GitLabReleaseBranch) {
 		t.Errorf("tag lookup %+v", rf)
 	}
@@ -389,11 +389,17 @@ func FuzzFileLookup(f *testing.F) {
 			return
 		}
 		rf := out.(gitlab.RepoFile)
-		if rf.Path != "docs/guide.md" || rf.Name != "guide.md" || (len(rf.BlobID) != 40 && len(rf.BlobID) != 64) ||
-			strings.Trim(rf.BlobID, "0123456789abcdef") != "" {
+		id := openedBlob(c.Connection(), rf)
+		if rf.Path != "docs/guide.md" || rf.Name != "guide.md" || (len(id) != 40 && len(id) != 64) ||
+			strings.Trim(id, "0123456789abcdef") != "" {
 			t.Fatalf("lookup answered %+v", rf)
 		}
 	})
+}
+
+// openedBlob is GitLab's blob id in a file's sealed blob_id.
+func openedBlob(conn kit.Connection, f gitlab.RepoFile) string {
+	return conformance.OpenedValue(conn, f.BlobID, "gitlab.blob.id", strconv.FormatInt(f.ProjectID, 10), f.Path)
 }
 
 // FuzzUploadRef: the upload canonicalisers accept only what the route can carry as one plain segment.

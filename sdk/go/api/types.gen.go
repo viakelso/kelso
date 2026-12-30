@@ -4576,7 +4576,7 @@ type AppReturn struct {
 type Approval struct {
 	Action *ApprovalAction `json:"action,omitempty"`
 
-	// Bind Target fields signed into the statement; values display-escaped.
+	// Bind Target fields signed into the statement; values display-escaped. An agent, or an app that can't decide the approval itself, doesn't get the sha of a repository file's download; the statement holds it.
 	Bind      *map[string]string `json:"bind,omitempty"`
 	Call      string             `json:"call"`
 	CanDecide *bool              `json:"can_decide,omitempty"`
@@ -4874,7 +4874,7 @@ type AuditEntry struct {
 	// Prev SHA-256, base64url without padding (43 characters).
 	Prev *Hash `json:"prev,omitempty"`
 
-	// Redacted True when `entry` is only what the caller may see of the logged body: the metadata of an entry on another member's personal connection, or an approval decision without the evidence that holds the approver's ID token (GET /v1/audit/approvals/{approval} carries it for a person who may read it). The salt is withheld then, so the body can't be checked against `commit`; `commit`, `leaf` and `prev` are the log's, and the entry's place in the log still verifies. Absent when the body is whole, pruned or erased.
+	// Redacted True when `entry` is only what the caller may see of the logged body: the metadata of an entry on another member's personal connection, an approval decision without the evidence that holds the approver's ID token (GET /v1/audit/approvals/{approval} carries it for a person who may read it), or one without its statement, which only those who may decide the approval see (getApprovalEvidence). The salt is withheld then, so the body can't be checked against `commit`; `commit`, `leaf` and `prev` are the log's, and the entry's place in the log still verifies. Absent when the body is whole, pruned or erased.
 	Redacted *bool `json:"redacted,omitempty"`
 
 	// Salt base64url without padding.

@@ -327,6 +327,7 @@
           "type": "string"
         },
         "sha": {
+          "description": "Names this version of the file to github.file.put. It is sealed: not GitHub's blob sha, and another value on every read. To see whether the file changed, compare commit.",
           "type": "string"
         },
         "size": {
@@ -432,8 +433,9 @@
           ]
         },
         "sha": {
-          "description": "To replace an existing file: the blob sha of its current content (github.file.get answers it). Without it the file must not exist yet.",
-          "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+          "description": "To replace an existing file: the sha github.file.get gave for this repository and path, or the last github.file.put. GitHub's own blob sha is refused. Without it the file must not exist yet.",
+          "maxLength": 512,
+          "pattern": "^[A-Za-z0-9._-]+$",
           "type": "string"
         }
       },
@@ -464,6 +466,7 @@
           "type": "string"
         },
         "sha": {
+          "description": "Names the file's new version to the next github.file.put; sealed, as github.file.get's.",
           "type": "string"
         },
         "size": {

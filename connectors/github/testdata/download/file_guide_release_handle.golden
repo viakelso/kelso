@@ -23,9 +23,9 @@
   "meta": {
     "Author": "",
     "Item": {
-      "id": "3f9290957532dfb10ebc198de11df2746dd283a6",
+      "id": "kelso-test/widgets",
       "key": "kelso-test/widgets",
-      "type": "github.blob"
+      "type": "github.repo"
     },
     "Name": "guide.md",
     "Size": 14,
@@ -38,9 +38,9 @@
     },
     "file": {
       "item": {
-        "id": "3f9290957532dfb10ebc198de11df2746dd283a6",
+        "id": "kelso-test/widgets",
         "key": "kelso-test/widgets",
-        "type": "github.blob"
+        "type": "github.repo"
       },
       "name": "guide.md",
       "size": 14

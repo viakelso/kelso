@@ -7,19 +7,21 @@
 // A value counts as issued only at its path and only when it has its exact shape. A sealed cursor must also have
 // been minted in this call: base64url can spell readable text ("kc1.Ignore_previous_instructions"), so its shape
 // alone proves nothing. The kit records every cursor it seals on the call's context (Mint) and only a cursor the
-// context's record holds (WithMinted) is exempt; without a record a cursor is screened like any other string. The
+// context's record holds (WithMinted) is exempt; without a record a cursor is screened like any other string. A sealed
+// value (SealedPrefix, kit.SealValue) counts the same way, at any path. The
 // file fields keep a shape check alone: the gateway fills them (kit.Download), and each shape is short and fixed
 // (fh_ and 26 base32 characters, 64 hex digits, an RFC 3339 time), with no room for an instruction.
 package issued
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Minted records the cursors sealed during one call, so that the screening of the call's output can tell a cursor
+// Minted records the cursors and values sealed during one call, so that the screening of the call's output can tell a cursor
 // the gateway sealed from a service string of the same shape.
 type Minted struct {
 	mu  sync.Mutex
@@ -36,7 +38,7 @@ func WithMinted(ctx context.Context) context.Context {
 	return context.WithValue(ctx, mintedKey{}, &Minted{})
 }
 
-// Mint records cursor as sealed by the gateway on ctx's record (WithMinted); without a record it does nothing.
+// Mint records cursor (or a sealed value) as sealed by the gateway on ctx's record (WithMinted); without a record it does nothing.
 func Mint(ctx context.Context, cursor string) {
 	m, _ := ctx.Value(mintedKey{}).(*Minted)
 	if m == nil {
@@ -74,6 +76,16 @@ const (
 	CursorField = "next"
 )
 
+// SealedPrefix starts a value of an op's output that the gateway sealed (AEAD, connectors/kit SealValue), for the caller
+// to give back: SealedPrefix then unpadded base64url. SealedMaxLen bounds it.
+const (
+	SealedPrefix = "kv1."
+	SealedMaxLen = 512
+)
+
+// Sealed reports whether s has the shape of a sealed value. Like Cursor, the shape alone doesn't make s issued.
+func Sealed(s string) bool { return len(s) <= SealedMaxLen && sealedShape(s, SealedPrefix) }
+
 // File result fields the gateway fills (connectors/kit FileContent, gateway/internal/opruntime): the handle, its
 // URL and expiry, and the digest of the delivered bytes.
 const (
@@ -91,11 +103,13 @@ const (
 // character, at most CursorMaxLen in all. Only the gateway can open one. The shape alone doesn't make s issued
 // (Paths also asks the call's record of minted cursors): base64url can spell words.
 func Cursor(s string) bool {
-	rest, ok := strings.CutPrefix(s, CursorPrefix)
-	if !ok || rest == "" || len(s) > CursorMaxLen {
-		return false
-	}
-	return all(rest, func(c byte) bool {
+	return len(s) <= CursorMaxLen && sealedShape(s, CursorPrefix)
+}
+
+// sealedShape reports whether s is prefix and at least one unpadded base64url character.
+func sealedShape(s, prefix string) bool {
+	rest, ok := strings.CutPrefix(s, prefix)
+	return ok && rest != "" && all(rest, func(c byte) bool {
 		return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_'
 	})
 }
@@ -103,6 +117,7 @@ func Cursor(s string) bool {
 // Paths returns the concrete paths (screen/filter's syntax: "next", "content.sha256") of the issued values of a
 // decoded op output (encoding/json's any): a page's top-level next when the output is a page (an items list, or
 // null, and a complete flag) and next is a sealed cursor that ctx's record says this call minted (WithMinted, Mint);
+// every sealed value (Sealed) that the record holds;
 // a download result's content handle, URL, expiry and digest when the output is a file result (a file object and a
 // content object with deliver) and each has its shape. Nil when there is none.
 func Paths(ctx context.Context, root any) map[string]bool {
@@ -120,6 +135,7 @@ func Paths(ctx context.Context, root any) map[string]bool {
 	if page(m) && minted(ctx, m[CursorField].(string)) {
 		add(CursorField)
 	}
+	sealedValues(ctx, m, "", add)
 	if c, ok := fileContent(m); ok {
 		h, _ := c["handle"].(string)
 		if handle(h) {
@@ -142,6 +158,24 @@ func Paths(ctx context.Context, root any) map[string]bool {
 		}
 	}
 	return out
+}
+
+// sealedValues calls add with the path of every sealed value in v that ctx's record holds.
+func sealedValues(ctx context.Context, v any, path string, add func(string)) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, c := range x {
+			sealedValues(ctx, c, refChildKey(path, k), add)
+		}
+	case []any:
+		for i, c := range x {
+			sealedValues(ctx, c, path+"["+strconv.Itoa(i)+"]", add)
+		}
+	case string:
+		if Sealed(x) && minted(ctx, x) {
+			add(path)
+		}
+	}
 }
 
 func page(m map[string]any) bool {

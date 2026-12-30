@@ -41,6 +41,12 @@ This will be the first public release. **There is no upgrade path from an instal
   one, delete and enter them again, or return to this version, which reads them again. What the older broker stored
   meanwhile is bound at the next start of this one.
 - Files: downloads and staged uploads, with size limits and a check of what is sent against what was approved.
+- `github.file.get` gives a file's `sha` sealed, and `github.file.put` takes only that to replace a file; GitHub's own
+  blob sha is a `conflict`. `gitlab.file.get`'s `blob_id` is sealed too. Each read gives another value: to see whether a
+  file changed, compare `commit`.
+- Whoever asked for the download of a repository file, and can't decide the approval, sees fewer details of it: no
+  `bind.sha`, and in the audit log and the approval's evidence no statement. `kelso audit verify` and `reconcile` still
+  work for them; `verify-approval` answers `audit_withheld`.
 - Lists say when they are not complete, and why. A write the service didn't confirm ends as `unknown_outcome`, never as
   an error that invites a second try. So does a write the service answered when kelso then fails to finish the call; a
   `not_found` after an answer is always the service's own.

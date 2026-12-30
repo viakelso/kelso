@@ -215,6 +215,7 @@
       "additionalProperties": false,
       "properties": {
         "blob_id": {
+          "description": "Names this version of the file to gitlab.file.download, which reads it itself. It is sealed: not GitLab's blob id, and another value on every read. To see whether the file changed, compare commit (given when ref is).",
           "type": "string"
         },
         "commit": {
