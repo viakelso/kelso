@@ -702,7 +702,8 @@ UPDATE connections SET account_label = coalesce($1, account_label),
                        account_id = $2::text,
                        health = 'ok', health_checked_at = $6::timestamptz, health_code = '', updated_at = $6
 WHERE workspace_id = $7 AND id = $8
-  AND (record_digest IS NOT DISTINCT FROM $9::bytea OR account_id = $2::text)
+  AND sha256(record) = record_digest
+  AND (record_digest = $9::bytea OR account_id = $2::text)
 `
 
 type ConnectionSetAccountParams struct {
@@ -723,7 +724,9 @@ type ConnectionSetAccountParams struct {
 // A kind or context the broker didn't return keeps the stored one only for the same account: a kind describes the
 // account it came with, and a stale bot kind would skip the person's stricter defaults.
 // The answer can be overtaken by a report of a changed record, whose server the account need not belong to: it is stored
-// only while the record is the one the action was sent for (seen_digest), or names this account by now.
+// only while the record is the one the action was sent for (seen_digest), or names this account by now. And the stored
+// record, which the server shown is read from, must be the one the broker reported last: of a change made while the broker
+// was stopped the gateway first gets the digest alone.
 func (q *Queries) ConnectionSetAccount(ctx context.Context, arg ConnectionSetAccountParams) (int64, error) {
 	result, err := q.db.Exec(ctx, connectionSetAccount,
 		arg.AccountLabel,

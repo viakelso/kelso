@@ -669,7 +669,9 @@ both per connection and **unique per broker**:
   the credential it has names it. Over the tunnel nothing moves a pin: a narrowing that would is refused, and a connector
   update keeps the config, and within a major a manifest keeps that server (lint `compat_account`). A check that such a
   change overtakes ends in `request_mismatch`, and the gateway stores an account only while the connection's record is the
-  one it asked about, or already names that account.
+  one it asked about, or already names that account, and it holds the record whose digest the broker reported last. A
+  change made while the broker was stopped is first known by its digest alone; until the record follows, a check shows
+  that the credential works and leaves the account as it was.
 - **Creation cap.** Connections created over the tunnel get the ceiling the gateway proposes, **clipped** to the
   broker's creation cap. The cap is set locally. Its default, written at join, is `access: read`, `ops: ["*"]`,
   `raw: deny`, `mcp: deny`, with the default rates. A new account the gateway connects over the tunnel therefore starts

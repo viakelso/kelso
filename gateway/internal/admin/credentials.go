@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -628,8 +629,18 @@ func (a *Admin) recordAccount(ctx context.Context, by core.PrincipalID, con stri
 		n, err := q.ConnectionSetAccount(ctx, store.ConnectionSetAccountParams{AccountID: acct, AccountLabel: label,
 			AccountKind: view.AccountKind(r.GetAccountKind()), AccountContext: place, AccountAdmin: r.GetAccountAdmin(),
 			Now: a.now(), WorkspaceID: string(a.cfg.Workspace), ID: con, SeenDigest: seen})
-		if err != nil || n == 0 { // 0: a newer record came first
+		if err != nil {
 			return err
+		}
+		if n == 0 {
+			// A newer record came first, and the answer says nothing of it. Or the reported record isn't here yet: the
+			// credential works all the same.
+			c, err := a.connection(ctx, q, con, false)
+			if err != nil || !bytes.Equal(c.RecordDigest, seen) {
+				return err
+			}
+			return q.ConnectionSetHealth(ctx, store.ConnectionSetHealthParams{Health: "ok", Now: a.now(),
+				WorkspaceID: string(a.cfg.Workspace), ID: con})
 		}
 		return a.auditPersonShared(ctx, q, by, con)
 	}); err != nil {

@@ -295,11 +295,66 @@ func TestALateAccountKeepsTheNewerRecord(t *testing.T) {
 			}
 			row := w.row(c.Id)
 			if got := row.AccountID; (got == nil) != (want == "") || got != nil && *got != want {
-				t.Errorf("account %v, want %q", got, want)
+				t.Errorf("account %q, want %q", str(got), want)
 			}
 			if (row.AccountLabel != nil) != tc.recorded {
-				t.Errorf("label %v", row.AccountLabel)
+				t.Errorf("label %q", str(row.AccountLabel))
 			}
 		})
 	}
+}
+
+// The operator moves the connection to another server and signs in there while the broker is stopped: the broker then
+// reports a digest whose record the gateway doesn't have. A check works, but its account isn't stored beside the server
+// of the record the gateway still holds, also when it is the account with the same id. It is once the record is there.
+func TestAnAccountNeedsTheReportedRecord(t *testing.T) {
+	const checkedAccount = "1234" // what the fake broker's check answers
+	for _, pinned := range []string{"7", checkedAccount} {
+		t.Run(pinned, func(t *testing.T) {
+			w := newConfirmWorld(t)
+			c, err := w.createJira(jiraBody("jira", cloudHost))
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func() store.Connection {
+				t.Helper()
+				if _, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: c.Id}); err != nil {
+					t.Fatal(err)
+				}
+				return w.row(c.Id)
+			}
+			rec := w.broker.records[c.Id]
+			rec.Account = pinned
+			w.reported(c.Id, rec)
+			rec.Account, rec.Config = checkedAccount, map[string]string{"host": "other.atlassian.net"}
+			d, err := brokerlocal.RecordDigest(rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.clock.Advance(time.Second)
+			if err := routing.NewState(w.st.WithWorkspace, w.clock).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+				Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: c.Id, Sha256: d.SHA256[:]}}}); err != nil {
+				t.Fatal(err)
+			}
+			row := check()
+			if row.AccountID == nil || *row.AccountID != pinned || row.AccountLabel != nil {
+				t.Errorf("account %q, label %q beside the old server", str(row.AccountID), str(row.AccountLabel))
+			}
+			if row.Health != "ok" {
+				t.Errorf("health %s", row.Health)
+			}
+			w.reported(c.Id, rec)
+			w.clock.Advance(admin.CheckInterval)
+			if row = check(); str(row.AccountID) != checkedAccount || row.AccountLabel == nil {
+				t.Errorf("with its record: account %q, label %q", str(row.AccountID), str(row.AccountLabel))
+			}
+		})
+	}
+}
+
+func str(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
