@@ -14,6 +14,8 @@ This will be the first public release. **There is no upgrade path from an instal
   IMAP and SMTP, Mattermost, Notion, Slack and Telegram.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
   before they are sent; and a service's own MCP tools through kelso, where it has them.
+- `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
+  gateway.
 - Several accounts per service. A call that doesn't name one never picks silently between them.
 - Files: downloads and staged uploads, with size limits and a check of what is sent against what was approved.
 - Lists say when they are not complete, and why. A write the service didn't confirm ends as `unknown_outcome`, never as

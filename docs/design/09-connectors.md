@@ -1183,6 +1183,18 @@ flowchart LR
   needs reach an existing connection when an owner refreshes it ([Connector updates](#connector-updates)) and, for
   new scopes, signs in again.
 
+### Switching raw requests off
+
+An operator can switch raw HTTP and GraphQL requests off for a connector on the whole gateway, where a service's terms
+don't allow passing its API through: `kelso-gateway serve --raw-off slack` (repeatable; or `KELSO_RAW_OFF`).
+
+- Every raw request to a connection of that connector answers `policy_denied`, dry runs included, whatever the
+  policy, the approval and the ceiling say. A request approved before the switch was set doesn't run either.
+- Typed ops, watches and the service's own MCP tools go on; the ceiling's `mcp` tier governs the last.
+- A connector id kelso doesn't know stops the start: a misspelt one would leave raw requests on unnoticed.
+- The gateway enforces it. It is an operator's rule for a working gateway, not a limit on a compromised one: for that,
+  hold `raw: deny` on the broker host ([27 Locks](27-platforms-and-tenancy.md#locks)), per connection.
+
 ### Connector updates
 
 A connection record holds the fence and credential slots resolved from its connector's manifest when it was created.

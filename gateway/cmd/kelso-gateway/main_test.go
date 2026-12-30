@@ -437,6 +437,20 @@ func TestServeIdempotencyRetention(t *testing.T) {
 	}
 }
 
+// TestServeRawOff: a connector named wrongly would leave its raw requests on unnoticed, so serve refuses to start with
+// one kelso doesn't have, from the flag or the environment.
+func TestServeRawOff(t *testing.T) {
+	err := cmdServe(context.Background(), []string{"--raw-off", "slack", "--raw-off", "Slack"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), `--raw-off "Slack"`) {
+		t.Errorf("flag: %v", err)
+	}
+	t.Setenv("KELSO_RAW_OFF", "slack, slak")
+	if err := cmdServe(context.Background(), nil, io.Discard, io.Discard); err == nil ||
+		!strings.Contains(err.Error(), `--raw-off "slak"`) {
+		t.Errorf("env: %v", err)
+	}
+}
+
 // TestServeChangeSetApplyTimeout: applying a confirmed change set may take any duration above 0, from the flag or the
 // environment (default changeset.DefaultApplyTimeout); anything else is refused before anything starts.
 func TestServeChangeSetApplyTimeout(t *testing.T) {
