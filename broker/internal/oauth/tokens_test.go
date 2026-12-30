@@ -7,8 +7,11 @@ import (
 	"slices"
 	"testing"
 
+	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/conformance/testkit/canary"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 )
 
 func TestTokensRoundTrip(t *testing.T) {
@@ -98,4 +101,12 @@ func FuzzTokenAnswer(f *testing.F) {
 			t.Fatal("long error code")
 		}
 	})
+}
+
+// The gateway doesn't know the broker's own code for a lock. Without the mapping, a locked account would look like a broker
+// that failed, and the sign-in would be tried again.
+func TestLockedAccountIsLocalOnly(t *testing.T) {
+	if got := grantCode(&state.ChangeError{Code: brokerlocal.CodeCeilingLocked}); got != grant.RefusalLocalOnly {
+		t.Fatalf("%s, want %s", got, grant.RefusalLocalOnly)
+	}
 }

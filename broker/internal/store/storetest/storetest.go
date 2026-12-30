@@ -3,6 +3,7 @@ package storetest
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -16,8 +17,9 @@ func Limits(t testing.TB, st *store.Store, kw keywrap.KeyWrapper) *store.Limits 
 	if !st.Managed() {
 		return nil
 	}
-	l, err := store.OpenLimits(context.Background(), store.LimitsOptions{Path: filepath.Join(filepath.Dir(st.Path()), "limits.db"),
-		KeyWrapper: kw})
+	path := filepath.Join(filepath.Dir(st.Path()), "limits.db")
+	_, err := os.Stat(path)
+	l, err := store.OpenLimits(context.Background(), store.LimitsOptions{Path: path, KeyWrapper: kw, Create: err != nil})
 	if err != nil {
 		t.Fatal(err)
 	}

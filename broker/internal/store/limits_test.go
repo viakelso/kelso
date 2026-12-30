@@ -20,9 +20,12 @@ const (
 	theAccount     = "account-4711-of-a-customer"
 )
 
+// openLimits sets the file up if there is none.
 func openLimits(t *testing.T, dir string, kw keywrap.KeyWrapper, newKey bool) (*store.Limits, error) {
 	t.Helper()
-	l, err := store.OpenLimits(context.Background(), store.LimitsOptions{Path: filepath.Join(dir, "limits.db"), KeyWrapper: kw, NewKey: newKey})
+	path := filepath.Join(dir, "limits.db")
+	_, err := os.Stat(path)
+	l, err := store.OpenLimits(context.Background(), store.LimitsOptions{Path: path, KeyWrapper: kw, NewKey: newKey, Create: err != nil})
 	if err == nil {
 		t.Cleanup(func() { _ = l.Close() })
 	}
@@ -201,14 +204,47 @@ func TestLostLimitsKey(t *testing.T) {
 	}
 }
 
+// A pool whose limits file is gone must not go on with a new one: a workspace made since then would connect an account
+// that the host had limited.
+func TestLimitsFileIsMadeOnce(t *testing.T) {
+	dir := t.TempDir()
+	o := store.LimitsOptions{Path: filepath.Join(dir, "limits.db"), KeyWrapper: keyring(t, dir)}
+	for _, o.NewKey = range []bool{false, true} {
+		if _, err := store.OpenLimits(context.Background(), o); !errors.Is(err, store.ErrNoLimits) {
+			t.Fatalf("no file: %v", err)
+		}
+		if _, err := os.Stat(o.Path); err == nil {
+			t.Fatal("a refused opening left a file")
+		}
+	}
+	o.Create, o.NewKey = true, false
+	l, err := store.OpenLimits(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.OpenLimits(context.Background(), o); !errors.Is(err, store.ErrInvalid) {
+		t.Fatalf("set up twice: %v", err)
+	}
+}
+
 func TestLimitsKeyAfterACrash(t *testing.T) {
 	dir := t.TempDir()
 	kw := &faultyKeys{Keyring: keyring(t, dir), afterRotate: true}
-	if _, err := openLimits(t, dir, kw, false); !errors.Is(err, errKeys) {
-		t.Fatalf("first opening: %v", err)
+	o := store.LimitsOptions{Path: filepath.Join(dir, "limits.db"), KeyWrapper: kw, Create: true}
+	if _, err := store.OpenLimits(context.Background(), o); !errors.Is(err, errKeys) {
+		t.Fatalf("setup: %v", err)
 	}
 	kw.afterRotate = false
-	l := mustOpenLimits(t, dir, kw, false)
+	if _, err := openLimits(t, dir, kw, false); !errors.Is(err, store.ErrNoLimits) {
+		t.Fatalf("a setup that didn't end: %v", err)
+	}
+	l, err := store.OpenLimits(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
 	k := names(t, l, workspace, "github", "", theAccount)
 	if err := errors.Join(l.SetHost(k, narrow()), l.Close()); err != nil {
 		t.Fatal(err)

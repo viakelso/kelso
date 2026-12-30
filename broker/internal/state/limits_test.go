@@ -3,6 +3,7 @@ package state_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -18,11 +19,22 @@ import (
 
 const theAccount, theToken = "583231", "token-of-the-account"
 
-// poolKeys is a keyring that can fail to destroy.
+// poolKeys is a keyring that can fail to destroy and to compute names.
 type poolKeys struct {
 	*localfile.Keyring
-	mu   sync.Mutex
-	fail bool
+	mu          sync.Mutex
+	fail, noMAC bool
+}
+
+func (k *poolKeys) withoutMAC(v bool) { k.mu.Lock(); k.noMAC = v; k.mu.Unlock() }
+
+func (k *poolKeys) MAC(ctx context.Context, ref keywrap.KeyRef, label string, data []byte) ([]byte, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.noMAC {
+		return nil, errors.New("key backend away")
+	}
+	return k.Keyring.MAC(ctx, ref, label, data)
 }
 
 func (k *poolKeys) broken(v bool) { k.mu.Lock(); k.fail = v; k.mu.Unlock() }
@@ -45,8 +57,9 @@ type poolEnv struct {
 
 func openPoolLimits(t *testing.T, dir string, kw keywrap.KeyWrapper, newKey bool) *store.Limits {
 	t.Helper()
-	l, err := store.OpenLimits(context.Background(), store.LimitsOptions{Path: filepath.Join(dir, "limits.db"), KeyWrapper: kw,
-		NewKey: newKey})
+	path := filepath.Join(dir, "limits.db")
+	_, err := os.Stat(path)
+	l, err := store.OpenLimits(context.Background(), store.LimitsOptions{Path: path, KeyWrapper: kw, NewKey: newKey, Create: err != nil})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,6 +76,19 @@ func openPoolStore(t *testing.T, dir, workspace string, kw keywrap.KeyWrapper) *
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	return st
+}
+
+// reopen starts the pool's broker again: nothing is left in memory.
+func (p *poolEnv) reopen(newKey bool, opts ...func(*state.Config)) {
+	t := p.t.(*testing.T)
+	t.Helper()
+	if err := errors.Join(p.store.Close(), p.limits.Close()); err != nil {
+		t.Fatal(err)
+	}
+	p.limits = openPoolLimits(t, p.dir, p.keys, newKey)
+	st := openPoolStore(t, p.dir, workspace, p.keys)
+	p.env = newEnv(t, append(opts, func(c *state.Config) { c.Store, c.Limits = st, p.limits })...)
+	p.prober.set(theToken, theAccount)
 }
 
 func newPool(t *testing.T) *poolEnv {
@@ -416,8 +442,10 @@ func TestAccountWaitsForTheDestruction(t *testing.T) {
 	if err := p.destroy(a, n); err == nil {
 		t.Fatal("a destruction that didn't happen was confirmed")
 	}
-	if _, err := p.signIn(b); state.Code(err) != grant.RefusalStoreUnavailable {
-		t.Fatalf("sign-in before the destruction: %v", err)
+	for _, con := range []string{a, b} { // the connection itself has to wait too
+		if _, err := p.signIn(con); state.Code(err) != grant.RefusalStoreUnavailable {
+			t.Fatalf("sign-in before the destruction: %v", err)
+		}
 	}
 	p.keys.broken(false)
 	p.mustSignIn(b)
@@ -435,13 +463,7 @@ func TestNewKeyLosesNoLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := errors.Join(p.store.Close(), p.limits.Close()); err != nil {
-			t.Fatal(err)
-		}
-		p.limits = openPoolLimits(t, p.dir, p.keys, true)
-		st := openPoolStore(t, p.dir, workspace, p.keys)
-		p.env = newEnv(t, func(c *state.Config) { c.Store, c.Limits = st, p.limits })
-		p.prober.set(theToken, theAccount)
+		p.reopen(true)
 		b := p.add(nil)
 		n := p.mustSignIn(b)
 		rec, _, err := p.st.Record(b)
@@ -492,13 +514,15 @@ func TestUnreadableLimits(t *testing.T) {
 	p.mustDestroy(a, n)
 }
 
+const usrA, usrB, usrC = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa", "usr_bbbbbbbbbbbbbbbbbbbbbbbbbb", "usr_cccccccccccccccccccccccccc"
+
+func only(who ...string) func(*brokerlocal.Ceiling) {
+	return func(c *brokerlocal.Ceiling) { c.RootPrincipals = who }
+}
+
 // A ceiling can't say "nobody", so limits for different people must stop the connection instead of dropping one.
 func TestLimitsForDifferentPeople(t *testing.T) {
 	p := newPool(t)
-	only := func(who string) func(*brokerlocal.Ceiling) {
-		return func(c *brokerlocal.Ceiling) { c.RootPrincipals = []string{who} }
-	}
-	usrA, usrB := "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa", "usr_bbbbbbbbbbbbbbbbbbbbbbbbbb"
 	a, b := p.add(only(usrA)), p.add(only(usrB))
 	n := p.mustSignIn(a)
 	host := wide()
@@ -510,8 +534,8 @@ func TestLimitsForDifferentPeople(t *testing.T) {
 		t.Fatalf("status %q, %v: want a record that allows nothing", rec.Status, err)
 	}
 	p.mustDestroy(a, n)
-	if _, err := p.signIn(b); state.Code(err) != brokerlocal.CodeAccountPinnedElsewhere {
-		t.Fatalf("another person's sign-in to a limited account: %v", err)
+	if _, err := p.signIn(b); state.Code(err) != brokerlocal.CodeCeilingLocked {
+		t.Fatalf("another person's sign-in to an account limited to others: %v", err)
 	}
 }
 

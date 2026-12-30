@@ -694,28 +694,43 @@ So the limit belongs to the account, not to the credential:
    [ADR-0043](../adr/0043-remote-widening-up-to-the-cap.md) is built and only for what the tunnel had narrowed. A lock
    goes with the account too: the next connection gets it, no other connection to the account widens past it, and
    while everything is locked, a sign-in through the gateway is refused (`ceiling_locked`, which the gateway sees as
-   `local_only`).
+   `local_only`). If several connections use the account, all their locks hold together.
 4. A limit set **on the pool host** holds for the account in every workspace of the pool, and outlives the workspace. A
    limit set through the gateway is removed with its workspace and doesn't apply in others.
 5. An account is stored as a keyed hash of connector, instance and the service's own account id, with the workspace
    included except for host limits. The key belongs to the pool and is separate from every store key, so destroying
    credentials or a workspace doesn't lose host limits. After a rotation the pool looks up with the old key too, because
    a hash can't be computed again without the account. The key can change only when the pool starts.
-6. **Limits that can't be read allow nothing.** That includes a lost key and a limits file that is missing or older than
-   a store's limits, which would otherwise look like accounts without a limit. Destroying and disabling still work.
-   The host limits and the names of the keys are in one file of the pool, so it belongs in the backup of the stores.
-   A store restored from a backup has the limits of that time: what was narrowed since is wide again.
+6. **Limits that can't be read allow nothing.** That includes a lost key and a limits file that is missing or doesn't
+   know the key a store's limits were written under, which would otherwise look like accounts without a limit.
+   Destroying and disabling still work. The host limits and the names of the keys are in one file of the pool. It is
+   made only when the pool is set up, on an explicit order; without it no pool opens.
+7. **Save the limits file together with the stores.** A store restored from a backup has the limits of that time: what
+   was narrowed since is wide again. The same holds for the limits file, and nothing notices it: host limits set since
+   the backup are lost and must be set again.
+8. **A personal connection's binding to its owner isn't part of the limit** or its lock, or whoever signs in once to a
+   shared mailbox would keep everybody else out of it. People the host chose for the account are. If they leave out
+   the person who signs in, that is refused with `ceiling_locked`, not as an account that somebody else has connected.
+9. **A sign-in must name its account.** A slot without an identity probe, such as the one for a service's own MCP
+   server, takes a sign-in through the gateway only once the connection has an account. The limits of that account
+   then hold for it.
 
 What this doesn't protect: a compromised gateway can connect an account limited in one workspace again in another, up to
 the product's cap, if it gets the person's browser through the provider's flow, which may be silent. An account index
 over the whole pool would prevent that, but would let one workspace limit another's and show that the account
-is connected there.
+is connected there. Two more gaps:
+
+- A sign-in in a slot that names no account may be for another one than the connection's. It then works within the
+  limits of the connection's account, not within its own.
+- A server with a second DNS name counts as another server, and an account whose id changed as another account. Neither
+  has the old limit.
 
 **For products:** put choices a person may change later into policy, which the product can loosen again within its
-ceiling. Narrow the broker's ceiling only for limits meant to last. A clipped connection says so (`limited: true`)
-without giving a reason.
+ceiling. Narrow the broker's ceiling only for limits meant to last: they stay with the account, so they also hold for
+another person of the workspace who connects it later, and only the pool host widens them. A clipped connection says
+so (`limited: true`) without giving a reason.
 
-**Built at the broker:** points 1 to 6 in a pool's store, without a command for host limits or for a new key. The
+**Built at the broker:** points 1 to 9 in a pool's store, without a command for host limits or for a new key. The
 broker doesn't report yet that it clipped a connection: its records show the connection's own ceiling, so a host limit
 is seen only as a refusal.
 

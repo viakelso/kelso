@@ -77,6 +77,29 @@ func inUse(tx *store.Tx, con string) bool {
 	return false
 }
 
+// withoutOwner returns a ceiling of rec without the binding to its owner, for the account's limit or lock. A personal
+// connection is bound to its owner whatever its ceiling says (ceiling.Check). In the account's limit the binding would
+// keep everybody else in the workspace out of the account, also after the owner disconnected it.
+func withoutOwner(rec brokerlocal.ConnectionRecord, c brokerlocal.Ceiling) brokerlocal.Ceiling {
+	if boundToOwner(rec, c) {
+		c.RootPrincipals = nil
+	}
+	return c
+}
+
+func boundToOwner(rec brokerlocal.ConnectionRecord, c brokerlocal.Ceiling) bool {
+	return rec.Scope == brokerlocal.ScopePersonal && len(c.RootPrincipals) == 1 && c.RootPrincipals[0] == rec.Owner
+}
+
+// joinLocks returns the lock that promises what both do.
+func joinLocks(a, b brokerlocal.Lock) (brokerlocal.Lock, error) {
+	max, _, err := limited(a.Max, b.Max)
+	if err != nil {
+		return a, refuse(brokerlocal.CodeCeilingLocked, "the locks on the account have no root principal in common")
+	}
+	return brokerlocal.Lock{Max: max, Full: a.Full || b.Full}, nil
+}
+
 // activate puts a connection under its account's limit, in the transaction that stores its credential: the record gets a
 // ceiling within it and the account's lock, and the limit follows a narrower record. It returns the record to store.
 func (s *State) activate(tx *store.Tx, rec brokerlocal.ConnectionRecord, source string, k store.AccountKeys) (brokerlocal.ConnectionRecord, error) {
@@ -84,31 +107,41 @@ func (s *State) activate(tx *store.Tx, rec brokerlocal.ConnectionRecord, source 
 	if err != nil {
 		return rec, err
 	}
-	if ok {
+	const others = "the broker host limited the account to other people"
+	mine := withoutOwner(rec, rec.Ceiling)
+	if !ok {
+		lim.Ceiling = mine
+	} else {
 		if rec.Ceiling, _, err = limited(rec.Ceiling, lim.Ceiling); err != nil {
-			return rec, refuse(brokerlocal.CodeAccountPinnedElsewhere, "the account is limited to other people")
+			return rec, refuse(brokerlocal.CodeCeilingLocked, others)
+		}
+		if lim.Ceiling, _, err = limited(lim.Ceiling, mine); err != nil {
+			return rec, refuse(brokerlocal.CodeCeilingLocked, others)
 		}
 	}
-	lim.Ceiling = rec.Ceiling
 	m, err := managementIn(tx)
 	if err != nil {
 		return rec, err
 	}
 	own, locked := m.Lock(rec.ID)
+	accountLock := brokerlocal.Lock{Max: withoutOwner(rec, own.Max), Full: own.Full}
 	switch {
 	case lim.Lock == nil && locked:
-		lim.Lock = &own
+		lim.Lock = &accountLock
 	case lim.Lock != nil:
 		if lim.Lock.Full && source == SourceTunnel {
 			return rec, refuse(brokerlocal.CodeCeilingLocked, "the account is locked on the broker host: its credential is set there")
 		}
+		conLock := *lim.Lock
 		if locked {
-			if lim.Lock.Max, _, err = limited(own.Max, lim.Lock.Max); err != nil {
-				return rec, refuse(brokerlocal.CodeCeilingLocked, "the locks of the account and the connection have no root principal in common")
+			if conLock, err = joinLocks(own, *lim.Lock); err != nil {
+				return rec, err
 			}
-			lim.Lock.Full = lim.Lock.Full || own.Full
+			if *lim.Lock, err = joinLocks(*lim.Lock, accountLock); err != nil {
+				return rec, err
+			}
 		}
-		m.Locks[rec.ID] = *lim.Lock
+		m.Locks[rec.ID] = conLock
 		b, err := brokerlocal.MarshalManagement(m)
 		if err != nil {
 			return rec, refuse(brokerlocal.CodeInvalidObject, "management")
@@ -124,15 +157,20 @@ func (s *State) activate(tx *store.Tx, rec brokerlocal.ConnectionRecord, source 
 // way it widens. Only what the host named follows: the record can say more than the account may do, since a limit can
 // have been narrowed through another connection. A lock of the account holds here too, as one of the connection does.
 func (s *State) hostChangedCeiling(tx *store.Tx, rec brokerlocal.ConnectionRecord, onlyFileHosts bool) error {
-	return s.changeLimit(tx, rec, func(l *store.AccountLimit) error {
+	return s.changeLimit(tx, rec, func(l *store.AccountLimit, _ []string) error {
 		if onlyFileHosts {
 			l.Ceiling.FileHosts = rec.Ceiling.FileHosts
 		} else {
+			people := l.Ceiling.RootPrincipals
 			l.Ceiling = rec.Ceiling
+			if boundToOwner(rec, rec.Ceiling) { // it says nothing about the people the host chose for the account
+				l.Ceiling.RootPrincipals = people
+			}
 		}
 		if l.Lock != nil {
 			if ok, why := brokerlocal.WithinLock(*l.Lock, l.Ceiling); !ok {
-				return refuse(brokerlocal.CodeCeilingLocked, why+": the account is locked: kelso-broker lock clear "+rec.ID+" first")
+				return refuse(brokerlocal.CodeCeilingLocked, why+": the account is locked, by this connection or another one that uses it: "+
+					"kelso-broker lock clear first")
 			}
 		}
 		return nil
@@ -141,17 +179,54 @@ func (s *State) hostChangedCeiling(tx *store.Tx, rec brokerlocal.ConnectionRecor
 
 // ceilingNarrowed narrows the account's limit with a connection the gateway narrowed.
 func (s *State) ceilingNarrowed(tx *store.Tx, rec brokerlocal.ConnectionRecord) error {
-	return s.changeLimit(tx, rec, func(l *store.AccountLimit) (err error) {
-		if l.Ceiling, _, err = limited(l.Ceiling, rec.Ceiling); err != nil {
+	return s.changeLimit(tx, rec, func(l *store.AccountLimit, _ []string) (err error) {
+		if l.Ceiling, _, err = limited(l.Ceiling, withoutOwner(rec, rec.Ceiling)); err != nil {
 			return refuse(brokerlocal.CodeInvalidObject, "no root principal in common with the account's limit")
 		}
 		return nil
 	})
 }
 
+// lockChanged makes the account's lock follow the host's change of a connection's: it is what the locks of all its
+// connections say together, so a lesser lock on one, or none, doesn't undo another's.
+func (s *State) lockChanged(tx *store.Tx, rec brokerlocal.ConnectionRecord, m *brokerlocal.Management) error {
+	return s.changeLimit(tx, rec, func(l *store.AccountLimit, others []string) error {
+		l.Lock = nil
+		if own, ok := m.Lock(rec.ID); ok {
+			max := withoutOwner(rec, own.Max)
+			c, _, err := limited(l.Ceiling, max)
+			if err != nil {
+				return refuse(brokerlocal.CodeCeilingLocked, "no root principal in common with the account's limit")
+			}
+			l.Ceiling, l.Lock = c, &brokerlocal.Lock{Max: max, Full: own.Full}
+		}
+		for _, id := range others {
+			lock, locked := m.Lock(id)
+			if !locked {
+				continue
+			}
+			o, ok, err := tx.Record(id)
+			if err != nil {
+				return err
+			}
+			if ok {
+				lock.Max = withoutOwner(o, lock.Max)
+			}
+			if l.Lock != nil {
+				if lock, err = joinLocks(*l.Lock, lock); err != nil {
+					return err
+				}
+			}
+			l.Lock = &lock
+		}
+		return nil
+	})
+}
+
 // changeLimit changes the limit of rec's account in this workspace. A connection that lost the account to another one has
-// no say.
-func (s *State) changeLimit(tx *store.Tx, rec brokerlocal.ConnectionRecord, change func(*store.AccountLimit) error) error {
+// no say. change also gets the account's other connections that have one: those with a credential, or all if rec has none
+// either.
+func (s *State) changeLimit(tx *store.Tx, rec brokerlocal.ConnectionRecord, change func(l *store.AccountLimit, others []string) error) error {
 	if !s.st.Managed() || rec.Account == "" {
 		return nil
 	}
@@ -163,11 +238,18 @@ func (s *State) changeLimit(tx *store.Tx, rec brokerlocal.ConnectionRecord, chan
 	if err != nil {
 		return err
 	}
-	if !inUse(tx, rec.ID) {
-		for _, h := range tx.AccountHoldersAt(rec.Connector, instance, rec.Account) {
-			if h != rec.ID && inUse(tx, h) {
+	used := inUse(tx, rec.ID)
+	var others []string
+	for _, h := range tx.AccountHoldersAt(rec.Connector, instance, rec.Account) {
+		switch {
+		case h == rec.ID:
+		case inUse(tx, h):
+			if !used {
 				return nil
 			}
+			others = append(others, h)
+		case !used:
+			others = append(others, h)
 		}
 	}
 	lim, ok, err := tx.Limit(k)
@@ -175,9 +257,9 @@ func (s *State) changeLimit(tx *store.Tx, rec brokerlocal.ConnectionRecord, chan
 		return err
 	}
 	if !ok {
-		lim.Ceiling = rec.Ceiling
+		lim.Ceiling = withoutOwner(rec, rec.Ceiling)
 	}
-	if err := change(&lim); err != nil {
+	if err := change(&lim, others); err != nil {
 		return err
 	}
 	return tx.PutLimit(k, lim)

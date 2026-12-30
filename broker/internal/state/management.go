@@ -140,11 +140,7 @@ func (s *State) SetLock(con string, opts LockOptions) (brokerlocal.Lock, bool, e
 		}
 		lock = brokerlocal.Lock{Max: max, Full: opts.Full}
 		m.Locks[con] = lock
-		if err := s.changeLimit(tx, rec, func(l *store.AccountLimit) error {
-			c, _, err := limited(l.Ceiling, max)
-			l.Ceiling, l.Lock = c, &lock
-			return err
-		}); err != nil {
+		if err := s.lockChanged(tx, rec, m); err != nil {
 			return err
 		}
 		if ok, _ := brokerlocal.WithinLock(lock, rec.Ceiling); !ok {
@@ -170,7 +166,7 @@ func (s *State) ClearLock(con string) (bool, error) {
 		if err != nil || !ok {
 			return err
 		}
-		return s.changeLimit(tx, rec, func(l *store.AccountLimit) error { l.Lock = nil; return nil })
+		return s.lockChanged(tx, rec, m)
 	})
 }
 

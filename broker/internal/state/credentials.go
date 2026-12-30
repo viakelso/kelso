@@ -256,6 +256,10 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 		ExpiresAt: c.ExpiresAt, Scopes: c.Scopes, ClientID: c.ClientID, Local: c.Source == SourceLocal,
 		Servers: rec.Servers(c.Slot, s.files(rec)), Generation: c.Generation}, expect, func(tx *store.Tx, put func() error) error {
 		cur, ok, err := tx.Record(rec.ID)
+		if err == nil && ok && s.st.Managed() && acct.ID == "" && c.Slot != brokerlocal.SlotApp && c.Source != SourceLocal && cur.Account == "" {
+			// Nothing says whose credential it is, so no limit of its account would hold.
+			return refuse(brokerlocal.CodeAccountProbeFailed, "this slot names no account: sign in to the connection's account first")
+		}
 		if err != nil {
 			return err
 		}
@@ -288,6 +292,9 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 				shared := cur.AllowSharedAccount != nil && *cur.AllowSharedAccount
 				if instance, err = s.accountInstance(cur); err != nil {
 					return err
+				}
+				if pool && cur.Account != "" && tx.DestructionPending() {
+					return errStillKept // its own, for all that is known
 				}
 				for _, h := range tx.AccountHoldersAt(cur.Connector, instance, acct.ID) {
 					if h == cur.ID || shared {

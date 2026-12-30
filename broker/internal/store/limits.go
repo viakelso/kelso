@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -61,6 +62,9 @@ type AccountKeys struct {
 type LimitsOptions struct {
 	Path       string
 	KeyWrapper keywrap.KeyWrapper
+	// Create sets up the file and its first key, once for a pool. Without it a missing file is refused: a new one would
+	// make every limit of the host look as if it had never been set. It is refused for a file that has a key.
+	Create bool
 	// NewKey stores limits under a new key from now on. The older keys stay in use for lookups: without them every limit
 	// stored so far would be lost. It is an option of Open because a store that is in use could still write under the old
 	// key, and the older row would then be hidden by a newer one.
@@ -77,13 +81,19 @@ type Limits struct {
 	cache map[string]AccountKeys
 }
 
-// OpenLimits opens or creates the pool's limits file. It has the same protection as a store's file.
+// ErrNoLimits: the pool's limits file is missing, or its setup wasn't finished.
+var ErrNoLimits = errors.New("store: the pool has no limits file: restore it with the stores, or set the pool up")
+
+// OpenLimits opens the pool's limits file. It has the same protection as a store's file.
 func OpenLimits(ctx context.Context, o LimitsOptions) (*Limits, error) {
 	if o.Path == "" || o.KeyWrapper == nil {
 		return nil, fmt.Errorf("%w: path and key wrapper are required", ErrInvalid)
 	}
 	if err := checkDir(filepath.Dir(o.Path)); err != nil {
 		return nil, err
+	}
+	if _, err := os.Lstat(o.Path); errors.Is(err, os.ErrNotExist) && !o.Create {
+		return nil, ErrNoLimits
 	}
 	db, err := bolt.Open(o.Path, 0o600, &bolt.Options{Timeout: tryLock, FreelistType: bolt.FreelistMapType,
 		OpenFile: openPrivate})
@@ -96,14 +106,14 @@ func OpenLimits(ctx context.Context, o LimitsOptions) (*Limits, error) {
 		return nil, fmt.Errorf("store: open limits file: %w", err)
 	}
 	l := &Limits{db: db, kw: o.KeyWrapper, cache: map[string]AccountKeys{}}
-	if err := l.init(ctx, o.NewKey); err != nil {
+	if err := l.init(ctx, o); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return l, nil
 }
 
-func (l *Limits) init(ctx context.Context, newKey bool) error {
+func (l *Limits) init(ctx context.Context, o LimitsOptions) error {
 	if err := l.db.Update(func(tx *bolt.Tx) error {
 		if _, err := tx.CreateBucketIfNotExists(bucketLimits); err != nil {
 			return err
@@ -124,7 +134,12 @@ func (l *Limits) init(ctx context.Context, newKey bool) error {
 		return fmt.Errorf("store: initialise limits: %w", err)
 	}
 	slices.Reverse(l.refs)
-	if len(l.refs) > 0 && !newKey {
+	switch {
+	case len(l.refs) == 0 && !o.Create:
+		return ErrNoLimits
+	case len(l.refs) > 0 && o.Create:
+		return fmt.Errorf("%w: the pool has its limits file already", ErrInvalid)
+	case len(l.refs) > 0 && !o.NewKey:
 		return nil
 	}
 	ref, err := l.kw.Rotate(ctx, limitsKeys, keywrap.PurposeMAC)
