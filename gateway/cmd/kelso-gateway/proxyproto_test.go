@@ -48,11 +48,12 @@ func TestServeTakesTheClientAddressFromAProxyHeader(t *testing.T) {
 	}
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(pem)
-	addr := freeAddr(t)
+	addr, release := reserveAddr(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	logs := &syncBuffer{}
 	served := make(chan error, 1)
 	t.Setenv("KELSO_PROXY_PROTOCOL_FROM", "127.0.0.1/32")
+	release()
 	go func() {
 		served <- run(ctx, []string{"serve", "--listen", addr, "--tls-cert", cert, "--tls-key", key}, logs, logs)
 	}()

@@ -77,31 +77,38 @@ func TestHeldRequestWaitsForItsRateGroup(t *testing.T) {
 // due later than that, it is refused at once (nothing sent, nothing taken from the group), and the log line says
 // how long it waited for and how long it could be held.
 func TestHeldRequestPastItsDeadlineIsRefused(t *testing.T) {
-	h, _ := holdHarness(t)
+	h, groups := holdHarness(t)
 	expectStatus(t, h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, "github.issue.get@1", issueGet())), issueGet()), brokerv1.ExecResult_OK, "")
-	req, r := h.heldReq(5*time.Second, 50*time.Millisecond) // asks 5 s, but the deadline leaves 50 ms
+	// 99 held calls queue ahead, so the next token is due in 10 s. The deadline runs in real time: what it leaves must
+	// outlast a pause of the machine before the request is checked.
+	for range 99 {
+		if _, err := groups.CallWithin(h.con, groupManifest(h), "core", h.clock.Now(), time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req, r := h.heldReq(8*time.Second, 5*time.Second) // asks 8 s, but the deadline leaves 5 s
 	start := time.Now()
 	res := h.exec.Exec(h.ctx, req, r.body)
 	expectStatus(t, res, brokerv1.ExecResult_REFUSED, grant.RefusalRateLimited)
-	if took := time.Since(start); took > time.Second {
+	if took := time.Since(start); took >= 5*time.Second {
 		t.Fatalf("refused after %v: a request that can't fit waits for nothing", took)
 	}
-	if ms := res.Frame.GetRetryAfterMs(); ms != 100 {
-		t.Fatalf("retry after %d ms, want 100", ms)
+	if ms := res.Frame.GetRetryAfterMs(); ms != 10_000 {
+		t.Fatalf("retry after %d ms, want 10000", ms)
 	}
 	logs := h.logs.String()
 	if !strings.Contains(logs, `msg="request refused: rate_limited"`) || !strings.Contains(logs, `reason="rate group"`) ||
-		!strings.Contains(logs, "retry_after=100ms") || strings.Contains(logs, "request held") {
+		!strings.Contains(logs, "retry_after=10s") || strings.Contains(logs, "request held") {
 		t.Fatalf("log: %s", logs)
 	}
 	if m := regexp.MustCompile(` hold=(\S+)`).FindStringSubmatch(logs); m == nil {
 		t.Fatalf("no hold in the log: %s", logs)
-	} else if d, err := time.ParseDuration(m[1]); err != nil || d <= 0 || d > 50*time.Millisecond {
-		t.Fatalf("hold %s: want the 50 ms the deadline left, less than the 100 ms wait", m[1])
+	} else if d, err := time.ParseDuration(m[1]); err != nil || d <= 0 || d > 5*time.Second {
+		t.Fatalf("hold %s: want the 5 s the deadline left, less than the 10 s wait", m[1])
 	}
-	// Nothing was taken: the group's next token is still 100 ms away.
+	// Nothing was taken: the group's next token is still 10 s away.
 	req, r = h.heldReq(5*time.Second, 5*time.Second)
-	h.clock.Advance(100 * time.Millisecond)
+	h.clock.Advance(10 * time.Second)
 	expectStatus(t, h.exec.Exec(h.ctx, req, r.body), brokerv1.ExecResult_OK, "")
 	if n := h.out.count(); n != 2 {
 		t.Fatalf("%d requests sent, want 2", n)

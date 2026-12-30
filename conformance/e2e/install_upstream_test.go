@@ -185,6 +185,7 @@ func (in *binaryInstall) startGateway() {
 		w.t.Fatalf("local CA: %v", err)
 	}
 	w.caFile = w.file("ca.pem", append(append([]byte{}, w.ca.PEM...), self...))
+	w.releasePort()
 	w.gateway = w.start("kelso-gateway (installed unit)", w.baseEnv(in.dir), nil, "sh", "-c", gwRun)
 }
 

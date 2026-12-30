@@ -426,6 +426,12 @@ func (w *fworld) grant(s step) []byte {
 // exec runs the step and returns the result (the stream not yet read).
 func (w *fworld) start(s step) verify.Result {
 	w.t.Helper()
+	return w.startCtx(w.ctx, s)
+}
+
+// startCtx is start under a context of its own.
+func (w *fworld) startCtx(ctx context.Context, s step) verify.Result {
+	w.t.Helper()
 	if s.xfer == "" && !s.plain {
 		s.xfer = grant.XferBody
 	}
@@ -438,7 +444,7 @@ func (w *fworld) start(s step) verify.Result {
 			hr.Headers = append(hr.Headers, &brokerv1.Header{Name: k, Value: v})
 		}
 	}
-	return w.exec.Exec(w.ctx, &brokerv1.ExecRequest{ExecId: "x1", Grant: w.grant(s), Action: &brokerv1.ExecRequest_Http{Http: hr}}, nil)
+	return w.exec.Exec(ctx, &brokerv1.ExecRequest{ExecId: "x1", Grant: w.grant(s), Action: &brokerv1.ExecRequest_Http{Http: hr}}, nil)
 }
 
 // outcome is a finished step: the first frame, the body and the trailer (nil without a stream).

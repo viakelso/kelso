@@ -1,11 +1,13 @@
 package fakes
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -373,15 +375,53 @@ func TestOIDCOtherHostAndRotation(t *testing.T) {
 
 func TestOIDCSlowAndUnavailable(t *testing.T) {
 	o := StartOIDC(t, OIDCOptions{})
-	hc := o.Client()
-	hc.Timeout = 300 * time.Millisecond
+	discovery := o.Issuer + "/.well-known/openid-configuration"
 	o.Inject(FaultSlow)
-	if resp, err := hc.Get(o.Issuer + "/.well-known/openid-configuration"); err == nil {
-		_ = resp.Body.Close()
-		t.Fatal("slow fault answered in time")
+	start := time.Now()
+	resp, err := o.Client().Get(discovery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if took := time.Since(start); took < 2*time.Second {
+		t.Fatalf("slow fault answered after %v, want 2s", took)
+	}
+
+	// A client that gives up gets no answer. It closes only its sending side here: to the server it is gone, and it
+	// still sees every byte the server sends.
+	held := make(chan struct{})
+	o.mu.Lock()
+	o.slowWait = func(ctx context.Context) {
+		close(held)
+		<-ctx.Done()
+	}
+	o.mu.Unlock()
+	o.Inject(FaultSlow)
+	host := strings.TrimPrefix(o.Issuer, "https://")
+	c, err := tls.Dial("tcp", host, &tls.Config{RootCAs: o.CA.Pool})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if err := c.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(c, "GET /.well-known/openid-configuration HTTP/1.1\r\nHost: %s\r\n\r\n", host); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-held:
+	case <-time.After(30 * time.Second):
+		t.Fatal("no request took the slow fault")
+	}
+	if err := c.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(c); err != nil || len(got) > 0 {
+		t.Fatalf("the abandoned request was answered %q (%v), want its connection closed", got, err)
 	}
 	o.Inject(FaultUnavailable)
-	if resp, err := o.Client().Get(o.Issuer + "/.well-known/openid-configuration"); err == nil {
+	if resp, err := o.Client().Get(discovery); err == nil {
 		_ = resp.Body.Close()
 		t.Fatal("unavailable fault answered")
 	}

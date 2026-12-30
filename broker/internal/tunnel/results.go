@@ -43,6 +43,7 @@ type scheduler struct {
 	waiting []*outResult // in queue order, for room in the window
 	inUse   uint64       // the size of the active results
 	window  uint64
+	queued  int // the results queued so far, sent or not: the tests order results by it
 }
 
 func newScheduler() *scheduler {
@@ -59,6 +60,7 @@ func (q *scheduler) setWindow(n uint64) {
 // add queues a result.
 func (q *scheduler) add(r *outResult) {
 	q.mu.Lock()
+	q.queued++
 	if r.size == 0 || len(q.waiting) == 0 && q.fits(r) {
 		q.activate(r)
 	} else {

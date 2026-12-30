@@ -784,8 +784,15 @@ func TestCopyTheCodeRedirect(t *testing.T) {
 	k2 := tokenstest.NewEd25519()
 	dev2 := e.mustVerify(e.login(ids.UserID(p.Root()), k2, "ops:read events:read").AccessToken, k2)
 	fromOther, _ := e.svc.StartRemoteSignIn(e.ctx, dev2, c, "192.0.2.8")
+	// The MAC's first character changes for certain: a fixed ending could be the one the ticket already has.
+	payload, mac, _ := strings.Cut(tk.Ticket, ".")
+	first := "A"
+	if mac[0] == 'A' {
+		first = "B"
+	}
+	forged := payload + "." + first + mac[1:]
 	for name, bad := range map[string]string{"another challenge": other2.Ticket, "another device": fromOther.Ticket,
-		"forged": tk.Ticket[:len(tk.Ticket)-2] + "AA", "garbage": "x"} {
+		"forged": forged, "garbage": "x"} {
 		r := req
 		r.Ticket = bad
 		if c, err := e.svc.DescribeAuthorization(e.ctx, p, r); err != nil || c.Error != "access_denied" {

@@ -7,6 +7,13 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
+// LongPolls counts the long-polls that hold a slot of p's owner.
+func (s *Queue) LongPolls(p core.Principal) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.polls[core.OwnerOf(p)]
+}
+
 // CursorAt makes a valid cursor of sub at pos whether or not pos was delivered (tests of the "beyond delivered"
 // check).
 func (s *Queue) CursorAt(ctx context.Context, wsp core.WorkspaceID, sub core.SubscriptionID, pos uint64) (string, error) {

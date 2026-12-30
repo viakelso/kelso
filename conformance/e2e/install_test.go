@@ -1094,6 +1094,7 @@ func TestInstallBinaryMode(t *testing.T) {
 		t.Fatalf("local CA: %v", err)
 	}
 	w.caFile = w.file("ca.pem", append(append([]byte{}, w.ca.PEM...), self...))
+	w.releasePort()
 	w.gateway = w.start("kelso-gateway (installed unit)", w.baseEnv(dir), nil, "sh", "-c", gwRun)
 
 	// 4. the owner enrols at the URL the installer printed, once the installer saw the gateway answer.
