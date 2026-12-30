@@ -54,6 +54,8 @@ type Config struct {
 	Memory int64
 	// View is where viewers connect for the picture. Whoever accepts them there passes them on to the Picture door.
 	View netip.AddrPort
+	// RequireSandbox makes Open fail with backend.ErrNoSandbox where Chromium's own sandbox doesn't work.
+	RequireSandbox bool
 	// Private hosts may have a private address (38 The way out).
 	Private []string
 	// Forbidden are addresses of this machine that it doesn't know itself, such as a public one in front of it.
@@ -109,20 +111,58 @@ func Open(ctx context.Context, cfg Config) (*Backend, error) {
 			return nil, err
 		}
 	}
-	args := append([]string{"run", "--rm", "--label", sessionLabel + "=probe", "--network", "none", "--user", browserUser + ":" + browserUser}, b.limits(100<<20, proxyProcesses)...)
-	// What Chromium's sandbox needs: namespaces of its own and chroot in them, without any right outside. Docker's default
-	// seccomp filter refuses both.
-	out, err := docker(ctx, append(args, cfg.Image, "sh", "-c", "unshare --user --map-root-user --pid --net --fork chroot / true 2>/dev/null && echo yes || echo no")...)
-	if err != nil {
+	if err := b.trySandbox(ctx); err != nil {
 		return nil, err
 	}
-	b.sandbox = out == "yes"
+	if cfg.RequireSandbox && !b.sandbox {
+		return nil, backend.ErrNoSandbox
+	}
 	return b, nil
 }
 
-// Sandbox reports whether Chromium's own sandbox is on. If not, the container is the only wall.
+// trySandbox starts Chromium with its sandbox and, if that fails, without. Only Chromium knows what it needs, and the
+// kernel, AppArmor and the way Docker runs all have a say in it. If it starts without, it gets a second try with it: the
+// first start after a boot can take too long only because nothing is in memory yet.
+func (b *Backend) trySandbox(ctx context.Context) error {
+	profile, err := seccompProfile()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(b.sockets(), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(b.seccomp(), profile, 0o600); err != nil {
+		return err
+	}
+	const try = `said=$(mktemp)
+try() { HOME=$(mktemp -d) timeout 30 chromium "$@" --headless --disable-gpu --no-first-run --dump-dom about:blank 2>"$said" | grep -q "<html"; }
+if try; then echo yes
+elif try --no-sandbox; then if try; then echo yes; else echo no; tail -c 4000 "$said"; fi
+else echo neither; tail -c 4000 "$said"; fi`
+	args := append([]string{"run", "--rm", "--label", sessionLabel + "=probe", "--network", "none", "--user", browserUser + ":" + browserUser},
+		b.browserLimits(true)...)
+	out, err := docker(ctx, append(args, b.cfg.Image, "bash", "-c", try)...)
+	if err != nil {
+		return err
+	}
+	works, said, _ := strings.Cut(out, "\n")
+	if works != "yes" && b.cfg.Log != nil {
+		_, _ = fmt.Fprintf(b.cfg.Log, "a trial start of Chromium failed: %s\n", said)
+	}
+	switch works {
+	case "yes":
+		b.sandbox = true
+	case "no":
+	default: // not a reason to go on without the sandbox
+		return errors.New("containers: Chromium starts neither with its sandbox nor without: " + last([]byte(said)))
+	}
+	return nil
+}
+
+// Sandbox implements backend.Backend.
 func (b *Backend) Sandbox() bool { return b.sandbox }
 
+func (b *Backend) seccomp() string { return filepath.Join(b.sockets(), "seccomp.json") }
 func (b *Backend) sockets() string { return filepath.Join(b.cfg.Dir, b.cfg.Name) }
 func (b *Backend) outside() string { return "kelso-browser-" + b.cfg.Name + "-out" }
 func (b *Backend) volume(profile string) string {
@@ -137,6 +177,18 @@ func (b *Backend) limits(memory int64, processes int) []string {
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", strconv.Itoa(processes),
 		"--memory", bytes, "--memory-swap", bytes, "--cpus", strconv.Itoa(min(2, runtime.NumCPU())),
 	}
+}
+
+// browserLimits are the arguments of a container for Chromium. It gets the wider seccomp profile only if its sandbox uses
+// it: otherwise that would only open more of the kernel to whoever breaks in.
+func (b *Backend) browserLimits(sandbox bool) []string {
+	args := append(b.limits(b.cfg.Memory, browserProcesses),
+		"--shm-size", "1g", "--tmpfs", "/tmp:mode=1777,nosuid,nodev", // both count as memory of the container
+		"--tmpfs", "/home/browser:uid="+browserUser+",gid="+browserUser+",mode=0700,nosuid,nodev")
+	if sandbox {
+		args = append(args, "--security-opt", "seccomp="+b.seccomp())
+	}
+	return args
 }
 
 // take marks a profile as busy.

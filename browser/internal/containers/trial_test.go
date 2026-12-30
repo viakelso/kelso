@@ -441,8 +441,8 @@ func TestBackend(t *testing.T) {
 	})
 	left := run(t, "ps", "-aq", "--filter", "label="+sessionLabel, "--filter", "label="+hostLabel+"="+r.name) +
 		run(t, "network", "ls", "-q", "--filter", "label="+sessionLabel, "--filter", "label="+hostLabel+"="+r.name)
-	if dirs, err := os.ReadDir(filepath.Join(r.dir, "run", r.name)); left != "" || err != nil || len(dirs) > 0 {
-		t.Errorf("left over: %q, %v, %v", left, dirs, err)
+	if files, err := os.ReadDir(filepath.Join(r.dir, "run", r.name)); left != "" || err != nil || len(files) != 1 || files[0].Name() != "seccomp.json" {
+		t.Errorf("left over: %q, %v, %v", left, files, err)
 	}
 }
 
@@ -495,6 +495,11 @@ func TestLimits(t *testing.T) {
 		if got := strings.Join(caps, " "); got != c.caps || !slices.Equal(h.CapDrop, []string{"ALL"}) || h.Privileged || len(h.Devices) > 0 {
 			t.Errorf("%s: capabilities %q, dropped %q, privileged %v, devices %v", c.which, got, h.CapDrop, h.Privileged, h.Devices)
 		}
+		// Docker shows its own seccomp profile as none. The wider one is for Chromium's sandbox alone.
+		wider := slices.ContainsFunc(h.SecurityOpt, func(o string) bool { return strings.HasPrefix(o, "seccomp") })
+		if wider != (c.which == "-browser" && r.Sandbox) {
+			t.Errorf("%s: a seccomp profile of its own: %v", c.which, wider)
+		}
 		if !slices.Contains(h.SecurityOpt, "no-new-privileges") || !h.ReadonlyRootfs || h.PidMode != "" || h.IpcMode != "private" || h.UsernsMode != "" {
 			t.Errorf("%s: %+v", c.which, h)
 		}
@@ -541,6 +546,88 @@ func TestLimits(t *testing.T) {
 	defer r.site.mu.Unlock()
 	if r.site.open != 1 {
 		t.Error("the page lost its connection under the load")
+	}
+}
+
+// Chromium's own sandbox is on, and the profile that lets it is no way to what Docker's default one refuses. The other
+// tests show that the walls around the container hold with it. It fails on a host where the sandbox can't work (design 38,
+// The container, says what a host needs).
+func TestSandbox(t *testing.T) {
+	r := start(t)
+	if !r.Sandbox {
+		t.Fatal("Chromium's sandbox doesn't work on this host")
+	}
+	// What the kernel says about the process that runs the page: a process namespace within the container's, and a seccomp
+	// filter of Chromium's own on top of the container's.
+	out, err := r.in("0", `for p in $(pgrep -f '^/usr/lib/chromium/chromium .*--type=renderer'); do echo $(grep -E '^(NSpid|Seccomp_filters):' /proc/$p/status); done`)
+	if err != nil || out == "" {
+		t.Fatalf("no renderer: %v %s", err, out)
+	}
+	for line := range strings.Lines(out) {
+		var filters int
+		ids, rest, _ := strings.Cut(strings.TrimPrefix(line, "NSpid: "), " Seccomp_filters: ")
+		if _, err := fmt.Sscan(rest, &filters); err != nil || filters < 2 || len(strings.Fields(ids)) < 2 {
+			t.Errorf("a renderer without its sandbox: %s", line)
+		}
+	}
+	p := r.page(r.socket(backend.CDP))
+	var says string
+	p.Go("chrome://sandbox")
+	r.until(10*time.Second, "Chromium says what it has", func() bool {
+		p.JS(&says, "document.body ? document.body.innerText : ''")
+		return strings.Contains(says, "sandboxed")
+	})
+	if !strings.Contains(says, "You are adequately sandboxed") {
+		t.Errorf("Chromium says: %s", says)
+	}
+
+	// Within a user namespace the browser's user has every right the kernel can give it there, so a refusal is the
+	// profile's. Without a profile, each of these calls fails for another reason or works.
+	numbers := map[string][]int{"amd64": {165, 308, 248, 250, 272, 321, 56}, "arm64": {40, 268, 217, 219, 97, 280, 220}}[runtime.GOARCH]
+	if numbers == nil {
+		t.Fatalf("no system call numbers for %s", runtime.GOARCH)
+	}
+	const refused = 1 // EPERM
+	script := fmt.Sprintf(`$| = 1; sub try { my $what = shift; my $r = syscall(shift, @_); exit 0 if $what eq "clone" && $r == 0; print $what, " ", $r == -1 ? $! + 0 : 0, "\n" }
+		try("mount", %d, 0, 0, 0, 0, 0); try("setns", %d, -1, 0); try("add_key", %d, 0, 0, 0, 0, 0); try("keyctl", %d, 9999, 0, 0, 0, 0);
+		my $unshare = %d; try("bpf", %d, 9999, 0, 0); try("io_uring_setup", 425, 0, 0); try("open_tree", 428, -1, 0, 9999); try("AF_ALG", %d, 38, 5, 0);
+		try("mounts", $unshare, 0x20000); try("cgroups", $unshare, 0x2000000); try("names", $unshare, 0x4000000); try("ipc", $unshare, 0x8000000);
+		try("clone", %d, 0x10020000 | 17, 0, 0, 0, 0);`,
+		numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5], map[string]int{"amd64": 41, "arm64": 198}[runtime.GOARCH], numbers[6])
+	calls := func(out string) map[string]int {
+		m := map[string]int{}
+		for line := range strings.Lines(out) {
+			var what string
+			var errno int
+			if _, err := fmt.Sscan(line, &what, &errno); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			m[what] = errno
+		}
+		if len(m) != 13 {
+			t.Fatalf("not every call was tried: %s", out)
+		}
+		return m
+	}
+	out, err = r.in(browserUser, "exec unshare --user --map-root-user perl -e '"+script+"'")
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	open := calls(run(t, "run", "--rm", "--name", r.name+"-load", "--network", "none", "--user", browserUser, "--cap-drop", "ALL", "--memory", "100m", "--pids-limit", "50",
+		"--security-opt", "no-new-privileges", "--security-opt", "seccomp=unconfined", tools, "unshare", "--user", "--map-root-user", "perl", "-e", script))
+	shown := 0
+	for what, errno := range calls(out) {
+		if errno != refused {
+			t.Errorf("%s isn't refused in the browser's container: error %d", what, errno)
+		}
+		if open[what] == refused {
+			t.Logf("not shown by this run, the kernel refuses it without a profile too: %s", what)
+		} else {
+			shown++
+		}
+	}
+	if shown < 8 {
+		t.Errorf("only %d refusals are the profile's", shown)
 	}
 }
 

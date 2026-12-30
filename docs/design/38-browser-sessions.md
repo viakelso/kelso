@@ -306,9 +306,31 @@ a root file system it can't write to, no published port, no container socket. Of
 volume that no other container gets, the folder with the sockets below, and its transfer folder. The egress proxy runs in
 a container of its own with the same limits, but smaller ones.
 
-Chromium's own sandbox stays on where the host allows it. `kelso-browserd` tries that when it starts, and says so if it
-doesn't work: the container is the only wall left then. With Docker's default seccomp filter it doesn't work, because
-the filter refuses the namespaces the sandbox is made of.
+**Chromium's own sandbox** keeps a page that breaks into Chromium away from the rest of the browser: from its cookies, the
+other tabs and the network. It is made of user namespaces, which Docker's default seccomp profile refuses. So kelso ships
+a profile of its own for the browser's container, and only for that one, not for the egress proxy's:
+
+- It is the default profile of Docker 29.9.3, unchanged, and three rules more: new user, process and network namespaces, a
+  check for the first of them, and `chroot`. Namespaces for mounts, joining a namespace, and everything else that the
+  default refuses stay refused. `scripts/docker-seccomp.sh` compares the copy with the pinned version, so an update is a
+  step somebody takes, and a test names the three rules.
+- It replaces the default profile that an operator may have set for Docker (`seccomp-profile` in `daemon.json`) for the
+  browser's container, even a stricter one.
+- **What is gained:** a second wall. Without it, one hole in Chromium's page code is enough to hold every sign-in of the
+  profile and to act within the container.
+- **What is risked:** in a user namespace of its own, code in the container gets rights it doesn't have outside, for example
+  over a network of its own. They reach nothing of the host, but they open parts of the kernel, such as its packet
+  filter, that had many holes in the past. Whoever finds one is out of the container. But a page has to break out of
+  Chromium's sandbox before it gets at them, and without the sandbox it would already hold the browser at that point.
+- **What a host needs:** a kernel that lets ordinary users have user namespaces (`user.max_user_namespaces` above 0, and on
+  older Debian `kernel.unprivileged_userns_clone=1`). Ubuntu since 23.10 restricts them through AppArmor for programs
+  without a profile. A container under Docker's `docker-default` profile isn't one of those: it works on Ubuntu 24.04
+  without a change to the host. Under a profile of the operator's own, that profile has to allow `userns`.
+
+`kelso-browserd` starts Chromium once with its sandbox when it starts itself. If that fails but a start without the sandbox
+works, it tries once more with it, because the first start after a boot may only have been slow. Where that doesn't work
+either, it writes what Chromium said to its log and goes on without the sandbox, under Docker's default profile, and says
+so: the container is the only wall left then. A host can require the sandbox, and then starts no browser without it.
 
 A browser that is stopped loses its way out first and then gets up to five seconds to write its profile, because Chromium
 keeps new cookies in memory for up to half a minute. One that ends with its lease doesn't: a sign-in of the last half
@@ -424,6 +446,7 @@ without being asked, and confirm it. One that can't needs a decision of its own.
 | Agent's time stands still while a person has control | workspace | on |
 | Largest file | workspace | 100 MB |
 | Private hosts, sessions at once, memory | configuration on the browser host | none, 2, 2 GB |
+| Chromium's own sandbox is required | configuration on the browser host | no |
 
 Everything else is a constant. An agent that names no length gets 30 minutes.
 
@@ -436,7 +459,7 @@ Everything else is a constant. An agent that names no length gets 30 minutes.
 | A stolen session token | one profile, until control changes; replaced by a new one | until then the thief is the agent, files included |
 | A stolen view link | one use, a minute, one viewer who can be ended alone | the thief sees the picture until then |
 | The agent copies cookies | allowed hosts limit where they can go | they may work elsewhere until the service ends them |
-| A page or agent breaks out of the browser | Chromium's sandbox, the container, no route out, a deadline outside the container | a kernel hole reaches the host and all profiles on it |
+| A page or agent breaks out of the browser | Chromium's sandbox where the host allows it, the container, no route out, a deadline outside the container | a kernel hole reaches the host and all profiles on it. The user namespaces of Chromium's sandbox open more of the kernel |
 | The browser as a way into the private network | egress proxy, `netguard`, no route, no names | hosts the operator allowed on the machine |
 | `kelso-browserd` crashes or hangs | the deadline runs outside of it; nothing continues after a restart | up to 2 minutes of a browser nobody controls |
 | A stolen host certificate **with its key** | own certificate authority; the address can't be changed; a second connection throws out the first and shows in the audit log | until the host is removed, the thief can confirm what isn't true and invent events. It gets no profile data and can't act as a broker or a user |

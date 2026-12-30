@@ -59,7 +59,7 @@ export PATH := $(GOROOT_SELECTED)/bin:$(PATH)
 
 .PHONY: browser-container browser-image tools generate gen-proto gen-sqlc gen-manifests gen-openapi gen-sdk gen-ts gen-writeonly gen-webadmin tidy \
         check check-part check-prelude check-lane-leaks check-lane-go check-lane-test check-lane-web check-lane-stack \
-        fmt vet lint test test-packages test-hooks test-timing vuln brokerdeps buf-lint gencheck gencheck-always nobinaries notenant ci-guard check-names check-secrets web web-static web-e2e web-install webadmin webadmin-always \
+        fmt vet lint test test-packages test-hooks test-timing vuln brokerdeps buf-lint gencheck gencheck-always nobinaries notenant ci-guard docker-seccomp check-names check-secrets web web-static web-e2e web-install webadmin webadmin-always \
         e2e-real sdk-ts-dev check-changed links \
         pg-up pg-down pg-clean clean build dist mcp-conformance release-dry verify-release e2e-install \
         actionlint notices release-tool e2e-latency milestone-gate release-gate
@@ -152,7 +152,7 @@ check:
 # The steps of the prelude and the lanes that CI runs as jobs of their own, on a machine each, with make check-part.
 # scripts/ci-guard.mjs fails when a PART_ list has no job, so a step added here runs in CI too.
 PART_prelude  := links tools web-install gencheck webadmin
-PART_lint     := ci-guard notenant fmt vet buf-lint lint actionlint
+PART_lint     := ci-guard docker-seccomp notenant fmt vet buf-lint lint actionlint
 PART_analysis := nobinaries brokerdeps vuln notices release-tool
 PART_stack    := e2e-real sdk-ts-dev mcp-conformance
 PART ?=
@@ -237,6 +237,10 @@ ci-guard:
 	@node --test --test-reporter=dot scripts/ci-guard.test.mjs scripts/makefile.test.mjs
 	@node scripts/ci-guard.mjs
 
+# The copy of Docker's default seccomp profile is the pinned one.
+docker-seccomp:
+	@scripts/docker-seccomp.sh
+
 # Private names in tracked files, also inside encoded and compressed data (scripts/check-names.mjs, after its tests).
 # The list is private itself: KELSO_BANNED_NAMES_FILE names a file outside the repository. Without it the check is
 # skipped with a notice, or fails with KELSO_REQUIRE_BANNED_NAMES=1. What it finds is
@@ -293,6 +297,7 @@ browser-image:
 
 # Not part of check: real containers with a real browser (Docker 28 or later, about 4 GB of memory).
 browser-container:
+	scripts/docker-seccomp.sh fetch
 	cd browser && go vet -tags kelso_container ./internal/containers && go test -tags kelso_container -count=1 -timeout 20m -v ./internal/containers
 
 # The tests of the hooks that only the kelso_e2e builds of the broker and the gateway have.
