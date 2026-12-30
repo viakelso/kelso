@@ -11,6 +11,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/store"
 )
 
 // ProblemType is the type URI prefix of every problem.
@@ -19,10 +20,7 @@ const ProblemType = "https://viakelso.com/errors/"
 // problemOf renders an error as an RFC 9457 problem (13 Errors). Only the code, its registered title and the safe
 // fields of a *kelso.Error are rendered; an internal error carries no detail at all.
 func problemOf(err error) gen.Problem {
-	var ke *kelso.Error
-	if !errors.As(err, &ke) {
-		ke = kelso.New(problem.Internal, "")
-	}
+	ke := core.AnswerOf(err)
 	code := ke.Code
 	inf, ok := problem.Lookup(code)
 	if !ok {
@@ -157,6 +155,9 @@ func (s *Server) oauthError(ctx context.Context, err error) (int, gen.OAuthError
 			path = r.URL.Path
 		}
 		s.cfg.Log.ErrorContext(ctx, "internal error", "method", r.Method, "path", path, "err", oe.Err)
+	}
+	if errors.Is(oe.Err, store.ErrBusy) {
+		info(ctx).header.Set("Retry-After", strconv.Itoa(int(core.BusyRetryAfter.Seconds())))
 	}
 	if oe.DPoPNonce != "" {
 		info(ctx).header.Set("DPoP-Nonce", oe.DPoPNonce)

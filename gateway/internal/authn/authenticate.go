@@ -61,7 +61,6 @@ func (s *Service) Authenticate(ctx context.Context, r *http.Request) (core.Princ
 	}
 	now := s.now()
 	var ws identitydb.GetSessionForWorkspaceRow
-	idleAt := now
 	err = s.itx(ctx, func(q *identitydb.Queries) error {
 		var err error
 		ws, err = q.GetSessionForWorkspace(ctx, s.wsp(), sha([]byte(cookie)), now)
@@ -71,32 +70,35 @@ func (s *Service) Authenticate(ctx context.Context, r *http.Request) (core.Princ
 		if err != nil {
 			return internal("get web session", err)
 		}
-		switch {
-		case ws.DpopJkt != nil:
-			if err := s.checkSessionProof(ctx, r, rp.Origin, *ws.DpopJkt); err != nil {
-				return err
-			}
-		case !s.cfg.AllowUnboundSessions:
-			return kelso.New(problem.InvalidDPoP, "the web session is not bound to a key")
-		default:
-			// An unbound session's request with a body carries Kelso-Request (csrf.go).
-			if err := CheckRequestHeader(r, false); err != nil {
-				return err
-			}
-		}
-		// A background poll (Kelso-Background: 1) is not activity: an open page that polls must not keep an
-		// unattended session alive (22 Web admin).
-		idleAt = ws.IdleExpiresAt
-		if now.Sub(ws.LastSeenAt) >= touchEvery && r.Header.Get(BackgroundHeader) != "1" {
-			if err := q.TouchAccountSession(ctx, now, now.Add(s.cfg.IdleTimeout), ws.ID); err != nil {
-				return internal("touch web session", err)
-			}
-			idleAt = now.Add(s.cfg.IdleTimeout)
-		}
 		return nil
 	})
 	if err != nil {
 		return core.Principal{}, err
+	}
+	// Between the transactions: the proof's nonce is checked with a workspace key, which is read from the database.
+	switch {
+	case ws.DpopJkt != nil:
+		if err := s.checkSessionProof(ctx, r, rp.Origin, *ws.DpopJkt); err != nil {
+			return core.Principal{}, err
+		}
+	case !s.cfg.AllowUnboundSessions:
+		return core.Principal{}, kelso.New(problem.InvalidDPoP, "the web session is not bound to a key")
+	default:
+		// An unbound session's request with a body carries Kelso-Request (csrf.go).
+		if err := CheckRequestHeader(r, false); err != nil {
+			return core.Principal{}, err
+		}
+	}
+	// A background poll (Kelso-Background: 1) is not activity: an open page that polls must not keep an
+	// unattended session alive (22 Web admin).
+	idleAt := ws.IdleExpiresAt
+	if now.Sub(ws.LastSeenAt) >= touchEvery && r.Header.Get(BackgroundHeader) != "1" {
+		if err := s.itx(ctx, func(q *identitydb.Queries) error {
+			return q.TouchAccountSession(ctx, now, now.Add(s.cfg.IdleTimeout), ws.ID)
+		}); err != nil {
+			return core.Principal{}, internal("touch web session", err)
+		}
+		idleAt = now.Add(s.cfg.IdleTimeout)
 	}
 	// The principal only through the two-sided membership check (29 Two-sided membership): a disabled or left
 	// membership, or one side alone, ends access at this request.
@@ -171,6 +173,9 @@ func (s *Service) checkSessionProof(ctx context.Context, r *http.Request, origin
 		return kelso.New(problem.InvalidDPoP, "")
 	}
 	jkt, err := s.cfg.DPoP.VerifyProof(ctx, proofs[0], r.Method, htu(origin, r))
+	if errors.Is(err, store.ErrBusy) {
+		return internal("check session proof", err) // not the proof's fault: the browser tries again
+	}
 	if err != nil || subtle.ConstantTimeCompare([]byte(jkt), []byte(want)) != 1 {
 		return kelso.New(problem.InvalidDPoP, "")
 	}

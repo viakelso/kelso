@@ -265,7 +265,7 @@ func TestRewrapCountsAgainBeforeRetiring(t *testing.T) {
 		t.Fatalf("before the grace ended: %+v", j)
 	}
 	// A late write: put one subscription's key back under v1.
-	late := subs[0]
+	late, k1 := subs[0], w.keyRef(p, 1)
 	w.tx(func(q *store.Queries) error {
 		items, err := events.SubscriptionKeys{}.Scan(w.ctx, q, w.wsp, "", "", 100, w.clock.Now())
 		if err != nil {
@@ -281,7 +281,7 @@ func TestRewrapCountsAgainBeforeRetiring(t *testing.T) {
 				return err
 			}
 			v1 := v2
-			v1.Version, v1.KeyID = 1, w.keyRef(p, 1).KeyID
+			v1.Version, v1.KeyID = 1, k1.KeyID
 			wk, err := w.kw.Wrap(w.ctx, v1, dek, it.AAD)
 			if err != nil {
 				return err

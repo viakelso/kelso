@@ -223,7 +223,7 @@ func (m *Manager) Provision(ctx context.Context, q *store.Queries, wsp ids.Works
 		if !store.IsNotFound(err) {
 			return fmt.Errorf("keys: provision %s: %w", p, err)
 		}
-		ref, err := m.backend(p).Current(ctx, keywrap.WorkspaceID(wsp), p)
+		ref, err := m.backend(p).Current(store.Join(ctx, q), keywrap.WorkspaceID(wsp), p)
 		if err != nil {
 			return fmt.Errorf("keys: provision %s: %w", p, err)
 		}
@@ -290,7 +290,7 @@ func (m *Manager) insert(ctx context.Context, q *store.Queries, wsp ids.Workspac
 	}
 	var pub []byte
 	if signing(p) {
-		pk, err := m.sg.Public(ctx, ref)
+		pk, err := m.sg.Public(store.Join(ctx, q), ref)
 		if err != nil {
 			return Key{}, fmt.Errorf("keys: public key of %s v%d: %w", p, ref.Version, err)
 		}
@@ -344,8 +344,9 @@ func active(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, p keywra
 // already staged.
 //
 // The backend call runs inside the transaction under a lock on the workspace and purpose, so stages and activations
-// of one workspace and purpose serialize. If the transaction fails after the backend rotated, the backend holds a version no record
-// names; it is never used, and the next Stage records a higher one.
+// of one workspace and purpose serialize. If the transaction fails after the backend rotated, workspace keys kept in
+// the database (Material) roll back with it; a backend outside it holds a version no record names, which is never
+// used, and the next Stage records a higher one.
 func (m *Manager) Stage(ctx context.Context, wsp ids.WorkspaceID, p keywrap.Purpose) (Key, error) {
 	return m.stage(ctx, wsp, p, false)
 }
@@ -382,7 +383,7 @@ func (m *Manager) stage(ctx context.Context, wsp ids.WorkspaceID, p keywrap.Purp
 		if err != nil {
 			return fmt.Errorf("keys: read %s versions: %w", p, err)
 		}
-		ref, err := m.rotateAbove(ctx, wsp, p, highest)
+		ref, err := m.rotateAbove(store.Join(ctx, q), wsp, p, highest)
 		if err != nil {
 			return fmt.Errorf("keys: rotate %s in backend: %w", p, err)
 		}
@@ -973,6 +974,7 @@ func (m *Manager) RewrapDEKIn(ctx context.Context, q *store.Queries, wsp ids.Wor
 	if err := usable(ctx, q, wsp, p, ref, v); err != nil {
 		return Wrapped{}, false, err
 	}
+	ctx = store.Join(ctx, q)
 	dek, err := m.kw.Unwrap(ctx, keywrap.WrappedKey{Ref: ref, Ciphertext: w.DEK}, aad)
 	if err != nil {
 		return Wrapped{}, false, fmt.Errorf("keys: unwrap with %s v%d: %w", p, ref.Version, err)
@@ -1055,7 +1057,7 @@ func (m *Manager) NewDEKIn(ctx context.Context, q *store.Queries, wsp ids.Worksp
 	if err != nil {
 		return nil, Wrapped{}, err
 	}
-	return m.newDEK(ctx, k, aad)
+	return m.newDEK(store.Join(ctx, q), k, aad)
 }
 
 func (m *Manager) newDEK(ctx context.Context, k Key, aad []byte) (dek []byte, w Wrapped, err error) {
@@ -1121,7 +1123,7 @@ func (m *Manager) OpenDEKIn(ctx context.Context, q *store.Queries, wsp ids.Works
 	if err := usable(ctx, q, wsp, keywrap.PurposeData, ref, v); err != nil {
 		return nil, err
 	}
-	return m.openDEK(ctx, wsp, ref, gen, w, aad)
+	return m.openDEK(store.Join(ctx, q), wsp, ref, gen, w, aad)
 }
 
 // usable checks that the workspace's records still allow the key version ref names (active or retiring).

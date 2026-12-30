@@ -1,0 +1,198 @@
+package events
+
+import (
+	"context"
+	"crypto"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/gateway/internal/apps"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
+	"viakelso.com/kelso/gateway/internal/keys"
+	"viakelso.com/kelso/gateway/internal/policy"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/keywrap"
+	"viakelso.com/kelso/pkg/keywrap/localfile"
+	"viakelso.com/kelso/pkg/keywrap/rootkey"
+)
+
+// newKeyring returns a deployment keyring with a root key, which wraps the workspace keys kept in the database.
+func newKeyring(t *testing.T) *localfile.Keyring {
+	t.Helper()
+	ring := filepath.Join(t.TempDir(), "keyring.json")
+	if err := localfile.Create(ring); err != nil {
+		t.Fatal(err)
+	}
+	kr, err := localfile.New(ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rootkey.FromKeyring(kr).Rotate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return kr
+}
+
+// Every path of the queue and the intake finishes on a pool of one connection, with the parts that read the database
+// themselves as in production: workspace keys kept in it, the app registry, the delivery policy. A path that takes a
+// second connection while it holds the first would wait for itself here, and under load for the others.
+func TestEventPathsNeedOneConnection(t *testing.T) {
+	kr := newKeyring(t)
+	w := newWorldWith(t, store.Options{MaxConns: 1, AcquireTimeout: 5 * time.Second},
+		func(st *store.Store) keywrap.KeyWrapper { return keys.Envelope(kr, st) })
+	reg, err := apps.New(apps.Config{Tx: w.st.WithWorkspace, Clock: w.clock, Issuer: "https://gw.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The engine reads the active policy from the database; there is none, so it denies and the event is dropped.
+	pol := policy.NewEngine(policy.NewStore(policy.StoreConfig{WithWorkspace: w.st.WithWorkspace, Clock: w.clock}))
+
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	wt := w.mustCreate(p, sub, project42, "issue.updated")
+	w.sync()
+	ctx, cancel := context.WithTimeout(w.ctx, time.Minute)
+	defer cancel()
+	send := func(seq uint64, id int) {
+		t.Helper()
+		if _, err := w.intake.Batch(ctx, w.wsp, "brk_test", batch(wt.Source, 1, seq, false,
+			page(issue(id, "2026-12-06T09:00:00Z", "updated", nil)))); err != nil {
+			t.Fatalf("intake: %v", err)
+		}
+	}
+	send(1, 1)
+	pg, err := w.sink.Read(ctx, p, sub, "", 10, 0)
+	if err != nil || len(pg.Events) != 1 {
+		t.Fatalf("read: %d events, %v", len(pg.Events), err)
+	}
+	if err := w.sink.System(ctx, w.wsp, core.Audience{Root: core.PrincipalID(w.owner)}, "watch.paused", string(wt.ID), nil); err != nil {
+		t.Fatalf("system event: %v", err)
+	}
+	st, err := w.sink.Stream(ctx, p, sub, pg.Cursor, true)
+	if err != nil {
+		t.Fatalf("stream: %v", err)
+	}
+	d, err := st.Next(ctx)
+	if err != nil {
+		t.Fatalf("next: %v", err)
+	}
+	if err := st.Ack(ctx, d.Cursor); err != nil {
+		t.Fatalf("ack: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	send(2, 2)
+	w.watches.cfg.Apps, w.watches.cfg.Policy = reg, pol
+	if pg, err = w.sink.Read(ctx, p, sub, "", 10, 0); err == nil && len(pg.Events) != 0 {
+		t.Fatalf("delivered %d events with no policy", len(pg.Events))
+	} else if errors.Is(err, store.ErrBusy) {
+		t.Fatalf("read with the stored policy: %v", err)
+	}
+
+	for _, pu := range []keywrap.Purpose{keywrap.PurposeEventCursor, keywrap.PurposeTokenSign} {
+		if _, err := w.km.Rotate(ctx, w.wsp, pu); err != nil {
+			t.Fatalf("rotate %s: %v", pu, err)
+		}
+	}
+	if err := w.st.WithWorkspace(ctx, w.wsp, func(q *store.Queries) error {
+		aad := []byte("aad")
+		dek, wrapped, err := w.km.NewDEKIn(ctx, q, w.wsp, aad)
+		if err != nil {
+			return err
+		}
+		clear(dek)
+		_, err = w.km.OpenDEKIn(ctx, q, w.wsp, wrapped, aad)
+		return err
+	}); err != nil {
+		t.Fatalf("data key in a transaction: %v", err)
+	}
+}
+
+// A new key version rolls back whole when the transaction that records it fails after the key was stored: neither the
+// record nor the stored key stays, and the next rotation takes the same version.
+func TestFailedRotationLeavesNoKeyBehind(t *testing.T) {
+	kr := newKeyring(t)
+	w := newWorldWith(t, store.Options{}, func(st *store.Store) keywrap.KeyWrapper { return keys.Envelope(kr, st) })
+	before, err := keys.NewMaterial(w.st).List(w.ctx, keywrap.WorkspaceID(w.wsp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	failing := keys.New(w.st, failingPublic{keys.Envelope(kr, w.st)})
+	if _, err := failing.Stage(w.ctx, w.wsp, keywrap.PurposeTokenSign); err == nil {
+		t.Fatal("staged")
+	}
+	after, err := keys.NewMaterial(w.st).List(w.ctx, keywrap.WorkspaceID(w.wsp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("%d stored keys after the failed rotation, %d before", len(after), len(before))
+	}
+	if _, err := w.km.Rotate(w.ctx, w.wsp, keywrap.PurposeTokenSign); err != nil {
+		t.Fatalf("the next rotation: %v", err)
+	}
+}
+
+// failingPublic is a key backend that creates keys and then can't read their public half.
+type failingPublic struct{ keywrap.KeyWrapper }
+
+func (failingPublic) Public(context.Context, keywrap.KeyRef) (crypto.PublicKey, error) {
+	return nil, errors.New("no public key")
+}
+
+// txPolicy allows every source and writes through a transaction of its own, as a lookup's audit entry is.
+type txPolicy struct {
+	w     *world
+	asked []core.SourceID
+}
+
+func (p *txPolicy) Deliverable(ctx context.Context, _ core.Principal, src core.SourceID) (bool, error) {
+	p.asked = append(p.asked, src)
+	return true, p.w.st.WithWorkspace(ctx, p.w.wsp, func(q *store.Queries) error {
+		_, err := q.TeamInviteTTLSet(ctx, 7200, string(p.w.wsp))
+		return err
+	})
+}
+
+// The delivery policy is asked once per source and with no transaction open: what it wrote (the audit entry of a lookup
+// it sent) stays when the read itself then fails.
+func TestDeliveryPolicyIsAskedOutsideTheTransaction(t *testing.T) {
+	w := newWorldWith(t, store.Options{MaxConns: 1, AcquireTimeout: 5 * time.Second},
+		func(*store.Store) keywrap.KeyWrapper { return fakes.NewKeyWrapper() })
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	wt := w.mustCreate(p, sub, project42, "issue.updated")
+	w.sync()
+	if _, err := w.intake.Batch(w.ctx, w.wsp, "brk_test", batch(wt.Source, 1, 1, false,
+		page(issue(1, "2026-12-06T09:00:00Z", "updated", nil), issue(2, "2026-12-06T09:01:00Z", "updated", nil)))); err != nil {
+		t.Fatal(err)
+	}
+	pol := &txPolicy{w: w}
+	p.WebSession = "web" // reads without a work session
+	w.sink.cfg.Delivery, w.sink.cfg.Taints = pol, failingTaints{}
+	if _, err := w.sink.Read(w.ctx, p, sub, "", 10, 0); err == nil {
+		t.Fatal("the read did not fail")
+	}
+	if len(pol.asked) != 1 || pol.asked[0] != wt.Source {
+		t.Fatalf("asked %v", pol.asked)
+	}
+	w.q(func(q *store.Queries) error {
+		ws, err := q.GetWorkspace(w.ctx, string(w.wsp))
+		if err == nil && (ws.InviteTtlS == nil || *ws.InviteTtlS != 7200) {
+			t.Error("what the policy wrote was rolled back with the read")
+		}
+		return err
+	})
+}
+
+// failingTaints can't record a read.
+type failingTaints struct{ core.TaintTracker }
+
+func (failingTaints) Record(context.Context, *store.Queries, core.WorkspaceID, core.OwnerKey, []core.Ref, core.Taint) error {
+	return errors.New("no taints")
+}
