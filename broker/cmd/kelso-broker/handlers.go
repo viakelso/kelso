@@ -566,6 +566,8 @@ type logEntryJSON struct {
 	ChangeID   string `json:"change_id,omitempty"`
 	Kind       string `json:"kind"`
 	ID         string `json:"id"`
+	Op         string `json:"op,omitempty"`
+	Generation uint64 `json:"generation,omitempty"`
 	PrevDigest string `json:"prev_digest,omitempty"`
 	NewDigest  string `json:"new_digest,omitempty"`
 	Outcome    string `json:"outcome"`
@@ -584,8 +586,9 @@ func stateLog(_ context.Context, a *app, raw json.RawMessage) (any, error) {
 	out := []logEntryJSON{}
 	for _, e := range es {
 		out = append(out, logEntryJSON{Seq: e.Seq, At: time.UnixMilli(int64(e.At)).UTC().Format(time.RFC3339Nano), //nolint:gosec // G115: ms timestamps
-			Source: e.Source, ChangeID: e.ChangeID, Kind: e.Kind, ID: e.ID, PrevDigest: hex.EncodeToString(e.PrevDigest),
-			NewDigest: hex.EncodeToString(e.NewDigest), Outcome: e.Outcome, Code: e.Code})
+			Source: e.Source, ChangeID: e.ChangeID, Kind: e.Kind, ID: e.ID, Op: e.Op, Generation: e.Generation,
+			PrevDigest: hex.EncodeToString(e.PrevDigest),
+			NewDigest:  hex.EncodeToString(e.NewDigest), Outcome: e.Outcome, Code: e.Code})
 	}
 	return out, nil
 }

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -36,8 +37,7 @@ var (
 	ErrFence = errors.New("oauth: token url outside the connection's oauth fence")
 )
 
-// refusedError is ErrRefused with the server's error code (a short ASCII token, never echoed content) and, for an
-// answer without one, its HTTP status (400 or 401; 0 otherwise).
+// refusedError is ErrRefused with a code of our own (errorCode) and, for an answer without one, its HTTP status (400 or 401; 0 otherwise).
 type refusedError struct {
 	code   string
 	status int
@@ -230,18 +230,13 @@ func splitScopes(s string) []string {
 	return out
 }
 
-// errorCode keeps an OAuth error code if it is a short token of the RFC 6749 charset, so a hostile server can't put
-// content into logs or results through it.
+// errorCode returns the known code that a token endpoint's error is, or "unknown". A service can write anything there, also
+// the token it was sent, and the code is shown and kept with the refusal.
 func errorCode(s string) string {
-	if len(s) > 64 {
-		return "error"
+	if i := slices.Index(knownErrors, s); i >= 0 {
+		return knownErrors[i]
 	}
-	for _, c := range s {
-		if c < 0x20 || c > 0x7e || c == '"' || c == '\\' {
-			return "error"
-		}
-	}
-	return s
+	return "unknown"
 }
 
 // plain keeps printable ASCII up to n bytes and drops the value otherwise.

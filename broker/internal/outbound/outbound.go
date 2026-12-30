@@ -118,7 +118,9 @@ func New(c Config, st *store.Store) (*Outbound, error) {
 	if c.Dialer == nil || st == nil {
 		return nil, errors.New("outbound: dialer and store are required")
 	}
-	return &Outbound{c: c, st: st, transport: transport(c), streams: newStreamTransports(c)}, nil
+	o := &Outbound{c: c, st: st, transport: transport(c), streams: newStreamTransports(c)}
+	st.OnGone(o.Forget)
+	return o, nil
 }
 
 // SetRefresher installs the OAuth refresher (the oauth.Manager is built after the state, which needs this Outbound

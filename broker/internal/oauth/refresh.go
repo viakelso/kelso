@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -103,6 +104,55 @@ func refreshRefusal(err error) string {
 func (m *Manager) flight(con, slot string) *flight {
 	f, _ := m.flights.LoadOrStore(con+"\x00"+slot, &flight{})
 	return f.(*flight) //nolint:forcetypeassert // only *flight is stored
+}
+
+// Forget drops the renewed tokens and the refusal in memory whose credential is gone (Refresh). It keeps those of a stored
+// one: the service may have spent the refresh token that is stored, and a refused one isn't sent again. It doesn't wait for
+// a renewal under way, whose tokens go when it ends.
+func (m *Manager) Forget(con string) {
+	m.flights.Range(func(k, v any) bool {
+		c, slot, _ := strings.Cut(k.(string), "\x00") //nolint:forcetypeassert // flight stores only these
+		if c != con {
+			return true
+		}
+		f := v.(*flight) //nolint:forcetypeassert // flight stores only these
+		if f.mu.TryLock() {
+			m.dropGone(f, con, slot)
+			f.mu.Unlock()
+			return true
+		}
+		go func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			m.dropGone(f, con, slot)
+		}()
+		return true
+	})
+}
+
+// dropGone drops f's renewed tokens and refusal if their credential isn't stored any more. Callers hold f.mu.
+func (m *Manager) dropGone(f *flight, con, slot string) {
+	if f.pending == nil && !f.refused {
+		return
+	}
+	known, now := false, [32]byte{} // the store may not be able to tell
+	_ = m.c.State.Store().View(func(tx *store.Tx) error {
+		meta, ok, err := tx.CredentialMeta(con, slot)
+		if err == nil {
+			known = true
+			if ok {
+				now = meta.Fingerprint
+			}
+		}
+		return err
+	})
+	if known && f.pending != nil && f.pendingOf != now {
+		f.pending.Secret.Clear()
+		f.pending = nil
+	}
+	if known && f.refusedCred != now {
+		f.refused, f.refusedErr = false, nil
+	}
 }
 
 // Prepare returns the credential of a slot ready to inject: an OAuth credential that expires within RefreshSkew is

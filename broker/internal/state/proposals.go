@@ -11,6 +11,7 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/hpke"
 	"viakelso.com/kelso/pkg/manifest"
 )
@@ -507,6 +508,8 @@ func (s *State) holdCredential(p *brokerv1.ChangeProposal) error {
 	case len(p.GetObject()) != 0 || len(p.GetSealed()) == 0 || len(p.GetSealed()) > hpke.EncSize+hpke.MaxPlaintext+64 ||
 		len(p.GetStatement()) != 0 || len(p.GetEvidence()) != 0:
 		return refuse(brokerlocal.CodeInvalidObject, "sealed blob")
+	case s.st.Managed(): // its grant is refused too (verify): the sender knows no generation
+		return refuse(grant.RefusalLocalOnly, "a broker pool takes no pasted credential over the tunnel")
 	case s.sealing == nil:
 		return refuse(brokerlocal.CodeSealMismatch, "no sealing key")
 	}

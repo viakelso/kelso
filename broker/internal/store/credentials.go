@@ -266,7 +266,16 @@ func (t *Tx) PutCredential(sc *SealedCredential, expect uint32) error {
 	if err != nil {
 		return err
 	}
+	if ok {
+		t.goes(sc.row.Con)
+	}
 	return creds.Put(credKey(sc.row.Con, sc.row.Slot), b)
+}
+
+func (t *Tx) goes(con string) {
+	if !slices.Contains(t.gone, con) {
+		t.gone = append(t.gone, con)
+	}
 }
 
 // RecordServers writes servers to the row of a credential that was stored without any. It needs no decryption, so the row
@@ -302,7 +311,27 @@ func (t *Tx) DeleteCredential(con, slot string) (bool, error) {
 			return false, err
 		}
 	}
+	t.goes(con)
 	return true, b.Delete(k)
+}
+
+// DeleteCredentials destroys every credential of a connection but those in the slots of keep. It goes by the rows' keys, so
+// a row that can't be read goes too.
+func (t *Tx) DeleteCredentials(con string, keep ...string) error {
+	p := con + "\x00"
+	var slots []string // first, because deleting moves the cursor
+	c := t.tx.Bucket(bucketCreds).Cursor()
+	for k, _ := c.Seek([]byte(p)); k != nil && strings.HasPrefix(string(k), p); k, _ = c.Next() {
+		if slot := string(k[len(p):]); !slices.Contains(keep, slot) {
+			slots = append(slots, slot)
+		}
+	}
+	for _, slot := range slots {
+		if _, err := t.DeleteCredential(con, slot); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Credential opens the current credential of a slot. ErrNotFound if the slot is empty; ErrCorrupt if the row

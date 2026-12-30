@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -778,4 +779,91 @@ func TestKeyChangesLoseNoCredential(t *testing.T) {
 	wg.Wait()
 	opens(t, s, con2, "v")
 	gone(t, s, con1)
+}
+
+// A damaged row can't be wrapped with a new key, so it holds up every destruction in its store. The host's `credential
+// delete` must be able to remove it unread.
+func TestDamagedRowGoesUnread(t *testing.T) {
+	s, kw, _ := managed(t)
+	n1, n2 := generation(t, s), generation(t, s)
+	if err := errors.Join(signIn(s, con1, n1, "damaged"), signIn(s, con2, n2, "leaving")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(tx *store.Tx) error { return tx.PutRawCredential(con1, "default", []byte("damaged")) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := destroy(s, con2, n2); !errors.Is(err, store.ErrCorrupt) {
+		t.Fatalf("%v, want ErrCorrupt: the damaged row still names the old key", err)
+	}
+	if err := s.Update(func(tx *store.Tx) error { _, err := tx.DeleteCredential(con1, "default"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if err := destroy(s, con2, n2); err != nil {
+		t.Fatal(err)
+	}
+	if got := kw.Versions(s.KeySpace(), keywrap.PurposeCredential); len(got) != 1 {
+		t.Fatalf("keys %v, want only the new one", got)
+	}
+}
+
+// Whoever keeps values of a credential in memory hears of every way it can go, once the change holds and also when the key
+// backend is away. A change that fails says nothing.
+func TestEveryoneHearsWhatWent(t *testing.T) {
+	remove := func(s *store.Store) error {
+		return s.Update(func(tx *store.Tx) error { _, err := tx.DeleteCredential(con1, "default"); return err })
+	}
+	for name, tc := range map[string]struct {
+		take func(*store.Store) error
+		want []string
+	}{
+		"replaced":           {func(s *store.Store) error { return signIn(s, con1, 3, "new") }, []string{con1}},
+		"deleted":            {remove, []string{con1}},
+		"destroyed":          {func(s *store.Store) error { return destroy(s, con1, 1) }, []string{con1}},
+		"connection deleted": {func(s *store.Store) error { return s.Update(func(tx *store.Tx) error { return tx.DeleteRecord(con1) }) }, []string{con1}},
+		"connection without a credential": {func(s *store.Store) error {
+			return s.Update(func(tx *store.Tx) error { return tx.DeleteRecord(con3) })
+		}, []string{con3}},
+		"connection with an unreadable credential": {func(s *store.Store) error {
+			if err := s.Update(func(tx *store.Tx) error { return tx.PutRawCredential(con1, "default", []byte{0}) }); err != nil {
+				return err
+			}
+			if err := s.Update(func(tx *store.Tx) error { return tx.DeleteRecord(con1) }); err != nil {
+				return err
+			}
+			return s.View(func(tx *store.Tx) error {
+				if len(tx.RawCredential(con1, "default")) != 0 {
+					t.Error("the row is still there")
+				}
+				return nil
+			})
+		}, []string{con1}},
+		"nothing went": {func(s *store.Store) error { return destroy(s, con1, 0) }, nil},
+		"undone": {func(s *store.Store) error {
+			return s.Update(func(tx *store.Tx) error {
+				_, err := tx.DeleteCredential(con1, "default")
+				return errors.Join(err, errKeys)
+			})
+		}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, kw, _ := managed(t)
+			for _, con := range []string{con1, con2} {
+				if err := signIn(s, con, generation(t, s), "secret"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			generation(t, s)
+			if err := s.Update(func(tx *store.Tx) error { return tx.PutRecord(record(con3)) }); err != nil {
+				t.Fatal(err)
+			}
+			var first, second []string
+			s.OnGone(func(con string) { first = append(first, con) })
+			s.OnGone(func(con string) { second = append(second, con) })
+			kw.rotate = true
+			_ = tc.take(s) // the key change after it fails
+			if !slices.Equal(first, tc.want) || !slices.Equal(second, tc.want) {
+				t.Fatalf("told of %v and %v, want %v", first, second, tc.want)
+			}
+		})
+	}
 }

@@ -117,7 +117,9 @@ func New(c Config) (*Manager, error) {
 	if c.UserAgent == "" {
 		c.UserAgent = "kelso-broker"
 	}
-	return &Manager{c: c, pending: map[string]pendingAuth{}, redirect: c.RedirectURI}, nil
+	m := &Manager{c: c, pending: map[string]pendingAuth{}, redirect: c.RedirectURI}
+	c.State.Store().OnGone(m.Forget)
+	return m, nil
 }
 
 // CallbackPath is the path of the gateway's OAuth callback.
@@ -452,7 +454,7 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 		// Slack adds every user scope an app and user were ever granted to each later user token: a read-only
 		// variant can come back with write scopes. The token is not kept.
 		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the token holds scopes beyond the "+
-			"variant ("+strings.Join(extra, ", ")+"); revoke the app's access for this user at the service, then sign in again")
+			"variant ("+strings.Join(ownNames(mf.Manifest, extra), ", ")+"); revoke the app's access for this user at the service, then sign in again")
 	}
 	if o.RefreshRedirectURI {
 		is.tokens.Redirect = p.redirect
@@ -483,6 +485,10 @@ var (
 	clientRejected   = []string{"invalid_client", "unauthorized_client", "incorrect_client_credentials", "invalid_client_id", "bad_client_secret"}
 	redirectMismatch = []string{"redirect_uri_mismatch", "bad_redirect_uri", "invalid_redirect_uri"}
 	codeRejected     = []string{"invalid_grant", "bad_verification_code", "invalid_code", "code_already_used", "code_expired"}
+
+	// knownErrors are the only codes of an answer that are kept (errorCode).
+	knownErrors = slices.Concat(clientRejected, redirectMismatch, codeRejected,
+		[]string{"invalid_request", "invalid_scope", "unsupported_grant_type"})
 )
 
 // exchangeRefusal maps a failed code exchange to its refusal code: the client, the redirect URI or the code when

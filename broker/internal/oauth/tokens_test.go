@@ -63,7 +63,8 @@ func TestAnswerFields(t *testing.T) {
 	if got := splitScopes("repo, read:org repo  user"); !slices.Equal(got, []string{"repo", "read:org", "user"}) {
 		t.Fatalf("splitScopes = %v", got)
 	}
-	if errorCode("invalid_grant") != "invalid_grant" || errorCode("bad\ncode") != "error" || errorCode(string(make([]byte, 100))) != "error" {
+	if errorCode("invalid_grant") != "invalid_grant" || errorCode("bad\ncode") != "unknown" ||
+		errorCode("a_code_we_never_saw") != "unknown" || errorCode("") != "unknown" {
 		t.Fatal("errorCode")
 	}
 }
@@ -97,8 +98,8 @@ func FuzzTokenAnswer(f *testing.F) {
 				t.Fatal("bad scope")
 			}
 		}
-		if c := errorCode(a.Error); len(c) > 64 {
-			t.Fatal("long error code")
+		if c := errorCode(a.Error); c != "unknown" && !slices.Contains(knownErrors, c) {
+			t.Fatal("an error code of the service's own")
 		}
 	})
 }

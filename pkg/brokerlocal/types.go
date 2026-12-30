@@ -174,6 +174,8 @@ type ChangeLogEntry struct {
 	ChangeID   string `cbor:"change_id,omitempty"`
 	Kind       string `cbor:"kind"` // "connection" | "settings" | "credential"
 	ID         string `cbor:"id"`
+	Op         string `cbor:"op,omitempty"`         // "destroy", else absent
+	Generation uint64 `cbor:"generation,omitempty"` // destroy: every sign-in of the slot up to this number
 	PrevDigest []byte `cbor:"prev_digest"`
 	NewDigest  []byte `cbor:"new_digest"`
 	Outcome    string `cbor:"outcome"`
