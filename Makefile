@@ -31,6 +31,11 @@
 
 SHELL := /usr/bin/env bash
 .SHELLFLAGS := -euo pipefail -c
+# Without these flags a recipe line goes on after a failed command, and a failed test would pass. The make 3.81 of
+# macOS ignores .SHELLFLAGS. A make that lists the oneshell feature knows them; 3.82 does too, but doesn't list it.
+ifeq ($(filter oneshell,$(.FEATURES)),)
+$(error GNU make 4.0 or newer is needed, and this is $(MAKE_VERSION). On macOS: brew install make, then put $$(brew --prefix make)/libexec/gnubin first in PATH)
+endif
 .DEFAULT_GOAL := check
 
 ROOT    := $(abspath .)
@@ -229,7 +234,7 @@ nobinaries:
 # The CI jobs leave nothing of check out: every Go package is in exactly one test shard (scripts/test-shards.txt), and
 # the workflow runs every shard and step and waits for every job.
 ci-guard:
-	@node --test --test-reporter=dot scripts/ci-guard.test.mjs
+	@node --test --test-reporter=dot scripts/ci-guard.test.mjs scripts/makefile.test.mjs
 	@node scripts/ci-guard.mjs
 
 # Private names in tracked files, also inside encoded and compressed data (scripts/check-names.mjs, after its tests).
