@@ -468,7 +468,7 @@ func TestLimits(t *testing.T) {
 		which, caps, mounts, networks string
 		memory, processes             int
 	}{
-		{"-browser", "CAP_SETGID CAP_SETUID", "bind:/run/kelso volume:/profile", r.Session + "-in", memory, browserProcesses},
+		{"-browser", "CAP_SETGID CAP_SETUID", "bind:/run/kelso volume:/profile", r.Session + "-in", memory + transferSize, browserProcesses},
 		{"-egress", "", "", strings.Join(slices.Sorted(slices.Values([]string{r.outside(), r.Session + "-in"})), " "), proxyMemory, proxyProcesses},
 	} {
 		raw := run(t, "inspect", r.full(c.which))

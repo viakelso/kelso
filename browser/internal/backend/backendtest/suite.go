@@ -38,6 +38,7 @@ func Run(t *testing.T, setup Setup) {
 	t.Run("EndsWithTheLease", s.endsWithTheLease)
 	t.Run("MoveAndStop", s.moveAndStop)
 	t.Run("Profile", s.profile)
+	t.Run("Files", s.files)
 	t.Run("Restart", s.restart) // last: it replaces the backend
 }
 
@@ -89,7 +90,7 @@ func gone(t *testing.T, b backend.Browser, p *Page) {
 	if _, err := p.call("Browser.getVersion", nil); err == nil {
 		t.Error("a connection from before the end still reaches the browser")
 	}
-	for _, door := range []backend.Door{backend.CDP, backend.View, backend.Picture} {
+	for _, door := range []backend.Door{backend.CDP, backend.View, backend.Picture, backend.Files} {
 		if c, err := b.Dial(t.Context(), door); !errors.Is(err, backend.ErrEnded) {
 			t.Errorf("the door %s after the end: %v, %v", door, c, err)
 		}

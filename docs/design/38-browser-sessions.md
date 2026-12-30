@@ -412,14 +412,21 @@ A viewer sees everything on the screen. Watching is therefore a permission, not 
 
 ### Files
 
-Uploads and downloads work from the start, through one folder per session that is emptied when the session ends:
+Uploads and downloads work from the start, through one folder per session. It is in the memory of the browser's container,
+so it ends with the session, also when the host crashes, and never gets to the disk. A small server in the container hands
+its files to `kelso-browserd`, which so never opens a path that somebody in the container could change. The server is
+believed nothing: `kelso-browserd` counts, limits and hashes what passes through it.
 
 - **Upload:** the agent sends the file to the host with its token and then names it in the page's file dialog.
 - **Download:** the browser saves into the folder, and the agent fetches the file from the host.
 - **The size limit** is a setting of the workspace, per file: 100 MB by default. A transfer over it stops and leaves
-  nothing. The folder itself has a fixed size, so that many downloads can't fill the disk.
+  nothing. The folder itself holds 512 MB, on top of the browser's memory, so that is also the largest limit that makes
+  sense. The agent can delete files to make room.
 - **Record:** direction, size, SHA-256, the page's origin and the session, in the journal and in the audit log. Not
-  the name, which can be content. A transfer that breaks off is recorded as broken off.
+  the name, which can be content. A transfer that breaks off is recorded as broken off. A page gets an uploaded file only
+  once it is complete and recorded.
+- **What the page may be handed:** only a file directly in the folder, by its full path. The check looks at the path alone.
+  Only somebody who has broken into the container could put a link there, and they can read everything in it already.
 
 **Not every byte goes this way.** A script can put bytes into a page's upload field or read a download into memory.
 **Playwright does this for every upload when it is connected from another machine:** it reads the file where the agent

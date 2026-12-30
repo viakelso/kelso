@@ -5,5 +5,5 @@ cd "$(dirname "$0")/.."
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 cp browser/image/* "$dir"
-(cd browser && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$dir/" ./cmd/kelso-browser-init ./cmd/kelso-browser-egress)
+(cd browser && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$dir/" ./cmd/kelso-browser-init ./cmd/kelso-browser-egress ./cmd/kelso-browser-files)
 docker build --build-arg "DAY=$(date -u +%F)" -t "${1:-kelso-browser}" "$dir"

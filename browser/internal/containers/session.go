@@ -22,6 +22,7 @@ import (
 
 	"viakelso.com/kelso/browser/internal/backend"
 	"viakelso.com/kelso/browser/internal/deadline"
+	"viakelso.com/kelso/browser/internal/transfer"
 )
 
 const (
@@ -183,6 +184,7 @@ func (s *session) startBrowser(ctx context.Context, spec backend.Spec, inside, p
 		"-e", "PROXY="+proxy, "-e", "SANDBOX="+sandbox, "-e", "VIEW_ADDRESS="+view.Addr().String(), "-e", fmt.Sprintf("VIEW_PORT=%d", view.Port()),
 		s.b.cfg.Image, "kelso-browser-init", "-user", browserUser, "-secret", "NEKO_MEMBER_OBJECT_USERS",
 		"-relay", "/run/kelso/"+string(backend.CDP)+"=9222", "-relay", "/run/kelso/"+string(backend.View)+"=8080",
+		"-relay", "/run/kelso/"+string(backend.Files)+"="+transfer.Port,
 		"-relay", fmt.Sprintf("/run/kelso/%s=own:%d", backend.Picture, view.Port()), "--", "start-browser")
 	var err error
 	if s.browser, err = s.run(args, nil); err != nil {

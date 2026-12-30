@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/browser/internal/backend"
+	"viakelso.com/kelso/browser/internal/transfer"
 )
 
 const (
@@ -33,6 +34,10 @@ const (
 	browserUser = "10001"       // browser/image/Dockerfile
 	proxyUser   = "65534:65534" // nobody
 	proxyPort   = "3128"
+
+	// transferSize is the size of the transfer folder. It is in memory, which the container gets on top of the browser's: so
+	// a session's files are never on the disk, whatever ends it.
+	transferSize = 512 << 20
 
 	browserProcesses = 1000 // threads count too
 	proxyProcesses   = 64
@@ -50,7 +55,7 @@ type Config struct {
 	Image string
 	// Dir is where the sockets are. Short: a socket's path has at most 107 bytes.
 	Dir string
-	// Memory is the limit of one browser, in bytes.
+	// Memory is the limit of one browser, in bytes. Its transfer folder has 512 MB of its own.
 	Memory int64
 	// View is where viewers connect for the picture. Whoever accepts them there passes them on to the Picture door.
 	View netip.AddrPort
@@ -182,9 +187,10 @@ func (b *Backend) limits(memory int64, processes int) []string {
 // browserLimits are the arguments of a container for Chromium. It gets the wider seccomp profile only if its sandbox uses
 // it: otherwise that would only open more of the kernel to whoever breaks in.
 func (b *Backend) browserLimits(sandbox bool) []string {
-	args := append(b.limits(b.cfg.Memory, browserProcesses),
+	args := append(b.limits(b.cfg.Memory+transferSize, browserProcesses),
 		"--shm-size", "1g", "--tmpfs", "/tmp:mode=1777,nosuid,nodev", // both count as memory of the container
-		"--tmpfs", "/home/browser:uid="+browserUser+",gid="+browserUser+",mode=0700,nosuid,nodev")
+		"--tmpfs", "/home/browser:uid="+browserUser+",gid="+browserUser+",mode=0700,nosuid,nodev",
+		"--tmpfs", fmt.Sprintf("%s:uid=%s,gid=%s,mode=0700,nosuid,nodev,noexec,size=%d,nr_inodes=4096", transfer.Dir, browserUser, browserUser, transferSize))
 	if sandbox {
 		args = append(args, "--security-opt", "seccomp="+b.seccomp())
 	}
