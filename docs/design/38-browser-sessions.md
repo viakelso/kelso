@@ -1,0 +1,399 @@
+# 38. Browser sessions
+
+> **State:** proposed ([ADR-0062](../adr/0062-browser-sessions.md)). Nothing here is built.
+
+An agent works in a real browser that is already signed in, for the services that have no usable API. The browser and
+its profile live on a machine you run. The agent drives it with the tools it already has (Playwright, Puppeteer,
+Playwright MCP). A person can watch, take over, solve a captcha, and hand back.
+
+**First version: Linux and test accounts only.** The setup page and the page that makes a profile say so.
+
+## Words
+
+| Word | Meaning |
+|---|---|
+| **Profile** | a browser's saved state: cookies, sign-ins, storage. In kelso it is a [connection](#a-profile-is-a-connection) of the connector `browser` |
+| **Browser host** | a machine that runs `kelso-browserd`, keeps profiles and runs browsers |
+| **Browser session** | one use of a profile by one agent or one person, from start to end. Not the same as a [work session](05-identity-and-tokens.md#work-sessions) |
+| **Control** | who may act in the browser now: nobody, one agent or one person |
+| **Lease** | the gateway's word that a browser may go on running, or a viewer go on watching, for a short time |
+| **CDP** | Chrome DevTools Protocol, the language browser tools speak |
+
+## What kelso guarantees, and what it doesn't
+
+Everywhere else kelso decides about single operations: this message, this merge. In a browser it can't. The agent sends
+clicks, keys and scripts, and a click on "Delete" looks like any other click. **Whoever may open a profile may do
+everything its signed-in accounts can do.** The rules, categories and previews of [07](07-policy-model.md) and
+[30](30-agent-permissions.md) don't apply inside a browser, even for a service that is also connected the normal way.
+
+These hold as long as the gateway and the browser host themselves aren't broken into ([Threats](#threats)):
+
+| kelso guarantees | kelso doesn't guarantee |
+|---|---|
+| An agent opens a profile only if its access and the policy allow it, by default after a person approved it | that the agent does only what the approval request said it would |
+| One in control at a time, and an earlier holder can't use what it was given | that a page forgets what an earlier holder [left in it](#a-person-takes-over) |
+| After access ends, the browser is stopped: normally within moments, [at most two minutes later](#ending) if anything in between fails | that something already done is undone, or that a cookie the agent read stops working. For that, sign out everywhere at the service |
+| The browser connects only to the names the profile allows | what answers behind a name, or that no data leaves through it |
+| Every session, change of control and file sent through the [file transfer](#files) is in the audit log | a record of what a command meant, or of data moved [by script](#files) |
+
+So kelso prefers a connector wherever one exists, and a browser is for the rest.
+
+### Defaults that follow
+
+- **Opening asks,** each time ([Opening](#opening)).
+- **A profile reaches no host until somebody lists some.**
+- **Opening a profile raises the agent's work session to taint `base`,** because it will read pages kelso never sees.
+  With the [protection against steering](30-agent-permissions.md#protection-against-steering) on, later writes through
+  connectors then ask. That setting is off by default, and this design doesn't change it.
+- **One profile per purpose,** with accounts made for the agent and no more rights than the work needs.
+
+## Parts
+
+```mermaid
+flowchart LR
+  A["Agent's browser tool"] -- "CDP, files (session token)" --> D
+  P["Person's web browser"] -- "live view" --> D
+  A -- "open, wait, close" --> GW["kelso-gateway"]
+  P -- "approve, take over, end" --> GW
+  D["kelso-browserd"] -- "dials out, mTLS: wanted state, leases, events" --> GW
+  D --> C["Browser container, one per running profile"]
+  C -- "only way out" --> E["Egress proxy"]
+  E --> W["Allowed hosts"]
+```
+
+- The **gateway** decides: who may open what, approvals, turns, control, leases, audit log. It never sees pages,
+  commands, files or the picture, so its rule never to open a connection to a service
+  ([02](02-architecture.md#design-rules-that-hold-everywhere)) holds.
+- **`kelso-browserd`** carries it out: it starts browsers, relays CDP, serves the live view and files, and keeps the
+  journal. It decides nothing about people or agents. It is a module and a process of its own. It isn't part of the
+  broker, which runs no foreign code and listens on no port ([06](06-broker-protocol-and-grants.md#invariants)), and
+  the two should not share a machine.
+
+Unlike a broker, a browser host **listens on the network**, because agents and people connect to it directly. It
+serves TLS only (plain HTTP on loopback), and the setup page recommends a private network such as a VPN.
+
+### A profile is a connection
+
+That way what a connection has applies unchanged: which agents see it, personal or shared, the owner's approval, audit
+filters. Three things differ:
+
+- A connection names either a broker group or a browser host, exactly one of them. Today every connection has a broker
+  group, so this needs a migration, and everything that picks a broker must refuse a profile.
+- It has no operations in the catalog, so an ordinary call or raw request on it finds nothing. No grant is signed and
+  no credential is stored.
+- Making and removing one doesn't go through a broker, so both need steps of their own.
+
+### Opening
+
+Opening is `kelso.browser.open@1`, an **operation the gateway runs itself**, like the release of a withheld value
+([08](08-approvals.md#withheld-content-release-and-detokenisation)). It names the profile, a purpose, a start page and
+a length. It goes through the same policy, approval, check before running, and audit log as any held call. What runs
+after the approval is one database transaction in the gateway that puts the session in the profile's queue and raises
+the taint. The browser host learns of it afterwards. So there is no new way to run an operation.
+
+It is marked `explicit` and falls in `high_risk`: a category's allow never opens a profile
+([30](30-agent-permissions.md)), and a person decides, never a reviewer agent. The request repeats the sentence in
+bold above.
+
+**Without asking** only if somebody allows it on purpose, for one agent on one profile. It is written with
+the general rules, not with a new kind: this action is allowed on this profile, and a rule asks for every agent but the
+one. The page for it writes both together, and a test has to show that every other agent still asks.
+
+Reading the state of a session, fetching a token for it and closing it are plain requests of the one that opened it.
+"The one" is its token family and work session, not only its agent: two tokens of one agent can have different limits.
+
+## A session from start to end
+
+```mermaid
+stateDiagram-v2
+  [*] --> waiting: approved
+  waiting --> ready: its turn
+  ready --> active: the agent connects
+  active --> person: a person takes over
+  person --> active: hands back
+  waiting --> ending
+  ready --> ending
+  active --> ending
+  person --> ending
+  ending --> ended: the browser is gone
+```
+
+1. The approved session **waits** for its turn, first come first served, for at most an hour. When its turn comes the
+   gateway checks access and policy again.
+2. **Ready** lasts 10 minutes. The agent fetches an address and a token. An unused session lapses.
+3. **Active** starts, and the agent's time starts, when the agent connects. If its connection drops it may connect
+   again until the time is up. A second connection closes the first.
+4. The session **ends** when the agent closes it, its time or the longest session (4 hours) is over, nobody has used it
+   for 10 minutes, a person ends it, or access ends.
+
+Every end is the same: the browser is stopped, whatever the reason. The next session starts a new one.
+
+### A person takes over
+
+The profile's owner, and for a shared profile the workspace's owners and admins, may watch and take over. Somebody else
+can take over from a person only if they are one of them. A person opens a profile the same way without an agent.
+
+1. The gateway gives control to that person's viewer. The host cuts the agent's CDP connection and file transfers,
+   drops what it had not passed on yet, and forgets the agent's token.
+2. The person can type once the host has done that. Every other viewer stays a viewer.
+3. On handing back, the same happens to the person, and the clipboard is emptied. The agent fetches a **new** token.
+
+**The agent's time stands still while a person has control.** This is a setting, on by default. The longest session
+goes on counting.
+
+**Taking over isn't safe for typing a password.** The agent is cut off, but a script it started in the page, a service
+worker or the page itself goes on and can read what is typed. The page for taking over says so. To sign in, use
+**New sign-in**: it ends the session, deletes the profile's data and starts an empty browser with only that person in
+control. That is also how a profile starts.
+
+## Ending
+
+Access ends through many doors: a revoked token family, a member who leaves, a removed profile, a changed policy, a
+role taken away. Two mechanisms cover them:
+
+- **At once:** revoking a token family, pausing or removing the profile or the host, and a person pressing End mark the
+  session `ending` in their own transaction. The gateway then tells the host.
+- **At the next renewal,** at most 30 seconds later: everything. Each renewal checks the whole chain of access, the
+  profile, the limits and the policy again, under a lock on the session, so that it can't cross a revocation. A policy
+  that now says deny ends the session. One that now says ask doesn't, because it is about opening.
+
+From that moment the gateway refuses everything for this session. **The browser itself is cut off when the host
+confirms it,** and until then every page shows "ending", not "ended". If the message is lost, or the host, the
+gateway or the network fails, the lease runs out: at most 2 minutes after the last renewal the browser is gone without
+anybody's help.
+
+### Leases
+
+A lease is the answer to a renewal: "go on for 2 minutes". It is a duration, so the clocks needn't agree. The host
+counts from the moment it **asked**, on a clock that also runs while the machine sleeps, so that a late answer never
+makes it longer. It asks every 30 seconds. There is no first lease without asking: a browser gets no way out before
+the first answer.
+
+**The lease doesn't depend on `kelso-browserd` staying alive.** The deadline is handed to two processes that run without
+it:
+
+- the egress proxy, in a container of its own, cuts every connection and exits. Nothing in the browser container can
+  reach or delay it;
+- the first process in the browser container, under another user than the browser, exits and takes the container with
+  it.
+
+Neither container is ever restarted by itself. `kelso-browserd` can only move the deadline by passing on an answer of
+the gateway. When it starts, it stops every browser it finds before it reports to the gateway, and doesn't continue any
+session: after a restart of the host, agents open anew.
+
+The gateway stores until when the last lease can run **before** it answers. It gives the profile to the next session
+only once the host has confirmed that the browser is gone, or that time has passed, also after its own restart.
+
+A lease isn't a signed document, because nobody but this host ever checks it, over a connection that already proves
+who speaks.
+
+### Viewers
+
+Everybody who watches is a **viewer** with access and a lease of their own, checked like a session's: the person's
+sign-in, their membership and role, and the profile. So a viewer can be ended alone, and an admin who loses the role
+stops seeing the picture although the agent goes on. Ending a viewer closes the picture, sound and input channels, not
+only the page around them. Taking over is given to one viewer, never to a link or a room.
+
+What outlives all this is in the profile on disk: a service worker, or a setting the agent changed in an account. After
+misuse, use New sign-in and sign out everywhere at the service.
+
+## Between the gateway and the browser host
+
+The contract is one protobuf service of its own, `kelso.browserhost.v1`, over the transport the broker tunnel uses
+([06](06-broker-protocol-and-grants.md#transport)): the host dials out, HTTP/2, mutual TLS. It isn't added to the
+broker's service. Browser hosts get **their own certificate authority and id prefix** (`brh_`). Each side refuses the
+other kind, and tests try both ways.
+
+### Wanted state
+
+The gateway doesn't send commands like "take over" or "hand back", because a late or repeated one would act on the wrong
+session. It sends the **wanted state** of a profile, with a number that only ever rises:
+
+> profile, number, session, who has control (nobody, this agent session, this viewer), limits, allowed hosts
+
+The host brings the profile there and answers with the number it has reached.
+
+- **The number goes up with every change of control or session.** The gateway keeps it with the profile, the host too.
+- The host ignores a lower number and answers the same number again with the same result. So a delayed answer or
+  retry can't bring back an earlier holder or an ended session.
+- **Everything given out belongs to one number:** the agent's token, CDP connection, file transfers and leases. When the
+  number rises, they end. Nothing is carried over a hand-over.
+- If the session changes, the host stops the old browser and confirms that before it starts the new one.
+- What to send is the gateway's row for the profile. It is sent until confirmed, and again when the host reconnects, so
+  a lost message costs time and nothing else.
+
+| Direction | Message | Content |
+|---|---|---|
+| host → gateway | `Hello` | version, free slots, profiles with the numbers reached |
+| gateway → host | `Want` | the wanted state of one profile |
+| host → gateway | `Reached` | profile, number, or why not |
+| host → gateway | `Renew` | profile and number, or viewer → a duration, or refused |
+| gateway → host | `Token` | profile and number → a secret the **host** makes |
+| gateway → host | `View`, `EndView` | viewer → a link the host makes |
+| host → gateway | `Events` | file sent or received, agent connected or disconnected |
+
+- Every answer names the request it belongs to. The gateway refuses an answer or event it didn't ask for or that names a
+  profile, session or viewer of another host.
+- A new connection of a host replaces the older one, and answers from the older one no longer count.
+- An event is on the host's disk before the host reports success to the agent. It is sent until the gateway confirms
+  it. The gateway stores it together with its audit entry and drops duplicates.
+- The host has limits of its own that the gateway can't raise: private addresses, sessions at once, memory, file size.
+
+### Enrolment
+
+As for a broker ([06](06-broker-protocol-and-grants.md#registration)): an owner or admin makes a join token (one use,
+10 minutes), the host registers with it and pins the gateway's identity, both sides show the same short code, and a
+person confirms it with a step-up. They confirm the **address** agents and people will be sent to as well. The host
+can't change it later on its own. The certificate lasts 24 hours and renews itself. A host belongs to one workspace.
+
+### Testing both sides apart
+
+One list of cases, played by a fake host against the real gateway service and by a fake gateway against the real
+`kelso-browserd`: lost and repeated answers, a restart on either side, two opens at once, a hand-over that crosses an
+end, a refused renewal, a second connection with the same certificate. Two fakes that agree prove nothing, so the
+contract isn't frozen before a small piece of the real gateway (approve, create, revoke, refuse a renewal) has passed.
+
+## The browser host
+
+### Session tokens
+
+The host makes the token and stores only its hash. CDP tools can't prove possession of a key (DPoP), so this is a
+**bearer token: whoever has it is the agent, for CDP and files, until control changes**. It opens nothing at the
+gateway. Fetching a new one replaces the old one. It goes in the `Authorization` header. Tools that take only an address
+may carry it in the query, and the host keeps it out of its logs. A request with a foreign `Origin` is refused.
+
+### The CDP relay
+
+One agent connection is one browser connection, so ids and events of others never mix. The debugging port is never
+published. The relay parses each message, writes it anew from what it parsed, limits its size and refuses commands
+that reach beyond the page: other debugging targets, port binding, changed download folders, a proxy of its own, a
+list of all cookies, crashing or closing the browser, file paths outside the [transfer folder](#files), and addresses
+such as `file:`, `chrome:` and `devtools:`. The browser's own policy blocks those pages too. Once control has changed,
+the relay passes nothing on any more, not even what it had already read.
+
+**This prevents accidents and easy ways out. It isn't a wall,** because scripts in the page can do most of the same.
+The walls are the container and the egress proxy.
+
+### The container
+
+One container per running profile: no capability it doesn't need, no privilege gain, memory and process limits, no host
+folder but its profile and transfer folder, no container socket. Chromium's own sandbox stays on where the host allows
+it. Where it can't, `kelso-browserd` says so at the start, and the container is the only wall left.
+
+`kelso-browserd` itself needs the Docker or Podman socket, which with Docker means root on that machine. So a browser
+host is a machine for that purpose.
+
+The image is built by kelso, from Debian's Chromium and Neko's server, at least weekly in CI, so that a broken update
+shows. It isn't published before the first release of kelso; until then the host builds it itself. The host reports the
+browser's age and warns after 30 days.
+
+### The way out
+
+The container's network has no route out and no name resolution. The only way is the egress proxy, on one port, which
+knows the profile's allowed hosts:
+
+- A name allows ports 80 and 443. Another port has to be written out. `*.example.com` allows subdomains, not the name
+  itself.
+- The proxy resolves the name, checks **every** address with `pkg/netguard` and connects to the address it checked.
+- Private addresses are refused. Only the browser host's own configuration can allow one, by name; the gateway can't.
+  Link-local and cloud metadata addresses, the browser host itself and its containers are always refused.
+- WebRTC in the page can't go around the proxy, because there is no route.
+
+**The proxy decides where a connection goes, not what is said over it.** It doesn't open TLS. Behind an address shared
+by many sites, such as a large CDN, a browser that was broken into can ask for another site than the one allowed.
+
+### The live view
+
+The picture comes from [Neko](https://github.com/m1k1o/neko) over WebRTC. `kelso-browserd` stands in front of it:
+
+- The kelso page opens a link that works once, within a minute, and becomes a cookie for one viewer. The secret is in
+  the fragment, so it doesn't reach logs or a `Referer`. A link proves that somebody got it, not who they are: if it was
+  stolen, the thief sees the picture, the person's own page says that the link was used, and they can end that viewer.
+- Every profile's view has an origin of its own, with a strict content security policy.
+- **Who may type is decided by `kelso-browserd`,** not by Neko alone.
+- Neko's chat, file transfer and own accounts are off or unreachable.
+
+A viewer sees everything on the screen. Watching is therefore a permission, not a convenience.
+
+### Files
+
+Uploads and downloads work from the start, through one folder per session that is emptied when the session ends:
+
+- **Upload:** the agent sends the file to the host with its token and then names it in the page's file dialog.
+- **Download:** the browser saves into the folder, and the agent fetches the file from the host.
+- **The size limit** is a setting of the workspace, per file: 100 MB by default. A transfer over it stops and leaves
+  nothing. The folder itself has a fixed size, so that many downloads can't fill the disk.
+- **Record:** direction, size, SHA-256, the page's origin and the session, in the journal and in the audit log. Not
+  the name, which can be content. A transfer that breaks off is recorded as broken off.
+
+**Not every byte goes this way.** A script can put bytes into a page's upload field or read a download into memory, and
+some tools do that for small files. The journal then shows that a script ran, not that a file moved. The page where
+people read the journal says so.
+
+kelso doesn't check files for malware or hidden instructions. A downloaded file is as untrusted as a page.
+
+### The journal
+
+The journal on the host has a line per command: time, session, method and the **origin** of the page. No path, because
+paths carry names and codes. Never typed text, scripts, page content or pictures. A command is written **before** it is
+sent, and when the journal can't be written, nothing is sent.
+
+It is written by the host, about itself: it helps to understand what happened, and somebody who controls the host can
+change it. Session events and files are also in the gateway's [audit log](12-audit-log.md).
+
+The journal is kept as long as the workspace's audit log, 400 days by default
+([12](12-audit-log.md#retention-pruning-and-erasure)). The host deletes older lines itself, from the first version on,
+although nothing prunes the audit log yet. A session that writes more than its share ends, and a host whose journal is
+full starts no new one. It never makes room by deleting early: otherwise an agent could flush out its own traces.
+
+### Profile data on disk
+
+**kelso doesn't encrypt profiles in the first version, and the setup page says so.** Whoever can read the disk, a backup
+or the container socket has every sign-in in every profile. Files belong to one user, mode 0700, and the setup page
+recommends disk encryption and leaving profiles out of backups. Deleting a profile deletes its folder; it doesn't sign
+out at the services.
+
+## Browser machines and cloud providers
+
+One interface, `Backend`, has both kinds behind it: start a browser for a profile with a deadline, move the deadline,
+reach its CDP, show its picture, let one viewer type, stop it and confirm that it is gone, delete the profile. The first
+version has one backend, containers on Linux, and the tests that every backend must pass.
+
+`kelso-browserd` stays in front of a provider too, so that tokens, relay, journal and leases are the same. A provider
+holds the sign-ins, and it is only connected if it can keep the guarantees above: limit the hosts, stop at a deadline
+without being asked, and confirm it. One that can't needs a decision of its own.
+
+## Settings
+
+| Setting | Where | Default |
+|---|---|---|
+| Allowed hosts | profile | none |
+| Agent's time stands still while a person has control | workspace | on |
+| Largest file | workspace | 100 MB |
+| Private hosts, sessions at once, memory | configuration on the browser host | none, 2, 2 GB |
+
+Everything else is a constant. An agent that names no length gets 30 minutes.
+
+## Threats
+
+| Threat | What limits it | What remains |
+|---|---|---|
+| A page tells the agent what to do | allowed hosts, approval to open, accounts with few rights, a person watching, taint for later connector calls | the agent can do anything the signed-in accounts can. kelso doesn't screen pages |
+| A page or agent waits for a person to type | the warning at take-over, New sign-in with an empty profile | whoever types a secret into a page in use may lose it |
+| A stolen session token | one profile, until control changes; replaced by a new one | until then the thief is the agent, files included |
+| A stolen view link | one use, a minute, one viewer who can be ended alone | the thief sees the picture until then |
+| The agent copies cookies | allowed hosts limit where they can go | they may work elsewhere until the service ends them |
+| A page or agent breaks out of the browser | Chromium's sandbox, the container, no route out, a deadline outside the container | a kernel hole reaches the host and all profiles on it |
+| The browser as a way into the private network | egress proxy, `netguard`, no route, no names | hosts the operator allowed on the machine |
+| `kelso-browserd` crashes or hangs | the deadline runs outside of it; nothing continues after a restart | up to 2 minutes of a browser nobody controls |
+| A stolen host certificate **with its key** | own certificate authority; the address can't be changed; a second connection throws out the first and shows in the audit log | until the host is removed, the thief can confirm what isn't true and invent events. It gets no profile data and can't act as a broker or a user |
+| A compromised gateway | host-side limits, no page content at the gateway | **it can open every profile on every host.** There is no ceiling as at the broker |
+| A compromised browser host | no kelso tokens or broker credentials there | all profiles on it, what people type into it, and false records |
+| A stolen disk or backup | disk encryption, if the operator uses it | all sign-ins |
+
+## Not in the first version
+
+Real accounts, other systems than Linux, a cloud provider, encryption of profiles by kelso, several agents in one
+profile, sharing a profile between workspaces, [screening](10-content-pipeline.md) of pages, rules for single clicks,
+recording the picture, a warning when an allowed host also has a connector, browsers for workspaces run by another
+product.
