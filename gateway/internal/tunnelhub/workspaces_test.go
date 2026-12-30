@@ -536,6 +536,105 @@ func TestStrangersDontShutOutBrokers(t *testing.T) {
 	}
 }
 
+// Made-up join tokens wait in the same line, and their brokers get no more places than the certificates.
+func TestStrangersJoinTokensWaitInLine(t *testing.T) {
+	var l lookups
+	w := newWorld(t, l.use)
+	b := newBroker(t)
+	w.join(b)
+	hold := func(id string) bool { return strings.HasPrefix(id, "join_") }
+	l.hold.Store(&hold)
+	const strangers = 80
+	req := newBroker(t)
+	refused := make(chan error, strangers)
+	for range strangers {
+		token := "kelso_join_" + strings.TrimPrefix(ids.New(ids.PrefixJoinToken), "join_") + "_x"
+		go func() {
+			_, err := w.client(nil).Register(w.ctx, connect.NewRequest(req.registerRequest(t, token)))
+			refused <- err
+		}()
+	}
+	eventually(t, 10*time.Second, func() bool { return len(refused) >= strangers-65 && l.held.Load() == 1 })
+	from := time.Now()
+	w.session(b)
+	if d := time.Since(from); d > 3*time.Second {
+		t.Fatalf("a known broker waited %v", d)
+	}
+	for range strangers {
+		if err := <-refused; connect.CodeOf(err) != connect.CodeUnavailable {
+			t.Fatalf("a stranger: %v", err)
+		}
+	}
+	if n := l.most.Load(); n != 1 {
+		t.Fatalf("%d lookups of join tokens at once", n)
+	}
+}
+
+// A store that answers again before the limit keeps the session, also when only the last check before it can succeed.
+func TestStoreBackBeforeTheLimitKeepsTheSession(t *testing.T) {
+	var l lookups
+	w := newWorld(t, l.use, func(c *tunnelhub.Config) { c.Recheck, c.RecheckLimit = 2*time.Second, 4*time.Second })
+	b := newBroker(t)
+	w.join(b)
+	w.session(b)
+	l.fail.Store(true)
+	n := l.n.Load()
+	eventually(t, 10*time.Second, func() bool { return l.n.Load() > n }) // the check at 2 s; the next one would be at 4 s
+	l.fail.Store(false)
+	time.Sleep(4 * time.Second)
+	if len(w.hub.Connected(w.wsp)) != 1 {
+		t.Fatal("the session ended although the store was back in time")
+	}
+}
+
+// together holds lookups of join tokens without a locator until two callers have found none.
+type together struct {
+	tunnelhub.Locators
+	n    atomic.Int64
+	both chan struct{}
+}
+
+func (b *together) Locate(ctx context.Context, kind store.LocatorKind, id string) (ids.WorkspaceID, error) {
+	wsp, err := b.Locators.Locate(ctx, kind, id)
+	if kind == store.LocatorJoinToken && errors.Is(err, store.ErrNoLocator) {
+		if b.n.Add(1) == 2 {
+			close(b.both)
+		}
+		select {
+		case <-b.both:
+		case <-ctx.Done():
+		}
+	}
+	return wsp, err
+}
+
+// Two gateways that start at once on an installation with join tokens from before locators both start.
+func TestTwoStartsAtOnce(t *testing.T) {
+	w := newWorld(t)
+	jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.sql(`DELETE FROM ` + w.locators() + ` WHERE kind = 'join_token'`)
+	b := &together{Locators: w.idn, both: make(chan struct{})}
+	started := make(chan error, 2)
+	for range 2 {
+		h, err := tunnelhub.New(tunnelhub.Config{Tx: w.st.WithWorkspace, Locators: b, Data: w.km, Grant: w.km, GID: w.gid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { started <- h.Prepare(w.ctx, w.wsp) }()
+	}
+	for range 2 {
+		if err := <-started; err != nil {
+			t.Fatalf("a start: %v", err)
+		}
+	}
+	if wsp, err := w.idn.Locate(w.ctx, store.LocatorJoinToken, jt.ID); err != nil || wsp != w.wsp {
+		t.Fatalf("the token's workspace: %v %v", wsp, err)
+	}
+}
+
 // A broker that waits for its approval while the gateway is updated from a version without locators joins afterwards,
 // although its token has expired since: a bound token lives until the approval.
 func TestUpdateInTheMiddleOfAJoin(t *testing.T) {

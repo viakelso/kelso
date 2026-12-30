@@ -228,8 +228,10 @@ func (h *Hub) watchAdmission(ctx context.Context, ss *session, notAfter, confirm
 	expiry := h.expiry(notAfter)
 	defer func() { expiry.Stop() }()
 	for {
+		// The last check before the limit begins early enough to get its answer.
 		limit := confirmed.Add(h.cfg.RecheckLimit)
-		recheck := time.NewTimer(min(h.cfg.Recheck, time.Until(limit)))
+		last := limit.Add(-min(lookupTime, h.cfg.RecheckLimit/4))
+		recheck := time.NewTimer(min(h.cfg.Recheck, time.Until(last)))
 		expired := false
 		select {
 		case <-recheck.C:
@@ -249,7 +251,7 @@ func (h *Hub) watchAdmission(ctx context.Context, ss *session, notAfter, confirm
 		switch {
 		case err == nil:
 			confirmed = now
-		case !errors.Is(err, errStore) || expired || !time.Now().Before(limit):
+		case !errors.Is(err, errStore) || expired || !now.Before(last):
 			return err
 		}
 		if expired {
@@ -658,7 +660,8 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("sas"))
 	}
-	wsp, err := h.cfg.Locators.Locate(ctx, store.LocatorJoinToken, tok.ID)
+	from, _ := netip.ParseAddr(peerHost(req.Peer().Addr))
+	wsp, err := h.trust.joinWorkspace(ctx, tok.ID, from)
 	if errors.Is(err, store.ErrNoLocator) {
 		return nil, denied
 	}
@@ -877,7 +880,7 @@ func (h *Hub) locateJoinTokens(ctx context.Context, wsp core.WorkspaceID) error 
 	for _, id := range toks {
 		_, err := h.cfg.Locators.Locate(ctx, store.LocatorJoinToken, id)
 		if errors.Is(err, store.ErrNoLocator) {
-			err = h.locateJoinToken(ctx, id, wsp)
+			err = locate(ctx, h.cfg.Locators, store.LocatorJoinToken, id, wsp)
 		}
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")

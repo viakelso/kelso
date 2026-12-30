@@ -13,11 +13,13 @@ import (
 	"fmt"
 	"math/big"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -77,7 +79,13 @@ func newTrust(cfg Config) *trust {
 	t := &trust{tx: cfg.Tx, locators: cfg.Locators, data: cfg.Data, grant: cfg.Grant, gid: cfg.GID, now: cfg.Clock.Now,
 		cas: map[core.WorkspaceID]*ca{}, signers: map[string]*x509.Certificate{}}
 	t.known = newLookups(knownLookups, 0, t.readCA)
-	t.strangers = newLookups(strangerLookups, strangerQueue, t.readCA)
+	t.strangers = newLookups(strangerLookups, strangerQueue, func(ctx context.Context, key string) (foundCA, error) {
+		if strings.HasPrefix(key, string(ids.PrefixJoinToken)) { // never a CA's id, which is hex
+			wsp, err := t.locators.Locate(ctx, store.LocatorJoinToken, key)
+			return foundCA{wsp: wsp}, err
+		}
+		return t.readCA(ctx, key)
+	})
 	return t
 }
 
@@ -133,12 +141,12 @@ func (t *trust) readRegistered(ctx context.Context, id string) (foundCA, error) 
 // learn reads the CAs registered so far, so that after a restart no broker of theirs waits among the strangers. One it
 // can't read is looked up when a broker shows a certificate of it.
 func (t *trust) learn(ctx context.Context) error {
-	ids, err := t.locators.Located(ctx, store.LocatorBrokerCA)
+	registered, err := t.locators.Located(ctx, store.LocatorBrokerCA)
 	if err != nil {
 		return err
 	}
 	var failed error
-	for _, id := range ids {
+	for _, id := range registered {
 		if _, err := t.known.get(ctx, id, id); err != nil && !errors.Is(err, errNoCA) {
 			failed = err
 		}
@@ -166,19 +174,33 @@ func (t *trust) signerOf(ctx context.Context, leaf *x509.Certificate, from netip
 	return t.known.get(ctx, id, id)
 }
 
+// joinWorkspace returns the workspace of the join token with this id, or store.ErrNoLocator. Anyone can ask for one, so it
+// waits among the strangers.
+func (t *trust) joinWorkspace(ctx context.Context, id string, from netip.Addr) (core.WorkspaceID, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTime)
+	defer cancel()
+	found, err := t.strangers.get(ctx, id, core.AddrGroup(from).String())
+	return found.wsp, err
+}
+
 // register records which workspace the CA belongs to. A CA registered for another workspace stays there.
 func (t *trust) register(ctx context.Context, wsp core.WorkspaceID, cert *x509.Certificate) error {
-	id := caID(cert.SubjectKeyId)
-	err := t.locators.AddLocator(ctx, store.LocatorBrokerCA, id, wsp, nil)
+	return locate(ctx, t.locators, store.LocatorBrokerCA, caID(cert.SubjectKeyId), wsp)
+}
+
+// locate records the workspace of a credential that may have a locator already, also one that another process adds at the
+// same moment. It must name the same workspace.
+func locate(ctx context.Context, l Locators, kind store.LocatorKind, id string, wsp core.WorkspaceID) error {
+	err := l.AddLocator(ctx, kind, id, wsp, nil)
 	if err == nil || !store.IsUniqueViolation(err) {
 		return err
 	}
-	at, err := t.locators.Locate(ctx, store.LocatorBrokerCA, id)
+	at, err := l.Locate(ctx, kind, id)
 	if err != nil {
 		return err
 	}
 	if at != wsp {
-		return errors.New("tunnelhub: the broker CA is registered for another workspace")
+		return fmt.Errorf("tunnelhub: the %s is registered for another workspace", kind)
 	}
 	return nil
 }

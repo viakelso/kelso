@@ -310,7 +310,9 @@ func (h *Hub) Prepare(ctx context.Context, wsp core.WorkspaceID) error {
 	if err := h.locateJoinTokens(ctx, wsp); err != nil {
 		return err
 	}
-	if err := h.trust.learn(ctx); err != nil {
+	lctx, cancel := context.WithTimeout(ctx, learnTime)
+	defer cancel()
+	if err := h.trust.learn(lctx); err != nil {
 		h.cfg.Log.WarnContext(ctx, "tunnel: not every broker CA could be read; the others are read when a broker needs them", "err", err)
 	}
 	return nil

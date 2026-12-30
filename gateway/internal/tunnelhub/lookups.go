@@ -11,13 +11,14 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 )
 
-// Looking a broker CA up takes connections of the pools every workspace's requests share, and a handshake asks for one
-// before anybody is authenticated. So the lookups that run at once are bounded, below the smallest default pool (4), and
-// a stranger's don't take the place of a broker's:
+// Looking a broker CA or a join token up takes connections of the pools every workspace's requests share, and a client
+// asks for it before it is authenticated. So the lookups that run at once are bounded, below the smallest default pool
+// (4), and a stranger's don't take the place of a broker's:
 //
 //   - knownLookups are for a certificate that a CA known here signed, and for the sessions' own checks. Each CA waits
 //     once, however many brokers ask, so a gateway that restarts under all its brokers makes one lookup per CA.
-//   - strangerLookups are for a CA not known here. strangerQueue of them may wait, and networks take turns.
+//   - strangerLookups are for a CA not known here, and for the join token of a broker that has no certificate yet.
+//     strangerQueue of them may wait, and networks take turns.
 const (
 	knownLookups    = 2
 	strangerLookups = 1
@@ -27,10 +28,13 @@ const (
 // lookupTime bounds one lookup, and how long a handshake or a session's check waits for its answer.
 const lookupTime = 5 * time.Second
 
-// errBusy refuses a lookup there is no room for.
-var errBusy = errors.New("tunnelhub: too many lookups of broker CAs")
+// learnTime bounds how long a start waits for the CAs registered so far.
+const learnTime = 30 * time.Second
 
-// foundCA is a registered broker CA and its workspace.
+// errBusy refuses a lookup there is no room for.
+var errBusy = errors.New("tunnelhub: too many lookups of strangers")
+
+// foundCA is a registered broker CA and its workspace; of a join token, the workspace alone.
 type foundCA struct {
 	wsp  core.WorkspaceID
 	cert *x509.Certificate
