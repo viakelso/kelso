@@ -663,6 +663,25 @@ test("disable shows the local re-enable command; remove needs step-up", async ({
   await expect(page.getByRole("button", { name: "Disable" })).toHaveCount(0);
 });
 
+test("disabling says how many drafts wait; removing names the one that is left", async ({ signedIn: page }) => {
+  await go(page, "/connections");
+  await page.evaluate(async (id) => {
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", drafts: { waiting: 3, first_posts_at: "2031-03-04T05:06:07Z" } }) });
+  }, github);
+  await go(page, `/connections/${github}`);
+  await page.getByRole("button", { name: "Disable" }).click();
+  const dialog = page.getByRole("dialog", { name: "Disable work-github?" });
+  await expect(dialog.getByTestId("drafts-waiting")).toContainText("3 drafts kelso made with it wait at the service");
+  await expect(dialog.getByTestId("drafts-waiting")).toContainText("2031");
+  await dialog.getByRole("button", { name: "Disable" }).click();
+  await expect(page.getByTestId("drafts-waiting")).toContainText("enable it again before that");
+  await page.getByRole("button", { name: "Remove with passkey" }).click();
+  await confirmStepUp(page, "Remove a connection");
+  await expect(page.getByTestId("drafts-deleted")).toContainText("2 drafts kelso made with it were deleted");
+  await expect(page.getByTestId("drafts-left")).toContainText("Q0KELSOLEFT in C0KELSOCHAN, posts on");
+  await axe(page, "drafts left");
+});
+
 test("adopt a connection created at the broker", async ({ signedIn: page, mockLog }) => {
   await go(page, "/connections/con_slackslackslackslackslack");
   // It starts at the one default (Balanced on the permission settings page), and says the broker keeps it read only

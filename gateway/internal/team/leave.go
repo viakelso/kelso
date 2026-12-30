@@ -9,6 +9,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/identitydb"
 )
@@ -20,6 +21,8 @@ type Left struct {
 	// change at once (the others learn it at their next sync).
 	Connections []core.ConnectionID
 	Told        []core.ConnectionID
+	// Drafts is what became of the drafts kelso made with those connections.
+	Drafts core.KeptEnded
 	// RevokeAt lists the services (connector ids) where the member's credentials should also be revoked: kelso
 	// disables the connections, it can't revoke an account at the service (14 Members leaving, step 2).
 	RevokeAt []string
@@ -152,6 +155,9 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, r
 				}
 			}
 		}
+		if err := keeper.MarkEnding(ctx, q, p.Workspace, stringIDs(out.Connections), now); err != nil {
+			return err
+		}
 		slices.Sort(out.RevokeAt)
 		f := map[string]any{"user": user, "removed": removal, "families_revoked": out.Families,
 			"owner_offers_dropped": offers,
@@ -199,7 +205,23 @@ func (s *Service) afterLeave(ctx context.Context, wsp core.WorkspaceID, id core.
 			}
 		})
 	}
+	unknown := false
+	if s.cfg.Drafts != nil && len(out.Connections) > 0 {
+		// Before the brokers disable the connections: deleting a draft needs the credential. The connections already
+		// serve nobody.
+		var err error
+		lim := keeper.RequestLimits
+		lim.Tell = true // the caller may be the one who left
+		if out.Drafts, err = s.cfg.Drafts.End(ctx, wsp, out.Connections, lim); err != nil {
+			// They are marked (keeper.MarkEnding): the keeper goes on, and the brokers are told after.
+			unknown = true
+			s.cfg.Log.Error("leave: delete the drafts", "user", string(id), "err", err.Error())
+		}
+	}
 	for _, c := range conns {
+		if unknown || out.Drafts.Retrying(core.ConnectionID(c.ID)) {
+			continue // the keeper tells its broker once it is through
+		}
 		step(func(ctx context.Context) {
 			if s.disableAtBroker(ctx, wsp, c) {
 				out.Told = append(out.Told, core.ConnectionID(c.ID))
@@ -230,4 +252,12 @@ func (s *Service) afterLeave(ctx context.Context, wsp core.WorkspaceID, id core.
 			}
 		})
 	}
+}
+
+func stringIDs(cons []core.ConnectionID) []string {
+	out := make([]string, len(cons))
+	for i, c := range cons {
+		out[i] = string(c)
+	}
+	return out
 }

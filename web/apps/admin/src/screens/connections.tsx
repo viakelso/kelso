@@ -27,6 +27,7 @@ import { OAuthAppWizard, ServiceLink } from "./oauth-wizard";
 import { PersonalMetadata } from "./connection-policy";
 import { AppAccess, AppLinkNotice, appLink, appLinkQuery, useAppLink } from "./app-access";
 import { isManager } from "./users";
+import { DraftsEnded, DraftsWaiting } from "./drafts";
 import { VendorTools } from "./vendor-tools";
 import { HeldMail, holdsMail } from "./held-mail";
 import { ConnectionWatches } from "./watches";
@@ -2164,6 +2165,7 @@ function Lifecycle({ c, onDone, offboarding }: { c: Connection; onDone: () => vo
         ) : null}
         {status === "disabled" ? (
           <>
+            <DraftsWaiting d={(result ?? c).drafts} t={all.drafts} />
             <Command label={t.enable} command={enable} />
             <p className="text-sm text-muted-foreground">{t.enableAgain}</p>
           </>
@@ -2171,6 +2173,7 @@ function Lifecycle({ c, onDone, offboarding }: { c: Connection; onDone: () => vo
         {status === "removed" ? (
           <>
             <Alert>{t.removed}</Alert>
+            <DraftsEnded d={result?.drafts} t={all.drafts} />
             <Command label={t.delete} command={del} />
           </>
         ) : null}
@@ -2193,6 +2196,7 @@ function Lifecycle({ c, onDone, offboarding }: { c: Connection; onDone: () => vo
         )}
       </CardFooter>
       <Dialog open={confirm} onClose={() => setConfirm(false)} title={t.confirmTitle(c.label)} description={t.confirmBody}>
+        <DraftsWaiting d={c.drafts} t={all.drafts} />
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={() => setConfirm(false)}>
             {t.cancel}

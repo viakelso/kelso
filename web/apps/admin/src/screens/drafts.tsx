@@ -1,0 +1,45 @@
+// What became of the drafts kelso made with a connection that ended or was disabled (09 Items kelso keeps alive). A draft
+// that is left posts by itself, so it is named with its time.
+
+import { Alert, PlainText } from "@kelso/ui";
+import type { Schemas } from "@kelso/sdk-ts";
+
+import type { ConnPageText } from "../lib/connections-i18n";
+import { when } from "../lib/ui";
+
+type Drafts = Schemas["ConnectionDrafts"];
+
+/** DraftsWaiting: disabling deletes nothing, so it says how many drafts wait and when the first one posts. */
+export function DraftsWaiting({ d, t }: { d: Drafts | undefined; t: ConnPageText["drafts"] }) {
+  if (!d?.waiting) return null;
+  return (
+    <Alert variant="warning" data-testid="drafts-waiting">
+      {t.waiting(d.waiting, d.first_posts_at && when(d.first_posts_at))}
+    </Alert>
+  );
+}
+
+/** DraftsEnded: what removing a connection, or leaving, deleted at the service and what it left there. */
+export function DraftsEnded({ d, t }: { d: Drafts | undefined; t: ConnPageText["drafts"] }) {
+  if (!d) return null;
+  const left = d.left ?? [];
+  return (
+    <>
+      {d.deleted ? <Alert data-testid="drafts-deleted">{t.deleted(d.deleted)}</Alert> : null}
+      {d.waiting ? (
+        <Alert variant="warning" data-testid="drafts-left">
+          <p>{t.left(d.waiting)}</p>
+          <ul className="flex list-disc flex-col gap-1 ps-5">
+            {left.map((l, i) => (
+              <li key={i}>
+                <PlainText text={t.item(l.id ?? t.noId, l.channel, l.posts_at && when(l.posts_at), l.code)} />
+                {l.retrying ? `; ${t.retrying}` : null}
+              </li>
+            ))}
+            {d.waiting > left.length ? <li>{t.more(d.waiting - left.length)}</li> : null}
+          </ul>
+        </Alert>
+      ) : null}
+    </>
+  );
+}

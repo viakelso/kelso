@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
@@ -952,4 +953,29 @@ func TestAClippedSourceKeepsNothingBack(t *testing.T) {
 	r.Changes = append(r.Changes, &brokerv1.ChangeOutcome{Kind: brokerv1.ChangeProposal_SOURCE, Status: "clipped", Object: src})
 	w.report(r)
 	w.wantRecord("after the report", narrow)
+}
+
+// While a stopped connection's drafts are being deleted at the service, its broker isn't sent the disabling, at a report
+// or a reconnect either: the credential goes with it. It is once they are through.
+func TestABrokerIsNotToldWhileDraftsAreDeleted(t *testing.T) {
+	w := newRecordWorld(t)
+	acts := time.Now().Add(30 * 24 * time.Hour)
+	w.q(func(q *store.Queries) error {
+		if err := q.KeptPut(w.ctx, store.KeptPutParams{WorkspaceID: string(w.wsp), ConnectionID: w.con, Op: "slack.draft.renew", Item: "Q1",
+			Input: json.RawMessage(`{}`), RenewAt: acts, ActsAt: &acts, CallID: "call_x", Chain: []string{"usr_x"}, Now: time.Now()}); err != nil {
+			return err
+		}
+		return keeper.MarkEnding(w.ctx, q, w.wsp, []string{w.con}, time.Now())
+	})
+	w.stop()
+	w.report(holds(w.con, w.original))
+	if p := w.disabling(); p != nil {
+		t.Fatalf("sent while the drafts are deleted: %v", p)
+	}
+	w.q(func(q *store.Queries) error {
+		_, err := q.KeptDelete(w.ctx, store.KeptDeleteParams{WorkspaceID: string(w.wsp), ConnectionID: w.con, Op: "slack.draft.renew", Item: "Q1",
+			Match: json.RawMessage(`{}`)})
+		return err
+	})
+	w.wantDisabling(w.report(holds(w.con, w.original)), w.original)
 }

@@ -111,6 +111,7 @@ const en = {
       "connection.oauth_completed": "Signed in to a service",
       "connection.created": "Connection created",
       "connection.removed": "Connection removed",
+      "connection.drafts_ended": "Drafts of a connection that ended",
       "connection.disabled": "Connection disabled",
       "connection.ceiling_changed": "Connection ceiling changed",
       "connection.record_changed": "Connection record changed at its broker",

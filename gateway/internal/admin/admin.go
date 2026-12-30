@@ -25,6 +25,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi"
+	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/opruntime"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
@@ -98,6 +99,14 @@ type Config struct {
 	// for a second owner or admin (core.LimitWidens; kelso.settings.limits@1, Ops). Without it such a raise is
 	// refused.
 	Rule SettingsRule
+	// Drafts, optional, ends what kelso keeps alive at a service before a removed connection's credential goes
+	// (*keeper.Keeper). Without it such items stay recorded, and nothing is said of them.
+	Drafts Drafts
+}
+
+// Drafts ends the items kelso keeps alive on connections the gateway has stopped, and says what is left.
+type Drafts interface {
+	End(ctx context.Context, wsp core.WorkspaceID, cons []core.ConnectionID, lim keeper.Limits) (core.KeptEnded, error)
 }
 
 // SettingsRule is the two-person rule as the workspace settings use it.

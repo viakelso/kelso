@@ -51,7 +51,8 @@ func (c *Connections) List(ctx context.Context, wsp core.WorkspaceID) ([]catalog
 	return out, err
 }
 
-// Get returns a connection by id or label; not_found when there is none (or it was removed).
+// Get returns a connection by id or label; not_found when there is none (or it was removed, unless ctx ends what kelso
+// keeps there: core.WithEnding).
 func (c *Connections) Get(ctx context.Context, wsp core.WorkspaceID, ref string) (catalog.Connection, error) {
 	var out catalog.Connection
 	err := c.tx(ctx, wsp, func(q *store.Queries) error {
@@ -59,7 +60,7 @@ func (c *Connections) Get(ctx context.Context, wsp core.WorkspaceID, ref string)
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		if len(rows) != 1 || rows[0].Status == catalog.StatusRemoved {
+		if len(rows) != 1 || rows[0].Status == catalog.StatusRemoved && !core.IsEnding(ctx) {
 			return kelso.New(problem.NotFound, "connection")
 		}
 		gs, err := q.BrokerGroupGet(ctx, string(wsp), deref(rows[0].BrokerGroupID))

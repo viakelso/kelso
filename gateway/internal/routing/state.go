@@ -322,7 +322,7 @@ func disabling(c store.Connection, record []byte) (brokerlocal.ConnectionRecord,
 }
 
 // Disabling returns the proposal that disables con at brk, or nil when there is nothing to send by now: con isn't disabled
-// here any more, or the broker has confirmed it. stop is the disabling it is for, which its outcome confirms
+// here any more, the broker has confirmed it, or its kept items are still being ended. stop is the disabling it is for, which its outcome confirms
 // (BrokerDisabled). later: it can't be made yet, because the broker's record isn't known; a caller whose change the broker
 // just made may be about to store it.
 func (s *State) Disabling(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) (p *brokerv1.ChangeProposal, stop int64, later bool, err error) {
@@ -336,6 +336,11 @@ func (s *State) Disabling(ctx context.Context, wsp core.WorkspaceID, brk core.Br
 		if d := sha256.Sum256(c.Record); !bytes.Equal(d[:], c.RecordDigest) {
 			later = c.Status == brokerlocal.StatusDisabled
 			return nil
+		}
+		// The broker keeps the connection while items kelso made with it are being ended at the service (keeper.Keeper.End):
+		// that needs the credential. The keeper sees that the broker is told after.
+		if ending, err := q.KeptIsEnding(ctx, string(wsp), con); err != nil || ending {
+			return err
 		}
 		if _, obj := disabling(c, c.Record); obj != nil {
 			p, stop = &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: con, Object: obj}, c.Stops

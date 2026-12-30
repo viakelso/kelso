@@ -92,10 +92,12 @@ func TestTeamRemoveAndRoles(t *testing.T) {
 	if r := h.run("team", "role", "add", usrB); r.code != 2 {
 		t.Fatalf("no role: exit %d", r.code)
 	}
+	h.g.Team.Drafts = draftsLeft(time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC))
 	r := h.run("team", "remove", usrB)
 	if r.code != 0 || !slices.Equal(h.g.Team.Removed, []string{usrB}) || !strings.Contains(r.err, "personal connections") {
 		t.Fatalf("remove: %d %s", r.code, r.err)
 	}
+	wantDraftsLeft(t, r.err)
 	h.g.Team.LastOwner = true
 	if r := h.run("team", "remove", usrA); r.code != 4 || r.errJSON(t)["code"] != "last_owner" {
 		t.Fatalf("last owner: %d %s", r.code, r.err)
@@ -250,10 +252,12 @@ func TestIdentitiesAndLeave(t *testing.T) {
 		t.Fatalf("last owner: %d %s", r.code, r.err)
 	}
 	h.g.Team.LastOwner = false
+	h.g.Team.Drafts = draftsLeft(time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC))
 	r := h.run("workspace", "leave")
 	if r.code != 0 || !slices.Equal(h.g.Team.Left, []string{fakegw.Workspace}) || !strings.Contains(r.err, "kelso logout") {
 		t.Fatalf("leave: %d %s %v", r.code, r.err, h.g.Team.Left)
 	}
+	wantDraftsLeft(t, r.err)
 }
 
 func TestIdentityProviders(t *testing.T) {

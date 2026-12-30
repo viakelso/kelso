@@ -138,7 +138,24 @@ test("removing a member names what will be revoked, steps up, and leaves them as
   await confirmStepUp(page, /Remove user/);
   await expect(page.getByTestId("team-member").filter({ hasText: "Bob Member" })).toContainText("Left");
   const { log } = await mockLog();
-  expect(log.some((x) => x.method === "DELETE" && x.path === `/v1/admin/users/${bob}` && x.status === 204)).toBe(true);
+  expect(log.some((x) => x.method === "DELETE" && x.path === `/v1/admin/users/${bob}` && x.status === 200)).toBe(true);
+});
+
+test("removing a member names the draft that could not be deleted", async ({ signedIn: page }) => {
+  await team(page, { personal: true, twoPerson: "off" });
+  await page.evaluate(async (id) => {
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", drafts: { waiting: 1, first_posts_at: "2031-03-04T05:06:07Z" } }) });
+  }, bobMail);
+  await go(page, "/team");
+  await page.getByTestId("team-member").filter({ hasText: "Bob Member" }).getByRole("button", { name: /Manage/ }).click();
+  await page.getByRole("dialog", { name: /Bob Member/ }).getByRole("button", { name: "Remove from the workspace…" }).click();
+  await page.getByRole("dialog", { name: "Remove Bob Member?" }).getByRole("button", { name: "Remove with passkey" }).click();
+  await confirmStepUp(page, /Remove user/);
+  const done = page.getByRole("dialog", { name: "Bob Member was removed" });
+  await expect(done.getByTestId("drafts-left")).toContainText("Q0KELSOLEFT in C0KELSOCHAN, posts on");
+  await axe(page, "drafts left after a removal");
+  await done.getByRole("button", { name: "Close", exact: true }).last().click();
+  await expect(page.getByTestId("team-member").filter({ hasText: "Bob Member" })).toContainText("Left");
 });
 
 test("the last owner is told why they can't leave", async ({ signedIn: page }) => {

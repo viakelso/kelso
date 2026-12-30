@@ -420,6 +420,14 @@ Watches make the broker poll on standing authority, and events carry service con
 | approver rubber-stamps | approval fatigue metrics, preview-open tracking, no self-approval |
 | agent probes policy with `dry_run` to find what passes unapproved | `dry_run` answers only for ops the token may call, counts against the same rate limits, and is logged; the outcome a dry run reveals is what a real call would show anyway |
 
+**A removed connection that still has drafts to delete.** Removing a connection, or a member's leaving, refuses its calls
+at the gateway at once, but the broker is told to disable it only when kelso has deleted its drafts at the service
+([09](09-connectors.md#items-kelso-keeps-alive)): usually within seconds, else about ten minutes after the broker can be
+reached. Until then the gateway can still get the credential used, which only a compromised gateway could turn to
+something else. The one op that runs then deletes, names only drafts from the gateway's own record, and can't be called by
+an agent; the policy isn't asked, since a denial would let the draft post. Whoever suspects the gateway or the credential
+disables the connection first: the broker is told at once then, and the drafts are named instead of deleted.
+
 ### Hosting operator
 
 Whoever runs a gateway for others can, in principle, change what it runs. The design narrows what they can do

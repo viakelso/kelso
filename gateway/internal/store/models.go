@@ -805,6 +805,8 @@ type KeptItem struct {
 	LastError    *string
 	NotifiedAt   *time.Time
 	CreatedAt    time.Time
+	ActsAt       *time.Time
+	EndingSince  *time.Time
 }
 
 type KeyRewrapJob struct {

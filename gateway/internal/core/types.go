@@ -515,7 +515,9 @@ type OpDef struct {
 	// named by the input field UnkeepField; UnkeepMatch are the input fields whose values must equal the item's
 	// recorded ones for the call to end it (the op's bind fields the renew op's keep records: Slack's channel), so an
 	// id named in another conversation ends nothing. Not part of the op's API form.
+	// Ends is set on an end op (a Keep's End): the renew op whose items it ends for the gateway.
 	Keep        *manifest.Keep `json:"-"`
+	Ends        string         `json:"-"`
 	Unkeep      string         `json:"-"`
 	UnkeepField string         `json:"-"`
 	UnkeepMatch []string       `json:"-"`

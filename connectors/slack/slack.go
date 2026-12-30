@@ -94,7 +94,8 @@ func Connector() kit.Connector {
 	return kit.Connector{ID: ID, Major: Major, Ops: []kit.AnyOp{ChannelList, ChannelGet, MessageList, MessagePost,
 		UserList, UserGet, MessageUpdate, ReactionAdd, AuthGet, SearchMessages, ReactionList, ReactionRemove,
 		ConversationMark, DMMessageList, ThreadGet, FileInfo, FileDownload, DMGet, DMOpen, DMMessagePost,
-		FileUpload, FilesUpload, DraftCreate, DraftList, DraftGet, DraftDelete, DraftSend, DraftRenew}, Watches: Watches()} // FileUpload: upload.go; FilesUpload: several files (upload_files.go)
+		FileUpload, FilesUpload, DraftCreate, DraftList, DraftGet, DraftDelete, DraftSend, DraftRenew,
+		DraftDiscard}, Watches: Watches()} // FileUpload: upload.go; FilesUpload: several files (upload_files.go)
 }
 
 // channelID is a conversation id: C… (channel), G… (private channel or group DM) or D… (DM). The input schemas

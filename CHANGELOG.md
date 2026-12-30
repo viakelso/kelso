@@ -66,6 +66,10 @@ This will be the first public release. **There is no upgrade path from an instal
   events from durable queues, by long-poll or server-sent events.
 - Slack and Mattermost watches report edits, deletions and reactions, added and removed. Slack's come only over Socket
   Mode and need the `reactions:read` scope for reactions; the setup guides say what is lost when a stream is down.
+- Slack drafts no longer post by themselves after their connection is removed or the member who made them leaves: kelso
+  deletes them at Slack first, and names those it couldn't delete with the time they post. Disabling a connection
+  deletes nothing and says how many drafts wait and when the first one posts. A notice about a draft of a member who has
+  left goes to the owners and admins.
 - An event's id is made only of what the event always shows. The ids of Mattermost's reaction events therefore change
   with this version: one that was read before the update can arrive once more under its new id. Two reactions to one post
   within the same millisecond are now one event. A subscription without content names `left_involvement` in `changes` for
@@ -105,6 +109,9 @@ This will be the first public release. **There is no upgrade path from an instal
   them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
   accepts.
   [13](docs/design/13-public-api-and-integrations.md#when-an-apps-access-ends) says what an app does at each answer.
+- Removing a member (`DELETE /v1/admin/users/{user}`) and leaving a workspace answer 200 with a body, no longer 204: it
+  says what became of the drafts of their personal connections. A connection's page, and the answers to disabling and
+  removing it, have `drafts` too.
 - `Idempotency-Key` on writes, watches and subscriptions, with a lookup of what became of a request.
 - The error of a refused call says in `reached_service` whether the call may have reached the service: `no` when it
   certainly didn't, else `unknown`. The lookup of an `Idempotency-Key` says the same for a client that lost the answer.

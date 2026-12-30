@@ -709,11 +709,21 @@ type Querier interface {
 	KeptClaim(ctx context.Context, arg KeptClaimParams) (int64, error)
 	// Only an item whose recorded input holds @match (an unkeep's bind fields, such as the channel; '{}' for any).
 	KeptDelete(ctx context.Context, arg KeptDeleteParams) (int64, error)
-	// Items of removed connections: nothing can renew them any more.
-	KeptDropRemoved(ctx context.Context, workspaceID string) (int64, error)
-	// The items due by now on connections not removed, the earliest first.
+	// The items to renew by now, the earliest first: none that is to be ended (KeptEnd).
 	KeptDue(ctx context.Context, workspaceID string, now time.Time, lim int32) ([]KeptItem, error)
+	// From here on the items of these connections are to be ended, not renewed: due now, their failures as renewals
+	// forgotten. One that may be in a renewal's hands (@lease ahead at most) waits until the claim is over, so that a renewal
+	// doesn't make a copy the ending doesn't see. An item marked before stays as it is.
+	KeptEnd(ctx context.Context, now time.Time, lease time.Time, workspaceID string, connectionIds []string) error
+	// The broker that would end these items is away: the time to end them starts when it is back.
+	KeptEndWaits(ctx context.Context, now time.Time, workspaceID string, connectionID string) error
+	// The connections with items to end: marked so, or of a connection that was removed or whose owner has left (an item a
+	// call recorded after its connection had ended, or from before items were ended).
+	KeptEnding(ctx context.Context, workspaceID string) ([]string, error)
 	KeptFailed(ctx context.Context, arg KeptFailedParams) error
+	KeptIsEnding(ctx context.Context, workspaceID string, connectionID string) (bool, error)
+	// Every item of these connections, the first to act by itself first.
+	KeptOf(ctx context.Context, workspaceID string, connectionIds []string) ([]KeptItem, error)
 	// Fields a renewal pends on the item it renews before it asks the service (kit.Tentative): merged into its input,
 	// so the next renewal finds what this one made if its answer is lost; only while the input is still the one the
 	// renewal read (another renewal that pended meanwhile wins).
@@ -722,9 +732,12 @@ type Querier interface {
 	// by @workspace_id.
 	// A new item, or a renewed one under the same id: the renew time and input are the call's, the failures cleared.
 	KeptPut(ctx context.Context, arg KeptPutParams) error
-	// Who hears about a kept item whose chain root is no user (keeper notify): the connection's owner when it is
-	// personal and active, else the workspace's active owners.
-	KeptRecipients(ctx context.Context, workspaceID string, connectionID string) ([]string, error)
+	// Who hears about a kept item: its chain's root (@root) when that is an active user, else the connection's owner when it
+	// is personal and its owner is active, else the workspace's active owners and admins. Somebody who has left can do
+	// nothing about it, so they are never the answer.
+	KeptRecipients(ctx context.Context, workspaceID string, root string, connectionID string) ([]string, error)
+	// How many items of a connection the service holds, and when the first of them acts by itself.
+	KeptWaiting(ctx context.Context, workspaceID string, connectionID string) (KeptWaitingRow, error)
 	KeysetInsert(ctx context.Context, arg KeysetInsertParams) error
 	KeysetLatest(ctx context.Context, workspaceID string) ([]BrokerKeyset, error)
 	LatestKeyMaterial(ctx context.Context, workspaceID string, purpose string) (WorkspaceKeyMaterial, error)

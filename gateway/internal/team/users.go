@@ -24,6 +24,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
@@ -64,6 +65,10 @@ type Config struct {
 	Hub Proposer
 	// CatalogChanged is called after a change of who may see a connection; optional.
 	CatalogChanged func()
+	// Drafts ends what kelso keeps alive on a leaving member's personal connections (*keeper.Keeper); optional.
+	Drafts interface {
+		End(ctx context.Context, wsp core.WorkspaceID, cons []core.ConnectionID, lim keeper.Limits) (core.KeptEnded, error)
+	}
 	// Reassigner moves a leaving member's pending approvals; optional.
 	Reassigner core.ApprovalReassigner
 	// TwoPerson holds the member changes the two-person rule covers (twoperson.go); optional.

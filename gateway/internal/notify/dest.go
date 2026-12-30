@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/pkg/netguard"
 )
 
@@ -244,6 +245,8 @@ func (n Notification) Title() string {
 		return "kelso: can't renew a kept item; still trying"
 	case KindKeepReleased:
 		return "kelso: stopped keeping an item"
+	case KindKeepLeft:
+		return "kelso: could not delete the drafts of a removed connection"
 	}
 	if n.Count == 1 && !n.More {
 		return "kelso: 1 request waits for you"
@@ -283,6 +286,18 @@ func (n Notification) Body() string {
 				"to keep (a Slack draft rescheduled to post sooner): kelso no longer keeps it, and it ends by itself at "+
 				"its own time (the draft posts then) unless you delete it.\n", k.Op, k.Item, k.Connection)
 		}
+	case KindKeepLeft:
+		if k := n.Keep; k != nil {
+			fmt.Fprintf(&b, "Connection %s has ended, and kelso could not delete %d of its drafts. The service posts each "+
+				"by itself at its time, unless you delete it there:\n", k.Connection, len(k.Left))
+			for i, l := range k.Left {
+				if i == maxLeftLines {
+					fmt.Fprintf(&b, "• and %d more\n", len(k.Left)-i)
+					break
+				}
+				b.WriteString(leftLine(l))
+			}
+		}
 	}
 	for _, l := range n.Lines {
 		b.WriteString("• ")
@@ -296,6 +311,28 @@ func (n Notification) Body() string {
 		b.WriteString(n.Link)
 	}
 	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// maxLeftLines bounds the drafts one notification names; the audit log and the gateway's log name the rest.
+const maxLeftLines = 10
+
+// leftLine renders a draft that is left, by its ids: "• Q123 in C456, posts at 2026-01-02T15:04:05Z (broker_offline)".
+func leftLine(l core.KeptLeft) string {
+	id, at := l.Item, "at a time kelso doesn't know"
+	if id == "" {
+		id = "a draft whose id kelso never learned"
+	}
+	if l.Channel != "" {
+		id += " in " + l.Channel
+	}
+	if !l.ActsAt.IsZero() {
+		at = "at " + l.ActsAt.UTC().Format(time.RFC3339)
+	}
+	verb := "posts"
+	if l.Code == core.KeptActed {
+		verb = "was due to post"
+	}
+	return fmt.Sprintf("• %s, %s %s (%s)\n", id, verb, at, l.Code)
 }
 
 // Text is the title and the body, for channels with one text field.

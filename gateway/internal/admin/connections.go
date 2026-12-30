@@ -19,7 +19,9 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/httpapi"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tokens"
@@ -615,6 +617,9 @@ func (a *Admin) GetConnection(ctx context.Context, req gen.GetConnectionRequestO
 		return nil, err
 	}
 	view = views[0]
+	if view.Drafts, err = a.draftsWaiting(ctx, c.ID); err != nil {
+		return nil, err
+	}
 	return gen.GetConnection200JSONResponse{Body: view, Headers: gen.GetConnection200ResponseHeaders{ETag: ptr(etag(c))}}, nil
 }
 
@@ -1407,6 +1412,12 @@ func (a *Admin) DisableConnection(ctx context.Context, req gen.DisableConnection
 	if err != nil {
 		return nil, err
 	}
+	d, err := a.draftsWaiting(ctx, c.ID)
+	if err != nil {
+		// Disabled all the same: an error here would say it isn't.
+		a.cfg.Log.Error("count the drafts of a disabled connection", "connection", c.ID, "err", err.Error())
+	}
+	v.Drafts = d
 	return gen.DisableConnection200JSONResponse(v), nil
 }
 
@@ -1444,13 +1455,25 @@ func localDeleteCommand(id string) string {
 }
 
 // RemoveConnection removes a connection at the gateway and disables it at the broker; deleting the broker's record
-// (and its credentials), which frees its account, is `kelso-broker connection delete` on the host.
+// (and its credentials), which frees its account, is `kelso-broker connection delete` on the host. In between, while the
+// broker still has the credential, the drafts kelso made with it are deleted at the service, or they would post by
+// themselves; a broker that is still needed for that is told once the keeper is through (DisableEnded).
 func (a *Admin) RemoveConnection(ctx context.Context, req gen.RemoveConnectionRequestObject) (gen.RemoveConnectionResponseObject, error) {
 	p, c, offboarding, err := a.offboardableConnection(ctx, req.Connection)
 	if err != nil {
 		return nil, err
 	}
-	told := a.disableAtBroker(ctx, c, c.Stops)
+	var stop int64
+	if err := a.tx(ctx, func(q *store.Queries) (err error) {
+		if stop, err = q.ConnectionStop(ctx, a.now(), string(a.cfg.Workspace), c.ID); err != nil {
+			return internal(err)
+		}
+		return internal(keeper.MarkEnding(ctx, q, a.cfg.Workspace, []string{c.ID}, a.now()))
+	}); err != nil {
+		return nil, err
+	}
+	drafts, retrying := a.endDrafts(ctx, c.ID)
+	told := !retrying && a.disableAtBroker(ctx, c, stop)
 	err = a.tx(ctx, func(q *store.Queries) error {
 		if err := q.ConnectionRemove(ctx, a.now(), string(a.cfg.Workspace), c.ID); err != nil {
 			return internal(err)
@@ -1464,7 +1487,64 @@ func (a *Admin) RemoveConnection(ctx context.Context, req gen.RemoveConnectionRe
 	a.changed(ctx, connStates(c.ID))
 	v := a.connectionView(c)
 	v.Status = gen.ConnectionStatusRemoved
+	v.Drafts = drafts
 	return gen.RemoveConnection200JSONResponse(v), nil
+}
+
+// endDrafts deletes the drafts of a connection the gateway has stopped, and reports whether that goes on in the
+// background: its broker must then keep the connection.
+func (a *Admin) endDrafts(ctx context.Context, con string) (*gen.ConnectionDrafts, bool) {
+	if a.cfg.Drafts == nil {
+		return nil, false
+	}
+	id := core.ConnectionID(con)
+	res, err := a.cfg.Drafts.End(ctx, a.cfg.Workspace, []core.ConnectionID{id}, keeper.RequestLimits)
+	if err != nil {
+		// The records are marked (keeper.MarkEnding), so the keeper's next pass takes them.
+		a.cfg.Log.Error("delete the drafts of a removed connection", "connection", con, "err", err.Error())
+		return nil, true
+	}
+	return httpapi.DraftsView(res), res.Retrying(id)
+}
+
+// draftsWaiting counts the drafts a service holds for a connection; nil when there are none.
+func (a *Admin) draftsWaiting(ctx context.Context, con string) (*gen.ConnectionDrafts, error) {
+	var w store.KeptWaitingRow
+	if err := a.tx(ctx, func(q *store.Queries) (err error) {
+		w, err = q.KeptWaiting(ctx, string(a.cfg.Workspace), con)
+		return internal(err)
+	}); err != nil || w.Items == 0 {
+		return nil, err
+	}
+	v := &gen.ConnectionDrafts{Waiting: int(w.Items)}
+	if first := w.FirstActs.UTC(); first.Unix() > 0 {
+		v.FirstPostsAt = &first
+	}
+	return v, nil
+}
+
+// DisableEnded tells the broker to disable a connection the gateway stopped earlier, now that nothing kelso keeps needs
+// its credential any more (keeper.Config.Finished). One the broker has disabled already is left alone.
+func (a *Admin) DisableEnded(ctx context.Context, con core.ConnectionID) {
+	var c store.Connection
+	if err := a.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.ConnectionGet(ctx, string(a.cfg.Workspace), string(con))
+		if err == nil && len(rows) == 1 {
+			c = rows[0]
+		}
+		return internal(err)
+	}); err != nil {
+		a.cfg.Log.Error("disable at the broker: read", "connection", string(con), "err", err.Error())
+		return
+	}
+	if c.BrokerID == nil || c.Status == brokerlocal.StatusActive || c.StopsConfirmed >= c.Stops || !a.disableAtBroker(ctx, c, c.Stops) {
+		return
+	}
+	if err := a.recordRan(ctx, func(ctx context.Context, q *store.Queries) error {
+		return a.audit(ctx, q, routing.EventDisabledAtBroker, "gateway", map[string]any{"connection": c.ID, "label": c.Label, "broker": *c.BrokerID})
+	}); err != nil {
+		a.cfg.Log.Error("disable at the broker: the audit entry", "connection", c.ID, "err", err.Error())
+	}
 }
 
 // GetSealTarget names the broker key a credential for this connection is sealed to (pkg/hpke), with what a client

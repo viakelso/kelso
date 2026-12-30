@@ -747,7 +747,34 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	screenReads = pl
 	if g.keeper, err = keeper.New(keeper.Config{Items: keeper.Store{Tx: st.WithWorkspace}, Renewer: pl,
-		Lineage: g.tokens, Notifier: g.notify, Clock: clock, Log: log, MayUse: mayUse}); err != nil {
+		Lineage: g.tokens, Notifier: g.notify, Clock: clock, Log: log, MayUse: mayUse,
+		Reachable: func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) keeper.Reach {
+			if _, err := hub.Pick(ctx, wsp, con); err == nil {
+				return keeper.Here
+			}
+			reach := keeper.Away
+			if err := st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+				rows, err := q.ConnectionGet(ctx, string(wsp), string(con))
+				if err != nil || len(rows) != 1 || rows[0].BrokerID == nil {
+					return err
+				}
+				brokers, err := q.BrokerGet(ctx, string(wsp), *rows[0].BrokerID)
+				if err == nil && len(brokers) == 1 && brokers[0].Status == "revoked" {
+					reach = keeper.Gone
+				}
+				return err
+			}); err != nil {
+				log.Warn("keeper: reading a connection's broker", "connection", string(con), "err", err.Error())
+			}
+			return reach
+		},
+		Audit: func(ctx context.Context, e core.AuditEntry) error {
+			return audit.Ran(ctx, e.Workspace, e.Kind, func(ctx context.Context) error {
+				return st.WithWorkspace(ctx, e.Workspace, func(q *store.Queries) error { return alog.Append(ctx, q, e) })
+			})
+		},
+		// g.admin is set below, before the first sweep.
+		Finished: func(ctx context.Context, _ core.WorkspaceID, con core.ConnectionID) { g.admin.DisableEnded(ctx, con) }}); err != nil {
 		return err
 	}
 	fetcher, err := wireFileFetch(g, st, cat, rt, tg, engine, pl, alog, clock) // GET /v1/files/{handle}
@@ -774,14 +801,14 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			if g.mcp != nil {
 				g.mcp.CatalogChanged()
 			}
-		}, Rule: tp})
+		}, Rule: tp, Drafts: g.keeper})
 	if err != nil {
 		return err
 	}
 	g.admin = adm
 	limitsOp.op = adm.Ops()[core.OpSettingsLimits]
 	teams, err := team.New(team.Config{Store: st, Identity: g.idn, Audit: alog, Hub: hub, Watches: g.watches, Subscriptions: g.events,
-		Origin: cfg.Origin, Clock: clock, Log: log, Reassigner: apr, TwoPerson: tp, CatalogChanged: func() {
+		Origin: cfg.Origin, Clock: clock, Log: log, Reassigner: apr, Drafts: g.keeper, TwoPerson: tp, CatalogChanged: func() {
 			if g.mcp != nil {
 				g.mcp.CatalogChanged()
 			}

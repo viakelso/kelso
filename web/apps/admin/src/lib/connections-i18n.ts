@@ -284,6 +284,18 @@ const en = {
     offboarding: (owner: string) =>
       `This is ${owner}'s personal connection. Disabling or removing it is for offboarding or safety: it is recorded in the audit log, on this connection, where ${owner} sees who did it.`,
   },
+  // Drafts a service without drafts of its own (Slack) holds as messages scheduled far ahead: kelso moves them on, and
+  // each posts by itself once nothing does (09 Items kelso keeps alive).
+  drafts: {
+    waiting: (n: number, first?: string) =>
+      `${n === 1 ? "1 draft" : `${n} drafts`} kelso made with it ${n === 1 ? "waits" : "wait"} at the service. If the connection stays disabled, ${n === 1 ? "it posts" : "they post"} by ${n === 1 ? "itself" : "themselves"}${first ? (n === 1 ? ` on ${first}` : `, the first on ${first}`) : ""}: enable it again before that, or delete ${n === 1 ? "it" : "them"} there.`,
+    deleted: (n: number) => `${n === 1 ? "1 draft" : `${n} drafts`} kelso made with it ${n === 1 ? "was" : "were"} deleted at the service.`,
+    left: (n: number) => `${n === 1 ? "1 draft" : `${n} drafts`} could not be deleted at the service and will post by ${n === 1 ? "itself" : "themselves"} unless deleted there:`,
+    item: (id: string, channel: string | undefined, at: string | undefined, code: string) => `${id}${channel ? ` in ${channel}` : ""}, posts ${at ? `on ${at}` : "at an unknown time"} (${code})`,
+    noId: "a draft without a known id",
+    retrying: "kelso goes on trying to delete it",
+    more: (n: number) => `and ${n} more`,
+  },
   create: {
     title: "New connection",
     description:

@@ -241,7 +241,7 @@ account's scheduled messages. It **doesn't post by itself**: from `draft_renew_d
 default) before its time, kelso replaces it with a copy scheduled `draft_days` ahead again (a new id), so it waits as
 long as you leave it. If a renewal fails (Slack or the broker down, a revoked token), kelso retries, ever later up
 to an hour apart, and tells you on your notification channel at once and then daily (when an app or a service made
-the draft, the connection's owner, or the workspace's owners, are told); if it fails until the post time, Slack
+the draft, or the member who made it has left, the connection's owner or the workspace's owners and admins are told); if it fails until the post time, Slack
 posts it. If you move a kept draft in Slack to post sooner, kelso stops keeping it and tells you once: it posts at the
 time you chose. If you send or delete it in Slack, kelso stops keeping it. Renewing is kelso's own: agents don't see or call
 `slack.draft.renew`. `slack.draft.list` and `slack.draft.get` show each draft and when it would post, `slack.draft.send` posts it
@@ -253,6 +253,12 @@ Because a renewal gives a draft a new id, take the id from `slack.draft.list` wh
 approval of `slack.draft.send` that waited while the draft was renewed fails with `not_found`: ask again with the new
 id. Sending deletes the draft first and posts after, so a send that fails says the draft is gone; it never posts twice.
 A reply draft needs `thread_ts` again when it is sent, since Slack doesn't return a scheduled message's thread.
+**When you remove the connection, or a member leaves,** kelso deletes the drafts it made with it, because nothing would
+hold them back any more. What it can't delete (Slack refuses the token, the broker is away for good) is named with the
+time it posts: delete it in Slack, among the account's scheduled messages. **Disabling deletes nothing,** since you may
+enable the connection again; it says how many drafts wait and when the first one posts. If you don't mean to enable it
+again, remove it instead of disabling it: a broker that has disabled a connection can't delete its drafts any more.
+
 `draft_days` (1 to 120) and `draft_renew_days` (1 to 119, fewer than `draft_days`) are settings of the connection.
 
 ## When something is refused

@@ -2164,7 +2164,7 @@ export interface paths {
         put?: never;
         /**
          * Remove the gateway's connection (disables it at the broker first). Deleting the broker record and secret is local.
-         * @description As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin.
+         * @description As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin. The drafts kelso made with the connection are deleted at the service before its broker disables it. That takes a few seconds at most; drafts names what is left, and removing succeeds all the same.
          */
         post: operations["removeConnection"];
         delete?: never;
@@ -4899,6 +4899,36 @@ export interface components {
             management_mode?: components["schemas"]["BrokerManagementMode"];
             created_at: components["schemas"]["Time"];
             adopted_at?: components["schemas"]["Time"];
+            /** @description The drafts kelso made with the connection that the service holds and would post by itself (09 Items kelso keeps alive). On GET /v1/connections/{connection}, and in the answers to disabling and removing it; absent when there are none. */
+            drafts?: components["schemas"]["ConnectionDrafts"];
+        };
+        /** @description Drafts at a service without drafts of its own (Slack): messages scheduled far ahead, which kelso moves on before they post. Once nothing moves them on, each posts itself at its time. */
+        ConnectionDrafts: {
+            /** @description How many the service still holds, those in left included. */
+            waiting: number;
+            /** @description When the first of them posts if nothing moves it on. */
+            first_posts_at?: components["schemas"]["Time"];
+            /** @description How many this request deleted at the service. Only when it was to delete them. */
+            deleted?: number;
+            /** @description The first to post of those this request didn't delete. Only when it was to delete them. */
+            left?: components["schemas"]["DraftLeft"][];
+        };
+        DraftLeft: {
+            connection: string;
+            /** @description The draft's id at the service; absent when the service's answer to saving it was lost. */
+            id?: string;
+            /** @description The conversation it is in. */
+            channel?: string;
+            /** @description When it posts by itself. */
+            posts_at?: components["schemas"]["Time"];
+            /** @description Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. broker_revoked: its broker never comes back. timeout, credential_refused, a problem code or a broker's refusal code otherwise. */
+            code: string;
+            /** @description Whether the gateway goes on trying to delete it: while its broker is away until two days before the draft posts, and for some minutes once the broker is there. If that fails, or when false, a person deletes it at the service. */
+            retrying: boolean;
+        };
+        MembershipEnded: {
+            /** @description The drafts of the member's personal connections; absent when there were none. */
+            drafts?: components["schemas"]["ConnectionDrafts"];
         };
         /** @description A credential slot's stored credential, as the broker reports it. */
         CredentialSlotState: {
@@ -10406,7 +10436,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Disabled; local_enable_command is what the broker host runs to re-enable. */
+            /** @description Disabled; local_enable_command is what the broker host runs to re-enable. Nothing is deleted at the service, since disabling can be undone: drafts says how many drafts wait there and when the first one posts by itself if the connection stays disabled. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12277,12 +12307,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Left. */
-            204: {
+            /** @description Left; drafts says what became of the drafts of the caller's personal connections. */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["MembershipEnded"];
+                };
             };
             default: components["responses"]["Problem"];
         };
@@ -12721,6 +12753,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Removed; drafts says what became of the drafts of the member's personal connections. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipEnded"];
+                };
+            };
             /** @description Held for a second owner or admin under the two-person rule (kelso.team.member@1); removing an owner or admin. */
             202: {
                 headers: {
@@ -12729,13 +12770,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Approval"];
                 };
-            };
-            /** @description Removed. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             default: components["responses"]["Problem"];
         };

@@ -975,7 +975,7 @@ type ClientInterface interface {
 
 	// RemoveConnection Remove the gateway's connection (disables it at the broker first). Deleting the broker record and secret is local.
 	//
-	// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin.
+	// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin. The drafts kelso made with the connection are deleted at the service before its broker disables it. That takes a few seconds at most; drafts names what is left, and removing succeeds all the same.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/remove (the `RemoveConnection` operationId).
 	RemoveConnection(ctx context.Context, connection ConnectionPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -4692,7 +4692,7 @@ func (c *Client) PrepareConnectionRefreshConfirmation(ctx context.Context, conne
 
 // RemoveConnection Remove the gateway's connection (disables it at the broker first). Deleting the broker record and secret is local.
 //
-// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin.
+// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin. The drafts kelso made with the connection are deleted at the service before its broker disables it. That takes a few seconds at most; drafts names what is left, and removing succeeds all the same.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/remove (the `RemoveConnection` operationId).
 func (c *Client) RemoveConnection(ctx context.Context, connection ConnectionPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -19874,7 +19874,7 @@ type ClientWithResponsesInterface interface {
 
 	// RemoveConnectionWithResponse Remove the gateway's connection (disables it at the broker first). Deleting the broker record and secret is local.
 	//
-	// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin.
+	// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin. The drafts kelso made with the connection are deleted at the service before its broker disables it. That takes a few seconds at most; drafts names what is left, and removing succeeds all the same.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -26522,10 +26522,17 @@ func (r CreateUserResponse) ContentType() string {
 type RemoveUserResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MembershipEnded
 	// JSON202 the response for an HTTP 202 `application/json` response
 	JSON202 *Approval
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RemoveUserResponse) GetJSON200() *MembershipEnded {
+	return r.JSON200
 }
 
 // GetJSON202 returns the response for an HTTP 202 `application/json` response
@@ -30400,8 +30407,15 @@ func (r UnlinkIdentityResponse) ContentType() string {
 type LeaveWorkspaceResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MembershipEnded
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r LeaveWorkspaceResponse) GetJSON200() *MembershipEnded {
+	return r.JSON200
 }
 
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
@@ -33489,7 +33503,7 @@ func (c *ClientWithResponses) PrepareConnectionRefreshConfirmationWithResponse(c
 
 // RemoveConnectionWithResponse Remove the gateway's connection (disables it at the broker first). Deleting the broker record and secret is local.
 //
-// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin.
+// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin. The drafts kelso made with the connection are deleted at the service before its broker disables it. That takes a few seconds at most; drafts names what is left, and removing succeeds all the same.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -40107,15 +40121,19 @@ func ParseRemoveUserResponse(rsp *http.Response) (*RemoveUserResponse, error) {
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MembershipEnded
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
 		var dest Approval
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
 		response.JSON202 = &dest
-
-	case rsp.StatusCode == 204:
-		break // No content-type
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
@@ -42894,8 +42912,12 @@ func ParseLeaveWorkspaceResponse(rsp *http.Response) (*LeaveWorkspaceResponse, e
 	}
 
 	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MembershipEnded
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem

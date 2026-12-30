@@ -173,12 +173,13 @@ func runWorkspaceLeave(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	r, err := s.admin().LeaveWorkspaceWithResponse(ctx, wsp, &api.LeaveWorkspaceParams{KelsoStepUp: &hdr})
-	if err := check(r, err, http.StatusNoContent); err != nil {
+	if err := check(r, err, http.StatusOK); err != nil {
 		return err
 	}
 	inv.note("You left %s. Your sign-ins there no longer work: `kelso logout` removes this one. Revoke the credentials "+
 		"you gave your personal connections' services there too.", wsp)
-	return inv.print(map[string]any{"left": wsp}, nil)
+	inv.noteDrafts(r.JSON200.Drafts)
+	return inv.print(ended("left", wsp, r.JSON200.Drafts), nil)
 }
 
 func runIdpList(ctx context.Context, inv *invocation) error {

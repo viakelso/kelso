@@ -90,6 +90,7 @@ func TestConformance(t *testing.T) {
 				{Name: "draft_delete_not_found", Op: "slack.draft.delete", Input: `{"channel":"` + general + `","id":"Q0KELSO0001"}`, WantError: "not_found"},
 				{Name: "draft_send_not_found", Op: "slack.draft.send", Input: `{"channel":"` + general + `","id":"Q0KELSO0001"}`, WantError: "not_found"},
 				{Name: "draft_renew_not_found", Op: "slack.draft.renew", Input: renewRecord(general, "Q0KELSO0001", "", "hello"), WantError: "not_found"},
+				{Name: "draft_discard_not_found", Op: "slack.draft.discard", Input: renewRecord(general, "Q0KELSO0001", "", "hello"), WantError: "not_found"},
 				{Name: "user_list", Op: "slack.user.list", Input: `{}`},
 				{Name: "user_list_paged_full", Op: "slack.user.list", Input: `{"limit":2,"fields":"full"}`, Pages: 1},
 				{Name: "user_list_minimal", Op: "slack.user.list", Input: `{"fields":"minimal"}`},
@@ -215,6 +216,10 @@ func TestConformance(t *testing.T) {
 				{Name: "bot_draft_renew_again", Op: "slack.draft.renew", Input: renewRecord(general, "Q0KELSO0004", parent, "Renew me."), WantError: "not_found"},
 				{Name: "bot_draft_get_renewed", Op: "slack.draft.get", Input: `{"channel":"` + general + `","id":"Q0KELSO0005"}`},
 				{Name: "bot_draft_renew_scheduled", Op: "slack.draft.renew", Input: renewRecord(general, fakes.SlackScheduledSoon, "", "Soon.")},
+				// Discarding (only the gateway, for a connection that ends): the renewed draft goes; one rescheduled sooner stays.
+				{Name: "bot_draft_discard", Op: "slack.draft.discard", Input: renewRecord(general, "Q0KELSO0005", parent, "Renew me.")},
+				{Name: "bot_draft_discard_again", Op: "slack.draft.discard", Input: renewRecord(general, "Q0KELSO0005", parent, "Renew me."), WantError: "not_found"},
+				{Name: "bot_draft_discard_scheduled", Op: "slack.draft.discard", Input: renewRecord(general, fakes.SlackScheduledSoon, "", "Soon.")},
 				// Uploads, last. Not a member: the bytes go up, the share is refused, and the file is never shown.
 				{Name: "bot_file_upload", Op: "slack.file.upload", Input: `{"channel":"` + general + `","comment":"<!here> logs","title":"Nightly logs","thread_ts":"` + parent + `","file":{"stage":"stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"}}`},
 				{Name: "bot_file_upload_not_member", Op: "slack.file.upload", Input: `{"channel":"` + finance + `","file":{"stage":"stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"}}`, WantError: "not_found"},
@@ -300,6 +305,7 @@ func TestConformanceUserView(t *testing.T) {
 			{Name: "uv_draft_send", Op: "slack.draft.send", Input: `{"channel":"` + fakes.SlackDM + `","id":"Q0KELSO0001"}`},
 			{Name: "uv_draft_delete", Op: "slack.draft.delete", Input: `{"channel":"` + fakes.SlackDM + `","id":"Q0KELSO0001"}`, WantError: "not_found"},
 			{Name: "uv_draft_renew_sent", Op: "slack.draft.renew", Input: renewRecord(fakes.SlackDM, "Q0KELSO0001", "", "Draft reply: looks good to me"), WantError: "not_found"},
+			{Name: "uv_draft_discard_sent", Op: "slack.draft.discard", Input: renewRecord(fakes.SlackDM, "Q0KELSO0001", "", "Draft reply: looks good to me"), WantError: "not_found"},
 		},
 		Aliases: map[string]map[string][]string{"channel": {general: nil, fakes.SlackDM: nil}},
 	})
@@ -350,12 +356,13 @@ func TestCatalog(t *testing.T) {
 		"slack.files.upload": "write 3 [outward] flow[public_sink] at_most_once multi channel",
 		// 1.23.0: pseudo-drafts (draft.go). Saving one sends nothing now (write, its only effect outward); deleting
 		// one is destructive like every delete; renewing one is saving its copy; sending one now is a post.
-		"slack.draft.create": "write 2 [outward] flow[public_sink] at_most_once single channel",
-		"slack.draft.list":   "read 1 [] flow[untrusted_content,private_data]   ",
-		"slack.draft.get":    "read 1 [] flow[untrusted_content,private_data]   ",
-		"slack.draft.delete": "write 2 [destructive] flow[] natural multi channel",
-		"slack.draft.renew":  "write 2 [outward] flow[public_sink] at_most_once multi channel",
-		"slack.draft.send":   "write 3 [outward] flow[public_sink] at_most_once multi channel",
+		"slack.draft.create":  "write 2 [outward] flow[public_sink] at_most_once single channel",
+		"slack.draft.list":    "read 1 [] flow[untrusted_content,private_data]   ",
+		"slack.draft.get":     "read 1 [] flow[untrusted_content,private_data]   ",
+		"slack.draft.delete":  "write 2 [destructive] flow[] natural multi channel",
+		"slack.draft.discard": "write 2 [destructive] flow[] natural multi channel",
+		"slack.draft.renew":   "write 2 [outward] flow[public_sink] at_most_once multi channel",
+		"slack.draft.send":    "write 3 [outward] flow[public_sink] at_most_once multi channel",
 	}
 	if len(got) != len(want) {
 		t.Errorf("ops = %v, want %v", got, want)

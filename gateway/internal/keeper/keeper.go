@@ -4,9 +4,9 @@
 // renews the items whose renew time has come by running their renew op through the pipeline (pipeline.Renew), under the
 // ordinary grants and audit. A renewal replaces the item with the renewed one; one that finds the item gone drops it;
 // one that fails is retried, ever later up to an hour apart, and never given up while the item is kept, and its owner
-// is notified at the first failure and at most daily after (the creator's chain root when that is a user, else the
-// connection's owner or the workspace's owners). A renewal that releases the item (keep.released) ends it, and the
-// owner is told once.
+// is notified at the first failure and at most daily after (the creator's chain root while that is an active user, else
+// the connection's owner or the workspace's owners and admins). A renewal that releases the item (keep.released) ends it,
+// and the owner is told once. An item whose connection ends is ended at the service instead (end.go).
 //
 // A tentative item (pipeline.TentativeItem: the outbox record of a call that asked the service to make an item and
 // whose success kelso never recorded) is renewed like any: a renewal that finds the item keeps it. One found absent
@@ -59,7 +59,7 @@ const (
 
 // Items is the keeper's side of kept_items. *Store implements it.
 type Items interface {
-	// Due returns at most lim items due by now on connections not removed, the earliest first.
+	// Due returns at most lim items to renew by now, the earliest first: none that is to be ended.
 	Due(ctx context.Context, wsp core.WorkspaceID, now time.Time, lim int32) ([]store.KeptItem, error)
 	// Claim moves a due item's next try to until, if no one moved it since it was read; false: another took it.
 	Claim(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem, until time.Time) (bool, error)
@@ -67,16 +67,24 @@ type Items interface {
 	Failed(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem, code string, next time.Time, notified *time.Time) error
 	// Drop drops an item (a tentative one found absent twice running).
 	Drop(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem) error
-	// DropRemoved drops the items of removed connections.
-	DropRemoved(ctx context.Context, wsp core.WorkspaceID) (int64, error)
-	// Recipients are who hears about an item whose chain root is no user (an app or a service): the connection's
-	// owner for a personal connection, else the workspace's active owners.
-	Recipients(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) ([]core.UserID, error)
+	// Recipients are who hears about an item with that chain root: the root while it is an active user, else the owner of
+	// a personal connection while active, else the workspace's active owners and admins.
+	Recipients(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID, root core.PrincipalID) ([]core.UserID, error)
+	// End marks the items of these connections as ones to end: Due no longer returns them. One a renewal may have in its
+	// hands, whose claim ends by lease, keeps that claim.
+	End(ctx context.Context, wsp core.WorkspaceID, cons []core.ConnectionID, now, lease time.Time) error
+	// EndWaits starts the time to end a connection's items anew: its broker is away.
+	EndWaits(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID, now time.Time) error
+	// Ending are the connections with items to end, marked or not: removed, or of an owner who has left.
+	Ending(ctx context.Context, wsp core.WorkspaceID) ([]core.ConnectionID, error)
+	// Of returns every item of these connections, the first to act by itself first.
+	Of(ctx context.Context, wsp core.WorkspaceID, cons []core.ConnectionID) ([]store.KeptItem, error)
 }
 
-// Renewer runs a renewal. *pipeline.Pipeline implements it.
+// Renewer runs a renewal, or the ending of an item (end.go). *pipeline.Pipeline implements it.
 type Renewer interface {
 	Renew(ctx context.Context, rn pipeline.Renewal) (pipeline.RenewResult, error)
+	End(ctx context.Context, rn pipeline.Renewal) (pipeline.RenewResult, error)
 }
 
 // Lineage re-validates a stored requester (core.TokenService.CheckLineage).
@@ -99,6 +107,13 @@ type Config struct {
 	Log      *slog.Logger // optional
 	Batch    int          // items a pass takes at most; 0: DefaultBatch
 	MayUse   core.MayUse  // whether items may be renewed; those of removed connections are dropped whatever it says
+	// Reachable, optional, says whether the broker holding a connection is there to end its items.
+	Reachable func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) Reach
+	// Audit, optional, appends an entry (EventEnded).
+	Audit func(ctx context.Context, e core.AuditEntry) error
+	// Finished, optional, is told that a sweep ended the last item of a connection, or gave up on it: the broker can now
+	// be told to disable the connection.
+	Finished func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID)
 }
 
 // Keeper renews kept items.
@@ -121,12 +136,10 @@ func New(cfg Config) (*Keeper, error) {
 	return &Keeper{cfg: cfg}, nil
 }
 
-// Sweep runs one pass over the items due in wsp and returns how many it renewed.
+// Sweep runs one pass over the items to end (end.go) and those due in wsp, and returns how many it renewed.
 func (k *Keeper) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
-	if n, err := k.cfg.Items.DropRemoved(ctx, wsp); err != nil {
+	if err := k.sweepEndings(ctx, wsp); err != nil {
 		return 0, err
-	} else if n > 0 {
-		k.cfg.Log.Info("keeper: items of removed connections dropped", "count", n)
 	}
 	if may, err := k.cfg.MayUse.Allows(ctx, wsp); !may {
 		return 0, err
@@ -218,26 +231,24 @@ func (k *Keeper) absent(ctx context.Context, wsp core.WorkspaceID, it store.Kept
 	}
 }
 
-// notify tells the item's owner: the creator's chain root when it is a user, else (an app or a service) the
-// connection's owner, or the workspace's owners for a shared connection (Recipients).
+// notify tells whoever can act on the item (Items.Recipients).
 func (k *Keeper) notify(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem, n core.KeepNotice) {
 	if k.cfg.Notifier == nil {
 		return
 	}
-	var to []core.UserID
-	if root := core.PrincipalID(it.Chain[0]); root.Kind() == ids.KindUser {
-		to = []core.UserID{core.UserID(root)}
-	} else {
-		var err error
-		if to, err = k.cfg.Items.Recipients(ctx, wsp, n.Connection); err != nil {
-			k.cfg.Log.Warn("keeper: finding who to tell", "connection", it.ConnectionID, "err", err.Error())
-			return
-		}
+	to, err := k.cfg.Items.Recipients(ctx, wsp, n.Connection, core.PrincipalID(it.Chain[0]))
+	if err != nil {
+		k.cfg.Log.Warn("keeper: finding who to tell", "connection", it.ConnectionID, "err", err.Error())
+		return
 	}
 	for _, u := range to {
-		if err := k.cfg.Notifier.Keep(ctx, wsp, u, n); err != nil {
-			k.cfg.Log.Warn("keeper: the notification was not delivered", "user", string(u), "err", err.Error())
-		}
+		k.send(ctx, wsp, u, n)
+	}
+}
+
+func (k *Keeper) send(ctx context.Context, wsp core.WorkspaceID, u core.UserID, n core.KeepNotice) {
+	if err := k.cfg.Notifier.Keep(ctx, wsp, u, n); err != nil {
+		k.cfg.Log.Warn("keeper: the notification was not delivered", "user", string(u), "err", err.Error())
 	}
 }
 
@@ -252,6 +263,13 @@ func (k *Keeper) principal(ctx context.Context, wsp core.WorkspaceID, it store.K
 			return p
 		}
 	}
+	return keeperPrincipal(wsp, it)
+}
+
+// keeperPrincipal is the keeper, chained under the root of the item's creator: the owner of a personal connection, as
+// the broker requires.
+func keeperPrincipal(wsp core.WorkspaceID, it store.KeptItem) core.Principal {
+	root := core.PrincipalID(it.Chain[0])
 	chain := core.Chain{IDs: []core.PrincipalID{root, PrincipalID}}
 	if h, err := grant.ChainHash(string(root), string(PrincipalID)); err == nil {
 		chain.Hash = [32]byte(h)
@@ -345,9 +363,10 @@ func (s Store) Failed(ctx context.Context, wsp core.WorkspaceID, it store.KeptIt
 }
 
 // Recipients implements Items.
-func (s Store) Recipients(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) (out []core.UserID, err error) {
+func (s Store) Recipients(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID, root core.PrincipalID) (out []core.UserID, err error) {
 	err = s.Tx(ctx, wsp, func(q *store.Queries) error {
-		ids, err := q.KeptRecipients(ctx, string(wsp), string(con))
+		ids, err := q.KeptRecipients(ctx, string(wsp), string(root), string(con))
+		out = nil
 		for _, id := range ids {
 			out = append(out, core.UserID(id))
 		}
@@ -356,11 +375,60 @@ func (s Store) Recipients(ctx context.Context, wsp core.WorkspaceID, con core.Co
 	return out, err
 }
 
-// DropRemoved implements Items.
-func (s Store) DropRemoved(ctx context.Context, wsp core.WorkspaceID) (n int64, err error) {
+// MarkEnding marks the items of these connections as ones to end, in the transaction that stops the connections: from
+// then on no renewal is due, and their brokers are not told to disable them before Keeper.End is through (routing
+// State.Disabling).
+func MarkEnding(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, cons []string, now time.Time) error {
+	return q.KeptEnd(ctx, now, now.Add(lease), string(wsp), cons)
+}
+
+// End implements Items.
+func (s Store) End(ctx context.Context, wsp core.WorkspaceID, cons []core.ConnectionID, now, lease time.Time) error {
+	return s.Tx(ctx, wsp, func(q *store.Queries) error {
+		return q.KeptEnd(ctx, now, lease, string(wsp), stringIDs(cons))
+	})
+}
+
+// EndWaits implements Items.
+func (s Store) EndWaits(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID, now time.Time) error {
+	return s.Tx(ctx, wsp, func(q *store.Queries) error { return q.KeptEndWaits(ctx, now, string(wsp), string(con)) })
+}
+
+// Ending implements Items.
+func (s Store) Ending(ctx context.Context, wsp core.WorkspaceID) (out []core.ConnectionID, err error) {
 	err = s.Tx(ctx, wsp, func(q *store.Queries) error {
-		n, err = q.KeptDropRemoved(ctx, string(wsp))
+		cons, err := q.KeptEnding(ctx, string(wsp))
+		out = nil
+		for _, c := range cons {
+			out = append(out, core.ConnectionID(c))
+		}
 		return err
 	})
-	return n, err
+	return out, err
+}
+
+// Of implements Items.
+func (s Store) Of(ctx context.Context, wsp core.WorkspaceID, cons []core.ConnectionID) (out []store.KeptItem, err error) {
+	err = s.Tx(ctx, wsp, func(q *store.Queries) error {
+		out, err = q.KeptOf(ctx, string(wsp), stringIDs(cons))
+		return err
+	})
+	return out, err
+}
+
+func stringIDs(cons []core.ConnectionID) []string {
+	out := make([]string, len(cons))
+	for i, c := range cons {
+		out[i] = string(c)
+	}
+	return out
+}
+
+func inputField(input json.RawMessage, field string) string {
+	var in map[string]any
+	if json.Unmarshal(input, &in) != nil {
+		return ""
+	}
+	v, _ := in[field].(string)
+	return v
 }

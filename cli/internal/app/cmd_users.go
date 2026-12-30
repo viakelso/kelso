@@ -155,7 +155,7 @@ func runTeamRemove(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	r, err := s.admin().RemoveUserWithResponse(ctx, user, &api.RemoveUserParams{KelsoStepUp: &hdr})
-	if err := check(r, err, http.StatusNoContent, http.StatusAccepted); err != nil {
+	if err := check(r, err, http.StatusOK, http.StatusAccepted); err != nil {
 		return err
 	}
 	if r.JSON202 != nil {
@@ -163,7 +163,17 @@ func runTeamRemove(ctx context.Context, inv *invocation) error {
 	}
 	inv.note("Removed %s: their tokens, sessions and devices are revoked and their personal connections disabled. "+
 		"Revoke the credentials they gave those services there too (`kelso connections list` names them).", user)
-	return inv.print(map[string]any{"removed": user}, nil)
+	inv.noteDrafts(r.JSON200.Drafts)
+	return inv.print(ended("removed", user, r.JSON200.Drafts), nil)
+}
+
+// ended is the JSON a membership's end prints.
+func ended(what, id string, d *api.ConnectionDrafts) map[string]any {
+	out := map[string]any{what: id}
+	if d != nil {
+		out["drafts"] = d
+	}
+	return out
 }
 
 func runTeamRole(ctx context.Context, inv *invocation, give bool) error {

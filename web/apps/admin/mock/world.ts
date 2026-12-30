@@ -24,7 +24,7 @@ import { PolicyWorld, policyRoutes } from "./policy";
 import { boardApp, AppsWorld, appRoutes } from "./apps";
 import { ChangeSetWorld, changeSetRoutes } from "./changesets";
 import { missingScope } from "./scopes";
-import { TeamWorld, teamControl, teamRoutes } from "./team";
+import { endDrafts, TeamWorld, teamControl, teamRoutes } from "./team";
 import { healthRoutes, pickLocale, stateOf, setActivity } from "./health";
 import { IdentityWorld, identityRoutes, isFloorStepUp } from "./identity";
 import { checkClientData, MockError, mockWorkspace, type StoredPasskey, verifyAssertion, verifyDPoP } from "./verify";
@@ -1272,8 +1272,9 @@ export function handlers(w: World) {
   });
   route("POST", "/v1/admin/connections/{connection}/remove", { stepUp: true }, (c) => {
     const x = conn(c);
+    const drafts = endDrafts([x]);
     x.status = "removed";
-    return x;
+    return drafts ? { ...x, drafts } : x;
   });
   // Where a connection goes, as the broker's record says (pkg/brokerlocal Destination).
   const destination = (x: S["Connection"]) =>
@@ -1600,7 +1601,7 @@ export function handlers(w: World) {
     }),
     // Sets a connection's last check (health and its code), as a broker's probe would.
     http.post("*/__mock/connection", async ({ request }) => {
-      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot">> & { access?: S["Ceiling"]["access"]; owner?: string };
+      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts">> & { access?: S["Ceiling"]["access"]; owner?: string };
       const x = w.connections.get(b.id);
       if (!x) return json({ error: "no such connection" }, 404);
       Object.assign(x, { health: b.health, health_checked_at: iso(Date.now()) });
@@ -1618,6 +1619,7 @@ export function handlers(w: World) {
       // A person connection's owner: "me" is the signed-in user; owner_name is what the gateway shows other viewers.
       if (b.owner) x.owner = b.owner === "me" ? w.user : b.owner;
       if (b.owner_name) x.owner_name = b.owner_name;
+      if (b.drafts) x.drafts = b.drafts;
       return json({});
     }),
     // More signed-in devices and agents for the Devices page's tests: a CLI without a name, an agent under it.

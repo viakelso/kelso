@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"viakelso.com/kelso/cli/internal/argv"
 	"viakelso.com/kelso/cli/internal/clierr"
@@ -49,8 +50,8 @@ func init() {
 	})
 	register(&command{
 		name: "connections remove",
-		summary: "Remove a connection (passkey step-up): it is disabled at the broker first; deleting the broker " +
-			"record and its secret is local",
+		summary: "Remove a connection (passkey step-up): kelso deletes the drafts it made with it, and it is disabled at " +
+			"the broker; deleting the broker record and its secret is local",
 		examples: []string{
 			"kelso connections remove github-org",
 			"kelso connections remove con_… --no-browser --json",
@@ -81,7 +82,74 @@ func runConnectionDisable(ctx context.Context, inv *invocation) error {
 	if c := r.JSON200.LocalEnableCommand; c != nil && *c != "" {
 		inv.note("Disabled. Re-enabling is local; on the broker host run: %s", *c)
 	}
+	if d := r.JSON200.Drafts; d != nil && d.Waiting > 0 {
+		inv.note("%s kelso made with it %s at the service, which kelso no longer holds back%s. Enable the connection "+
+			"again before that, or delete them there.", draftCount(d.Waiting), waits(d.Waiting), firstPosts(d))
+	}
 	return nil
+}
+
+// noteDrafts says what became of the drafts kelso made with a connection that ended: a draft that is left posts by
+// itself, so each is named with its time.
+func (inv *invocation) noteDrafts(d *api.ConnectionDrafts) {
+	if d == nil {
+		return
+	}
+	if d.Deleted != nil && *d.Deleted > 0 {
+		inv.note("Deleted at the service: %s kelso made with it.", draftCount(*d.Deleted))
+	}
+	if d.Waiting == 0 {
+		return
+	}
+	inv.note("warning: not deleted at the service: %s%s", draftCount(d.Waiting), firstPosts(d))
+	listed := 0
+	if d.Left != nil {
+		listed = len(*d.Left)
+		for _, l := range *d.Left {
+			id, at, then := "(id unknown)", "at an unknown time", "delete it at the service"
+			if l.Id != nil {
+				id = *l.Id
+			}
+			if l.Channel != nil {
+				id += " in " + *l.Channel
+			}
+			if l.PostsAt != nil {
+				at = "at " + l.PostsAt.UTC().Format(time.RFC3339)
+			}
+			if l.Retrying {
+				then = "kelso goes on trying to delete it"
+			}
+			inv.note("  draft %s posts %s (%s): %s", id, at, l.Code, then)
+		}
+	}
+	if d.Waiting > listed {
+		inv.note("  and %d more", d.Waiting-listed)
+	}
+}
+
+func draftCount(n int) string {
+	if n == 1 {
+		return "1 draft"
+	}
+	return fmt.Sprintf("%d drafts", n)
+}
+
+func waits(n int) string {
+	if n == 1 {
+		return "waits"
+	}
+	return "wait"
+}
+
+func firstPosts(d *api.ConnectionDrafts) string {
+	if d.FirstPostsAt == nil {
+		return ""
+	}
+	at := d.FirstPostsAt.UTC().Format(time.RFC3339)
+	if d.Waiting == 1 {
+		return ": it posts by itself at " + at
+	}
+	return ": the first posts by itself at " + at
 }
 
 func runConnectionRemove(ctx context.Context, inv *invocation) error {
@@ -109,6 +177,7 @@ func runConnectionRemove(ctx context.Context, inv *invocation) error {
 	if c := r.JSON200.LocalDeleteCommand; c != nil && *c != "" {
 		inv.note("Removed. The broker keeps the record and its secret until its host runs: %s", *c)
 	}
+	inv.noteDrafts(r.JSON200.Drafts)
 	return nil
 }
 

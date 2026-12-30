@@ -190,14 +190,16 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
   const noOwnerChangeByAdmin = (v: S["TeamUser"], t: S["TeamUser"]) => {
     if (t.roles.includes("owner") && !v.roles.includes("owner")) throw new MockError(403, "forbidden", "an admin can't change an owner");
   };
-  const leave = (u: S["TeamUser"]) => {
+  const leave = (u: S["TeamUser"]): S["MembershipEnded"] => {
     if (u.roles.includes("owner") && activeOwners().length <= 1) throw new MockError(409, "last_owner");
     u.status = "left";
     u.left_at = iso(Date.now());
+    const drafts = endDrafts([...d.connections.values()].filter((c) => c.scope === "personal" && c.owner === u.id && c.status !== "removed"));
     for (const c of d.connections.values()) if (c.scope === "personal" && c.owner === u.id && c.status !== "removed") c.status = "disabled";
     for (const [id, w] of d.appsWorld.watches) if (w.owner === u.id) d.appsWorld.watches.delete(id);
     for (const [id, s] of d.appsWorld.subscriptions) if (s.owner === u.id) d.appsWorld.subscriptions.delete(id);
     for (const [sid, s] of d.sessions) if (s.user === u.id) d.sessions.delete(sid);
+    return drafts ? { drafts } : {};
   };
 
   // Users and roles.
@@ -227,8 +229,7 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     if (t.id === v.id) throw invalid("leave instead");
     if (t.status === "left") throw new MockError(404, "not_found");
     if (isManager(t) && tw.holds()) return hold(v, "kelso.team.member@1", `Remove ${t.id}`, { change: "remove", user: t.id }, "one owner or admin fewer to hold the two-person rule");
-    leave(t);
-    return new Response(null, { status: 204 });
+    return leave(t);
   });
   route("PUT", "/v1/admin/users/{user}/roles/{role}", { stepUp: true }, (c) => {
     const v = manager(c);
@@ -270,8 +271,7 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
   route("POST", "/v1/me/memberships/{workspace}/leave", { stepUp: true }, (c) => {
     const v = viewer(c);
     if (c.params.workspace !== mockWorkspace) throw new MockError(403, "not_a_member");
-    leave(v);
-    return new Response(null, { status: 204 });
+    return leave(v);
   });
 
   // The team settings: the two-person rule and the invite lifetime. A PUT changes one; turning the rule off or
@@ -461,6 +461,17 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     return policyView(p);
   });
   return { beginInvite };
+}
+
+/** endDrafts ends the drafts of connections (set with /__mock/connection): the first can't be deleted, the rest are. */
+export function endDrafts(cs: S["Connection"][]): S["ConnectionDrafts"] | undefined {
+  const c = cs.find((x) => x.drafts?.waiting);
+  if (!c?.drafts) return undefined;
+  const at = c.drafts.first_posts_at;
+  const left = [{ connection: c.id, id: "Q0KELSOLEFT", channel: "C0KELSOCHAN", code: "credential_refused", retrying: false, ...(at ? { posts_at: at } : {}) }];
+  const deleted = c.drafts.waiting - 1;
+  delete c.drafts;
+  return { waiting: 1, deleted, left, ...(at ? { first_posts_at: at } : {}) };
 }
 
 /** teamControl is the tests' /__mock/team: who the sessions are, the personal connection, the team approvals and

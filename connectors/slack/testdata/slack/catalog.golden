@@ -835,6 +835,90 @@
     "version": 1
   },
   {
+    "effects": [
+      "destructive"
+    ],
+    "id": "slack.draft.discard",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "description": "Conversation id of the draft",
+          "maxLength": 24,
+          "minLength": 7,
+          "pattern": "^[CGD][A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "digest": {
+          "description": "The digest of the draft's text, as kelso recorded it",
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "The draft's id; none for a tentative draft (its save's answer never recorded), found by pending_at",
+          "maxLength": 32,
+          "pattern": "^Q[A-Z0-9]+$",
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        },
+        "pending_at": {
+          "description": "The exact post time of a copy (or, without id, the draft) kelso asked for but never recorded",
+          "format": "date-time",
+          "maxLength": 40,
+          "type": "string"
+        },
+        "posts_at": {
+          "description": "When the draft was to post, as kelso recorded it: one rescheduled in Slack to post sooner is released",
+          "format": "date-time",
+          "maxLength": 40,
+          "type": "string"
+        },
+        "thread_ts": {
+          "description": "For a reply draft, the thread it replies in: Slack's listing doesn't keep it, and the copy is scheduled in it",
+          "maxLength": 24,
+          "pattern": "^[0-9]+[.][0-9]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "posts_at",
+        "digest"
+      ],
+      "type": "object"
+    },
+    "kind": "write",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "released": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel"
+      ],
+      "type": "object"
+    },
+    "risk": 2,
+    "summary": "Delete Slack draft {id} in channel {channel}, which kelso can no longer renew",
+    "version": 1
+  },
+  {
     "id": "slack.draft.get",
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
