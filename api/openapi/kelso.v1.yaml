@@ -10315,7 +10315,7 @@ components:
           enum: [outside_ceiling, turned_off, no_oauth_app, unsupported]
           description: >-
             Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on.
-            no_oauth_app, neither the app nor the host has one. unsupported, a broker pool can't serve it yet.
+            no_oauth_app, neither the app nor the host has one. unsupported, kelso can't serve it from a pool yet.
         oauth_app: { type: string, enum: [own, host], description: "When offered: whose OAuth app the service's page will name." }
         asks_for: { type: array, items: { type: string }, description: "When offered: what the service will ask the person for, in English words for people." }
         asks_to_write: { type: boolean, description: "When offered: whether that includes writing." }

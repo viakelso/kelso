@@ -7227,7 +7227,7 @@ export interface components {
             name: string;
             offered: boolean;
             /**
-             * @description Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. unsupported, a broker pool can't serve it yet.
+             * @description Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. unsupported, kelso can't serve it from a pool yet.
              * @enum {string}
              */
             not_offered?: "outside_ceiling" | "turned_off" | "no_oauth_app" | "unsupported";

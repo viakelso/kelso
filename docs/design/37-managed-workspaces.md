@@ -492,7 +492,7 @@ one staged credential, and only these transitions, each one transaction at the b
 | **Stage N** | after the exchange and the identity probe: if N isn't retired and is newer than every generation the slot ever staged, stores it as staged, with a deadline, and retires an earlier staged one | N was staged before: the first answer again, nothing changes; else refused |
 | **Activate N** | if N is staged and its deadline hasn't passed: checks pin, account index and limits again, makes N live and destroys the old live one. If the same user has the account connected by now, N goes to [that connection](#two-sign-ins-to-one-account) | N was activated before, even if it has been replaced since: the same answer again; else refused |
 | **Drop N** | retires N and destroys it if it is staged. If N isn't staged yet, it can't be any more | N was activated: says so, and changes nothing |
-| **Destroy up to N** | retires every generation up to N and destroys the live and the staged credential among them | nothing left: the same answer again |
+| **Destroy up to N** | retires every generation up to N and destroys the live and the staged credential among them, and [this user's other staged sign-ins](#disconnecting-while-a-sign-in-waits) to the account | nothing left: the same answer again |
 
 - **A retired generation never comes back.** The broker keeps, per slot, the newest generation ever staged, the retired
   ones and the outcome of each order, durably and in the transaction of the order itself. A generation is retired when
@@ -533,6 +533,7 @@ So of two sessions for a new connection, both signed in to the same account, the
 connection and the newer one reconnects it. Completed the other way round, the newer one makes the connection and the
 older one is superseded. Both orders leave one connection, with the newer credential. If both activations wait for the
 broker, their order is open: the older session may end either way, and one connection stays, with the newer credential.
+If the newer one is cancelled or runs out before there is any connection, the older one still makes it.
 If the connection belongs to another user, the session ends `failed` with `already_connected`, at staging or at
 activation.
 
@@ -551,8 +552,15 @@ connection ends the user's open sessions that
 They end `cancelled` with `access_ended`, and the gateway sends *drop* for what is staged before it orders the
 destruction. If an activation reached the broker first, its credential is live in the connection, and the destruction
 covers it: the order names the highest generation given so far. The result is the same whether the broker is there or
-away. Repeating the order ends no sessions: by then another connection may have the account.
+away.
 
+- **One transaction at the gateway** records the state `disabled`, the end of the sessions, the drops and the order. So
+  repeating the request ends no sessions, and doesn't have to: by then another connection may have the account.
+- **The broker's order to destroy also retires every staged sign-in of the same user to that account,** in whatever slot,
+  up to the number it names, in the same transaction. The gateway may not know yet that a sign-in was staged, and a drop
+  can be late. A session whose sign-in was retired that way ends `cancelled` with `access_ended` too.
+- A repeated order names the number of the first one, so it touches no later sign-in. A sign-in that was only clicked
+  isn't retired.
 - **A session that names a connection never makes another one.** If that connection isn't there any more, it ends
   `cancelled` with `access_ended`.
 - A session that isn't signed in yet and names no connection stays open. Signing in after the disconnect is a new

@@ -7144,7 +7144,7 @@ type ManagedConnector struct {
 	// Name The service's name for people.
 	Name string `json:"name"`
 
-	// NotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. unsupported, a broker pool can't serve it yet.
+	// NotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. unsupported, kelso can't serve it from a pool yet.
 	NotOffered *ManagedConnectorNotOffered `json:"not_offered,omitempty"`
 
 	// OauthApp When offered: whose OAuth app the service's page will name.
@@ -7152,7 +7152,7 @@ type ManagedConnector struct {
 	Offered  bool                      `json:"offered"`
 }
 
-// ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. unsupported, a broker pool can't serve it yet.
+// ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. unsupported, kelso can't serve it from a pool yet.
 type ManagedConnectorNotOffered string
 
 // ManagedConnectorOauthApp When offered: whose OAuth app the service's page will name.
