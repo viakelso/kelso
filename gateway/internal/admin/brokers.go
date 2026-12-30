@@ -612,7 +612,7 @@ func (a *Admin) NarrowBrokerSettings(ctx context.Context, req gen.NarrowBrokerSe
 	if err := a.recordRan(ctx, func(ctx context.Context, q *store.Queries) error {
 		return a.audit(ctx, q, "broker.settings_narrowed", p.ID, map[string]any{"broker": b.ID})
 	}); err != nil {
-		return nil, err
+		return nil, unrecorded(err)
 	}
 	v := a.brokerView(b, true)
 	v.Settings = req.Body

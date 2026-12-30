@@ -9,10 +9,12 @@ import (
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/admin"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/routing"
@@ -190,7 +192,7 @@ func TestABrokerChangeWithoutAnEntryIsCounted(t *testing.T) {
 			})
 			var before store.Connection
 			id, got, err := w.change(c, func(id string) { log.event, before = c.event, w.row(id) })
-			if err == nil || len(got) != 0 {
+			if kelso.CodeOf(err) != problem.UnknownOutcome || len(got) != 0 {
 				t.Errorf("%v, logged %+v", err, got)
 			}
 			if after := w.row(id); !bytes.Equal(after.Record, before.Record) || after.ConnectorVersion != before.ConnectorVersion || after.Status != before.Status {

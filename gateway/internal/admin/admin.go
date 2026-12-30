@@ -9,6 +9,7 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -149,10 +150,11 @@ func (a *Admin) recordRan(ctx context.Context, fn func(ctx context.Context, q *s
 
 // finish runs fn, which stores what a broker has already changed and audits event in the same transaction, also when the
 // caller has gone. If fn fails, the entry is written alone with the outcome unfinished: the broker made the change, and
-// the gateway doesn't show it. When that fails too, the entry is counted as lost (audit.Ran). The error is fn's.
+// the gateway doesn't show it. When that fails too, or fn gets no turn to run, the entry is counted as lost (audit.Ran)
+// and the state isn't stored: the caller gets unknown_outcome. Otherwise the error is fn's.
 func (a *Admin) finish(ctx context.Context, event string, by core.PrincipalID, fields map[string]any, fn func(ctx context.Context) error) error {
 	var failed error
-	_ = audit.Ran(ctx, a.cfg.Workspace, core.AuditAdmin, func(ctx context.Context) error {
+	lost := audit.Ran(ctx, a.cfg.Workspace, core.AuditAdmin, func(ctx context.Context) error {
 		if failed = fn(ctx); failed == nil {
 			return nil
 		}
@@ -161,7 +163,17 @@ func (a *Admin) finish(ctx context.Context, event string, by core.PrincipalID, f
 		f["outcome"] = "unfinished"
 		return a.tx(ctx, func(q *store.Queries) error { return a.audit(ctx, q, event, by, f) })
 	})
+	if lost != nil {
+		return unrecorded(cmp.Or(failed, lost))
+	}
 	return failed
+}
+
+// unrecorded is the answer when a broker acted and the gateway could neither store nor log it. As with any unknown
+// outcome, the caller must look before trying again.
+func unrecorded(err error) error {
+	return kelso.Wrap(problem.UnknownOutcome, err, "the broker may have made the change, and the gateway could not record it: "+
+		"check the connection or the broker before you try again")
 }
 
 // recordUnknown audits event with the outcome unknown when err leaves open whether the broker made the change sent to

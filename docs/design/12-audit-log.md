@@ -149,6 +149,9 @@ has gone. The entry then says more than that the change was made:
 - `superseded: true`: by then the broker had reported a newer change of the connection, which the gateway kept. The
   digests in the broker's reports decide which one is newer.
 
+If the log takes no entry at all, nothing is stored either. The caller gets `unknown_outcome` and should look at the
+connection before trying again.
+
 If the database doesn't answer in that time, such an entry is lost. The chain is valid without it, so verification can't
 show it; reconciliation finds a call that has a broker receipt and no entry, but not a refusal. So the gateway says it:
 
