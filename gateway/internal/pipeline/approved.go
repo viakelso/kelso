@@ -14,7 +14,6 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
-	"viakelso.com/kelso/gateway/internal/store"
 )
 
 // ExecuteApproved runs an approved call (08 State machine: approved → executing → executed | failed | unknown).
@@ -152,8 +151,7 @@ type InternalResult struct {
 	Result json.RawMessage // the op's result, a JSON value
 }
 
-// executeInternal runs an approved kelso.* op: no broker, no grant; the op runs in one transaction with the approval's
-// audit entry, and its result reaches the requester once, through Results. An op this gateway doesn't know fails the
+// executeInternal runs an approved kelso.* op: no broker, no grant; the op runs in a transaction, and its result reaches the requester once, through Results. An op this gateway doesn't know fails the
 // approval closed.
 func (p *Pipeline) executeInternal(ctx context.Context, wsp core.WorkspaceID, cl core.Claimed,
 	finish func(core.ExecutionResult, error), refuse func(error) error, resp *CallResponse) (CallResponse, error) {
@@ -174,12 +172,7 @@ func (p *Pipeline) executeInternal(ctx context.Context, wsp core.WorkspaceID, cl
 	if !ok {
 		return fail(kelso.New(problem.NotFound, "op"))
 	}
-	var out []byte
-	err := p.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-		var err error
-		out, err = op.Execute(ctx, q, a)
-		return err
-	})
+	out, err := core.ExecuteInternal(ctx, p.cfg.Tx, wsp, op, a)
 	if err != nil {
 		return fail(err)
 	}

@@ -69,6 +69,11 @@ func (c passkeyConfirmer) Create(ctx context.Context, p core.Principal, purpose 
 	return out, err
 }
 
+// Prepare implements core.Confirmer: a passkey approval asks nothing but its challenge.
+func (passkeyConfirmer) Prepare(ctx context.Context, _ core.Principal, _ core.ConfirmChallengeID, _ core.ConfirmPurpose) context.Context {
+	return ctx
+}
+
 // Spend implements core.Confirmer: the challenge is spent in q's transaction, and must have been created for p
 // (same user and principal) over the same bound value, in the passkey method; otherwise the caller's transaction
 // must roll back.
@@ -169,13 +174,25 @@ func (v passkeyVerifier) Verify(ctx context.Context, p core.Principal, st []byte
 // verifyWebAuthn checks one WebAuthn evidence: a live passkey of p's user that reaches the workspace, a valid
 // assertion over the statement's challenge, and the evidence naming that user (outside the signature).
 func (s *Service) verifyWebAuthn(ctx context.Context, p core.Principal, ev evidence.Evidence) error {
-	key, err := s.passkey(ctx, p.Workspace, ev.Cred)
+	key, err := s.EvidenceKey(ctx, p.Workspace, ev.Cred)
 	if err != nil {
-		if kelso.CodeOf(err) == problem.NotFound {
-			return errBadEvidence()
-		}
 		return err
 	}
+	return checkWebAuthn(p, ev, key)
+}
+
+// EvidenceKey is the live passkey of a credential that reaches wsp; any other is no evidence. It asks the identity side,
+// so a decision made in a transaction (DecideUpstream) gets it from its caller.
+func (s *Service) EvidenceKey(ctx context.Context, wsp core.WorkspaceID, cred []byte) (core.PasskeyKey, error) {
+	key, err := s.passkey(ctx, wsp, cred)
+	if kelso.CodeOf(err) == problem.NotFound {
+		return key, errBadEvidence()
+	}
+	return key, err
+}
+
+// checkWebAuthn is verifyWebAuthn with the evidence's passkey at hand.
+func checkWebAuthn(p core.Principal, ev evidence.Evidence, key core.PasskeyKey) error {
 	if key.Removed || key.User != core.UserID(p.Root()) {
 		return errBadEvidence()
 	}

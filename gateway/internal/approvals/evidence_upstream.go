@@ -36,6 +36,7 @@ type UpstreamDecision struct {
 	// ([upstream-evidence, webauthn-evidence]). A passkey evidence where none is needed is refused.
 	FloorPasskey bool
 	Passkey      *evidence.Evidence
+	PasskeyKey   core.PasskeyKey // Passkey's key (EvidenceKey), looked up before the transaction
 }
 
 // PasskeyConfirmer returns the passkey Confirmer (approval challenges in the passkey method), for the confirmation
@@ -108,7 +109,7 @@ func (s *Service) DecideUpstream(ctx context.Context, q *store.Queries, p core.P
 		if d.Passkey != nil {
 			wa := *d.Passkey
 			wa.ST, wa.I = st, ev.I
-			if err := s.verifyWebAuthn(ctx, dec.Principal, wa); err != nil {
+			if err := checkWebAuthn(dec.Principal, wa, d.PasskeyKey); err != nil {
 				return nil, err
 			}
 			set = append(set, evidence.EvidenceItem{WebAuthn: &wa})

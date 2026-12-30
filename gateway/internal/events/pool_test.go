@@ -289,3 +289,50 @@ type failingTaints struct{ core.TaintTracker }
 func (failingTaints) Record(context.Context, *store.Queries, core.WorkspaceID, core.OwnerKey, []core.Ref, core.Taint) error {
 	return errors.New("no taints")
 }
+
+// systemEvents records the system events sent to it.
+type systemEvents struct {
+	core.EventSink
+	types []string
+}
+
+func (s *systemEvents) System(_ context.Context, _ core.WorkspaceID, _ core.Audience, typ, _ string, _ map[string]any) error {
+	s.types = append(s.types, typ)
+	return nil
+}
+
+// A consent change that pauses an app's watches does it in its own transaction: when the change fails they stay
+// active, and nobody is told they paused.
+func TestPauseRollsBackWithTheConsentChange(t *testing.T) {
+	w := newWorldWith(t, store.Options{MaxConns: 1, AcquireTimeout: 5 * time.Second},
+		func(*store.Store) keywrap.KeyWrapper { return fakes.NewKeyWrapper() })
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	wt := w.mustCreate(p, sub, project42, "issue.updated")
+	notices := &systemEvents{EventSink: w.watches.cfg.Events}
+	w.watches.cfg.Events = notices
+	pause := func(then error) {
+		t.Helper()
+		err := w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+			n, err := w.watches.PauseForChain(store.Join(w.ctx, q), w.wsp, p.Root(), "", nil, core.PauseConsent)
+			if err != nil || n != 1 {
+				t.Fatalf("paused %d, %v", n, err)
+			}
+			if len(notices.types) != 0 {
+				t.Fatalf("told before the commit: %+v", notices.types)
+			}
+			return then
+		})
+		if !errors.Is(err, then) {
+			t.Fatal(err)
+		}
+	}
+	pause(errors.New("the change failed"))
+	if st, _ := w.status(p, wt.ID); st != core.WatchActive || len(notices.types) != 0 {
+		t.Fatalf("after a failed change: %s, told %+v", st, notices.types)
+	}
+	pause(nil)
+	if st, why := w.status(p, wt.ID); st != core.WatchPaused || why != core.PauseConsent || len(notices.types) != 1 {
+		t.Fatalf("after the change: %s %s, told %+v", st, why, notices.types)
+	}
+}

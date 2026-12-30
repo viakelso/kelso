@@ -172,6 +172,11 @@ func (f *Confirmer) Confirm(id core.ConfirmChallengeID, ev core.ConfirmEvidence)
 	}
 }
 
+// Prepare implements core.Confirmer.
+func (f *Confirmer) Prepare(ctx context.Context, _ core.Principal, _ core.ConfirmChallengeID, _ core.ConfirmPurpose) context.Context {
+	return ctx
+}
+
 // Spend implements core.Confirmer.
 func (f *Confirmer) Spend(_ context.Context, _ *store.Queries, p core.Principal, id core.ConfirmChallengeID, purpose core.ConfirmPurpose, bound []byte) ([]core.ConfirmEvidence, error) {
 	f.mu.Lock()

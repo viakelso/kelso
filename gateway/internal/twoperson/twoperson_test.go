@@ -259,10 +259,7 @@ func (e *env) execute(id core.ApprovalID) error {
 	if op == nil || cl.Decision.Outcome != core.OutcomeAllow {
 		e.t.Fatalf("claimed %s: %+v", cl.Approval.Op, cl.Decision)
 	}
-	err = e.st.WithWorkspace(e.ctx, e.wsp, func(q *store.Queries) error {
-		_, err := op.Execute(e.ctx, q, cl.Approval)
-		return err
-	})
+	_, err = core.ExecuteInternal(e.ctx, e.st.WithWorkspace, e.wsp, op, cl.Approval)
 	res := core.ExecutionResult{Status: core.ApprovalExecuted}
 	if err != nil {
 		res = core.ExecutionResult{Status: core.ApprovalFailed, Code: string(kelso.CodeOf(err))}

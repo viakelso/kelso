@@ -1190,11 +1190,14 @@ func (s *Watches) PauseForChain(ctx context.Context, wsp core.WorkspaceID, root 
 	if err != nil {
 		return 0, err
 	}
-	for _, r := range rows {
-		s.notify(ctx, wsp, r, "watch.paused", reason)
-	}
 	if len(rows) > 0 {
-		s.syncSources(ctx, wsp)
+		// Both wake something in this process, which would find nothing changed before the commit.
+		store.AfterCommit(ctx, func(ctx context.Context) {
+			for _, r := range rows {
+				s.notify(ctx, wsp, r, "watch.paused", reason)
+			}
+			s.syncSources(ctx, wsp)
+		})
 	}
 	return len(rows), nil
 }
