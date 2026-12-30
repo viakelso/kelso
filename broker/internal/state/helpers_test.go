@@ -83,10 +83,10 @@ func (p *fakeProber) Probe(_ context.Context, req state.ProbeRequest) (state.Acc
 	}
 	defer p.mu.Unlock()
 	p.calls++
-	if target, ok := strings.CutPrefix(string(req.Secret), "unreachable:"); ok {
+	if target, ok := strings.CutPrefix(string(req.Credential.SecretUnsent()), "unreachable:"); ok {
 		return state.Account{}, &state.Unreachable{Target: target, Cause: "connect timeout"}
 	}
-	id, ok := p.accounts[string(req.Secret)]
+	id, ok := p.accounts[string(req.Credential.SecretUnsent())]
 	if !ok {
 		return state.Account{}, errors.New("probe: 401")
 	}
@@ -266,10 +266,15 @@ func (e *env) narrow(rec brokerlocal.ConnectionRecord) *brokerv1.ChangeOutcome {
 		ConnectionId: rec.ID, Object: marshal(e.t, rec)})
 }
 
-// seal seals a secret to the broker for a connection and slot, as the CLI does.
+// seal seals a secret to the broker for a connection and slot at the destination the connection has now, as the CLI
+// does.
 func (e *env) seal(con, slot, secret string) []byte {
 	e.t.Helper()
-	b, err := hpke.Seal(e.sealing.PublicKey().Bytes(), workspace, broker, con, slot, []byte(secret))
+	rec, _, err := e.st.Record(con)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	b, err := hpke.Seal(e.sealing.PublicKey().Bytes(), workspace, broker, con, slot, e.st.Destination(rec), []byte(secret))
 	if err != nil {
 		e.t.Fatal(err)
 	}

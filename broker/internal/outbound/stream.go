@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"time"
 
-	"viakelso.com/kelso/broker/internal/oauth"
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
@@ -112,24 +111,14 @@ func (o *Outbound) Upgrade(ctx context.Context, c verify.Call, withCredential bo
 	req.Header.Set("User-Agent", o.c.userAgent())
 	var injected [][]byte
 	if withCredential {
-		cred, err := o.credential(ctx, c.Record, c.Slot)
+		cred, err := o.credential(ctx, c)
 		if err != nil {
 			return nil, credentialFailure(err)
 		}
-		token, err := oauth.AccessToken(cred.Kind, cred.Secret)
+		injected, err = attachVariant(req, c.Manifest.Manifest, cred)
+		cred.Secret.Clear()
 		if err != nil {
-			clear(cred.Secret)
-			return nil, fail(grant.RefusalUpstreamError, false, "credential does not decode")
-		}
-		v, ok := variantFor(c.Manifest.Manifest, cred.Kind, token)
-		if !ok {
-			clear(cred.Secret)
-			return nil, fail(grant.RefusalUpstreamError, false, "no auth variant for the credential")
-		}
-		injected, err = inject(req, v, token)
-		clear(cred.Secret)
-		if err != nil {
-			return nil, fail(grant.RefusalUpstreamError, false, "credential can't be injected")
+			return nil, err
 		}
 	}
 	client := &http.Client{Transport: o.streams.upgrade, CheckRedirect: func(*http.Request, []*http.Request) error {

@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { decode as b64d } from "../src/b64url";
-import { appCredential, HPKEError, importX25519Private, info, maxPlaintext, open, seal, sealAppCredential, sealCredential } from "../src/hpke";
+import { appCredential, destinationFileServers, destinationServers, HPKEError, importX25519Private, info, maxPlaintext, open, seal, sealAppCredential, sealCredential } from "../src/hpke";
 import { b64u, type GoVectors, hex, type HPKEVectors, testvector, toHex, vector } from "./helpers";
 
 interface RFC {
@@ -23,29 +23,52 @@ describe("api/testvectors/hpke.json (pkg/hpke)", () => {
     expect(p1.suite_kem_kdf_aead).toEqual([0x20, 1, 2]);
   });
   it.each(p1.vectors.map((v) => [v.name, v] as const))("%s: info matches, the blob opens, and no other binding opens it", async (_, v) => {
-    expect(toHex(info(v.ten, v.brk, v.con, v.slot))).toBe(v.info);
+    const dst = v.destination ?? [];
+    expect(toHex(info(v.ten, v.brk, v.con, v.slot, ...dst))).toBe(v.info);
     const skR = await importX25519Private(hex(v.recipient_sk));
     const pkR = hex(v.recipient_pk);
     expect(toHex(await open(skR, pkR, hex(v.info), hex(v.blob)))).toBe(v.plaintext);
-    for (const other of [info(v.ten + "x", v.brk, v.con, v.slot), info(v.ten, v.brk + "x", v.con, v.slot), info(v.ten, v.brk, v.con + "x", v.slot), info(v.ten, v.brk, v.con, v.slot + "x")]) {
+    for (const other of [info(v.ten + "x", v.brk, v.con, v.slot, ...dst), info(v.ten, v.brk + "x", v.con, v.slot, ...dst), info(v.ten, v.brk, v.con + "x", v.slot, ...dst), info(v.ten, v.brk, v.con, v.slot + "x", ...dst), info(v.ten, v.brk, v.con, v.slot, ...dst, "x")]) {
       await expect(open(skR, pkR, other, hex(v.blob))).rejects.toBeInstanceOf(HPKEError);
     }
   });
   it("sealCredential mirrors pkg/hpke.Seal's limits", async () => {
-    const v = p1.vectors[0]!;
+    const v = p1.vectors.find((x) => x.destination)!;
+    const dst = v.destination!;
     const pk = hex(v.recipient_pk);
-    const blob = await sealCredential(pk, v.ten, v.brk, v.con, v.slot, hex(v.plaintext));
+    const blob = await sealCredential(pk, v.ten, v.brk, v.con, v.slot, dst, hex(v.plaintext));
     expect(toHex(await open(await importX25519Private(hex(v.recipient_sk)), pk, hex(v.info), blob))).toBe(v.plaintext);
     for (const b of [["", v.brk, v.con, v.slot], [v.ten, "", v.con, v.slot], [v.ten, v.brk, "", v.slot], [v.ten, v.brk, v.con, ""]] as const) {
-      await expect(sealCredential(pk, b[0], b[1], b[2], b[3], hex(v.plaintext))).rejects.toBeInstanceOf(HPKEError);
+      await expect(sealCredential(pk, b[0], b[1], b[2], b[3], dst, hex(v.plaintext))).rejects.toBeInstanceOf(HPKEError);
     }
-    await expect(sealCredential(pk, v.ten, v.brk, v.con, v.slot, new Uint8Array(maxPlaintext + 1))).rejects.toBeInstanceOf(HPKEError);
-    await expect(sealCredential(pk, v.ten, v.brk, v.con, v.slot, new Uint8Array(maxPlaintext))).resolves.toHaveLength(maxPlaintext + 32 + 16);
+    await expect(sealCredential(pk, v.ten, v.brk, v.con, v.slot, [], hex(v.plaintext))).rejects.toBeInstanceOf(HPKEError);
+    await expect(sealCredential(pk, v.ten, v.brk, v.con, v.slot, dst, new Uint8Array(maxPlaintext + 1))).rejects.toBeInstanceOf(HPKEError);
+    await expect(sealCredential(pk, v.ten, v.brk, v.con, v.slot, dst, new Uint8Array(maxPlaintext))).resolves.toHaveLength(maxPlaintext + 32 + 16);
   });
   it.each(p1.vectors.map((v) => [v.name, v] as const))("%s: what this package seals opens with the vector's key", async (_, v) => {
     const skR = await importX25519Private(hex(v.recipient_sk));
     const blob = await seal(hex(v.recipient_pk), hex(v.info), hex(v.plaintext));
     expect(toHex(await open(skR, hex(v.recipient_pk), hex(v.info), blob))).toBe(v.plaintext);
+  });
+});
+
+describe("destinationServers", () => {
+  const dst = ["config host=git.example.org", "connector gitlab 1", "fence default https://git.example.org/api/v4/", "fence oauth https://git.example.org/oauth/token"];
+  it("names the slot's own servers, an OAuth app's token endpoint, or every server for a slot without its own", () => {
+    expect(destinationServers(dst, "default")).toEqual(["https://git.example.org/api/v4/"]);
+    expect(destinationServers(dst, "app")).toEqual(["https://git.example.org/oauth/token"]);
+    expect(destinationServers(dst, "stream")).toEqual(["https://git.example.org/api/v4/", "https://git.example.org/oauth/token"]);
+  });
+  it("refuses a destination without a server, and one that could show as another", () => {
+    expect(() => destinationServers(dst.slice(0, 2), "default")).toThrow(HPKEError);
+    expect(() => destinationServers(["fence default https://git.example.org\u202e/"], "default")).toThrow(HPKEError);
+    expect(() => destinationFileServers([...dst, "files default https://files.example.org\u202e/"], "default")).toThrow(HPKEError);
+  });
+  it("names the file hosts apart, for their own slot, and not one the fence names", () => {
+    const files = [...dst, "files default https://files.example.org/", "files default https://git.example.org/api/v4/"];
+    expect(destinationServers(files, "default")).toEqual(["https://git.example.org/api/v4/"]);
+    expect(destinationFileServers(files, "default")).toEqual(["https://files.example.org/"]);
+    expect(destinationFileServers(files, "app")).toEqual([]);
   });
 });
 
@@ -143,8 +166,8 @@ describe("app credential (pkg/brokerlocal.MarshalAppCredential)", () => {
   it("seals for the app slot: the broker opens it with the app binding", async () => {
     const kp = (await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"])) as CryptoKeyPair;
     const pub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
-    const blob = await sealAppCredential(pub, "wsp_a", "brk_b", "con_c", "Iv1.abc", te("s3cret"));
-    const pt = await open(kp.privateKey, pub, info("wsp_a", "brk_b", "con_c", "app"), blob);
+    const blob = await sealAppCredential(pub, "wsp_a", "brk_b", "con_c", ["fence oauth https://git.example.org/oauth/token"], "Iv1.abc", te("s3cret"));
+    const pt = await open(kp.privateKey, pub, info("wsp_a", "brk_b", "con_c", "app", "fence oauth https://git.example.org/oauth/token"), blob);
     expect(toHex(pt)).toBe("a2667365637265744673336372657469636c69656e745f6964674976312e616263");
   });
 });

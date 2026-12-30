@@ -10,6 +10,7 @@ import (
 	"github.com/emersion/go-sasl"
 	"github.com/emersion/go-smtp"
 
+	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/mailwire"
@@ -18,7 +19,11 @@ import (
 // openSMTP connects, secures and authenticates one submission session (RFC 6409): implicit TLS (port 465), or
 // STARTTLS as a required upgrade, then AUTH PLAIN, or AUTH LOGIN when the server offers only that. The replies up to
 // here share one allowance of its size (submitter.answer).
-func (t *Transport) openSMTP(ctx context.Context, ep endpoint, login string, password []byte) (*submitter, error) {
+func (t *Transport) openSMTP(ctx context.Context, ep endpoint, login string, cred store.Credential) (*submitter, error) {
+	password, err := cred.SecretFor(ep.server())
+	if err != nil {
+		return nil, movedPassword(err)
+	}
 	conn, err := t.dial(ctx, ep)
 	if err != nil {
 		return nil, err
@@ -148,11 +153,11 @@ func (t *Transport) submitStream(ctx context.Context, c verify.MailCall, ep endp
 	if err != nil {
 		return &verify.MailResponse{}, err
 	}
-	injected := [][]byte{cred.Secret}
+	injected := [][]byte{cred.SecretUnsent()}
 	resp := func(r mailwire.Result) (*verify.MailResponse, error) {
 		return &verify.MailResponse{Result: r, Injected: injected}, nil
 	}
-	cl, err := t.openSMTP(ctx, ep, login, cred.Secret)
+	cl, err := t.openSMTP(ctx, ep, login, cred)
 	if err != nil {
 		return &verify.MailResponse{Injected: injected}, err
 	}

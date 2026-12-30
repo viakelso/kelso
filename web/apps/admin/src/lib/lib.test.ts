@@ -108,6 +108,9 @@ describe("errors", () => {
       const bare = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "endpoint_unreachable", detail } as Schemas["Problem"]);
       expect(describeError(bare)).toBe("The broker refused the change: the broker couldn't connect to the connection's server, so the credential wasn't checked (endpoint_unreachable).");
     }
+    // A credential entered for another server: the detail names both, so it is the explanation too.
+    const moved = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "credential_moved", detail: "Nothing was sent: the credential in slot app was entered for https://a.example.org; the connection would now send it to https://b.example.org; enter it again" } as Schemas["Problem"]);
+    expect(describeError(moved)).toBe("The broker refused the change (credential_moved): nothing was sent: the credential in slot app was entered for https://a.example.org; the connection would now send it to https://b.example.org; enter it again.");
     // A mail op's refusal says nothing was sent, not that a credential wasn't checked.
     const op = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "endpoint_unreachable", detail: "Nothing was sent: the broker could not reach imap://imap.example.com:993: connection refused; check the host, the port and the broker host's network" } as Schemas["Problem"]);
     expect(describeError(op)).toBe("The broker refused the change (endpoint_unreachable): nothing was sent: the broker could not reach imap://imap.example.com:993: connection refused; check the host, the port and the broker host's network.");

@@ -3,8 +3,6 @@ package state
 import (
 	"context"
 	"errors"
-	"maps"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +12,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/hpke"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // Credential action ops (CredentialAction.op, grant credential-action op).
@@ -45,24 +44,28 @@ type Commit struct {
 	// fails with a store.ErrVersionConflict ChangeError if the slot holds another version by then. When nil, the
 	// version is read before the probe, so a concurrent commit during the probe still conflicts.
 	Expect *uint32
-	// Record, when set, is the connection's record as the caller read it when the credential was asked for (a sign-in
-	// that began, a sealed token that was held). The commit is refused (request_mismatch) once the connection has
-	// another destination (SameDestination), so the credential is neither tried nor stored for a host it isn't for.
-	Record *brokerlocal.ConnectionRecord
+	// Destination, when set, is the connection's (State.Destination) when the credential was
+	// asked for: a sign-in that began, a prompt that was shown, a token that was sealed. The commit is refused
+	// (request_mismatch) once the connection has another one, so the credential is neither tried nor stored for a host
+	// it isn't for.
+	Destination []string
 	// AccountChecked says the credential is an MCP sign-in whose account the broker checked against the
 	// connection's (mcp.identity; oauth completeMCP). A credential for the MCP server's slot of a manifest that sets
 	// mcp.identity is refused without it: a pasted token can't be checked.
 	AccountChecked bool
 }
 
-// SameDestination reports whether a and b send a credential to the same places: the same connector and major with the
-// same config and fence.
+// SameDestination reports whether a and b send a credential to the same places. The file hosts need no look: they follow
+// from the connector, its major and the config.
 func SameDestination(a, b brokerlocal.ConnectionRecord) bool {
-	return a.Connector == b.Connector && a.Major == b.Major && maps.Equal(a.Config, b.Config) && reflect.DeepEqual(a.Fence, b.Fence)
+	return slices.Equal(a.Destination(nil), b.Destination(nil))
 }
 
+var errDestination = errors.New("the connection has another destination")
+
 func destinationChanged() *ChangeError {
-	return refuse(grant.RefusalRequestMismatch, "the connection's host or fence changed meanwhile: start again")
+	return &ChangeError{Code: grant.RefusalRequestMismatch, Err: errDestination,
+		Reason: "the connection's host or fence changed meanwhile: check where it goes now and start again"}
 }
 
 // Committed is what may be reported about a committed credential: metadata only.
@@ -121,7 +124,7 @@ func (s *State) commit(ctx context.Context, c Commit) (Committed, error) {
 	if !ok {
 		return Committed{}, refuse(grant.RefusalConnectionUnknown, "")
 	}
-	if c.Record != nil && !SameDestination(*c.Record, rec) {
+	if c.Destination != nil && !slices.Equal(c.Destination, s.Destination(rec)) {
 		return Committed{}, destinationChanged()
 	}
 	if !slices.Contains(rec.Slots, c.Slot) {
@@ -156,10 +159,7 @@ func (s *State) commit(ctx context.Context, c Commit) (Committed, error) {
 			"connection's own account, which a pasted token can't show: sign in instead (kelso connections oauth "+
 			"<connection> --slot "+c.Slot+")")
 	}
-	if m.Manifest.MCPSignInSlot() == c.Slot && c.Slot != brokerlocal.SlotDefault {
-		// The MCP server's own slot (its sign-in, or a token only it takes, such as a workspace MCP token): the
-		// service's API doesn't take that credential, so no identity probe runs and it binds no pin
-		// (manifest.PinChecked).
+	if ownMCPSlot(m.Manifest, c.Slot) {
 		return s.store(ctx, rec, c, Account{})
 	}
 	if m.Manifest.Account == nil {
@@ -168,8 +168,9 @@ func (s *State) commit(ctx context.Context, c Commit) (Committed, error) {
 		}
 		return s.store(ctx, rec, c, Account{})
 	}
-	req := ProbeRequest{Record: rec, Manifest: m.Manifest, Slot: c.Slot, Kind: c.Kind, Secret: c.Secret,
-		Scopes: slices.Clone(c.Scopes)}
+	req := ProbeRequest{Record: rec, Manifest: m.Manifest, Slot: c.Slot, Credential: store.Credential{
+		Connection: rec.ID, Slot: c.Slot, Kind: c.Kind, Secret: store.NewSecret(c.Secret), Scopes: slices.Clone(c.Scopes),
+		Servers: rec.Servers(c.Slot, s.files(rec))}}
 	if st, ok := SocketSlot(m.Manifest, c.Slot); ok {
 		// An app-level token: checked with the stream's connect call; it names no account and sets no pin.
 		req.Stream = &st
@@ -188,6 +189,13 @@ func (s *State) commit(ctx context.Context, c Commit) (Committed, error) {
 	return s.store(ctx, rec, c, acct)
 }
 
+// ownMCPSlot reports whether slot is the MCP server's own (its sign-in, or a token only it takes, such as a workspace MCP
+// token). The service's API doesn't take that credential, and it wasn't entered for the API's servers, so no identity
+// probe runs with it and it binds no pin (manifest.PinChecked).
+func ownMCPSlot(m manifest.Manifest, slot string) bool {
+	return m.MCPSignInSlot() == slot && slot != brokerlocal.SlotDefault
+}
+
 func versionConflict() *ChangeError {
 	return &ChangeError{Code: grant.RefusalStoreUnavailable, Reason: "credential changed concurrently", Err: store.ErrVersionConflict}
 }
@@ -197,8 +205,9 @@ func versionConflict() *ChangeError {
 // account concurrently and a change made during the probe is not overwritten.
 func (s *State) store(ctx context.Context, rec brokerlocal.ConnectionRecord, c Commit, acct Account) (Committed, error) {
 	expect := *c.Expect
-	sc, err := s.st.Seal(ctx, store.Credential{Connection: rec.ID, Slot: c.Slot, Kind: c.Kind, Secret: c.Secret,
-		ExpiresAt: c.ExpiresAt, Scopes: c.Scopes, ClientID: c.ClientID, Local: c.Source == SourceLocal}, expect+1)
+	sc, err := s.st.Seal(ctx, store.Credential{Connection: rec.ID, Slot: c.Slot, Kind: c.Kind, Secret: store.NewSecret(c.Secret),
+		ExpiresAt: c.ExpiresAt, Scopes: c.Scopes, ClientID: c.ClientID, Local: c.Source == SourceLocal,
+		Servers: rec.Servers(c.Slot, s.files(rec))}, expect+1)
 	if err != nil {
 		if errors.Is(err, store.ErrInvalid) {
 			return Committed{}, refuse(brokerlocal.CodeInvalidObject, "credential")
@@ -322,13 +331,16 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 		if !ok {
 			return nil, &grant.Error{Code: grant.RefusalChangeRequired, Reason: "no held change for this grant"}
 		}
+		if pc.sealed == nil { // holdCredential reported it
+			return nil, &grant.Error{Code: grant.RefusalSealMismatch}
+		}
 		c := Commit{Connection: g.Con, Slot: slot, Kind: store.KindToken, Source: SourceTunnel, ChangeID: a.GetChangeId(),
-			Record: &pc.rec}
+			Destination: s.Destination(pc.rec)}
 		if s.sealing == nil {
 			s.reportCredential(c, Committed{}, refuse(brokerlocal.CodeSealMismatch, ""))
 			return nil, &grant.Error{Code: grant.RefusalSealMismatch}
 		}
-		secret, err := hpke.Open(s.sealing, s.workspace, s.broker, pc.rec.ID, pc.slot, pc.sealed)
+		secret, err := s.unseal(pc.rec, pc.slot, pc.sealed)
 		if err != nil {
 			s.reportCredential(c, Committed{}, refuse(brokerlocal.CodeSealMismatch, ""))
 			return nil, &grant.Error{Code: grant.RefusalSealMismatch}
@@ -345,6 +357,11 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 		c.Secret = secret
 		res, err := s.commit(ctx, c)
 		clear(secret)
+		if errors.Is(err, errDestination) {
+			// The connection moved while the change was held: to the person who typed the credential that is the same as
+			// a move before it arrived.
+			err = refuse(brokerlocal.CodeSealMismatch, "")
+		}
 		s.reportCredential(c, res, err)
 		if err != nil {
 			return nil, credentialRefusal(err)
@@ -361,12 +378,17 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 	}
 }
 
+// unseal opens a blob sealed for slot of rec, at the destination rec has.
+func (s *State) unseal(rec brokerlocal.ConnectionRecord, slot string, sealed []byte) ([]byte, error) {
+	return hpke.Open(s.sealing, s.workspace, s.broker, rec.ID, slot, s.Destination(rec), sealed)
+}
+
 // credentialRefusal is a credential action's refusal over the tunnel: the grant refusal code, with the change's
-// reason only for endpoint_unreachable (the endpoint and how it failed, from the broker's own config and dial; the
-// result's refusal_detail).
+// reason only for endpoint_unreachable (the endpoint and how it failed, from the broker's own config and dial) and
+// credential_moved (the servers, from its own records): the result's refusal_detail.
 func credentialRefusal(err error) *grant.Error {
 	code := grantRefusal(err)
-	if code == grant.RefusalEndpointUnreachable {
+	if code == grant.RefusalEndpointUnreachable || code == grant.RefusalCredentialMoved {
 		return &grant.Error{Code: code, Reason: ReasonOf(err)}
 	}
 	return &grant.Error{Code: code}
@@ -430,25 +452,33 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 	// An OAuth access token lives an hour at most services (Google): probe with the renewed one, as a call would,
 	// so a check reports a refresh token the service no longer accepts, not an expired access token.
 	if r := s.renewer.Load(); r != nil && cred.Kind == store.KindOAuth2 {
-		clear(cred.Secret)
+		cred.Secret.Clear()
 		cred, err = (*r)(ctx, con, slot)
 		var rr *RenewRefused
+		why, moved := MovedReason(err)
 		switch {
 		case errors.As(err, &rr):
 			return Committed{}, refuse(rr.Code, "")
+		case moved: // the app's secret, which the renewal needs
+			return Committed{}, refuse(grant.RefusalCredentialMoved, why)
 		case err != nil:
 			return Committed{}, refuse(brokerlocal.CodeAccountProbeFailed, "the credential could not be renewed")
 		}
 	}
-	defer clear(cred.Secret)
+	defer cred.Secret.Clear()
 	// The connection can move while the credential is renewed, and then hold another host's: don't try that here.
 	if now, ok, err := s.Record(con); err != nil {
 		return Committed{}, refuse(grant.RefusalStoreUnavailable, "")
 	} else if !ok || !SameDestination(rec, now) {
 		return Committed{}, destinationChanged()
 	}
-	req := ProbeRequest{Record: rec, Manifest: m.Manifest, Slot: slot, Kind: cred.Kind, Secret: cred.Secret,
-		Scopes: cred.Scopes}
+	if err := CheckServers(m.Manifest, rec, cred.Meta()); err != nil {
+		return Committed{}, refuse(grant.RefusalCredentialMoved, err.Error())
+	}
+	if ownMCPSlot(m.Manifest, slot) { // as when it was stored: no probe is for it
+		return Committed{Version: cred.Version, Scopes: cred.Scopes, Expires: cred.ExpiresAt, ClientID: cred.ClientID}, nil
+	}
+	req := ProbeRequest{Record: rec, Manifest: m.Manifest, Slot: slot, Credential: cred}
 	if st, ok := SocketSlot(m.Manifest, slot); ok {
 		req.Stream = &st
 		if _, err := s.prober.Probe(ctx, req); err != nil {

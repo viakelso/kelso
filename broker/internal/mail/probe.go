@@ -20,7 +20,7 @@ import (
 // the defaults the probe ends inside the control socket's minute.
 func (t *Transport) Probe(ctx context.Context, req state.ProbeRequest) (state.Account, error) {
 	m := req.Manifest
-	if req.Kind != store.KindToken || len(req.Secret) == 0 {
+	if req.Credential.Kind != store.KindToken || req.Credential.Secret.Empty() {
 		return state.Account{}, errProbe
 	}
 	login, ok := manifest.ConfigValue(m, req.Record.Config, mailwire.ConfigLogin)
@@ -32,7 +32,7 @@ func (t *Transport) Probe(ctx context.Context, req state.ProbeRequest) (state.Ac
 		return state.Account{}, errProbe
 	}
 	err = t.probeAt(ctx, imapEP, func(ctx context.Context) error {
-		c, err := t.openIMAP(ctx, imapEP, login, req.Secret)
+		c, err := t.openIMAP(ctx, imapEP, login, req.Credential)
 		if err != nil {
 			return err
 		}
@@ -49,7 +49,7 @@ func (t *Transport) Probe(ctx context.Context, req state.ProbeRequest) (state.Ac
 			return state.Account{}, errProbe
 		}
 		err = t.probeAt(ctx, smtpEP, func(ctx context.Context) error {
-			sc, err := t.openSMTP(ctx, smtpEP, login, req.Secret)
+			sc, err := t.openSMTP(ctx, smtpEP, login, req.Credential)
 			if err != nil {
 				return err
 			}

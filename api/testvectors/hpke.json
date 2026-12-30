@@ -1,5 +1,5 @@
 {
-  "description": "HPKE base mode, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM, no AAD; info = Info(ten, brk, con, slot); blob = enc || ciphertext. Binary values are hex. Opening a blob with any other ten, brk, con or slot must fail.",
+  "description": "HPKE base mode, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM, no AAD; info = Info(ten, brk, con, slot, destination...); blob = enc || ciphertext. Binary values are hex. Opening a blob with any other ten, brk, con, slot or destination must fail.",
   "suite_kem_kdf_aead": [
     32,
     1,
@@ -41,6 +41,23 @@
       "info": "6b656c736f2d7365616c2d76310000000674656e5f30310000000862726b5f6161616100000005636f6e5f780000000764656661756c74",
       "plaintext": "",
       "blob": "a31114b3f20f5b0f306294ee3dd28077624584f913f9b9a008c61495c4bd570381bc2f3e827efc27c60fa478d439a03f"
+    },
+    {
+      "name": "destination",
+      "recipient_sk": "394f613f010462ef4b25bea66fa1577d7021392bb7e9c092e4347bd4f47bc01e",
+      "recipient_pk": "1d5d301ed59a7c53221e6bd0e5778ee39a831c0af905f2026070e2b889cde552",
+      "ten": "wsp_01",
+      "brk": "brk_aaaa",
+      "con": "con_gitlab",
+      "slot": "default",
+      "destination": [
+        "config host=git.example.org",
+        "connector gitlab 1",
+        "fence default https://git.example.org/api/v4/"
+      ],
+      "info": "6b656c736f2d7365616c2d7631000000067773705f30310000000862726b5f616161610000000a636f6e5f6769746c61620000000764656661756c740000001b636f6e66696720686f73743d6769742e6578616d706c652e6f726700000012636f6e6e6563746f72206769746c616220310000002d66656e63652064656661756c742068747470733a2f2f6769742e6578616d706c652e6f72672f6170692f76342f",
+      "plaintext": "4b454c534f43414e4152595f64657374696e6174696f6e5f346533356364643339356235386663623866653733626665",
+      "blob": "677bb5ab33dd164d1ac1353a141daefaae6f7fb215233586116832cc4f22b74e0e3f55f2a706a234b058f15e77a8ca3094aa9f21557ad4deaf289d48551a89c747e18516fb148a139e530a382c1b23b4f70d4a648ba7e5fc4eaab87b689d9b5e"
     }
   ]
 }

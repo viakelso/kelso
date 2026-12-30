@@ -45,8 +45,8 @@ func checkBinding(wsp, brk, con, slot string) bool {
 }
 
 // Seal encrypts plaintext to the broker's X25519 sealing public key (32 bytes) with the fixed suite (base mode, no
-// AAD) and info = Info(ten, brk, con, slot). The result is enc ‖ ciphertext. Every binding value must be set.
-func Seal(recipientPub []byte, wsp, brk, con, slot string, plaintext []byte) ([]byte, error) {
+// AAD) and info = Info(ten, brk, con, slot, destination...). The result is enc ‖ ciphertext. Every binding value must be set.
+func Seal(recipientPub []byte, wsp, brk, con, slot string, destination []string, plaintext []byte) ([]byte, error) {
 	if !checkBinding(wsp, brk, con, slot) || len(plaintext) > MaxPlaintext {
 		return nil, ErrParams
 	}
@@ -62,13 +62,13 @@ func Seal(recipientPub []byte, wsp, brk, con, slot string, plaintext []byte) ([]
 	if err != nil {
 		return nil, err
 	}
-	return hpke.Seal(pk, kdf, aead, Info(wsp, brk, con, slot), plaintext)
+	return hpke.Seal(pk, kdf, aead, Info(wsp, brk, con, slot, destination...), plaintext)
 }
 
-// Open reverses Seal with the broker's sealing private key. The broker passes its own workspace and broker id and the
-// connection and slot of the ChangeProposal, so a blob sealed for any other binding fails (seal_mismatch). Any
+// Open reverses Seal with the broker's sealing private key. The broker passes its own workspace and broker id, the
+// connection and slot of the ChangeProposal and its own record's destination, so a blob sealed for any other binding fails (seal_mismatch). Any
 // failure is ErrOpen or ErrParams.
-func Open(opener Opener, wsp, brk, con, slot string, blob []byte) ([]byte, error) {
+func Open(opener Opener, wsp, brk, con, slot string, destination []string, blob []byte) ([]byte, error) {
 	if opener == nil || !checkBinding(wsp, brk, con, slot) || opener.Curve() != ecdh.X25519() {
 		return nil, ErrParams
 	}
@@ -83,7 +83,7 @@ func Open(opener Opener, wsp, brk, con, slot string, blob []byte) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	pt, err := hpke.Open(sk, kdf, aead, Info(wsp, brk, con, slot), blob)
+	pt, err := hpke.Open(sk, kdf, aead, Info(wsp, brk, con, slot, destination...), blob)
 	if err != nil {
 		return nil, ErrOpen
 	}

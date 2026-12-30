@@ -2782,7 +2782,8 @@ paths:
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: >-
         Refresh a connection to its connector's current default fence and slots (owners, step-up or owner
-        confirmation). Its id, label, account, credentials, ceiling and policy stay.
+        confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be
+        entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
       description: |
         The gateway proposes the broker's record with the fence and slots the connector's current version derives
         from the connection's config (a REFRESH change); the broker derives them itself and refuses any other
@@ -3144,8 +3145,10 @@ paths:
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
       description: |
-        The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot
-        (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant; it can't open it.
+        The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
+        each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+        it can't open it. The broker opens it only while the connection has that destination: after a change of its
+        server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 
         For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
         (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -7539,11 +7542,21 @@ components:
         pkg/sas.SealingKeyMessage(sealing_pub), checks that join_gid is the gateway identity it pinned or an ancestor
         of it on the verified identity_chain (pkg/gatewayid.VerifyChain), and recomputes pkg/sas.Derive(identity_pub,
         sealing_pub, join_gid, join_token_id) to compare with the string kelso-broker join printed (or its pin).
-      required: [workspace, broker, connection, identity_pub, sealing_pub, sealing_pub_sig, join_token_id, join_gid, suite]
+        It fetches the target and shows the destination's servers before the person types the credential, and seals
+        under that destination, not under one fetched later.
+      required: [workspace, broker, connection, destination, identity_pub, sealing_pub, sealing_pub_sig, join_token_id, join_gid, suite]
       properties:
         workspace: { type: string }
         broker: { type: string }
         connection: { type: string }
+        destination:
+          type: array
+          items: { type: string }
+          minItems: 1
+          description: |
+            Where the connection takes its credentials (pkg/brokerlocal Destination), in the order they are sealed:
+            "connector <id> <major>", "config <key>=<value>", "fence <slot> <url prefix>" and "files <slot> <url prefix>" (a file host of the
+            service that gets the slot's credential too, for uploads and downloads).
         identity_pub: { $ref: "#/components/schemas/Bytes" }
         sealing_pub: { $ref: "#/components/schemas/Bytes" }
         sealing_pub_sig: { $ref: "#/components/schemas/Bytes" }

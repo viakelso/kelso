@@ -139,6 +139,9 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 		detail := code
 		if d := refusalDetail(r); d != "" {
 			detail = "The broker could not reach " + d
+			if code == grant.RefusalCredentialMoved {
+				detail = "Nothing was sent: " + d
+			}
 		}
 		return nil, ex, &kelso.Error{Code: problem.BrokerRefused, Detail: detail, Refusal: code}
 	case brokerv1.ExecResult_FAILED:
@@ -184,7 +187,7 @@ func (a *Admin) signGrant(ctx context.Context, who actor, brk core.BrokerID, con
 	return g, signed, nil
 }
 
-// refusalDetail is an endpoint_unreachable refusal's detail (grant.RefusalDetail), else "".
+// refusalDetail is the detail of an endpoint_unreachable or credential_moved refusal (grant.RefusalDetail), else "".
 func refusalDetail(r *brokerv1.ExecResult) string {
 	return grant.RefusalDetail(r.GetRefusal(), r.GetRefusalDetail())
 }
@@ -316,7 +319,7 @@ func (a *Admin) PutConnectionCredential(ctx context.Context, req gen.PutConnecti
 		&brokerv1.CredentialAction{Op: op, Slot: body.Slot, ChangeId: change})
 	a.auditCredential(ctx, p.ID, c, "connection.credential_"+op, body.Slot, ex, err)
 	if err != nil {
-		return nil, a.explainPinned(ctx, p, c, err)
+		return nil, a.explainPinned(ctx, p, c, explainSealed(err))
 	}
 	if body.Slot == brokerlocal.SlotApp {
 		a.recordAppClient(ctx, c.ID, r.GetClientId())
@@ -325,6 +328,18 @@ func (a *Admin) PutConnectionCredential(ctx context.Context, req gen.PutConnecti
 		a.recordCredential(ctx, c.ID, body.Slot, credentialPasted, r)
 	}
 	return gen.PutConnectionCredential200JSONResponse(metadata(body.Slot, r)), nil
+}
+
+// explainSealed adds to a seal_mismatch refusal what happened and what the person does about it.
+func explainSealed(err error) error {
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != grant.RefusalSealMismatch {
+		return err
+	}
+	return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Err: err, Detail: "The connection's server or its broker's key " +
+		"changed after the credential was typed, so it was not used. Check the server the connection goes to now, then enter " +
+		"the credential again. If it is refused again, your kelso CLI is older than the gateway: see its version with " +
+		"kelso version, and install the CLI of the gateway's release."}
 }
 
 // CheckConnection probes the connection's stored credential now (06 Identity probe: "and on check"): a check grant
@@ -923,6 +938,7 @@ var refusedAfterStateCodes = map[string]bool{
 	grant.RefusalOAuthCodeRejected:      true,
 	grant.RefusalRequestMismatch:        true,
 	grant.RefusalChangeRequired:         true,
+	grant.RefusalCredentialMoved:        true,
 	grant.RefusalLocalOnly:              true,
 }
 

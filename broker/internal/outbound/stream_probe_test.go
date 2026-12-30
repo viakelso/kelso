@@ -63,7 +63,7 @@ func TestSlackStreamSlotProbe(t *testing.T) {
 		t.Fatalf("bot token in the stream slot: %v", err)
 	}
 	cred, err := w.st.Credential(w.ctx, con, brokerlocal.SlotStream)
-	if err != nil || string(cred.Secret) != fakes.SlackAppToken || cred.Version != 1 {
+	if err != nil || string(cred.SecretUnsent()) != fakes.SlackAppToken || cred.Version != 1 {
 		t.Fatalf("stream credential changed: v%d %v", cred.Version, err)
 	}
 

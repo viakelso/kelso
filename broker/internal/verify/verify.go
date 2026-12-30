@@ -799,8 +799,8 @@ func (e *Executor) execute(ctx context.Context, req *brokerv1.ExecRequest, body 
 		acct := ck.rec.Account
 		if err != nil {
 			frame.Status, frame.Refusal = brokerv1.ExecResult_REFUSED, grant.RefusalCode(err)
-			if ge, ok := errors.AsType[*grant.Error](err); ok && ge.Code == grant.RefusalEndpointUnreachable {
-				frame.RefusalDetail = ge.Reason // the endpoint and how, from the config and the dial (state.Unreachable)
+			if ge, ok := errors.AsType[*grant.Error](err); ok {
+				frame.RefusalDetail = grant.RefusalDetail(ge.Code, ge.Reason) // state.Unreachable, state.Moved
 			}
 		} else {
 			frame.Status, frame.Credential = brokerv1.ExecResult_OK, res
@@ -886,10 +886,10 @@ func (e *Executor) executeHTTP(ctx context.Context, hr *brokerv1.HttpRequest, bo
 		switch {
 		case code == grant.RefusalFenceViolation || code == grant.RefusalSSRFBlocked || (code == grant.RefusalConflict && !sent),
 			!sent && (code == grant.RefusalOAuthRefreshRejected || code == grant.RefusalOAuthClientRejected ||
-				code == grant.RefusalCredentialMissing):
-			// The service refused to renew the OAuth credential: nothing was sent, and only a new sign-in (or the
-			// app's current secret) fixes it, so the gateway's health says so.
-			frame.Status, frame.Refusal = brokerv1.ExecResult_REFUSED, code
+				code == grant.RefusalCredentialMissing || code == grant.RefusalCredentialMoved):
+			// The service refused to renew the OAuth credential, or the slot holds none for this server: nothing was
+			// sent, and only a new sign-in or credential fixes it, so the gateway's health says so.
+			frame.Status, frame.Refusal, frame.RefusalDetail = brokerv1.ExecResult_REFUSED, code, oe.refusalDetail()
 		case sent && ck.write:
 			frame.Status, frame.Refusal = brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalUpstreamError
 		default:

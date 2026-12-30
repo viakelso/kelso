@@ -8362,9 +8362,16 @@ type ScreeningFieldUnscreened string
 // pkg/sas.SealingKeyMessage(sealing_pub), checks that join_gid is the gateway identity it pinned or an ancestor
 // of it on the verified identity_chain (pkg/gatewayid.VerifyChain), and recomputes pkg/sas.Derive(identity_pub,
 // sealing_pub, join_gid, join_token_id) to compare with the string kelso-broker join printed (or its pin).
+// It fetches the target and shows the destination's servers before the person types the credential, and seals
+// under that destination, not under one fetched later.
 type SealTarget struct {
 	Broker     string `json:"broker"`
 	Connection string `json:"connection"`
+
+	// Destination Where the connection takes its credentials (pkg/brokerlocal Destination), in the order they are sealed:
+	// "connector <id> <major>", "config <key>=<value>", "fence <slot> <url prefix>" and "files <slot> <url prefix>" (a file host of the
+	// service that gets the slot's credential too, for uploads and downloads).
+	Destination []string `json:"destination"`
 
 	// IdentityPub base64url without padding.
 	IdentityPub Bytes `json:"identity_pub"`

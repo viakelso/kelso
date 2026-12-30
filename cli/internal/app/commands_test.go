@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -479,12 +480,16 @@ func newBroker(t *testing.T, g *fakegw.Gateway) broker {
 	return brokerWith(id, sealing, g.GID())
 }
 
+// sealDestination is where the test connection goes.
+var sealDestination = []string{"connector github 1", "fence default https://api.github.com/", "fence oauth https://github.com/login/oauth/access_token",
+	"files default https://uploads.github.com/"}
+
 func brokerWith(id ed25519.PrivateKey, sealing *ecdh.PrivateKey, joinGID []byte) broker {
 	b64 := base64.RawURLEncoding.EncodeToString
 	pub := id.Public().(ed25519.PublicKey)
 	sealPub := sealing.PublicKey().Bytes()
 	return broker{id: id, sealing: sealing, target: gen.SealTarget{
-		Broker: seal.BrokerID(pub), Connection: conID, Workspace: "wsp_aaaaaaaaaaaaaaaaaaaaaaaaaa", JoinTokenId: "join_1",
+		Broker: seal.BrokerID(pub), Connection: conID, Destination: slices.Clone(sealDestination), Workspace: "wsp_aaaaaaaaaaaaaaaaaaaaaaaaaa", JoinTokenId: "join_1",
 		JoinGid:     b64(joinGID),
 		IdentityPub: b64(pub), SealingPub: b64(sealPub), SealingPubSig: b64(ed25519.Sign(id, sas.SealingKeyMessage(sealPub))),
 		Suite: seal.Suite,
@@ -556,6 +561,9 @@ func TestCredentialPutSealsToThePinnedBroker(t *testing.T) {
 	if !strings.Contains(r.err, conID) || !strings.Contains(r.err, b.target.Broker) {
 		t.Fatalf("the step-up summary does not name the connection id and broker:\n%s", r.err)
 	}
+	if !strings.Contains(r.err, "sends this credential only to https://api.github.com/, and also sends it to https://uploads.github.com/ for files.") {
+		t.Fatalf("the server isn't shown:\n%s", r.err)
+	}
 	put := h.g.Puts[0]
 	if put.Broker != b.target.Broker || put.Slot != "default" || put.Op != "put" {
 		t.Fatalf("%+v", put)
@@ -565,11 +573,11 @@ func TestCredentialPutSealsToThePinnedBroker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pt, err := hpke.Open(b.sealing, b.target.Workspace, b.target.Broker, conID, "default", blob)
+	pt, err := hpke.Open(b.sealing, b.target.Workspace, b.target.Broker, conID, "default", sealDestination, blob)
 	if err != nil || string(pt) != secret {
 		t.Fatalf("open: %v", err)
 	}
-	if _, err := hpke.Open(b.sealing, b.target.Workspace, b.target.Broker, "con_bbbbbbbbbbbbbbbbbbbbbbbbbb", "default", blob); err == nil {
+	if _, err := hpke.Open(b.sealing, b.target.Workspace, b.target.Broker, "con_bbbbbbbbbbbbbbbbbbbbbbbbbb", "default", sealDestination, blob); err == nil {
 		t.Fatal("opens under another connection")
 	}
 	for _, req := range h.g.Requests() {
@@ -592,7 +600,7 @@ func TestCredentialPutSealsToThePinnedBroker(t *testing.T) {
 	}
 	appPut := h.g.Puts[2]
 	blob, _ = base64.RawURLEncoding.DecodeString(appPut.Sealed)
-	pt, err = hpke.Open(b.sealing, b.target.Workspace, b.target.Broker, conID, "app", blob)
+	pt, err = hpke.Open(b.sealing, b.target.Workspace, b.target.Broker, conID, "app", sealDestination, blob)
 	if err != nil || appPut.Slot != "app" {
 		t.Fatalf("app blob: %v %+v", err, appPut)
 	}

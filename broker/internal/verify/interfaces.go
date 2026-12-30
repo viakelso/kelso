@@ -83,10 +83,18 @@ type OutboundError struct {
 	// has an unknown outcome.
 	Sent bool
 	Err  error // the cause; never carries the credential or the request body
-	// Detail is an endpoint_unreachable refusal's refusal_detail: the endpoint as the fence names it and how the
-	// connect failed, built by the broker from the connection's config and its own dial, never from a server's answer
-	// or the credential. Empty otherwise.
+	// Detail is the refusal_detail of an endpoint_unreachable refusal (the endpoint as the fence names it and how the
+	// connect failed) or a credential_moved one (the servers): built by the broker from its records and its own dial,
+	// never from a server's answer or the credential. Empty otherwise.
 	Detail string
+}
+
+// refusalDetail is the refusal_detail of a result refused with e; e may be nil.
+func (e *OutboundError) refusalDetail() string {
+	if e == nil {
+		return ""
+	}
+	return grant.RefusalDetail(e.Code, e.Detail)
 }
 
 func (e *OutboundError) Error() string {

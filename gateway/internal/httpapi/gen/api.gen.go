@@ -8369,9 +8369,16 @@ type ScreeningFieldUnscreened string
 // pkg/sas.SealingKeyMessage(sealing_pub), checks that join_gid is the gateway identity it pinned or an ancestor
 // of it on the verified identity_chain (pkg/gatewayid.VerifyChain), and recomputes pkg/sas.Derive(identity_pub,
 // sealing_pub, join_gid, join_token_id) to compare with the string kelso-broker join printed (or its pin).
+// It fetches the target and shows the destination's servers before the person types the credential, and seals
+// under that destination, not under one fetched later.
 type SealTarget struct {
 	Broker     string `json:"broker"`
 	Connection string `json:"connection"`
+
+	// Destination Where the connection takes its credentials (pkg/brokerlocal Destination), in the order they are sealed:
+	// "connector <id> <major>", "config <key>=<value>", "fence <slot> <url prefix>" and "files <slot> <url prefix>" (a file host of the
+	// service that gets the slot's credential too, for uploads and downloads).
+	Destination []string `json:"destination"`
 
 	// IdentityPub base64url without padding.
 	IdentityPub Bytes `json:"identity_pub"`
@@ -11162,7 +11169,7 @@ type ServerInterface interface {
 	// GetConnectionRefresh What refreshing the connection to its connector's current defaults would change: the fence and credential slots the connector's current version derives from the connection's config, against the broker's record.
 	// (GET /v1/admin/connections/{connection}/refresh)
 	GetConnectionRefresh(w http.ResponseWriter, r *http.Request, connection ConnectionPath)
-	// RefreshConnection Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay.
+	// RefreshConnection Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
 	// (POST /v1/admin/connections/{connection}/refresh)
 	RefreshConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params RefreshConnectionParams)
 	// PrepareConnectionRefreshConfirmation Build the statement an owner confirms with a passkey to refresh a connection on a broker in confirmed mode.
@@ -28305,7 +28312,7 @@ type StrictServerInterface interface {
 	// GetConnectionRefresh What refreshing the connection to its connector's current defaults would change: the fence and credential slots the connector's current version derives from the connection's config, against the broker's record.
 	// (GET /v1/admin/connections/{connection}/refresh)
 	GetConnectionRefresh(ctx context.Context, request GetConnectionRefreshRequestObject) (GetConnectionRefreshResponseObject, error)
-	// RefreshConnection Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay.
+	// RefreshConnection Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
 	// (POST /v1/admin/connections/{connection}/refresh)
 	RefreshConnection(ctx context.Context, request RefreshConnectionRequestObject) (RefreshConnectionResponseObject, error)
 	// PrepareConnectionRefreshConfirmation Build the statement an owner confirms with a passkey to refresh a connection on a broker in confirmed mode.

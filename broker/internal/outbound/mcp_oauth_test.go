@@ -2,6 +2,7 @@ package outbound_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/url"
 	"slices"
 	"strings"
@@ -91,7 +92,7 @@ func TestMCPServerSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokens, err := oauth.DecodeTokens(cred.Secret)
+	tokens, err := oauth.DecodeTokens(cred.SecretUnsent())
 	if err != nil || len(tokens.Refresh) == 0 || tokens.Client == nil ||
 		tokens.Client.TokenURL != "https://"+fakes.HostNotionMCP+fakes.OAuthTokenPath || tokens.Client.Resource != resource {
 		t.Fatalf("stored tokens: %v %+v", err, tokens.Client)
@@ -125,7 +126,7 @@ func TestMCPServerSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := oauth.DecodeTokens(renewed.Secret)
+	next, err := oauth.DecodeTokens(renewed.SecretUnsent())
 	if err != nil || string(next.Access) == string(tokens.Access) || next.Client == nil || next.Client.ID != b.ClientID {
 		t.Fatalf("renewed: %v", err)
 	}
@@ -300,7 +301,7 @@ func TestMCPSignInSlotBesideTheConnectionsCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokens, err := oauth.DecodeTokens(cred.Secret)
+	tokens, err := oauth.DecodeTokens(cred.SecretUnsent())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +319,7 @@ func TestMCPSignInSlotBesideTheConnectionsCredential(t *testing.T) {
 		}
 	}
 	// The connection's own credential still serves the API.
-	if cur, err := w.st.Credential(w.ctx, con, brokerlocal.SlotDefault); err != nil || string(cur.Secret) != fakes.NotionToken {
+	if cur, err := w.st.Credential(w.ctx, con, brokerlocal.SlotDefault); err != nil || string(cur.SecretUnsent()) != fakes.NotionToken {
 		t.Fatalf("the default slot: %v", err)
 	}
 }
@@ -390,7 +391,7 @@ func TestMCPSignInWithTheAppClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokens, err := oauth.DecodeTokens(cred.Secret)
+	tokens, err := oauth.DecodeTokens(cred.SecretUnsent())
 	if err != nil || tokens.Client == nil || !tokens.Client.App || len(tokens.Client.Secret) != 0 ||
 		tokens.Client.TokenURL != "https://"+fakes.HostSlack+fakes.SlackMCPTokenPath {
 		t.Fatalf("stored tokens: %v %+v", err, tokens.Client)
@@ -417,7 +418,7 @@ func TestMCPSignInWithTheAppClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := oauth.DecodeTokens(renewed.Secret)
+	got, err := oauth.DecodeTokens(renewed.SecretUnsent())
 	if err != nil || string(got.Access) == string(tokens.Access) || got.Client == nil || !got.Client.App {
 		t.Fatalf("renewed: %v", err)
 	}
@@ -425,6 +426,25 @@ func TestMCPSignInWithTheAppClient(t *testing.T) {
 	form, _ = url.ParseQuery(string(tr[len(tr)-1].Body))
 	if form.Get("grant_type") != "refresh_token" || form.Get("client_secret") != next.Secret {
 		t.Fatalf("refresh form %v", form.Get("grant_type"))
+	}
+	// An app entered for another server's token endpoint isn't sent to the one the MCP server's sign-in uses.
+	if err := w.st.Update(func(tx *store.Tx) error {
+		rec, _, err := tx.Record(con)
+		if err != nil {
+			return err
+		}
+		rec.Fence[brokerlocal.SlotOAuth] = []brokerlocal.FenceEntry{{Scheme: "https", Host: "login.example.org", PathPrefix: "/token"}}
+		return tx.PutRecord(rec)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.app(con, next)
+	asked := len(w.env.Requests(fakes.HostSlack))
+	if _, err := w.oauth.Refresh(w.ctx, con, "mcp", renewed.Version); !errors.Is(err, oauth.ErrFence) {
+		t.Errorf("a renewal with an app of another server: %v", err)
+	}
+	if n := len(w.env.Requests(fakes.HostSlack)) - asked; n != 0 {
+		t.Errorf("%d token requests with it", n)
 	}
 }
 

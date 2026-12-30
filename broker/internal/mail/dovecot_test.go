@@ -201,7 +201,8 @@ func dovecotEnv(t *testing.T, d dovecot, starttls bool) *env {
 		Dialer:  &netguard.Dialer{AllowPrivate: []string{"localhost"}, Resolver: netguard.StaticResolver{"localhost": {netip127()}}},
 		RootCAs: d.pool,
 		Credentials: func(context.Context, string, string) (store.Credential, error) {
-			return store.Credential{Kind: store.KindToken, Version: 1, Secret: []byte("dovecot-test-pass")}, nil
+			return store.Credential{Kind: store.KindToken, Version: 1, Secret: store.NewSecret([]byte("dovecot-test-pass")),
+				Servers: rec.Servers(brokerlocal.SlotDefault, nil)}, nil
 		},
 	})
 	if err != nil {
@@ -293,7 +294,8 @@ func TestDovecot(t *testing.T) {
 	// A wrong password is refused at sign-in.
 	bad := dovecotEnv(t, d, false)
 	bad.tr.c.Credentials = func(context.Context, string, string) (store.Credential, error) {
-		return store.Credential{Kind: store.KindToken, Version: 1, Secret: []byte("wrong")}, nil
+		return store.Credential{Kind: store.KindToken, Version: 1, Secret: store.NewSecret([]byte("wrong")),
+			Servers: bad.rec.Servers(brokerlocal.SlotDefault, nil)}, nil
 	}
 	if _, err := bad.run(mailwire.VerbList, mailwire.Args{}, nil); code(err) != "auth_failed" {
 		t.Fatalf("wrong password: %v", err)

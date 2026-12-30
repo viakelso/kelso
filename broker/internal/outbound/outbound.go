@@ -137,11 +137,15 @@ func fail(code string, sent bool, cause string) *verify.OutboundError {
 
 // credentialFailure is the refusal of a call whose credential couldn't be used: the token endpoint's refusal of its
 // renewal (oauth_refresh_rejected, oauth_client_rejected: only a new sign-in or app secret fixes it), an empty slot
-// (credential_missing: only an admin putting a credential in fixes it), else upstream_error. Nothing was sent to the service.
+// (credential_missing: only an admin putting a credential in fixes it), a credential entered for another server
+// (credential_moved), else upstream_error. Nothing was sent to the service.
 func credentialFailure(err error) error {
 	var oe *verify.OutboundError
 	if errors.As(err, &oe) {
 		return oe
+	}
+	if why, ok := state.MovedReason(err); ok {
+		return &verify.OutboundError{Code: grant.RefusalCredentialMoved, Err: err, Detail: why}
 	}
 	var rr *state.RenewRefused
 	if errors.As(err, &rr) {
@@ -154,7 +158,8 @@ func credentialFailure(err error) error {
 }
 
 // credential returns the slot's credential for a call that was checked against rec, renewed first where needed.
-func (o *Outbound) credential(ctx context.Context, rec brokerlocal.ConnectionRecord, slot string) (store.Credential, error) {
+func (o *Outbound) credential(ctx context.Context, c verify.Call) (store.Credential, error) {
+	rec, slot := c.Record, c.Slot
 	var cred store.Credential
 	var err error
 	if r := o.refresher.Load(); r != nil {
@@ -165,13 +170,28 @@ func (o *Outbound) credential(ctx context.Context, rec brokerlocal.ConnectionRec
 	if err != nil {
 		return store.Credential{}, err
 	}
-	return cred, o.sameHosts(rec, slot, cred)
+	if err := o.usable(c, cred); err != nil {
+		return store.Credential{}, err
+	}
+	return cred, nil
 }
 
-// sameHosts refuses cred, and clears it, if the slot's fence lost a host it had when the call was checked. The operator
+// usable refuses cred, and clears it, if it isn't for the servers c was checked against.
+func (o *Outbound) usable(c verify.Call, cred store.Credential) error {
+	err := o.sameServers(c.Record, c.Slot)
+	if err == nil {
+		err = state.CheckServers(c.Manifest.Manifest, c.Record, cred.Meta())
+	}
+	if err != nil {
+		cred.Secret.Clear()
+	}
+	return err
+}
+
+// sameServers refuses the call if the slot's fence lost a server it had when the call was checked. The operator
 // can move the connection and store the new host's credential while the call waits (for a renewal, say); the call would
-// take that credential to the old host. A record that is gone is no move: its credentials went with it.
-func (o *Outbound) sameHosts(rec brokerlocal.ConnectionRecord, slot string, cred store.Credential) error {
+// take that credential to the old one. A record that is gone is no move: its credentials went with it.
+func (o *Outbound) sameServers(rec brokerlocal.ConnectionRecord, slot string) error {
 	var now brokerlocal.ConnectionRecord
 	var ok bool
 	err := o.st.View(func(tx *store.Tx) error {
@@ -180,12 +200,11 @@ func (o *Outbound) sameHosts(rec brokerlocal.ConnectionRecord, slot string, cred
 		return err
 	})
 	gone := func(e brokerlocal.FenceEntry) bool {
-		return !slices.ContainsFunc(now.Fence[slot], func(n brokerlocal.FenceEntry) bool { return n.Host == e.Host })
+		return !slices.ContainsFunc(now.Fence[slot], func(n brokerlocal.FenceEntry) bool { return n.Server() == e.Server() })
 	}
 	if err == nil && (!ok || !slices.ContainsFunc(rec.Fence[slot], gone)) {
 		return nil
 	}
-	clear(cred.Secret)
 	return fail(grant.RefusalFenceViolation, false, "the connection changed during the call")
 }
 
@@ -207,7 +226,7 @@ func (o *Outbound) do(ctx context.Context, c verify.Call, rt http.RoundTripper) 
 	if err := o.checkHost(ctx, t); err != nil {
 		return nil, err
 	}
-	cred, err := o.credential(ctx, c.Record, c.Slot)
+	cred, err := o.credential(ctx, c)
 	if err != nil {
 		return nil, credentialFailure(err)
 	}
@@ -216,20 +235,20 @@ func (o *Outbound) do(ctx context.Context, c verify.Call, rt http.RoundTripper) 
 		// The service refused the token without running the request: renew once and repeat, also for a write.
 		if r := o.refresher.Load(); r != nil {
 			if next, rerr := (*r).Refresh(ctx, c.Record.ID, c.Slot, cred.Version); rerr == nil && next.Version != cred.Version &&
-				o.sameHosts(c.Record, c.Slot, next) == nil {
+				o.usable(c, next) == nil {
 				injected := resp.Injected
-				clear(cred.Secret)
+				cred.Secret.Clear()
 				cred = next
 				resp, err = o.send(ctx, c, t, cred, rt)
 				if resp != nil {
 					resp.Injected = append(resp.Injected, injected...)
 				}
 			} else if rerr == nil {
-				clear(next.Secret)
+				next.Secret.Clear()
 			}
 		}
 	}
-	clear(cred.Secret)
+	cred.Secret.Clear()
 	if resp != nil {
 		resp.Injected = append(resp.Injected, o.connectionSecrets(ctx, c.Record.ID, resp.Injected)...)
 	}
@@ -249,27 +268,27 @@ func (o *Outbound) checkHost(ctx context.Context, t netguard.Target) error {
 
 // send builds the request with the injected credential and sends it.
 func (o *Outbound) send(ctx context.Context, c verify.Call, t netguard.Target, cred store.Credential, rt http.RoundTripper) (*verify.Response, error) {
-	token, err := oauth.AccessToken(cred.Kind, cred.Secret)
-	if err != nil {
-		return nil, fail(grant.RefusalUpstreamError, false, "credential does not decode")
+	own := oauth.OwnClient(cred)
+	if own && !c.Protocol {
+		return nil, fail(grant.RefusalRouteMismatch, false, "the MCP server's sign-in is for its own requests only")
 	}
 	var v manifest.AuthVariant
-	var ok bool
-	if oauth.OwnClient(cred.Kind, cred.Secret) {
-		// An MCP server's own sign-in: its tokens go to that server only, as the manifest's MCP header says (a
-		// bearer token by default), whatever the connector's own variants are.
-		if !c.Protocol {
-			return nil, fail(grant.RefusalRouteMismatch, false, "the MCP server's sign-in is for its own requests only")
+	pick := func(token []byte) error {
+		var ok bool
+		if own {
+			// An MCP server's own sign-in: its tokens go to that server only, as the manifest's MCP header says (a
+			// bearer token by default), whatever the connector's own variants are.
+			v = manifest.AuthVariant{Kind: manifest.AuthBearer, Header: c.Inject}
+		} else if v, ok = variantFor(c.Manifest.Manifest, cred.Kind, token); !ok {
+			return errNoVariant
+		} else if len(c.Variants) > 0 && !slices.Contains(c.Variants, v.ID) {
+			// The MCP server doesn't take this kind of credential (Jira Data Center's token on Atlassian's Cloud server).
+			return fail(grant.RefusalRouteMismatch, false, "the server doesn't take the connection's credential")
 		}
-		v = manifest.AuthVariant{Kind: manifest.AuthBearer, Header: c.Inject}
-	} else if v, ok = variantFor(c.Manifest.Manifest, cred.Kind, token); !ok {
-		return nil, fail(grant.RefusalUpstreamError, false, "no auth variant for the credential")
-	} else if len(c.Variants) > 0 && !slices.Contains(c.Variants, v.ID) {
-		// The MCP server doesn't take this kind of credential (Jira Data Center's token on Atlassian's Cloud server).
-		return nil, fail(grant.RefusalRouteMismatch, false, "the server doesn't take the connection's credential")
-	}
-	if c.Inject != nil && (v.Kind == manifest.AuthOAuth2 || v.Kind == manifest.AuthBearer || v.Kind == manifest.AuthHeader) {
-		v.Header = c.Inject
+		if c.Inject != nil && (v.Kind == manifest.AuthOAuth2 || v.Kind == manifest.AuthBearer || v.Kind == manifest.AuthHeader) {
+			v.Header = c.Inject
+		}
+		return nil
 	}
 	var body io.Reader
 	if len(c.Body) > 0 {
@@ -281,7 +300,7 @@ func (o *Outbound) send(ctx context.Context, c verify.Call, t netguard.Target, c
 	}
 	if c.Protocol {
 		// The broker's MCP client built these headers; none of them carries a credential (Authorization is set by
-		// inject below, over anything here).
+		// attach below, over anything here).
 		for name, vals := range c.Header {
 			if grant.ForbiddenHeader(name) {
 				continue
@@ -303,9 +322,14 @@ func (o *Outbound) send(ctx context.Context, c verify.Call, t netguard.Target, c
 		setFixed(req.Header, c.Manifest.Manifest.Headers)
 	}
 	req.Header.Set("User-Agent", o.c.userAgent())
-	injected, err := inject(req, v, token)
+	injected, err := attach(req, cred, func(token []byte) ([][]byte, error) {
+		if err := pick(token); err != nil {
+			return nil, err
+		}
+		return inject(req, v, token)
+	})
 	if err != nil {
-		return nil, fail(grant.RefusalUpstreamError, false, "credential can't be injected")
+		return nil, err
 	}
 	fence := c.Record.Fence[c.Slot]
 	client := &http.Client{Transport: rt, CheckRedirect: func(r *http.Request, via []*http.Request) error {
@@ -323,7 +347,8 @@ func (o *Outbound) send(ctx context.Context, c verify.Call, t netguard.Target, c
 			if !brokerlocal.InFence(fence, nt) {
 				return errors.New("outside the fence")
 			}
-			return nil
+			_, err := cred.SecretFor("https://" + nt.Authority()) // the client copies the header to the next request
+			return err
 		})(r, via)
 	}}
 	var sent atomic.Bool
@@ -423,6 +448,43 @@ func variantFor(m manifest.Manifest, kind string, token []byte) (manifest.AuthVa
 		return manifest.AuthVariant{}, false
 	}
 	return m.Auth.Variants[i], true
+}
+
+var errNoVariant = errors.New("no auth variant for the credential")
+
+// attach puts a credential into req, and is the only way one gets there: put receives the token the store hands out for
+// the server req goes to (store.Credential.SecretFor), and returns the secret values it placed. Its error is a
+// *verify.OutboundError; nothing was sent.
+func attach(req *http.Request, cred store.Credential, put func(token []byte) ([][]byte, error)) ([][]byte, error) {
+	token, err := oauth.AccessToken(cred, req.URL.Scheme+"://"+req.URL.Host)
+	if _, moved := state.MovedReason(err); moved {
+		return nil, credentialFailure(err)
+	}
+	if err != nil {
+		return nil, fail(grant.RefusalUpstreamError, false, "credential does not decode")
+	}
+	injected, err := put(token)
+	var oe *verify.OutboundError
+	switch {
+	case errors.As(err, &oe):
+		return nil, oe
+	case errors.Is(err, errNoVariant):
+		return nil, fail(grant.RefusalUpstreamError, false, err.Error())
+	case err != nil:
+		return nil, fail(grant.RefusalUpstreamError, false, "credential can't be injected")
+	}
+	return injected, nil
+}
+
+// attachVariant is attach with the manifest's variant for the credential.
+func attachVariant(req *http.Request, m manifest.Manifest, cred store.Credential) ([][]byte, error) {
+	return attach(req, cred, func(token []byte) ([][]byte, error) {
+		v, ok := variantFor(m, cred.Kind, token)
+		if !ok {
+			return nil, errNoVariant
+		}
+		return inject(req, v, token)
+	})
 }
 
 // inject puts the credential into the request as the variant says, and returns every secret value it put there.

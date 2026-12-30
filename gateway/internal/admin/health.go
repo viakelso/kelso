@@ -374,7 +374,19 @@ func report(in healthInput) gen.ConnectionHealthReport {
 	case errAfterGood && lastErr.Refusal != nil && slices.Contains(renewalRefusals, *lastErr.Refusal):
 		renewal = *lastErr.Refusal
 	}
+	// A pasted credential whose connection went to another server since. A sign-in is never one: there it is the app's
+	// secret that its renewal needs.
+	moved := probeFailed && c.HealthCode == grant.RefusalCredentialMoved ||
+		errAfterGood && lastErr.Refusal != nil && *lastErr.Refusal == grant.RefusalCredentialMoved
 	switch {
+	case moved:
+		r.Credential.State = gen.ConnectionHealthCredentialStateRejected
+		label, cmd := t.enterAgain, "kelso connections credential "+c.Label+" --rotate"
+		if r.Credential.Source == gen.ConnectionHealthCredentialSourceOauth {
+			label, cmd = t.giveSecret, "kelso oauth-app setup "+c.Connector+" --connection "+c.ID
+		}
+		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeCredentialRejected, gen.Error,
+			t.moved, gen.ConnectionHealthFixActionRepaste, label, cmd))
 	case renewal == grant.RefusalOAuthRefreshRejected:
 		r.Credential.State = gen.ConnectionHealthCredentialStateRejected
 		is := issue(gen.ConnectionHealthIssueCodeSignInExpired, gen.Error,
@@ -418,7 +430,7 @@ func report(in healthInput) gen.ConnectionHealthReport {
 	// The last failed call, when no later call worked and the credential issue above doesn't already explain it. A
 	// failure that says the connection doesn't work (calls_failing) also clears once a later probe passed: that is
 	// what its Check now fix does. A refusal (policy, floor, ceiling) clears only with a call that worked.
-	if errAfterOK && !authRejected && renewal == "" {
+	if errAfterOK && !authRejected && !moved && renewal == "" {
 		if is, ok := callIssue(c, *lastErr, r.Calls.RateLimitedUntil != nil, t); ok &&
 			(is.Code != gen.ConnectionHealthIssueCodeCallsFailing || errAfterGood) {
 			r.Issues = append(r.Issues, is)

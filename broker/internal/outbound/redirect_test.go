@@ -76,7 +76,7 @@ func TestRedirects(t *testing.T) {
 	}
 	tok := canary.GitHubPAT("redirect")
 	if _, err := st.CommitRotated(ctx, store.Credential{Connection: "con_r", Slot: "default", Kind: store.KindToken,
-		Secret: []byte(tok)}, 0); err != nil {
+		Secret: store.NewSecret([]byte(tok)), Servers: []string{"https://example.com"}}, 0); err != nil {
 		t.Fatal(err)
 	}
 	m := manifests(t)

@@ -74,7 +74,7 @@ func TestCanaryEveryFrame(t *testing.T) {
 	run(h.execHTTP(h.sign(h.rogue, h.baseGrant(h.con, "github.issue.get@1", r)), r))
 	run(h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, "github.repo.get@1", r)), r))
 	// Credential actions: a sealed put, a check, an oauth.complete with a mismatched state.
-	sealed, err := hpke.Seal(h.sealPub, workspace, h.brokerID, h.con, "default", []byte(sealedTok))
+	sealed, err := hpke.Seal(h.sealPub, workspace, h.brokerID, h.con, "default", h.destination(), []byte(sealedTok))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestCanaryEveryFrame(t *testing.T) {
 	run(h.execCred(h.credGrant(grant.Action{K: grant.ActionCredential, Op: "oauth.complete", Slot: "default", SH: sh[:]}),
 		&brokerv1.CredentialAction{Op: "oauth.complete", OauthState: "y", OauthCode: refresh}))
 	// Change proposals and their outcomes, including a refused app put carrying a sealed app secret.
-	appSealed, _ := hpke.Seal(h.sealPub, workspace, h.brokerID, h.con, "app", []byte(appSecret))
+	appSealed, _ := hpke.Seal(h.sealPub, workspace, h.brokerID, h.con, "app", h.destination(), []byte(appSecret))
 	frames = append(frames, h.state.Apply(ctx, &brokerv1.ChangeProposal{ChangeId: "chg_app", Kind: state.KindCredential,
 		ConnectionId: h.con, Slot: "app", Sealed: appSealed}))
 	rec, _, _ := h.state.Record(h.con)
@@ -156,7 +156,7 @@ func TestCanaryEveryFrame(t *testing.T) {
 		}
 	}
 	// The outbound really saw the secret (the test isn't vacuous).
-	if c, err := h.st.Credential(ctx, h.con, "default"); err != nil || string(c.Secret) != sealedTok {
+	if c, err := h.st.Credential(ctx, h.con, "default"); err != nil || string(c.SecretUnsent()) != sealedTok {
 		t.Fatalf("the sealed put didn't land: %v", err)
 	}
 	if !bytes.Contains(mustJSON(t, map[string]string{"s": h.secret}), []byte(canary.Marker)) {

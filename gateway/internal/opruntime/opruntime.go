@@ -919,6 +919,9 @@ func refusal(code string) error {
 	case grant.RefusalCredentialMissing:
 		return &kelso.Error{Code: problem.BrokerRefused, Refusal: code,
 			Detail: "the connection's credential slot is empty: an admin puts a credential in (kelso connections credential)"}
+	case grant.RefusalCredentialMoved:
+		return &kelso.Error{Code: problem.BrokerRefused, Refusal: code, Detail: "the connection now goes to a server its " +
+			"credential wasn't entered for: an admin enters it again (kelso connections credential)"}
 	case grant.RefusalRateLimited:
 		// An older broker sends no wait with some of its rate refusals: rate_limited always carries one.
 		return &kelso.Error{Code: problem.RateLimited, Refusal: code, RetryAfter: DefaultRateRetry}
@@ -927,11 +930,15 @@ func refusal(code string) error {
 }
 
 // refusalOf maps a refused ExecResult to the caller's error (refusal), with the broker's wait (retry_after_ms, a
-// rate group's refusal) as the retry delay of rate_limited.
+// rate group's refusal) as the retry delay of rate_limited, and the servers a credential_moved refusal names.
 func refusalOf(r *brokerv1.ExecResult) error {
 	if r.GetRefusal() == grant.RefusalRateLimited && r.GetRetryAfterMs() > 0 {
 		return &kelso.Error{Code: problem.RateLimited, Refusal: r.GetRefusal(),
 			RetryAfter: time.Duration(r.GetRetryAfterMs()) * time.Millisecond}
+	}
+	if d := grant.RefusalDetail(r.GetRefusal(), r.GetRefusalDetail()); d != "" && r.GetRefusal() == grant.RefusalCredentialMoved {
+		return &kelso.Error{Code: problem.BrokerRefused, Refusal: r.GetRefusal(),
+			Detail: "Nothing was sent: " + d + " (an admin: kelso connections credential)"}
 	}
 	return refusal(r.GetRefusal())
 }

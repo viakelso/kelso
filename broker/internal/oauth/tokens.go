@@ -66,11 +66,11 @@ func DecodeTokens(b []byte) (Tokens, error) {
 }
 
 // OwnClient reports whether an OAuth credential's secret holds an MCP server's own sign-in (Tokens.Client).
-func OwnClient(kind string, secret []byte) bool {
-	if kind != store.KindOAuth2 {
+func OwnClient(c store.Credential) bool {
+	if c.Kind != store.KindOAuth2 {
 		return false
 	}
-	t, err := DecodeTokens(secret)
+	t, err := DecodeTokens(c.SecretUnsent())
 	if err != nil {
 		return false
 	}
@@ -78,10 +78,14 @@ func OwnClient(kind string, secret []byte) bool {
 	return t.Client != nil
 }
 
-// AccessToken returns the value the broker injects for a stored credential: the secret itself for a token
-// (store.KindToken), the access token for OAuth tokens (store.KindOAuth2). The "app" kind is never injected.
-func AccessToken(kind string, secret []byte) ([]byte, error) {
-	switch kind {
+// AccessToken returns the value the broker injects for a stored credential in a request to server: the secret itself for a
+// token (store.KindToken), the access token for OAuth tokens (store.KindOAuth2). The "app" kind is never injected.
+func AccessToken(c store.Credential, server string) ([]byte, error) {
+	secret, err := c.SecretFor(server)
+	if err != nil {
+		return nil, err
+	}
+	switch c.Kind {
 	case store.KindToken:
 		if len(secret) == 0 {
 			return nil, ErrTokens
@@ -95,6 +99,6 @@ func AccessToken(kind string, secret []byte) ([]byte, error) {
 		clear(t.Refresh)
 		return t.Access, nil
 	default:
-		return nil, fmt.Errorf("oauth: a %q credential is never injected", kind)
+		return nil, fmt.Errorf("oauth: a %q credential is never injected", c.Kind)
 	}
 }

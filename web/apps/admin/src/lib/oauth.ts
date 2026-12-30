@@ -70,6 +70,7 @@ const refusals: Record<string, string> = {
   oauth_client_rejected: "The service refused the OAuth app's client ID or secret when the broker exchanged the code: the secret doesn't belong to that client ID, or it was reset. Enter the current client ID and secret again.",
   oauth_redirect_mismatch: "The service refused the code because it was issued for another redirect URL. The OAuth app must list this gateway's callback URL exactly.",
   oauth_code_rejected: "The service refused the authorization code: it expired, was used already, or belongs to another sign-in. Start the sign-in again and finish it in one go.",
+  credential_moved: "The connection now goes to a server the OAuth app's secret wasn't entered for, so it was not sent. Check the server, then enter the app's client ID and secret again.",
   fence_violation: "The service's token endpoint is outside the hosts the connector may reach. Nothing was sent to it.",
 };
 

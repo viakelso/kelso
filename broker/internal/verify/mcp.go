@@ -186,7 +186,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, ck
 			frame.Status, frame.Refusal = brokerv1.ExecResult_UNKNOWN_OUTCOME, code
 		case code == grant.RefusalDefinitionChanged, code == grant.RefusalResponseTooLarge,
 			!sent && code != grant.RefusalUpstreamError:
-			frame.Status, frame.Refusal = brokerv1.ExecResult_REFUSED, code
+			frame.Status, frame.Refusal, frame.RefusalDetail = brokerv1.ExecResult_REFUSED, code, oe.refusalDetail()
 		default:
 			frame.Status, frame.Refusal = brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError
 		}

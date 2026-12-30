@@ -264,16 +264,20 @@ const (
 	// whose MCP server takes its own credential that no one has put in yet). Only an admin filling the slot fixes
 	// it; retrying is pointless.
 	RefusalCredentialMissing = "credential_missing" //nolint:gosec // a refusal code, not a credential
+	// RefusalCredentialMoved refuses, before anything is sent, the use of a pasted token or an OAuth app's secret whose
+	// connection now goes to a server it wasn't entered for; the result's refusal_detail names the servers. Only entering
+	// the credential again, or the connection going back, fixes it.
+	RefusalCredentialMoved = "credential_moved" //nolint:gosec // a refusal code, not a credential
 )
 
 // MaxRefusalDetail is the longest refusal_detail a gateway shows.
 const MaxRefusalDetail = 300
 
 // RefusalDetail is the detail of an endpoint_unreachable refusal (the endpoint and how the connect failed, which the
-// broker builds from the connection's config and its own dial) when it is short printable ASCII; "" for any other
-// refusal or detail.
+// broker builds from the connection's config and its own dial) or a credential_moved one (the servers, from its own
+// records) when it is short printable ASCII; "" for any other refusal or detail.
 func RefusalDetail(refusal, detail string) string {
-	if refusal != RefusalEndpointUnreachable || detail == "" || len(detail) > MaxRefusalDetail {
+	if refusal != RefusalEndpointUnreachable && refusal != RefusalCredentialMoved || detail == "" || len(detail) > MaxRefusalDetail {
 		return ""
 	}
 	for _, c := range detail {

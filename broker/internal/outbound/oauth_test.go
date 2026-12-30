@@ -63,7 +63,7 @@ func TestOAuthWithPKCE(t *testing.T) {
 	if err != nil || cred.Kind != store.KindOAuth2 {
 		t.Fatalf("stored %v %v", cred, err)
 	}
-	tokens, err := oauth.DecodeTokens(cred.Secret)
+	tokens, err := oauth.DecodeTokens(cred.SecretUnsent())
 	if err != nil || len(tokens.Refresh) == 0 {
 		t.Fatal("tokens not stored with a refresh token")
 	}
@@ -387,7 +387,7 @@ func stored(t *testing.T, w *world, con string) (store.Credential, oauth.Tokens)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tk, err := oauth.DecodeTokens(c.Secret)
+	tk, err := oauth.DecodeTokens(c.SecretUnsent())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -595,7 +595,7 @@ func TestRenewalKeepsANewCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Version != 1 || c.Kind != store.KindToken || string(c.Secret) != fakes.GitHubToken {
+	if c.Version != 1 || c.Kind != store.KindToken || string(c.SecretUnsent()) != fakes.GitHubToken {
 		t.Fatalf("the slot holds a %s credential of version %d, want the new token", c.Kind, c.Version)
 	}
 }

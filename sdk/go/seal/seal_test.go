@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,11 +35,15 @@ func newBroker(t *testing.T) broker {
 	return broker{id: id, sealing: s}
 }
 
+// destination is where the test connection goes.
+var destination = []string{"config host=git.example.org", "connector gitlab 1", "fence default https://git.example.org/api/v4/",
+	"fence oauth https://git.example.org/oauth/token", "files default https://files.example.org/"}
+
 func (b broker) target() api.SealTarget {
 	idPub := b.id.Public().(ed25519.PublicKey)
 	sealPub := b.sealing.PublicKey().Bytes()
 	return api.SealTarget{
-		Workspace: "wsp_a", Broker: BrokerID(idPub), Connection: "con_c",
+		Workspace: "wsp_a", Broker: BrokerID(idPub), Connection: "con_c", Destination: slices.Clone(destination),
 		IdentityPub:   b64.EncodeToString(idPub),
 		SealingPub:    b64.EncodeToString(sealPub),
 		SealingPubSig: b64.EncodeToString(ed25519.Sign(b.id, sas.SealingKeyMessage(sealPub))),
@@ -79,7 +84,7 @@ type sealed struct {
 }
 
 func funcs(rec *sealed) Funcs {
-	return Funcs{Derive: sas.Derive, HPKE: func(pub []byte, wsp, brk, con, slot string, pt []byte) ([]byte, error) {
+	return Funcs{Derive: sas.Derive, HPKE: func(pub []byte, wsp, brk, con, slot string, _ []string, pt []byte) ([]byte, error) {
 		*rec = sealed{pub, wsp, brk, con, slot, bytes.Clone(pt)}
 		return []byte("blob"), nil
 	}}
@@ -145,9 +150,15 @@ func TestVerifyRefuses(t *testing.T) {
 		pin *Pin
 		gw  *Gateway
 	}{
-		"wrong SAS":          {sas: "AAAAA-BBBBB-CCCCC-DDDDD"},
-		"not a SAS":          {sas: "x"},
-		"another connection": {mut: func(t *api.SealTarget) { t.Connection = "con_other" }, sas: sasOf(good, gidA)},
+		"wrong SAS": {sas: "AAAAA-BBBBB-CCCCC-DDDDD"},
+		"not a SAS": {sas: "x"},
+		"file host shown as another": {mut: func(t *api.SealTarget) {
+			t.Destination = append(t.Destination, "files default https://files.example.org\u202e/")
+		}, sas: sasOf(good, gidA)},
+		"no destination":                             {mut: func(t *api.SealTarget) { t.Destination = nil }, sas: sasOf(good, gidA)},
+		"no server":                                  {mut: func(t *api.SealTarget) { t.Destination = t.Destination[:2] }, sas: sasOf(good, gidA)},
+		"a server that shows as another":             {mut: func(t *api.SealTarget) { t.Destination[2] = "fence default https://git.example.org\u202e/" }, sas: sasOf(good, gidA)},
+		"another connection":                         {mut: func(t *api.SealTarget) { t.Connection = "con_other" }, sas: sasOf(good, gidA)},
 		"pin, same identity, new signed sealing key": {mut: func(t *api.SealTarget) { *t = resigned }, pin: &pin},
 		"gateway swaps the sealing key":              {mut: func(t *api.SealTarget) { t.SealingPub = otherPin.SealingPub }, sas: "x"},
 		"gateway swaps the whole broker, keeps the id": {mut: func(t *api.SealTarget) {
@@ -227,12 +238,29 @@ func TestDefaultPrimitives(t *testing.T) {
 	if err != nil || bytes.Contains(blob, []byte("secret")) {
 		t.Fatalf("seal: %v", err)
 	}
-	pt, err := hpke.Open(b.sealing, "wsp_a", tg.Broker, "con_c", "default", blob)
+	pt, err := hpke.Open(b.sealing, "wsp_a", tg.Broker, "con_c", "default", destination, blob)
 	if err != nil || string(pt) != "secret" {
 		t.Fatalf("open: %v %q", err, pt)
 	}
-	if _, err := hpke.Open(b.sealing, "wsp_a", tg.Broker, "con_other", "default", blob); err == nil {
+	if _, err := hpke.Open(b.sealing, "wsp_a", tg.Broker, "con_other", "default", destination, blob); err == nil {
 		t.Fatal("opened under another connection")
+	}
+	moved := slices.Clone(destination)
+	moved[2] = "fence default https://other.example.org/api/v4/"
+	if _, err := hpke.Open(b.sealing, "wsp_a", tg.Broker, "con_c", "default", moved, blob); err == nil {
+		t.Fatal("opened for another server")
+	}
+	if got := v.Servers("default"); !slices.Equal(got, []string{"https://git.example.org/api/v4/"}) {
+		t.Errorf("servers of the default slot: %q", got)
+	}
+	if got := v.Servers("app"); !slices.Equal(got, []string{"https://git.example.org/oauth/token"}) {
+		t.Errorf("servers of the app slot: %q", got)
+	}
+	if got := v.FileServers("default"); !slices.Equal(got, []string{"https://files.example.org/"}) {
+		t.Errorf("file hosts of the default slot: %q", got)
+	}
+	if got := v.Servers("stream"); len(got) != 2 {
+		t.Errorf("servers of a slot without its own: %q", got)
 	}
 }
 

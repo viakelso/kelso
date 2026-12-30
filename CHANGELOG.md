@@ -20,6 +20,13 @@ This will be the first public release. **There is no upgrade path from an instal
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Several accounts per service. A call that doesn't name one never picks silently between them.
+- A pasted token or OAuth app secret is only for the servers shown where it is typed, a service's file hosts included. If the connection gets another
+  server, by a config change or a connector update, before the token is stored or at any time after, the broker doesn't
+  send it (`credential_moved`, naming the old and the new server) until it is entered again. Fewer servers change nothing.
+  Credentials that a broker stored before it recorded this are bound, at its first start with this version, to the servers
+  their connection has then. A broker from before that can't read credentials stored by this version: after going back to
+  one, delete and enter them again, or return to this version, which reads them again. What the older broker stored
+  meanwhile is bound at the next start of this one.
 - Files: downloads and staged uploads, with size limits and a check of what is sent against what was approved.
 - Lists say when they are not complete, and why. A write the service didn't confirm ends as `unknown_outcome`, never as
   an error that invites a second try. So does a write the service answered when kelso then fails to finish the call; a

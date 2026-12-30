@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -237,14 +238,17 @@ func (w *confirmWorld) dropSlot(id, slot string) {
 	w.t.Helper()
 	w.broker.mu.Lock()
 	rec := w.broker.records[id]
-	fence := map[string][]brokerlocal.FenceEntry{}
-	for k, es := range rec.Fence {
-		if k != slot {
-			fence[k] = es
-		}
-	}
-	rec.Fence = fence
+	w.broker.mu.Unlock()
+	rec.Fence = maps.Clone(rec.Fence)
+	delete(rec.Fence, slot)
 	rec.Slots = slices.DeleteFunc(slices.Clone(rec.Slots), func(s string) bool { return s == slot })
+	w.setRecord(id, rec)
+}
+
+// setRecord makes rec connection id's record at the broker and at the gateway.
+func (w *confirmWorld) setRecord(id string, rec brokerlocal.ConnectionRecord) {
+	w.t.Helper()
+	w.broker.mu.Lock()
 	w.broker.records[id] = rec
 	w.broker.mu.Unlock()
 	obj, err := brokerlocal.Marshal(rec)
@@ -324,6 +328,9 @@ func TestRefreshStepUpStatement(t *testing.T) {
 			t.Fatalf("the new slot %s's %s isn't shown with its slot: %q", gone, u, lines)
 		}
 	}
+	if mentions(lines, "must be entered again") { // new paths and an empty slot only, no new server
+		t.Fatalf("asks for a credential again: %q", lines)
+	}
 	if !mentions(lines, "new credential slot", strconv.Quote(gone)) {
 		t.Fatalf("the new slot isn't shown: %q", lines)
 	}
@@ -333,6 +340,17 @@ func TestRefreshStepUpStatement(t *testing.T) {
 				t.Fatalf("scope %s isn't shown: %q", sc, lines)
 			}
 		}
+	}
+
+	// A server the default slot didn't have ends the use of a pasted token there: the screen says so and names it.
+	old := w.broker.records[c.Id]
+	old.Fence = maps.Clone(old.Fence)
+	old.Fence["default"] = slices.DeleteFunc(slices.Clone(old.Fence["default"]), func(e brokerlocal.FenceEntry) bool { return e.Host == "mcp.atlassian.com" })
+	w.setRecord(c.Id, old)
+	pl = w.refreshPlan(c.Id)
+	if lines, err = w.refreshDetails(c.Id, planBody(pl.Plan)); err != nil ||
+		!mentions(lines, strconv.Quote("default"), "must be entered again", "https://mcp.atlassian.com") {
+		t.Fatalf("a new server: %q, %v", lines, err)
 	}
 
 	// Bound to the plan: another digest, or none, gets no screen at all.

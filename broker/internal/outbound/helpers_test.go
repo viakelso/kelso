@@ -5,8 +5,10 @@ import (
 	"net/http"
 
 	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/tunnelwire"
 )
 
@@ -34,4 +36,10 @@ func code(err error) string {
 func sent(err error) bool {
 	var oe *verify.OutboundError
 	return errors.As(err, &oe) && oe.Sent
+}
+
+// typed is a token typed for the servers of rec, not stored yet.
+func typed(rec brokerlocal.ConnectionRecord, m *state.Manifest, token []byte) store.Credential {
+	return store.Credential{Kind: store.KindToken, Slot: brokerlocal.SlotDefault, Secret: store.NewSecret(token),
+		Servers: rec.Servers(brokerlocal.SlotDefault, manifest.InjectHosts(m.Manifest, rec.Config))}
 }

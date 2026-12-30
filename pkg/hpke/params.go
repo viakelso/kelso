@@ -19,21 +19,23 @@ const InfoTag = "kelso-seal-v1"
 
 // Info returns the HPKE info for a sealed credential:
 //
-//	info = "kelso-seal-v1" ‖ frame(ten) ‖ frame(brk) ‖ frame(con) ‖ frame(slot)
+//	info = "kelso-seal-v1" ‖ frame(ten) ‖ frame(brk) ‖ frame(con) ‖ frame(slot) ‖ frame(line) for each destination line
 //	frame(x) = uint32_be(len(x)) ‖ x
 //
-// A blob sealed for one workspace, broker, connection or slot fails to open under any other. The broker computes Info
-// from the ChangeProposal (connection_id, slot) and its own workspace and broker id, and refuses a mismatch
-// (seal_mismatch).
-func Info(wsp, brk, con, slot string) []byte {
+// A blob sealed for one workspace, broker, connection, slot or destination fails to open under any other. The broker
+// computes Info from the ChangeProposal (connection_id, slot), its own workspace and broker id and its own record's
+// destination (brokerlocal.ConnectionRecord.Destination), and refuses a mismatch (seal_mismatch). A credential always
+// has a destination; only a blob that goes to no service (a keyring export) has none.
+func Info(wsp, brk, con, slot string, destination ...string) []byte {
+	frames := append([]string{wsp, brk, con, slot}, destination...)
 	n := len(InfoTag)
-	for _, s := range [...]string{wsp, brk, con, slot} {
+	for _, s := range frames {
 		n += 4 + len(s)
 	}
 	b := make([]byte, 0, n)
 	b = append(b, InfoTag...)
-	for _, s := range [...]string{wsp, brk, con, slot} {
-		b = binary.BigEndian.AppendUint32(b, uint32(len(s))) //nolint:gosec // ids are short; len fits in uint32
+	for _, s := range frames {
+		b = binary.BigEndian.AppendUint32(b, uint32(len(s))) //nolint:gosec // ids, hosts and paths are short; len fits in uint32
 		b = append(b, s...)
 	}
 	return b

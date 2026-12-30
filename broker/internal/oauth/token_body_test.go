@@ -43,7 +43,7 @@ func TestTokenBody(t *testing.T) {
 	}
 	send := func(o manifest.OAuth) error {
 		o.TokenURL = srv.URL + o.TokenURL
-		_, err := m.tokenRequest(context.Background(), rec, &o, fixed, app{id: "id", secret: []byte("sec")}, form())
+		_, err := m.tokenRequest(context.Background(), rec, &o, fixed, testApp("id", []byte("sec")), form())
 		return err
 	}
 	for _, tc := range []struct {

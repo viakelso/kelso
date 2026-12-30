@@ -125,7 +125,7 @@ func (m *Manager) Prepare(ctx context.Context, con, slot string) (store.Credenti
 		return cur, nil
 	}
 	seen := cur.Version
-	clear(cur.Secret)
+	cur.Secret.Clear()
 	return m.Refresh(ctx, con, slot, seen)
 }
 
@@ -135,7 +135,7 @@ func (m *Manager) expiring(c store.Credential) bool {
 	if c.ExpiresAt.IsZero() || m.c.Now().Add(RefreshSkew).Before(c.ExpiresAt) {
 		return false
 	}
-	t, err := DecodeTokens(c.Secret)
+	t, err := DecodeTokens(c.SecretUnsent())
 	if err != nil {
 		return false
 	}
@@ -163,12 +163,12 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 			got, err := st.CommitRenewed(ctx, *f.pending, f.pendingBase, f.pendingOf)
 			switch {
 			case err == nil:
-				clear(f.pending.Secret)
+				f.pending.Secret.Clear()
 				f.pending = nil
-				clear(cur.Secret)
+				cur.Secret.Clear()
 				return got, nil
 			case !errors.Is(err, store.ErrVersionConflict):
-				clear(cur.Secret)
+				cur.Secret.Clear()
 				return store.Credential{}, ErrCommit
 			}
 			// Someone else stored a credential meanwhile: theirs wins.
@@ -177,26 +177,26 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 				return store.Credential{}, ErrStore
 			}
 		}
-		clear(f.pending.Secret)
+		f.pending.Secret.Clear()
 		f.pending = nil
 	}
 	if cur.Version != seen {
 		return cur, nil
 	}
 	if cur.Kind != store.KindOAuth2 {
-		clear(cur.Secret)
+		cur.Secret.Clear()
 		return store.Credential{}, ErrNoRefresh
 	}
 	if m.stillRefused(f, con, cur.Fingerprint) {
-		clear(cur.Secret)
+		cur.Secret.Clear()
 		return store.Credential{}, f.refusedErr
 	}
 	if f.lost > 0 && f.lostCred == cur.Fingerprint && m.c.Now().Before(f.retryAt) {
-		clear(cur.Secret)
+		cur.Secret.Clear()
 		return store.Credential{}, ErrTransport
 	}
-	old, err := DecodeTokens(cur.Secret)
-	clear(cur.Secret)
+	old, err := DecodeTokens(cur.SecretUnsent())
+	cur.Secret.Clear()
 	if err != nil {
 		return store.Credential{}, ErrStore
 	}
@@ -237,7 +237,7 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 	if scopes == nil {
 		scopes = cur.Scopes
 	}
-	nc := store.Credential{Connection: con, Slot: slot, Kind: store.KindOAuth2, Secret: secret, ExpiresAt: is.expires,
+	nc := store.Credential{Connection: con, Slot: slot, Kind: store.KindOAuth2, Secret: store.NewSecret(secret), ExpiresAt: is.expires,
 		Scopes: scopes, ClientID: cur.ClientID}
 	got, err := st.CommitRenewed(ctx, nc, cur.Version, cur.Fingerprint)
 	switch {
@@ -280,10 +280,10 @@ func (m *Manager) renew(ctx context.Context, con, slot string, old Tokens) (issu
 	if o.RefreshRedirectURI && old.Redirect != "" {
 		form.Set("redirect_uri", old.Redirect)
 	}
-	a, err := m.app(ctx, con)
+	a, err := m.app(ctx, rec)
 	if err != nil {
 		return issued{}, err
 	}
-	defer clear(a.secret)
+	defer a.cred.Secret.Clear()
 	return m.tokenRequest(ctx, rec, o, mf.Manifest.Headers, a, form)
 }

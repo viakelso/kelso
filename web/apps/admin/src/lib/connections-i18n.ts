@@ -55,6 +55,7 @@ const en = {
   health: {
     codes: {
       change_required: "no credential is stored in the slot yet",
+      credential_moved: "the connection now goes to a server its credential wasn't entered for: check the server, then enter the credential again",
       account_mismatch: "the credential belongs to another account than the one this connection is pinned to",
       account_probe_failed: "the service did not answer the account check: the token may be revoked or expired, or lack the scope the check needs",
       endpoint_unreachable: "the broker couldn't connect to the connection's server (no address, connection refused or no answer): check the host, the port and the broker host's network",
@@ -123,6 +124,7 @@ const en = {
     submit: "Adopt with passkey",
     stepUp: "Adopt a connection created at the broker",
   },
+  sealedFor: { only: "The broker takes this only for:", files: "For files it also sends it to:", loading: "Checking where the connection sends it…" },
   fields: { label: "Label", sharedOrPersonal: "Shared or personal", connection: "Connection", connector: "Connector", slot: "Slot", sealedTo: "Sealed to broker", from: "From", to: "To", signIn: "Sign-in", clientId: "Client ID" },
   app: {
     uses: "The sign-in uses the OAuth app with client ID",

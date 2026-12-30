@@ -313,7 +313,7 @@ func (t *Transport) idleOnce(ctx context.Context, c IdleConfig, f IdleFolder, ch
 	if err != nil {
 		return err
 	}
-	defer clear(cred.Secret)
+	defer cred.Secret.Clear()
 	if !p.tryIdle() {
 		return errNoSession
 	}
@@ -327,7 +327,7 @@ func (t *Transport) idleOnce(ctx context.Context, c IdleConfig, f IdleFolder, ch
 			}
 		}
 	}}
-	cl, err := t.openIMAPWith(ctx, ep, login, cred.Secret, h)
+	cl, err := t.openIMAPWith(ctx, ep, login, cred, h)
 	if err != nil {
 		return err
 	}
@@ -376,7 +376,7 @@ func (t *Transport) idleOnce(ctx context.Context, c IdleConfig, f IdleFolder, ch
 				// A changed credential, server or setting (or a disabled connection) that no verb has read yet ends
 				// the session within a minute, not at the next renewal; reading it here replaces the pool.
 				q, _, _, _, _, qc, err := t.idlePool(ctx, c, f)
-				clear(qc.Secret)
+				qc.Secret.Clear()
 				if err == nil && q == p {
 					continue
 				}
@@ -412,7 +412,7 @@ func (t *Transport) idleOnce(ctx context.Context, c IdleConfig, f IdleFolder, ch
 		}
 		// A changed credential, server or setting makes another pool: reconnect with it.
 		q, m2, rec2, _, _, qc, err := t.idlePool(ctx, c, f)
-		clear(qc.Secret)
+		qc.Secret.Clear()
 		if err != nil || q != p {
 			return errors.New("mail: the connection changed")
 		}

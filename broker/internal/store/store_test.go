@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -66,11 +67,11 @@ func TestCredentialRoundTripAndAADBinding(t *testing.T) {
 	s, _ := open(t)
 	secret := canary.GitHubPAT("store-roundtrip")
 	got, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "default", Kind: store.KindToken,
-		Secret: []byte(secret), Scopes: []string{"repo"}}, 0)
+		Secret: store.NewSecret([]byte(secret)), Scopes: []string{"repo"}}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got.Secret) != secret || got.Version != 1 {
+	if string(got.SecretUnsent()) != secret || got.Version != 1 {
 		t.Fatalf("read back %v", got)
 	}
 	// The row moved to another connection, slot or kind does not open (AAD binds them).
@@ -101,7 +102,8 @@ func TestTamperedCredentialDoesNotOpen(t *testing.T) {
 	ctx := context.Background()
 	s, _ := open(t)
 	if _, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "default", Kind: store.KindToken,
-		Secret: []byte(canary.New("tamper")), ExpiresAt: time.Unix(1900000000, 0), Scopes: []string{"repo"}}, 0); err != nil {
+		Secret: store.NewSecret([]byte(canary.New("tamper"))), ExpiresAt: time.Unix(1900000000, 0), Scopes: []string{"repo"},
+		Servers: []string{"https://api.github.com"}}, 0); err != nil {
 		t.Fatal(err)
 	}
 	var raw []byte
@@ -120,8 +122,8 @@ func TestTamperedCredentialDoesNotOpen(t *testing.T) {
 		// everything the broker acts on must be unchanged. Any change to the ciphertext, the wrapped key, the key
 		// reference or an AAD field must fail.
 		c, err := s.Credential(ctx, con1, "default")
-		if err == nil && (!bytes.Equal(c.Secret, want.Secret) || c.Version != want.Version || c.Kind != want.Kind ||
-			!c.ExpiresAt.Equal(want.ExpiresAt) || c.ClientID != want.ClientID || len(c.Scopes) != len(want.Scopes)) {
+		if err == nil && (!bytes.Equal(c.SecretUnsent(), want.SecretUnsent()) || c.Version != want.Version || c.Kind != want.Kind ||
+			!c.ExpiresAt.Equal(want.ExpiresAt) || c.ClientID != want.ClientID || len(c.Scopes) != len(want.Scopes) || !slices.Equal(c.Servers, want.Servers)) {
 			t.Fatalf("byte %d flipped and the credential opened with other content", i)
 		}
 	}
@@ -131,35 +133,35 @@ func TestCommitRotatedBeforeUse(t *testing.T) {
 	ctx := context.Background()
 	s, _ := open(t)
 	first := []byte(canary.Refresh("r1"))
-	if _, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "oauth", Kind: store.KindOAuth2, Secret: first}, 0); err != nil {
+	if _, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "oauth", Kind: store.KindOAuth2, Secret: store.NewSecret(first)}, 0); err != nil {
 		t.Fatal(err)
 	}
 	second := []byte(canary.Refresh("r2"))
 	exp := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
-	used, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "oauth", Kind: store.KindOAuth2, Secret: second, ExpiresAt: exp}, 1)
+	used, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "oauth", Kind: store.KindOAuth2, Secret: store.NewSecret(second), ExpiresAt: exp}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(used.Secret, second) || used.Version != 2 || !used.ExpiresAt.Equal(exp) {
+	if !bytes.Equal(used.SecretUnsent(), second) || used.Version != 2 || !used.ExpiresAt.Equal(exp) {
 		t.Fatalf("used %v", used)
 	}
 	// A concurrent refresh that read version 1 lost the race.
-	_, err = s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "oauth", Kind: store.KindOAuth2, Secret: []byte(canary.Refresh("r3"))}, 1)
+	_, err = s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "oauth", Kind: store.KindOAuth2, Secret: store.NewSecret([]byte(canary.Refresh("r3")))}, 1)
 	if !errors.Is(err, store.ErrVersionConflict) {
 		t.Fatalf("stale writer: %v", err)
 	}
 	cur, err := s.Credential(ctx, con1, "oauth")
-	if err != nil || cur.Version != 2 || !bytes.Equal(cur.Secret, second) {
+	if err != nil || cur.Version != 2 || !bytes.Equal(cur.SecretUnsent(), second) {
 		t.Fatalf("stored after the lost race: %v %v", cur, err)
 	}
 	// A failing write (the store closed under it) returns nothing to use, and the stored value stays.
 	s2, dir := open(t)
-	if _, err := s2.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "oauth", Kind: store.KindOAuth2, Secret: first}, 0); err != nil {
+	if _, err := s2.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "oauth", Kind: store.KindOAuth2, Secret: store.NewSecret(first)}, 0); err != nil {
 		t.Fatal(err)
 	}
 	_ = s2.Close()
-	got, err := s2.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "oauth", Kind: store.KindOAuth2, Secret: second}, 1)
-	if err == nil || got.Secret != nil {
+	got, err := s2.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "oauth", Kind: store.KindOAuth2, Secret: store.NewSecret(second)}, 1)
+	if err == nil || got.SecretUnsent() != nil {
 		t.Fatalf("closed store committed: %v", err)
 	}
 	s3, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: keyring(t, dir), Workspace: workspace, BrokerGroup: group})
@@ -175,7 +177,7 @@ func TestCommitRotatedBeforeUse(t *testing.T) {
 func TestConcurrentCommitsOnlyOneWins(t *testing.T) {
 	ctx := context.Background()
 	s, _ := open(t)
-	if _, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "oauth", Kind: store.KindOAuth2, Secret: []byte(canary.Refresh("base"))}, 0); err != nil {
+	if _, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "oauth", Kind: store.KindOAuth2, Secret: store.NewSecret([]byte(canary.Refresh("base")))}, 0); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -184,7 +186,7 @@ func TestConcurrentCommitsOnlyOneWins(t *testing.T) {
 	for i := range 8 {
 		wg.Go(func() {
 			_, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "oauth", Kind: store.KindOAuth2,
-				Secret: []byte(canary.Refresh(string(rune('a' + i))))}, 1)
+				Secret: store.NewSecret([]byte(canary.Refresh(string(rune('a' + i)))))}, 1)
 			if err == nil {
 				mu.Lock()
 				wins++
@@ -209,7 +211,7 @@ func TestStateFileIsPrivateAndHoldsNoPlaintext(t *testing.T) {
 		if i == 2 {
 			kind = store.KindApp
 		}
-		if _, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: []string{"default", "oauth", "app"}[i], Kind: kind, Secret: []byte(sec), ClientID: "client-id"}, 0); err != nil {
+		if _, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: []string{"default", "oauth", "app"}[i], Kind: kind, Secret: store.NewSecret([]byte(sec)), ClientID: "client-id"}, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -292,7 +294,7 @@ func TestRecordsIDsAndAccountIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "default", Kind: store.KindToken, Secret: []byte(canary.New("del"))}, 0); err != nil {
+	if _, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "default", Kind: store.KindToken, Secret: store.NewSecret([]byte(canary.New("del")))}, 0); err != nil {
 		t.Fatal(err)
 	}
 	_ = s.View(func(tx *store.Tx) error {

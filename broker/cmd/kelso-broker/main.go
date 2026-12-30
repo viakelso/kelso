@@ -49,7 +49,6 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -373,40 +372,34 @@ func secretLabel(slot string) string {
 	return "Secret"
 }
 
-// secretAsk says what the slot of the connection holds and where to get it, from the connector's setup guide
-// (manifests.SecretPrompt), or "" when that is not known.
-func (e *env) secretAsk(ctx context.Context, dir, con, slot string) string {
-	resp, err := execute(ctx, dir, e.opts, "connection.list", struct{}{})
-	if err != nil || !resp.OK {
-		return ""
+// credentialTarget asks where the connection goes, before its secret is typed: the prompt shows it, and the secret is
+// stored only while that holds.
+func (e *env) credentialTarget(ctx context.Context, dir, con string) (credentialTargetJSON, error) {
+	var out credentialTargetJSON
+	resp, err := execute(ctx, dir, e.opts, "credential.target", idArgs{ID: con})
+	if err != nil {
+		return out, err
 	}
-	var recs []recordJSON
-	if json.Unmarshal(resp.Result, &recs) != nil {
-		return ""
+	if !resp.OK {
+		return out, refusedError(resp)
 	}
-	i := slices.IndexFunc(recs, func(r recordJSON) bool { return r.ID == con })
-	if i < 0 {
-		return ""
-	}
-	ask := secretAskText(recs[i].ID, recs[i].Connector, int(recs[i].Major), slot)
-	if to := fenceText(recs[i].Fence[slot]); to != "" {
-		// Where the secret goes comes from this broker's own record, never from the gateway (26 Security analysis).
-		ask = strings.TrimSpace(ask + "\nThe broker sends it only to " + to + ".")
-	}
-	return ask
+	return out, json.Unmarshal(resp.Result, &out)
 }
 
-// fenceText lists a slot's fence entries as URLs, e.g. "https://jira.example.com/rest/api/2/".
-func fenceText(entries []fenceJSON) string {
-	var out []string
-	for _, f := range entries {
-		host := f.Host
-		if f.Port != nil {
-			host += ":" + strconv.Itoa(int(*f.Port))
+// secretAsk says what the slot of the connection holds and where to get it, from the connector's setup guide
+// (manifests.SecretPrompt), as far as that is known, and where the broker sends it.
+func secretAsk(rec recordJSON, destination []string, slot string) string {
+	ask := secretAskText(rec.ID, rec.Connector, int(rec.Major), slot)
+	// Where the secret goes comes from this broker's own record, never from the gateway (26 Security analysis).
+	servers, files := brokerlocal.DestinationServers(destination, slot)
+	if len(servers) > 0 {
+		ask += "\nThe broker sends it only to " + strings.Join(servers, " and ")
+		if len(files) > 0 {
+			ask += ", and also sends it to " + strings.Join(files, " and ") + " for files"
 		}
-		out = append(out, f.Scheme+"://"+host+f.PathPrefix)
+		ask = strings.TrimSpace(ask + ".")
 	}
-	return strings.Join(out, " and ")
+	return ask
 }
 
 // secretAskText is secretAsk's text for a connection of a connector.
@@ -703,7 +696,12 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 			}
 			return call("credential.set", in)
 		}
-		secret, err := readSecret(e, secretLabel(in.Slot), func() string { return e.secretAsk(ctx, dir, in.Connection, in.Slot) })
+		target, err := e.credentialTarget(ctx, dir, in.Connection)
+		if err != nil {
+			return err
+		}
+		in.Destination = target.Destination
+		secret, err := readSecret(e, secretLabel(in.Slot), func() string { return secretAsk(target.Record, target.Destination, in.Slot) })
 		if err != nil {
 			return err
 		}

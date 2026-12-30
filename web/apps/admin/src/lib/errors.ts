@@ -33,11 +33,12 @@ const messages: Record<string, string> = {
 const refusals: Record<string, string> = {
   request_mismatch: "the request doesn't match what the connection allows (for example a credential slot its connector doesn't have)",
   invalid_object: "the change is malformed for this connection (for example a credential slot its connector doesn't have)",
-  seal_mismatch: "the secret wasn't sealed to this broker's key; reload the page and try again",
+  seal_mismatch: "the broker didn't take the credential",
   account_mismatch: "the credential belongs to another account than the one the connection is pinned to",
   account_pinned_elsewhere: "that account is already connected on another connection of this broker",
   account_probe_failed: "the broker couldn't check the account with the service; check the token",
   endpoint_unreachable: "the broker couldn't connect to the connection's server, so the credential wasn't checked",
+  credential_moved: "the connection now goes to a server this credential wasn't entered for; check the server, then enter it again",
   change_required: "the broker holds no matching change; try again",
   local_only: "this is done only on the broker host",
   app_secret_local_only: "the OAuth app secret is set only on the broker host",
@@ -65,11 +66,11 @@ export function describe(e: unknown): string {
     const said = (e.code === "conflict" || e.code === "transient") && e.problem?.detail ? `${e.problem.detail.charAt(0).toUpperCase()}${e.problem.detail.slice(1).replace(/\.?$/, ".")}` : undefined;
     const base = said ?? messages[e.code] ?? e.problem?.title ?? `The gateway answered ${e.status}.`;
     const refusal = e.problem?.refusal;
-    // A server the broker couldn't reach: the broker's detail already says which and how, so it is the explanation,
+    // A server the broker couldn't reach, or one the credential wasn't entered for: the broker's detail already says which and how, so it is the explanation,
     // and the code is named once. A credential action's detail starts "The broker could not reach"; a mail op's says
     // nothing was sent.
     const d = e.problem?.detail;
-    if (refusal === "endpoint_unreachable" && e.code === "broker_refused" && d && d !== refusal) {
+    if ((refusal === "endpoint_unreachable" || refusal === "credential_moved") && e.code === "broker_refused" && d && d !== refusal) {
       const check = d.startsWith("The broker could not reach ") ? " The credential wasn't checked." : "";
       return `${base.replace(/\.$/, "")} (${refusal}): ${d.charAt(0).toLowerCase()}${d.slice(1).replace(/\.$/, "")}.${check}`;
     }

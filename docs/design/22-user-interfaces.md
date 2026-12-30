@@ -389,8 +389,9 @@ These are tested and release-blocking:
   commands, each with a copy button, and what the person sees once it worked. Links come from the admin bundle's
   copy of the guides, never from the gateway's string.
 - **Write-only secret fields:** they are never filled from a read. Their value is kept out of component state, URLs,
-  drafts and storage. It is sealed with HPKE to the target broker's key in the browser, cleared on submit and on
-  unmount, and sent once. A canary test plants known secrets through every write route and asserts they never appear
+  drafts and storage. It is sealed with HPKE to the target broker's key in the browser, for the servers the form shows
+  ([06](06-broker-protocol-and-grants.md#a-credential-is-for-one-destination)), cleared on submit, on unmount and when
+  those servers change, and sent once. A canary test plants known secrets through every write route and asserts they never appear
   in responses, logs, rendered pages or browser storage, raw or encoded.
 - **Step-up dialog:** the admin shows its own dialog with the summary of the exact change before the OS passkey
   prompt. The gateway logs that summary with the step-up ([12](12-audit-log.md)). The OS prompt names only the site,

@@ -60,7 +60,7 @@ func TestProbeDoesNotHoldStateLock(t *testing.T) {
 		t.Fatalf("slow commit: %v", err)
 	}
 	c, err := e.store.Credential(ctx, conA, "default")
-	if err != nil || string(c.Secret) != a2 || c.Version != 1 {
+	if err != nil || string(c.SecretUnsent()) != a2 || c.Version != 1 {
 		t.Fatalf("credential %v %v", c, err)
 	}
 }

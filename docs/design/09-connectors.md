@@ -1228,7 +1228,8 @@ by an owner: the web admin's connection page (Connector updates), `kelso connect
   fence entries and slots the refresh adds or drops, and the OAuth scopes the connector asks for now. The fence is
   compared slot by slot: a URL one slot's credential already reached is still added for another slot's credential
   (`added` lists every URL some slot newly reaches). The plan carries `plan`, a digest of the record now, the record
-  proposed, both versions and the scopes. A connection whose fence and slots are already the current version's (made
+  proposed, both versions and the scopes. A new server ends the use of a pasted credential until it is entered again
+  ([06](06-broker-protocol-and-grants.md#a-credential-is-for-one-destination)). A connection whose fence and slots are already the current version's (made
   under a version that had them) but whose recorded version is older isn't `up_to_date`: its refresh only records
   the version (`added`, `removed` and `slots_added` empty), which `sign_in_again` reads, and the CLI says "records
   the version only". A listing of plans tells the three apart by `up_to_date`, then by whether those lists are

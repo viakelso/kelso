@@ -449,6 +449,12 @@ func runCredentialPut(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return clierr.New("broker_mismatch", clierr.ExitDenied, err.Error(), "do not put credentials through this gateway until the broker is checked")
 	}
+	// Shown before the secret is typed: the blob is sealed for these servers, and the broker refuses it for any other.
+	to := strings.Join(verified.Servers(slot), " and ")
+	if files := verified.FileServers(slot); len(files) > 0 {
+		to += ", and also sends it to " + strings.Join(files, " and ") + " for files"
+	}
+	inv.note("Connection %s sends this credential only to %s.", conn, to)
 	secret, err := inv.readSecret(ctx, "credential", "Credential (input hidden): ")
 	if err != nil {
 		return err

@@ -21,7 +21,7 @@ export const pageLang = (): Lang => langOf(typeof navigator === "undefined" ? []
 export type ConnState = "reconnect" | "attention" | "shared_person" | "broker_offline" | "needs_credential" | "pending" | "ready" | "disabled" | "removed";
 
 /** The check failures a new credential fixes: sign in again or paste a new token. */
-const credentialCodes = new Set(["account_probe_failed", "upstream_error", "change_required", "account_mismatch"]);
+const credentialCodes = new Set(["account_probe_failed", "upstream_error", "change_required", "account_mismatch", "credential_moved"]);
 
 export function connState(c: Pick<Connection, "status" | "health" | "health_code" | "account_label" | "health_checked_at" | "person_token_shared">): ConnState {
   if (c.status === "pending") return "pending";

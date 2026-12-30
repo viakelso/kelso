@@ -739,8 +739,10 @@ type ClientInterface interface {
 
 	// PutConnectionCredentialWithBody Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 	//
-	// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot
-	// (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant; it can't open it.
+	// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
+	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
+	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -755,8 +757,10 @@ type ClientInterface interface {
 
 	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 	//
-	// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot
-	// (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant; it can't open it.
+	// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
+	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
+	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -910,7 +914,7 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/admin/connections/{connection}/refresh (the `GetConnectionRefresh` operationId).
 	GetConnectionRefresh(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RefreshConnectionWithBody Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay.
+	// RefreshConnectionWithBody Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
 	//
 	// The gateway proposes the broker's record with the fence and slots the connector's current version derives
 	// from the connection's config (a REFRESH change); the broker derives them itself and refuses any other
@@ -928,7 +932,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/refresh (the `RefreshConnection` operationId).
 	RefreshConnectionWithBody(ctx context.Context, connection ConnectionPath, params *RefreshConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RefreshConnection Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay.
+	// RefreshConnection Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
 	//
 	// The gateway proposes the broker's record with the fence and slots the connector's current version derives
 	// from the connection's config (a REFRESH change); the broker derives them itself and refuses any other
@@ -4210,8 +4214,10 @@ func (c *Client) CheckConnection(ctx context.Context, connection ConnectionPath,
 
 // PutConnectionCredentialWithBody Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 //
-// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot
-// (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant; it can't open it.
+// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
+// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+// it can't open it. The broker opens it only while the connection has that destination: after a change of its
+// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -4236,8 +4242,10 @@ func (c *Client) PutConnectionCredentialWithBody(ctx context.Context, connection
 
 // PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 //
-// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot
-// (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant; it can't open it.
+// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
+// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+// it can't open it. The broker opens it only while the connection has that destination: after a change of its
+// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -4571,7 +4579,7 @@ func (c *Client) GetConnectionRefresh(ctx context.Context, connection Connection
 	return c.Client.Do(req)
 }
 
-// RefreshConnectionWithBody Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay.
+// RefreshConnectionWithBody Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
 //
 // The gateway proposes the broker's record with the fence and slots the connector's current version derives
 // from the connection's config (a REFRESH change); the broker derives them itself and refuses any other
@@ -4599,7 +4607,7 @@ func (c *Client) RefreshConnectionWithBody(ctx context.Context, connection Conne
 	return c.Client.Do(req)
 }
 
-// RefreshConnection Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay.
+// RefreshConnection Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
 //
 // The gateway proposes the broker's record with the fence and slots the connector's current version derives
 // from the connection's config (a REFRESH change); the broker derives them itself and refuses any other
@@ -19574,8 +19582,10 @@ type ClientWithResponsesInterface interface {
 
 	// PutConnectionCredentialWithBodyWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 	//
-	// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot
-	// (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant; it can't open it.
+	// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
+	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
+	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -19590,8 +19600,10 @@ type ClientWithResponsesInterface interface {
 
 	// PutConnectionCredentialWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 	//
-	// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot
-	// (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant; it can't open it.
+	// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
+	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
+	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -19755,7 +19767,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/admin/connections/{connection}/refresh (the `GetConnectionRefresh` operationId).
 	GetConnectionRefreshWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*GetConnectionRefreshResponse, error)
 
-	// RefreshConnectionWithBodyWithResponse Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay.
+	// RefreshConnectionWithBodyWithResponse Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
 	//
 	// The gateway proposes the broker's record with the fence and slots the connector's current version derives
 	// from the connection's config (a REFRESH change); the broker derives them itself and refuses any other
@@ -19773,7 +19785,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/refresh (the `RefreshConnection` operationId).
 	RefreshConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *RefreshConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RefreshConnectionResponse, error)
 
-	// RefreshConnectionWithResponse Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay.
+	// RefreshConnectionWithResponse Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
 	//
 	// The gateway proposes the broker's record with the fence and slots the connector's current version derives
 	// from the connection's config (a REFRESH change); the broker derives them itself and refuses any other
@@ -33031,8 +33043,10 @@ func (c *ClientWithResponses) CheckConnectionWithResponse(ctx context.Context, c
 
 // PutConnectionCredentialWithBodyWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 //
-// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot
-// (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant; it can't open it.
+// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
+// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+// it can't open it. The broker opens it only while the connection has that destination: after a change of its
+// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -33053,8 +33067,10 @@ func (c *ClientWithResponses) PutConnectionCredentialWithBodyWithResponse(ctx co
 
 // PutConnectionCredentialWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 //
-// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot
-// (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant; it can't open it.
+// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
+// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+// it can't open it. The broker opens it only while the connection has that destination: after a change of its
+// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -33326,7 +33342,7 @@ func (c *ClientWithResponses) GetConnectionRefreshWithResponse(ctx context.Conte
 	return ParseGetConnectionRefreshResponse(rsp)
 }
 
-// RefreshConnectionWithBodyWithResponse Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay.
+// RefreshConnectionWithBodyWithResponse Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
 //
 // The gateway proposes the broker's record with the fence and slots the connector's current version derives
 // from the connection's config (a REFRESH change); the broker derives them itself and refuses any other
@@ -33350,7 +33366,7 @@ func (c *ClientWithResponses) RefreshConnectionWithBodyWithResponse(ctx context.
 	return ParseRefreshConnectionResponse(rsp)
 }
 
-// RefreshConnectionWithResponse Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay.
+// RefreshConnectionWithResponse Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
 //
 // The gateway proposes the broker's record with the fence and slots the connector's current version derives
 // from the connection's config (a REFRESH change); the broker derives them itself and refuses any other

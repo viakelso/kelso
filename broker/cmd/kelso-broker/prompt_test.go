@@ -25,15 +25,28 @@ func TestSecretAskSaysWhatAndWhere(t *testing.T) {
 	}
 }
 
-// The prompt names where the secret will be sent, from the broker's own record.
-func TestFenceText(t *testing.T) {
-	port := uint16(8443)
-	got := fenceText([]fenceJSON{{Scheme: "https", Host: "jira.example.com", PathPrefix: "/rest/api/2/"},
-		{Scheme: "https", Host: "auth.example.com", Port: &port, PathPrefix: "/token"}})
-	if got != "https://jira.example.com/rest/api/2/ and https://auth.example.com:8443/token" {
-		t.Errorf("fenceText = %q", got)
+// The prompt names where the secret will be sent, from the broker's own record: the slot's servers, apart from them the
+// file hosts that get it too, and for an app's secret the token endpoint.
+func TestSecretAskNamesTheServers(t *testing.T) {
+	destination := []string{
+		"config host=jira.example.com",
+		"connector unknown 1",
+		"fence default https://auth.example.com:8443/token",
+		"fence default https://jira.example.com/rest/api/2/",
+		"fence oauth https://login.example.com/token",
+		"files default https://files.example.com/",
 	}
-	if fenceText(nil) != "" {
-		t.Error("no entries")
+	rec := recordJSON{ID: "con_x", Connector: "unknown", Major: 1}
+	for slot, want := range map[string]string{
+		"default": "The broker sends it only to https://auth.example.com:8443/token and https://jira.example.com/rest/api/2/, " +
+			"and also sends it to https://files.example.com/ for files.",
+		"app": "The broker sends it only to https://login.example.com/token.",
+	} {
+		if got := secretAsk(rec, destination, slot); got != want {
+			t.Errorf("%s: %q, want %q", slot, got, want)
+		}
+	}
+	if got := secretAsk(rec, nil, "default"); got != "" {
+		t.Errorf("no servers: %q", got)
 	}
 }
