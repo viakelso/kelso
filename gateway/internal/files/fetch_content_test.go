@@ -17,6 +17,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/files"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/policy"
+	"viakelso.com/kelso/gateway/internal/store"
 )
 
 // noScreen is the screener of fetches that carry only binary content.
@@ -44,7 +45,8 @@ func (e *fetchEnv) real(t *testing.T, filesSection string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dl, err := files.NewDeliverer(files.DelivererConfig{Screen: noScreen{}, Taints: e.taints, Budget: files.NewBudget(0)})
+	dl, err := files.NewDeliverer(files.DelivererConfig{Screen: noScreen{}, Taints: e.taints, Budget: files.NewBudget(0),
+		Tx: func(_ context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -27,6 +27,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/files"
 	"viakelso.com/kelso/gateway/internal/opruntime"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
@@ -177,6 +178,10 @@ func (t *taints) RaiseRead(_ context.Context, _ core.Principal, _ core.SessionID
 	if rank(v) > rank(t.cur) {
 		t.cur = v
 	}
+	return nil
+}
+
+func (t *taints) Record(context.Context, *store.Queries, core.WorkspaceID, core.OwnerKey, []core.Ref, core.Taint) error {
 	return nil
 }
 

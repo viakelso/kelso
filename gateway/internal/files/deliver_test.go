@@ -46,7 +46,9 @@ func (fileMap) FieldMap(context.Context, core.WorkspaceID, core.OpDef) (*manifes
 type tracker struct {
 	*fakes.Taints
 	failRaise bool
-	reader    core.SessionID // what the principal's reads raise, when not its own session
+	// failRecord fails the record that the file's taint is found by when an agent is handed the file.
+	failRecord bool
+	reader     core.SessionID // what the principal's reads raise, when not its own session
 }
 
 func (t *tracker) RaiseRead(ctx context.Context, p core.Principal, s core.SessionID, l core.Taint) error {
@@ -64,6 +66,13 @@ func (t *tracker) Observe(ctx context.Context, p core.Principal, s core.SessionI
 		}
 	}
 	return l, nil
+}
+
+func (t *tracker) Record(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, o core.OwnerKey, refs []core.Ref, l core.Taint) error {
+	if t.failRecord {
+		return errors.New("store down")
+	}
+	return t.Taints.Record(ctx, q, wsp, o, refs, l)
 }
 
 func (t *tracker) RaiseTo(ctx context.Context, wsp core.WorkspaceID, s core.SessionID, l core.Taint) error {
@@ -439,13 +448,34 @@ func TestDeliverTransferFailures(t *testing.T) {
 	}
 }
 
-// A failed commit sends nothing, not even a header.
+// A failed commit sends nothing, not even a header: neither when the session can't be raised nor when the taint can't
+// be recorded, since an agent that is handed the file would then start without it.
 func TestDeliverCommitFails(t *testing.T) {
-	e := newDelivEnv(t, false)
-	e.taints.failRaise = true
-	w, _, err := e.send(t, "image/png", []byte("\x89PNG\r\n\x1a\nabc"))
-	if err == nil || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {
-		t.Fatalf("%v %d %v", err, w.Body.Len(), w.Header())
+	body := []byte("\x89PNG\r\n\x1a\nabc")
+	for name, fail := range map[string]func(*tracker){
+		"raise":  func(tr *tracker) { tr.failRaise = true },
+		"record": func(tr *tracker) { tr.failRecord = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newDelivEnv(t, false)
+			fail(e.taints)
+			w, _, err := e.send(t, "image/png", body)
+			if err == nil || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {
+				t.Fatalf("%v %d %v", err, w.Body.Len(), w.Header())
+			}
+			d := e.delivery(t, "image/png", fakes.NewFileSource(body), int64(len(body)), body)
+			if b, _, err := e.d.Blob(context.Background(), d, 8<<20); err == nil || len(b) != 0 {
+				t.Fatalf("blob: %v, %d bytes", err, len(b))
+			}
+		})
+	}
+}
+
+// A deliverer that could not record what it delivers is refused at the start, not found out by a clean agent.
+func TestDelivererNeedsItsRecord(t *testing.T) {
+	if _, err := files.NewDeliverer(files.DelivererConfig{Screen: noScreen{}, Taints: &fakes.Taints{},
+		Budget: files.NewBudget(0)}); err == nil {
+		t.Fatal("a deliverer without Tx was accepted")
 	}
 }
 
