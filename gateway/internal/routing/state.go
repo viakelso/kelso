@@ -285,7 +285,7 @@ func (s *State) brokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 				continue
 			}
 			errs = append(errs, s.auditCeiling(ctx, q, wsp, brk, rec, prev, label, c.GetStatus()))
-			errs = append(errs, accountLabel(ctx, q, wsp, rec, c, now))
+			errs = append(errs, accountLabel(ctx, q, wsp, rec, run, c, now))
 		}
 		for _, con := range slices.Sorted(maps.Keys(kept)) {
 			errs = append(errs, q.ConnectionStopNoted(ctx, string(wsp), con),
@@ -669,14 +669,15 @@ func reported(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk c
 // account. The label and context are never matched or authorized on; the kind chooses accounts for an op's actors.
 // The admin mark (a Mattermost system admin's token) is the probe's answer as it is now: a warning, never a refusal.
 func accountLabel(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, rec brokerlocal.ConnectionRecord,
-	c *brokerv1.ChangeOutcome, now time.Time) error {
+	run int64, c *brokerv1.ChangeOutcome, now time.Time) error {
 	label, kind, context := view.OptionalIdentity(c.GetAccountLabel()), view.AccountKind(c.GetAccountKind()),
 		view.OptionalIdentity(c.GetAccountContext())
-	if label == nil && kind == nil && context == nil && !c.GetAccountAdmin() || rec.Account == "" {
+	actsAs := optional(c.GetAccountActsAs())
+	if label == nil && kind == nil && context == nil && actsAs == nil && !c.GetAccountAdmin() || rec.Account == "" {
 		return nil
 	}
 	return q.ConnectionSetAccountLabel(ctx, store.ConnectionSetAccountLabelParams{AccountLabel: label,
-		AccountKind: kind, AccountContext: context, AccountAdmin: c.GetAccountAdmin(), Now: now, WorkspaceID: string(wsp), ID: rec.ID, AccountID: rec.Account})
+		AccountKind: kind, AccountContext: context, AccountActsAs: actsAs, Run: run, Revision: c.GetCredentialRevision(), AccountAdmin: c.GetAccountAdmin(), Now: now, WorkspaceID: string(wsp), ID: rec.ID, AccountID: rec.Account})
 }
 
 // adoptable records a connection the local operator created as pending; a record the gateway already knows is

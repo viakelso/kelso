@@ -174,9 +174,15 @@ type Account struct {
 	Probe Probe      `json:"probe"`
 	OK    *Predicate `json:"ok,omitempty"` // success predicate in addition to a 2xx status
 	ID    Pointers   `json:"id"`           // JSON pointer(s); joined with ":" when several
-	Label string     `json:"label,omitempty"`
-	Alt   *AltProbe  `json:"alt,omitempty"`   // second probe, e.g. Gmail send-only via OIDC userinfo
-	Lower bool       `json:"lower,omitempty"` // lower-case the account id (Gmail addresses)
+	// StableID is a better id than ID, for a service whose ID can change while the account stays the same: the pin where
+	// the answer has all of these pointers, ID where it doesn't. A pin made with ID moves to it once (06 Identity probe).
+	StableID Pointers `json:"stable_id,omitempty"`
+	// ActsAs is a JSON pointer to the id the service's own answers use for the account, where the account id is another
+	// one: Notion names an integration's bot as the author of its writes.
+	ActsAs string    `json:"acts_as,omitempty"`
+	Label  string    `json:"label,omitempty"`
+	Alt    *AltProbe `json:"alt,omitempty"`   // second probe, e.g. Gmail send-only via OIDC userinfo
+	Lower  bool      `json:"lower,omitempty"` // lower-case the account id (Gmail addresses)
 	// PerServer says whether two servers of the service can give the same id to different accounts, so that it takes the
 	// server to tell them apart (AccountHost). A connector whose fence takes config, for a service people host themselves,
 	// says true or false; false when the id names the server already.

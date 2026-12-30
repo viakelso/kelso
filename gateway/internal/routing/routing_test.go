@@ -246,6 +246,48 @@ func TestAccountLabelOfALocalCredential(t *testing.T) {
 	}
 }
 
+// TestActsAsOfALocalCredential: after a sign-in on the broker's host only the report says which id the service's answers use
+// for the account. Without it the gateway takes kelso's own writes for somebody else's. Another account drops it.
+func TestActsAsOfALocalCredential(t *testing.T) {
+	w := newWorld(t)
+	brk, con := w.broker(), ids.New(ids.PrefixConnection)
+	st := routing.NewState(w.st.WithWorkspace, nil)
+	for _, step := range []struct {
+		status, account, actsAs string
+		run, revision           int64
+		want                    string
+	}{
+		{"applied_locally", "space:person", "bot", 1, 5, "bot"},
+		{"applied", "space:person", "", 1, 6, "bot"},
+		{"applied", "space:person", "bot-2", 1, 7, "bot-2"}, // the same person with another integration
+		{"applied", "space:person", "bot", 1, 5, "bot-2"},   // late
+		{"applied", "space:person", "bot-3", 2, 1, "bot-3"}, // the broker was restored from a backup
+		{"applied", "space:person", "bot-2", 1, 7, "bot-3"},
+		{"applied", "space:other", "", 2, 2, ""},
+		{"applied", "space:person", "bot-2", 1, 7, ""}, // late, though the account is this one again
+	} {
+		if _, err := st.BrokerState(w.ctx, w.wsp, brk, step.run, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+			Status: step.status, Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con, Object: recordOf(t, con, step.account),
+			AccountActsAs: step.actsAs, CredentialRevision: step.revision}}}); err != nil {
+			t.Fatal(err)
+		}
+		w.q(func(q *store.Queries) error {
+			rows, err := q.ConnectionGet(w.ctx, string(w.wsp), con)
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("%d connections, %v", len(rows), err)
+			}
+			got := ""
+			if rows[0].AccountActsAs != nil {
+				got = *rows[0].AccountActsAs
+			}
+			if got != step.want {
+				t.Errorf("%+v: acts as %q", step, got)
+			}
+			return nil
+		})
+	}
+}
+
 // TestScopesFollowTheNewestCredential: the scopes come with answers to the gateway and with the broker's reports, which
 // also tell of renewals and of credentials set on its host. Whichever is stored last, the newest credential's stay: an old
 // read-only grant would go on hiding the writes of the one that replaced it, an old wide one offer what fails.

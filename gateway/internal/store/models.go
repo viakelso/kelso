@@ -518,6 +518,9 @@ type Connection struct {
 	Stops            int64
 	StopsConfirmed   int64
 	StopsNoted       int64
+	AccountActsAs    *string
+	ActsAsRun        int64
+	ActsAsRevision   int64
 	BrowserHostID    *string
 }
 

@@ -110,4 +110,18 @@ func TestAPinsOutcomeIsOrdered(t *testing.T) {
 	if len(o.GetObject()) == 0 || o.GetRecordRevision() != rep.GetRecordRevision() {
 		t.Errorf("the pin is write %d, the report %d: %v", o.GetRecordRevision(), rep.GetRecordRevision(), o.GetStatus())
 	}
+	// So has the one that a check makes when the pin moves to the account's stable id.
+	e.prober.set(canary.GitHubPAT("order"), steadyAccount)
+	e.prober.earlier = map[string]string{steadyAccount: "1001"}
+	if _, err := e.st.Check(context.Background(), conA, brokerlocal.SlotDefault); err != nil {
+		t.Fatal(err)
+	}
+	pinned := o.GetRecordRevision()
+	if rep, err = e.st.Report(); err != nil {
+		t.Fatal(err)
+	}
+	o = rep.GetChanges()[len(rep.GetChanges())-1]
+	if len(o.GetObject()) == 0 || o.GetRecordRevision() <= pinned || o.GetRecordRevision() != rep.GetRecordRevision() {
+		t.Errorf("the move is write %d after %d, the report %d", o.GetRecordRevision(), pinned, rep.GetRecordRevision())
+	}
 }

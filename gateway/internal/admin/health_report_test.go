@@ -69,6 +69,8 @@ func TestHealthReport(t *testing.T) {
 		}, "attention", []string{"credential_missing/add_credential"}},
 		{"another account", func(in *healthInput) { probed(in, "failing", "account_mismatch") },
 			"failing", []string{"account_mismatch/reauth"}},
+		{"account on another connection", func(in *healthInput) { probed(in, "failing", "account_pinned_elsewhere") },
+			"failing", []string{"account_mismatch/none"}},
 		{"probe refused, set by sign-in", func(in *healthInput) {
 			probed(in, "failing", "account_probe_failed")
 			in.activity.CredentialSource = credentialOAuth

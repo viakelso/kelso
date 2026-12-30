@@ -100,6 +100,8 @@ UPDATE connections SET broker_id = @broker_id::text, record = @record::bytea, re
                          THEN connections.account_kind END,
                        account_context = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id)
                          THEN connections.account_context END,
+                       account_acts_as = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id)
+                         THEN connections.account_acts_as END,
                        account_admin = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id)
                          THEN connections.account_admin ELSE false END,
                        broker_group_id = CASE WHEN connections.broker_id = @broker_id::text
@@ -114,11 +116,18 @@ WHERE connections.workspace_id = @workspace_id AND connections.id = @id;
 -- kind or context the outcome doesn't carry keeps the stored one. A report never turns a person into a bot (a bot skips
 -- "Send as you"): the same account changing kind should never happen, so the stricter kind stays until an admin's
 -- credential action (Check now: ConnectionSetAccount) records the new one. The admin mark is the probe's answer as it
--- is now (a warning only).
+-- is now (a warning only). The id the service's answers use belongs to the credential, so only one of the stored
+-- credential or a newer one replaces it (as ConnectionSetScopes).
 UPDATE connections SET account_label = coalesce(sqlc.narg(account_label), account_label),
                        account_kind = CASE WHEN account_kind = 'person' THEN 'person'
                          ELSE coalesce(sqlc.narg(account_kind), account_kind) END,
                        account_context = coalesce(sqlc.narg(account_context), account_context),
+                       account_acts_as = CASE WHEN sqlc.narg(account_acts_as)::text IS NOT NULL AND (acts_as_run, acts_as_revision) <= (@run::bigint, @revision::bigint)
+                         THEN sqlc.narg(account_acts_as)::text ELSE account_acts_as END,
+                       acts_as_run = CASE WHEN sqlc.narg(account_acts_as)::text IS NOT NULL AND (acts_as_run, acts_as_revision) <= (@run::bigint, @revision::bigint)
+                         THEN @run::bigint ELSE acts_as_run END,
+                       acts_as_revision = CASE WHEN sqlc.narg(account_acts_as)::text IS NOT NULL AND (acts_as_run, acts_as_revision) <= (@run::bigint, @revision::bigint)
+                         THEN @revision::bigint ELSE acts_as_revision END,
                        account_admin = @account_admin::boolean, updated_at = @now
 WHERE workspace_id = @workspace_id AND id = @id AND account_id = @account_id::text;
 
@@ -127,7 +136,8 @@ WHERE workspace_id = @workspace_id AND id = @id AND account_id = @account_id::te
 -- next report carries the record. A label the broker didn't return keeps the stored one. The broker probed the
 -- account to get it, so the connection's health is ok as of now.
 -- A kind or context the broker didn't return keeps the stored one only for the same account: a kind describes the
--- account it came with, and a stale bot kind would skip the person's stricter defaults.
+-- account it came with, and a stale bot kind would skip the person's stricter defaults. The id the service's answers use
+-- is replaced as in ConnectionSetAccountLabel.
 -- The answer can be overtaken by a report of a changed record, whose server the account need not belong to: it is stored
 -- only while the record is the one the action was sent for (seen_digest), or names this account by now. And the stored
 -- record, which the server shown is read from, must be the one the broker reported last: of a change made while the broker
@@ -137,6 +147,13 @@ UPDATE connections SET account_label = coalesce(sqlc.narg(account_label), accoun
                          THEN coalesce(sqlc.narg(account_kind), account_kind) ELSE sqlc.narg(account_kind) END,
                        account_context = CASE WHEN account_id IS NOT DISTINCT FROM @account_id::text
                          THEN coalesce(sqlc.narg(account_context), account_context) ELSE sqlc.narg(account_context) END,
+                       account_acts_as = CASE WHEN sqlc.narg(account_acts_as)::text IS NOT NULL AND (acts_as_run, acts_as_revision) <= (@run::bigint, @revision::bigint)
+                         THEN sqlc.narg(account_acts_as)::text
+                         WHEN account_id IS NOT DISTINCT FROM @account_id::text THEN account_acts_as END,
+                       acts_as_run = CASE WHEN sqlc.narg(account_acts_as)::text IS NOT NULL AND (acts_as_run, acts_as_revision) <= (@run::bigint, @revision::bigint)
+                         THEN @run::bigint ELSE acts_as_run END,
+                       acts_as_revision = CASE WHEN sqlc.narg(account_acts_as)::text IS NOT NULL AND (acts_as_run, acts_as_revision) <= (@run::bigint, @revision::bigint)
+                         THEN @revision::bigint ELSE acts_as_revision END,
                        account_admin = @account_admin::boolean,
                        account_id = @account_id::text,
                        health = 'ok', health_checked_at = @now::timestamptz, health_code = '', updated_at = @now

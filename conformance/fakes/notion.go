@@ -399,12 +399,17 @@ func (n *Notion) auth(capability string, h func(http.ResponseWriter, *http.Reque
 func visible(g Grant) bool { return g.Account != NotionOtherBotID }
 
 func (n *Notion) me(w http.ResponseWriter, _ *http.Request, g Grant) {
-	ws := NotionWorkspace
+	ws, id := NotionWorkspace, NotionWorkspaceID
 	if !visible(g) {
-		ws = "Other Workspace"
+		ws, id = "Other Workspace", "5bace000-0000-4000-8000-000000000002"
+	}
+	// An app's token belongs to the person who signed in, an internal integration's to the workspace.
+	owner := map[string]any{"type": "workspace", "workspace": true}
+	if g.Client != "" {
+		owner = map[string]any{"type": "user", "user": map[string]any{"object": "user", "id": NotionAlice}}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"object": "user", "id": g.Account, "name": "kelso", "avatar_url": nil,
-		"type": "bot", "bot": map[string]any{"owner": map[string]any{"type": "workspace", "workspace": true}, "workspace_name": ws}})
+		"type": "bot", "bot": map[string]any{"owner": owner, "workspace_id": id, "workspace_name": ws}})
 }
 
 // getUser answers GET /users/{id}: a person the fixtures name (without the e-mail address, which needs another

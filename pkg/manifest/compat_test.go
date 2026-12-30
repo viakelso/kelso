@@ -224,3 +224,25 @@ func TestCompatAccountServer(t *testing.T) {
 		t.Errorf("a narrower path on the same server: %v", fs)
 	}
 }
+
+// A better account id may come within a major: pins made with the old one move to it. Once there, it stays.
+func TestCompatStableID(t *testing.T) {
+	pinned := func(f Finding) bool { return f.Code == "compat_account" }
+	prev, next := load(t, "github"), load(t, "github")
+	next.Account.StableID, next.Account.ActsAs = Pointers{"/node_id"}, "/login"
+	if fs := CompatFindings(prev, next); slices.ContainsFunc(fs, pinned) {
+		t.Errorf("added: %v", fs)
+	}
+	for name, change := range map[string]func(a *Account){
+		"dropped": func(a *Account) { a.StableID, a.ActsAs = nil, "" },
+		"another": func(a *Account) { a.StableID = Pointers{"/id"} },
+		"acts_as": func(a *Account) { a.ActsAs = "/name" },
+	} {
+		after := load(t, "github")
+		after.Account.StableID, after.Account.ActsAs = Pointers{"/node_id"}, "/login"
+		change(after.Account)
+		if fs := CompatFindings(next, after); !slices.ContainsFunc(fs, pinned) {
+			t.Errorf("%s: %v", name, fs)
+		}
+	}
+}

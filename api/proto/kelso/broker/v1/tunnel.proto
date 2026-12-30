@@ -431,6 +431,12 @@ message CredentialResult {
   // revisions within one run of the broker (Hello.run) and lets a later run's replace an earlier one's: an answer or a
   // state report that comes late changes nothing. 0: not said, and scopes and no_scopes then replace nothing.
   int64 revision = 13;
+  // The id the service's own answers use for the account, where the manifest says it is another than account_id
+  // (account.acts_as): what an event's author is compared with. Empty: account_id. It belongs to the credential, not only
+  // to the account: another integration of the same person has another one, so the gateway orders it by revision.
+  string account_acts_as = 14;
+  // The account id until now, when this action moved the pin to the manifest's account.stable_id: the same account.
+  string account_was = 15;
 }
 
 message ExecResult {
@@ -585,6 +591,10 @@ message ChangeOutcome {
   // The write that made this change of a connection record: as StateReport.record_revision, right after it. 0: the change
   // wrote no record, or the broker is from before this field.
   int64 record_revision = 14;
+  // As CredentialResult.account_acts_as; kept only for the pinned account, like account_kind.
+  string account_acts_as = 15;
+  // CredentialResult.revision of the credential that account_acts_as is of. An outcome that comes late changes nothing.
+  int64 credential_revision = 16;
 }
 
 message StateReport {

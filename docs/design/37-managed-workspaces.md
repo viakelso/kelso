@@ -786,6 +786,7 @@ A product may want to know an account again after it was disconnected, to keep o
 same account if `connector`, `account_host` and `account_id` are all equal, as strings. `account_label` is for people and
 may change. `account_host` is the server, and is present only where an `account_id` is unique within one server; absent
 on both sides counts as equal. `account_id` is opaque: what it is made of differs, and a product must not take it apart.
+It compares ids for equality only, and names a connection it uses by the connection's own `id`, which never changes.
 
 | Connector | `account_id` | Unique with | With another OAuth app |
 |---|---|---|---|
@@ -794,7 +795,7 @@ on both sides counts as equal. `account_id` is opaque: what it is made of differ
 | google | the account's `sub`; not built, see below | the connector | the same |
 | slack | team and user id | the connector | the same for a person; a bot is the app's own user, so another one |
 | linear | organization and user id | the connector | the same for a person |
-| notion | the workspace and the person; not built, see below | the connector | the same |
+| notion | the workspace id and the person's id, joined with `:`; for an internal integration the bot's id | the connector | the same; internal integrations are tokens only |
 | atlassian | the user's address in the API: it holds the site, and the user name on Data Center | the connector | tokens only |
 | mattermost | the server's user id | also `account_host` | tokens only |
 | telegram | the bot's numeric id | the connector | tokens only |
@@ -803,11 +804,14 @@ on both sides counts as equal. `account_id` is opaque: what it is made of differ
 - **What changes an id anyway:** a Slack workspace that joins an Enterprise organization can give its people new ids; an
   Atlassian site or a user name on Data Center can be renamed. The account then counts as another one: connecting it
   again makes a second connection, and a session that names the old one ends with `other_account`.
-- **Google and Notion** have another id today. Google's is the mail address, which can change and can later belong to
-  somebody else; its `sub` comes from the userinfo endpoint and needs the `openid` scope. Notion's is the integration's
-  bot, so another OAuth app gives another one, and Notion doesn't say whether signing in again keeps it
-  ([06](06-broker-protocol-and-grants.md#identity-probe)). Neither is offered through a connect session before the broker
-  takes the id in the table; until then `GET …/connectors` says `unsupported`.
+- **Google** has another id today: the mail address, which can change and can later belong to somebody else. Its `sub`
+  comes from the userinfo endpoint and needs the `openid` scope. Google isn't offered through a connect session before
+  the broker takes the id in the table; until then `GET …/connectors` says `unsupported`.
+- **Notion's** id was the integration's bot before connector version 1.13.0. A connection from then moves to the id in the
+  table once, at its next check. A sign-in moves it only if Notion answers with the same bot as before; how, and what to
+  do otherwise, is in [06](06-broker-protocol-and-grants.md#identity-probe). A product then reads
+  another `account_id` on the same connection `id`. No event tells it; the workspace's audit log has the old and the new
+  id.
 
 A compromised gateway can activate without the product. It gains the use of an account a person has just connected,
 within the cap, as it could today ([04](04-threat-model.md#compromised-gateway)).
@@ -904,7 +908,23 @@ So the limit belongs to the account, not to the credential:
    A personal connection whose ceiling the host limits to exactly its owner looks the same as the binding, so that isn't
    kept for the account. To keep an account for one person, the host limits a shared connection to it, or sets a limit
    on the pool host.
-9. **A sign-in must name its account.** A slot without an identity probe, such as the one for a service's own MCP
+9. **An account that gets a better id keeps its limits and locks** ([06](06-broker-protocol-and-grants.md#identity-probe)).
+   The first check or sign-in whose answer has both ids tells the broker that they are one account. In the transaction
+   that stores this, the limits and locks of both become one, also when the connection they came from is gone. Both hold;
+   if they have no person in common, the check or sign-in is refused with `ceiling_locked`, and nothing moves.
+   - From then on a limit or lock holds at once for every connection of the account, whichever id it is still pinned to
+     and whichever connection it was set through. Clearing it clears it for all of them, and no later sign-in brings it
+     back. The broker keeps every id it knows of an account as long as a connection is pinned to any of them, also when
+     the connection that proved the id is gone.
+   - A connection whose pin moves counts as at a sign-in: if its own ceiling is narrower than the account's limit, the
+     limit follows it, so a check can narrow the account for its other connections once.
+   - A limit set on the pool host is for the whole pool, where another workspace may know only one of the ids. It stands
+     under each id by itself: the account is held by all of them, and the host's order clears the ids it names.
+   - **A limit or lock under an id that no answer names any more is lost for the account.** An example is a connection
+     through an OAuth app that was replaced: once its credential is dead, nothing tells the broker whose bot it was. The
+     person can then connect the account again with more access than before. The host has to set the restriction again.
+     Checking each connection while its credential works avoids this.
+10. **A sign-in must name its account.** A slot without an identity probe, such as the one for a service's own MCP
    server, takes a sign-in through the gateway only once the connection has an account. Then everything that holds for a
    sign-in to that account holds for it: the limits, a full lock, one connection per account, and the wait for the old
    credential's destruction.

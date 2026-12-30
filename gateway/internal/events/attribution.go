@@ -39,7 +39,8 @@ type batchAttribution struct {
 	marks  map[core.PrincipalID][]attribution.Mark
 }
 
-// connectionAccount loads the account the broker pinned for the source's connection ("" while none is reported),
+// connectionAccount loads the account the broker pinned for the source's connection ("" while none is reported), by the id
+// the service's answers name it with,
 // its label (the identity probe's, cleaned; "" when unknown) and its config (the settings a normaliser applies, as op
 // code does: Google's sizes, mail's sent folder).
 func (in *Intake) connectionAccount(ctx context.Context, wsp core.WorkspaceID, h held) (account, label string, config map[string]string, err error) {
@@ -50,6 +51,9 @@ func (in *Intake) connectionAccount(ctx context.Context, wsp core.WorkspaceID, h
 		}
 		if rows[0].AccountID != nil {
 			account = *rows[0].AccountID
+			if rows[0].AccountActsAs != nil {
+				account = *rows[0].AccountActsAs
+			}
 			if rows[0].AccountLabel != nil {
 				label = *rows[0].AccountLabel
 			}

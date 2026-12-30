@@ -347,7 +347,8 @@ type Querier interface {
 	// its label is free again.
 	ConnectionAbandon(ctx context.Context, now time.Time, workspaceID string, iD string) error
 	// The account the broker pinned for a connection (NULL until reported), its display label (the identity probe's:
-	// Mattermost's username, which a mention watch matches) and its config (settings a watch's normaliser applies).
+	// Mattermost's username, which a mention watch matches), its config (settings a watch's normaliser applies) and the id the
+	// service's answers use for it where that is another one (account.acts_as).
 	ConnectionAccount(ctx context.Context, workspaceID string, iD string) ([]ConnectionAccountRow, error)
 	// The connections of a broker and connector that hold an account, removed ones too: what an account_pinned_elsewhere
 	// refusal names (a connection removed while the broker was offline may still hold its account there).
@@ -431,7 +432,8 @@ type Querier interface {
 	// next report carries the record. A label the broker didn't return keeps the stored one. The broker probed the
 	// account to get it, so the connection's health is ok as of now.
 	// A kind or context the broker didn't return keeps the stored one only for the same account: a kind describes the
-	// account it came with, and a stale bot kind would skip the person's stricter defaults.
+	// account it came with, and a stale bot kind would skip the person's stricter defaults. The id the service's answers use
+	// is replaced as in ConnectionSetAccountLabel.
 	// The answer can be overtaken by a report of a changed record, whose server the account need not belong to: it is stored
 	// only while the record is the one the action was sent for (seen_digest), or names this account by now. And the stored
 	// record, which the server shown is read from, must be the one the broker reported last: of a change made while the broker
@@ -443,7 +445,8 @@ type Querier interface {
 	// kind or context the outcome doesn't carry keeps the stored one. A report never turns a person into a bot (a bot skips
 	// "Send as you"): the same account changing kind should never happen, so the stricter kind stays until an admin's
 	// credential action (Check now: ConnectionSetAccount) records the new one. The admin mark is the probe's answer as it
-	// is now (a warning only).
+	// is now (a warning only). The id the service's answers use belongs to the credential, so only one of the stored
+	// credential or a newer one replaces it (as ConnectionSetScopes).
 	ConnectionSetAccountLabel(ctx context.Context, arg ConnectionSetAccountLabelParams) error
 	// The OAuth app client id a credential put for slot app stored, as the broker returned it (not secret).
 	ConnectionSetAppClient(ctx context.Context, appClientID string, now time.Time, workspaceID string, iD string) error

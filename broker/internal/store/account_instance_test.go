@@ -1,6 +1,8 @@
 package store_test
 
 import (
+	"errors"
+	"slices"
 	"testing"
 
 	"viakelso.com/kelso/broker/internal/store"
@@ -80,4 +82,46 @@ func TestAccountIndexPerInstance(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// The broker knows an account's earlier ids while a connection is pinned to one of its ids, on that server only. When the
+// last one is gone, no id stays behind.
+func TestEarlierAccountIDsLastAsLongAsAPin(t *testing.T) {
+	s, _ := open(t)
+	update := func(fn func(tx *store.Tx) error) {
+		t.Helper()
+		if err := s.Update(fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := func(instance, account string, want ...string) {
+		t.Helper()
+		if err := s.View(func(tx *store.Tx) error {
+			if got := tx.AccountIDs("gitlab", instance, account); !slices.Equal(got, want) {
+				t.Errorf("%s at %s is known as %q, want %q", account, instance, got, want)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update(func(tx *store.Tx) error {
+		return errors.Join(tx.IndexAccountAt("gitlab", "a.example", "old", "con_a"), tx.IndexAccountAt("gitlab", "a.example", "new", "con_b"),
+			tx.SetEarlierAccount("gitlab", "a.example", "old", "new"), tx.SetEarlierAccount("gitlab", "a.example", "older", "new"))
+	})
+	for _, id := range []string{"old", "older", "new"} {
+		ids("a.example", id, "new", "old", "older")
+	}
+	ids("b.example", "old", "old")
+	ids("", "old", "old")
+	update(func(tx *store.Tx) error { return tx.UnindexConnection("con_b") })
+	for _, id := range []string{"old", "older", "new"} { // con_a still has one of them
+		ids("a.example", id, "new", "old", "older")
+	}
+	// The same ids of another instance are other accounts, so a pin there keeps nothing here.
+	update(func(tx *store.Tx) error { return tx.IndexAccountAt("gitlab", "b.example", "new", "con_c") })
+	update(func(tx *store.Tx) error { return tx.UnindexAccountAt("gitlab", "a.example", "old", "con_a") })
+	for _, id := range []string{"old", "older", "new"} {
+		ids("a.example", id, id)
+	}
 }

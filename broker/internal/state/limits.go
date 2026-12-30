@@ -16,13 +16,19 @@ import (
 // This file applies the limits that belong to an account, in a broker pool (37 The account keeps its limit). Destroying a
 // connection doesn't free its account from them, so the account can be connected again, but never with more access.
 
-// accountKeys returns the names of the account that rec is pinned to. It may ask the key backend, once per account.
-func (s *State) accountKeys(ctx context.Context, rec brokerlocal.ConnectionRecord) (store.AccountKeys, error) {
+// accountKeys returns the names of the limit of rec's account: those of its stable id, if the account rec is pinned to is
+// known to have one.
+func (s *State) accountKeys(tx *store.Tx, rec brokerlocal.ConnectionRecord) (store.AccountKeys, error) {
 	instance, err := s.accountInstance(rec)
 	if err != nil {
 		return store.AccountKeys{}, err
 	}
-	k, err := s.limits.Account(ctx, s.workspace, rec.Connector, instance, rec.Account)
+	return s.accountNames(context.Background(), rec.Connector, instance, tx.StableAccount(rec.Connector, instance, rec.Account))
+}
+
+// accountNames returns the names of an account by one of its ids. It may ask the key backend, once per id.
+func (s *State) accountNames(ctx context.Context, connector, instance, account string) (store.AccountKeys, error) {
+	k, err := s.limits.Account(ctx, s.workspace, connector, instance, account)
 	if err != nil {
 		return store.AccountKeys{}, refuse(grant.RefusalStoreUnavailable, "account limits")
 	}
@@ -46,7 +52,7 @@ func (s *State) effective(tx *store.Tx, rec brokerlocal.ConnectionRecord) (broke
 	if !s.st.Managed() || rec.Account == "" || rec.Status != brokerlocal.StatusActive {
 		return rec, nil
 	}
-	k, err := s.accountKeys(context.Background(), rec)
+	k, err := s.accountKeys(tx, rec)
 	if err != nil {
 		return rec, err
 	}
@@ -56,10 +62,20 @@ func (s *State) effective(tx *store.Tx, rec brokerlocal.ConnectionRecord) (broke
 	} else if ok {
 		limits = append(limits, l.Ceiling)
 	}
-	if c, ok, err := s.limits.Host(k); err != nil {
+	// The host's own limits are for the whole pool, where another workspace may know only one of the ids.
+	instance, err := s.accountInstance(rec)
+	if err != nil {
 		return rec, err
-	} else if ok {
-		limits = append(limits, c)
+	}
+	for _, id := range tx.AccountIDs(rec.Connector, instance, rec.Account) {
+		if k, err = s.accountNames(context.Background(), rec.Connector, instance, id); err != nil {
+			return rec, err
+		}
+		if c, ok, err := s.limits.Host(k); err != nil {
+			return rec, err
+		} else if ok {
+			limits = append(limits, c)
+		}
 	}
 	for _, l := range limits {
 		c, _, err := limited(rec.Ceiling, l)
@@ -201,6 +217,87 @@ func (s *State) activate(tx *store.Tx, rec brokerlocal.ConnectionRecord, source 
 	return rec, tx.PutLimit(k, lim)
 }
 
+// knowAccount takes in what an answer of the service said about rec's account, in the transaction that stores rec: its pin
+// is the stable id, and earlier is another id of the same account. From then on the account has one limit, which both ids
+// name (accountKeys), so what either had is joined first: a limit or lock holds for every connection of the account at
+// once, and ends for all of them too.
+func (s *State) knowAccount(tx *store.Tx, rec brokerlocal.ConnectionRecord, earlier string) error {
+	if earlier == "" {
+		return nil
+	}
+	if err := tx.SetPinStable(rec.ID); err != nil {
+		return err
+	}
+	instance, err := s.accountInstance(rec)
+	if err != nil {
+		return err
+	}
+	if earlier == rec.Account || tx.StableAccount(rec.Connector, instance, earlier) != earlier {
+		return nil // nothing new, or it is known as another account's
+	}
+	if s.st.Managed() {
+		if err := s.joinLimits(tx, rec, instance, earlier); err != nil {
+			return err
+		}
+	}
+	return tx.SetEarlierAccount(rec.Connector, instance, earlier, rec.Account)
+}
+
+// joinLimits makes one limit of those under the earlier id of rec's account and under the one it is pinned to. Both hold.
+func (s *State) joinLimits(tx *store.Tx, rec brokerlocal.ConnectionRecord, instance, earlier string) error {
+	from, err := s.accountNames(context.Background(), rec.Connector, instance, earlier)
+	if err != nil {
+		return err
+	}
+	to, err := s.accountNames(context.Background(), rec.Connector, instance, rec.Account)
+	if err != nil {
+		return err
+	}
+	const nobody = "the limits of the account's earlier id and of its new one have no root principal in common"
+	// The host's limit is in a file of its own, so it goes first: if this transaction fails, a limit is there too early,
+	// never too late. The earlier id keeps its own, for the pool's other workspaces.
+	if err := s.limits.CarryHost(from, to, func(a, b brokerlocal.Ceiling) (brokerlocal.Ceiling, error) {
+		c, _, err := limited(a, b)
+		if err != nil {
+			return c, refuse(brokerlocal.CodeCeilingLocked, nobody)
+		}
+		return c, nil
+	}); err != nil {
+		return err
+	}
+	old, ok, err := tx.Limit(from)
+	if err != nil || !ok {
+		return err
+	}
+	lim, ok, err := tx.Limit(to)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		lim.Ceiling = old.Ceiling
+	} else if lim.Ceiling, _, err = limited(lim.Ceiling, old.Ceiling); err != nil {
+		return refuse(brokerlocal.CodeCeilingLocked, nobody)
+	}
+	for _, con := range slices.Sorted(maps.Keys(old.Locks)) {
+		_, had := lim.Locks[con]
+		// Its ceilings are free of an owner's binding already, so the record is only the name here.
+		if err := addLock(&lim, brokerlocal.ConnectionRecord{ID: con}, old.Locks[con]); err != nil {
+			return err
+		}
+		// A copy may go without the host's order, so one is left only where neither lock was the host's.
+		switch copied := slices.Contains(old.Copies, con); {
+		case !copied:
+			lim.Copies = without(lim.Copies, con)
+		case !had:
+			lim.Copies = append(lim.Copies, con)
+		}
+	}
+	if err := tx.PutLimit(to, lim); err != nil {
+		return err
+	}
+	return tx.DeleteLimit(from)
+}
+
 // hostChangedCeiling makes the account's limit follow the host's own change of a connection's ceiling, which is the only
 // way it widens. Only what the host named follows: the record can say more than the account may do, since a limit can
 // have been narrowed through another connection. A lock of the account holds here too, as one of the connection does.
@@ -244,7 +341,7 @@ func (s *State) lockAccount(tx *store.Tx, rec brokerlocal.ConnectionRecord, lock
 	if !s.st.Managed() || rec.Account == "" {
 		return nil
 	}
-	k, err := s.accountKeys(context.Background(), rec)
+	k, err := s.accountKeys(tx, rec)
 	if err != nil {
 		return err
 	}
@@ -269,7 +366,7 @@ func (s *State) unlockAccount(tx *store.Tx, rec brokerlocal.ConnectionRecord) (b
 	if !s.st.Managed() || rec.Account == "" {
 		return false, nil
 	}
-	k, err := s.accountKeys(context.Background(), rec)
+	k, err := s.accountKeys(tx, rec)
 	if err != nil {
 		return false, err
 	}
@@ -463,7 +560,7 @@ func (s *State) AccountLockOf(con string) (l AccountLock, ok bool, err error) {
 		if err != nil || !has || rec.Account == "" {
 			return err
 		}
-		k, err := s.accountKeys(context.Background(), rec)
+		k, err := s.accountKeys(tx, rec)
 		if err != nil {
 			return err
 		}
@@ -506,7 +603,7 @@ func (s *State) pinnedTo(tx *store.Tx, con string, name []byte) (bool, error) {
 	if err != nil || !ok || rec.Account == "" {
 		return false, err
 	}
-	k, err := s.accountKeys(context.Background(), rec)
+	k, err := s.accountKeys(tx, rec)
 	if err != nil {
 		return false, err
 	}
@@ -562,7 +659,7 @@ func (s *State) lockedAccount(tx *store.Tx, of string) (name []byte, lim store.A
 	} else if !ok && !tx.IDUsed(of) {
 		return nil, lim, refuse(brokerlocal.CodeInvalidObject, "unknown connection")
 	} else if ok && rec.Account != "" {
-		k, err := s.accountKeys(context.Background(), rec)
+		k, err := s.accountKeys(tx, rec)
 		if err != nil {
 			return nil, lim, err
 		}
@@ -621,7 +718,7 @@ func (s *State) changeLimit(tx *store.Tx, rec brokerlocal.ConnectionRecord, chan
 	if !s.st.Managed() || rec.Account == "" {
 		return nil
 	}
-	k, err := s.accountKeys(context.Background(), rec)
+	k, err := s.accountKeys(tx, rec)
 	if err != nil {
 		return err
 	}
@@ -630,9 +727,11 @@ func (s *State) changeLimit(tx *store.Tx, rec brokerlocal.ConnectionRecord, chan
 		return err
 	}
 	if !inUse(tx, rec.ID) {
-		for _, h := range tx.AccountHoldersAt(rec.Connector, instance, rec.Account) {
-			if h != rec.ID && inUse(tx, h) {
-				return nil
+		for _, id := range tx.AccountIDs(rec.Connector, instance, rec.Account) {
+			for _, h := range tx.AccountHoldersAt(rec.Connector, instance, id) {
+				if h != rec.ID && inUse(tx, h) {
+					return nil
+				}
 			}
 		}
 	}

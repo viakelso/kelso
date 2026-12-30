@@ -91,6 +91,7 @@ func (a *Admin) ListConnectionHealth(ctx context.Context, req gen.ListConnection
 			continue
 		}
 		in := hs.input(a, c, now)
+		in.holders = a.heldElsewhere(ctx, p, c)
 		if req.Params.Locale != nil {
 			in.locale = *req.Params.Locale
 		}
@@ -101,7 +102,7 @@ func (a *Admin) ListConnectionHealth(ctx context.Context, req gen.ListConnection
 
 // GetConnectionHealth reports one visible connection.
 func (a *Admin) GetConnectionHealth(ctx context.Context, req gen.GetConnectionHealthRequestObject) (gen.GetConnectionHealthResponseObject, error) {
-	_, c, err := a.visibleConnection(ctx, req.Connection)
+	p, c, err := a.visibleConnection(ctx, req.Connection)
 	if err != nil {
 		return nil, err
 	}
@@ -113,6 +114,7 @@ func (a *Admin) GetConnectionHealth(ctx context.Context, req gen.GetConnectionHe
 		return nil, err
 	}
 	in := hs.input(a, c, a.now())
+	in.holders = a.heldElsewhere(ctx, p, c)
 	if req.Params.Locale != nil {
 		in.locale = *req.Params.Locale
 	}
@@ -190,9 +192,10 @@ type healthInput struct {
 	personShared bool
 	// kindUnknown: the account's kind isn't known (not probed yet), which personShared counts as a person.
 	kindUnknown bool
-	oauth       bool // the connector has an oauth2 variant: a sign-in can replace the credential
-	token       bool // the connector has a token variant: a pasted token can
-	mcpOnly     bool // the broker holds a credential for the MCP server only, none for the service itself
+	oauth       bool   // the connector has an oauth2 variant: a sign-in can replace the credential
+	token       bool   // the connector has a token variant: a pasted token can
+	holders     string // after a check refused with account_pinned_elsewhere: who holds the account, as the caller may know it
+	mcpOnly     bool   // the broker holds a credential for the MCP server only, none for the service itself
 	// help is the connector's setup guide troubleshooting entry by cause (its OAuth variants' entries, the first
 	// for a cause): what a refused renewal means at this service and how to fix it there, in English and other
 	// locales.
@@ -432,6 +435,11 @@ func report(in healthInput) gen.ConnectionHealthReport {
 		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeAccountMismatch, gen.Error,
 			t.mismatch,
 			credFix, t.forPinned(credLabel), credCmd))
+	case probeFailed && c.HealthCode == grant.RefusalAccountPinnedElsewhere:
+		is := issue(gen.ConnectionHealthIssueCodeAccountMismatch, gen.Error, t.heldElsewhere,
+			gen.ConnectionHealthFixActionNone, t.freeAccount, "")
+		is.Help = nonEmpty(in.holders)
+		r.Issues = append(r.Issues, is)
 	case probeFailed && c.HealthCode == grant.RefusalAccountProbeFailed, authRejected:
 		r.Credential.State = gen.ConnectionHealthCredentialStateRejected
 		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeCredentialRejected, gen.Error,

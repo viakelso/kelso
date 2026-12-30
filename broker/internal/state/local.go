@@ -455,52 +455,67 @@ func (s *State) accountStays(prev, next brokerlocal.ConnectionRecord) error {
 // disabled or narrowed; when the previous major's manifest is gone, the old entries are found by connection id
 // (UnindexConnection) instead of by a recomputed key, so such a connection can still be upgraded.
 func (s *State) rekeyAccount(tx *store.Tx, prev, next brokerlocal.ConnectionRecord) error {
+	indexed, err := s.reindexAccount(tx, prev, next)
+	if err != nil || !indexed || !s.st.Managed() {
+		return err
+	}
+	// A lock set before the pin goes with the account too.
+	m, err := managementIn(tx)
+	if err != nil {
+		return err
+	}
+	if l, ok := m.Lock(next.ID); ok {
+		return s.lockAccount(tx, next, l)
+	}
+	return nil
+}
+
+// reindexAccount is rekeyAccount without the connection's lock, for a pin that moves to another id of the same account:
+// what locks the account is its already (knowAccount). indexed: next has a new index entry.
+func (s *State) reindexAccount(tx *store.Tx, prev, next brokerlocal.ConnectionRecord) (indexed bool, err error) {
 	if prev.Account == next.Account && prev.Major == next.Major && maps.Equal(prev.Config, next.Config) {
-		return nil
+		return false, nil
 	}
 	var newI string
 	if next.Account != "" {
 		var err error
 		if newI, err = s.accountInstance(next); err != nil {
-			return err
+			return false, err
 		}
 	}
+	stable := prev.Account == next.Account && tx.PinIsStable(prev.ID)
 	oldI, oldErr := "", error(nil)
 	if prev.Account != "" {
 		oldI, oldErr = s.accountInstance(prev)
 		if oldErr == nil && oldI == newI && prev.Account == next.Account {
-			return nil
+			return false, nil
 		}
 		if oldErr != nil {
 			if err := tx.UnindexConnection(prev.ID); err != nil {
-				return err
+				return false, err
 			}
 		} else if err := tx.UnindexAccountAt(prev.Connector, oldI, prev.Account, prev.ID); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if next.Account == "" {
-		return nil
+		return false, nil
 	}
 	shared := next.AllowSharedAccount != nil && *next.AllowSharedAccount
 	for _, h := range tx.AccountHoldersAt(next.Connector, newI, next.Account) {
 		if h != next.ID && !shared {
-			return refuse(brokerlocal.CodeAccountPinnedElsewhere, h)
+			return false, refuse(brokerlocal.CodeAccountPinnedElsewhere, h)
 		}
 	}
 	if err := tx.IndexAccountAt(next.Connector, newI, next.Account, next.ID); err != nil {
-		return refuse(brokerlocal.CodeInvalidObject, "account")
+		return false, refuse(brokerlocal.CodeInvalidObject, "account")
 	}
-	if s.st.Managed() { // a lock set before the pin goes with the account too
-		m, err := managementIn(tx)
-		if err != nil {
-			return err
-		}
-		if l, ok := m.Lock(next.ID); ok {
-			return s.lockAccount(tx, next, l)
+	if stable {
+		if err := tx.SetPinStable(next.ID); err != nil {
+			return false, err
 		}
 	}
-	return nil
+	return true, nil
 }
 
 // SetGatewayFileProtocol records the Welcome.file_protocol of the broker's current gateway session.

@@ -244,6 +244,31 @@ func (l *Limits) ClearHost(k AccountKeys) error {
 	return l.db.Update(func(tx *bolt.Tx) error { return deleteLimit(tx.Bucket(bucketLimits), k.Host) })
 }
 
+// CarryHost gives an account's host limit to its other id too, for an account whose id changes. If both have one, join
+// says what holds for to; its error is returned and changes nothing. from keeps its limit.
+func (l *Limits) CarryHost(from, to AccountKeys, join func(to, from brokerlocal.Ceiling) (brokerlocal.Ceiling, error)) error {
+	if _, ok, err := l.Host(from); err != nil || !ok {
+		return err
+	}
+	return l.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketLimits)
+		old, ok, err := getLimit(b, from.Host)
+		if err != nil || !ok {
+			return err
+		}
+		lim, ok, err := getLimit(b, to.Host)
+		if err != nil {
+			return err
+		}
+		if ok {
+			if old.Ceiling, err = join(lim.Ceiling, old.Ceiling); err != nil {
+				return err
+			}
+		}
+		return putLimit(b, to.Host, AccountLimit{Ceiling: old.Ceiling})
+	})
+}
+
 // Limit returns what the account may do at most in this workspace. Only a pool's store has such limits. They outlive
 // credentials, connections and store keys. A store whose limits are named under a key that the Limits file doesn't know
 // is refused: with that file lost or older than the store, every limit would look as if it had never been set.
@@ -284,6 +309,14 @@ func (t *Tx) BelongsTo(l *Limits) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// DeleteLimit removes the account's limit in this workspace, once another id of the account has it.
+func (t *Tx) DeleteLimit(k AccountKeys) error {
+	if !t.s.managed {
+		return ErrNotManaged
+	}
+	return deleteLimit(t.tx.Bucket(bucketLimits), k.Workspace)
 }
 
 // EachLimit calls fn for every account limit of this workspace, with its name in the store. fn gets an error in the place

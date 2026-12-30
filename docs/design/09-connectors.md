@@ -50,6 +50,7 @@ auth:
 account:                            # identity probe for the broker's account pin
   probe: { method: GET, path: /user }
   id: "/id"
+  # stable_id, acts_as: where the id can change, or the service's answers name the account by another one (06)
   label: "/login"
 # config:                           # only for fences with {config.*}; e.g. Jira's site host
 #   - { name: host, pattern: "…", description: "…", well_known: ["*.atlassian.net"] }   # 26 Well-known hosts

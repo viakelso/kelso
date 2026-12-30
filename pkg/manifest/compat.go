@@ -62,6 +62,10 @@ func CompatFindings(prev, next Manifest) []Finding {
 	if !jsonEqual(pinOf(prev.Account), pinOf(next.Account)) {
 		l.add("account", "compat_account", "the identity probe defines the account pin; changing it needs a new major")
 	}
+	if p, n := prev.Account, next.Account; p != nil && n != nil && (len(p.StableID) > 0 && !slices.Equal(p.StableID, n.StableID) ||
+		p.ActsAs != "" && p.ActsAs != n.ActsAs) {
+		l.add("account.stable_id", "compat_account", "the pins were made with it; a minor version may add it, changing it or acts_as needs a new major")
+	}
 	if !jsonEqual(prev.Partitions, next.Partitions) {
 		l.add("partitions", "compat_partitions", "partitions changed")
 	}
@@ -386,5 +390,6 @@ func pinOf(a *Account) *Account {
 	}
 	c := *a
 	c.Label, c.Kind, c.Context, c.Admin, c.PerServer = "", nil, "", nil, nil
+	c.StableID, c.ActsAs = nil, "" // compared apart: a minor version may add them
 	return &c
 }

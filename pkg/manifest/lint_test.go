@@ -126,6 +126,14 @@ func TestLintRules(t *testing.T) {
 			m.Fence["default"] = append(m.Fence["default"], "https://{config.host}/api/")
 		}},
 		{"account_per_server", func(m *Manifest) { m.Account.PerServer = new(bool) }},
+		{"account_stable_id", func(m *Manifest) { m.Account.StableID = Pointers{"/node_id"} }}, // no acts_as
+		{"account_stable_id", func(m *Manifest) { m.Account.StableID, m.Account.ActsAs = m.Account.ID, "/login" }},
+		{"account_stable_id", func(m *Manifest) { m.Account.StableID, m.Account.ActsAs = Pointers{""}, "/login" }},
+		{"account_stable_id", func(m *Manifest) {
+			m.Account.StableID, m.Account.ActsAs = Pointers{"/node_id"}, "/login"
+			op(m, "github.issue.get").Routes[0].Account = "/user/id"
+		}},
+		{"account_acts_as", func(m *Manifest) { m.Account.ActsAs = "login" }},
 		// The first default entry names the accounts' server: with a fixed host it would be the same for every server.
 		{"account_per_server", func(m *Manifest) {
 			on := true

@@ -2753,7 +2753,13 @@ type CredentialResult struct {
 	// emptied and filled again. A broker restored from a backup counts on from the backup's, so the gateway compares
 	// revisions within one run of the broker (Hello.run) and lets a later run's replace an earlier one's: an answer or a
 	// state report that comes late changes nothing. 0: not said, and scopes and no_scopes then replace nothing.
-	Revision      int64 `protobuf:"varint,13,opt,name=revision,proto3" json:"revision,omitempty"`
+	Revision int64 `protobuf:"varint,13,opt,name=revision,proto3" json:"revision,omitempty"`
+	// The id the service's own answers use for the account, where the manifest says it is another than account_id
+	// (account.acts_as): what an event's author is compared with. Empty: account_id. It belongs to the credential, not only
+	// to the account: another integration of the same person has another one, so the gateway orders it by revision.
+	AccountActsAs string `protobuf:"bytes,14,opt,name=account_acts_as,json=accountActsAs,proto3" json:"account_acts_as,omitempty"`
+	// The account id until now, when this action moved the pin to the manifest's account.stable_id: the same account.
+	AccountWas    string `protobuf:"bytes,15,opt,name=account_was,json=accountWas,proto3" json:"account_was,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2877,6 +2883,20 @@ func (x *CredentialResult) GetRevision() int64 {
 		return x.Revision
 	}
 	return 0
+}
+
+func (x *CredentialResult) GetAccountActsAs() string {
+	if x != nil {
+		return x.AccountActsAs
+	}
+	return ""
+}
+
+func (x *CredentialResult) GetAccountWas() string {
+	if x != nil {
+		return x.AccountWas
+	}
+	return ""
 }
 
 type ExecResult struct {
@@ -3489,8 +3509,12 @@ type ChangeOutcome struct {
 	// The write that made this change of a connection record: as StateReport.record_revision, right after it. 0: the change
 	// wrote no record, or the broker is from before this field.
 	RecordRevision int64 `protobuf:"varint,14,opt,name=record_revision,json=recordRevision,proto3" json:"record_revision,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// As CredentialResult.account_acts_as; kept only for the pinned account, like account_kind.
+	AccountActsAs string `protobuf:"bytes,15,opt,name=account_acts_as,json=accountActsAs,proto3" json:"account_acts_as,omitempty"`
+	// CredentialResult.revision of the credential that account_acts_as is of. An outcome that comes late changes nothing.
+	CredentialRevision int64 `protobuf:"varint,16,opt,name=credential_revision,json=credentialRevision,proto3" json:"credential_revision,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ChangeOutcome) Reset() {
@@ -3617,6 +3641,20 @@ func (x *ChangeOutcome) GetAccountAdmin() bool {
 func (x *ChangeOutcome) GetRecordRevision() int64 {
 	if x != nil {
 		return x.RecordRevision
+	}
+	return 0
+}
+
+func (x *ChangeOutcome) GetAccountActsAs() string {
+	if x != nil {
+		return x.AccountActsAs
+	}
+	return ""
+}
+
+func (x *ChangeOutcome) GetCredentialRevision() int64 {
+	if x != nil {
+		return x.CredentialRevision
 	}
 	return 0
 }
@@ -4827,7 +4865,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\toauth_iss\x18\b \x01(\tR\boauthIss\x12\x1e\n" +
 	"\n" +
 	"generation\x18\t \x01(\x04R\n" +
-	"generation\"\xb8\x03\n" +
+	"generation\"\x81\x04\n" +
 	"\x10CredentialResult\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12#\n" +
@@ -4845,7 +4883,10 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"generation\x18\v \x01(\x04R\n" +
 	"generation\x12\x1b\n" +
 	"\tno_scopes\x18\f \x01(\bR\bnoScopes\x12\x1a\n" +
-	"\brevision\x18\r \x01(\x03R\brevision\"\x91\x04\n" +
+	"\brevision\x18\r \x01(\x03R\brevision\x12&\n" +
+	"\x0faccount_acts_as\x18\x0e \x01(\tR\raccountActsAs\x12\x1f\n" +
+	"\vaccount_was\x18\x0f \x01(\tR\n" +
+	"accountWas\"\x91\x04\n" +
 	"\n" +
 	"ExecResult\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12:\n" +
@@ -4914,7 +4955,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\fObjectDigest\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x16\n" +
-	"\x06sha256\x18\x03 \x01(\fR\x06sha256\"\xcb\x03\n" +
+	"\x06sha256\x18\x03 \x01(\fR\x06sha256\"\xa4\x04\n" +
 	"\rChangeOutcome\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x12\n" +
@@ -4930,7 +4971,9 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\faccount_kind\x18\v \x01(\tR\vaccountKind\x12'\n" +
 	"\x0faccount_context\x18\f \x01(\tR\x0eaccountContext\x12#\n" +
 	"\raccount_admin\x18\r \x01(\bR\faccountAdmin\x12'\n" +
-	"\x0frecord_revision\x18\x0e \x01(\x03R\x0erecordRevision\"\x9b\x03\n" +
+	"\x0frecord_revision\x18\x0e \x01(\x03R\x0erecordRevision\x12&\n" +
+	"\x0faccount_acts_as\x18\x0f \x01(\tR\raccountActsAs\x12/\n" +
+	"\x13credential_revision\x18\x10 \x01(\x03R\x12credentialRevision\"\x9b\x03\n" +
 	"\vStateReport\x12!\n" +
 	"\fstate_digest\x18\x01 \x01(\fR\vstateDigest\x127\n" +
 	"\aobjects\x18\x02 \x03(\v2\x1d.kelso.broker.v1.ObjectDigestR\aobjects\x128\n" +

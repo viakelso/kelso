@@ -48,6 +48,7 @@ var (
 type fakeProber struct {
 	mu       sync.Mutex
 	accounts map[string]string
+	earlier  map[string]string // account → the id it had before the manifest's stable_id
 	calls    int
 	// hold, when set, makes a probe signal entered and then wait for release (a slow upstream).
 	hold    bool
@@ -90,7 +91,7 @@ func (p *fakeProber) Probe(_ context.Context, req state.ProbeRequest) (state.Acc
 	if !ok {
 		return state.Account{}, errors.New("probe: 401")
 	}
-	return state.Account{ID: id, Label: "user-" + id}, nil
+	return state.Account{ID: id, Label: "user-" + id, Earlier: p.earlier[id]}, nil
 }
 
 type env struct {
