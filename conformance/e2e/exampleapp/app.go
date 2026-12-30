@@ -43,6 +43,9 @@ type App struct {
 	order  []Event          // every distinct event received, in order of arrival
 	deliv  map[string]int   // deliveries per subscription + event id (at-least-once makes this ≥ 1)
 	notify chan struct{}    // closed and replaced when an event arrives
+
+	retries   int    // failures Consume went on after
+	lastRetry string // the last of them
 }
 
 // RedirectURI is the app's registered redirect URI. The app never serves it: the consent answer names it with

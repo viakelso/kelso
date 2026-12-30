@@ -12,7 +12,8 @@
     "check:build": "node scripts/check-build.mjs",
     "e2e": "playwright test",
     "e2e:install": "playwright install chromium",
-    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm check:build && pnpm e2e:install && pnpm e2e"
+    "check:static": "pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm check:build",
+    "check": "pnpm check:static && pnpm e2e:install && pnpm e2e"
   },
   "dependencies": {
     "@kelso/sdk-ts": "workspace:*",
