@@ -92,6 +92,7 @@ async function fakeGateway() {
     pulls: 0,
     streams: [] as string[],
     end: "replaced" as "replaced" | "error" | "live" | "closed",
+    refuse: 0, // streams that end with 401 while open; further ones are refused with it
     current: undefined as undefined | (() => void),
     opened: [] as number[], // when each pull or stream was requested (performance.now)
     onOpen: undefined as undefined | (() => void),
@@ -120,6 +121,11 @@ async function fakeGateway() {
     if (u.pathname.endsWith("/stream")) {
       st.streams.push(new Headers(init?.headers).get("Last-Event-ID") ?? "");
       opened();
+      if (st.refuse > 0) {
+        const problem = { code: "unauthenticated", title: "Unauthenticated", status: 401 };
+        if (st.streams.length > st.refuse) return Promise.resolve(json(401, problem));
+        return Promise.resolve(new Response(`event: error\ndata: ${JSON.stringify(problem)}\n\n`, { status: 200, headers: { "Content-Type": "text/event-stream" } }));
+      }
       const frames = [": stream\nretry: 3000\n\n", ": heartbeat\n\n", 'event: other\ndata: {"id":"evt_x"}\n\n'];
       for (let i = st.acked + 1; i < events.length; i++) frames.push(`id: cur_${i}\nevent: event\ndata: ${JSON.stringify(events[i])}\n\n`);
       const sse = { status: 200, headers: { "Content-Type": "text/event-stream" } };
@@ -293,6 +299,15 @@ describe("the consumer", () => {
     await sub.consume(() => undefined, { mode: "sse", signal: ac.signal, minBackoff: 20, maxBackoff: 40 });
     expect(st.streams).toHaveLength(4);
     atLeast([20, 40, 40])(backoffGaps(st.opened)); // doubled, up to maxBackoff
+  });
+
+  it("over SSE, a stream whose access ended is opened again, and a refusal to open it ends the consumer", async () => {
+    const { sub, st } = await fakeGateway();
+    st.refuse = 2;
+    const err = await sub.consume(() => undefined, { mode: "sse", minBackoff: 1, maxBackoff: 1 }).catch((e: unknown) => e as ApiError);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(401);
+    expect(st.streams.length).toBeGreaterThan(2);
   });
 
   it("a long-poll without a hold backs off on an empty subscription", async () => {

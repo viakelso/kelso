@@ -1242,6 +1242,12 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
   readers can't ack each other's events. So a peek must not open the stream: `kelso events tail` long-polls unless
   given `--ack` (it is then the consumer) or `--stream`, whose help says it replaces the consumer's stream.
 - A heartbeat comment every 15 s keeps proxies open.
+- **A stream ends with the access it was opened with.** The gateway checks the reader again with each read of the
+  queue, at least every 15 s, and at once when the token is revoked, the person signs out or the user is disabled. It then
+  ends the stream with `event: error` and the problem a request would get, and nothing queued after that is sent. A
+  scope the reader lost narrows the stream the same way. An open stream counts as use of a work session, as polling does,
+  but not as activity of a web session. The SDKs open the stream again after `unauthenticated`, with a new token if they
+  have one; a refusal of that request is final.
 
 ### Outbound webhooks to apps (R2b)
 

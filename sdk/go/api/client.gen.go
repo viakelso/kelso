@@ -2825,6 +2825,8 @@ type ClientInterface interface {
 	// a new stream replaces the old one, which ends with "event: replaced" and can't ack afterwards. A heartbeat
 	// comment every 15 s. SSE streams per principal are limited (limit_exceeded naming streams). As for pulls, a
 	// token without a work session is refused (insufficient_scope, detail session).
+	// The stream ends with "event: error" and a problem once the access it was opened with ends (a revoked token, a
+	// sign-out, a disabled user) or the subscription is deleted.
 	//
 	// Corresponds with GET /v1/subscriptions/{subscription}/stream (the `StreamSubscription` operationId).
 	StreamSubscription(ctx context.Context, subscription SubscriptionPath, params *StreamSubscriptionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8513,6 +8515,8 @@ func (c *Client) ListSubscriptionEvents(ctx context.Context, subscription Subscr
 // a new stream replaces the old one, which ends with "event: replaced" and can't ack afterwards. A heartbeat
 // comment every 15 s. SSE streams per principal are limited (limit_exceeded naming streams). As for pulls, a
 // token without a work session is refused (insufficient_scope, detail session).
+// The stream ends with "event: error" and a problem once the access it was opened with ends (a revoked token, a
+// sign-out, a disabled user) or the subscription is deleted.
 //
 // Corresponds with GET /v1/subscriptions/{subscription}/stream (the `StreamSubscription` operationId).
 func (c *Client) StreamSubscription(ctx context.Context, subscription SubscriptionPath, params *StreamSubscriptionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -21864,6 +21868,8 @@ type ClientWithResponsesInterface interface {
 	// a new stream replaces the old one, which ends with "event: replaced" and can't ack afterwards. A heartbeat
 	// comment every 15 s. SSE streams per principal are limited (limit_exceeded naming streams). As for pulls, a
 	// token without a work session is refused (insufficient_scope, detail session).
+	// The stream ends with "event: error" and a problem once the access it was opened with ends (a revoked token, a
+	// sign-out, a disabled user) or the subscription is deleted.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -36658,6 +36664,8 @@ func (c *ClientWithResponses) ListSubscriptionEventsWithResponse(ctx context.Con
 // a new stream replaces the old one, which ends with "event: replaced" and can't ack afterwards. A heartbeat
 // comment every 15 s. SSE streams per principal are limited (limit_exceeded naming streams). As for pulls, a
 // token without a work session is refused (insufficient_scope, detail session).
+// The stream ends with "event: error" and a problem once the access it was opened with ends (a revoked token, a
+// sign-out, a disabled user) or the subscription is deleted.
 //
 // Returns a wrapper object for the known response body format(s).
 //

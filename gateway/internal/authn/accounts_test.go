@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -345,6 +346,43 @@ func TestWebSessionState(t *testing.T) {
 	if st, err = w.svc.WebSession(w.ctx, w.wsp, p.WebSession); err != nil || !st.Ended || st.Live(w.clock.Now()) {
 		t.Fatalf("signed out: %+v %v", st, err)
 	}
+}
+
+// Current follows the session as the next request would, and is no activity: an open page alone doesn't keep it alive.
+func TestCurrentFollowsTheWebSession(t *testing.T) {
+	w := newWorld(t)
+	s := w.mustEnrol()
+	p, err := w.auth(s.Cookie)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, err := w.svc.Current(w.ctx, p)
+	if err != nil || now.ID != p.ID || now.WebSession != p.WebSession || !slices.Equal(now.Scopes, p.Scopes) {
+		t.Fatalf("live session: %+v %v", now, err)
+	}
+	w.admin(`UPDATE users SET status = 'disabled' WHERE workspace_id = $1 AND id = $2`, w.wsp, w.owner)
+	_, err = w.svc.Current(w.ctx, p)
+	code(t, err, problem.Unauthenticated)
+	w.admin(`UPDATE users SET status = 'active' WHERE workspace_id = $1 AND id = $2`, w.wsp, w.owner)
+	w.clock.Advance(p.WebSessionIdle / 2)
+	if _, err := w.svc.Current(w.ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	w.clock.Advance(p.WebSessionIdle/2 + time.Second)
+	_, err = w.svc.Current(w.ctx, p)
+	code(t, err, problem.Unauthenticated)
+	in, err := w.signIn(w.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err = w.auth(in.Cookie); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.svc.SignOut(w.ctx, p, false); err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.svc.Current(w.ctx, p)
+	code(t, err, problem.Unauthenticated)
 }
 
 func TestOwnerPasskeysThroughTheDirectory(t *testing.T) {

@@ -2862,6 +2862,8 @@ export interface paths {
          *     a new stream replaces the old one, which ends with "event: replaced" and can't ack afterwards. A heartbeat
          *     comment every 15 s. SSE streams per principal are limited (limit_exceeded naming streams). As for pulls, a
          *     token without a work session is refused (insufficient_scope, detail session).
+         *     The stream ends with "event: error" and a problem once the access it was opened with ends (a revoked token, a
+         *     sign-out, a disabled user) or the subscription is deleted.
          */
         get: operations["streamSubscription"];
         put?: never;

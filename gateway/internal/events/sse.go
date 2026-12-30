@@ -1,6 +1,7 @@
 package events
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"sync"
@@ -23,8 +24,10 @@ const streamBatch = 100
 // before acking gets its events again. With ackOnResume the events up to lastEventID are acked first. A stream
 // holds a stream slot of the caller's owner (limit_exceeded streams) until Close.
 func (s *Queue) Stream(ctx context.Context, p core.Principal, id core.SubscriptionID, lastEventID string, ackOnResume bool) (core.EventStream, error) {
-	sess, err := s.deliverySession(ctx, p)
-	if err != nil {
+	if s.cfg.Access == nil {
+		return nil, queueInternal("open stream", errors.New("no access check"))
+	}
+	if _, err := s.deliverySession(ctx, p); err != nil {
 		return nil, err
 	}
 	release, err := s.acquireStream(p)
@@ -80,34 +83,78 @@ func (s *Queue) Stream(ctx context.Context, p core.Principal, id core.Subscripti
 	s.hub.wake(wsp, id) // the replaced stream of this instance notices at once (others hear the NOTIFY)
 	s.hub.streamOpened(wsp, id)
 	ok = true
-	return &eventStream{s: s, p: p, sess: sess, id: id, epoch: epoch, pos: start, release: release, w: s.hub.watch(wsp, id)}, nil
+	return &eventStream{s: s, p: p, id: id, epoch: epoch, pos: start, release: release, w: s.hub.watch(wsp, id),
+		access: s.hub.watch(wsp, core.SubscriptionID(cmp.Or(string(p.Family), p.WebSession))),
+		user:   s.hub.watch(wsp, core.SubscriptionID(p.Root()))}, nil
 }
 
 // eventStream is an open SSE stream of one subscription.
 type eventStream struct {
 	s       *Queue
-	p       core.Principal
-	sess    core.SessionID // the session deliveries raise (deliverySession)
+	p       core.Principal // the reader the stream was opened by; what it may read now comes from allowed
 	id      core.SubscriptionID
 	epoch   int64
 	release func()
 	w       *waiter
+	// Woken when the token family or web session ends, and the user's access as a whole.
+	access, user *waiter
 
 	mu     sync.Mutex
 	pos    uint64 // the last position taken from the queue
 	buf    []item
-	bufCh  <-chan struct{} // the wake channel when buf was filled: once it fires, buf is served only if still current
+	bufCh  <-chan struct{}    // the wake channel when buf was filled: once it fires, buf is served only if still current
+	ended  [2]<-chan struct{} // the wake channels of access and user at the last check
+	asked  time.Time          // of the last check
 	closed bool
+}
+
+// allowed asks for the reader's access as it stands now, and answers the reader and the work session its deliveries raise.
+// A stream lives longer than what let it open: without this it would go on after a revoked token or a sign-out.
+func (e *eventStream) allowed(ctx context.Context) (core.Principal, core.SessionID, error) {
+	ended, asked := [2]<-chan struct{}{e.access.c(), e.user.c()}, time.Now() // before the read: a wake during it isn't lost
+	p, err := e.s.cfg.Access(ctx, e.p)
+	if err != nil {
+		return core.Principal{}, "", err
+	}
+	if !p.HasScope(core.ScopeEventsRead) {
+		return core.Principal{}, "", kelso.New(problem.InsufficientScope, core.ScopeEventsRead)
+	}
+	sess, err := e.s.deliverySession(ctx, p)
+	if err != nil {
+		return core.Principal{}, "", err
+	}
+	e.ended, e.asked = ended, asked
+	return p, sess, nil
+}
+
+// stale reports whether access may have ended since the last check: it was signalled, or the interval is over.
+func (e *eventStream) stale() bool {
+	select {
+	case <-e.ended[0]:
+		return true
+	case <-e.ended[1]:
+		return true
+	default:
+		return time.Since(e.asked) >= e.s.cfg.Recheck
+	}
 }
 
 // Next implements core.EventStream: the next event, waiting without a database connection until one is queued,
 // ctx ends, or a newer stream replaces this one (core.ErrStreamReplaced). A deleted subscription ends the stream
-// with subscription_gone.
+// with subscription_gone, and access that ended with what a request would be refused with: it is checked before every
+// read of the queue and after one that found events, so nothing queued after that is handed out, and what was read before
+// is handed out for no longer than Recheck.
 func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.closed {
 		return core.Delivery{}, errors.New("events: stream closed")
+	}
+	if len(e.buf) > 0 && e.stale() {
+		if _, _, err := e.allowed(ctx); err != nil {
+			e.buf = nil
+			return core.Delivery{}, err
+		}
 	}
 	if len(e.buf) > 0 {
 		select {
@@ -123,7 +170,11 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 	for len(e.buf) == 0 {
 		ch := e.w.c()
 		pos := e.pos
-		items, _, err := e.s.deliver(ctx, e.p, e.sess, e.id, readFrom{pos: &pos}, streamBatch, e.epoch)
+		p, sess, err := e.allowed(ctx)
+		if err != nil {
+			return core.Delivery{}, err
+		}
+		items, _, err := e.s.deliver(ctx, p, sess, e.id, readFrom{pos: &pos}, streamBatch, e.epoch)
 		switch {
 		case errors.Is(err, core.ErrStreamReplaced):
 			return core.Delivery{}, core.ErrStreamReplaced
@@ -133,6 +184,10 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 			return core.Delivery{}, err
 		}
 		if len(items) > 0 {
+			// Again: access may have ended before the last of them was queued. What is refused here comes again.
+			if _, _, err := e.allowed(ctx); err != nil {
+				return core.Delivery{}, err
+			}
 			e.buf, e.bufCh = items, ch
 			e.pos = items[len(items)-1].pos
 			break
@@ -140,6 +195,8 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 		t := time.NewTimer(e.s.cfg.Recheck)
 		select {
 		case <-ch:
+		case <-e.ended[0]:
+		case <-e.ended[1]:
 		case <-t.C:
 		case <-ctx.Done():
 			t.Stop()
@@ -187,6 +244,8 @@ func (e *eventStream) Close() error {
 	e.buf = nil
 	e.release()
 	e.w.done()
+	e.access.done()
+	e.user.done()
 	e.s.hub.streamClosed(e.p.Workspace, e.id)
 	return nil
 }

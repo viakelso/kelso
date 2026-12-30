@@ -467,14 +467,8 @@ func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (cor
 		} else if !ok {
 			return errRevoked
 		}
-		if ws != nil {
-			if !s.sessionUsable(*ws, l.root) {
-				return kelso.New(problem.Unauthenticated, "session ended")
-			}
-			now := s.now()
-			if err := q.TouchWorkSession(ctx, now, string(wsp), ws.ID, now.Add(-sessionTouchMin)); err != nil {
-				return kelso.Wrap(problem.Internal, err, "")
-			}
+		if err := s.useSession(ctx, q, ws, l.root); err != nil {
+			return err
 		}
 		p, err = s.principalOf(ctx, q, l)
 		if err != nil {
@@ -495,6 +489,54 @@ func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (cor
 		return core.Principal{}, asKelso(err)
 	}
 	return p, nil
+}
+
+// useSession refuses a work session (nil: none) that is over, and records that it was used.
+func (s *Service) useSession(ctx context.Context, q *store.Queries, ws *store.WorkSession, root core.UserID) error {
+	if ws == nil {
+		return nil
+	}
+	if !s.sessionUsable(*ws, root) {
+		return kelso.New(problem.Unauthenticated, "session ended")
+	}
+	now := s.now()
+	if err := q.TouchWorkSession(ctx, now, string(ws.WorkspaceID), ws.ID, now.Add(-sessionTouchMin)); err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	return nil
+}
+
+// Current answers p, a principal VerifyAccess returned, as its family stands now, for a response that outlives its
+// request: the family chain, the work session and the user as VerifyAccess reads them, and never a scope p didn't have.
+// It counts as use of the work session, as the requests of a client that polls do.
+func (s *Service) Current(ctx context.Context, p core.Principal) (core.Principal, error) {
+	if p.Family == "" {
+		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+	}
+	var now core.Principal
+	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		l, err := s.loadLineage(ctx, q, p.Workspace, string(p.Family))
+		if errors.Is(err, errUserDisabled) && !p.DPoP {
+			return errRevoked // as VerifyAccess tells a bearer token
+		}
+		if err != nil {
+			return err
+		}
+		ws, err := s.enterSession(ctx, q, l)
+		if err != nil {
+			return err
+		}
+		if err := s.useSession(ctx, q, ws, l.root); err != nil {
+			return err
+		}
+		now, err = s.principalOf(ctx, q, l)
+		now.Scopes = intersectScopes(now.Scopes, p.Scopes)
+		return err
+	})
+	if err != nil {
+		return core.Principal{}, asKelso(err)
+	}
+	return now, nil
 }
 
 func asKelso(err error) error {

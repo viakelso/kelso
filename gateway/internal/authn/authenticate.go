@@ -100,9 +100,33 @@ func (s *Service) Authenticate(ctx context.Context, r *http.Request) (core.Princ
 		}
 		idleAt = now.Add(s.cfg.IdleTimeout)
 	}
+	p, err := s.actingAs(ctx, admitted{session: ws.ID, account: ws.AccountID, method: ws.Method, idp: ws.IdpID, at: ws.CreatedAt,
+		provenance: ws.PasskeyProvenance, provenanceWsp: ws.PasskeyIdpWorkspace, bound: ws.DpopJkt != nil})
+	if err != nil {
+		return core.Principal{}, err
+	}
+	p.WebSessionExpiresAt, p.WebSessionIdle = ws.AbsoluteExpiresAt, s.cfg.IdleTimeout
+	if idleAt.After(ws.AbsoluteExpiresAt) {
+		idleAt = ws.AbsoluteExpiresAt
+	}
+	p.WebSessionIdleExpiresAt = idleAt
+	return p, nil
+}
+
+// admitted is a web session in force with its grant for the workspace: what says whom it acts as, and who vouches for it.
+type admitted struct {
+	session, account, method  string
+	idp                       *string
+	at                        time.Time
+	provenance, provenanceWsp *string // of the passkey that admitted it
+	bound                     bool    // to a DPoP key
+}
+
+// actingAs answers the principal of a session in force, as its member, its roles and its identity provider stand now.
+func (s *Service) actingAs(ctx context.Context, a admitted) (core.Principal, error) {
 	// The principal only through the two-sided membership check (29 Two-sided membership): a disabled or left
 	// membership, or one side alone, ends access at this request.
-	user, err := s.dir.member(ctx, ws.AccountID, s.cfg.Workspace)
+	user, err := s.dir.member(ctx, a.account, s.cfg.Workspace)
 	switch {
 	case errors.Is(err, store.ErrMembershipInconsistent):
 		return core.Principal{}, kelso.New(problem.MembershipInconsistent, "")
@@ -116,10 +140,10 @@ func (s *Service) Authenticate(ctx context.Context, r *http.Request) (core.Princ
 	// per its recheck interval.
 	// A session an idp passkey of the workspace admitted follows the provider as the passkey does.
 	switch {
-	case ws.Method == grantIdP:
-		err = s.checkUpstreamSession(ctx, ws.ID, ws.IdpID, ws.CreatedAt, user)
-	case ws.PasskeyProvenance != nil && idpPasskeyHere(*ws.PasskeyProvenance, ws.PasskeyIdpWorkspace, s.cfg.Workspace):
-		err = s.checkIdPPasskeySession(ctx, ws.ID, ws.CreatedAt, user)
+	case a.method == grantIdP:
+		err = s.checkUpstreamSession(ctx, a.session, a.idp, a.at, user)
+	case a.provenance != nil && idpPasskeyHere(*a.provenance, a.provenanceWsp, s.cfg.Workspace):
+		err = s.checkIdPPasskeySession(ctx, a.session, a.at, user)
 	}
 	if err != nil {
 		return core.Principal{}, err
@@ -127,18 +151,30 @@ func (s *Service) Authenticate(ctx context.Context, r *http.Request) (core.Princ
 	var p core.Principal
 	err = s.tx(ctx, func(q *store.Queries) error {
 		var err error
-		p, err = s.userPrincipal(ctx, q, string(user), ws.ID, ws.CreatedAt, ws.DpopJkt != nil)
+		p, err = s.userPrincipal(ctx, q, string(user), a.session, a.at, a.bound)
 		return err
 	})
+	return p, err
+}
+
+// Current answers p, a principal Authenticate returned, as its web session stands now, for a response that outlives its
+// request: everything Authenticate checks but the request itself. It doesn't count as activity: an open page alone must
+// not keep an unattended session alive.
+func (s *Service) Current(ctx context.Context, p core.Principal) (core.Principal, error) {
+	row, err := s.session(ctx, p)
 	if err != nil {
 		return core.Principal{}, err
 	}
-	p.WebSessionExpiresAt, p.WebSessionIdle = ws.AbsoluteExpiresAt, s.cfg.IdleTimeout
-	if idleAt.After(ws.AbsoluteExpiresAt) {
-		idleAt = ws.AbsoluteExpiresAt
+	if !s.now().Before(row.IdleExpiresAt) {
+		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
 	}
-	p.WebSessionIdleExpiresAt = idleAt
-	return p, nil
+	now, err := s.actingAs(ctx, admitted{session: row.ID, account: row.AccountID, method: row.Method, idp: row.IdpID,
+		at: row.CreatedAt, provenance: row.PasskeyProvenance, provenanceWsp: row.PasskeyIdpWorkspace, bound: row.DpopJkt != nil})
+	if err != nil {
+		return core.Principal{}, err
+	}
+	now.WebSessionExpiresAt, now.WebSessionIdle, now.WebSessionIdleExpiresAt = p.WebSessionExpiresAt, p.WebSessionIdle, row.IdleExpiresAt
+	return now, nil
 }
 
 // checkBrowserRequest applies the Host, Origin and content-type checks to a cookie-authenticated request.

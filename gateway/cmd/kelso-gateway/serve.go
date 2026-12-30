@@ -607,6 +607,12 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	stepUp.s, accountsRef.s, g.authn = an, an, an
+	g.events.SetAccess(func(ctx context.Context, p core.Principal) (core.Principal, error) {
+		if p.WebSession != "" {
+			return an.Current(ctx, p)
+		}
+		return tok.Current(ctx, p)
+	})
 	hub.SetApprovers(an.Approvers) // 26 Pinned approvers: RegisterResult and Welcome carry the owners' passkeys
 	signer := grantSigner{km: km}
 	previews := &laterPreviews{} // the content release renders its previews; set below

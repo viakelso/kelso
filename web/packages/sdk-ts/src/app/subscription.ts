@@ -189,6 +189,12 @@ export class StreamReplacedError extends Error {
   }
 }
 
+/**
+ * AccessEndedError ends a stream whose access ended while it was open. Opening another tells whether for good: that
+ * request takes a new token if there is one, and is refused otherwise. So the consumer opens another.
+ */
+class AccessEndedError extends ApiError {}
+
 /** isFatal says whether an error ends consumption: a refused token, a missing subscription, a bad request, a replaced stream. */
 export function isFatal(err: unknown): boolean {
   if (err instanceof StreamReplacedError) return true;
@@ -257,7 +263,8 @@ export class Subscription {
             } catch {
               problem = undefined;
             }
-            throw new ApiError(typeof problem?.status === "number" ? problem.status : 500, problem);
+            const status = typeof problem?.status === "number" ? problem.status : 500;
+            throw status === 401 ? new AccessEndedError(status, problem) : new ApiError(status, problem);
           }
           if (m.event !== "event") continue;
           if (!m.id.startsWith("cur_")) throw new Error("sse: an event without a cursor");
@@ -344,7 +351,7 @@ export class Subscription {
         }
       } catch (err) {
         if (o.signal?.aborted) return;
-        if (isFatal(err)) throw err;
+        if (isFatal(err) && !(err instanceof AccessEndedError)) throw err;
         o.onError?.(err);
         await idle();
       }

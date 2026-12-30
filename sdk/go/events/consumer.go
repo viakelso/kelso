@@ -686,6 +686,11 @@ func (c *Consumer) pump(ctx context.Context, resp *http.Response, cancel context
 				if json.Unmarshal([]byte(fe.f.data), &p) != nil || p.Code == "" {
 					return fmt.Errorf("events: stream error: %w", errTransport)
 				}
+				if p.Code == "unauthenticated" {
+					// The access it was opened with ended. Opening another tells whether for good: that request takes a new
+					// token if there is one, and is refused otherwise.
+					return fmt.Errorf("%w: %s", errStreamEnded, p.Code)
+				}
 				return &p
 			}
 		}

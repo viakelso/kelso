@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -415,6 +417,32 @@ func TestAnotherStreamReplacesThisOne(t *testing.T) {
 	}
 	if err := run(t, w.consumer(w.opts(events.Stream)), h, ctx); !errors.Is(err, events.ErrReplaced) {
 		t.Fatalf("Run: %v", err)
+	}
+}
+
+// A stream whose access ended while it was open is opened again: the client may have a new token by then. The refusal of
+// that request is final.
+func TestStreamWhoseAccessEndedIsOpenedAgain(t *testing.T) {
+	const refusal = `{"code":"unauthenticated","title":"Unauthenticated","status":401}`
+	var opened atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		if opened.Add(1) == 1 {
+			rw.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(rw, "event: error\ndata: "+refusal+"\n\n")
+			return
+		}
+		rw.Header().Set("Content-Type", "application/problem+json")
+		rw.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(rw, refusal)
+	}))
+	defer srv.Close()
+	w := newWorld(t)
+	w.srv = srv
+	ctx, cancel := ctxFor(t)
+	defer cancel()
+	err := run(t, w.consumer(w.opts(events.Stream)), func(context.Context, events.Event) error { return nil }, ctx)
+	if kelso.ProblemCode(err) != "unauthenticated" || opened.Load() != 2 {
+		t.Fatalf("Run: %v after %d streams", err, opened.Load())
 	}
 }
 

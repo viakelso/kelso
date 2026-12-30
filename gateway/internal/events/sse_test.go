@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/events"
 )
 
@@ -169,5 +172,103 @@ func TestReplacedStreamDropsItsBuffer(t *testing.T) {
 	}
 	if ds := next(t, s2, 3); len(ds) != 3 {
 		t.Fatal("the new stream misses events")
+	}
+}
+
+// A stream asks again whether its reader still has access: with no signal at all (nothing listens here) at the latest
+// after Recheck, for events it read before too, and before it reads any queued later.
+func TestStreamAsksForItsAccessAgain(t *testing.T) {
+	noScope := func(p core.Principal) (core.Principal, error) { p.Scopes = []string{core.ScopeOpsRead}; return p, nil }
+	refused := func(core.Principal) (core.Principal, error) {
+		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+	}
+	for name, c := range map[string]struct {
+		recheck time.Duration
+		access  func(core.Principal) (core.Principal, error)
+		queued  int // events the stream has read but not handed out when access ends
+		late    bool
+		want    problem.Code
+	}{
+		"quiet":        {recheck: 100 * time.Millisecond, access: refused, want: problem.Unauthenticated},
+		"buffered":     {recheck: time.Nanosecond, access: refused, queued: 2, want: problem.Unauthenticated},
+		"queued later": {recheck: 10 * time.Minute, access: refused, late: true, want: problem.Unauthenticated},
+		"scope lost":   {recheck: 100 * time.Millisecond, access: noScope, want: problem.InsufficientScope},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var ended atomic.Bool
+			w := newWorld(t, func(cfg *events.QueueConfig) {
+				cfg.Recheck = c.recheck
+				cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+					if ended.Load() {
+						return c.access(p)
+					}
+					return p, nil
+				}
+			})
+			sub, src := w.create(w.appX, core.SubscriptionRequest{}), newSource()
+			for i := range c.queued + 1 {
+				w.enqueue(sub.ID, w.event(src, strconv.Itoa(i), "v1", "a", core.TaintNone))
+			}
+			s, err := w.q.Stream(w.ctx, w.appX, sub.ID, "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			next(t, s, 1)
+			ended.Store(true)
+			if c.late {
+				w.enqueue(sub.ID, w.event(src, "late", "v1", "b", core.TaintNone))
+			}
+			ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
+			defer cancel()
+			if d, err := s.Next(ctx); kelso.CodeOf(err) != c.want {
+				t.Fatalf("after access ended: %s %v, want %s", d.Event, err, c.want)
+			}
+		})
+	}
+}
+
+// endingPolicy is a DeliveryPolicy that allows everything and calls end first: the stream has passed its check by then,
+// and is reading the queue.
+type endingPolicy struct{ end func() }
+
+func (p endingPolicy) Deliverable(context.Context, core.Principal, core.SourceID) (bool, error) {
+	p.end()
+	return true, nil
+}
+
+// Access that ends while a stream reads the queue lets none of what it read out.
+func TestStreamAsksAfterItRead(t *testing.T) {
+	var ended atomic.Bool
+	w := newWorld(t, func(cfg *events.QueueConfig) {
+		cfg.Recheck = 10 * time.Minute
+		cfg.Delivery = endingPolicy{end: func() { ended.Store(true) }}
+		cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+			if ended.Load() {
+				return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+			}
+			return p, nil
+		}
+	})
+	sub := w.create(w.appX, core.SubscriptionRequest{})
+	s, err := w.q.Stream(w.ctx, w.appX, sub.ID, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	w.enqueue(sub.ID, w.event(newSource(), "1", "v1", "a", core.TaintNone))
+	ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
+	defer cancel()
+	if d, err := s.Next(ctx); kelso.CodeOf(err) != problem.Unauthenticated {
+		t.Fatalf("after access ended: %s %v", d.Event, err)
+	}
+}
+
+// Without the check no stream opens.
+func TestStreamNeedsTheAccessCheck(t *testing.T) {
+	w := newWorld(t, func(c *events.QueueConfig) { c.Access = nil })
+	sub := w.create(w.appX, core.SubscriptionRequest{})
+	if _, err := w.q.Stream(w.ctx, w.appX, sub.ID, "", false); kelso.CodeOf(err) != problem.Internal {
+		t.Fatalf("stream: %v", err)
 	}
 }

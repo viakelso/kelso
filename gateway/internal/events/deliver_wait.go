@@ -8,7 +8,8 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 )
 
-// waitKey names one subscription's waiters.
+// waitKey names one subscription's waiters, or, with the id of a token family, a web session or a user in sub, the
+// streams opened with it. The ids' prefixes keep them apart.
 type waitKey struct {
 	wsp core.WorkspaceID
 	sub core.SubscriptionID
