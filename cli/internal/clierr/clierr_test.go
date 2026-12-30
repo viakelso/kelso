@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"strings"
@@ -158,6 +159,41 @@ func TestUntrustedCertificateIsNotUnreachable(t *testing.T) {
 	}
 	if e := From(&url.Error{Op: "Get", URL: "https://gw.example", Err: &net.OpError{Op: "dial", Err: errors.New("connection refused")}}); e.Code != "unavailable" {
 		t.Fatalf("a refused connection: %+v", e)
+	}
+}
+
+// A write whose answer was lost may have been carried out: only a connection that was never made, or a read, may be
+// answered with advice to try again.
+func TestLostAnswerDoesNotSuggestARetry(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Err: errors.New("connection refused")}
+	reset := &net.OpError{Op: "read", Err: errors.New("connection reset by peer")}
+	req := func(op string, err error) error { return &url.Error{Op: op, URL: "https://gw.example/v1/x", Err: err} }
+	for _, c := range []struct {
+		name          string
+		err           error
+		code, message string
+		check         bool
+	}{
+		{"write timed out", req("Post", context.DeadlineExceeded), "timeout", "timed out", true},
+		{"change timed out", req("Patch", context.DeadlineExceeded), "timeout", "timed out", true},
+		{"read timed out", req("Get", context.DeadlineExceeded), "timeout", "timed out", false},
+		{"method unknown", context.DeadlineExceeded, "timeout", "timed out", true},
+		{"write reset", req("Post", reset), "unavailable", "no answer from the gateway", true},
+		{"write cut", req("Post", io.EOF), "unavailable", "no answer from the gateway", true},
+		{"wrapped", fmt.Errorf("call: %w", req("Delete", io.EOF)), "unavailable", "no answer from the gateway", true},
+		{"bare reset", reset, "unavailable", "no answer from the gateway", true},
+		{"read cut", req("Get", io.EOF), "unavailable", "no answer from the gateway", false},
+		{"write never sent", req("Post", refused), "unavailable", "cannot reach the gateway", false},
+		{"proxy refused", req("Post", &net.OpError{Op: "proxyconnect", Err: refused}), "unavailable", "cannot reach the gateway", false},
+		{"dial timed out", req("Post", &net.OpError{Op: "dial", Err: context.DeadlineExceeded}), "timeout", "timed out", false},
+	} {
+		e := From(c.err)
+		if e.Code != c.code || e.Message != c.message || e.Exit != ExitRetry {
+			t.Errorf("%s: %+v", c.name, e)
+		}
+		if got := e.Hint == CheckChange; got != c.check {
+			t.Errorf("%s: hint %q", c.name, e.Hint)
+		}
 	}
 }
 

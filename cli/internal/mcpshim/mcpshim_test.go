@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/cli/internal/clierr"
 	"viakelso.com/kelso/pkg/tunnelwire"
 	kelso "viakelso.com/kelso/sdk/go"
 )
@@ -513,6 +515,55 @@ func TestTokenErrorsAreNotUnreachable(t *testing.T) {
 		}
 		if m.Error.Data.Code != c.code || !strings.Contains(m.Error.Message, c.want) || strings.Contains(m.Error.Message, "cannot reach") {
 			t.Errorf("%v: %+v", c.err, m.Error)
+		}
+	}
+}
+
+// TestLostAnswerOfAToolCall: a tool call whose answer was lost may have written, so the agent is told to check first;
+// one that never left, and a request that can't write, aren't.
+func TestLostAnswerOfAToolCall(t *testing.T) {
+	for _, c := range []struct {
+		name, method string
+		err          error
+		check        bool
+	}{
+		{"timed out", "tools/call", context.DeadlineExceeded, true},
+		{"cut", "tools/call", io.EOF, true},
+		{"reset", "tools/call", &net.OpError{Op: "read", Err: errors.New("connection reset by peer")}, true},
+		{"never sent", "tools/call", &net.OpError{Op: "dial", Err: errors.New("connection refused")}, false},
+		{"signed out", "tools/call", kelso.ErrSignedOut, false},
+		{"list", "tools/list", io.EOF, false},
+	} {
+		var out, log bytes.Buffer
+		s := &Shim{HTTP: &http.Client{Transport: failingTransport{c.err}}, Endpoint: "http://gw.example/mcp", Out: &out, Log: &log,
+			In: strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"` + c.method + `","params":{"name":"x"}}` + "\n")}
+		if err := s.Run(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out.String(), clierr.CheckChange); got != c.check {
+			t.Errorf("%s: %s", c.name, out.String())
+		}
+		if strings.Contains(out.String(), "cannot reach") != (c.name == "never sent") {
+			t.Errorf("%s: %s", c.name, out.String())
+		}
+	}
+	// The gateway took the call and its answer broke off.
+	for ct, body := range map[string]string{"application/json": `{"jsonrpc"`, "text/event-stream": ": open\n\n"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", ct)
+			w.Header().Set("Content-Length", "1000")
+			_, _ = io.WriteString(w, body)
+		}))
+		var out, log bytes.Buffer
+		s := &Shim{HTTP: srv.Client(), Endpoint: srv.URL, Out: &out, Log: &log,
+			In: strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x"}}` + "\n")}
+		if err := s.Run(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		srv.Close()
+		if !strings.Contains(out.String(), clierr.CheckChange) {
+			t.Errorf("%s: %s", ct, out.String())
 		}
 	}
 }

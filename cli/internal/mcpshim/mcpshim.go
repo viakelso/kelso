@@ -41,6 +41,7 @@ import (
 	"sync"
 	"time"
 
+	"viakelso.com/kelso/cli/internal/clierr"
 	"viakelso.com/kelso/pkg/tunnelwire"
 	kelso "viakelso.com/kelso/sdk/go"
 	"viakelso.com/kelso/sdk/go/view"
@@ -344,6 +345,9 @@ func (s *Shim) forward(ctx context.Context, msg []byte, env envelope) {
 	resp, err := s.HTTP.Do(req)
 	if err != nil {
 		code, msg := transportError(err)
+		if code == "unavailable" && clierr.MaybeSent(err) {
+			msg += checkFirst(env)
+		}
 		s.fail(env, isRequest, code, msg, oauthProblem(err))
 		return
 	}
@@ -370,13 +374,13 @@ func (s *Shim) forward(ctx context.Context, msg []byte, env envelope) {
 	case "text/event-stream":
 		answered, why := s.relayEvents(body, env, int(limit))
 		if isRequest && !answered {
-			s.fail(env, isRequest, "upstream_error", why, nil)
+			s.fail(env, isRequest, "upstream_error", why+checkFirst(env), nil)
 		}
 	case "application/json":
 		b, err := io.ReadAll(body)
 		switch {
 		case err != nil:
-			s.fail(env, isRequest, "unavailable", "the response was cut off", nil)
+			s.fail(env, isRequest, "unavailable", "the response was cut off"+checkFirst(env), nil)
 		case int64(len(b)) > limit:
 			s.fail(env, isRequest, "response_too_large", fmt.Sprintf("the gateway's response is larger than its "+
 				"response size allows (%d bytes)", limit), nil)
@@ -516,7 +520,15 @@ func oauthProblem(err error) *kelso.Problem {
 	return &kelso.Problem{Code: oe.Code, Status: oe.Status, Title: oe.Description, RetryAfter: oe.RetryAfter}
 }
 
-// transportError names why the request never reached /mcp. Getting the /mcp token can fail at the authorization
+// checkFirst is what a tool call without an answer adds to its error, so that an agent doesn't repeat a write.
+func checkFirst(env envelope) string {
+	if env.Method != "tools/call" {
+		return ""
+	}
+	return "; " + clierr.CheckChange
+}
+
+// transportError names why the request got no answer from /mcp. Getting the /mcp token can fail at the authorization
 // server (no /mcp access for this login, a refused exchange): that is reported as the server's OAuth error, never as
 // an unreachable gateway, which is kept for failures to connect.
 func transportError(err error) (code, msg string) {
@@ -553,8 +565,10 @@ func transportError(err error) (code, msg string) {
 		return "unavailable", "the request to the kelso gateway was cancelled or timed out"
 	case errors.Is(err, kelso.ErrOtherOrigin):
 		return "upstream_error", "the gateway redirected to another origin"
-	case errors.As(err, &ne):
+	case errors.As(err, &ne) && !clierr.MaybeSent(err):
 		return "unavailable", describe("unavailable")
+	case errors.As(err, &ne), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "unavailable", "no answer from the kelso gateway"
 	}
 	return "client_error", "kelso mcp could not send the request: " + err.Error()
 }
