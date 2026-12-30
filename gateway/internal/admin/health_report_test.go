@@ -62,6 +62,11 @@ func TestHealthReport(t *testing.T) {
 			probed(in, "failing", "change_required")
 			in.token = false
 		}, "failing", []string{"credential_missing/reauth"}},
+		// Its MCP tools work, so it isn't failing; the service's own operations can't run.
+		{"only the MCP server's credential", func(in *healthInput) {
+			in.conn.Health, in.conn.HealthCheckedAt, in.conn.AccountID, in.activity = "unknown", nil, nil, nil
+			in.mcpOnly = true
+		}, "attention", []string{"credential_missing/add_credential"}},
 		{"another account", func(in *healthInput) { probed(in, "failing", "account_mismatch") },
 			"failing", []string{"account_mismatch/reauth"}},
 		{"probe refused, set by sign-in", func(in *healthInput) {
@@ -172,6 +177,9 @@ func TestHealthReport(t *testing.T) {
 				(!strings.Contains(r.Issues[0].Summary, "with 2 other connections of the same app") ||
 					r.Watches.BudgetSharedConnections == nil || *r.Watches.BudgetSharedConnections != 3) {
 				t.Errorf("the shared budget isn't explained: %q, %v", r.Issues[0].Summary, r.Watches.BudgetSharedConnections)
+			}
+			if tc.name == "only the MCP server's credential" && !strings.Contains(r.Issues[0].Summary, "MCP") {
+				t.Errorf("the stored MCP credential isn't named: %q", r.Issues[0].Summary)
 			}
 			if tc.name == "the broker's in-flight limit" && !strings.Contains(r.Issues[0].Summary, "its own limit, not the service's") {
 				t.Errorf("the broker's limit read as the service's: %q", r.Issues[0].Summary)

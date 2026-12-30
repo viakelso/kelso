@@ -14,6 +14,7 @@ type healthWords struct {
 	clientRejected, giveSecret string
 	moved, enterAgain          string
 	missing, addCredential     string
+	mcpOnly                    string
 	mismatch                   string
 	forPinned                  func(label string) string
 	rejected, pasteNew         string
@@ -57,8 +58,10 @@ var healthEn = healthWords{ //nolint:gosec // G101: words for people, not a cred
 	giveSecret:     "Give the broker the app's current client secret",
 	moved: "The connection now goes to a server that its stored token or app secret wasn't entered for, so the broker doesn't use it. " +
 		"Check the server first.",
-	enterAgain:    "Enter the credential again",
-	missing:       "The connection has no credential, so the broker can't call the service.",
+	enterAgain: "Enter the credential again",
+	missing:    "The connection has no credential, so the broker can't call the service.",
+	mcpOnly: "The connection has a credential for the service's MCP server only, so the server's tools can be used, but the " +
+		"service's own operations can't.",
 	addCredential: "Add a credential",
 	mismatch:      "The credential belongs to another account than the one the connection is pinned to.",
 	forPinned:     func(label string) string { return label + " for the pinned account" },

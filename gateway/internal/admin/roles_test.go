@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/base64"
 	"testing"
+	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/admin"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -350,5 +352,74 @@ func TestCheckConnectionByRole(t *testing.T) {
 	}
 	if stored := w.get("work"); stored.Health != "ok" || stored.HealthCheckedAt == nil || stored.AccountLabel == nil {
 		t.Fatalf("the admin's check wasn't recorded: %+v", stored)
+	}
+}
+
+// A slot apart counts apart: a member's check of the connection just before doesn't leave the slot's outcome out, a
+// repeated one gives the last outcome, and while the first still runs the answer is a conflict, never one without it.
+func TestCheckOfAnotherSlotAlwaysHasItsOutcome(t *testing.T) {
+	w := newWorld(t)
+	member := core.PrincipalID(ids.New(ids.PrefixUser))
+	w.q(func(q *store.Queries) error {
+		_, err := q.CreateUser(w.ctx, store.CreateUserParams{WorkspaceID: string(w.wsp), ID: string(member), Handle: "mia"})
+		return err
+	})
+	ctx := core.WithPrincipal(w.ctx, core.Principal{Workspace: w.wsp, ID: member, Kind: ids.KindUser, Roles: []string{"member"},
+		Scopes: roleScopes("member"), Chain: core.Chain{IDs: []core.PrincipalID{member}}})
+	preset := gen.ShortcutReadOnly
+	if _, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "slack", Label: "chat", Shortcut: &preset}}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(ctx context.Context, slot string) (*gen.ConnectionSlotCheck, error) {
+		out, err := w.admin.CheckConnection(ctx, gen.CheckConnectionRequestObject{Connection: "chat", Body: &gen.ConnectionCheck{Slot: &slot}})
+		if err != nil {
+			return nil, err
+		}
+		return out.(gen.CheckConnection200JSONResponse).SlotCheck, nil
+	}
+	asked := func() int {
+		w.broker.mu.Lock()
+		defer w.broker.mu.Unlock()
+		return len(w.broker.grants)
+	}
+	if _, err := check(ctx, "default"); err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range []string{"mcp", "stream"} {
+		before := asked()
+		for i := range 2 {
+			if sc, err := check(ctx, slot); err != nil || sc == nil || sc.Slot != slot {
+				t.Errorf("%s, check %d: %+v %v", slot, i+1, sc, err)
+			}
+		}
+		if n := asked() - before; n != 1 {
+			t.Errorf("%s: a member's two checks asked the broker %d times", slot, n)
+		}
+	}
+
+	w.clock.Advance(admin.CheckInterval)
+	w.broker.mu.Lock()
+	w.broker.checkHangs = true
+	w.broker.mu.Unlock()
+	hung, stop := context.WithCancel(ctx)
+	reached := func() int { // how often a check came to the broker, an unanswered one too
+		w.broker.mu.Lock()
+		defer w.broker.mu.Unlock()
+		return len(w.broker.waits)
+	}
+	before, done := reached(), make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = check(hung, "stream")
+	}()
+	defer func() { stop(); <-done }()
+	for deadline := time.Now().Add(5 * time.Second); reached() == before; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the first check never reached the broker")
+		}
+	}
+	if sc, err := check(ctx, "stream"); kelso.CodeOf(err) != problem.Conflict {
+		t.Errorf("a check beside a running one: %+v %v", sc, err)
 	}
 }

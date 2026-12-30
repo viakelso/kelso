@@ -708,11 +708,14 @@ type ClientInterface interface {
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 	// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
-	// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
-	// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
-	// the connection's health stays as the last probe left it.
+	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
+	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
+	// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
+	// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+	// connect call.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
-	// is running, the answer is the connection as last checked and the broker is not asked again.
+	// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
+	// slot_check counts apart: its last outcome is the answer then, and conflict while its first check still runs.
 	// An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
 	// shared connection (ops:read) may probe it as a read: the answer shows the outcome (health, health_code and
 	// health_checked_at of this probe), but nothing is recorded, and such probes of a connection run at most once
@@ -728,11 +731,14 @@ type ClientInterface interface {
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 	// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
-	// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
-	// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
-	// the connection's health stays as the last probe left it.
+	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
+	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
+	// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
+	// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+	// connect call.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
-	// is running, the answer is the connection as last checked and the broker is not asked again.
+	// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
+	// slot_check counts apart: its last outcome is the answer then, and conflict while its first check still runs.
 	// An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
 	// shared connection (ops:read) may probe it as a read: the answer shows the outcome (health, health_code and
 	// health_checked_at of this probe), but nothing is recorded, and such probes of a connection run at most once
@@ -4169,11 +4175,14 @@ func (c *Client) NarrowConnectionCeiling(ctx context.Context, connection Connect
 // health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 // change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
-// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
-// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
-// the connection's health stays as the last probe left it.
+// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
+// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
+// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
+// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+// connect call.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
-// is running, the answer is the connection as last checked and the broker is not asked again.
+// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
+// slot_check counts apart: its last outcome is the answer then, and conflict while its first check still runs.
 // An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
 // shared connection (ops:read) may probe it as a read: the answer shows the outcome (health, health_code and
 // health_checked_at of this probe), but nothing is recorded, and such probes of a connection run at most once
@@ -4199,11 +4208,14 @@ func (c *Client) CheckConnectionWithBody(ctx context.Context, connection Connect
 // health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 // change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
-// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
-// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
-// the connection's health stays as the last probe left it.
+// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
+// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
+// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
+// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+// connect call.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
-// is running, the answer is the connection as last checked and the broker is not asked again.
+// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
+// slot_check counts apart: its last outcome is the answer then, and conflict while its first check still runs.
 // An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
 // shared connection (ops:read) may probe it as a read: the answer shows the outcome (health, health_code and
 // health_checked_at of this probe), but nothing is recorded, and such probes of a connection run at most once
@@ -19563,11 +19575,14 @@ type ClientWithResponsesInterface interface {
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 	// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
-	// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
-	// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
-	// the connection's health stays as the last probe left it.
+	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
+	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
+	// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
+	// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+	// connect call.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
-	// is running, the answer is the connection as last checked and the broker is not asked again.
+	// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
+	// slot_check counts apart: its last outcome is the answer then, and conflict while its first check still runs.
 	// An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
 	// shared connection (ops:read) may probe it as a read: the answer shows the outcome (health, health_code and
 	// health_checked_at of this probe), but nothing is recorded, and such probes of a connection run at most once
@@ -19583,11 +19598,14 @@ type ClientWithResponsesInterface interface {
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 	// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
-	// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
-	// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
-	// the connection's health stays as the last probe left it.
+	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
+	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
+	// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
+	// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+	// connect call.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
-	// is running, the answer is the connection as last checked and the broker is not asked again.
+	// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
+	// slot_check counts apart: its last outcome is the answer then, and conflict while its first check still runs.
 	// An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
 	// shared connection (ops:read) may probe it as a read: the answer shows the outcome (health, health_code and
 	// health_checked_at of this probe), but nothing is recorded, and such probes of a connection run at most once
@@ -33018,11 +33036,14 @@ func (c *ClientWithResponses) NarrowConnectionCeilingWithResponse(ctx context.Co
 // health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 // change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
-// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
-// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
-// the connection's health stays as the last probe left it.
+// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
+// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
+// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
+// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+// connect call.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
-// is running, the answer is the connection as last checked and the broker is not asked again.
+// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
+// slot_check counts apart: its last outcome is the answer then, and conflict while its first check still runs.
 // An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
 // shared connection (ops:read) may probe it as a read: the answer shows the outcome (health, health_code and
 // health_checked_at of this probe), but nothing is recorded, and such probes of a connection run at most once
@@ -33044,11 +33065,14 @@ func (c *ClientWithResponses) CheckConnectionWithBodyWithResponse(ctx context.Co
 // health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 // change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
-// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
-// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
-// the connection's health stays as the last probe left it.
+// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
+// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
+// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
+// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+// connect call.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
-// is running, the answer is the connection as last checked and the broker is not asked again.
+// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
+// slot_check counts apart: its last outcome is the answer then, and conflict while its first check still runs.
 // An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
 // shared connection (ops:read) may probe it as a read: the answer shows the outcome (health, health_code and
 // health_checked_at of this probe), but nothing is recorded, and such probes of a connection run at most once

@@ -192,6 +192,7 @@ type healthInput struct {
 	kindUnknown bool
 	oauth       bool // the connector has an oauth2 variant: a sign-in can replace the credential
 	token       bool // the connector has a token variant: a pasted token can
+	mcpOnly     bool // the broker holds a credential for the MCP server only, none for the service itself
 	// help is the connector's setup guide troubleshooting entry by cause (its OAuth variants' entries, the first
 	// for a cause): what a refused renewal means at this service and how to fix it there, in English and other
 	// locales.
@@ -217,6 +218,13 @@ func (hs healthSources) input(a *Admin, c store.Connection, now time.Time) healt
 			in.broker = &b
 		}
 		in.online = hs.online[core.BrokerID(*c.BrokerID)]
+		if mcp := a.ownMCPSlot(c); mcp != "" {
+			mgmt, _ := a.cfg.Hub.Management(a.cfg.Workspace, core.BrokerID(*c.BrokerID))
+			holds := func(slot string) bool {
+				return slices.ContainsFunc(mgmt.Credentials[c.ID], func(s tunnelhub.CredentialSlot) bool { return s.Slot == slot })
+			}
+			in.mcpOnly = holds(mcp) && !holds(brokerlocal.SlotDefault)
+		}
 	}
 	if m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); ok {
 		for _, v := range m.Auth.Variants {
@@ -413,8 +421,12 @@ func report(in healthInput) gen.ConnectionHealthReport {
 		if !in.token && in.oauth {
 			fix, cmd = gen.ConnectionHealthFixActionReauth, ""
 		}
-		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeCredentialMissing, gen.Error,
-			t.missing, fix, t.addCredential, cmd))
+		severity, text := gen.Error, t.missing
+		if in.mcpOnly { // the MCP server's tools work without it
+			severity, text = gen.Warning, t.mcpOnly
+		}
+		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeCredentialMissing, severity,
+			text, fix, t.addCredential, cmd))
 	case probeFailed && c.HealthCode == grant.RefusalAccountMismatch:
 		r.Credential.State = gen.ConnectionHealthCredentialStateRejected
 		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeAccountMismatch, gen.Error,
