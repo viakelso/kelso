@@ -450,6 +450,8 @@ type Connection struct {
 	AccountKind      *string
 	AccountContext   *string
 	AccountAdmin     bool
+	CredentialScopes []string
+	ScopesRevision   int64
 }
 
 type ConnectionActivity struct {

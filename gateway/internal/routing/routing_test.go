@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -240,6 +241,77 @@ func TestAccountLabelOfALocalCredential(t *testing.T) {
 	if got, _ := stored(); got != "kelso-other" {
 		t.Fatalf("label of the new account: %q", got)
 	}
+}
+
+// TestScopesFollowTheNewestCredential: the scopes come with answers to the gateway and with the broker's reports, which
+// also tell of renewals and of credentials set on its host. Whichever is stored last, the newest credential's stay: an old
+// read-only grant would go on hiding the writes of the one that replaced it, an old wide one offer what fails.
+func TestScopesFollowTheNewestCredential(t *testing.T) {
+	w := newWorld(t)
+	brk := w.broker()
+	con := ids.New(ids.PrefixConnection)
+	st := routing.NewState(w.st.WithWorkspace, nil)
+	report := func(from core.BrokerID, r *brokerv1.StateReport) {
+		t.Helper()
+		if err := st.BrokerState(w.ctx, w.wsp, from, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slot := func(name string, revision int64, scopes []string) *brokerv1.StateReport {
+		return &brokerv1.StateReport{Credentials: []*brokerv1.CredentialSlotState{{ConnectionId: con, Slot: name,
+			Kind: "oauth2", Scopes: scopes, NoScopes: brokerlocal.NoScopes(scopes), Revision: revision}}}
+	}
+	answer := func(revision int64, scopes []string) {
+		t.Helper()
+		w.q(func(q *store.Queries) error {
+			return q.ConnectionSetScopes(w.ctx, store.ConnectionSetScopesParams{Scopes: scopes, Revision: revision,
+				Now: time.Now(), WorkspaceID: string(w.wsp), ID: con})
+		})
+	}
+	expect := func(step string, want []string) {
+		t.Helper()
+		c, err := routing.NewConnections(w.st.WithWorkspace).Get(w.ctx, w.wsp, con)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (c.Scopes == nil) != (want == nil) || !slices.Equal(c.Scopes, want) {
+			t.Fatalf("%s: %#v, want %#v", step, c.Scopes, want)
+		}
+	}
+	read, write, none := []string{"read"}, []string{"read", "write"}, []string{}
+	first := slot("default", 10, read)
+	first.Changes = []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con,
+		Object: recordOf(t, con, "T1:U1"), Label: "slack-local"}}
+	report(brk, first)
+	expect("the report that brings the connection", read)
+
+	answer(11, write)
+	expect("a new sign-in", write)
+	report(brk, slot("default", 10, read))
+	expect("a report from before it", write)
+	report(brk, slot("default", 11, write))
+	expect("its own report", write)
+
+	report(brk, slot("default", 12, none))
+	expect("a renewal with none", none)
+	answer(11, write)
+	expect("the sign-in's answer, late", none)
+
+	report(brk, slot("default", 13, read))
+	expect("a renewal", read)
+	report(brk, slot("default", 0, nil))
+	expect("a report that says nothing of them", read)
+	answer(0, nil)
+	expect("an answer that says nothing of them", read)
+	report(brk, slot("mcp", 14, write))
+	expect("another slot", read)
+	report(w.broker(), slot("default", 15, write))
+	expect("another broker", read)
+
+	report(brk, slot("default", 16, nil))
+	expect("a token pasted on the broker's host", nil)
+	report(brk, slot("default", 13, read))
+	expect("a report from before it", nil)
 }
 
 // TestAccountKindOfALocalCredential: the kind and the context come with the label (06 Identity probe): an

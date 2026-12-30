@@ -429,6 +429,77 @@ func TestGitHubTokenModes(t *testing.T) {
 	})
 }
 
+// The scopes a service names are the ones stored and reported, also when it names none: a consent with every box
+// unticked must not pass for one that granted what was asked, and a renewal that comes back with fewer scopes must reach
+// the gateway, which would go on offering the writes.
+func TestGrantedScopesAreReported(t *testing.T) {
+	w := newWorld(t)
+	con := w.connection("github", false)
+	w.app(con, fakes.GitHubClient)
+	var last int64 // the revision reported last
+	reported := func() []string {
+		t.Helper()
+		for _, c := range w.state.CredentialStates() {
+			if c.GetConnectionId() == con && c.GetSlot() == brokerlocal.SlotDefault {
+				if c.GetRevision() <= last {
+					t.Fatalf("revision %d after %d: the gateway would keep the old scopes", c.GetRevision(), last)
+				}
+				last = c.GetRevision()
+				return brokerlocal.ScopesOf(c.GetScopes(), c.GetNoScopes())
+			}
+		}
+		t.Fatal("the slot is not reported")
+		return nil
+	}
+	same := func(step string, got, want []string) {
+		t.Helper()
+		if (got == nil) != (want == nil) || !slices.Equal(got, want) {
+			t.Fatalf("%s: %#v, want %#v", step, got, want)
+		}
+	}
+	w.env.OAuth.AccessTTL = 30 * time.Second // each use renews
+	c := w.connectOAuth(con)
+	same("consent", c.Scopes, []string{"read:org", "repo"})
+	same("consent, reported", reported(), []string{"read:org", "repo"})
+	w.env.OAuth.GrantOnly(fakes.GitHubClient.ID, "read:org")
+	expect(t, w.get(con), brokerv1.ExecResult_OK, "")
+	same("a renewal with fewer", reported(), []string{"read:org"})
+	w.env.OAuth.GrantOnly(fakes.GitHubClient.ID)
+	expect(t, w.get(con), brokerv1.ExecResult_OK, "")
+	same("a renewal with none", reported(), []string{})
+
+	none := w.connectOAuth(con)
+	same("consent to none", none.Scopes, []string{})
+	b, err := w.oauth.Begin(w.ctx, con, "", nil, "", state.SourceTunnel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, st := w.consent(b.AuthorizeURL)
+	sh := sha256.Sum256([]byte(st))
+	r := w.credential(t, con, usrA, &brokerv1.CredentialAction{Op: state.OpOAuthComplete, Slot: "default", OauthState: st, OauthCode: code}, sh[:])
+	if r.GetStatus() != brokerv1.ExecResult_OK || !r.GetCredential().GetNoScopes() {
+		t.Fatalf("complete: %s %s no_scopes=%v", r.GetStatus(), r.GetRefusal(), r.GetCredential().GetNoScopes())
+	}
+	same("complete, reported", reported(), []string{})
+	if got := r.GetCredential().GetRevision(); got != last {
+		t.Fatalf("complete answers revision %d, the report says %d", got, last)
+	}
+	r = w.credential(t, con, usrA, &brokerv1.CredentialAction{Op: state.OpCheck, Slot: "default"}, nil)
+	if r.GetStatus() != brokerv1.ExecResult_OK || !r.GetCredential().GetNoScopes() {
+		t.Fatalf("check: %s %s no_scopes=%v", r.GetStatus(), r.GetRefusal(), r.GetCredential().GetNoScopes())
+	}
+	if got := r.GetCredential().GetRevision(); got <= last { // the check renewed
+		t.Fatalf("check answers revision %d after %d", got, last)
+	}
+	// A pasted token's are not known.
+	pasted := w.connection("github", true)
+	if _, err := w.token(pasted, fakes.GitHubToken); err != nil {
+		t.Fatal(err)
+	}
+	con = pasted
+	same("a pasted token", reported(), nil)
+}
+
 // Renewal: an expiring token is renewed before the call and committed before it is
 // used; concurrent calls renew once; the leak scan knows the renewed token.
 func TestRefreshBeforeUse(t *testing.T) {

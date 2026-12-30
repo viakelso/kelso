@@ -17,6 +17,7 @@ This will be the first public release. **There is no upgrade path from an instal
   before they are sent; and a service's own MCP tools through kelso, where it has them.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
+- An operation the connection's sign-in lacks the scope for (a write on a read-only sign-in) isn't offered to agents.
 - Several accounts per service. A call that doesn't name one never picks silently between them.
 - Files: downloads and staged uploads, with size limits and a check of what is sent against what was approved.
 - Lists say when they are not complete, and why. A write the service didn't confirm ends as `unknown_outcome`, never as

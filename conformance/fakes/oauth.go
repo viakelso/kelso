@@ -140,11 +140,26 @@ func (s *OAuthServer) DenyNext(oauthError string) {
 	s.denyNext = oauthError
 }
 
-// GrantOnly makes later consents for a client grant only these scopes, whatever was requested.
+// GrantOnly makes later consents and renewals for a client grant only these scopes, whatever was requested.
 func (s *OAuthServer) GrantOnly(clientID string, scopes ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.grantOnly[clientID] = scopes
+}
+
+// granted is what GrantOnly leaves of scopes. Caller holds s.mu.
+func (s *OAuthServer) granted(clientID string, scopes []string) []string {
+	only, ok := s.grantOnly[clientID]
+	if !ok {
+		return scopes
+	}
+	var narrowed []string
+	for _, sc := range scopes {
+		if hasAll(only, sc) {
+			narrowed = append(narrowed, sc)
+		}
+	}
+	return narrowed
 }
 
 // Issued returns how many access tokens the server has issued.
@@ -259,15 +274,7 @@ func (s *OAuthServer) authorize(w http.ResponseWriter, r *http.Request) {
 		back(url.Values{"error": {"invalid_request"}, "error_description": {"user_scope is a Slack v2 app's"}})
 		return
 	}
-	if only, ok := s.grantOnly[c.ID]; ok {
-		var narrowed []string
-		for _, sc := range scopes {
-			if hasAll(only, sc) {
-				narrowed = append(narrowed, sc)
-			}
-		}
-		scopes = narrowed
-	}
+	scopes = s.granted(c.ID, scopes)
 	account := c.Account
 	if h := q.Get("login_hint"); h != "" {
 		account = h
@@ -346,8 +353,9 @@ func (s *OAuthServer) token(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		old.used = true
-		at, rt := s.issue(c, old.account, old.scopes)
-		s.respond(w, c, at, rt, old.account, old.scopes)
+		scopes := s.granted(c.ID, old.scopes)
+		at, rt := s.issue(c, old.account, scopes)
+		s.respond(w, c, at, rt, old.account, scopes)
 	default:
 		oauthError(w, http.StatusBadRequest, "unsupported_grant_type", "")
 	}

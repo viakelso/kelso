@@ -2556,7 +2556,7 @@ type CredentialResult struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AccountId     string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`                // from the identity probe; the pinned account
 	AccountLabel  string                 `protobuf:"bytes,2,opt,name=account_label,json=accountLabel,proto3" json:"account_label,omitempty"`       // display only; never compared
-	Scopes        []string               `protobuf:"bytes,3,rep,name=scopes,proto3" json:"scopes,omitempty"`                                       // scopes granted
+	Scopes        []string               `protobuf:"bytes,3,rep,name=scopes,proto3" json:"scopes,omitempty"`                                       // scopes granted; empty: not known, unless no_scopes is set
 	ExpiresAtUnix int64                  `protobuf:"varint,4,opt,name=expires_at_unix,json=expiresAtUnix,proto3" json:"expires_at_unix,omitempty"` // access token expiry, 0 if none
 	AuthorizeUrl  string                 `protobuf:"bytes,5,opt,name=authorize_url,json=authorizeUrl,proto3" json:"authorize_url,omitempty"`       // oauth.begin: where the user consents (carries state and code_challenge)
 	State         string                 `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`                                         // oauth.begin: the state the broker created
@@ -2567,7 +2567,12 @@ type CredentialResult struct {
 	AccountContext string `protobuf:"bytes,9,opt,name=account_context,json=accountContext,proto3" json:"account_context,omitempty"`
 	// The probe found the account to be the service's administrator (a Mattermost system admin; manifest
 	// account.admin): the gateway shows a warning on the connection, nothing more.
-	AccountAdmin  bool `protobuf:"varint,10,opt,name=account_admin,json=accountAdmin,proto3" json:"account_admin,omitempty"`
+	AccountAdmin bool `protobuf:"varint,10,opt,name=account_admin,json=accountAdmin,proto3" json:"account_admin,omitempty"`
+	NoScopes     bool `protobuf:"varint,11,opt,name=no_scopes,json=noScopes,proto3" json:"no_scopes,omitempty"` // the service answered that it granted no scope
+	// Orders the credentials the broker stores: a later one, of any slot, has a higher revision, also after the slot was
+	// emptied and filled again. The gateway keeps the scopes of the highest it was told, so an answer or a state report that
+	// comes late changes nothing. 0: not said, and scopes and no_scopes then replace nothing.
+	Revision      int64 `protobuf:"varint,12,opt,name=revision,proto3" json:"revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2670,6 +2675,20 @@ func (x *CredentialResult) GetAccountAdmin() bool {
 		return x.AccountAdmin
 	}
 	return false
+}
+
+func (x *CredentialResult) GetNoScopes() bool {
+	if x != nil {
+		return x.NoScopes
+	}
+	return false
+}
+
+func (x *CredentialResult) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
 }
 
 type ExecResult struct {
@@ -3512,6 +3531,10 @@ type CredentialSlotState struct {
 	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`                                           // "token" (pasted), "oauth2" (a sign-in, renewed by the broker), "app" (an OAuth app's client)
 	ExpiresAtUnix int64                  `protobuf:"varint,4,opt,name=expires_at_unix,json=expiresAtUnix,proto3" json:"expires_at_unix,omitempty"` // when the stored access token expires; 0 if it doesn't
 	StoredAtUnix  int64                  `protobuf:"varint,5,opt,name=stored_at_unix,json=storedAtUnix,proto3" json:"stored_at_unix,omitempty"`    // when this version was stored: put, sign-in or renewal
+	// As CredentialResult.scopes and no_scopes, for the stored version: a renewal can come back with fewer scopes.
+	Scopes        []string `protobuf:"bytes,6,rep,name=scopes,proto3" json:"scopes,omitempty"`
+	NoScopes      bool     `protobuf:"varint,7,opt,name=no_scopes,json=noScopes,proto3" json:"no_scopes,omitempty"`
+	Revision      int64    `protobuf:"varint,8,opt,name=revision,proto3" json:"revision,omitempty"` // as CredentialResult.revision
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3577,6 +3600,27 @@ func (x *CredentialSlotState) GetExpiresAtUnix() int64 {
 func (x *CredentialSlotState) GetStoredAtUnix() int64 {
 	if x != nil {
 		return x.StoredAtUnix
+	}
+	return 0
+}
+
+func (x *CredentialSlotState) GetScopes() []string {
+	if x != nil {
+		return x.Scopes
+	}
+	return nil
+}
+
+func (x *CredentialSlotState) GetNoScopes() bool {
+	if x != nil {
+		return x.NoScopes
+	}
+	return false
+}
+
+func (x *CredentialSlotState) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
 	}
 	return 0
 }
@@ -4559,7 +4603,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"oauth_code\x18\x05 \x01(\tR\toauthCode\x12\x16\n" +
 	"\x06scopes\x18\x06 \x03(\tR\x06scopes\x12\x18\n" +
 	"\avariant\x18\a \x01(\tR\avariant\x12\x1b\n" +
-	"\toauth_iss\x18\b \x01(\tR\boauthIss\"\xdf\x02\n" +
+	"\toauth_iss\x18\b \x01(\tR\boauthIss\"\x98\x03\n" +
 	"\x10CredentialResult\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12#\n" +
@@ -4572,7 +4616,9 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\faccount_kind\x18\b \x01(\tR\vaccountKind\x12'\n" +
 	"\x0faccount_context\x18\t \x01(\tR\x0eaccountContext\x12#\n" +
 	"\raccount_admin\x18\n" +
-	" \x01(\bR\faccountAdmin\"\x91\x04\n" +
+	" \x01(\bR\faccountAdmin\x12\x1b\n" +
+	"\tno_scopes\x18\v \x01(\bR\bnoScopes\x12\x1a\n" +
+	"\brevision\x18\f \x01(\x03R\brevision\"\x91\x04\n" +
 	"\n" +
 	"ExecResult\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12:\n" +
@@ -4664,13 +4710,16 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x0eapprover_creds\x18\x04 \x03(\fR\rapproverCreds\x12'\n" +
 	"\x0fmanagement_mode\x18\x05 \x01(\tR\x0emanagementMode\x125\n" +
 	"\x05locks\x18\x06 \x03(\v2\x1f.kelso.broker.v1.ConnectionLockR\x05locks\x12F\n" +
-	"\vcredentials\x18\a \x03(\v2$.kelso.broker.v1.CredentialSlotStateR\vcredentials\"\xb0\x01\n" +
+	"\vcredentials\x18\a \x03(\v2$.kelso.broker.v1.CredentialSlotStateR\vcredentials\"\x81\x02\n" +
 	"\x13CredentialSlotState\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x12\n" +
 	"\x04slot\x18\x02 \x01(\tR\x04slot\x12\x12\n" +
 	"\x04kind\x18\x03 \x01(\tR\x04kind\x12&\n" +
 	"\x0fexpires_at_unix\x18\x04 \x01(\x03R\rexpiresAtUnix\x12$\n" +
-	"\x0estored_at_unix\x18\x05 \x01(\x03R\fstoredAtUnix\"[\n" +
+	"\x0estored_at_unix\x18\x05 \x01(\x03R\fstoredAtUnix\x12\x16\n" +
+	"\x06scopes\x18\x06 \x03(\tR\x06scopes\x12\x1b\n" +
+	"\tno_scopes\x18\a \x01(\bR\bnoScopes\x12\x1a\n" +
+	"\brevision\x18\b \x01(\x03R\brevision\"[\n" +
 	"\x0eConnectionLock\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x10\n" +
 	"\x03max\x18\x02 \x01(\fR\x03max\x12\x12\n" +

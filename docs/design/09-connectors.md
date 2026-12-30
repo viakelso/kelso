@@ -107,6 +107,23 @@ hides the op on an account of the other kind, account choice doesn't count that 
 ([24](24-agent-interface.md#choosing-the-account-for-a-call)), and a call that names it is refused with
 `actor_mismatch` (403) before it reaches the broker. Adding or changing `actors` is allowed within a major.
 
+**Op scopes.** A sign-in can hold fewer scopes than the connector's ops need: a read-only variant, a sign-in started
+with fewer scopes, or a consent where the person unticked some. An op names what it needs in `scopes`: each entry is one
+alternative, a scope name or several separated by spaces that are all needed (`scopes: [reactions:write]`). The gateway
+keeps the scopes the broker reports with a sign-in, a check or a renewal and treats an op outside them as one for the
+other kind of account: not listed, not counted in the account choice, refused with `actor_mismatch` when a call names
+the account. The refusal names the missing scope. The scopes are the ones the service's answer names. Without a `scope`
+field in it, or with `null` there, they are the requested ones at a sign-in and the previous ones at a renewal; an empty
+field grants none, which is not the same as unknown and holds back every op that names a scope. A `scope` of another
+type is a malformed answer. The broker renews on its own, and its next state report (`CredentialSlotState`, within a
+heartbeat) carries the renewed token's scopes. Answers and reports carry the credential's `revision`, which rises with
+every credential the broker stores, and the gateway replaces the scopes only for a higher one: neither an answer nor a
+report that comes late brings an older credential's back, and a message without a revision says nothing of them. Unknown
+scopes hold nothing back: a pasted token's. This keeps agents from being offered ops that would fail; it is no
+permission. The ceiling and the service's own refusal stay as they are, and raw requests aren't matched against scopes.
+Lint: some sign-in of the connector holds the op's scopes (`op_scopes_unheld`), and where the sign-ins differ in their
+scopes every write declares its own (`op_scopes_missing`). Adding or changing `scopes` is allowed within a major.
+
 **Fixed request headers.** Some services refuse every request that doesn't name an API version in a header
 (Notion's `Notion-Version`). A manifest lists such headers under `headers.fixed` (name → value), and the broker sets
 them on every request it sends for the connector (the account probe, op calls, polls and token requests), replacing any value the

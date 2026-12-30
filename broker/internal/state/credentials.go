@@ -53,6 +53,7 @@ type Commit struct {
 type Committed struct {
 	Account  Account
 	Version  uint32
+	Revision int64 // store.CredentialMeta.Revision
 	Scopes   []string
 	Expires  time.Time
 	ClientID string
@@ -253,7 +254,7 @@ func (s *State) store(ctx context.Context, rec brokerlocal.ConnectionRecord, c C
 		}
 		return Committed{}, refuse(grant.RefusalStoreUnavailable, "")
 	}
-	return Committed{Account: acct, Version: expect + 1, Scopes: slices.Clone(c.Scopes), Expires: c.ExpiresAt,
+	return Committed{Account: acct, Version: expect + 1, Revision: sc.Revision(), Scopes: slices.Clone(c.Scopes), Expires: c.ExpiresAt,
 		ClientID: c.ClientID, Record: record}, nil
 }
 
@@ -359,8 +360,8 @@ func slotOf(slot string) string {
 // result builds a CredentialResult (metadata only) with the app client id when the connection has one.
 func (s *State) result(con string, c Committed) *brokerv1.CredentialResult {
 	r := &brokerv1.CredentialResult{AccountId: c.Account.ID, AccountLabel: c.Account.Label, AccountKind: c.Account.Kind,
-		AccountContext: c.Account.Context, AccountAdmin: c.Account.Admin, Scopes: c.Scopes,
-		ClientId: c.ClientID}
+		AccountContext: c.Account.Context, AccountAdmin: c.Account.Admin, Scopes: c.Scopes, NoScopes: brokerlocal.NoScopes(c.Scopes),
+		ClientId: c.ClientID, Revision: c.Revision}
 	if !c.Expires.IsZero() {
 		r.ExpiresAtUnix = c.Expires.Unix()
 	}
@@ -425,7 +426,8 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 		if _, err := s.prober.Probe(ctx, req); err != nil {
 			return Committed{}, probeRefusal(err)
 		}
-		return Committed{Version: cred.Version, Scopes: cred.Scopes, Expires: cred.ExpiresAt, ClientID: cred.ClientID}, nil
+		return Committed{Version: cred.Version, Revision: cred.Revision, Scopes: cred.Scopes, Expires: cred.ExpiresAt,
+			ClientID: cred.ClientID}, nil
 	}
 	acct, err := s.prober.Probe(ctx, req)
 	if err != nil {
@@ -437,6 +439,6 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 	if rec.Account != "" && acct.ID != rec.Account {
 		return Committed{}, refuse(brokerlocal.CodeAccountMismatch, "")
 	}
-	return Committed{Account: acct, Version: cred.Version, Scopes: cred.Scopes, Expires: cred.ExpiresAt,
+	return Committed{Account: acct, Version: cred.Version, Revision: cred.Revision, Scopes: cred.Scopes, Expires: cred.ExpiresAt,
 		ClientID: cred.ClientID}, nil
 }

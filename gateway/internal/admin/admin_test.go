@@ -66,6 +66,7 @@ type fakeBroker struct {
 	wsp core.WorkspaceID
 	brk core.BrokerID
 	ks  grant.Keyset
+	now func() time.Time // the gateway's clock, which dates the grants
 
 	mu           sync.Mutex
 	online       bool
@@ -80,6 +81,8 @@ type fakeBroker struct {
 	checkRefusal string                   // check answers this refusal when set
 	checkHangs   bool                     // check never answers: Execute waits for its context
 	waits        []time.Duration          // how long each Execute's context had left when it came
+	checkScopes  []string                 // check reports a sign-in with these scopes
+	revision     int64                    // of the credential check reports
 	checkAdmin   bool                     // check reports an administrator's account
 	checkKind    string                   // check reports this account kind ("" for bot)
 	pins         *brokerlocal.ApproverSet // pinned approvers; a CREATE with a statement is verified against them
@@ -265,8 +268,8 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 	if err != nil {
 		return refused(grant.RefusalCode(err))
 	}
-	if err := grant.CheckClaims(g, grant.Expect{Audience: string(f.brk), Workspace: string(f.wsp), Now: time.Now(),
-		Boot: time.Now().Add(-time.Hour)}); err != nil {
+	if err := grant.CheckClaims(g, grant.Expect{Audience: string(f.brk), Workspace: string(f.wsp), Now: f.now(),
+		Boot: f.now().Add(-time.Hour)}); err != nil {
 		return refused(grant.RefusalCode(err))
 	}
 	a := req.Exec.GetCredential()
@@ -300,7 +303,8 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 			return refused(f.checkRefusal)
 		}
 		res.AccountId, res.AccountLabel, res.AccountKind, res.AccountContext = "1234", "octocat", "bot", "Acme"
-		res.AccountAdmin = f.checkAdmin
+		res.AccountAdmin, res.Scopes, res.NoScopes = f.checkAdmin, f.checkScopes, brokerlocal.NoScopes(f.checkScopes)
+		res.Revision = f.revision
 		if f.checkKind != "" {
 			res.AccountKind = f.checkKind
 		}
@@ -408,11 +412,11 @@ func newWorldWith(t *testing.T, change func(*admin.Config)) *world {
 		return err
 	})
 	brk := w.addBroker("active")
-	w.broker = &fakeBroker{t: t, wsp: wsp, brk: brk, online: true, records: map[string]brokerlocal.ConnectionRecord{},
+	w.clock = fakes.NewClock(time.Now())
+	w.broker = &fakeBroker{t: t, wsp: wsp, brk: brk, now: w.clock.Now, online: true, records: map[string]brokerlocal.ConnectionRecord{},
 		held: map[string]*brokerv1.ChangeProposal{}, states: map[string]string{},
 		ks: grant.Keyset{V: 1, Wsp: string(wsp), Seq: 1, Keys: []grant.KeysetKey{{Kid: "key_g", Alg: -8, Pub: gpub}}}}
 	gid := sha256.Sum256([]byte("gateway identity"))
-	w.clock = fakes.NewClock(time.Now())
 	cfg := admin.Config{Workspace: wsp, Tx: st.WithWorkspace, Hub: w.broker, Registry: githubRegistry(t),
 		Policy: w.policy, Audit: w.audit, Grants: signer{"key_g", gpriv}, Origin: "https://gw.test", GID: gid[:],
 		CatalogChanged: func() { w.changed++ }, Clock: w.clock}
@@ -960,6 +964,30 @@ func TestCheckConnectionRecordsHealth(t *testing.T) {
 	if _, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "work",
 		Body: &gen.CheckConnectionJSONRequestBody{Slot: ptr("app")}}); kelso.CodeOf(err) != problem.InvalidInput {
 		t.Fatalf("app slot: %v", err)
+	}
+}
+
+// The scopes the broker returns for the default slot's credential decide which ops agents are offered, so each check and
+// sign-in of a newer credential replaces the stored ones, and a pasted token, which has none, clears them.
+func TestCheckConnectionRecordsScopes(t *testing.T) {
+	w := newWorld(t)
+	w.create("work", gen.ShortcutReadOnly, nil)
+	for _, want := range [][]string{{"read"}, {"read", "write"}, {}, nil} {
+		w.broker.mu.Lock()
+		w.broker.checkScopes = want
+		w.broker.revision++
+		w.broker.mu.Unlock()
+		if _, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "work"}); err != nil {
+			t.Fatal(err)
+		}
+		w.clock.Advance(admin.CheckInterval)
+		c, err := routing.NewConnections(w.st.WithWorkspace).Get(w.ctx, w.wsp, "work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (c.Scopes == nil) != (want == nil) || !slices.Equal(c.Scopes, want) {
+			t.Fatalf("the catalog sees %#v, want %#v", c.Scopes, want)
+		}
 	}
 }
 

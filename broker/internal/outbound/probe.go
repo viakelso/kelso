@@ -48,7 +48,7 @@ func (o *Outbound) Probe(ctx context.Context, req state.ProbeRequest) (state.Acc
 	}
 	probe, ok, ids, label := acct.Probe, acct.OK, []string(acct.ID), acct.Label
 	kind, context, admin := acct.Kind, acct.Context, acct.Admin
-	if alt := acct.Alt; alt != nil && len(req.Scopes) > 0 && !slices.ContainsFunc(alt.WhenScopesLack, func(s string) bool {
+	if alt := acct.Alt; alt != nil && req.Scopes != nil && !slices.ContainsFunc(alt.WhenScopesLack, func(s string) bool {
 		return slices.Contains(req.Scopes, s)
 	}) {
 		probe, ok, ids, label = alt.Probe, alt.OK, []string(alt.ID), alt.Label

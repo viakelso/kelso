@@ -23,7 +23,8 @@ const (
 	// FitRuns: the catalog lists the op on this connection (Ops).
 	FitRuns
 	// FitWrongActor: visible and allowed, but the connection's account kind (person or bot) isn't among the op's
-	// actors. Like FitNone it never counts as the only account; named explicitly, the call is actor_mismatch.
+	// actors, or its sign-in lacks the op's scopes. Like FitNone it never counts as the only account; named
+	// explicitly, the call is actor_mismatch.
 	FitWrongActor
 	// FitRefused: visible and allowed, but every call on the connection is refused as a shared person's token the
 	// workspace doesn't allow (PersonShared). Like FitWrongActor it never counts as the only account and the
@@ -69,7 +70,7 @@ func (c *Catalog) Fit(ctx context.Context, p core.Principal, conn Connection, op
 	}
 	v := op.def.Op.Version
 	conn = c.withKind(conn)
-	if !op.mop.RunsAs(conn.AccountKind) {
+	if !runs(op.mop, conn) {
 		return FitWrongActor, v
 	}
 	if refused(entry, conn) {
@@ -97,7 +98,8 @@ func InView(defs []core.OpDef, v view.View) []core.OpDef {
 }
 
 // Refusal is why a call of opID on conn is refused whatever its policy: actor_mismatch (the op's actors exclude
-// the account's kind) or person_token_shared (PersonShared); nil when neither holds.
+// the account's kind, or its sign-in lacks the op's scopes) or person_token_shared (PersonShared); nil when neither
+// holds.
 func (c *Catalog) Refusal(conn Connection, opID string, version int) error {
 	if err := c.ActorMismatch(conn, opID, version); err != nil {
 		return err
@@ -109,8 +111,8 @@ func (c *Catalog) Refusal(conn Connection, opID string, version int) error {
 	return nil
 }
 
-// ActorMismatch is the refusal of an op on a connection whose account kind its actors exclude; nil when the op
-// runs there or isn't the connection's.
+// ActorMismatch is the refusal of an op on a connection whose account kind its actors exclude or whose sign-in
+// lacks its scopes; nil when the op runs there or isn't the connection's.
 func (c *Catalog) ActorMismatch(conn Connection, opID string, version int) error {
 	entry, ok := c.reg.lookup(conn.Ref.Connector, conn.Major)
 	if !ok {
@@ -118,7 +120,7 @@ func (c *Catalog) ActorMismatch(conn Connection, opID string, version int) error
 	}
 	op, ok := entry.op(opID, version)
 	conn = c.withKind(conn)
-	if !ok || op.mop.RunsAs(conn.AccountKind) {
+	if !ok || runs(op.mop, conn) {
 		return nil
 	}
 	return actorMismatch(op.mop, conn)

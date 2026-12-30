@@ -108,6 +108,19 @@ UPDATE connections SET account_label = coalesce(sqlc.narg(account_label), accoun
                        health = 'ok', health_checked_at = @now::timestamptz, health_code = '', updated_at = @now
 WHERE workspace_id = @workspace_id AND id = @id;
 
+-- name: ConnectionSetScopes :exec
+-- The scopes of the default slot's credential, as the broker returned them: NULL when they aren't known (a pasted
+-- token), empty when the service granted none. An answer can be stored after the report of a newer credential: only a
+-- higher revision replaces the stored scopes.
+UPDATE connections SET credential_scopes = sqlc.narg(scopes)::text[], scopes_revision = @revision::bigint, updated_at = @now
+WHERE workspace_id = @workspace_id AND id = @id AND scopes_revision < @revision::bigint;
+
+-- name: ConnectionReportScopes :exec
+-- The same from a state report, which the broker sends after a renewal or a change on its host too: only for its own
+-- connections.
+UPDATE connections SET credential_scopes = sqlc.narg(scopes)::text[], scopes_revision = @revision::bigint, updated_at = @now
+WHERE workspace_id = @workspace_id AND id = @id AND broker_id = @broker_id::text AND scopes_revision < @revision::bigint;
+
 -- name: ConnectionSetAppClient :exec
 -- The OAuth app client id a credential put for slot app stored, as the broker returned it (not secret).
 UPDATE connections SET app_client_id = @app_client_id::text, updated_at = @now WHERE workspace_id = @workspace_id AND id = @id;

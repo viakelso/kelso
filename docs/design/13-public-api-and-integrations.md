@@ -185,8 +185,8 @@ RFC 9457 problem details, with a stable `code`:
 MCP renders errors as `isError: true` with a one-line actionable text and the problem JSON. CLI exit codes: 2
 invalid input, 3 not found, 4 denied, 5 approval pending, 6 unknown outcome, 7 retry later, 1 other. The agent
 interface adds the codes `profile_ambiguous`, `profile_not_allowed`, `folder_ambiguous`, `account_ambiguous`,
-`account_unknown`, `actor_mismatch` (403: the account's kind, person or bot, can't run the op; `choices` lists the
-accounts that can), `person_token_shared` (403, exit 4: a shared connection holds a person's token and the
+`account_unknown`, `actor_mismatch` (403: the account's kind, person or bot, or its sign-in's scopes can't run the op;
+`choices` lists the accounts that can), `person_token_shared` (403, exit 4: a shared connection holds a person's token and the
 workspace's `shared_person_accounts` setting is off; [14](14-team-mode.md#person-token-shared)), `outside_focus`,
 `file_refused`, `reauth_required`, `session_required` and `session_ended` (the gateway's 409 for an ended session in
 the caller's lineage, and the CLI's code) on the same exit codes, and `choices` and `next` in the problem

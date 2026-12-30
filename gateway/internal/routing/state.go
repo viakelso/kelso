@@ -164,6 +164,14 @@ func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 			errs = append(errs, s.auditCeiling(ctx, q, wsp, brk, rec, prev, label, c.GetStatus()))
 			errs = append(errs, accountLabel(ctx, q, wsp, rec, c, now))
 		}
+		// After the changes: one of them can have brought the connection.
+		for _, c := range r.GetCredentials() {
+			if c.GetSlot() == brokerlocal.SlotDefault && ids.Check(ids.PrefixConnection, c.GetConnectionId()) == nil {
+				errs = append(errs, q.ConnectionReportScopes(ctx, store.ConnectionReportScopesParams{
+					Scopes: brokerlocal.ScopesOf(c.GetScopes(), c.GetNoScopes()), Revision: c.GetRevision(), Now: now,
+					WorkspaceID: string(wsp), ID: c.GetConnectionId(), BrokerID: string(brk)}))
+			}
+		}
 		return errors.Join(errs...)
 	})
 }

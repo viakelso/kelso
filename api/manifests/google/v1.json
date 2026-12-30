@@ -208,6 +208,10 @@
           "path": "/users/me/messages/{id}"
         }
       ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.modify"
+      ],
       "version": 1,
       "wire": "multi"
     },
@@ -288,6 +292,10 @@
           "method": "GET",
           "path": "/users/me/messages/{id}"
         }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.modify"
       ],
       "version": 1,
       "wire": "multi"
@@ -373,6 +381,10 @@
           "path": "/users/me/messages/{id}"
         }
       ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.modify"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -424,6 +436,10 @@
           "path": "/users/me/messages/{message}/attachments/{attachment_id}"
         }
       ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.modify"
+      ],
       "transfer": {
         "download": "json_base64",
         "pointer": "/data"
@@ -452,6 +468,10 @@
           "method": "POST",
           "path": "/users/me/messages/send"
         }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.send",
+        "https://www.googleapis.com/auth/gmail.modify"
       ],
       "version": 1,
       "wire": "single"
@@ -527,6 +547,10 @@
           "path": "/users/me/threads/{id}"
         }
       ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.modify"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -556,6 +580,10 @@
           "path": "/users/me/labels"
         }
       ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.modify"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -581,6 +609,9 @@
           "method": "POST",
           "path": "/users/me/messages/{id}/modify"
         }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.modify"
       ],
       "version": 1,
       "wire": "single"
@@ -608,6 +639,10 @@
           "method": "GET",
           "path": "/users/me/profile"
         }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.modify"
       ],
       "version": 1,
       "wire": "single"
@@ -638,6 +673,9 @@
           "method": "GET",
           "path": "/users/me/calendarList"
         }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
       ],
       "version": 1,
       "wire": "single"
@@ -683,6 +721,9 @@
           "method": "GET",
           "path": "/calendars/{calendar}/events"
         }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/calendar.events"
       ],
       "version": 1,
       "wire": "single"
@@ -730,6 +771,9 @@
           "path": "/calendars/{calendar}/events/{event}"
         }
       ],
+      "scopes": [
+        "https://www.googleapis.com/auth/calendar.events"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -755,6 +799,9 @@
           "method": "POST",
           "path": "/calendars/{calendar}/events"
         }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/calendar.events"
       ],
       "version": 1,
       "wire": "single"
@@ -788,6 +835,9 @@
           "path": "/calendars/{calendar}/events/{event}"
         }
       ],
+      "scopes": [
+        "https://www.googleapis.com/auth/calendar.events"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -819,6 +869,9 @@
           "path": "/calendars/{calendar}/events/{event}"
         }
       ],
+      "scopes": [
+        "https://www.googleapis.com/auth/calendar.events"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -845,6 +898,9 @@
           "path": "/users/me/messages/{id}/trash"
         }
       ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.modify"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -870,6 +926,9 @@
           "method": "POST",
           "path": "/users/me/messages/{id}/untrash"
         }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.modify"
       ],
       "version": 1,
       "wire": "single"
@@ -916,6 +975,10 @@
           "path": "/users/me/drafts/{id}"
         }
       ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.modify"
+      ],
       "version": 1,
       "wire": "multi"
     },
@@ -957,6 +1020,10 @@
           "method": "GET",
           "path": "/users/me/drafts/{id}"
         }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.modify"
       ],
       "version": 1,
       "wire": "single"
@@ -1000,6 +1067,10 @@
           "path": "/users/me/drafts/{id}"
         }
       ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.modify"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -1021,6 +1092,9 @@
           "method": "POST",
           "path": "/users/me/drafts"
         }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.modify"
       ],
       "version": 1,
       "wire": "single"
@@ -1050,6 +1124,10 @@
           "upload": true
         }
       ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.send",
+        "https://www.googleapis.com/auth/gmail.modify"
+      ],
       "transfer": "upload",
       "version": 1,
       "wire": "multi"
@@ -1076,6 +1154,9 @@
           "path": "/users/me/drafts",
           "upload": true
         }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.modify"
       ],
       "transfer": "upload",
       "version": 1,
@@ -1115,6 +1196,9 @@
           "path": "/users/me/drafts/{id}"
         }
       ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.modify"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -1149,6 +1233,9 @@
           "method": "DELETE",
           "path": "/users/me/drafts/{id}"
         }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.modify"
       ],
       "version": 1,
       "wire": "single"
@@ -1192,6 +1279,9 @@
           "path": "/users/me/drafts/send"
         }
       ],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.modify"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -1224,6 +1314,9 @@
           "method": "DELETE",
           "path": "/calendars/{calendar}/events/{event}"
         }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/calendar.events"
       ],
       "version": 1,
       "wire": "single"
@@ -1625,7 +1718,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

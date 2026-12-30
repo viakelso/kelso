@@ -378,7 +378,7 @@ message CredentialAction {
 message CredentialResult {
   string account_id = 1; // from the identity probe; the pinned account
   string account_label = 2; // display only; never compared
-  repeated string scopes = 3; // scopes granted
+  repeated string scopes = 3; // scopes granted; empty: not known, unless no_scopes is set
   int64 expires_at_unix = 4; // access token expiry, 0 if none
   string authorize_url = 5; // oauth.begin: where the user consents (carries state and code_challenge)
   string state = 6; // oauth.begin: the state the broker created
@@ -390,6 +390,11 @@ message CredentialResult {
   // The probe found the account to be the service's administrator (a Mattermost system admin; manifest
   // account.admin): the gateway shows a warning on the connection, nothing more.
   bool account_admin = 10;
+  bool no_scopes = 11; // the service answered that it granted no scope
+  // Orders the credentials the broker stores: a later one, of any slot, has a higher revision, also after the slot was
+  // emptied and filled again. The gateway keeps the scopes of the highest it was told, so an answer or a state report that
+  // comes late changes nothing. 0: not said, and scopes and no_scopes then replace nothing.
+  int64 revision = 12;
 }
 
 message ExecResult {
@@ -568,6 +573,10 @@ message CredentialSlotState {
   string kind = 3; // "token" (pasted), "oauth2" (a sign-in, renewed by the broker), "app" (an OAuth app's client)
   int64 expires_at_unix = 4; // when the stored access token expires; 0 if it doesn't
   int64 stored_at_unix = 5; // when this version was stored: put, sign-in or renewal
+  // As CredentialResult.scopes and no_scopes, for the stored version: a renewal can come back with fewer scopes.
+  repeated string scopes = 6;
+  bool no_scopes = 7;
+  int64 revision = 8; // as CredentialResult.revision
 }
 
 // ConnectionLock is a connection's lock as the broker reports it (27 Locks, ADR-0039).

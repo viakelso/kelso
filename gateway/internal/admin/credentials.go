@@ -199,8 +199,8 @@ func metadata(slot string, r *brokerv1.CredentialResult) gen.CredentialMetadata 
 	if s := r.GetClientId(); s != "" {
 		out.ClientId = ptr(s)
 	}
-	if len(r.GetScopes()) > 0 {
-		out.Scopes = ptr(r.GetScopes())
+	if s := brokerlocal.ScopesOf(r.GetScopes(), r.GetNoScopes()); s != nil {
+		out.Scopes = ptr(s)
 	}
 	if e := r.GetExpiresAtUnix(); e > 0 {
 		out.ExpiresAt = ptr(time.Unix(e, 0).UTC())
@@ -892,7 +892,7 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 	}
 	a.recordAccount(ctx, f.who.id, f.con, r)
 	a.recordCredential(ctx, f.con, f.slot, credentialOAuth, r)
-	if missingScopes(f.scopes, r.GetScopes()) {
+	if missingScopes(f.scopes, brokerlocal.ScopesOf(r.GetScopes(), r.GetNoScopes())) {
 		done(httpapi.OAuthConnected, httpapi.ReasonScopesMissing)
 		return httpapi.OAuthDone(con, httpapi.OAuthConnected, httpapi.ReasonScopesMissing), nil
 	}
@@ -927,10 +927,9 @@ var identityScopes = []string{"openid", "email", "profile"}
 
 // missingScopes reports whether the service granted fewer scopes than the sign-in asked for: some requested scope
 // (each entry split on spaces and commas, as the broker splits a token answer's) is absent from what the broker
-// stored. Nothing is missing when either list is empty (a flow this instance didn't begin, or a token answer
-// without its scopes, which the broker records as the requested ones).
+// stored. Nothing is missing when requested is empty (a flow this instance didn't begin) or granted is nil (not known).
 func missingScopes(requested, granted []string) bool {
-	if len(requested) == 0 || len(granted) == 0 {
+	if len(requested) == 0 || granted == nil {
 		return false
 	}
 	split := func(list []string) map[string]bool {

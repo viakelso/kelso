@@ -365,6 +365,9 @@ type Querier interface {
 	// A connection's new label; the old one is kept in former_labels, reserved to it (a label it takes back leaves the
 	// list).
 	ConnectionRename(ctx context.Context, arg ConnectionRenameParams) (int64, error)
+	// The same from a state report, which the broker sends after a renewal or a change on its host too: only for its own
+	// connections.
+	ConnectionReportScopes(ctx context.Context, arg ConnectionReportScopesParams) error
 	// A record a broker reported in a change outcome, or one it applied: who holds it, the record and its digest, its
 	// config when given (a setting the local operator changed reaches op code), the stored ceiling and the pinned account (a changed
 	// account drops the stored account label). The connection is bound to its broker's group (03 Broker groups and
@@ -395,6 +398,10 @@ type Querier interface {
 	// The outcome of a probe that did not return an account: failing (the broker's refusal code) or offline (the
 	// broker could not be reached).
 	ConnectionSetHealth(ctx context.Context, arg ConnectionSetHealthParams) error
+	// The scopes of the default slot's credential, as the broker returned them: NULL when they aren't known (a pasted
+	// token), empty when the service granted none. An answer can be stored after the report of a newer credential: only a
+	// higher revision replaces the stored scopes.
+	ConnectionSetScopes(ctx context.Context, arg ConnectionSetScopesParams) error
 	ConnectionSetStatus(ctx context.Context, status string, now time.Time, workspaceID string, iD string) error
 	// Per connection (every one, or @connection_id's alone): its sources by state, the latest batch any of them
 	// delivered, since when one has failed and why, and its watches, active and paused (paused by policy counted apart:

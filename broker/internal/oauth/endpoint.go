@@ -57,7 +57,7 @@ type tokenAnswer struct {
 	TokenType    string          `json:"token_type"`
 	RefreshToken string          `json:"refresh_token"`
 	ExpiresIn    json.RawMessage `json:"expires_in"`
-	Scope        string          `json:"scope"`
+	Scope        *string         `json:"scope"` // nil when the answer has none, or null
 	Error        string          `json:"error"`
 	OK           *bool           `json:"ok"` // Slack: HTTP 200 with ok:false on errors
 }
@@ -66,8 +66,17 @@ type tokenAnswer struct {
 type issued struct {
 	tokens  Tokens
 	expires time.Time // zero when the server named no lifetime
-	scopes  []string  // nil when the server named none
+	scopes  []string  // nil when the answer doesn't name them, empty when it names none (brokerlocal.ScopesOf)
 	account string    // the account the answer names at the asked pointers (identity); "" when none was asked or found
+}
+
+// grantedOr is the scopes the answer names, or def when it doesn't: the requested ones at a sign-in (RFC 6749 5.1),
+// the previous ones at a renewal (6).
+func (is issued) grantedOr(def []string) []string {
+	if is.scopes == nil {
+		return def
+	}
+	return is.scopes
 }
 
 // identity asks a token answer who signed in: JSON pointers into it, one per account.id pointer (manifest
@@ -154,8 +163,8 @@ func (m *Manager) postToken(ctx context.Context, t netguard.Target, o *manifest.
 	if secs, ok := expiresIn(ans.ExpiresIn); ok {
 		out.expires = m.c.Now().Add(time.Duration(secs) * time.Second).Truncate(time.Second)
 	}
-	if ans.Scope != "" {
-		out.scopes = splitScopes(ans.Scope)
+	if ans.Scope != nil {
+		out.scopes = splitScopes(*ans.Scope)
 	}
 	if len(who.pointers) > 0 {
 		if id, ok := verify.AccountID(raw, who.pointers, who.lower); ok && !strings.Contains(id, ans.AccessToken) &&
@@ -196,9 +205,10 @@ func expiresIn(raw json.RawMessage) (int64, bool) {
 	return n, true
 }
 
-// splitScopes splits a scope string on spaces (RFC 6749) and commas (GitHub), dropping empties and duplicates.
+// splitScopes splits a scope string on spaces (RFC 6749) and commas (GitHub), dropping empties and duplicates. It never
+// returns nil: a string without a scope grants none.
 func splitScopes(s string) []string {
-	var out []string
+	out := []string{}
 	seen := map[string]bool{}
 	for f := range strings.FieldsFuncSeq(s, func(r rune) bool { return r == ' ' || r == ',' }) {
 		if f = plain(f, 256); f != "" && !seen[f] {

@@ -35,8 +35,8 @@ const (
 )
 
 // recordCredential notes how the default slot's credential was set through the gateway (source: credentialPasted
-// or credentialOAuth; "" for a check, which keeps the one recorded) and the expiry the broker reported. Other slots
-// (a stream token, the OAuth app) aren't the credential the health view describes. A failure is logged, not
+// or credentialOAuth; "" for a check, which keeps the one recorded), the expiry the broker reported and the
+// scopes the service granted. Other slots (a stream token, the OAuth app) aren't the credential the health view describes. A failure is logged, not
 // returned: the credential is stored at the broker either way.
 func (a *Admin) recordCredential(ctx context.Context, con, slot, source string, r *brokerv1.CredentialResult) {
 	if slot != brokerlocal.SlotDefault {
@@ -48,6 +48,10 @@ func (a *Admin) recordCredential(ctx context.Context, con, slot, source string, 
 		exp = &t
 	}
 	if err := a.tx(ctx, func(q *store.Queries) error {
+		if err := q.ConnectionSetScopes(ctx, store.ConnectionSetScopesParams{Scopes: brokerlocal.ScopesOf(r.GetScopes(), r.GetNoScopes()),
+			Revision: r.GetRevision(), Now: a.now(), WorkspaceID: string(a.cfg.Workspace), ID: con}); err != nil {
+			return err
+		}
 		return q.ConnectionActivityCredential(ctx, string(a.cfg.Workspace), con, source, exp)
 	}); err != nil {
 		a.cfg.Log.Error("record the connection's credential", "connection", con, "code", string(kelso.CodeOf(err)))
