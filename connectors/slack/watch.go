@@ -206,7 +206,11 @@ func normalizeChannel(ctx kit.Ctx, page kit.RawPage, keep func(slackMessage) boo
 	events := make([]kit.Event, 0, len(raw.Messages))
 	for _, r := range slices.Backward(raw.Messages) { // history is newest first
 		var m slackMessage
-		if json.Unmarshal(r, &m) != nil || keep != nil && !keep(m) {
+		if json.Unmarshal(r, &m) != nil {
+			events = append(events, kit.UnusableItem())
+			continue
+		}
+		if keep != nil && !keep(m) {
 			continue
 		}
 		if ev, ok := messageEvent(want, m); ok {
@@ -309,8 +313,12 @@ func normalizeEnvelope(body []byte, want, team, user string, keep func(slackMess
 		Channel     string `json:"channel"`
 		ChannelType string `json:"channel_type"`
 	}
-	if json.Unmarshal(env.Payload.Event, &ev) != nil || ev.Channel != want {
+	err := json.Unmarshal(env.Payload.Event, &ev)
+	if ev.Channel != want {
 		return nil, nil
+	}
+	if err != nil {
+		return []kit.Event{kit.UnusableItem()}, nil
 	}
 	switch {
 	case ev.Type == "message" && slices.Contains(channelTypes, ev.ChannelType):
@@ -337,9 +345,12 @@ var (
 // messageEvent turns one message of a channel into a message.created event; false skips it. The item is the
 // message with its channel (ChannelMessage).
 func messageEvent(channel string, m slackMessage) (kit.Event, bool) {
-	at, ok := tsParse(m.TS)
-	if !ok || m.Hidden || slices.Contains(skipSubtypes, m.Subtype) || (m.Type != "" && m.Type != "message") {
+	if m.Hidden || slices.Contains(skipSubtypes, m.Subtype) || (m.Type != "" && m.Type != "message") {
 		return kit.Event{}, false
+	}
+	at, ok := tsParse(m.TS)
+	if !ok {
+		return kit.UnusableItem(), true
 	}
 	item := projectMessage(m)
 	if item.Subtype != "" && !subtypeRE.MatchString(item.Subtype) {
@@ -350,7 +361,7 @@ func messageEvent(channel string, m slackMessage) (kit.Event, bool) {
 	// data rule or lock scoped to a conversation applies to its events as to its call results.
 	b, err := json.Marshal(ChannelMessage{Channel: channel, Message: item})
 	if err != nil {
-		return kit.Event{}, false
+		return kit.UnusableItem(), true
 	}
 	ev := kit.Event{Type: "message.created", Version: m.TS, Time: at, Item: b,
 		Subject: kit.Subject{Type: ItemMessage, ID: itemKey(channel, m.TS), Title: title(m.Text)}}

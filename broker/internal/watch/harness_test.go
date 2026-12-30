@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -89,7 +90,8 @@ type service struct {
 	mu       sync.Mutex
 	issues   map[string][]issue
 	messages map[string][]message
-	updates  []update // pending bot updates; a poll with offset n confirms (deletes) those below n
+	listed   []json.RawMessage // items every issue listing starts with, whatever it asks for
+	updates  []update          // pending bot updates; a poll with offset n confirms (deletes) those below n
 	nextUpd  int
 	tokens   map[string]bool // accepted bearer tokens
 	faults   []fault
@@ -182,6 +184,7 @@ func (s *service) listIssues(w http.ResponseWriter, r *http.Request, project str
 	}
 	per := s.perPage
 	link := s.link
+	listed := slices.Clone(s.listed)
 	s.mu.Unlock()
 	slices.SortStableFunc(out, func(a, b issue) int { return strings.Compare(a.Updated, b.Updated) })
 	if n, err := strconv.Atoi(q.Get("per_page")); err == nil && (per == 0 || n < per) {
@@ -203,7 +206,14 @@ func (s *service) listIssues(w http.ResponseWriter, r *http.Request, project str
 		w.Header().Set("Link", fmt.Sprintf(`<https://%s%s?%s>; rel="next"`, host, r.URL.Path, q.Encode()))
 	}
 	w.Header().Set("Content-Type", "application/json")
-	b, _ := json.Marshal(append([]issue{}, out[lo:hi]...))
+	items := []any{}
+	for _, x := range listed {
+		items = append(items, x)
+	}
+	for _, x := range out[lo:hi] {
+		items = append(items, x)
+	}
+	b, _ := json.Marshal(items)
 	_, _ = w.Write(b)
 }
 
@@ -298,16 +308,22 @@ type gateway struct {
 	summaries []*brokerv1.PollSummary
 	statuses  []*brokerv1.SourceStatus
 	shares    []*brokerv1.BudgetShare
-	acked     int // batches acked so far (by index)
+	acked     int                        // batches acked so far (by index)
+	onBatch   func(*brokerv1.WatchBatch) // called with each batch before its send returns
 }
 
 func (g *gateway) SendWatchBatch(b *brokerv1.WatchBatch) error {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	if g.fail {
+		g.mu.Unlock()
 		return watch.ErrNoSession
 	}
 	g.batches = append(g.batches, b)
+	fn := g.onBatch
+	g.mu.Unlock()
+	if fn != nil {
+		fn(b)
+	}
 	return nil
 }
 
@@ -393,6 +409,7 @@ type harness struct {
 	srcs     *watch.Sources
 	sch      *watch.PollScheduler
 	rl       *receipts.Log
+	receipts failingReceipts // rl, as the scheduler gets it
 	idPub    ed25519.PublicKey
 	signer   cose.Ed25519Signer
 	out      *outbound.Outbound
@@ -543,13 +560,55 @@ func (h *harness) open() {
 	if h.rl, err = receipts.New(st, h.signer, receipts.Options{Now: h.clk.Now}); err != nil {
 		h.t.Fatal(err)
 	}
+	h.receipts.set(h.rl, 0)
 	h.ctx = ctx
+}
+
+// failingReceipts is the receipt log with a number of writes that fail first.
+type failingReceipts struct {
+	mu   sync.Mutex
+	log  watch.ReceiptLog
+	fail int
+}
+
+func (f *failingReceipts) set(l watch.ReceiptLog, fail int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.log, f.fail = l, fail
+}
+
+func (f *failingReceipts) left() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.fail
+}
+
+func (f *failingReceipts) Append(ctx context.Context, r grant.Receipt) ([]byte, uint64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail > 0 {
+		f.fail--
+		return nil, 0, errors.New("the receipt log refuses")
+	}
+	return f.log.Append(ctx, r)
+}
+
+func (f *failingReceipts) Healthy() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.log.Healthy()
+}
+
+// failReceipts makes the next n receipts fail; the function it returns gives how many are left.
+func (h *harness) failReceipts(n int) (left func() int) {
+	h.receipts.set(h.rl, n)
+	return h.receipts.left
 }
 
 // start creates the scheduler (taking a new epoch), connects it and runs it.
 func (h *harness) start() {
 	h.t.Helper()
-	cfg := watch.Config{State: h.state, Sources: h.srcs, Outbound: h.out, Scanner: leakscan.Scanner{}, Receipts: h.rl,
+	cfg := watch.Config{State: h.state, Sources: h.srcs, Outbound: h.out, Scanner: leakscan.Scanner{}, Receipts: &h.receipts,
 		Clock: h.clk, Rand: h.rnd, MaxConcurrent: h.maxPolls}
 	if h.lim != nil {
 		cfg.Limiter = h.lim

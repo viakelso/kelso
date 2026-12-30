@@ -1,5 +1,29 @@
 package watch
 
+import (
+	"errors"
+
+	"viakelso.com/kelso/broker/internal/store"
+)
+
+// FailOwed makes the next n writes of an owed gap fail; the function it returns gives how many are left (tests).
+func (s *PollScheduler) FailOwed(n int) (left func() int) {
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	s.storeOwed = func(st *store.Store, id string, full int64) error {
+		if n > 0 {
+			n--
+			return errors.New("the store refuses")
+		}
+		return s.c.Sources.KeepOwed(st, id, full)
+	}
+	return func() int {
+		s.storeMu.Lock()
+		defer s.storeMu.Unlock()
+		return n
+	}
+}
+
 // Head returns a source's head cursor value (tests).
 func (s *PollScheduler) Head(id string) string {
 	s.mu.Lock()

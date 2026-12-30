@@ -62,8 +62,8 @@ type normalized struct {
 
 // normalizePages runs the kind's normaliser over every page, in order, and keeps the events that pass the shape
 // checks: a type the kind declares, the kind's item type, an item id and version that make a stable id, a version and
-// a variant the event shows, an item that is JSON. Events that fail are dropped and counted, never guessed at (the
-// intake reports a gap for them); repeated ids (one version of one item
+// a variant the event shows, an item that is JSON. Events that fail, and items the normaliser calls unusable, are dropped
+// and counted, never guessed at (the intake reports a gap for them); repeated ids (one version of one item
 // seen twice in a batch, the overlap of a since cursor) are kept once. A normaliser that fails or panics, or more
 // than MaxEventsPerBatch events, make the batch malformed. args are the source's canonical arguments, passed on
 // every page (kit.RawPage.Args). streamed are the indices of the pages pushed over a stream (WatchBatch.
@@ -126,6 +126,9 @@ func errClass(err error) string {
 
 // checkEvent checks one event against its kind and derives its id and item reference.
 func checkEvent(k *Kind, con string, ev kit.Event) (normalized, bool) {
+	if ev.Unusable {
+		return normalized{}, false
+	}
 	if _, ok := k.Spec.Events[ev.Type]; !ok || ev.Subject.Type != k.Item {
 		return normalized{}, false
 	}

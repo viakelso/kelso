@@ -65,6 +65,7 @@ type pendingBatch struct {
 	sentAt   time.Time // zero: not sent on the current session
 	acked    bool
 	rejected bool
+	held     bool // Batch.Queued hasn't returned: not sent yet
 }
 
 type ticket struct {
@@ -146,7 +147,7 @@ func (e *Emitter) Emit(ctx context.Context, sourceID string, b Batch) (Ticket, e
 	s.gapNext = false
 	t := &ticket{epoch: e.epoch, seq: s.next, done: make(chan struct{})}
 	s.next++
-	p := &pendingBatch{ticket: t, cursor: b.CursorAfter, frame: &brokerv1.WatchBatch{SourceId: sourceID, Seq: t.seq,
+	p := &pendingBatch{ticket: t, cursor: b.CursorAfter, held: b.Queued != nil, frame: &brokerv1.WatchBatch{SourceId: sourceID, Seq: t.seq,
 		CursorAfter: b.CursorAfter, Pages: b.Pages, Gap: gap, Receipt: b.Receipt, Epoch: e.epoch, BatchHash: hash[:]}}
 	if b.Streamed {
 		for i := range b.Pages {
@@ -154,6 +155,12 @@ func (e *Emitter) Emit(ctx context.Context, sourceID string, b Batch) (Ticket, e
 		}
 	}
 	s.unacked = append(s.unacked, p)
+	if p.held {
+		e.mu.Unlock() // the caller's lock may be held around calls into the emitter
+		b.Queued(t.seq)
+		e.mu.Lock()
+		p.held = false
+	}
 	snd := e.sender
 	e.mu.Unlock()
 	if snd != nil {
@@ -195,7 +202,7 @@ func (e *Emitter) Connected(snd Sender) {
 	var all []*pendingBatch
 	for _, id := range sortedKeys(e.srcs) {
 		for _, p := range e.srcs[id].unacked {
-			if !p.acked {
+			if !p.acked && !p.held {
 				p.sentAt = time.Time{}
 				all = append(all, p)
 			}
@@ -266,14 +273,17 @@ func (e *Emitter) Ack(a *brokerv1.WatchAck) {
 		e.mu.Unlock()
 		return
 	}
-	i := slices.IndexFunc(s.unacked, func(p *pendingBatch) bool { return p.frame.GetSeq() == a.GetSeq() })
+	i := slices.IndexFunc(s.unacked, func(p *pendingBatch) bool { return p.frame.GetSeq() == a.GetSeq() && !p.held })
 	if i < 0 {
 		e.mu.Unlock()
 		return
 	}
 	p := s.unacked[i]
-	p.acked, p.rejected = true, a.GetRejected()
-	if p.rejected {
+	first := !p.acked // a batch sent twice is acked twice: the first ack counts, and may be being committed
+	if first {
+		p.acked, p.rejected = true, a.GetRejected()
+	}
+	if first && p.rejected {
 		s.gapNext = true
 		e.log.Warn("watch: batch rejected by the gateway", "source", a.GetSourceId(), "seq", a.GetSeq(),
 			"reason", truncate(a.GetReason(), 32))

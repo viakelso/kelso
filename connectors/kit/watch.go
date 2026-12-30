@@ -84,7 +84,14 @@ type Event struct {
 	Changes []string
 	// Deleted marks a deletion (the item may be absent).
 	Deleted bool
+	// Unusable marks an item no event can be made of (UnusableItem); the gateway reads no other field.
+	Unusable bool `json:",omitempty"`
 }
+
+// UnusableItem is what a normaliser returns for an item of the watch that has no usable id, time, version or shape, or
+// that it can't read at all: the change is lost, and the gateway reports a gap for it. An item the watch doesn't ask for
+// (another type or target, no change of the kind's) is left out instead: nothing is lost.
+func UnusableItem() Event { return Event{Unusable: true} }
 
 // EventVersion is the item version the event's id hashes (pkg/eventref.Item.Version): Version, with "#" and the
 // Variant when there is one. The two can't be told apart in the id, so the versions of a kind that sets a Variant

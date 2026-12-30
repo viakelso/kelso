@@ -69,6 +69,8 @@ type Batch struct {
 	// page in WatchBatch.streamed_pages. A stream batch carries no CursorAfter (the source's poll cursor stays as
 	// committed; PollScheduler's commit keeps it), and a long-poll stream commits its own resume point.
 	Streamed bool
+	// Queued, when set, is told the batch's seq before the batch can be sent, and so before its ack can commit it.
+	Queued func(seq uint64)
 }
 
 // Ticket is an emitted batch.

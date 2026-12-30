@@ -464,10 +464,11 @@ func TestIntakeTwoSourcesOfOneSubscription(t *testing.T) {
 func TestIntakeRefusedEventIsAGap(t *testing.T) {
 	const secret = "canary-refused-word"
 	for name, bad := range map[string]json.RawMessage{
-		"variant not declared": issue(2, "2026-12-01T10:01:00Z", "", map[string]any{"variant": secret}),
-		"variant not shown":    issue(2, "2026-12-01T10:01:00Z", "", map[string]any{"variant": "left_involvement"}),
-		"version not shown":    issue(2, "2026-12-01 "+secret, "", nil),
-		"type not declared":    issue(2, "2026-12-01T10:01:00Z", "bogus", nil),
+		"variant not declared":         issue(2, "2026-12-01T10:01:00Z", "", map[string]any{"variant": secret}),
+		"variant not shown":            issue(2, "2026-12-01T10:01:00Z", "", map[string]any{"variant": "left_involvement"}),
+		"version not shown":            issue(2, "2026-12-01 "+secret, "", nil),
+		"type not declared":            issue(2, "2026-12-01T10:01:00Z", "bogus", nil),
+		"item the connector can't use": json.RawMessage(`{"id":"` + secret + `"}`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFed(t)

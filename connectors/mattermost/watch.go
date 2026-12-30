@@ -169,10 +169,12 @@ func (postWatch) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, error) {
 		return nil, ErrPage
 	}
 	var posts []mmPost
+	unusable := 0
 	for id, b := range raw.Posts {
 		var p mmPost
 		if json.Unmarshal(b, &p) != nil || p.ID != id {
-			continue // a post that doesn't parse, or filed under another id, is skipped, never guessed at
+			unusable++ // a post that doesn't parse, or filed under another id: never guessed at
+			continue
 		}
 		if p.ChannelID != channel {
 			return nil, ErrForeignChannel
@@ -183,7 +185,10 @@ func (postWatch) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, error) {
 		posts = append(posts, p)
 	}
 	slices.SortFunc(posts, func(a, b mmPost) int { return cmp.Or(cmp.Compare(a.CreateAt, b.CreateAt), cmp.Compare(a.ID, b.ID)) })
-	out := make([]kit.Event, 0, len(posts))
+	out := make([]kit.Event, 0, len(posts)+unusable)
+	for range unusable {
+		out = append(out, kit.UnusableItem())
+	}
 	for _, p := range posts {
 		if ev, ok := postEvent(p, host); ok {
 			out = append(out, ev)
@@ -217,7 +222,10 @@ func normalizeEvent(body []byte, channel, host string) ([]kit.Event, error) {
 	}
 	var p mmPost
 	if json.Unmarshal([]byte(ev.Data.Post), &p) != nil {
-		return nil, nil // a post that doesn't parse is skipped
+		if ev.Broadcast.ChannelID != channel {
+			return nil, nil
+		}
+		return []kit.Event{kit.UnusableItem()}, nil
 	}
 	if !ValidID(ev.Broadcast.ChannelID) || p.ChannelID != ev.Broadcast.ChannelID || p.ChannelID != channel {
 		return nil, ErrForeignChannel
@@ -231,9 +239,11 @@ func normalizeEvent(body []byte, channel, host string) ([]kit.Event, error) {
 // postEvent makes a post's message.created event, or reports false for a post that isn't a live post with ids and a
 // creation time.
 func postEvent(p mmPost, host string) (kit.Event, bool) {
-	if !ValidID(p.ID) || !ValidID(p.ChannelID) || p.DeleteAt != 0 || p.CreateAt <= 0 ||
-		(p.RootID != "" && !ValidID(p.RootID)) {
+	if p.DeleteAt != 0 {
 		return kit.Event{}, false
+	}
+	if !ValidID(p.ID) || !ValidID(p.ChannelID) || p.CreateAt <= 0 || (p.RootID != "" && !ValidID(p.RootID)) {
+		return kit.UnusableItem(), true
 	}
 	item, err := json.Marshal(projectPost(p))
 	if err != nil {

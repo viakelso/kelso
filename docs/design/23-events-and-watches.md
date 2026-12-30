@@ -334,6 +334,21 @@ bounded hard at 5 000 entries and 128 KiB, oldest first; it is stored with the c
 `token` and `offset` cursors are exact and keep no window. The window only suppresses items, so an eviction can only
 deliver an item again (the gateway's per-event-id dedupe absorbs it), never lose one.
 
+An item without a usable id or version at the spec's pointers, or with one over 512 bytes, doesn't fit the window: an
+id alone would hide its later changes. (A spec that names no version needs none.) The broker remembers it, for every
+kind of cursor, by a digest of its content (HMAC-SHA-256 with a `mac` key of the broker's own store, over the source,
+a fan-out's container and the item's JSON): it is delivered once, and once more when its content changes, also after a
+restart. Most connectors can make no event of such an item, so without that it would be a gap at every poll. A source
+keeps at most 128 digests, stored with the cursor in the same transaction. Items beyond that are left out of the
+pages, and the batch says `gap`. From then on a source leaves new ones out and says `gap` at most once an hour, until
+an hour passes without a new one. A gap that is owed is stored by itself before the poll that owes it counts, without
+the cursor, and cleared only when the batch that says it is acked, so it is told although the service no longer lists
+the items or the broker restarts. If the store refuses it, the source keeps owing the gap in memory and tries again
+before each poll; it is lost only if the broker stops before the store takes it.
+
+An item whose time isn't one (a time or a number, as the cursor's value is) doesn't move the cursor and stays in the
+window.
+
 #### Fan-out over containers
 
 A service with no account-wide listing (a user's direct conversations, each with its own history) declares `each`
@@ -903,6 +918,11 @@ version the event wouldn't show. It is no silent loss: the subscriptions the sou
 [`subscription.gap`](#subscriptions-and-delivery) for the time since its last batch, without what was refused, and
 `last_gap_at` of the watch says it. The batch's other events are delivered and the batch is accepted, since sending it
 again would end the same way.
+
+An item of the watch that a connector can make no event of is reported in the same way: one without a usable id, time or
+version, or in a shape it can't read (`kit.UnusableItem`). An item the watch doesn't ask for (another type, another
+target, no change of the kind's) is left out without a gap, since nothing is lost. An item that
+the service goes on listing is reported once, and once more when it changes ([Poll specs](#poll-specs)).
 
 | Variant | Kinds | Shown by |
 |---|---|---|

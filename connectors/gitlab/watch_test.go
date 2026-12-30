@@ -20,6 +20,7 @@ import (
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/watch"
+	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/gitlab"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/pkg/eventref"
@@ -78,14 +79,17 @@ func golden(evs []kit.Event) []goldenEvent {
 
 // TestNormalizeGolden: each kind's normaliser on fixture pages (testdata/pages) gives the events in
 // testdata/events: every event type of the kind, a state the vocabulary doesn't know kept as an update with "state"
-// in changes, and items that don't parse skipped. No kind reports deletions.
+// in changes, and items that don't parse marked unusable. No kind reports deletions.
 func TestNormalizeGolden(t *testing.T) {
 	m := loadManifest(t)
-	for _, tc := range []struct{ kind, page string }{
-		{gitlab.KindIssueChanged, "issues"},
-		{gitlab.KindMRChanged, "mrs"},
-		{gitlab.KindNoteCreated, "notes"},
-		{gitlab.KindTodoChanged, "todos"},
+	for _, tc := range []struct {
+		kind, page string
+		unusable   int
+	}{
+		{gitlab.KindIssueChanged, "issues", 6},
+		{gitlab.KindMRChanged, "mrs", 2},
+		{gitlab.KindNoteCreated, "notes", 2},
+		{gitlab.KindTodoChanged, "todos", 4},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			body, err := os.ReadFile(filepath.Join("testdata", "pages", tc.page+".json"))
@@ -96,6 +100,10 @@ func TestNormalizeGolden(t *testing.T) {
 			evs, err := k.Normalize(nil, kit.RawPage{Status: 200, Body: body})
 			if err != nil {
 				t.Fatal(err)
+			}
+			evs, lost := conformance.Usable(t, evs)
+			if lost != tc.unusable {
+				t.Errorf("%d unusable items, want %d", lost, tc.unusable)
 			}
 			checkEvents(t, m, k, evs)
 			seen := map[string]bool{}
@@ -196,6 +204,7 @@ func TestItemIdentityAgrees(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			evs, _ = conformance.Usable(t, evs)
 			var subjects []string
 			for _, e := range evs {
 				subjects = append(subjects, e.Subject.ID)
@@ -366,11 +375,12 @@ func FuzzNormalize(f *testing.F) {
 			}
 			return
 		}
-		checkEvents(t, m, k, evs)
 		again, _ := k.Normalize(nil, kit.RawPage{Status: 200, Body: body})
 		if !reflect.DeepEqual(evs, again) {
 			t.Fatal("not deterministic")
 		}
+		evs, _ = conformance.Usable(t, evs)
+		checkEvents(t, m, k, evs)
 	})
 }
 

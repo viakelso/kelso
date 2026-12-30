@@ -177,7 +177,7 @@ func identify(item any, idPtr, versionPtr string) Item {
 // scoped is the seen-set id of an item whose id is unique only within a container the item names at scope
 // (manifest.PollItem.Scope: a search match's channel): the container and the id qualified as a fan-out qualifies
 // them, so equal ids of two containers never suppress each other. An item without a usable container gets no id:
-// it is delivered and never remembered (the gateway's per-event dedupe still absorbs it).
+// it is remembered by its content (Unnamed).
 func scoped(item any, scope, id string) string {
 	x, ok := at(item, scope)
 	if !ok || id == "" {

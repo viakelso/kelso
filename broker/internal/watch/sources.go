@@ -45,6 +45,8 @@ const (
 	metaSource  = "watch/src/"
 	metaCursor  = "watch/cur/"
 	metaSeen    = "watch/seen/"
+	metaUnnamed = "watch/unn/"   // the delivered items without a usable id (pollspec.Unnamed), as of the cursor
+	metaOwed    = "watch/owed/"  // set while a gap for items left out (pollspec.Unnamed.Owed) hasn't been acked: Full, 8 bytes, big-endian
 	metaGap     = "watch/gap/"   // set while a rejected batch's gap hasn't reached the gateway in a later batch
 	metaBorn    = "watch/born/"  // the unix second a source was created, on the watch clock (8 bytes, big-endian)
 	metaState   = "watch/state/" // the state a source's polls gave it (PollState, JSON), unless it is ok
@@ -430,6 +432,35 @@ func (s *Sources) Committed(st *store.Store, id string) (cursor, seen []byte, ga
 	return cursor, seen, gap, err
 }
 
+// Unnamed returns what a source remembers of items without a usable id, as of its committed cursor, with the gap still
+// owed for some of them (KeepOwed).
+func (s *Sources) Unnamed(st *store.Store, id string) (pollspec.Unnamed, error) {
+	var u pollspec.Unnamed
+	err := st.View(func(tx *store.Tx) error {
+		u = pollspec.DecodeUnnamed(tx.Meta(metaUnnamed + id))
+		if b := tx.Meta(metaOwed + id); len(b) == 8 {
+			u.Owed = true
+			if u.Full == 0 {
+				u.Full = int64(binary.BigEndian.Uint64(b)) //nolint:gosec // written by KeepOwed
+			}
+		}
+		return nil
+	})
+	return u, err
+}
+
+// KeepOwed stores that a source owes a gap for items it left out since full (pollspec.Unnamed.Full), apart from its
+// cursor: a batch that isn't acked yet keeps what it will store. Commit clears it with the gap. A source that was
+// removed meanwhile is left alone.
+func (s *Sources) KeepOwed(st *store.Store, id string, full int64) error {
+	return st.Update(func(tx *store.Tx) error {
+		if _, ok, err := getSource(tx, id); err != nil || !ok {
+			return err
+		}
+		return tx.PutMeta(metaOwed+id, binary.BigEndian.AppendUint64(nil, uint64(full))) //nolint:gosec // a clock's unix second
+	})
+}
+
 // Born returns when a source was created, on the watch clock (ApplySource records it in the record's
 // transaction); zero for a source stored before the broker recorded creations (pollspec.Poll.Born).
 func (s *Sources) Born(st *store.Store, id string) (time.Time, error) {
@@ -446,9 +477,10 @@ func (s *Sources) Born(st *store.Store, id string) (time.Time, error) {
 }
 
 // Commit stores a source's committed cursor (when cursor isn't empty: a stream batch keeps the stored one), its
-// seen-set (when seen isn't nil) and whether the batch was rejected (its gap is then reported by the next batch,
-// after a restart too), in one transaction. A source that was removed meanwhile is left alone.
-func (s *Sources) Commit(st *store.Store, id string, cursor, seen []byte, gap bool) error {
+// seen-set and unnamed items (each when it isn't nil) and whether the batch was rejected (its gap is then reported by
+// the next batch, after a restart too), in one transaction. told clears the gap KeepOwed stored: this batch carried it.
+// A source that was removed meanwhile is left alone.
+func (s *Sources) Commit(st *store.Store, id string, cursor, seen, unnamed []byte, gap, told bool) error {
 	if len(seen) > maxSeenSize {
 		seen = []byte{} // too large to keep (MaxSeenBytes prevents it): the gateway's per-event dedupe absorbs repeats
 	}
@@ -469,16 +501,26 @@ func (s *Sources) Commit(st *store.Store, id string, cursor, seen []byte, gap bo
 			return err
 		}
 		if seen != nil {
-			return tx.PutMeta(metaSeen+id, seen)
+			if err := tx.PutMeta(metaSeen+id, seen); err != nil {
+				return err
+			}
+		}
+		if told {
+			if err := tx.PutMeta(metaOwed+id, nil); err != nil {
+				return err
+			}
+		}
+		if unnamed != nil {
+			return tx.PutMeta(metaUnnamed+id, unnamed)
 		}
 		return nil
 	})
 }
 
-// StorePrimed stores the cursor and seen-set of a source's poll that delivered nothing as committed (a new source's
-// start: pollspec.Result.Primed), in one transaction; a rejected batch's gap still to be reported stays. A source
-// that was removed meanwhile is left alone.
-func (s *Sources) StorePrimed(st *store.Store, id string, cursor, seen []byte) error {
+// StorePrimed stores the cursor, seen-set and unnamed items of a source's poll that delivered nothing as committed (a
+// new source's start: pollspec.Result.Primed), in one transaction; a rejected batch's gap still to be reported stays.
+// A source that was removed meanwhile is left alone.
+func (s *Sources) StorePrimed(st *store.Store, id string, cursor, seen, unnamed []byte) error {
 	if len(cursor) == 0 {
 		return errors.New("watch: an empty primed cursor")
 	}
@@ -492,7 +534,10 @@ func (s *Sources) StorePrimed(st *store.Store, id string, cursor, seen []byte) e
 		if err := tx.PutMeta(metaCursor+id, cursor); err != nil {
 			return err
 		}
-		return tx.PutMeta(metaSeen+id, seen)
+		if err := tx.PutMeta(metaSeen+id, seen); err != nil {
+			return err
+		}
+		return tx.PutMeta(metaUnnamed+id, unnamed)
 	})
 }
 
@@ -611,7 +656,7 @@ func sumIndex(tx *store.Tx) ([]string, error) {
 
 // drop deletes a source's record and cursor state (not its poll summaries, which still go out).
 func drop(tx *store.Tx, id string) error {
-	for _, k := range []string{metaSource, metaCursor, metaSeen, metaGap, metaBorn, metaState} {
+	for _, k := range []string{metaSource, metaCursor, metaSeen, metaUnnamed, metaOwed, metaGap, metaBorn, metaState} {
 		if err := tx.PutMeta(k+id, nil); err != nil {
 			return err
 		}

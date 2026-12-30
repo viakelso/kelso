@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/kit"
 	mailc "viakelso.com/kelso/connectors/mail"
 )
@@ -32,7 +33,8 @@ func TestWatch(t *testing.T) {
 	}}
 	body, _ := json.Marshal(page)
 	evs, err := w.Normalize(e.ctx("mail.changes.list"), kit.RawPage{Status: 200, Body: body, Args: map[string]any{"folder": "INBOX"}})
-	if err != nil || len(evs) != 2 || evs[0].Type != "mail.received" || evs[0].Subject.ID != "INBOX/7/10" || evs[0].Version != "INBOX/7/10" ||
+	evs, lost := conformance.Usable(t, evs)
+	if err != nil || lost != 1 || len(evs) != 2 || evs[0].Type != "mail.received" || evs[0].Subject.ID != "INBOX/7/10" || evs[0].Version != "INBOX/7/10" ||
 		evs[1].Subject.Type != "mail.message" {
 		t.Fatalf("events %+v %v", evs, err)
 	}

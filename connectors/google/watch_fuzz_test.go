@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/google"
 	"viakelso.com/kelso/connectors/kit"
 )
@@ -34,6 +35,7 @@ func fuzzKind(t *testing.T, k kit.WatchKind, page kit.RawPage) {
 	if err != nil {
 		return
 	}
+	evs, _ = conformance.Usable(t, evs)
 	checkEvents(t, k, evs)
 	for _, ev := range evs {
 		if len(ev.Item) > 0 && !json.Valid(ev.Item) {

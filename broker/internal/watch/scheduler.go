@@ -130,6 +130,12 @@ type PollScheduler struct {
 
 	wake chan struct{}
 
+	// storeMu holds a decision on what is stored of an owed gap together with its write (keepOwed, commit). It is taken
+	// before mu.
+	storeMu sync.Mutex
+	// storeOwed is Sources.KeepOwed (tests make it fail).
+	storeOwed func(st *store.Store, id string, full int64) error
+
 	mu       sync.Mutex
 	srcs     map[string]*source
 	sender   Sender
@@ -147,6 +153,9 @@ type PollScheduler struct {
 	woken     atomic.Bool // a poke Run hasn't taken yet (tests)
 }
 
+// unnamedDigest separates the digests of pollspec.Unnamed from other uses of the store's digest key.
+const unnamedDigest = "kelso.watch-item.v1"
+
 // source is the scheduler's state of one source.
 type source struct {
 	rec    brokerlocal.SourceRecord
@@ -163,6 +172,14 @@ type source struct {
 	born      time.Time // the source's creation (Sources.Born); zero for a source stored before creations were recorded
 	windowOne bool      // offset: no poll while a batch is unacked (a higher offset confirms, and deletes, at the service)
 	batches   map[uint64][]pollspec.Item
+	// unnamed goes with head: what the source remembers of items without a usable id. unnamedAt is what it was after
+	// each unacked batch, stored with that batch's cursor.
+	unnamed   pollspec.Unnamed
+	unnamedAt map[uint64]pollspec.Unnamed
+	// tells has the unacked batches whose gap covers the items left out before them; owedKept says that the store has a
+	// gap as owed (Sources.KeepOwed).
+	tells    map[uint64]bool
+	owedKept bool
 
 	// bkey and rpp are the poll budget the source drew from at its last reservation and the requests one of its
 	// polls expects from it (bucketOf); a budget's burst is the sum of rpp over the sources drawing from it. all is
@@ -246,7 +263,8 @@ func NewScheduler(c Config) (*PollScheduler, error) {
 	}); err != nil {
 		return nil, err
 	}
-	s := &PollScheduler{c: c, wake: make(chan struct{}, 1), srcs: map[string]*source{}, busy: map[string]bool{},
+	s := &PollScheduler{c: c, storeOwed: c.Sources.KeepOwed, wake: make(chan struct{}, 1),
+		srcs: map[string]*source{}, busy: map[string]bool{},
 		budgets: map[budgetKey]*bucket{}, shared: map[string]string{}, shareSent: map[string]string{}}
 	s.em = NewEmitter(epoch, c.Clock, s.commit, c.Log)
 	s.em.OnCommit(s.committed)
@@ -280,7 +298,7 @@ var _ Scheduler = (*PollScheduler)(nil)
 
 func newSource(r brokerlocal.SourceRecord, now time.Time) *source {
 	src := &source{rec: r, due: now, from: now, polls: PollState{State: StateOK}, kept: PollState{State: StateOK}, interval: time.Duration(r.Cadence.MinS) * time.Second, state: StateOK,
-		batches: map[uint64][]pollspec.Item{}}
+		batches: map[uint64][]pollspec.Item{}, unnamedAt: map[uint64]pollspec.Unnamed{}, tells: map[uint64]bool{}}
 	src.sent.state = StateOK // a new source is "ok" until it says otherwise
 	return src
 }
@@ -611,6 +629,11 @@ func (s *PollScheduler) poll(ctx context.Context, src *source) {
 		return
 	}
 	s.mu.Unlock()
+	// Also for a poll that failed after it read the pages (its receipt wasn't written): the next one may not find the
+	// items.
+	if err := s.keepOwed(src, o.res.Unnamed); err != nil && o.err == nil {
+		o.err, o.code = err, grant.RefusalStoreUnavailable
+	}
 	now := s.c.Clock.Now()
 	result := "empty"
 	switch {
@@ -625,7 +648,7 @@ func (s *PollScheduler) poll(ctx context.Context, src *source) {
 		s.failed(src, o, now)
 	case o.res.Empty():
 		s.mu.Lock()
-		src.head = o.res.Cursor
+		src.head, src.unnamed = o.res.Cursor, o.res.Unnamed
 		src.failures = 0
 		if !src.exact {
 			src.seen.Add(o.res.Items...) // a seeding poll's items: read, not delivered (pollspec.Result.Items)
@@ -756,6 +779,9 @@ func (s *PollScheduler) execute(ctx context.Context, src *source) outcome {
 		}
 		o.err = s.load(src, p.spec)
 		if o.err == nil {
+			o.err = s.retryOwed(src)
+		}
+		if o.err == nil {
 			o.res, o.err = s.runPoll(ctx, src, p)
 		}
 	}
@@ -810,6 +836,10 @@ func (s *PollScheduler) load(src *source, spec manifest.WatchSpec) error {
 	if err != nil {
 		return refused(grant.RefusalStoreUnavailable)
 	}
+	unnamed, err := s.c.Sources.Unnamed(s.c.State.Store(), src.rec.ID)
+	if err != nil {
+		return refused(grant.RefusalStoreUnavailable)
+	}
 	cur, err := pollspec.DecodeCursor(cb, spec)
 	if err != nil {
 		cur, gap = pollspec.Start(spec), true
@@ -821,6 +851,7 @@ func (s *PollScheduler) load(src *source, spec manifest.WatchSpec) error {
 	}
 	s.mu.Lock()
 	src.spec, src.head, src.committed, src.headGap, src.seen, src.born = spec, cur, cur, gap, seen, born
+	src.unnamed, src.owedKept = unnamed, unnamed.Owed
 	src.exact, src.windowOne, src.loaded = exact, spec.Cursor.Kind == manifest.CursorOffset, true
 	s.mu.Unlock()
 	return nil
@@ -831,7 +862,7 @@ func (s *PollScheduler) runPoll(ctx context.Context, src *source, p *pollRun) (p
 	// s.mu, reading) touch it otherwise.
 	s.mu.Lock()
 	pollspec.PruneSeen(src.spec, src.committed, src.seen)
-	cur, seen, born := src.head, src.seen, src.born
+	cur, seen, unnamed, born := src.head, src.seen, src.unnamed, src.born
 	gap := src.headGap
 	s.mu.Unlock()
 	args, err := DecodeArgs(src.rec.Args)
@@ -840,9 +871,54 @@ func (s *PollScheduler) runPoll(ctx context.Context, src *source, p *pollRun) (p
 	}
 	pl := pollspec.ForSpec(p.spec)
 	pl.Args, pl.Cursor, pl.Seen, pl.Now, pl.Born = args, cur, seen, s.c.Clock.Now(), born
+	pl.Unnamed = unnamed
+	pl.Digest = func(ctx context.Context, content []byte) ([]byte, error) {
+		d, err := s.c.State.Store().Digest(ctx, unnamedDigest, append([]byte(src.rec.ID+"\x00"), content...))
+		if err != nil {
+			s.c.Log.Error("watch: item digest", "source", src.rec.ID, "err", err)
+			return nil, refused(grant.RefusalStoreUnavailable)
+		}
+		return d, nil
+	}
 	res, err := pollspec.Run(ctx, p, pl)
 	res.Gap = res.Gap || gap
 	return res, err
+}
+
+// tellsOwed reports whether the poll that left next after was reports a gap for items left out.
+func tellsOwed(was, next pollspec.Unnamed) bool { return next.Full != 0 && next.Full != was.Full }
+
+// keepOwed records that a gap is owed for items the poll left out, and stores it before the poll counts: an empty poll
+// stores nothing else, and the service may not list the items again. A poll that reports the gap itself owes it until
+// its batch is acked. If the store refuses, the source still owes the gap, and retryOwed stores it.
+func (s *PollScheduler) keepOwed(src *source, next pollspec.Unnamed) error {
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	s.mu.Lock()
+	if next.Owed || tellsOwed(src.unnamed, next) {
+		src.unnamed.Owed = true
+	}
+	keep := src.unnamed.Owed && !src.owedKept
+	s.mu.Unlock()
+	if !keep {
+		return nil
+	}
+	if err := s.storeOwed(s.c.State.Store(), src.rec.ID, next.Full); err != nil {
+		s.c.Log.Error("watch: owed gap not stored", "source", src.rec.ID, "err", err)
+		return refused(grant.RefusalStoreUnavailable)
+	}
+	s.mu.Lock()
+	src.owedKept = true
+	s.mu.Unlock()
+	return nil
+}
+
+// retryOwed stores an owed gap that the store refused before. Until it is stored the source isn't polled.
+func (s *PollScheduler) retryOwed(src *source) error {
+	s.mu.Lock()
+	unnamed := src.unnamed
+	s.mu.Unlock()
+	return s.keepOwed(src, unnamed)
 }
 
 // emit hands a poll's pages to the emitter and schedules the next poll. It returns the poll's outcome for the log:
@@ -854,7 +930,22 @@ func (s *PollScheduler) emit(ctx context.Context, src *source, o outcome, now ti
 		s.failed(src, o, now)
 		return "failed"
 	}
-	t, err := s.em.Emit(ctx, src.rec.ID, Batch{Pages: o.res.Pages, CursorAfter: cursor, Gap: o.res.Gap, Receipt: o.receipt})
+	// Recorded before the batch goes out: its ack stores what the source remembers with the batch's cursor.
+	queued := func(seq uint64) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		src.head, src.headGap, src.failures = o.res.Cursor, false, 0
+		if tellsOwed(src.unnamed, o.res.Unnamed) {
+			src.tells[seq] = true
+		}
+		src.unnamed, src.unnamedAt[seq] = o.res.Unnamed, o.res.Unnamed
+		if !src.exact {
+			src.seen.Add(o.res.Items...)
+			src.batches[seq] = o.res.Items
+		}
+	}
+	_, err = s.em.Emit(ctx, src.rec.ID, Batch{Pages: o.res.Pages, CursorAfter: cursor, Gap: o.res.Gap, Receipt: o.receipt,
+		Queued: queued})
 	if err != nil {
 		if !errors.Is(err, ErrEmitterClosed) && ctx.Err() == nil {
 			s.c.Log.Error("watch: batch not emitted", "source", src.rec.ID, "err", err)
@@ -862,13 +953,6 @@ func (s *PollScheduler) emit(ctx context.Context, src *source, o outcome, now ti
 		s.schedule(src, o, false, now)
 		return "failed"
 	}
-	s.mu.Lock()
-	src.head, src.headGap, src.failures = o.res.Cursor, false, 0
-	if !src.exact {
-		src.seen.Add(o.res.Items...)
-		src.batches[t.Seq()] = o.res.Items
-	}
-	s.mu.Unlock()
 	s.schedule(src, o, true, now)
 	return "batch"
 }
@@ -895,10 +979,14 @@ func (s *PollScheduler) storePrimed(src *source) {
 		}
 		enc, err = c.Encode()
 	}
+	var unnamed []byte
+	if err == nil {
+		unnamed, err = src.unnamed.Encode()
+	}
 	head := src.head
 	s.mu.Unlock()
 	if err == nil {
-		err = s.c.Sources.StorePrimed(s.c.State.Store(), src.rec.ID, cursor, enc)
+		err = s.c.Sources.StorePrimed(s.c.State.Store(), src.rec.ID, cursor, enc, unnamed)
 	}
 	if err != nil {
 		s.c.Log.Error("watch: primed cursor not stored", "source", src.rec.ID, "err", err)
@@ -918,11 +1006,22 @@ func (s *PollScheduler) commit(id string, seq uint64, cursor []byte, rejected bo
 		// (the emitter commits in seq order, so that is the cursor of the source's last acked poll batch); only the
 		// rejected flag is stored. An empty cursor can only mean a stream batch: a poll cursor always encodes
 		// non-empty JSON (pollspec.Cursor.Encode), so no poll batch takes this branch.
-		return s.c.Sources.Commit(s.c.State.Store(), id, nil, nil, rejected)
+		return s.c.Sources.Commit(s.c.State.Store(), id, nil, nil, nil, rejected, false)
 	}
-	var enc []byte
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	told := false
+	var enc, unnamed []byte
 	s.mu.Lock()
 	if src := s.srcs[id]; src != nil && src.loaded {
+		// Items left out since, or a later batch with a gap for them, still wait for that gap.
+		told = src.tells[seq] && !src.unnamed.Owed
+		for q := range src.tells {
+			told = told && q <= seq
+		}
+		if u, ok := src.unnamedAt[seq]; ok {
+			unnamed, _ = u.Encode()
+		}
 		later := map[pollspec.Item]bool{}
 		for q, items := range src.batches {
 			if q > seq {
@@ -944,7 +1043,17 @@ func (s *PollScheduler) commit(id string, seq uint64, cursor []byte, rejected bo
 		enc, _ = c.Encode()
 	}
 	s.mu.Unlock()
-	return s.c.Sources.Commit(s.c.State.Store(), id, cursor, enc, rejected)
+	if err := s.c.Sources.Commit(s.c.State.Store(), id, cursor, enc, unnamed, rejected, told); err != nil {
+		return err
+	}
+	if told {
+		s.mu.Lock()
+		if src := s.srcs[id]; src != nil {
+			src.owedKept = false
+		}
+		s.mu.Unlock()
+	}
+	return nil
 }
 
 // committed is the emitter's report that a batch's cursor is stored.
@@ -952,6 +1061,8 @@ func (s *PollScheduler) committed(id string, seq uint64) {
 	s.mu.Lock()
 	if src := s.srcs[id]; src != nil {
 		delete(src.batches, seq)
+		delete(src.unnamedAt, seq)
+		delete(src.tells, seq)
 	}
 	s.mu.Unlock()
 	s.poke()

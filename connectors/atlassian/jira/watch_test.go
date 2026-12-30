@@ -44,13 +44,17 @@ func readPage(t *testing.T, name string) kit.RawPage {
 // TestNormalizeGolden: normaliser golden tests on fixture pages: every event
 // type of the kind (created, updated, closed, reopened, commented), an unknown change kept in changes (custom
 // fields), a comment edit, a close with a comment, an update the page doesn't explain, and items it can't use
-// skipped. JQL can't see deletions, so no page produces one.
+// marked unusable. JQL can't see deletions, so no page produces one.
 func TestNormalizeGolden(t *testing.T) {
-	for _, name := range []string{"kinds", "skipped"} {
+	for name, want := range map[string]int{"kinds": 0, "skipped": 6} {
 		t.Run(name, func(t *testing.T) {
 			events, err := jira.IssueChanged{}.Normalize(normalizeCtx(), readPage(t, name))
 			if err != nil {
 				t.Fatal(err)
+			}
+			events, lost := conformance.Usable(t, events)
+			if lost != want {
+				t.Errorf("%d unusable items, want %d", lost, want)
 			}
 			checkEvents(t, events)
 			testkit.GoldenJSON(t, "normalize_"+name, events)
@@ -140,6 +144,7 @@ func FuzzNormalize(f *testing.F) {
 		if err != nil {
 			return
 		}
+		events, _ = conformance.Usable(t, events)
 		for _, e := range events {
 			if e.Subject.ID == "" || e.Version == "" || !json.Valid(e.Item) || e.Deleted {
 				t.Fatalf("event %+v", e)

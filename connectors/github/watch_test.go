@@ -16,6 +16,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/github"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/pkg/eventref"
@@ -165,9 +166,10 @@ func TestWatchArgsDescribeTheOp(t *testing.T) {
 
 // TestNormalizeGolden: each kind's normaliser on a fixture page (testdata/watch/<page>.json) gives the events in
 // testdata/watch/<kind>.golden: every event type of the kind, an unknown notification reason kept in changes, pull
-// requests skipped by the issue kind, and unusable items (no id, bad time, no repository, wrong shape) skipped.
+// requests skipped by the issue kind, and unusable items (no id, bad time, no repository, wrong shape) marked so.
 func TestNormalizeGolden(t *testing.T) {
 	m := loadManifest(t)
+	unusable := map[string]int{github.KindIssueChanged: 5, github.KindPullChanged: 1, github.KindNotificationReceived: 2}
 	for kind, page := range map[string]string{
 		github.KindIssueChanged:         "issues",
 		github.KindPullChanged:          "pulls",
@@ -182,6 +184,10 @@ func TestNormalizeGolden(t *testing.T) {
 			evs, err := w.Normalize(nil, kit.RawPage{Status: 200, Body: body})
 			if err != nil {
 				t.Fatal(err)
+			}
+			evs, lost := conformance.Usable(t, evs)
+			if lost != unusable[kind] {
+				t.Errorf("%d unusable items, want %d", lost, unusable[kind])
 			}
 			seen := map[string]bool{}
 			for _, e := range evs {
@@ -280,6 +286,7 @@ func FuzzNormalize(f *testing.F) {
 		if err != nil {
 			return
 		}
+		evs, _ = conformance.Usable(t, evs)
 		checkEvents(t, m, w, body, evs)
 	})
 }

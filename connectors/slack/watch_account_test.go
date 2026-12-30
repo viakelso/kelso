@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/connectors/slack"
 	"viakelso.com/kelso/pkg/manifest"
@@ -51,7 +52,8 @@ func TestAccountMentionSection(t *testing.T) {
 }
 
 // A search answer's matches that mention the person become events of their own channels, oldest first, with the
-// event id slack.message.created gives the same message; others are skipped. A streamed message of any conversation
+// event id slack.message.created gives the same message; others are skipped, and one
+// without its channel is unusable. A streamed message of any conversation
 // that mentions the person is kept; one delivered for another installation is foreign.
 func TestNormalizeAccountMentions(t *testing.T) {
 	u := fakes.SlackUserID
@@ -61,8 +63,9 @@ func TestNormalizeAccountMentions(t *testing.T) {
 		{"type":"message","user":"U0SOMEONE1","text":"<@` + u + `|alex> look","ts":"1768470300.000300","channel":{"id":"C0OTHERCH1"}},
 		{"type":"message","user":"U0SOMEONE1","text":"<@` + u + `> no channel","ts":"1768470100.000100"}]}}`)
 	evs, err := slack.AccountMentionCreated.Normalize(personCtx, kit.RawPage{Body: search, Args: personArgs})
-	if err != nil || len(evs) != 2 {
-		t.Fatalf("polled: %v %+v", err, evs)
+	evs, lost := conformance.Usable(t, evs)
+	if err != nil || len(evs) != 2 || lost != 1 {
+		t.Fatalf("polled: %v %+v, %d unusable", err, evs, lost)
 	}
 	if evs[0].Subject.ID != "C0OTHERCH1:1768470300.000300" || evs[1].Subject.ID != general+":1768470300.000300" {
 		t.Errorf("subjects %q %q: keyed by each match's channel", evs[0].Subject.ID, evs[1].Subject.ID)

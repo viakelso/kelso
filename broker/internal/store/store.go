@@ -102,6 +102,7 @@ type Store struct {
 	closed    atomic.Bool
 	managed   bool
 	keyChange sync.Mutex // one ReplaceKey at a time
+	macKey    sync.Mutex // one macRef at a time
 	keySpace  string     // managed: the name of this store's own keys (destroy.go)
 }
 
@@ -214,6 +215,37 @@ func (s *Store) kekRef(ctx context.Context) (keywrap.KeyRef, error) {
 	}
 	if err != nil {
 		return keywrap.KeyRef{}, fmt.Errorf("store: credential key unavailable: %w", err)
+	}
+	return ref, nil
+}
+
+// Digest returns a digest of data under a key of the store's own, made at the first use, so that what the store keeps
+// doesn't tell data to who guesses it. label separates the uses. After a rotation of the key the digests differ.
+func (s *Store) Digest(ctx context.Context, label string, data []byte) ([]byte, error) {
+	ref, err := s.macRef(ctx)
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.kw.MAC(ctx, ref, label, data)
+	if err != nil {
+		return nil, fmt.Errorf("store: digest: %w", err)
+	}
+	return d, nil
+}
+
+func (s *Store) macRef(ctx context.Context) (keywrap.KeyRef, error) {
+	s.macKey.Lock() // two first uses would make two keys
+	defer s.macKey.Unlock()
+	ws := keywrap.WorkspaceID(s.workspace)
+	if s.managed {
+		ws = keywrap.WorkspaceID(s.keySpace)
+	}
+	ref, err := s.kw.Current(ctx, ws, keywrap.PurposeMAC)
+	if errors.Is(err, keywrap.ErrNotFound) {
+		ref, err = s.kw.Rotate(ctx, ws, keywrap.PurposeMAC)
+	}
+	if err != nil {
+		return keywrap.KeyRef{}, fmt.Errorf("store: digest key unavailable: %w", err)
 	}
 	return ref, nil
 }

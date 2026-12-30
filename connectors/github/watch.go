@@ -224,16 +224,23 @@ func normalizeIssues(body []byte) ([]kit.Event, error) {
 	var out []kit.Event
 	for _, r := range raw {
 		var is ghIssue
-		if json.Unmarshal(r, &is) != nil || is.ID <= 0 || is.Number <= 0 || is.PullRequest != nil {
+		bad := json.Unmarshal(r, &is) != nil
+		if !bad && is.PullRequest != nil {
+			continue // the pull request kind's
+		}
+		if bad || is.ID <= 0 || is.Number <= 0 {
+			out = append(out, kit.UnusableItem())
 			continue
 		}
 		repo := repoFromURL(is.RepositoryURL)
 		updated, ok := stamp(is.UpdatedAt)
 		if repo == "" || !ok {
+			out = append(out, kit.UnusableItem())
 			continue
 		}
 		item, err := encodeItem(summarizeIssue(projectIssue(is, repo)))
 		if err != nil {
+			out = append(out, kit.UnusableItem())
 			continue
 		}
 		ev := kit.Event{Type: EventIssueUpdated, Version: is.UpdatedAt, Time: updated, Item: item,
@@ -258,6 +265,7 @@ func normalizePulls(body []byte) ([]kit.Event, error) {
 	for _, r := range raw {
 		var p ghPull
 		if json.Unmarshal(r, &p) != nil || p.ID <= 0 || p.Number <= 0 {
+			out = append(out, kit.UnusableItem())
 			continue
 		}
 		repo := ""
@@ -266,10 +274,12 @@ func normalizePulls(body []byte) ([]kit.Event, error) {
 		}
 		updated, ok := stamp(p.UpdatedAt)
 		if repo == "" || !ok {
+			out = append(out, kit.UnusableItem())
 			continue
 		}
 		item, err := encodeItem(summarizePull(projectPull(p, repo), p.MergedAt != nil))
 		if err != nil {
+			out = append(out, kit.UnusableItem())
 			continue
 		}
 		ev := kit.Event{Type: EventPullUpdated, Version: p.UpdatedAt, Time: updated, Item: item,
@@ -296,15 +306,18 @@ func normalizeNotifications(body []byte) ([]kit.Event, error) {
 	for _, r := range raw {
 		var t ghThread
 		if json.Unmarshal(r, &t) != nil || !validThreadID(t.ID) {
+			out = append(out, kit.UnusableItem())
 			continue
 		}
 		n := projectThread(t)
 		updated, ok := stamp(t.UpdatedAt)
 		if n.Repo == "" || !ok {
+			out = append(out, kit.UnusableItem())
 			continue
 		}
 		item, err := encodeItem(n)
 		if err != nil {
+			out = append(out, kit.UnusableItem())
 			continue
 		}
 		ev := kit.Event{Type: EventNotifUpdated, Version: t.UpdatedAt, Time: updated, Item: item,

@@ -17,6 +17,7 @@ import (
 
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/connectors/mattermost"
 	"viakelso.com/kelso/pkg/eventref"
@@ -105,9 +106,9 @@ func streamed(t testing.TB) []json.RawMessage {
 
 // TestNormalizeGolden: the normaliser on fixture pages gives the events in testdata/events: from a since listing,
 // every new live post oldest first (a reply, a system post with "type" in changes, a post edited seconds after it
-// was made), skipped: deleted posts, old posts back in the listing because they were edited or reacted to, and
-// posts that don't parse or are filed under another id; from the
-// WebSocket, one event per "posted" and nothing for hello, typing, edits, reactions or a post that doesn't parse.
+// was made); deleted posts and old posts back in the listing because they were edited or reacted to are skipped, posts
+// that don't parse or are filed under another id marked unusable; from the WebSocket, one event per "posted" (unusable
+// for a post that doesn't parse) and nothing for hello, typing, edits or reactions.
 func TestNormalizeGolden(t *testing.T) {
 	k := mattermost.PostCreated
 	body, err := os.ReadFile(filepath.Join("testdata", "pages", "since.json"))
@@ -118,9 +119,10 @@ func TestNormalizeGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	evs, lost := conformance.Usable(t, evs)
 	checkEvents(t, evs)
-	if len(evs) != 4 {
-		t.Errorf("%d events from the since listing", len(evs))
+	if len(evs) != 4 || lost != 3 {
+		t.Errorf("%d events and %d unusable posts from the since listing", len(evs), lost)
 	}
 	testkit.GoldenJSON(t, "events/since", golden(evs))
 
@@ -132,9 +134,10 @@ func TestNormalizeGolden(t *testing.T) {
 		}
 		all = append(all, evs...)
 	}
+	all, lost = conformance.Usable(t, all)
 	checkEvents(t, all)
-	if len(all) != 2 {
-		t.Errorf("%d events from the WebSocket", len(all))
+	if len(all) != 2 || lost != 1 {
+		t.Errorf("%d events and %d unusable posts from the WebSocket", len(all), lost)
 	}
 	testkit.GoldenJSON(t, "events/websocket", golden(all))
 }
@@ -437,6 +440,7 @@ func FuzzNormalize(f *testing.F) {
 			}
 			return
 		}
+		evs, _ = conformance.Usable(t, evs)
 		checkEvents(t, evs)
 	})
 }

@@ -91,7 +91,8 @@ func (calendarChanged) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, er
 		e := &raw.Items[i]
 		version := oneLine(e.ETag)
 		if !validEventID(e.ID) || version == "" || len(version) > 256 {
-			continue // no usable id or version: never guessed at
+			events = append(events, kit.UnusableItem()) // no usable id or version: never guessed at
+			continue
 		}
 		p := projectEvent(e, sz)
 		ev := kit.Event{Subject: kit.Subject{Type: ItemCalendarEvent, ID: e.ID, URL: p.Link, Title: p.Summary}, Version: version}

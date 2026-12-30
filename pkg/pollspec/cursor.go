@@ -203,6 +203,19 @@ func compareSince(a, b string) int {
 	return strings.Compare(a, b)
 }
 
+// ofForm reports whether since value v can be compared with ref: a time with a time, a number with a number. Anything
+// compares with a ref that is neither.
+func ofForm(v, ref string) bool {
+	a, b := parseSince(v), parseSince(ref)
+	return (b.t.IsZero() || !a.t.IsZero()) && (b.n == nil || a.n != nil)
+}
+
+// olderSince reports whether an item's since value v lies before floor. A value that isn't of floor's form says nothing
+// about the item's age.
+func olderSince(v, floor string) bool {
+	return v != "" && ofForm(v, floor) && compareSince(v, floor) < 0
+}
+
 // sinceRequestMs is sinceRequest for integer unix milliseconds (render unix_ms): newest less the overlap in
 // milliseconds, never below 0. A value that isn't an unsigned integer is returned as it is.
 func sinceRequestMs(newest string, overlap time.Duration) string {

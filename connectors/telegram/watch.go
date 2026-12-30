@@ -154,8 +154,8 @@ func unsignedChat(n uint64) (int64, bool) {
 
 // Normalize turns one raw page (a getUpdates answer, polled or streamed) into events, in update order. It never
 // calls the service. With the source's arguments (kit.RawPage.Args) it skips the updates of every other chat; a page
-// whose arguments name no valid chat_id is ErrPage. A page that is not {"ok": true, "result": [...]} is ErrPage; updates that don't parse or
-// aren't of a kind the watch asks for are skipped (the intake counts them against manifest.ItemIDs).
+// whose arguments name no valid chat_id is ErrPage. A page that is not {"ok": true, "result": [...]} is ErrPage; updates that
+// aren't of a kind the watch asks for are skipped; those of its chat that don't parse are unusable (kit.UnusableItem).
 func (updateWatch) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, error) {
 	if page.Status != 0 && (page.Status < 200 || page.Status > 299) {
 		return nil, ErrPage
@@ -179,25 +179,44 @@ func (updateWatch) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, error)
 	}
 	events := make([]kit.Event, 0, len(env.Result))
 	for _, raw := range env.Result {
-		if chat != 0 {
-			if u, ok := ParseUpdate(raw); !ok || u.Chat.ID != chat {
-				continue
-			}
-		}
-		if ev, ok := updateEvent(ctx, raw); ok {
-			events = append(events, ev)
+		u, ok := ParseUpdate(raw)
+		switch {
+		case !ok && lostUpdate(raw, chat):
+			events = append(events, kit.UnusableItem())
+		case ok && (chat == 0 || u.Chat.ID == chat):
+			events = append(events, updateEvent(ctx, u))
 		}
 	}
 	return events, nil
 }
 
+// lostUpdate reports whether an update ParseUpdate doesn't understand may be one of chat (0: any) that the kind asks for:
+// it carries one of AllowedUpdates, and names no other chat.
+func lostUpdate(raw json.RawMessage, chat int64) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return true
+	}
+	for _, k := range AllowedUpdates {
+		b, ok := fields[k]
+		if !ok || string(b) == "null" {
+			continue
+		}
+		var of struct {
+			Chat struct {
+				ID int64 `json:"id"`
+			} `json:"chat"`
+		}
+		if json.Unmarshal(b, &of) != nil || chat == 0 || of.Chat.ID == 0 || of.Chat.ID == chat {
+			return true
+		}
+	}
+	return false
+}
+
 // updateEvent turns one update into its event. The item's file reference is recorded on ctx (kit.EventItem), so
 // screening keeps its file_id the download's input.
-func updateEvent(ctx kit.Ctx, raw json.RawMessage) (kit.Event, bool) {
-	u, ok := ParseUpdate(raw)
-	if !ok {
-		return kit.Event{}, false
-	}
+func updateEvent(ctx kit.Ctx, u Update) kit.Event {
 	ev := kit.Event{Version: strconv.FormatInt(u.UpdateID, 10),
 		Subject: kit.Subject{Type: ItemUpdate, ID: strconv.FormatInt(u.UpdateID, 10), Title: u.Chat.Title}}
 	var at string
@@ -222,19 +241,19 @@ func updateEvent(ctx kit.Ctx, raw json.RawMessage) (kit.Event, bool) {
 		ev.Actor = actorOf(r.User, r.ActorChat)
 		ev.Subject.URL = messageURL(u.Chat, r.MessageID)
 	default:
-		return kit.Event{}, false
+		return kit.UnusableItem()
 	}
 	t, err := time.Parse(time.RFC3339, at)
 	if err != nil {
-		return kit.Event{}, false
+		return kit.UnusableItem()
 	}
 	ev.Time = t
 	item, err := kit.EventItem(ctx, u)
 	if err != nil {
-		return kit.Event{}, false
+		return kit.UnusableItem()
 	}
 	ev.Item = item
-	return ev, true
+	return ev
 }
 
 func actorOf(u *User, c *ChatInfo) *kit.Actor {

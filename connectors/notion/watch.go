@@ -61,8 +61,8 @@ func (PageChanged) Canonicalize(_ kit.Ctx, args map[string]any) (map[string]any,
 
 // Normalize implements kit.WatchKind: one event per page of a search answer, oldest edit first (the search answers
 // newest first). A page whose creation time is its last edit time is page.created, any other page.updated. Items
-// that are not pages, or have no valid id or edit time, are skipped. A non-2xx page fails like a call (classified,
-// never quoting the page).
+// that are not pages are skipped; pages without a valid id or edit time are unusable (kit.UnusableItem). A non-2xx page
+// fails like a call (classified, never quoting the page).
 func (PageChanged) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, error) {
 	resp := &kit.Response{Status: page.Status, Header: page.Header, Body: page.Body}
 	if resp.Status == 0 {
@@ -81,6 +81,7 @@ func (PageChanged) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, error)
 	for _, r := range raw.Results {
 		var p nPage
 		if json.Unmarshal(r, &p) != nil {
+			out = append(out, kit.UnusableItem())
 			continue
 		}
 		if ev, ok := pageEvent(p); ok {
@@ -94,17 +95,17 @@ func (PageChanged) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, error)
 
 // pageEvent builds the event of one page of a search answer.
 func pageEvent(p nPage) (kit.Event, bool) {
-	if p.Object != "page" || !isID(p.ID) {
+	if p.Object != "page" {
 		return kit.Event{}, false
 	}
 	edited, err := time.Parse(time.RFC3339Nano, p.LastEditedTime)
-	if err != nil {
-		return kit.Event{}, false
+	if err != nil || !isID(p.ID) {
+		return kit.UnusableItem(), true
 	}
 	item := projectPage(p)
 	body, err := json.Marshal(item)
 	if err != nil {
-		return kit.Event{}, false
+		return kit.UnusableItem(), true
 	}
 	ev := kit.Event{
 		Type:    EventUpdated,

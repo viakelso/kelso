@@ -20,6 +20,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/connectors/telegram"
 	"viakelso.com/kelso/pkg/eventref"
@@ -100,8 +101,8 @@ func checkEvents(t testing.TB, evs []kit.Event) {
 
 // TestNormalizeGolden: the normaliser on a fixture page (testdata/pages/updates.json) gives the events in
 // testdata/events: a message, an edit, a channel post and its edit, a reaction by a user and an anonymous one, a
-// service message (its kind in changes), a private message; updates of other kinds, without a date, with a bad id,
-// with two kinds, or not objects are skipped.
+// service message (its kind in changes), a private message; updates of other kinds are skipped, those without a
+// date, with a bad id, with two kinds, or not objects unusable.
 func TestNormalizeGolden(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("testdata", "pages", "updates.json"))
 	if err != nil {
@@ -110,6 +111,10 @@ func TestNormalizeGolden(t *testing.T) {
 	evs, err := updateKind().Normalize(nil, kit.RawPage{Status: 200, Body: body})
 	if err != nil {
 		t.Fatal(err)
+	}
+	evs, lost := conformance.Usable(t, evs)
+	if lost != 5 {
+		t.Errorf("%d unusable updates, want 5", lost)
 	}
 	checkEvents(t, evs)
 	var types []string
@@ -240,6 +245,7 @@ func TestItemIdentityAgrees(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	evs, _ = conformance.Usable(t, evs)
 	var subjects, chatSubjects []string
 	for _, e := range evs {
 		subjects = append(subjects, e.Subject.ID)
@@ -296,11 +302,12 @@ func FuzzNormalize(f *testing.F) {
 			}
 			return
 		}
-		checkEvents(t, evs)
 		again, _ := updateKind().Normalize(nil, kit.RawPage{Status: 200, Body: body})
 		if !reflect.DeepEqual(evs, again) {
 			t.Fatal("not deterministic")
 		}
+		evs, _ = conformance.Usable(t, evs)
+		checkEvents(t, evs)
 	})
 }
 
@@ -544,6 +551,7 @@ func TestNormalizeSkipsOtherChats(t *testing.T) {
 		if len(evs) == 0 || len(evs) >= len(all) {
 			t.Fatalf("%T: %d of %d events", chat, len(evs), len(all))
 		}
+		evs, _ = conformance.Usable(t, evs) // an update of no readable chat may be the source's
 		for _, e := range evs {
 			var u struct {
 				Chat struct {
