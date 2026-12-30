@@ -323,6 +323,7 @@ func (s *State) LocalDeleteConnection(ctx context.Context, id string) error {
 		return err
 	}
 	s.queue(&brokerv1.ChangeOutcome{Status: brokerlocal.OutcomeAppliedLocally, Kind: KindNarrow, Id: id})
+	s.tellGone(id)
 	return nil
 }
 
@@ -419,6 +420,7 @@ func (s *State) LocalDeleteCredential(ctx context.Context, con, slot string) err
 		return refuse(brokerlocal.CodeInvalidObject, "no credential in this slot")
 	}
 	s.queue(&brokerv1.ChangeOutcome{Status: brokerlocal.OutcomeAppliedLocally, Kind: KindCredential, Id: con})
+	s.tellGone(con)
 	return nil
 }
 

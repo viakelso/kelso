@@ -223,6 +223,7 @@ func (a *app) wire(ctx context.Context) error {
 	}
 	out.SetRefresher(om)
 	s.SetRenewer(om.Prepare) // a check probes the renewed OAuth credential, as a call uses it
+	s.OnGone(func(con string) { out.Forget(con); om.Forget(con) })
 	tb, err := s.TrustBundle()
 	if err != nil {
 		return err

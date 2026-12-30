@@ -72,14 +72,29 @@ func (s *State) destroy(ctx context.Context, con, slot string, upTo uint64) erro
 		if ok {
 			d = recordDigest(rec)
 		}
+		had, hadOne, err := tx.CredentialMeta(con, slot)
+		if err != nil {
+			return err
+		}
+		before, err := tx.Retired(con, slot, upTo)
+		if err != nil {
+			return err
+		}
 		if order, err = tx.RetireUpTo(con, slot, upTo); err != nil {
+			return err
+		}
+		after, err := tx.Retired(con, slot, upTo)
+		if err != nil {
 			return err
 		}
 		if err := s.dropCopies(tx, con); err != nil {
 			return err
 		}
+		if before == after && (!hadOne || had.Generation > upTo) {
+			return nil // repeated: the log says once what went, and the receipts name every order
+		}
 		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceTunnel, Kind: brokerlocal.KindCredential, ID: con,
-			PrevDigest: d, NewDigest: d, Outcome: brokerlocal.OutcomeApplied})
+			Op: OpDestroy, Generation: upTo, PrevDigest: d, NewDigest: d, Outcome: brokerlocal.OutcomeApplied})
 	})
 	s.mu.Unlock()
 	switch {
@@ -90,6 +105,7 @@ func (s *State) destroy(ctx context.Context, con, slot string, upTo uint64) erro
 	case err != nil:
 		return refuse(grant.RefusalStoreUnavailable, "")
 	}
+	s.tellGone(con)
 	if err := s.st.ReplaceKey(ctx, order); err != nil {
 		return refuse(grant.RefusalStoreUnavailable, "")
 	}

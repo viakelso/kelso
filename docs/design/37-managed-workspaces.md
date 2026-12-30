@@ -871,7 +871,8 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
 
 - **What `destroyed` means:** the credential can no longer be read through the store and its key backend, by anybody.
   The same holds for a replaced credential and for a staged one that was dropped. It is **no** promise about
-  - a call that already runs, which ends with the credential it has read, or what is left of one in the broker's memory;
+  - a call that already runs, which ends with the credential it has read. Other copies in the broker's memory go with the
+    credential, and one of a renewal under way when that ends;
   - old blocks and snapshots of the disk. The ciphertext may stay there, and with a key file the old key too;
   - copies of keys that the operator made.
 - **What the operator must do:** back up the store keys apart from the stores, or not at all, and keep neither longer
@@ -887,7 +888,7 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   crash it starts again with another new key, never with one that was left over: a newer copy of the store may know
   that one. One such change can serve several orders. A credential whose key is lost already, after a restore, doesn't
   hold a destruction up, and the next sign-in gets a new store key. A row that is damaged in the file does hold it up:
-  the order stays unconfirmed until the host has removed the row. Files with older keys that an interrupted change
+  the order stays unconfirmed until the host has removed the row (`kelso-broker credential delete`). Files with older keys that an interrupted change
   left beside a key file go before anything is confirmed. A pool needs a key backend that can destroy one key at once
   ([11](11-data-model-and-keys.md#keywrapper-interface)), and its store doesn't open with another.
 - **An order is a grant** for one connection, slot and generation. It works on a disabled connection, because the
@@ -896,7 +897,8 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   again, and no record of the name is kept, so that invented names can't fill the store. A store that isn't a pool's
   refuses it (`local_only`). The OAuth app's slot can't be named.
 - **Repeating an order carries it out again,** also when it was confirmed before. After a [restore](#after-a-restore)
-  that is how a product makes sure.
+  that is how a product makes sure. The broker's change log has one entry, with the number, for what went. Each order
+  has its receipt.
 - Copies in the operator's backups last as long as those backups do. The operator states how long that is, in days, and
   the API passes it on as `backup_days`. It covers backups of the stores and of their keys, whichever last longer. It
   stands with a connection that is `destroyed`, counted from `destroyed_at`, and with a workspace in deletion once all

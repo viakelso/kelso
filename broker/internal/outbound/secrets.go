@@ -24,7 +24,7 @@ import (
 // Plaintext in memory: to avoid opening every slot's credential on every call, the decoded values of a slot are
 // cached, keyed by the stored row's fingerprint (store.CredentialMeta.Fingerprint, new on every write, also when a
 // deleted slot is set again at the same version). An entry is zeroed and dropped when its slot is written again,
-// when a call of the connection finds the slot empty, and when no call of the connection used it for SecretIdle (so
+// when a call of the connection finds the slot empty, when its credential is destroyed or deleted (Forget), and when no call of the connection used it for SecretIdle (so
 // a removed connection's values leave memory too). The broker can decrypt its credentials at will anyway; the cache
 // only bounds how long plaintext lingers.
 
@@ -39,12 +39,51 @@ type secretCache struct {
 	live  map[string]map[uint64][][]byte
 	next  uint64
 	swept time.Time
+	gone  uint64 // counts Forget
 }
 
 type cachedSlot struct {
 	fp   [32]byte
 	vals [][]byte
 	used time.Time
+}
+
+// Forget clears the cached secret values of a connection whose credential is gone.
+func (o *Outbound) Forget(con string) {
+	c := &o.secrets
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gone++
+	for key, cs := range c.slots {
+		if strings.HasPrefix(key, con+"\x00") {
+			clearAll(cs.vals)
+			delete(c.slots, key)
+		}
+	}
+}
+
+// reading is called before a credential is opened for the cache, and its result given to keep.
+func (c *secretCache) reading() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gone
+}
+
+// keep caches a slot's values, unless a credential went since reading: it may be this one.
+func (c *secretCache) keep(key string, cs *cachedSlot, reading uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gone != reading {
+		clearAll(cs.vals)
+		return
+	}
+	if old := c.slots[key]; old != nil {
+		clearAll(old.vals)
+	}
+	if c.slots == nil {
+		c.slots = map[string]*cachedSlot{}
+	}
+	c.slots[key] = cs
 }
 
 // Conceal adds values to a connection's secrets until release is called, for a secret the broker holds only in
@@ -123,20 +162,13 @@ func (o *Outbound) connectionSecrets(ctx context.Context, con string, have [][]b
 			continue
 		}
 		c.mu.Unlock()
+		reading := c.reading()
 		vals, err := o.slotSecrets(ctx, con, m.Slot)
 		if err != nil {
 			continue
 		}
 		add(vals) // this answer gets what was just read, whatever another call does with the cache meanwhile
-		c.mu.Lock()
-		if old := c.slots[key]; old != nil {
-			clearAll(old.vals)
-		}
-		if c.slots == nil {
-			c.slots = map[string]*cachedSlot{}
-		}
-		c.slots[key] = &cachedSlot{fp: m.Fingerprint, vals: vals, used: now}
-		c.mu.Unlock()
+		c.keep(key, &cachedSlot{fp: m.Fingerprint, vals: vals, used: now}, reading)
 	}
 	c.mu.Lock()
 	prefix := con + "\x00"

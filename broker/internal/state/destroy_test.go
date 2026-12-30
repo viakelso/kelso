@@ -5,11 +5,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/store/storetest"
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
 )
@@ -70,4 +72,100 @@ func TestPoolDestroysWhatALocalChangeTakesAway(t *testing.T) {
 func setToken(ctx context.Context, s *state.State, con string) (state.Committed, error) {
 	return s.LocalSetCredential(ctx, state.Commit{Connection: con, Slot: brokerlocal.SlotDefault, Kind: store.KindToken,
 		Secret: []byte(fakes.GitHubToken)})
+}
+
+func orderDestroy(e *env, con string, upTo uint64) error {
+	_, err := e.st.ExecCredential(context.Background(), grant.Grant{Con: con, Act: grant.Action{K: grant.ActionCredential,
+		Op: state.OpDestroy, Slot: brokerlocal.SlotDefault, Gen: upTo}},
+		&brokerv1.CredentialAction{Op: state.OpDestroy, Slot: brokerlocal.SlotDefault, Generation: upTo})
+	return err
+}
+
+// The gateway repeats its orders after each connection of a pool. The log says once what was destroyed, and which sign-in.
+func TestRepeatedDestructionIsLoggedOnce(t *testing.T) {
+	p := newPool(t)
+	con := p.add(nil)
+	n, err := p.signIn(con)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := p.st.ChangeLog(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := orderDestroy(p.env, con, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log, err := p.st.ChangeLog(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(log) != len(before)+1 {
+		t.Fatalf("%d entries for one destruction", len(log)-len(before))
+	}
+	if e := log[len(log)-1]; e.Op != state.OpDestroy || e.Generation != n || e.ID != con {
+		t.Fatalf("the entry is %+v, want destroy up to %d of %s", e, n, con)
+	}
+	// A higher number retires sign-ins that are still under way: that is a change of its own.
+	next, err := p.st.NewGeneration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := orderDestroy(p.env, con, next); err != nil {
+		t.Fatal(err)
+	}
+	if log, err = p.st.ChangeLog(0); err != nil || log[len(log)-1].Generation != next {
+		t.Fatalf("%v, the last entry is %+v, want up to %d", err, log[len(log)-1], next)
+	}
+}
+
+// Whoever keeps values of a credential in memory is told when it goes, also when the key backend is away: the order isn't
+// confirmed then, but the credential is out of use.
+func TestWhatIsGoneIsForgotten(t *testing.T) {
+	ctx := context.Background()
+	for name, take := range map[string]func(*poolEnv, string) error{
+		"destroyed": func(p *poolEnv, con string) error { return orderDestroy(p.env, con, 100) },
+		"deleted": func(p *poolEnv, con string) error {
+			return p.st.LocalDeleteCredential(ctx, con, brokerlocal.SlotDefault)
+		},
+		"connection deleted": func(p *poolEnv, con string) error { return p.st.LocalDeleteConnection(ctx, con) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPool(t)
+			con := p.add(nil)
+			if _, err := p.signIn(con); err != nil {
+				t.Fatal(err)
+			}
+			var told []string
+			p.st.OnGone(func(con string) { told = append(told, con) })
+			if err := take(p, con); err != nil {
+				t.Fatal(err)
+			}
+			if len(told) != 1 || told[0] != con {
+				t.Fatalf("told of %v, want %s once", told, con)
+			}
+		})
+	}
+}
+
+// A pool takes no pasted credential over the tunnel. It refuses one before it opens it: nobody needs its content.
+func TestPoolRefusesASealedCredentialUnopened(t *testing.T) {
+	p := newPool(t)
+	con := p.add(nil)
+	for name, sealed := range map[string][]byte{
+		"a good one":        p.seal(con, brokerlocal.SlotDefault, theToken),
+		"one it can't open": make([]byte, 200),
+	} {
+		id := changeID()
+		o := p.st.Apply(context.Background(), &brokerv1.ChangeProposal{ChangeId: id, Kind: state.KindCredential,
+			ConnectionId: con, Slot: brokerlocal.SlotDefault, Sealed: sealed})
+		if o == nil || o.GetCode() != grant.RefusalLocalOnly {
+			t.Errorf("%s: %v, want %s", name, o, grant.RefusalLocalOnly)
+		}
+		if p.st.PendingChange(id, con, brokerlocal.SlotDefault) {
+			t.Errorf("%s is kept", name)
+		}
+	}
 }

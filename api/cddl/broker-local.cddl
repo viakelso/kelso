@@ -63,6 +63,8 @@ change-log-entry = {
   ? change_id: tstr,
   kind: "connection" / "settings" / "credential" / "source",   ; "source": source.cddl
   id: tstr,
+  ? op: "destroy",                           ; absent for every other change
+  ? generation: uint .gt 0,                  ; destroy: every sign-in of the slot up to this number
   prev_digest: bstr .size 32,
   new_digest: bstr .size 32,
   outcome: "applied" / "clipped" / "refused" / "applied_locally",

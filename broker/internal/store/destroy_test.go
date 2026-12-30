@@ -779,3 +779,28 @@ func TestKeyChangesLoseNoCredential(t *testing.T) {
 	opens(t, s, con2, "v")
 	gone(t, s, con1)
 }
+
+// A damaged row can't be wrapped with a new key, so it holds up every destruction in its store. The host's `credential
+// delete` must be able to remove it unread.
+func TestDamagedRowGoesUnread(t *testing.T) {
+	s, kw, _ := managed(t)
+	n1, n2 := generation(t, s), generation(t, s)
+	if err := errors.Join(signIn(s, con1, n1, "damaged"), signIn(s, con2, n2, "leaving")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(tx *store.Tx) error { return tx.PutRawCredential(con1, "default", []byte("damaged")) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := destroy(s, con2, n2); !errors.Is(err, store.ErrCorrupt) {
+		t.Fatalf("%v, want ErrCorrupt: the damaged row still names the old key", err)
+	}
+	if err := s.Update(func(tx *store.Tx) error { _, err := tx.DeleteCredential(con1, "default"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if err := destroy(s, con2, n2); err != nil {
+		t.Fatal(err)
+	}
+	if got := kw.Versions(s.KeySpace(), keywrap.PurposeCredential); len(got) != 1 {
+		t.Fatalf("keys %v, want only the new one", got)
+	}
+}
