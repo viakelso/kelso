@@ -60,9 +60,9 @@ off taint by waiting. That reason speaks against a **clean** session, not agains
 - An agent that an app starts shortly before the app's session ends has a short life, as before. The app starts another.
 - An agent that an outdated client keeps alive by renewing only now fails at the token endpoint and no longer at the
   request. The answer is one that OAuth clients know.
-- Managed workspaces ([37](../design/37-managed-workspaces.md)) have no refresh tokens, so nothing there goes on by a
-  renewal. Which work session a token from a user assertion has, and that its taint must outlive the token, has to be
-  decided before that part is built.
+- Managed workspaces ([37](../design/37-managed-workspaces.md#which-work-session-a-token-has)) have no refresh tokens, so
+  nothing there goes on by a renewal. There the next assertion goes on with the work, by the same rule: with the taint and
+  the mark of the session before.
 
 ## Alternatives considered
 

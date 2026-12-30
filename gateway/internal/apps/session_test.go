@@ -304,7 +304,7 @@ func TestRefusedRenewalChangesNothing(t *testing.T) {
 
 	r := c.tokenReq(core.TokenRequest{GrantType: tokens.GrantRefreshToken, RefreshToken: tok.RefreshToken,
 		Resource: issuer + "/mcp"}, true)
-	if _, err := e.svc.Token(e.ctx, e.wsp, r); oauthCode(err) != "invalid_target" { // the last check there is
+	if _, err := e.svc.Token(e.ctx, e.wsp, r); oauthCode(err) != "invalid_target" {
 		t.Fatalf("another resource: %v", err)
 	}
 	thief := *c

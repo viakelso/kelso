@@ -528,8 +528,8 @@ A person connects a registered app once, and its access lasts as long as its gra
 session when the last one has ended by its TTL, or has less left than an access token lives:
 
 - **Whose:** the family the app was connected with, and those exchanged from it for another resource, while they are in a
-  session their own grant started. Not an agent the app minted, a child profile, a device, nor a session the person
-  created and the app joined. Those end at their limits, and nothing starts another one for them by itself.
+  session their own grant started. Not an agent the app minted, a child profile or a device. Those end at their limits,
+  and nothing starts another one for them by itself.
 - **When:** in the renewal's transaction, after the client, the key, the grant and the user were checked. A refused
   renewal starts nothing.
 - **What goes along:** the taint, the confidentiality mark and the length the old session was given (at least an access
