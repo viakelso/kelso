@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -17,6 +19,37 @@ type ProductTarget struct {
 	GatewayURL string
 	HTTP       *http.Client // trusts the product and the fake
 	Operator   func(Order) (Reply, error)
+	Ceiling    *Ceiling // of its app in every case, from ProductCeiling; nil: ProductCeiling without changes
+}
+
+// ProductCeiling is the ceiling of a product under test with changes, which are JSON in the form of Ceiling and may leave
+// out what stays. Without any, outward and high-risk actions ask.
+func ProductCeiling(changes string) (*Ceiling, error) {
+	c := ceiling()
+	if changes != "" {
+		d := json.NewDecoder(strings.NewReader(changes))
+		d.DisallowUnknownFields()
+		if err := d.Decode(c); err != nil {
+			return nil, fmt.Errorf("ceiling: %w", err)
+		}
+		if _, err := d.Token(); !errors.Is(err, io.EOF) {
+			return nil, errors.New("ceiling: more than one JSON object")
+		}
+	}
+	return c, c.fitsProduct()
+}
+
+// fitsProduct refuses a ceiling under which the cases would fail, whatever the product does.
+func (c *Ceiling) fitsProduct() error {
+	for risk, p := range c.Permissions {
+		if !slices.Contains([]string{"read", "write", "outward", "high_risk"}, risk) || !slices.Contains([]string{"allow", "ask", "deny"}, p) {
+			return fmt.Errorf("ceiling: no permission %q: %q", risk, p)
+		}
+	}
+	if !slices.Contains(c.Connectors, "github") || !slices.Contains(c.Scopes, "ops:write") || c.Permissions["write"] != "allow" {
+		return errors.New("ceiling: the cases connect github and call github.issue.update without an approval, so they need the connector github, the scope ops:write and write: allow")
+	}
+	return nil
 }
 
 // ProductCases are what design 37 asks of a product: its part of connecting an account, and what it may conclude.
@@ -25,7 +58,7 @@ var ProductCases = []Case{
 	{"a return address sent to somebody else", productSentReturn}, {"a changed state", productChangedState},
 	{"another person signs in meanwhile", productSwitched}, {"refusals that end nothing", productNotNow},
 	{"an end without the current history", productOldHistory}, {"a restore", productRestore},
-	{"its own deletions after a restore", productDeletions}, {"unauthenticated twice", productStops}, {"a lost answer", productLostAnswer},
+	{"its own deletions after a restore", productDeletions}, {"unauthenticated", productStops}, {"a lost answer", productLostAnswer},
 }
 
 // Product runs every case of ProductCases and returns what it found.
@@ -37,13 +70,20 @@ func Product(ctx context.Context, t ProductTarget) ([]Failure, error) {
 	if t.Driver == "" || t.GatewayURL == "" || t.HTTP == nil || t.Operator == nil {
 		return nil, errors.New("a product target needs Driver, GatewayURL, HTTP and Operator")
 	}
+	limits := t.Ceiling
+	if limits == nil {
+		limits = ceiling()
+	}
+	if err := limits.fitsProduct(); err != nil {
+		return nil, err
+	}
 	return runCases(ctx, ProductCases, func(r *run) {
-		r.contract, r.driver = contract, strings.TrimSuffix(t.Driver, "/")
+		r.contract, r.driver, r.subjects = contract, strings.TrimSuffix(t.Driver, "/"), map[string]subject{}
 		r.Target = Target{URL: t.GatewayURL, HTTP: t.HTTP, Operator: t.Operator}
 		for _, do := range []string{Start, See, Release, BrokerOn, NextAnswer, ReadLog} {
 			r.operator(do)
 		}
-		r.order(Order{Do: SetCeiling, Ceiling: ceiling()})
+		r.order(Order{Do: SetCeiling, Ceiling: limits})
 	}), nil
 }
 
@@ -76,9 +116,50 @@ func (r *run) person(connect bool) string {
 		b.through(SignIn{Result: "ok", Account: "account-" + p, Label: p})
 		b.open(b.left.String())
 		r.keeps(p, 1, "after connecting")
+		for _, e := range r.operatorLog() {
+			if e.Operation == "completeConnectSession" {
+				r.subjects[p] = subject{e.Workspace, e.User}
+			}
+		}
+		r.check(r.subjects[p].user != "", "the product connects an account without completing the session")
 	}
 	r.operatorLog()
 	return p
+}
+
+// subject is how the product names a person to the gateway. The suite learns it there, because a product serves others
+// at the same time and chooses its own names.
+type subject struct{ workspace, user string }
+
+// received is what the gateway got for one person since the last look.
+type received struct {
+	order    []string       // the operations
+	requests map[string]int // by operation
+	ran      int            // calls of github.issue.update that reached the service
+	lost     int            // calls whose answer was lost
+}
+
+func (r *run) received(p string) received {
+	of, reply := r.subjects[p], r.order(Order{Do: ReadLog})
+	got := received{requests: map[string]int{}}
+	for _, c := range reply.Counts {
+		if c.Workspace == of.workspace && c.User == of.user {
+			got.requests[c.Operation] += c.Count
+		}
+	}
+	for _, e := range reply.Log {
+		if e.Workspace != of.workspace || e.User != of.user {
+			continue
+		}
+		got.order = append(got.order, e.Operation)
+		if e.Ran == "github.issue.update" {
+			got.ran++
+		}
+		if e.Operation == "callOp" && e.Status == 0 {
+			got.lost++
+		}
+	}
+	return got
 }
 
 // keeps checks what the product still has of a person.
@@ -131,11 +212,11 @@ func (b *browser) follow(link string, in SignIn) {
 }
 
 // completed lists who the product completed sessions for since the last look.
-func (r *run) completed() []string {
-	var users []string
+func (r *run) completed() []subject {
+	var users []subject
 	for _, e := range r.operatorLog() {
 		if e.Operation == "completeConnectSession" {
-			users = append(users, e.User)
+			users = append(users, subject{e.Workspace, e.User})
 		}
 	}
 	return users
@@ -189,11 +270,18 @@ func productSwitched(r *run) {
 	first, second := r.person(false), r.person(false)
 	b := r.at(first)
 	b.through(octocat)
+	var starter subject
+	for _, e := range r.operatorLog() {
+		if e.Operation == "createConnectSession" {
+			starter = subject{e.Workspace, e.User}
+		}
+	}
+	r.check(starter.user != "", "the product's connect route creates no session")
 	back := b.left.String()
 	b.signedIn(second)
 	b.open(back + "&user=" + url.QueryEscape(first))
 	for _, u := range r.completed() {
-		r.check(u != first, "the product completes for a person who isn't signed in any more")
+		r.check(u != starter, "the product completes for a person who isn't signed in any more")
 	}
 	r.keeps(first, 0, "after another person signed in")
 	r.keeps(second, 0, "after somebody else's return")
@@ -265,42 +353,64 @@ func productDeletions(r *run) {
 	p, kept := r.person(true), r.person(true)
 	r.operator(Backup)
 	r.driven(del, "/people/"+p)
-	deleted := func() (n int) {
+	type deletion struct{ operation, workspace, user string }
+	deleted := func() (all []deletion) {
 		for _, e := range r.operatorLog() {
-			if e.Operation == "deleteManagedWorkspace" || e.Operation == "deleteManagedUser" {
-				n++
+			if (e.Operation == "deleteManagedWorkspace" || e.Operation == "deleteManagedUser") && e.Status >= 200 && e.Status < 300 {
+				all = append(all, deletion{e.Operation, e.Workspace, e.User})
 			}
 		}
-		return n
+		return all
 	}
-	r.check(deleted() > 0, "the product deletes nothing at the gateway")
+	own := deleted()
+	r.check(len(own) > 0, "the product deletes nothing at the gateway")
 	r.operator(Rollback)
 	r.operator(Start)
 	r.driven(post, "/reconcile")
-	r.check(deleted() == 1, "after a restore the product must repeat its own deletion, and only that")
+	again := deleted()
+	r.check(len(again) > 0, "after a restore the product doesn't repeat its own deletion")
+	for _, d := range again {
+		r.check(slices.Contains(own, d), "after a restore the product deletes what it hadn't deleted before: %s", d.operation)
+	}
 	r.keeps(kept, 1, "after reconciling")
 }
 
+// productStops leaves the product its choice: it may send a refused write once more, or never repeat one by itself and
+// find out, or let a person decide, what became of it.
 func productStops(r *run) {
 	p := r.person(true)
 	r.order(Order{Do: Advance, Seconds: 10 * 60})
 	r.order(Order{Do: NextAnswer, Answer: &Answer{Operation: UserRequest, Code: "unauthenticated", Times: 1000}})
 	r.operatorLog()
 	_, _ = r.drive(post, "/people/"+p+"/call")
-	count := map[string]int{}
-	for _, e := range r.operatorLog() {
-		count[e.Operation]++
-	}
+	got := r.received(p)
 	r.operator(NextAnswer)
-	r.check(count["callOp"] == 2, "a call that is unauthenticated was sent %d times, want 2", count["callOp"])
-	r.check(count[UserToken] >= 1 && count[UserToken] <= 2, "a call that is unauthenticated took %d assertions, want 1 or 2", count[UserToken])
+	calls, lookups, tokens := got.requests["callOp"], got.requests["getIdempotencyKey"], got.requests[UserToken]
+	r.check(calls >= 1 && calls <= 2, "a call that is unauthenticated was sent %d times, want 1 or 2", calls)
+	r.check(lookups <= 2, "the outcome of a call was asked for %d times while that is unauthenticated, want 2 at most", lookups)
+	if calls == 2 {
+		again := got.order[slices.Index(got.order, "callOp")+1:]
+		r.check(slices.Contains(again[:slices.Index(again, "callOp")], UserToken), "a call that is unauthenticated was sent again without a new assertion")
+	}
+	r.check(tokens <= max(2, calls+lookups), "a call that is unauthenticated took %d assertions for %d requests", tokens, calls+lookups)
 	r.keeps(p, 1, "after unauthenticated twice")
+
+	r.order(Order{Do: NextAnswer, Answer: &Answer{Operation: "callOp", Code: "unauthenticated"}})
+	status, _ := r.drive(post, "/people/"+p+"/call")
+	r.operator(NextAnswer)
+	ran := r.received(p).ran
+	r.check(ran <= 1, "a call that was unauthenticated once ran %d times", ran)
+	r.check(status >= 300 || ran == 1, "the product says that a call ran, and it didn't")
 	r.driven(post, "/people/"+p+"/call")
 }
 
+// productLostAnswer doesn't ask for a 2xx: a product that doesn't repeat the call may not know yet that it ran.
 func productLostAnswer(r *run) {
 	p := r.person(true)
 	r.order(Order{Do: NextAnswer, Answer: &Answer{Operation: "callOp", Lost: true}})
-	r.driven(post, "/people/"+p+"/call")
-	r.check(r.ran("github.issue.update") == 1, "a call whose answer was lost ran more than once, or never")
+	_, _ = r.drive(post, "/people/"+p+"/call")
+	r.operator(NextAnswer)
+	got := r.received(p)
+	r.check(got.lost == 1, "this person's call didn't get the lost answer: the product sent none, or a call for somebody else came first")
+	r.check(got.ran == 1, "a call whose answer was lost ran %d times, want 1", got.ran)
 }

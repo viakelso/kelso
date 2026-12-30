@@ -228,6 +228,13 @@ func (g *Gateway) authenticate(c *call) *refusal {
 		return bad
 	}
 	c.a = g.app(c.t.App)
+	// Known from here on, so that the log names them for an ordered refusal too.
+	if w := g.workspace(c.t.Workspace); w != nil && c.t.User != "" {
+		c.e.Workspace = w.ID
+		if u := w.userByID(c.t.User); u != nil {
+			c.e.User = u.ExternalID
+		}
+	}
 	return nil
 }
 
@@ -263,10 +270,7 @@ func (g *Gateway) asUser(c *call, id string, scopes []string, do handler) (int, 
 		return 0, nil, bad
 	}
 	u := w.userByID(c.t.User)
-	if u != nil {
-		c.e.User = u.ExternalID
-	}
-	c.w, c.u, c.e.Workspace = w, u, w.ID
+	c.w, c.u = w, u
 	if bad := g.live(c.a); bad != nil {
 		return 0, nil, bad
 	}

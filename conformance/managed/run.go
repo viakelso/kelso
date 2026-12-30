@@ -72,7 +72,8 @@ type run struct {
 	ctx context.Context
 	Target
 	contract *Contract
-	driver   string // of a product
+	driver   string             // of a product
+	subjects map[string]subject // of its people with an account
 	dpop     *Key
 	nonces   map[string]string
 	failures []string

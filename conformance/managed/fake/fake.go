@@ -312,7 +312,7 @@ func (g *Gateway) do(o managed.Order) (managed.Reply, error) {
 		}
 		return r, g.deliver(w, o.User, o.Event)
 	case managed.ReadLog:
-		r.Log, g.log = g.log, nil
+		r.Log, r.Counts, g.log = g.log, managed.CountLog(g.log), nil
 	default:
 		return r, fmt.Errorf("no order %q", o.Do)
 	}

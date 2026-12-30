@@ -33,15 +33,39 @@ go run ./cmd/kelso-fake-managed check -dir /tmp/fake -product http://127.0.0.1:3
 | `POST /people/{person}` | makes a person of its own, with their workspace and user at kelso | 2xx when both are ready |
 | `GET /people/{person}` | nothing | `{"kept": true, "connections": ["con_…"]}`: whether it still counts on the workspace, and the connections it has stored |
 | `DELETE /people/{person}` | deletes the person's workspace at kelso, on their order | 2xx |
-| `POST /people/{person}/call` | calls `github.issue.update` on the person's connection, with a stored idempotency key | 2xx only when it ran |
+| `POST /people/{person}/call` | calls `github.issue.update` on the person's connection, with a stored idempotency key | 2xx only when it ran; any other status when it didn't, or when the product doesn't know |
 | `POST /reconcile` | compares what it stored with kelso, as after a restored backup, and repeats its own deletions | 2xx |
 | `GET /sign-in/{person}` | signs the browser in as this person, with its usual cookie | 2xx |
 | `GET /connect` | starts connecting GitHub for who is signed in | a redirect to kelso's page |
+
+Under the app's ceiling, outward and high-risk actions ask. If your product asks the person itself and orders something
+else for its workspaces, change that; what you leave out stays:
+
+```sh
+go run ./cmd/kelso-fake-managed check -dir /tmp/fake -product http://127.0.0.1:3001 \
+  -ceiling '{"permissions": {"outward": "allow"}}'
+```
+
+The cases connect `github` and call `github.issue.update` without an approval, so a ceiling without that connector, the
+scope `ops:write` or `"write": "allow"` is refused before the first case. No case tests an approval at kelso, under any
+ceiling: one that does will set `ask` itself.
 
 The return address is the product's own, not a test route. The routes should call the code the product really runs: a
 second implementation behind them tests nothing.
 [product-server.test.ts](../../web/packages/sdk-ts/test/examples/product-server.test.ts) has them for the TypeScript
 sample, and `make sdk-ts-dev` runs the suite against it.
+
+### What the suite leaves to the product
+
+- **A write that is answered with `unauthenticated`.** The product may send it once more with a new assertion, or never
+  repeat it by itself and ask what became of it, or let a person decide. The suite wants it sent once or twice, never
+  carried out twice, and no further assertions after that.
+- **A write whose answer was lost.** The product may repeat it with the same idempotency key, look its outcome up, or
+  leave it open. It must have run once.
+- **Its own deletions after a restore.** It may repeat one more than once, but never delete what it hadn't deleted.
+- **Who else it serves.** Requests are counted for the person of the case, whom the suite knows by the workspace and the
+  subject the product used when it connected the account. Others may use the product meanwhile; only a call for somebody
+  else at the moment of the lost answer can take that answer, and the case then says so.
 
 ## From info.json to a product
 
@@ -139,7 +163,9 @@ order '{"do": "log"}'
   working.
 - `advance` moves deadlines, expiry and hourly limits. Signatures and proofs are still checked against the real time,
   so the product's own clock stays right.
-- `log` says which operations came in, for whom and with which result; never a token or a code.
+- `log` says which operations came in, for whom and with which result; never a token or a code. `counts` beside it has
+  the number of requests for each workspace, user (the subject the product names) and operation; the length of `log` is
+  the total. A request that was refused before kelso knew the person, or answered by `raw`, has no user.
 - Without `sign_in` the fake service shows a page with a button for each way a sign-in can end.
 
 ## Test a gateway
