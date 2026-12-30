@@ -50,8 +50,12 @@ This will be the first public release. **There is no upgrade path from an instal
 - Lists say when they are not complete, and why. A write the service didn't confirm ends as `unknown_outcome`, never as
   an error that invites a second try. So does a write the service answered when kelso then fails to finish the call; a
   `not_found` after an answer is always the service's own.
-- An open event stream ends when its token is revoked, its person signs out or its user is disabled, with
-  `event: error`. The Go and TypeScript SDKs then open it again, with a new token if they have one.
+- An open event stream ends when its access token expires or is revoked, its person signs out or its user is disabled,
+  with `event: error` and `unauthenticated` or `user_disabled`. An API client gets a new access token and opens the
+  stream again with `Last-Event-ID`; it misses no event. The Go and TypeScript SDKs and `kelso events tail` do that by
+  themselves. A waiting long-poll ends the same way, with 401.
+- A 401 for a refused access token says `error="invalid_token"` in `WWW-Authenticate`, so that a client whose clock is
+  behind gets a new token too.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
   events from durable queues, by long-poll or server-sent events.
 - Slack and Mattermost watches report edits, deletions and reactions, added and removed. Slack's come only over Socket

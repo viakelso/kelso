@@ -142,7 +142,10 @@ export interface ConsumerOptions {
   signal?: AbortSignal;
   /** Skip events whose id was handled before (the at-least-once helper; default on). */
   dedupe?: SeenEvents | false;
-  /** Called for an error the consumer recovers from by retrying (after a backoff). */
+  /**
+   * Called for an error the consumer recovers from by retrying (after a backoff). A stream ends with a 401 each time its
+   * access token expires, about every 10 minutes: that is no fault, and the next stream takes a new token.
+   */
   onError?: (err: unknown) => void;
   /** Called after every ack with the acked cursor (an app may keep it to resume a stream after a restart). */
   onAck?: (cursor: string) => void;
@@ -190,7 +193,7 @@ export class StreamReplacedError extends Error {
 }
 
 /**
- * AccessEndedError ends a stream whose access ended while it was open. Opening another tells whether for good: that
+ * AccessEndedError ends a stream whose access ended while it was open, also because its token expired. Opening another tells whether for good: that
  * request takes a new token if there is one, and is refused otherwise. So the consumer opens another.
  */
 class AccessEndedError extends ApiError {}
@@ -314,7 +317,13 @@ export class Subscription {
       resume = last;
       o.onAck?.(last);
     };
+    let began = 0;
+    // A quiet stream that held is no failure: it ends with its token, every few minutes.
+    const held = () => {
+      if (o.mode === "sse" && performance.now() - began >= max) backoff = min;
+    };
     while (!o.signal?.aborted) {
+      began = performance.now();
       try {
         if (o.mode === "sse") {
           // One delivery at a time: the stream has no batches, and an ack per event keeps redelivery small.
@@ -333,7 +342,10 @@ export class Subscription {
           }
           if (r.value === "replaced") throw new StreamReplacedError();
           // Closed by the server (a restart, a proxy's timeout): reconnect, at once only after a stream that delivered.
-          if (!got) await idle();
+          if (!got) {
+            held();
+            await idle();
+          }
         } else {
           // Without a cursor the gateway delivers the oldest unacked events, so a batch the handler failed is
           // delivered again; the cursor is only used to ack.
@@ -353,6 +365,7 @@ export class Subscription {
         if (o.signal?.aborted) return;
         if (isFatal(err) && !(err instanceof AccessEndedError)) throw err;
         o.onError?.(err);
+        held();
         await idle();
       }
     }

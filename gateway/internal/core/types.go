@@ -135,6 +135,9 @@ type Principal struct {
 	WebSession string `json:"-"`
 	// AuthTime is the time of the last passkey assertion (web sessions, top tokens).
 	AuthTime time.Time `json:"-"`
+	// TokenExpiresAt is when the access token the principal was verified from expires; zero for a web session. A response
+	// that outlives its request ends then, as a request would be refused.
+	TokenExpiresAt time.Time `json:"-"`
 	// WebSessionExpiresAt, WebSessionIdle and WebSessionIdleExpiresAt are a web session's absolute expiry, idle timeout
 	// and current idle expiry (GET /v1/me shows them, so a reloaded page or a second tab knows when the session ends).
 	WebSessionExpiresAt     time.Time     `json:"-"`

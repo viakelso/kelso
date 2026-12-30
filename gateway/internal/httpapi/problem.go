@@ -92,7 +92,14 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 		h.Set("Retry-After", strconv.Itoa(*p.RetryAfter))
 	}
 	switch p.Code {
-	case gen.ErrorCode(problem.Unauthenticated), gen.ErrorCode(problem.StepUpRequired):
+	case gen.ErrorCode(problem.Unauthenticated):
+		// Only with a token (RFC 6750 §3.1): a client then gets a new one, whatever its own clock says of the old one.
+		if r.Header.Get("Authorization") != "" {
+			h.Set("WWW-Authenticate", `DPoP error="invalid_token", algs="ES256 EdDSA"`)
+		} else {
+			h.Set("WWW-Authenticate", `DPoP algs="ES256 EdDSA"`)
+		}
+	case gen.ErrorCode(problem.StepUpRequired):
 		h.Set("WWW-Authenticate", `DPoP algs="ES256 EdDSA"`)
 	case gen.ErrorCode(problem.InvalidDPoP):
 		if ri, ok := r.Context().Value(ctxKey{}).(*reqInfo); ok && ri.needNonce {

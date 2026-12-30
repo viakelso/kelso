@@ -1219,7 +1219,8 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
 - **Cursors are opaque and bound**: `cur_` + base64(subscription id ‖ position ‖ MAC), the MAC under a per-workspace
   cursor key over both. A cursor of another subscription, a forged one, or an ack beyond the last position
   delivered on this subscription is `cursor_invalid`.
-- `wait` (≤ 60 s) holds the request until an event arrives.
+- `wait` (≤ 60 s) holds the request until an event arrives. While it waits, the reader is checked as a stream's is
+  (below): a request whose access ends gets the problem a new one would, and no event.
 - Acks are cumulative up to a cursor. Unacked events are delivered again on the next request without `after`, so a
   crashed consumer loses nothing. An event is redelivered at most 50 times, then moved to the subscription's
   dead-letter list with `subscription.dead_lettered`.
@@ -1244,10 +1245,16 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
 - A heartbeat comment every 15 s keeps proxies open.
 - **A stream ends with the access it was opened with.** The gateway checks the reader again with each read of the
   queue, at least every 15 s, and at once when the token is revoked, the person signs out or the user is disabled. It then
-  ends the stream with `event: error` and the problem a request would get, and nothing queued after that is sent. A
-  scope the reader lost narrows the stream the same way. An open stream counts as use of a work session, as polling does,
-  but not as activity of a web session. The SDKs open the stream again after `unauthenticated`, with a new token if they
-  have one; a refusal of that request is final.
+  ends the stream with `event: error` and the problem a request would get. An open stream counts as use of a work session,
+  as polling does, but not as activity of a web session.
+  - **It ends when its access token expires**, also while the sign-in behind the token is good. The client opens it
+    again with its current token and `Last-Event-ID`, and misses nothing. The SDKs do that by themselves; a refusal of
+    that request is final. A stream of a web session follows the session.
+  - **What was read from the queue but not sent follows the reader too.** After a check it is read again from the last
+    event sent, so a lost scope, grant or source policy narrows it. That acks nothing and counts no second delivery.
+  - The 15 s are the interval with a healthy database. A check without an answer after 5 s ends the stream with
+    `transient`, and the client opens it again. Bytes already written can't be called back.
+  - This holds for event streams and long-polls only.
 
 ### Outbound webhooks to apps (R2b)
 

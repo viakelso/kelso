@@ -3,6 +3,7 @@ package tokens_test
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -61,6 +62,22 @@ func TestCurrentFollowsTheFamily(t *testing.T) {
 	}
 	if _, err := e.svc.Current(e.ctx, p); code(err) != problem.Unauthenticated {
 		t.Fatalf("revoked: %v", err)
+	}
+	fresh := e.mustVerify(e.login(u, dk, "ops:read events:read").AccessToken, dk)
+	if !fresh.TokenExpiresAt.After(e.clock.Now()) {
+		t.Fatalf("the token's expiry: %v", fresh.TokenExpiresAt)
+	}
+	e.clock.Advance(fresh.TokenExpiresAt.Sub(e.clock.Now()) - time.Second)
+	if now, err := e.svc.Current(e.ctx, fresh); err != nil || !now.TokenExpiresAt.Equal(fresh.TokenExpiresAt) {
+		t.Fatalf("a second before the token expires: %+v %v", now, err)
+	}
+	e.clock.Advance(time.Second) // the login behind it is good for weeks
+	if _, err := e.svc.Current(e.ctx, fresh); code(err) != problem.Unauthenticated {
+		t.Fatalf("expired token: %v", err)
+	}
+	fresh.TokenExpiresAt = time.Time{}
+	if _, err := e.svc.Current(e.ctx, fresh); code(err) != problem.Unauthenticated {
+		t.Fatalf("a token without an expiry: %v", err)
 	}
 	p.Family = ""
 	if _, err := e.svc.Current(e.ctx, p); code(err) != problem.Unauthenticated {

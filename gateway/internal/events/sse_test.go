@@ -187,10 +187,16 @@ func TestStreamAsksForItsAccessAgain(t *testing.T) {
 		access  func(core.Principal) (core.Principal, error)
 		queued  int // events the stream has read but not handed out when access ends
 		late    bool
+		signal  func(core.Principal) core.PrincipalID // whose end is signalled; nil: nobody's
 		want    problem.Code
 	}{
-		"quiet":        {recheck: 100 * time.Millisecond, access: refused, want: problem.Unauthenticated},
-		"buffered":     {recheck: time.Nanosecond, access: refused, queued: 2, want: problem.Unauthenticated},
+		"quiet":    {recheck: 100 * time.Millisecond, access: refused, want: problem.Unauthenticated},
+		"buffered": {recheck: time.Nanosecond, access: refused, queued: 2, want: problem.Unauthenticated},
+		// Within the interval the signal alone takes back what the stream has read.
+		"buffered, token signalled": {recheck: 10 * time.Minute, access: refused, queued: 2, want: problem.Unauthenticated,
+			signal: func(p core.Principal) core.PrincipalID { return core.PrincipalID(p.Family) }},
+		"buffered, user signalled": {recheck: 10 * time.Minute, access: refused, queued: 2, want: problem.Unauthenticated,
+			signal: core.Principal.Root},
 		"queued later": {recheck: 10 * time.Minute, access: refused, late: true, want: problem.Unauthenticated},
 		"scope lost":   {recheck: 100 * time.Millisecond, access: noScope, want: problem.InsufficientScope},
 	} {
@@ -216,6 +222,9 @@ func TestStreamAsksForItsAccessAgain(t *testing.T) {
 			defer func() { _ = s.Close() }()
 			next(t, s, 1)
 			ended.Store(true)
+			if c.signal != nil {
+				w.q.AccessEnded(w.wsp, c.signal(w.appX))
+			}
 			if c.late {
 				w.enqueue(sub.ID, w.event(src, "late", "v1", "b", core.TaintNone))
 			}
@@ -270,5 +279,139 @@ func TestStreamNeedsTheAccessCheck(t *testing.T) {
 	sub := w.create(w.appX, core.SubscriptionRequest{})
 	if _, err := w.q.Stream(w.ctx, w.appX, sub.ID, "", false); kelso.CodeOf(err) != problem.Internal {
 		t.Fatalf("stream: %v", err)
+	}
+}
+
+// What a stream has read but not handed out follows the reader's access: after each check it is read again from the last
+// event handed out. That skips and acks nothing, and it is no new delivery, or a slow reader's events would end as dead
+// letters.
+func TestStreamReadsItsBufferAgain(t *testing.T) {
+	var narrow atomic.Bool
+	w := newWorld(t, func(cfg *events.QueueConfig) {
+		cfg.Recheck = time.Nanosecond
+		cfg.Limits.MaxDeliveries = 2
+		cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+			if narrow.Load() {
+				p.Scopes = []string{core.ScopeEventsRead}
+			}
+			return p, nil
+		}
+	})
+	t.Run("source policy", func(t *testing.T) {
+		sub, a, b := w.create(w.appX, core.SubscriptionRequest{}), newSource(), newSource()
+		var evs []core.QueuedEvent
+		for i, src := range []core.SourceID{a, b, a, b, a, a} {
+			evs = append(evs, w.event(src, strconv.Itoa(i), "v1", "a", core.TaintNone))
+		}
+		w.enqueue(sub.ID, evs...)
+		s, err := w.q.Stream(w.ctx, w.appX, sub.ID, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		got := deliveryIDs(t, next(t, s, 2))
+		w.policy.set(b, true)
+		got = append(got, deliveryIDs(t, next(t, s, 3))...)
+		if want := fmtIDs(evs[0], evs[1], evs[2], evs[4], evs[5]); !slices.Equal(got, want) {
+			t.Fatalf("handed out %v, want %v", got, want)
+		}
+		if st, err := w.q.Get(w.ctx, w.appX, sub.ID); err != nil || st.Unacked != 5 || st.DeadLetters != 0 {
+			t.Fatalf("after the stream read everything: %+v %v", st, err)
+		}
+		// Delivered once so far: a second reader still gets all it may see.
+		if page := w.read(w.appX, sub.ID, "", 10); len(page.Events) != 4 {
+			t.Fatalf("a second reader gets %d events", len(page.Events))
+		}
+	})
+	t.Run("last delivery", func(t *testing.T) {
+		sub, src := w.create(w.appX, core.SubscriptionRequest{}), newSource()
+		evs := []core.QueuedEvent{w.event(src, "1", "v1", "a", core.TaintNone), w.event(src, "2", "v1", "a", core.TaintNone),
+			w.event(src, "3", "v1", "a", core.TaintNone)}
+		w.enqueue(sub.ID, evs...)
+		w.read(w.appX, sub.ID, "", 10)
+		s, err := w.q.Stream(w.ctx, w.appX, sub.ID, "", false) // its delivery is the second, the last before the dead letters
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		if got := deliveryIDs(t, next(t, s, 3)); !slices.Equal(got, fmtIDs(evs...)) {
+			t.Fatalf("handed out %v, want %v", got, fmtIDs(evs...))
+		}
+	})
+	t.Run("admin scope", func(t *testing.T) {
+		const typ = "connection.state.changed"
+		sub := w.create(w.admin, core.SubscriptionRequest{SystemTypes: []string{typ}})
+		for _, id := range []string{"con_a", "con_b"} {
+			if err := w.q.System(w.ctx, w.wsp, core.Audience{Admins: true, Scope: core.ScopeAdminConnections}, typ, id, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, err := w.q.Stream(w.ctx, w.admin, sub.ID, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		next(t, s, 1) // the second is buffered
+		narrow.Store(true)
+		ctx, cancel := context.WithTimeout(w.ctx, 300*time.Millisecond)
+		defer cancel()
+		if d, err := s.Next(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("without the scope: %s %v", d.Event, err)
+		}
+	})
+}
+
+// A check that gets no answer ends a stream and a waiting long-poll soon, with an error a client retries.
+func TestWaitersEndWithoutAnAnswerAboutAccess(t *testing.T) {
+	w := newWorld(t, func(cfg *events.QueueConfig) {
+		cfg.Recheck, cfg.AccessTimeout = 50*time.Millisecond, 50*time.Millisecond
+		cfg.Access = func(ctx context.Context, _ core.Principal) (core.Principal, error) {
+			<-ctx.Done()
+			return core.Principal{}, ctx.Err()
+		}
+	})
+	sub := w.create(w.appX, core.SubscriptionRequest{})
+	s, err := w.q.Stream(w.ctx, w.appX, sub.ID, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
+	defer cancel()
+	if _, err := s.Next(ctx); kelso.CodeOf(err) != problem.Transient {
+		t.Fatalf("stream: %v", err)
+	}
+	if _, err := w.q.Read(ctx, w.appX, sub.ID, "", 10, 30*time.Second); kelso.CodeOf(err) != problem.Transient {
+		t.Fatalf("long-poll: %v", err)
+	}
+}
+
+// A stream and a long-poll end when the token they were opened with expires, not at the next check.
+func TestWaitersEndWhenTheTokenExpires(t *testing.T) {
+	w := newWorld(t, func(cfg *events.QueueConfig) {
+		cfg.Clock, cfg.Recheck = core.SystemClock{}, 10*time.Minute
+		cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+			if !time.Now().Before(p.TokenExpiresAt) {
+				return core.Principal{}, kelso.New(problem.Unauthenticated, "expired")
+			}
+			return p, nil
+		}
+	})
+	sub := w.create(w.appX, core.SubscriptionRequest{})
+	ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
+	defer cancel()
+	p := w.appX
+	p.TokenExpiresAt = time.Now().Add(300 * time.Millisecond)
+	s, err := w.q.Stream(w.ctx, p, sub.ID, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if _, err := s.Next(ctx); kelso.CodeOf(err) != problem.Unauthenticated {
+		t.Fatalf("stream: %v", err)
+	}
+	p.TokenExpiresAt = time.Now().Add(300 * time.Millisecond)
+	if _, err := w.q.Read(ctx, p, sub.ID, "", 10, 30*time.Second); kelso.CodeOf(err) != problem.Unauthenticated {
+		t.Fatalf("long-poll: %v", err)
 	}
 }

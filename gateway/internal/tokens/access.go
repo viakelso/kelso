@@ -474,6 +474,7 @@ func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (cor
 		if err != nil {
 			return err
 		}
+		p.TokenExpiresAt = time.Unix(c.Exp, 0)
 		// The token's scope can be narrower than the family's (refresh with a narrower scope), never wider.
 		p.Scopes = intersectScopes(p.Scopes, strings.Fields(c.Scope))
 		// ip_allow: an unknown address never passes a restricted family.
@@ -507,11 +508,15 @@ func (s *Service) useSession(ctx context.Context, q *store.Queries, ws *store.Wo
 }
 
 // Current answers p, a principal VerifyAccess returned, as its family stands now, for a response that outlives its
-// request: the family chain, the work session and the user as VerifyAccess reads them, and never a scope p didn't have.
+// request: the token's own expiry, then the family chain, the work session and the user as VerifyAccess reads them, and
+// never a scope p didn't have.
 // It counts as use of the work session, as the requests of a client that polls do.
 func (s *Service) Current(ctx context.Context, p core.Principal) (core.Principal, error) {
 	if p.Family == "" {
 		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+	}
+	if !s.now().Before(p.TokenExpiresAt) {
+		return core.Principal{}, errExpired
 	}
 	var now core.Principal
 	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
@@ -530,7 +535,7 @@ func (s *Service) Current(ctx context.Context, p core.Principal) (core.Principal
 			return err
 		}
 		now, err = s.principalOf(ctx, q, l)
-		now.Scopes = intersectScopes(now.Scopes, p.Scopes)
+		now.Scopes, now.TokenExpiresAt = intersectScopes(now.Scopes, p.Scopes), p.TokenExpiresAt
 		return err
 	})
 	if err != nil {

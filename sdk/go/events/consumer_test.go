@@ -446,6 +446,35 @@ func TestStreamWhoseAccessEndedIsOpenedAgain(t *testing.T) {
 	}
 }
 
+// A quiet stream ends with each token. One that held doesn't count as a failure, or the waits between streams would grow
+// to MaxBackoff, and events with them.
+func TestStreamThatHeldStartsTheBackoffOver(t *testing.T) {
+	w := newWorld(t)
+	o := w.opts(events.Stream)
+	hold := o.MaxBackoff + 10*time.Millisecond
+	w.srv = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		rw.Header().Set("Content-Type", "text/event-stream")
+		_ = http.NewResponseController(rw).Flush()
+		time.Sleep(hold)
+		_, _ = io.WriteString(rw, "event: error\ndata: {\"code\":\"unauthenticated\",\"title\":\"Unauthenticated\",\"status\":401}\n\n")
+	}))
+	defer w.srv.Close()
+	ctx, cancel := ctxFor(t)
+	defer cancel()
+	var waits []time.Duration
+	o.OnRetry = func(_ error, d time.Duration) {
+		if waits = append(waits, d); len(waits) == 6 {
+			cancel()
+		}
+	}
+	_ = run(t, w.consumer(o), func(context.Context, events.Event) error { return nil }, ctx)
+	for _, d := range waits {
+		if d != o.MinBackoff {
+			t.Fatalf("waits between streams that held: %v, want %v each", waits, o.MinBackoff)
+		}
+	}
+}
+
 func TestFinalErrorsEndRun(t *testing.T) {
 	for _, mode := range modes {
 		t.Run(mode.String(), func(t *testing.T) {

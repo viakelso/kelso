@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/authn"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -46,6 +47,14 @@ func TestUnauthenticatedIsAProblem(t *testing.T) {
 	p := r.problem()
 	if p["code"] != "unauthenticated" || p["type"] != httpapi.ProblemType+"unauthenticated" {
 		t.Fatalf("problem %v", p)
+	}
+	// A refused token is named, so that a client gets a new one even if its own clock calls the old one good.
+	if strings.Contains(r.h.Get("WWW-Authenticate"), "invalid_token") {
+		t.Fatalf("challenge without a token: %s", r.h.Get("WWW-Authenticate"))
+	}
+	r = w.do(http.MethodGet, "/v1/me", nil, "X-Fake-Unauthenticated", "1", "Authorization", "DPoP "+canary.New("token"))
+	if h := r.h.Get("WWW-Authenticate"); r.code != http.StatusUnauthorized || !strings.HasPrefix(h, `DPoP error="invalid_token"`) {
+		t.Fatalf("a refused token: %d %s", r.code, h)
 	}
 }
 

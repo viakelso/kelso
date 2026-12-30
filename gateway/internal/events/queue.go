@@ -94,6 +94,7 @@ const (
 	DefaultReadLimit          = 100                                   //
 	MaxWait                   = 60 * time.Second                      // the longest long-poll
 	DefaultRecheck            = 15 * time.Second                      // how often a waiter re-checks without a notification
+	DefaultAccessTimeout      = 5 * time.Second                       // how long a waiter's access check may take
 	MaxNameChars              = 200                                   // a subscription's name, in characters
 	MaxSystemTypes            = 32                                    // system types per subscription
 	NotifyChannel             = "kelso_events"                        // the channel of the queue's triggers
@@ -146,13 +147,15 @@ type QueueConfig struct {
 	// Approvals, optional: at delivery, whether an app reader still sees an approval whose event reached its
 	// approval inbox (visibility scope approvals:read_all; 35 Client approvals). Without it those events are dropped.
 	Approvals ApprovalVisibility
-	// Access answers a reader as its credentials stand now, or refuses it once they ended: an open stream asks it again
-	// (sse.go). Without it no stream opens.
-	Access  func(ctx context.Context, p core.Principal) (core.Principal, error)
-	Limits  QueueLimits
-	Recheck time.Duration // 0: DefaultRecheck
-	Clock   core.Clock    // default: the system clock
-	Log     *slog.Logger  // default: discard
+	// Access answers a reader as its credentials stand now, or refuses it once they ended: an open stream and a waiting
+	// long-poll ask it again (reader.go). Without it no stream opens and no poll waits.
+	Access func(ctx context.Context, p core.Principal) (core.Principal, error)
+	// AccessTimeout bounds one such check; without an answer by then the stream or poll ends. 0: DefaultAccessTimeout.
+	AccessTimeout time.Duration
+	Limits        QueueLimits
+	Recheck       time.Duration // 0: DefaultRecheck
+	Clock         core.Clock    // default: the system clock
+	Log           *slog.Logger  // default: discard
 }
 
 // Queue implements core.SubscriptionStore and core.EventSink. It is safe for concurrent use; several gateway
@@ -252,6 +255,9 @@ func NewQueue(cfg QueueConfig) (*Queue, error) {
 	}
 	if cfg.Recheck <= 0 {
 		cfg.Recheck = DefaultRecheck
+	}
+	if cfg.AccessTimeout <= 0 {
+		cfg.AccessTimeout = DefaultAccessTimeout
 	}
 	l := cfg.Limits
 	def := func(v *int, d int) {

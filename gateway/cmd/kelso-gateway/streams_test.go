@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +18,9 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tokens"
+	kelsosdk "viakelso.com/kelso/sdk/go"
+	"viakelso.com/kelso/sdk/go/dpop"
+	"viakelso.com/kelso/sdk/go/events"
 )
 
 // An open event stream ends when the access it was opened with does, and gives nothing after that.
@@ -200,4 +205,149 @@ func deviceLogin(t *testing.T, s *side, pk proofKey) (core.TokenResult, error) {
 	}
 	return s.tokens.Token(ctx, wsp, core.TokenRequest{GrantType: tokens.GrantDeviceCode, ClientID: "kelso-cli",
 		DeviceCode: g.DeviceCode, DPoP: proof("/oauth2/token"), Method: http.MethodPost, URL: gwOrigin + "/oauth2/token"})
+}
+
+// memTokens is the token store of an SDK client.
+type memTokens struct {
+	mu sync.Mutex
+	t  kelsosdk.Tokens
+}
+
+func (m *memTokens) Load(context.Context) (*kelsosdk.Tokens, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.t
+	return &t, nil
+}
+
+func (m *memTokens) Update(_ context.Context, fn func(*kelsosdk.Tokens) (*kelsosdk.Tokens, error)) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.t
+	next, err := fn(&cur)
+	if next != nil {
+		m.t = *next
+	}
+	return err
+}
+
+// toServer sends the requests for the gateway's origin to a test server and counts the access tokens they carry.
+type toServer struct {
+	url *url.URL
+	rt  http.RoundTripper
+
+	mu     sync.Mutex
+	tokens map[string]bool
+}
+
+func (s *toServer) RoundTrip(r *http.Request) (*http.Response, error) {
+	if a := r.Header.Get("Authorization"); a != "" {
+		s.mu.Lock()
+		s.tokens[a] = true
+		s.mu.Unlock()
+	}
+	r = r.Clone(r.Context())
+	r.Host = r.URL.Host
+	r.URL.Scheme, r.URL.Host = s.url.Scheme, s.url.Host
+	return s.rt.RoundTrip(r)
+}
+
+// A consumer of the SDK outlives its access tokens: the stream or long-poll ends with each, the client gets a new one, and
+// no event is lost or comes twice. So does one whose clock is behind and calls an expired token good.
+func TestConsumerOutlivesItsAccessTokens(t *testing.T) {
+	const life = 2 * time.Second
+	home, _, _ := newSides(t, func(f *serveFlags) { f.accessTTL = life })
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); _ = home.events.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	srv := httptest.NewServer(home.handler)
+	t.Cleanup(srv.Close)
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type consumer struct {
+		name   string
+		mode   events.Mode
+		behind time.Duration
+		rt     *toServer
+		got    chan string
+		ran    chan error
+	}
+	consumers := []*consumer{
+		{name: "stream", mode: events.Stream},
+		{name: "long-poll", mode: events.LongPoll},
+		{name: "stream, a clock behind", mode: events.Stream, behind: 40 * time.Second},
+		{name: "long-poll, a clock behind", mode: events.LongPoll, behind: 40 * time.Second},
+	}
+	for _, c := range consumers {
+		pk := newProofKey(t)
+		key, err := dpop.FromSigner(pk.priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr, err := deviceLogin(t, home, pk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.rt = &toServer{url: target, rt: srv.Client().Transport, tokens: map[string]bool{}}
+		cl, err := kelsosdk.New(kelsosdk.Config{BaseURL: gwOrigin, HTTPClient: &http.Client{Transport: c.rt}, Key: key,
+			Now:    func() time.Time { return time.Now().Add(-c.behind) },
+			Tokens: &memTokens{t: kelsosdk.Tokens{Refresh: tr.RefreshToken}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		created, err := cl.API().CreateSubscriptionWithBodyWithResponse(ctx, nil, "application/json",
+			strings.NewReader(`{"system_types":["watch.paused"]}`))
+		if err != nil || created.JSON201 == nil {
+			t.Fatalf("%s: subscription: %v", c.name, err)
+		}
+		cons, err := events.NewFromClient(cl, created.JSON201.Id, events.Options{Mode: c.mode, Wait: 30 * time.Second,
+			AckInterval: 50 * time.Millisecond, MinBackoff: 10 * time.Millisecond, MaxBackoff: 100 * time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.got, c.ran = make(chan string, 64), make(chan error, 1)
+		go func() {
+			c.ran <- cons.Run(ctx, func(_ context.Context, e events.Event) error { c.got <- string(e.Raw); return nil })
+		}()
+	}
+	// The first two while a token is good, the others after it expired with nothing else to wake the reader.
+	for i, pause := range []time.Duration{0, 0, life + 500*time.Millisecond, life + 500*time.Millisecond} {
+		time.Sleep(pause)
+		id := ids.New(ids.PrefixWatch)
+		if err := home.events.System(ctx, home.cfg.Workspace, core.Audience{Root: core.PrincipalID(home.ownerID)},
+			"watch.paused", id, nil); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range consumers {
+			select {
+			case e := <-c.got:
+				if !strings.Contains(e, id) {
+					t.Fatalf("%s: event %d: got %s, want %s", c.name, i, e, id)
+				}
+			case err := <-c.ran:
+				t.Fatalf("%s: event %d: the consumer ended: %v", c.name, i, err)
+			case <-ctx.Done():
+				t.Fatalf("%s: event %d didn't come", c.name, i)
+			}
+		}
+	}
+	cancel()
+	for _, c := range consumers {
+		if err := <-c.ran; !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s: the consumer ended: %v", c.name, err)
+		}
+		if len(c.got) != 0 {
+			t.Fatalf("%s: an event came again: %s", c.name, <-c.got)
+		}
+		c.rt.mu.Lock()
+		n := len(c.rt.tokens)
+		c.rt.mu.Unlock()
+		if n < 3 {
+			t.Fatalf("%s: %d access tokens in more than two lives", c.name, n)
+		}
+	}
 }

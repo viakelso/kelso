@@ -517,7 +517,11 @@ func (c *Consumer) runStream(ctx context.Context, h Handler) error {
 			}
 			continue
 		}
+		opened := time.Now()
 		err = c.pump(ctx, resp, cancel, h, &b)
+		if time.Since(opened) >= c.opt.MaxBackoff {
+			b.reset() // a quiet stream that held is no failure: it ends with its token, every few minutes
+		}
 		cancel()
 		drain(resp)
 		switch {
