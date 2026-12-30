@@ -278,6 +278,7 @@ func TestDestroyIsRefusedInAnOrdinaryWorkspace(t *testing.T) {
 	h := newHarnessWith(t, func(o *store.Options) {
 		o.Managed = true
 		o.Enrolment = &store.Enrolment{ID: "enr_1", Pool: "brk_pool", Broker: "brk_store", Ordinary: true, KeySpace: store.NewKeySpace()}
+		o.Create = true
 	})
 	n := h.generation(h.con)
 	if r := h.destroy(n); r.GetStatus() != brokerv1.ExecResult_REFUSED || r.GetRefusal() != grant.RefusalLocalOnly {

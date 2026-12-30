@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -19,8 +20,10 @@ func enrolment() store.Enrolment {
 // openHeld opens a pool's store as the pool does.
 func openHeld(t *testing.T, dir string, kw keywrap.KeyWrapper, e store.Enrolment) (*store.Store, error) {
 	t.Helper()
-	s, err := store.Open(context.Background(), store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: kw,
-		Workspace: workspace, BrokerGroup: group, Managed: true, Enrolment: &e})
+	path := filepath.Join(dir, "state.db")
+	_, missing := os.Lstat(path)
+	s, err := store.Open(context.Background(), store.Options{Path: path, KeyWrapper: kw, Workspace: workspace, BrokerGroup: group,
+		Managed: true, Enrolment: &e, Create: missing != nil})
 	if err == nil {
 		t.Cleanup(func() { _ = s.Close() })
 	}
@@ -183,14 +186,28 @@ func TestCatchingUpLeavesOneKey(t *testing.T) {
 	if got := versions(kw, e); !slices.Equal(got, have) {
 		t.Fatalf("keys %v, want %v: nothing went", got, have)
 	}
-	if _, err := kw.Keyring.Rotate(context.Background(), keywrap.WorkspaceID(e.KeySpace), keywrap.PurposeCredential); err != nil {
+	// A keyring from a backup that was made before the old key went.
+	ring := filepath.Join(dir, "keyring")
+	kw.destroy = true
+	if err := destroy(s, con1, 1); !errors.Is(err, errKeys) {
 		t.Fatal(err)
+	}
+	copyFile(t, ring, ring+".old")
+	kw.destroy = false
+	if err := s.DestroyRetired(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	have = versions(kw, e)
+	copyFile(t, ring+".old", ring)
+	kw.Keyring = keyring(t, dir)
+	if got := versions(kw, e); len(got) != len(have)+1 {
+		t.Fatalf("keys %v, want an older one beside %v", got, have)
 	}
 	catchUp(t, s, 2) // also a store in use: the pool connected again
 	if got := versions(kw, e); !slices.Equal(got, have) {
 		t.Fatalf("keys %v, want only the store's own %v", got, have)
 	}
-	opens(t, s, con1, "secret of "+con1)
+	opens(t, s, con2, "secret of "+con2)
 }
 
 func TestCatchingUpGoesOnAfterAFailure(t *testing.T) {
@@ -275,9 +292,15 @@ func TestCatchingUpWithoutTheBackend(t *testing.T) {
 	s, kw, dir, e := enrolled(t)
 	_ = s.Close()
 	s = mustHeld(t, dir, awayKeys{kw}, e)
-	err := s.CatchUp(context.Background(), store.Standing{Highest: 2}, false)
-	if !errors.Is(err, errKeys) || errors.Is(err, store.ErrKeyUnknown) {
-		t.Fatalf("%v, want the backend's own error", err)
+	before := versions(kw, e)
+	for _, newKey := range []bool{false, true} { // the host's yes is for a lost key only
+		err := s.CatchUp(context.Background(), store.Standing{Highest: 2}, newKey)
+		if !errors.Is(err, errKeys) || errors.Is(err, store.ErrKeyUnknown) {
+			t.Fatalf("%v, want the backend's own error", err)
+		}
+	}
+	if got := versions(kw, e); !slices.Equal(got, before) {
+		t.Fatalf("keys %v, before %v", got, before)
 	}
 }
 
@@ -303,8 +326,8 @@ func TestStandingNamesWhatIsRetired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// con1's third sign-in is in use. con2's was deleted on the host, without an order.
-	if want := []store.Order{upTo(con1, 1), upTo(con2, 2)}; st.Highest != 3 || !slices.Equal(st.Retired, want) {
+	// con1's third sign-in is in use, so all before it are gone. con2's was deleted on the host, without an order.
+	if want := []store.Order{upTo(con1, 2), upTo(con2, 2)}; st.Highest != 3 || !slices.Equal(st.Retired, want) {
 		t.Fatalf("standing %+v, want 3 and %v", st, want)
 	}
 }
@@ -320,6 +343,7 @@ func TestBadWordChangesNothing(t *testing.T) {
 		{Highest: 2, Retired: []store.Order{upTo(con1, 1), upTo(con2, 3)}}, // beyond the highest
 		{Highest: 2, Retired: []store.Order{upTo(con1, 1), upTo(con2, 0)}},
 		{Highest: 2, Retired: []store.Order{upTo(con1, 1), {Connection: con2, UpTo: 1}}},
+		{Highest: 2, Retired: []store.Order{upTo(con1, 1), {Connection: con2, Slot: "app", UpTo: 1}}},
 	} {
 		if err := s.CatchUp(context.Background(), word, false); !errors.Is(err, store.ErrInvalid) {
 			t.Errorf("%+v: %v, want ErrInvalid", word, err)

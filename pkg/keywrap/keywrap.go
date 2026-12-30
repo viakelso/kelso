@@ -128,6 +128,9 @@ type VersionDestroyer interface {
 	// used again through the backend, and it keeps none in a file or record of its own. That is no promise about memory,
 	// old blocks or snapshots of a disk, or copies the operator made. With nothing to destroy it returns nil. It destroys nothing when it doesn't hold keep (ErrNotFound).
 	DestroyOthers(ctx context.Context, keep KeyRef) error
+	// Versions returns every version the backend has of the key, oldest first. Rotate makes the one after the newest, and 1
+	// where there is none.
+	Versions(workspace WorkspaceID, purpose Purpose) []KeyRef
 }
 
 // KeyWrapper is the only code that touches key material. No method returns raw key bytes. Implementations:

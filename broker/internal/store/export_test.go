@@ -1,6 +1,10 @@
 package store
 
-import "viakelso.com/kelso/pkg/keywrap"
+import (
+	bolt "go.etcd.io/bbolt"
+
+	"viakelso.com/kelso/pkg/keywrap"
+)
 
 // RawCredential returns the stored bytes of a credential row (tests only).
 func (t *Tx) RawCredential(con, slot string) []byte {
@@ -60,4 +64,15 @@ func (c *Chain) Size() int64 { return c.size.Load() }
 // PutRawLimit stores bytes in place of an account's limit (tests only).
 func PutRawLimit(tx *Tx, k AccountKeys, raw []byte) error {
 	return tx.tx.Bucket(bucketLimits).Put(k.Workspace[0], raw)
+}
+
+// Damage changes the file of a store behind its back (tests only). With agree the checksum is made to fit the change, so
+// that only the comparison of the values with each other can notice it.
+func (s *Store) Damage(agree bool, fn func(*bolt.Tx) error) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		if err := fn(tx); err != nil || !agree {
+			return err
+		}
+		return (&Tx{tx: tx, s: s}).putSum()
+	})
 }

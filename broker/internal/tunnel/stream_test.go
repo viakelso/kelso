@@ -165,6 +165,7 @@ func TestHelloAnnouncesDestruction(t *testing.T) {
 		"an ordinary workspace in a pool": {func(o *store.Options) {
 			o.Managed = true
 			o.Enrolment = &store.Enrolment{ID: "enr_1", Pool: "brk_pool", Broker: "brk_store", Ordinary: true, KeySpace: store.NewKeySpace()}
+			o.Create = true
 		}, 0},
 	} {
 		gw := tunneltest.Start(t)

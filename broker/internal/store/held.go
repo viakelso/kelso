@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 
 	"viakelso.com/kelso/pkg/aead"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant/dcbor"
 	"viakelso.com/kelso/pkg/keywrap"
 )
@@ -21,9 +23,12 @@ import (
 var (
 	// ErrHeld is returned for any use of an enrolled store before CatchUp.
 	ErrHeld = errors.New("store: held until the gateway said what was destroyed")
-	// ErrKeyUnknown is returned by CatchUp when the backend doesn't have this store's key: the file or the backend is older
-	// than the other. A new key would destroy the one that the newer file needs, so only the host decides.
-	ErrKeyUnknown = errors.New("store: the key backend doesn't have this store's key")
+	// ErrKeyUnknown is returned for an enrolled store when the backend doesn't have its key, or has one that the file
+	// doesn't explain: the file or the backend is older than the other. Going on would destroy a key that the newer file
+	// needs, so only the host decides.
+	ErrKeyUnknown = errors.New("store: the store and the keys in the key backend don't belong together")
+	// ErrNoStore is returned for an enrolled store whose file is missing or empty, unless it is to be created.
+	ErrNoStore = errors.New("store: the enrolled store's file is missing or empty")
 	// ErrNoOrders is returned for the gateway's order to destroy in the store of an ordinary workspace.
 	ErrNoOrders = errors.New("store: an ordinary workspace's store takes no orders to destroy")
 )
@@ -31,6 +36,8 @@ var (
 var (
 	keyEnrolment = []byte("enrolment")
 	keyKeyCheck  = []byte("key_check") // wrapped with the store key: tells it from another key of the same name
+	keyNew       = []byte("new")       // from the making of the file until it has its first key
+	keySum       = []byte("sum")       // checksum of all that check compares
 )
 
 const keyCheckAAD = "kelso.store-key-check.v1"
@@ -104,27 +111,32 @@ type Standing struct {
 }
 
 // Standing returns what the store knows, also while it is held. A slot whose credential went without an order, by the host
-// for example, counts as retired up to its newest sign-in.
+// for example, counts as retired up to its newest sign-in, and one with a credential up to the number before it. It
+// returns ErrCorrupt for a damaged file.
 func (s *Store) Standing() (Standing, error) {
 	var out Standing
 	err := s.view(func(t *Tx) error {
 		if !s.managed {
 			return ErrNotManaged
 		}
+		if err := t.check(); err != nil {
+			return err
+		}
 		out.Highest = t.number(keyGiven)
 		return t.tx.Bucket(bucketGenerations).ForEach(func(k, _ []byte) error {
 			con, slot, _ := strings.Cut(string(k), "\x00")
-			if slot == otherSlots {
-				return nil // no sign-in was ever stored there
+			if slot == otherSlots || slot == brokerlocal.SlotApp {
+				return nil // no sign-in was ever stored there, or no order can name it
 			}
 			r, err := t.slotRow(con, slot)
 			if err != nil {
 				return err
 			}
-			upTo := r.Retired
-			if t.tx.Bucket(bucketCreds).Get(k) == nil {
-				upTo = max(upTo, r.Newest)
+			upTo := r.Newest
+			if t.tx.Bucket(bucketCreds).Get(k) != nil {
+				upTo-- // the newest one is in use
 			}
+			upTo = max(upTo, r.Retired)
 			if upTo > 0 {
 				out.Retired = append(out.Retired, Order{con, slot, upTo})
 			}
@@ -140,15 +152,19 @@ func (s *Store) Standing() (Standing, error) {
 // After a failure a held store stays held, and CatchUp can be repeated. A store in use takes it too, when the pool connects
 // again.
 //
-// newKey is the host's decision to go on without a key that the backend doesn't have (ErrKeyUnknown).
+// It destroys no key that the file doesn't explain (checkKeys) and changes nothing in a damaged file (ErrCorrupt). newKey is
+// the host's decision to go on after ErrKeyUnknown with a new key, without what the others open.
 func (s *Store) CatchUp(ctx context.Context, word Standing, newKey bool) error {
 	if !s.managed {
 		return ErrNotManaged
 	}
-	err := s.checkKey(ctx)
+	if err := s.view((*Tx).check); err != nil {
+		return s.holdIf(err)
+	}
+	err := s.checkKeys(ctx, word.Highest)
 	lost := newKey && errors.Is(err, ErrKeyUnknown)
 	if err != nil && !lost {
-		return err
+		return s.holdIf(err)
 	}
 	var order uint64
 	if err := s.update(func(t *Tx) error {
@@ -175,17 +191,25 @@ func (s *Store) CatchUp(ctx context.Context, word Standing, newKey bool) error {
 	}); err != nil {
 		return err
 	}
-	if err := s.ensureKey(ctx); err != nil {
-		return err
-	}
 	if err := s.replaceKey(ctx, order); err != nil {
 		return err
 	}
-	if err := s.destroyOtherKeys(ctx); err != nil {
+	s.keyChange.Lock()
+	err = s.destroyOtherKeys(ctx)
+	s.keyChange.Unlock()
+	if err != nil {
 		return err
 	}
 	s.held.Store(false)
 	return nil
+}
+
+// holdIf takes a store out of use that only the host can bring back.
+func (s *Store) holdIf(err error) error {
+	if errors.Is(err, ErrKeyUnknown) || errors.Is(err, ErrCorrupt) {
+		s.held.Store(true)
+	}
+	return err
 }
 
 // raise makes sure that no number up to n is given again. Its bound is RetireUpTo's.
@@ -200,12 +224,6 @@ func (t *Tx) raise(n uint64) error {
 	return t.putNumber(keyGiven, n)
 }
 
-// presentKey is the reference of the store key, "" for a store that has none yet.
-func (s *Store) presentKey() (kref string, err error) {
-	err = s.view(func(t *Tx) error { kref = string(t.tx.Bucket(bucketMeta).Get(keyStoreKey)); return nil })
-	return kref, err
-}
-
 // putStoreKey makes ref the store key, together with what recognises it.
 func (t *Tx) putStoreKey(ctx context.Context, ref keywrap.KeyRef) error {
 	kref, err := aead.MarshalKeyRef(ref)
@@ -216,6 +234,7 @@ func (t *Tx) putStoreKey(ctx context.Context, ref keywrap.KeyRef) error {
 	if err != nil {
 		return fmt.Errorf("store: check value of the store key: %w", err)
 	}
+	t.unsummed = true
 	m := t.tx.Bucket(bucketMeta)
 	if err := m.Put(keyKeyCheck, w.Ciphertext); err != nil {
 		return err
@@ -223,45 +242,86 @@ func (t *Tx) putStoreKey(ctx context.Context, ref keywrap.KeyRef) error {
 	return m.Put(keyStoreKey, []byte(kref))
 }
 
-// checkKey returns ErrKeyUnknown if the backend doesn't have the store key. A new store has none to miss. The reference
-// isn't enough: two copies of a keyring count their versions on alike.
-func (s *Store) checkKey(ctx context.Context) error {
-	s.keyChange.Lock() // or a key that is just being replaced looks lost
+// checkKeys returns ErrKeyUnknown unless the backend has the store's key and the file explains every other one there: an
+// older version, or the one its own open key change was about to make. Any other belongs to a newer file. highest is what
+// the gateway knows, 0 if it wasn't asked. It is ErrCorrupt when a credential needs one of the other keys.
+func (s *Store) checkKeys(ctx context.Context, highest uint64) error {
+	s.keyChange.Lock() // or a key that is just being made looks like another file's
 	defer s.keyChange.Unlock()
-	if kref, err := s.presentKey(); err != nil || kref == "" {
-		return err
-	}
-	ref, err := s.storeKey(ctx)
-	if err != nil {
-		return err
-	}
+	var present keywrap.KeyRef
 	var sum []byte
+	var plan keyPlan
+	var given uint64
+	var isNew bool
+	var others []credRow
 	if err := s.view(func(t *Tx) error {
-		sum = append(sum, t.tx.Bucket(bucketMeta).Get(keyKeyCheck)...)
-		return nil
+		plan, _ = t.plan()
+		given = t.number(keyGiven)
+		if isNew = t.isNew(); isNew {
+			return nil
+		}
+		m := t.tx.Bucket(bucketMeta)
+		sum = bytes.Clone(m.Get(keyKeyCheck))
+		var err error
+		if present, err = t.s.ownKey(string(m.Get(keyStoreKey))); err != nil {
+			return err
+		}
+		return t.eachCredential(func(r credRow) error {
+			if r.KRef != string(m.Get(keyStoreKey)) {
+				others = append(others, r)
+			}
+			return nil
+		})
 	}); err != nil {
 		return err
 	}
-	_, err = s.kw.Unwrap(ctx, keywrap.WrappedKey{Ref: ref, Ciphertext: sum}, []byte(keyCheckAAD))
-	if errors.Is(err, keywrap.ErrNotFound) || errors.Is(err, keywrap.ErrUnwrap) {
+	found := isNew
+	for _, r := range s.versions() {
+		switch {
+		case !isNew && r == present:
+			found = true
+		case !isNew && r.KeyID == present.KeyID && r.Version < present.Version:
+		case (isNew || r.KeyID == present.KeyID) && uint64(r.Version) == plan.Version && highest <= given:
+			// With a higher number the file is older than what the gateway saw, and a newer one may use that key.
+		default:
+			return ErrKeyUnknown
+		}
+	}
+	if !found {
 		return ErrKeyUnknown
 	}
-	if err != nil {
-		return fmt.Errorf("store: credential key unavailable: %w", err)
+	if isNew {
+		return nil
+	}
+	// The name isn't enough: two copies of a keyring count their versions on alike.
+	if opened, err := s.unwraps(ctx, keywrap.WrappedKey{Ref: present, Ciphertext: sum}, []byte(keyCheckAAD)); err != nil {
+		return err
+	} else if !opened {
+		return ErrKeyUnknown
+	}
+	for _, r := range others { // one that no key opens any more is lost, and stops nothing
+		ref, err := s.ownKey(r.KRef)
+		if err != nil {
+			return err
+		}
+		if opened, err := s.unwraps(ctx, keywrap.WrappedKey{Ref: ref, Ciphertext: r.WDEK}, s.aad(r.Con, r.Slot, r.Kind, r.Version)); err != nil {
+			return err
+		} else if opened {
+			return fmt.Errorf("%w: a credential needs another key than the store's", ErrCorrupt)
+		}
 	}
 	return nil
 }
 
-// destroyOtherKeys destroys every version of the store's key but the present one.
-func (s *Store) destroyOtherKeys(ctx context.Context) error {
-	s.keyChange.Lock()
-	defer s.keyChange.Unlock()
-	ref, err := s.storeKey(ctx)
+// unwraps reports whether the backend has the key that wrapped w. A backend that is away is an error.
+func (s *Store) unwraps(ctx context.Context, w keywrap.WrappedKey, aad []byte) (bool, error) {
+	dek, err := s.kw.Unwrap(ctx, w, aad)
+	clear(dek)
+	if errors.Is(err, keywrap.ErrNotFound) || errors.Is(err, keywrap.ErrUnwrap) {
+		return false, nil
+	}
 	if err != nil {
-		return err
+		return false, fmt.Errorf("store: credential key unavailable: %w", err)
 	}
-	if err := s.kw.(keywrap.VersionDestroyer).DestroyOthers(ctx, ref); err != nil { // checked by Open
-		return fmt.Errorf("store: destroy older store keys: %w", err)
-	}
-	return nil
+	return true, nil
 }

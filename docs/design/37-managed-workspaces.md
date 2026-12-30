@@ -1104,10 +1104,19 @@ credentials that were destroyed since.
 - **Catching up** counts as a whole or not at all: no number up to the gateway's highest is given again, every order is
   carried out, and only the store's present key stays in the key backend, also when no order was new. After a failure
   the store stays held, and the pool tries again.
-- **If the key backend doesn't have the store's key,** the store or the backend is older than the other. The store stays
-  held, because a new key would make the newer file unreadable for good. Only the host can decide to go on. What the
-  missing key opened is lost then, and those accounts must be connected again. Another key with the same name is
-  noticed too.
+- **A key is destroyed only when the file explains it.** The store stays held if the key backend doesn't have its key, or
+  has one that the file can't account for: then the store or the backend is older than the other, and going on would make
+  the newer file unreadable for good. The file accounts for its own key, older versions of it, and the one it wrote down
+  before it asked for it. Only the host can decide to go on. What the other keys opened is lost then, and those accounts
+  must be connected again. Another key with the same name is noticed too. A store in use that finds this out is held again.
+- **A missing or empty file isn't made anew.** Creating a store is a step of its own, at its enrolment. A new file whose
+  key space already has a key waits for the host.
+- **A damaged file stays held.** A new file writes down that it has no key and that its numbers are zero, so nothing counts
+  as new or as zero because it is missing. Before the store says what it retired, and before any key changes, its numbers,
+  key reference, open key change, slots and credentials must be there, have their form and agree. The host reads the reason.
+- One case can't be told apart: a copy made in the middle of a key change, and the file itself after a crash there. If the
+  gateway knows a newer sign-in than the file, the store waits for the host. If not, it goes on with the key that change
+  made, and the newer file opens with it too, until something else is destroyed.
 - The gateway in turn takes over what the pool has retired since, so an old database makes no destroyed credential look
   alive.
 

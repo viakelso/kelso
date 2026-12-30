@@ -22,6 +22,8 @@ type Tx struct {
 	unpinned bool
 	// gone are the connections a credential of which was deleted or overwritten (OnGone).
 	gone []string
+	// unsummed says that something under the checksum of a pool's store changed (putSum).
+	unsummed bool
 }
 
 // Writable reports whether the transaction may write.

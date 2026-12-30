@@ -1,0 +1,169 @@
+package store
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"fmt"
+	"strings"
+
+	bolt "go.etcd.io/bbolt"
+
+	"viakelso.com/kelso/pkg/aead"
+	"viakelso.com/kelso/pkg/keywrap"
+)
+
+// This file finds a pool's store whose numbers, retirements or key reference are damaged. What the store tells the gateway
+// and which keys it destroys depend on them, and a value that is missing or too low would look like an ordinary one. So a
+// new file writes all of them, and nothing is taken as new or as zero because it is missing.
+
+var counters = [][]byte{keyGiven, keyRetired, keyReplaced, keyDestroyed}
+
+// start writes what a new file has instead of a key and numbers.
+func (t *Tx) start() error {
+	for _, k := range counters {
+		if err := t.putNumber(k, 0); err != nil {
+			return err
+		}
+	}
+	if err := t.tx.Bucket(bucketMeta).Put(keyNew, []byte{1}); err != nil {
+		return err
+	}
+	return t.putSum()
+}
+
+// isNew reports whether the store never had a key.
+func (t *Tx) isNew() bool { return t.tx.Bucket(bucketMeta).Get(keyNew) != nil }
+
+// sum is the checksum of the numbers, the key's reference and check value, the plan of a key change and the slots' rows. It
+// finds damage, not somebody who can write the file.
+func (t *Tx) sum() []byte {
+	h := sha256.New()
+	add := func(v []byte) {
+		n := uint64(len(v)) + 1
+		if v == nil {
+			n = 0
+		}
+		h.Write(binary.BigEndian.AppendUint64(nil, n))
+		h.Write(v)
+	}
+	m := t.tx.Bucket(bucketMeta)
+	for _, k := range append(counters[:len(counters):len(counters)], keyNew, keyStoreKey, keyKeyCheck, keyNextKey) {
+		add(m.Get(k))
+	}
+	_ = t.tx.Bucket(bucketGenerations).ForEach(func(k, v []byte) error { // fails only with its function
+		add(k)
+		add(v)
+		return nil
+	})
+	return h.Sum(nil)
+}
+
+func (t *Tx) putSum() error { return t.tx.Bucket(bucketMeta).Put(keySum, t.sum()) }
+
+// complete refuses a file that lost a part which Open would otherwise make anew.
+func complete(tx *bolt.Tx) error {
+	if m := tx.Bucket(bucketMeta); m != nil && bytes.Equal(m.Get([]byte("format")), []byte{FormatVersion}) {
+		return nil // an ordinary store, which init refuses as one
+	}
+	for _, b := range [][]byte{bucketMeta, bucketRecords, bucketIDs, bucketCreds, bucketGenerations} {
+		if tx.Bucket(b) == nil {
+			return fmt.Errorf("%w: no %s", ErrCorrupt, b)
+		}
+	}
+	for _, k := range []string{"format", "workspace", "group"} {
+		if tx.Bucket(bucketMeta).Get([]byte(k)) == nil {
+			return fmt.Errorf("%w: no %s", ErrCorrupt, k)
+		}
+	}
+	return nil
+}
+
+// check returns ErrCorrupt, with the reason, unless all that a pool's store says about its sign-ins and its key is there,
+// has its form and agrees.
+func (t *Tx) check() error {
+	bad := func(what string) error { return fmt.Errorf("%w: %s", ErrCorrupt, what) }
+	m := t.tx.Bucket(bucketMeta)
+	for _, k := range counters {
+		if len(m.Get(k)) != 8 || t.number(k) > MaxGeneration {
+			return bad("the number " + string(k))
+		}
+	}
+	given, retired, replaced, destroyed := t.number(keyGiven), t.number(keyRetired), t.number(keyReplaced), t.number(keyDestroyed)
+	if destroyed > replaced || replaced > retired {
+		return bad("more destroyed than retired")
+	}
+	if plan, ok := t.plan(); !ok && m.Get(keyNextKey) != nil || ok && (plan.Version == 0 || plan.Retired > retired) {
+		return bad("the plan of a key change")
+	}
+	if t.isNew() {
+		if m.Get(keyStoreKey) != nil || m.Get(keyKeyCheck) != nil || replaced != 0 {
+			return bad("a new store with a key")
+		}
+		for _, b := range [][]byte{bucketCreds, bucketGenerations, bucketRecords, bucketIDs} {
+			if k, _ := t.tx.Bucket(b).Cursor().First(); k != nil {
+				return bad("a new store with " + string(b))
+			}
+		}
+	} else if _, err := t.s.ownKey(string(m.Get(keyStoreKey))); err != nil {
+		return err
+	} else if len(m.Get(keyKeyCheck)) == 0 {
+		return bad("no check value of the store key")
+	}
+	if err := t.tx.Bucket(bucketGenerations).ForEach(func(k, _ []byte) error {
+		con, slot, ok := strings.Cut(string(k), "\x00")
+		if !ok {
+			return bad("generation row")
+		}
+		r, err := t.slotRow(con, slot)
+		if err != nil {
+			return err
+		}
+		if r.Newest > given || r.Retired > given {
+			return bad("the highest number is lower than a sign-in's")
+		}
+		if r.Newest == 0 && r.Retired == 0 || slot == otherSlots && r.Newest != 0 {
+			return bad("generation row")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := t.eachCredential(func(c credRow) error {
+		r, err := t.slotRow(c.Con, c.Slot)
+		if err != nil {
+			return err
+		}
+		if c.Gen == 0 || c.Gen != r.Newest || c.Gen <= r.Retired {
+			return bad("a credential and its slot's sign-ins")
+		}
+		_, err = t.s.ownKey(c.KRef)
+		return err
+	}); err != nil {
+		return err
+	}
+	if !bytes.Equal(m.Get(keySum), t.sum()) {
+		return bad("the checksum of the store's numbers and key")
+	}
+	return nil
+}
+
+func (t *Tx) eachCredential(fn func(credRow) error) error {
+	return t.tx.Bucket(bucketCreds).ForEach(func(k, _ []byte) error {
+		con, slot, _ := strings.Cut(string(k), "\x00")
+		r, _, err := t.credRow(con, slot)
+		if err != nil {
+			return err
+		}
+		return fn(r)
+	})
+}
+
+// ownKey parses the reference of a key that must be one of this pool store's.
+func (s *Store) ownKey(kref string) (keywrap.KeyRef, error) {
+	ref, err := aead.ParseKeyRef(kref)
+	if err != nil || ref.Purpose != keywrap.PurposeCredential || ref.Workspace != keywrap.WorkspaceID(s.keySpace) {
+		return keywrap.KeyRef{}, fmt.Errorf("%w: the store key isn't this store's own", ErrCorrupt)
+	}
+	return ref, nil
+}
