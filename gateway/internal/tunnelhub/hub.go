@@ -88,7 +88,7 @@ type StateSink interface {
 	// Disabling returns the proposal that disables con at the broker, one of RecordFollowUp.Disable, or nil when nothing is
 	// to be sent any more. stop names the disabling it is for. later: the broker's record isn't known at the moment.
 	Disabling(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) (p *brokerv1.ChangeProposal, stop int64, later bool, err error)
-	// BrokerDisabled is told that the broker disabled con as the gateway asked.
+	// BrokerDisabled is told that the broker disabled con as the gateway asked, or that it has no such connection (d.Deleted).
 	BrokerDisabled(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, d core.Disabled) error
 }
 
@@ -494,7 +494,7 @@ func (h *Hub) Propose(ctx context.Context, wsp core.WorkspaceID, brk core.Broker
 	con := p.GetConnectionId()
 	noted := s.records.callerDisables(con)
 	out, err := s.propose(ctx, p)
-	if noted && s.records.callerDone(con, err == nil && out.GetStatus() == brokerlocal.OutcomeApplied) {
+	if noted && s.records.callerDone(con, err == nil && (out.GetStatus() == brokerlocal.OutcomeApplied || out.NoConnection(con))) {
 		s.brokerDisabled(ctx, con, core.Disabled{Entry: true})
 	}
 	return out, err

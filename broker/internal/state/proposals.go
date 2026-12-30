@@ -408,7 +408,8 @@ func (s *State) refresh(p *brokerv1.ChangeProposal) (int64, error) {
 
 // narrow handles NARROW: the record exists and the proposal narrows it in every field (manifest.RecordNarrowing).
 // The account pin and allow_shared_account are broker-set; a proposal may omit them (the stored values are kept)
-// but not change them.
+// but not change them. A connection the broker doesn't have is refused with connection_unknown and the revision up to which
+// that holds: the gateway takes it for the confirmation of a disabling, so nothing else is refused with that code.
 func (s *State) narrow(p *brokerv1.ChangeProposal) (int64, error) {
 	if len(p.GetSealed()) != 0 || p.GetSlot() != "" || len(p.GetStatement()) != 0 || len(p.GetEvidence()) != 0 {
 		return 0, refuse(brokerlocal.CodeInvalidObject, "narrow carries credential fields")
@@ -420,13 +421,15 @@ func (s *State) narrow(p *brokerv1.ChangeProposal) (int64, error) {
 	if next.ID != p.GetConnectionId() {
 		return 0, refuse(brokerlocal.CodeInvalidObject, "connection id differs from the record")
 	}
-	return s.updateRecord(func(tx *store.Tx) error {
+	var absent int64 // up to which write there is no such connection
+	revision, err := s.updateRecord(func(tx *store.Tx) error {
 		prev, ok, err := tx.Record(next.ID)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return refuse(brokerlocal.CodeInvalidObject, "unknown connection")
+			absent = tx.RecordRevision()
+			return refuse(brokerlocal.CodeConnectionUnknown, "")
 		}
 		if next.Account == "" {
 			next.Account = prev.Account
@@ -466,6 +469,10 @@ func (s *State) narrow(p *brokerv1.ChangeProposal) (int64, error) {
 			Kind: brokerlocal.KindConnection, ID: next.ID, PrevDigest: recordDigest(prev),
 			NewDigest: recordDigest(next), Outcome: brokerlocal.OutcomeApplied})
 	})
+	if absent != 0 {
+		return absent, err
+	}
+	return revision, err
 }
 
 // settings handles SETTINGS: the creation cap narrows as a ceiling, max_inflight only downwards.

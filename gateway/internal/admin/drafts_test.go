@@ -362,3 +362,42 @@ func TestDisablingARemovedConnection(t *testing.T) {
 		t.Errorf("once the broker has confirmed: %v", err)
 	}
 }
+
+// The broker's host deleted the connection before it is disabled or removed: the broker's word that it has none is the
+// confirmation, the answer says so and names no command that would fail, and nothing is owed. From a broker that only
+// refuses, nothing is confirmed.
+func TestEndingAConnectionDeletedOnTheHost(t *testing.T) {
+	for _, old := range []bool{false, true} {
+		w := newWorld(t)
+		one, two := w.create("one", gen.ShortcutReadOnly, nil), w.create("two", gen.ShortcutReadOnly, nil)
+		delete(w.broker.records, one.Id)
+		delete(w.broker.records, two.Id)
+		w.broker.old = old
+		before := len(w.audit.Entries())
+		res, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: "two"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range []gen.Connection{w.remove("one"), gen.Connection(res.(gen.DisableConnection200JSONResponse))} {
+			if v.DisabledAtBroker == nil || *v.DisabledAtBroker == old || (v.DeletedAtBroker != nil) == old ||
+				(v.LocalDeleteCommand == nil) == old || (v.LocalEnableCommand == nil) == old {
+				t.Errorf("old broker %v: %s, disabled at the broker %v, deleted %v, commands %v %v", old, v.Status, *v.DisabledAtBroker,
+					v.DeletedAtBroker, v.LocalDeleteCommand, v.LocalEnableCommand)
+			}
+			if c := w.connection(v.Id); (c.StopsConfirmed == c.Stops) == old || w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(v.Id)) == old {
+				t.Errorf("old broker %v: %d of %d stops confirmed", old, c.StopsConfirmed, c.Stops)
+			}
+		}
+		n := map[string]int{}
+		for _, e := range w.audit.Entries()[before:] {
+			n[e.Event]++
+		}
+		want := 2
+		if old {
+			want = 0
+		}
+		if n["connection.deleted_at_broker"] != want || n["connection.disabled_at_broker"] != 0 {
+			t.Errorf("old broker %v: entries %v", old, n)
+		}
+	}
+}

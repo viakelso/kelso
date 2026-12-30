@@ -204,9 +204,9 @@ func (s *State) Report() (*brokerv1.StateReport, error) {
 }
 
 // RecordObject returns the encoded record of connection id as it is now, for a RecordAnswer, and up to which write
-// (store.Tx.RecordRevision); nil when there is none, or when the gateway of the session couldn't decode it (file fields, as
-// in Report).
-func (s *State) RecordObject(id string) (obj []byte, revision int64, err error) {
+// (store.Tx.RecordRevision); nil when the gateway of the session couldn't decode it (file fields, as in Report), or when
+// there is none, which none says, with the revision.
+func (s *State) RecordObject(id string) (obj []byte, revision int64, none bool, err error) {
 	var rec brokerlocal.ConnectionRecord
 	var ok bool
 	err = s.st.View(func(tx *store.Tx) (err error) {
@@ -214,11 +214,16 @@ func (s *State) RecordObject(id string) (obj []byte, revision int64, err error) 
 		rec, ok, err = tx.Record(id)
 		return err
 	})
-	if err != nil || !ok || (brokerlocal.HasFileFields(rec.Ceiling) && !s.gatewayDecodesFiles()) {
-		return nil, 0, err
+	switch {
+	case err != nil:
+		return nil, 0, false, err
+	case !ok:
+		return nil, revision, true, nil
+	case brokerlocal.HasFileFields(rec.Ceiling) && !s.gatewayDecodesFiles():
+		return nil, 0, false, nil
 	}
 	obj, err = brokerlocal.Marshal(rec)
-	return obj, revision, err
+	return obj, revision, false, err
 }
 
 // CredentialStates is the metadata of every stored credential, by connection and slot, for the report: what fills a

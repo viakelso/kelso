@@ -1614,14 +1614,16 @@ func (x *RecordRequest) GetConnectionId() string {
 type RecordAnswer struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	ConnectionId string                 `protobuf:"bytes,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
-	// The stored dCBOR record. Empty: the broker has none, or it has file fields and the gateway of the session
-	// announced none (Welcome.file_protocol).
+	// The stored dCBOR record. Empty: the broker has none (no_connection), or it has file fields and the gateway of the
+	// session announced none (Welcome.file_protocol).
 	Object []byte `protobuf:"bytes,2,opt,name=object,proto3" json:"object,omitempty"`
-	// Up to which write of a connection record this is the record: as StateReport.record_revision, as of object. The
-	// gateway refuses an object without it.
+	// Up to which write of a connection record this is the record, or there is none: as StateReport.record_revision, as of
+	// object. The gateway refuses an object or no_connection without it.
 	RecordRevision int64 `protobuf:"varint,3,opt,name=record_revision,json=recordRevision,proto3" json:"record_revision,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The broker has no such connection. An empty object without it, from a broker before this field too, says nothing.
+	NoConnection  bool `protobuf:"varint,4,opt,name=no_connection,json=noConnection,proto3" json:"no_connection,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RecordAnswer) Reset() {
@@ -1673,6 +1675,13 @@ func (x *RecordAnswer) GetRecordRevision() int64 {
 		return x.RecordRevision
 	}
 	return 0
+}
+
+func (x *RecordAnswer) GetNoConnection() bool {
+	if x != nil {
+		return x.NoConnection
+	}
+	return false
 }
 
 type Health struct {
@@ -3505,7 +3514,9 @@ type ChangeOutcome struct {
 	// Refusal code when status is "refused" (pkg/brokerlocal Code* constants): widening_requires_local,
 	// connection_exists, manifest_unknown, fence_requires_local, approvers_unpinned, confirmation_invalid,
 	// account_mismatch, account_renamed, account_pinned_elsewhere, account_probe_failed, app_secret_local_only, invalid_object,
-	// seal_mismatch, mode_local, ceiling_locked, confirmation_required.
+	// seal_mismatch, mode_local, ceiling_locked, confirmation_required, connection_unknown.
+	// connection_unknown for a NARROW: the broker has no such connection (06 Change proposals, Deleted on the host). It comes
+	// with record_revision and never for another reason, so the gateway counts it as the confirmation of a disabling.
 	Code string              `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
 	Kind ChangeProposal_Kind `protobuf:"varint,4,opt,name=kind,proto3,enum=kelso.broker.v1.ChangeProposal_Kind" json:"kind,omitempty"`
 	Id   string              `protobuf:"bytes,5,opt,name=id,proto3" json:"id,omitempty"` // connection id, or "settings"
@@ -3526,7 +3537,8 @@ type ChangeOutcome struct {
 	// As CredentialResult.account_admin: the probe found the account to be the service's administrator (a warning).
 	AccountAdmin bool `protobuf:"varint,13,opt,name=account_admin,json=accountAdmin,proto3" json:"account_admin,omitempty"`
 	// The write that made this change of a connection record: as StateReport.record_revision, right after it. 0: the change
-	// wrote no record. The gateway refuses the outcome of one that did without it.
+	// wrote no record. The gateway refuses the outcome of one that did without it. With connection_unknown, up to which write
+	// the broker has no such connection.
 	RecordRevision int64 `protobuf:"varint,14,opt,name=record_revision,json=recordRevision,proto3" json:"record_revision,omitempty"`
 	// As CredentialResult.account_acts_as; kept only for the pinned account, like account_kind.
 	AccountActsAs string `protobuf:"bytes,15,opt,name=account_acts_as,json=accountActsAs,proto3" json:"account_acts_as,omitempty"`
@@ -4820,11 +4832,12 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1c\n" +
 	"\tapprovers\x18\x02 \x01(\fR\tapprovers\"4\n" +
 	"\rRecordRequest\x12#\n" +
-	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\"t\n" +
+	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\"\x99\x01\n" +
 	"\fRecordAnswer\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x16\n" +
 	"\x06object\x18\x02 \x01(\fR\x06object\x12'\n" +
-	"\x0frecord_revision\x18\x03 \x01(\x03R\x0erecordRevision\"^\n" +
+	"\x0frecord_revision\x18\x03 \x01(\x03R\x0erecordRevision\x12#\n" +
+	"\rno_connection\x18\x04 \x01(\bR\fnoConnection\"^\n" +
 	"\x06Health\x12 \n" +
 	"\ftime_unix_ms\x18\x01 \x01(\x03R\n" +
 	"timeUnixMs\x12\x1a\n" +

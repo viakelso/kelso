@@ -1004,3 +1004,46 @@ func TestABrokerIsNotToldWhileDraftsAreDeleted(t *testing.T) {
 	})
 	w.wantDisabling(w.report(holds(w.con, w.original)), w.original)
 }
+
+// deletedAt has the broker say, at that revision, that it has no such connection.
+func (w *recordWorld) deletedAt(run, revision int64) {
+	w.t.Helper()
+	if err := w.st.BrokerDisabled(w.ctx, w.wsp, w.brk, w.con, core.Disabled{Deleted: true, Place: core.PlaceOf(run, revision)}); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// The host deleted the connection before the broker was told of its removal: its word that it has none confirms the stop, is
+// audited once, and holds against a report from before the deletion, which has the same place.
+func TestADeletedConnectionConfirmsItsStop(t *testing.T) {
+	w := newRecordWorld(t)
+	w.report(holds(w.con, w.original)) // so that there is a place before the last one
+	w.q(w.end)
+	before := w.row()
+	if routing.DisabledAtBroker(before) {
+		t.Fatal("confirmed before the broker said anything")
+	}
+	w.deletedAt(1, w.last-1) // from before what the gateway knows
+	w.deletedAt(1, 0)        // without a place
+	if err := w.st.BrokerDisabled(w.ctx, w.wsp, "brk_other", w.con, core.Disabled{Deleted: true, Place: core.PlaceOf(1, w.last)}); err != nil {
+		t.Fatal(err)
+	}
+	if after := w.row(); !reflect.DeepEqual(before, after) {
+		t.Fatalf("before %+v, after %+v", before, after)
+	}
+	w.deletedAt(1, w.last)
+	w.deletedAt(1, w.last)
+	w.report(at(w.last, holds(w.con, w.original)))
+	c := w.row()
+	if !c.DeletedAtBroker || c.StopsConfirmed != c.Stops || c.Status != "removed" || !routing.DisabledAtBroker(c) {
+		t.Errorf("deleted %v, stops %d of %d confirmed, status %s", c.DeletedAtBroker, c.StopsConfirmed, c.Stops, c.Status)
+	}
+	if got := w.events(); !slices.Equal(got, []string{routing.EventDeletedAtBroker}) {
+		t.Errorf("entries %v", got)
+	}
+	// A store restored from before the deletion has it again: the gateway no longer says that it is gone.
+	w.report(at(w.last+1, holds(w.con, w.original)))
+	if c := w.row(); c.DeletedAtBroker || routing.DisabledAtBroker(c) {
+		t.Errorf("reported again: deleted %v, disabled at the broker %v", c.DeletedAtBroker, routing.DisabledAtBroker(c))
+	}
+}

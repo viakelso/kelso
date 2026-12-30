@@ -90,6 +90,13 @@ ORDER BY c.id LIMIT @lim;
 UPDATE connections SET stops_confirmed = least(@stop::bigint, stops)
 WHERE workspace_id = @workspace_id AND id = @id AND broker_id = @broker_id::text AND stops_confirmed < least(@stop::bigint, stops);
 
+-- name: ConnectionDeletedAtBroker :exec
+-- The connection's broker has no such connection (any more), as of that place in its order. An id is never used again, so
+-- this confirms every stop so far.
+UPDATE connections SET deleted_at_broker = true, stops_confirmed = stops, record_run = @run::bigint,
+                       record_revision = @revision::bigint, updated_at = @now
+WHERE workspace_id = @workspace_id AND id = @id AND broker_id = @broker_id::text;
+
 -- name: ConnectionStopNoted :exec
 UPDATE connections SET stops_noted = stops WHERE workspace_id = @workspace_id AND id = @id;
 
@@ -118,8 +125,11 @@ WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending';
 -- scopes now), the stored ceiling and the pinned account (a changed account drops the stored account label). The connection is bound to its broker's group (03 Broker groups and
 -- binding), so the group follows the broker's, which also repairs a creation that raced a move. Only a broker that
 -- already held the connection moves it: a broker claiming an unheld (legacy) row takes the broker_id, never the group.
--- run and revision are the record's place in the broker's order; NULL keeps what the connection has.
+-- run and revision are the record's place in the broker's order; NULL keeps what the connection has. Only a record from a
+-- later place takes deleted_at_broker back: a deletion doesn't count as a write, so one from the same place is from before it.
 UPDATE connections SET broker_id = @broker_id::text, record = @record::bytea, record_digest = @record_digest::bytea,
+                       deleted_at_broker = connections.deleted_at_broker AND (connections.record_run, connections.record_revision)
+                         >= (COALESCE(sqlc.narg(run)::bigint, connections.record_run), COALESCE(sqlc.narg(revision)::bigint, connections.record_revision)),
                        record_run = COALESCE(sqlc.narg(run)::bigint,
                          CASE WHEN connections.broker_id = @broker_id::text THEN connections.record_run ELSE 0 END),
                        record_revision = COALESCE(sqlc.narg(revision)::bigint,
@@ -259,8 +269,10 @@ SELECT * FROM connections WHERE workspace_id = @workspace_id AND broker_id = @br
 
 -- name: ConnectionRecordDigest :exec
 -- A StateReport's digest of a record the broker holds (no record body); the group follows the broker's when that
--- broker already held the connection (as ConnectionReported).
+-- broker already held the connection, and only a later place takes deleted_at_broker back (as ConnectionReported).
 UPDATE connections SET broker_id = @broker_id::text, record_digest = @record_digest::bytea, updated_at = @now,
+                       deleted_at_broker = connections.deleted_at_broker
+                         AND (connections.record_run, connections.record_revision) >= (@run::bigint, @revision::bigint),
                        record_run = @run::bigint, record_revision = @revision::bigint,
                        broker_group_id = CASE WHEN connections.broker_id = @broker_id::text
                          THEN COALESCE((SELECT b.group_id FROM brokers b WHERE b.workspace_id = @workspace_id AND b.id = @broker_id::text), connections.broker_group_id)

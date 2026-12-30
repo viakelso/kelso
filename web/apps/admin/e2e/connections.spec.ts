@@ -706,6 +706,23 @@ test("while drafts are still deleted, removing says that the broker hasn't stopp
   await expect(page.getByRole("button", { name: "Disable" })).toHaveCount(0);
 });
 
+test("a connection deleted on the broker's host says so, and offers no command that would fail there", async ({ signedIn: page }) => {
+  await go(page, "/connections");
+  await page.evaluate(async (id) => {
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", deleted_at_broker: true }) });
+  }, github);
+  await go(page, `/connections/${github}`);
+  await page.getByRole("button", { name: "Disable" }).click();
+  await page.getByRole("dialog", { name: "Disable work-github?" }).getByRole("button", { name: "Disable" }).click();
+  await expect(page.getByText("Its broker has no such connection any more")).toBeVisible();
+  await expect(page.getByText("kelso-broker connection enable")).toHaveCount(0);
+  await page.getByRole("button", { name: "Remove with passkey" }).click();
+  await confirmStepUp(page, "Remove a connection");
+  await expect(page.getByText("its broker has no such connection any more")).toBeVisible();
+  await expect(page.getByText("kelso-broker connection delete")).toHaveCount(0);
+  await axe(page, "removed, deleted on the host");
+});
+
 test("adopt a connection created at the broker", async ({ signedIn: page, mockLog }) => {
   await go(page, "/connections/con_slackslackslackslackslack");
   // It starts at the one default (Balanced on the permission settings page), and says the broker keeps it read only

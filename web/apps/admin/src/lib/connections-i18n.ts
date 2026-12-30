@@ -278,6 +278,10 @@ const en = {
       "The connection is removed from the gateway, and its broker has disabled it. The broker still holds its record and secret, and its service account stays pinned to it: no other connection on that broker can take the account until the broker host deletes it.",
     removedUntold:
       "The connection is removed from the gateway: nothing can use it through kelso any more. Its broker hasn't disabled it yet: kelso first deletes the drafts it made with the connection, which needs the credential, and tells the broker after that, once it is connected. To stop the credential at the broker without waiting for the drafts, disable the connection. The broker still holds its record and secret, and its service account stays pinned to it until the broker host deletes it.",
+    deletedAtBroker:
+      "Its broker has no such connection any more: it was deleted on the broker's host, with its secret. It can't be enabled again.",
+    removedDeleted:
+      "The connection is removed from the gateway, and its broker has no such connection any more: it was deleted on the broker's host, with its secret. Nothing is left to do.",
     delete: "To delete the record and the secret and free the account, run on the broker host:",
     disable: "Disable",
     remove: "Remove with passkey",

@@ -932,7 +932,8 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
 - **Outcomes** (`ChangeOutcome{change_id, status, code}`): `applied`; `clipped` (created with a ceiling below the
   proposal; the stored record is reported); or `refused` with `widening_requires_local`, `connection_exists`,
   `manifest_unknown`, `fence_requires_local`, `approvers_unpinned`, `confirmation_invalid`, `account_mismatch`,
-  `account_pinned_elsewhere`, `account_probe_failed`, `endpoint_unreachable`, `app_secret_local_only`, `invalid_object`.
+  `account_pinned_elsewhere`, `account_probe_failed`, `endpoint_unreachable`, `app_secret_local_only`, `invalid_object`,
+  `connection_unknown` (*Deleted on the host*).
 - **Digests.** `ObjectDigest{kind, id, sha256(dCBOR(object))}` per connection record and for the settings. The
   `state_digest` is SHA-256 over the dCBOR array of all object digests sorted by `(kind, id)`, followed by the
   manifest digests and the trust-bundle hash.
@@ -943,8 +944,8 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
   - **When.** After a report, once per session for each such digest, and each time someone tries to change the
     connection. Reading a connection asks for nothing. If storing the answer fails, the session asks again, at most
     three times. A session keeps one place per connection with something left to settle, for at most 4096 of them.
-  - **The answer**, `RecordAnswer{connection_id, object, record_revision}`, is stored only if the session asked for that
-    connection, and the record is from after what the gateway knows (*Order*) or its digest is the one the broker
+  - **The answer**, `RecordAnswer{connection_id, object, record_revision, no_connection}`, is stored only if the session
+    asked for that connection, and the record is from after what the gateway knows (*Order*) or its digest is the one the broker
     reported last. An older one is dropped: the report of the newer change asks again. Every answer that changes the
     record is audited ([12](12-audit-log.md)).
   - **The broker** sends no more than it does after a change on its host, and a record holds no secret. A broker before
@@ -977,6 +978,18 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
   told, because it was away or its record wasn't known, the gateway sends it the disabling (`NARROW`) once it has the
   record, once per session until the broker has made it. It checks just before sending that the disabling is still
   wanted.
+- **Deleted on the host.** A broker refuses a `NARROW` of a connection it doesn't have with `connection_unknown` and a
+  `record_revision`, and refuses nothing else that way: a malformed proposal is `invalid_object`, whether or not there is
+  a connection. It answers a `RecordRequest` for one with `no_connection`, so a gateway that doesn't know the record, and
+  so can't propose the disabling, hears it too.
+  - **What it means.** An id is never used again, so either of them confirms every disabling of the connection so far: the
+    gateway stops asking, notes that the connection was deleted, and audits it once as `connection.deleted_at_broker`.
+  - **What doesn't count.** Any other refusal, an answer that is only empty (the broker may have a record this gateway
+    can't read), one without a place in the broker's order or from before what the gateway knows, and one from another
+    broker than the connection's.
+  - **Taken back** by a report of the record from a later place, as from a store restored from a backup. A deletion doesn't
+    count as a write, so a report from the same place is from before it.
+  - **A broker before this** answers `invalid_object` or an empty record. The gateway then goes on asking, ever later.
 - **Enabling** is a change on the broker's host. It enables the connection at the gateway, audited as
   `connection.enabled_at_broker`, unless a disabling waits for its confirmation. Then the connection stays disabled
   (`connection.kept_disabled`, once per disabling), the broker is sent the disabling, and the operator enables the

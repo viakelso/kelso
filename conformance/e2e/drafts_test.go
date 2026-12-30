@@ -86,6 +86,7 @@ func TestDraftsEnd(t *testing.T) {
 	type answer struct {
 		Status           string  `json:"status"`
 		DisabledAtBroker *bool   `json:"disabled_at_broker"`
+		DeletedAtBroker  bool    `json:"deleted_at_broker"`
 		Drafts           *drafts `json:"drafts"`
 	}
 
@@ -96,7 +97,7 @@ func TestDraftsEnd(t *testing.T) {
 	if d := removed.Drafts; removed.Status != "removed" || d == nil || d.Deleted == nil || *d.Deleted != 2 || d.Waiting != 0 {
 		t.Errorf("the answer to removing: %+v, drafts %+v", removed, d)
 	}
-	if removed.DisabledAtBroker == nil || !*removed.DisabledAtBroker {
+	if removed.DisabledAtBroker == nil || !*removed.DisabledAtBroker || removed.DeletedAtBroker {
 		t.Errorf("the broker still has the removed connection enabled: %v", removed.DisabledAtBroker)
 	}
 	if atSlack(one) || atSlack(two) {
@@ -116,6 +117,20 @@ func TestDraftsEnd(t *testing.T) {
 	}
 	h.cmd("", "connection", "enable", personal.ID)
 	w.waitConnection(member, personal.ID, "enabled again", func(c connection) bool { return c.Status == "active" })
+
+	step("removing a connection the broker's host has deleted is confirmed too")
+	var early connection
+	owner.must(http.StatusCreated, request{method: "POST", route: "/v1/admin/connections", stepUp: true,
+		body: map[string]any{"connector": "slack", "label": "early-slack", "broker_group": w.brokerGroup(owner),
+			"scope": "shared", "shortcut": "read-only"}}).decode(t, &early)
+	w.waitConnection(owner, early.ID, "the broker's stored record", func(c connection) bool { return c.StoredCeiling != nil })
+	h.cmd("", "connection", "delete", "--connection", early.ID)
+	var late answer
+	owner.must(http.StatusOK, request{method: "POST", route: "/v1/admin/connections/{connection}/remove", stepUp: true,
+		params: map[string]string{"connection": early.ID}}).decode(t, &late)
+	if late.Status != "removed" || late.DisabledAtBroker == nil || !*late.DisabledAtBroker || !late.DeletedAtBroker {
+		t.Errorf("the answer to removing it: %+v", late)
+	}
 
 	step("the member's leaving deletes the drafts of their personal connection")
 	var gone answer

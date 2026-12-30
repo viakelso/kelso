@@ -67,6 +67,7 @@ func (s signer) GrantSigner(context.Context, core.WorkspaceID) (grant.Signer, er
 // default creation cap, narrowing only), holds credential proposals, and verifies every grant it receives.
 type fakeBroker struct {
 	silent bool // connected, and never answers
+	old    bool // from before connection_unknown
 	// accountWas and actsAs are of a check's answer: the account id it moved the pin from, and account_acts_as.
 	accountWas, actsAs, actsAsWas string
 	answered                      func()   // runs as the broker answers
@@ -249,8 +250,12 @@ func (f *fakeBroker) Propose(ctx context.Context, wsp core.WorkspaceID, brk core
 	case brokerv1.ChangeProposal_NARROW:
 		next, err := brokerlocal.DecodeRecord(p.GetObject())
 		prev, ok := f.records[p.GetConnectionId()]
-		if err != nil || !ok {
+		if err != nil || !ok && f.old {
 			return refuse(brokerlocal.CodeInvalidObject)
+		}
+		if !ok {
+			out.Status, out.Code, out.RecordRevision = "refused", brokerlocal.CodeConnectionUnknown, places.Add(1)
+			return core.ChangeOutcome{ChangeOutcome: out, Run: 1}, nil
 		}
 		if ok, _ := brokerlocal.IsNarrowing(prev, next); !ok {
 			return refuse(brokerlocal.CodeWideningRequiresLocal)

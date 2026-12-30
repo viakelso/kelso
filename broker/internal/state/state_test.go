@@ -508,7 +508,7 @@ func TestNarrow(t *testing.T) {
 			o := e.narrow(cur)
 			want := brokerlocal.CodeWideningRequiresLocal
 			if name == "unknown conn" {
-				want = brokerlocal.CodeInvalidObject
+				want = brokerlocal.CodeConnectionUnknown
 			}
 			expectOutcome(t, o, brokerlocal.OutcomeRefused, want)
 		})

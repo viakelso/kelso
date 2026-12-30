@@ -431,12 +431,9 @@ func TestMigrateListsTheWorkspacesThereAre(t *testing.T) {
 	}
 }
 
-// 0008 has the connections that are disabled wait for their broker's confirmation, as the owner under forced row-level
-// security, whatever their records say.
-func TestMigrateMarksUnconfirmedDisablings(t *testing.T) {
-	ctx := context.Background()
-	db := emptyDB(t)
-	owner := ownerPool(t, db)
+// migrationsBefore are the migrations with a number below n.
+func migrationsBefore(t *testing.T, n string) fstest.MapFS {
+	t.Helper()
 	before := fstest.MapFS{}
 	files, err := migrations.FS.ReadDir(".")
 	if err != nil {
@@ -445,10 +442,20 @@ func TestMigrateMarksUnconfirmedDisablings(t *testing.T) {
 	for _, f := range files {
 		if b, err := migrations.FS.ReadFile(f.Name()); err != nil {
 			t.Fatal(err)
-		} else if f.Name() < "0008" && strings.HasSuffix(f.Name(), ".sql") {
+		} else if f.Name() < n && strings.HasSuffix(f.Name(), ".sql") {
 			before[f.Name()] = &fstest.MapFile{Data: b}
 		}
 	}
+	return before
+}
+
+// 0008 has the connections that are disabled wait for their broker's confirmation, as the owner under forced row-level
+// security, whatever their records say.
+func TestMigrateMarksUnconfirmedDisablings(t *testing.T) {
+	ctx := context.Background()
+	db := emptyDB(t)
+	owner := ownerPool(t, db)
+	before := migrationsBefore(t, "0008")
 	if _, err := store.Migrate(ctx, owner, before); err != nil {
 		t.Fatal(err)
 	}
@@ -503,6 +510,69 @@ func TestMigrateMarksUnconfirmedDisablings(t *testing.T) {
 		if err := db.Admin.QueryRow(ctx, `SELECT stops > stops_confirmed, (SELECT relforcerowsecurity FROM pg_class WHERE oid = 'connections'::regclass)
 			FROM connections WHERE id = $1`, id).Scan(&got, &forced); err != nil || got != pending || !forced {
 			t.Errorf("%s: pending %v, want %v (row-level security forced: %v, %v)", id, got, pending, forced, err)
+		}
+	}
+}
+
+// 0024 gives what a gateway before 0016 removed one stop, which no kept item holds back, if its broker can still be told of
+// it: not what was removed since, a creation the broker refused, or a connection of a revoked broker.
+func TestMigrateStopsWhatWasRemovedUntold(t *testing.T) {
+	ctx := context.Background()
+	db := emptyDB(t)
+	owner := ownerPool(t, db)
+	if _, err := store.Migrate(ctx, owner, migrationsBefore(t, "0024")); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`SET LOCAL session_replication_role = replica`) // without the rows it refers to
+	for id, status := range map[string]string{"brk_a": "active", "brk_r": "revoked"} {
+		exec(`INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
+			VALUES ('wsp_a', $1, 'bgr_a', '\x01', '\x02', '\x03', $2, 'sas', 'join_' || $1)`, id, status)
+	}
+	type row struct{ stops, confirmed, end int64 }
+	want := map[string]row{}
+	for _, c := range []struct {
+		id, status, broker string
+		digest             []byte
+		end                any
+		row, want          row
+	}{
+		{"con_old", "removed", "brk_a", []byte{1}, 0, row{0, 0, 0}, row{1, 0, 0}},
+		{"con_old_confirmed", "removed", "brk_a", []byte{1}, 0, row{2, 2, 0}, row{3, 2, 0}},
+		{"con_old_waiting", "removed", "brk_a", []byte{1}, 0, row{2, 1, 0}, row{2, 1, 0}},
+		{"con_new", "removed", "brk_a", []byte{1}, 1, row{1, 1, 1}, row{1, 1, 1}},
+		{"con_never_made", "removed", "brk_a", nil, 0, row{0, 0, 0}, row{0, 0, 0}},
+		{"con_revoked", "removed", "brk_r", []byte{1}, 0, row{0, 0, 0}, row{0, 0, 0}},
+		{"con_disabled", "disabled", "brk_a", []byte{1}, 0, row{1, 1, 0}, row{1, 1, 0}},
+		{"con_active", "active", "brk_a", []byte{1}, nil, row{0, 0, -1}, row{0, 0, -1}},
+	} {
+		want[c.id] = c.want
+		exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, broker_id, status, origin,
+			record_digest, stops, stops_confirmed, end_stop) VALUES ('wsp_a', $1, $1, 'github', 1, 'bgr_a', $2, $3, 'tunnel', $4, $5, $6, $7)`,
+			c.id, c.broker, c.status, c.digest, c.row.stops, c.row.confirmed, c.end)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Migrate(ctx, owner, migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	for id, w := range want {
+		var got row
+		var deleted, forced bool
+		if err := db.Admin.QueryRow(ctx, `SELECT stops, stops_confirmed, coalesce(end_stop, -1), deleted_at_broker,
+			(SELECT bool_and(relforcerowsecurity) FROM pg_class WHERE oid IN ('connections'::regclass, 'brokers'::regclass))
+			FROM connections WHERE id = $1`, id).Scan(&got.stops, &got.confirmed, &got.end, &deleted, &forced); err != nil || got != w || deleted || !forced {
+			t.Errorf("%s: %+v, want %+v (deleted %v, row-level security forced %v, %v)", id, got, w, deleted, forced, err)
 		}
 	}
 }

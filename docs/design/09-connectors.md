@@ -1112,8 +1112,8 @@ is refused.
   them heard from it.
 - **The broker is told until it confirms.** What a broker is owed is read from the connection (`stops` and
   `stops_confirmed`), not from the items: an unconfirmed stop makes the background work due a minute after it was made,
-  and then ever later until the broker has confirmed it. A broker's state report has the same effect. Each round
-  goes on where the last one ran out of time, and takes only brokers that are connected, so neither an absent broker nor a
+  and then ever later until the broker has confirmed it, or said that it has no such connection. A broker's state report
+  has the same effect. Each round goes on where the last one ran out of time, and takes only brokers that are connected, so neither an absent broker nor a
   slow one keeps the others waiting.
 - **What can't be ended is named,** with the time it acts, so that a person can end it at the service: in the answer
   to the request, in the gateway's log, and in the audit entry `connection.drafts_ended`. Those who can end it hear of it

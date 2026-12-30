@@ -2150,8 +2150,9 @@ function Lifecycle({ c, onDone, offboarding }: { c: Connection; onDone: () => vo
   });
   const status = result?.status ?? c.status;
   const untold = (result ?? c).disabled_at_broker === false;
-  const enable = result?.local_enable_command ?? c.local_enable_command;
-  const del = result?.local_delete_command ?? c.local_delete_command;
+  const gone = (result ?? c).deleted_at_broker === true;
+  const enable = (result ?? c).local_enable_command;
+  const del = (result ?? c).local_delete_command;
   return (
     <Card>
       <CardHeader>
@@ -2169,15 +2170,21 @@ function Lifecycle({ c, onDone, offboarding }: { c: Connection; onDone: () => vo
           <>
             {untold ? <Alert variant="warning">{t.untold}</Alert> : null}
             <DraftsWaiting d={(result ?? c).drafts} t={all.drafts} />
-            <Command label={t.enable} command={enable} />
-            <p className="text-sm text-muted-foreground">{t.enableAgain}</p>
+            {gone ? (
+              <Alert variant="warning">{t.deletedAtBroker}</Alert>
+            ) : (
+              <>
+                <Command label={t.enable} command={enable} />
+                <p className="text-sm text-muted-foreground">{t.enableAgain}</p>
+              </>
+            )}
           </>
         ) : null}
         {status === "removed" ? (
           <>
-            <Alert variant={untold ? "warning" : undefined}>{untold ? t.removedUntold : t.removed}</Alert>
+            <Alert variant={untold ? "warning" : undefined}>{gone ? t.removedDeleted : untold ? t.removedUntold : t.removed}</Alert>
             <DraftsEnded d={result?.drafts} t={all.drafts} />
-            <Command label={t.delete} command={del} />
+            {gone ? null : <Command label={t.delete} command={del} />}
           </>
         ) : null}
         <ErrorAlert error={disable.error ?? remove.error} />

@@ -155,6 +155,14 @@ func TestConnectionsDisableAndRemove(t *testing.T) {
 		!strings.Contains(r.err, "kelso connections disable "+conID) {
 		t.Fatalf("remove, the broker not told: %d %s", r.code, r.err)
 	}
+	// Its broker's host deleted it before: nothing is left to run there.
+	withConnection(h.g)
+	yes := true
+	h.g.Connections[0].DisabledAtBroker, h.g.Connections[0].DeletedAtBroker = &yes, &yes
+	if r := h.run("connections", "remove", conID); r.code != 0 || !strings.Contains(r.err, "deleted on the broker's host") ||
+		strings.Contains(r.err, "kelso-broker connection delete") {
+		t.Fatalf("remove, deleted on the host: %d %s", r.code, r.err)
+	}
 	// Denied in the browser: nothing removed, exit 4.
 	withConnection(h.g)
 	h.g.StepUpOutcome = "denied"
