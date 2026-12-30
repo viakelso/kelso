@@ -57,6 +57,14 @@ linters:
               desc: the broker never imports CLI code
             - pkg: viakelso.com/kelso/pkg/evidence
               desc: approval statements stay out of the broker; its one WebAuthn parser is pkg/passkey (ADR-0022, ADR-0038)
+        browser:
+          list-mode: lax
+          files: ["**/browser/**"]
+          deny:
+            - pkg: viakelso.com/kelso/gateway
+              desc: the browser host decides nothing about access; it never imports gateway code
+            - pkg: viakelso.com/kelso/broker
+              desc: the browser host never holds credentials; it never imports broker code
         connectors:
           list-mode: lax
           files: ["**/connectors/**", "!**/connectors/kit/**", "!**/connectors/conformance/**", "!$test"]
