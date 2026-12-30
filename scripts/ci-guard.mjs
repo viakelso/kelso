@@ -81,8 +81,8 @@ export function workflowErrors(workflow, shards, parts) {
   const others = [...jobs.keys()].filter((j) => j !== "gate");
   const needs = bracketList(gate, "needs", 4) ?? [];
   for (const j of missing(others, needs)) errors.push(`gate does not need the job ${j}: its failure would not count`);
-  // Without always(), GitHub skips gate when a job it needs fails, and a skipped required check counts as passed.
-  if (!gate.includes("    if: always()")) errors.push('gate must have "if: always()"');
+  // Without it, GitHub skips gate when a job it needs fails, and a skipped required check counts as passed.
+  if (!gate.includes("    if: ${{ !cancelled() }}")) errors.push('gate must have "if: ${{ !cancelled() }}"');
   for (const j of others) {
     if (jobs.get(j).some((l) => /^ {4}continue-on-error:/.test(l))) errors.push(`the job ${j} has continue-on-error: gate would see it as a success`);
   }

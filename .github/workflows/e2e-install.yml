@@ -30,6 +30,7 @@ on:
       - web/apps/admin/playwright.install.config.ts
       - conformance/e2e/hosthints_test.go
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, closed]
     paths: *paths
   schedule:
     - cron: "17 2 * * *"
@@ -38,13 +39,15 @@ on:
 permissions:
   contents: read
 
-# As in check.yml: only a pull request's new push cancels its older run; every other run has a group of its own.
+# As in check.yml: a pull request's new run cancels its older one; every other run has a group of its own. A draft, and a
+# pull request that was closed or merged, gets a run without jobs, which only does that.
 concurrency:
-  group: e2e-install-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: e2e-install-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   install:
+    if: ${{ !github.event.pull_request.draft && github.event.action != 'closed' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:

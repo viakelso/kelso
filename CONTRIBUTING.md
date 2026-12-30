@@ -68,8 +68,11 @@ CI always does (it starts from a clean checkout and sets `CI`), and so does `mak
 
 ### CI
 
-Every pull request and every push to `main` runs all of `make check`, split into jobs that fit GitHub's free runners
-(4 CPUs). Each job calls a make target you can run yourself:
+Every pull request that is ready for review and every push to `main` runs all of `make check`, split into jobs that fit
+GitHub's free runners (4 CPUs). A draft runs only `leaks` and `lint`, so its `gate` fails; mark it ready for review to run
+the rest. A new push, a change between draft and ready, and closing or merging cancel the pull request's older run.
+Another base branch starts no run: whoever changes it pushes or reruns the checks before the merge, and whoever merges
+makes sure of it. Each job calls a make target you can run yourself:
 
 | Job                    | Runs                                                                                  |
 | ---------------------- | ------------------------------------------------------------------------------------- |

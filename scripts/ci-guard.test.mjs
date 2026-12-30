@@ -40,7 +40,7 @@ test("a workflow that leaves something out fails", () => {
     return workflowErrors(workflow.replace(from, to), shards, parts).join("\n");
   };
   assert.match(broken("needs: [generate, lint, ", "needs: [generate, "), /gate does not need the job lint/);
-  assert.match(broken("    if: always()\n", ""), /gate must have "if: always\(\)"/);
+  assert.match(broken("  gate:\n    if: ${{ !cancelled() }}\n", "  gate:\n"), /gate must have "if: /);
   assert.match(broken("  gate:\n", "  other:\n"), /no gate job/);
   assert.match(broken("  gate:\n", "  extra:\n    runs-on: ubuntu-24.04\n\n  gate:\n"), /gate does not need the job extra/);
   assert.match(broken("[gateway-1, ", "["), /does not run the shard gateway-1/);
