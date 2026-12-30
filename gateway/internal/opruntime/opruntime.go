@@ -95,6 +95,7 @@ type Config struct {
 	Signer      GrantSigner
 	Approvals   core.ApprovalService // UseGrant for approved calls
 	Cursors     CursorKeys           // seals pagination cursors
+	ContentTags CursorKeys           // the keys of kit.ContentTagger, never those of Cursors; nil: ops that tag content fail
 	Brokers     BrokerKeys           // optional: receipts are then not verified
 	Clock       core.Clock           // default: the system clock
 	Issuer      string               // grant iss: the gateway's canonical origin

@@ -30,7 +30,7 @@ const (
 func WithMessageID(raw []byte, id string) []byte { return withMessageID(raw, id) }
 
 // DraftSendID is draftSendID.
-func DraftSendID(bcc []byte, from string) string { return draftSendID(bcc, from) }
+func DraftSendID(tag, from string) string { return draftSendID(tag, from) }
 
 // ReferencesOf is referencesOf.
 func ReferencesOf(h textproto.MIMEHeader) (string, []string) { return referencesOf(h) }

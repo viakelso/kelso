@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/pkg/evidence"
 )
 
@@ -24,7 +25,10 @@ import (
 //     view: only exports and the approval evidence a person reads carry it, for offline verification
 //     (WithoutIDTokens is the approval evidence for agents and apps). It is signed bytes, so it is left out whole;
 //     evidence of passkeys alone is shown;
-//   - a record whose body either rule changed says so (core.AuditRecord.Redacted) and its salt is withheld: the shown
+//   - the digest of a file as the broker streamed it (file.sha256_source) is shown to a person who reads the audit log.
+//     An agent or app sees it only where it is the digest of what was delivered (file.sha256): otherwise it is a digest
+//     of content the filter kept from them;
+//   - a record whose body one of these rules changed says so (core.AuditRecord.Redacted) and its salt is withheld: the shown
 //     body no longer matches the commitment, and the salt would let a reader test guesses of what is hidden. The
 //     commitment, leaf and chain value stay, so the reader still verifies the log's consistency and that the entry is
 //     in it, and can tell a withheld body from a missing one;
@@ -136,6 +140,9 @@ func (s scoped) view(ctx context.Context, wsp core.WorkspaceID, p core.Principal
 		return r, nil
 	}
 	changed := dropUpstreamEvidence(e)
+	if !readsLog(p) && dropSourceDigest(e) {
+		changed = true
+	}
 	other, err := s.othersPersonal(ctx, wsp, p, e, cache)
 	if err != nil {
 		return core.AuditRecord{}, err
@@ -219,4 +226,25 @@ func passkeyEvidence(v any) bool {
 	}
 	set, err := evidence.DecodeDecisionEvidence(b)
 	return err == nil && !slices.ContainsFunc(set, func(it evidence.EvidenceItem) bool { return it.WebAuthn == nil || it.Upstream != nil })
+}
+
+// readsLog reports a person who reads the workspace's log themselves (12 API), not through an app.
+func readsLog(p core.Principal) bool {
+	return (p.Kind == ids.KindUser || p.Kind == ids.KindDevice) && p.App == "" &&
+		(p.HasScope(core.ScopeAuditRead) || p.HasScope(core.ScopeAdminAudit))
+}
+
+// dropSourceDigest removes the digest of a file as the broker streamed it unless it is the digest of what was
+// delivered too, and reports whether it did.
+func dropSourceDigest(e map[string]any) bool {
+	f, ok := e["file"].(map[string]any)
+	if !ok {
+		return false
+	}
+	src, ok := f["sha256_source"]
+	if !ok || src == f["sha256"] {
+		return false
+	}
+	delete(f, "sha256_source")
+	return true
 }

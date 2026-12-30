@@ -381,7 +381,7 @@ func saveAttachDraft(ctx kit.Ctx, folder string, m outgoing) (SavedDraft, error)
 	if err != nil {
 		return SavedDraft{}, err
 	}
-	// The draft's SHA-256 is that of the bytes the server stored: the envelope and the files as the broker encoded
+	// The draft's sha256 is of the bytes the server stored: the envelope and the files as the broker encoded
 	// them. Read it with mail.draft.raw.get before mail.draft.send.
 	out := SavedDraft{Folder: folder}
 	if res.Appended != nil {

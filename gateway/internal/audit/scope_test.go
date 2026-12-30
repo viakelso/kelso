@@ -192,3 +192,62 @@ func TestAuditViewDropsTheIDToken(t *testing.T) {
 		}
 	}
 }
+
+// oneEntry is an audit reader that holds one record.
+type oneEntry struct {
+	core.AuditReader
+	r core.AuditRecord
+}
+
+func (o oneEntry) List(context.Context, core.WorkspaceID, core.AuditQuery) (core.AuditPage, error) {
+	return core.AuditPage{Items: []core.AuditRecord{o.r}, Complete: true}, nil
+}
+
+// The digest of a file as the broker streamed it is shown to a person who reads the audit log, not to an agent or an
+// app, unless it is the digest of what was delivered. The entry then says it is redacted and has no salt.
+func TestAuditViewOfAFileDigest(t *testing.T) {
+	principal := func(kind core.PrincipalKind, app string, scopes ...string) core.Principal {
+		return core.Principal{Workspace: "wsp_x", ID: "p", Kind: kind, App: app, Scopes: scopes}
+	}
+	readers := []struct {
+		name string
+		p    core.Principal
+		all  bool
+	}{
+		{"a person", principal(ids.KindUser, "", core.ScopeAuditRead), true},
+		{"a person's device", principal(ids.KindDevice, "", core.ScopeAdminAudit), true},
+		{"a person without the scope", principal(ids.KindUser, ""), false},
+		{"an app acting as a person", principal(ids.KindUser, "app_x", core.ScopeAuditRead), false},
+		{"an agent", principal(ids.KindAgent, "", core.ScopeAuditRead, core.ScopeAdminAudit), false},
+	}
+	for _, file := range []struct {
+		name, delivered string
+		differs         bool
+	}{{"changed", "bb", true}, {"nothing delivered", "", true}, {"unchanged", "aa", false}} {
+		entry, err := json.Marshal(map[string]any{"call": "call_1", "file": audit.File{Deliver: "inline", SHA256: file.delivered, SHA256Source: "aa"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		view := audit.Scoped(oneEntry{r: core.AuditRecord{Seq: 1, Entry: entry, Salt: []byte{1}}}, &fakes.Membership{})
+		for _, r := range readers {
+			pg, err := view.List(core.WithPrincipal(context.Background(), r.p), "wsp_x", core.AuditQuery{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := pg.Items[0]
+			if r.all || !file.differs {
+				if got.Redacted || !bytes.Equal(got.Entry, entry) || len(got.Salt) == 0 {
+					t.Errorf("%s, %s: %+v %s", r.name, file.name, got, got.Entry)
+				}
+				continue
+			}
+			var e struct{ File audit.File }
+			if err := json.Unmarshal(got.Entry, &e); err != nil {
+				t.Fatal(err)
+			}
+			if !got.Redacted || got.Salt != nil || e.File.SHA256Source != "" || e.File.SHA256 != file.delivered || e.File.Deliver != "inline" {
+				t.Errorf("%s, %s: %+v %s", r.name, file.name, got, got.Entry)
+			}
+		}
+	}
+}

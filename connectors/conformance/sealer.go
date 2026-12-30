@@ -3,6 +3,7 @@ package conformance
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 )
 
@@ -36,4 +37,15 @@ func (s TestSealer) OpenCursor(sealed, aad []byte) ([]byte, error) {
 		return nil, errors.New("conformance: cursor tag mismatch")
 	}
 	return plain, nil
+}
+
+// ContentTag implements kit.ContentTagger under the same fixed key.
+func (s TestSealer) ContentTag(label string, content []byte) (string, error) {
+	return hex.EncodeToString(s.mac(content, []byte("content tag\x00"+label))), nil
+}
+
+// CheckContentTag implements kit.ContentTagger.
+func (s TestSealer) CheckContentTag(label string, content []byte, tag string) (bool, error) {
+	want, err := s.ContentTag(label, content)
+	return hmac.Equal([]byte(want), []byte(tag)), err
 }

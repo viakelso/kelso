@@ -62,6 +62,9 @@ func (p *Pipeline) ScreenItems(ctx context.Context, pr core.Principal, session c
 		return Screened{}, err
 	}
 	filtered, sc := p.cfg.Filter.FilterResponse(core.WithScreening(ctx, pr.Workspace), con, op, fm, items)
+	if filtered.JSON, err = digestOfShown(def, items, filtered.JSON); err != nil {
+		return Screened{}, err
+	}
 	if session.ID != "" {
 		sc.Session = &screen.SessionState{ID: string(session.ID), Taint: string(sessionTaint(session))}
 	}

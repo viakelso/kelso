@@ -319,15 +319,20 @@ simpler, because an IMAP message never changes under its ref:
 
 1. **Preview and decision.** `mail.draft.send {id: ref, to, cc, bcc}` reads `mail.draft.raw.get` as a declared read
    (screened as that op's output). The card shows the parsed bytes; the statement binds the ref, the recipients
-   and the SHA-256 of the raw bytes.
-2. **Run.** The op reads the draft again by the same ref (`imap.fetch_raw`) and compares the hash with the approved
-   one; any difference is `conflict`, nothing is sent. A changed draft is a new UID in any case (a client saves a
+   and the draft's `sha256`. That value, which `mail.draft.raw.get`, `mail.draft.create` and `mail.draft.update` give,
+   is keyed: HMAC-SHA-256 over the connection and the SHA-256 of the raw bytes, under a key derived from the
+   workspace's MAC key (`kit.ContentTag`). It names exactly those bytes, and only the gateway can compute it: the
+   `raw` beside it is screened, so a plain digest wouldn't be of what the caller sees. A plain digest is refused.
+2. **Run.** The op reads the draft again by the same ref (`imap.fetch_raw`) and checks its bytes against the approved
+   `sha256`; any difference is `conflict`, nothing is sent. After a rotation of the MAC key the value still checks for
+   the key's overlap ([ADR-0053](../adr/0053-mac-and-data-key-rotation.md)); then it is a `conflict` too, and the
+   caller reads the draft again. A changed draft is a new UID in any case (a client saves a
    new message and expunges the old), so the ref no longer reads.
 3. **The bytes sent** are a fixed function of the checked bytes: the `Bcc:` header removed (its addresses go only
-   into `RCPT TO`) and the `Message-ID` replaced by a new one at the sender's domain, derived from the draft's bytes
-   without their `Bcc:` field (in the old field's place, or added at the end of the header when the draft has none;
-   an id derived with the `Bcc:` field would let a recipient, who holds every other byte, confirm a guess of who
-   else got it), nothing else touched; the copy saved to Sent is the draft's bytes with the same new `Message-ID`
+   into `RCPT TO`) and the `Message-ID` replaced by a new one at the sender's domain, derived from the approved
+   `sha256` (in the old field's place, or added at the end of the header when the draft has none; an id derived from
+   the bytes themselves would let a recipient, who holds every byte but the `Bcc:` field, confirm a guess of who else
+   got it), nothing else touched; the copy saved to Sent is the draft's bytes with the same new `Message-ID`
    (its `Bcc:` kept). The new id keeps the sent message apart from the draft on a server that keeps one message per
    `Message-ID` ([Gmail](#draft-send-on-gmail)); most mail clients give a message a new id on sending too. The
    statement binds both hashes, and the card's note says "The Bcc field is removed before sending and the message

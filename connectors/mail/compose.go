@@ -22,10 +22,8 @@ type textprotoHeader = textproto.MIMEHeader
 
 func utf8Valid(b []byte) bool { return utf8.Valid(b) }
 
-func sha256Hex(b []byte) string {
-	s := sha256.Sum256(b)
-	return hex.EncodeToString(s[:])
-}
+// draftTag is the label of a draft's content tag: the sha256 field of the draft ops.
+const draftTag = "mail.draft"
 
 // headerBytes is a message's header section, through the blank line that ends it (all of it when there is none).
 // A line is blank when it holds nothing but its line end (LF or CRLF), as net/textproto reads it, so this section
@@ -178,15 +176,14 @@ func newMessageID(from string) string {
 }
 
 // draftSendID is the Message-ID mail.draft.send gives the message it sends from a draft, at the sender's domain:
-// derived from the draft's bytes without its Bcc field (bcc), so the sent message is a fixed function of the
-// approved draft (a second send of the same draft is the same message to a recipient that dedupes by Message-ID), and
-// never the draft's own id. The Bcc field is left out of the derivation: a recipient holds every other byte of the
-// sent message (all of them when the draft had no Message-ID), and an id derived from bytes with the Bcc field would
-// let them confirm a guess of who else got it.
-func draftSendID(bcc []byte, from string) string {
+// derived from the draft's content tag (the checked sha256 of the input), so the sent message is a fixed function of
+// the approved draft (a second send of the same draft is the same message to a recipient that dedupes by Message-ID),
+// and never the draft's own id. It isn't derived from the draft's bytes: a recipient holds nearly all of them, and
+// whoever ran the send may have been shown fewer.
+func draftSendID(tag, from string) string {
 	h := sha256.New()
 	h.Write([]byte("kelso mail.draft.send\x00"))
-	h.Write(bcc)
+	h.Write([]byte(tag))
 	return "<" + hex.EncodeToString(h.Sum(nil)[:16]) + "@" + from[strings.LastIndexByte(from, '@')+1:] + ">"
 }
 

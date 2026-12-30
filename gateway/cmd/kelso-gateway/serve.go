@@ -312,8 +312,9 @@ type gateway struct {
 	tokens   *tokens.Service
 	mcp      *mcpserver.Server
 	cursors  opruntime.CursorKeys
-	taint    *taint.Tracker // taint by provenance
-	apps     *apps.Registry // app clients and consent
+	tags     opruntime.CursorKeys // content tags (kit.ContentTagger)
+	taint    *taint.Tracker       // taint by provenance
+	apps     *apps.Registry       // app clients and consent
 	children *tokens.ChildSessions
 	content  *content.Service // withheld values and their release
 	files    *files.Wired     // handles, the fleet row, the memory budget
@@ -631,7 +632,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	wakeNotify = g.notify.Wake
-	g.cursors = cursorKeys{km}
+	g.cursors, g.tags = cursorKeys{km, cursorKeyLabel}, cursorKeys{km, contentTagKeyLabel}
 	if g.files, err = files.Wire(files.WireConfig{Tx: st.WithWorkspace, Workspace: cfg.Workspace, Instance: files.InstanceName(), Release: version, Keys: km, Wrapper: kr, Hub: hub, Namer: alog, Sniffer: files.Sniffer{}, Clock: clock, Rules: engine, Sessions: an,
 		// file.staged and file.stage_deleted (25 Audit); the name only as its length and keyed hash.
 		OnStaged: func(ctx context.Context, p core.Principal, f core.StageFacts) {
@@ -650,7 +651,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	var screenReads *pipeline.Pipeline // declared reads are screened and decided by the pipeline, built below
 	rt, err := opruntime.New(opruntime.Config{Registry: reg, Connections: conns, Router: hub, Signer: signer,
-		Approvals: apr, Brokers: brokerKeys{tx: st.WithWorkspace}, Cursors: g.cursors, Clock: clock, Issuer: cfg.Origin,
+		Approvals: apr, Brokers: brokerKeys{tx: st.WithWorkspace}, Cursors: g.cursors, ContentTags: g.tags, Clock: clock, Issuer: cfg.Origin,
 		Files:   g.files.Runtime,
 		Uploads: &opruntime.Uploads{Stages: g.files.Stages, JKT: g.files.Handles.JKT, Router: hub}, // UP
 		OnReceiptError: func(_ core.WorkspaceID, brk core.BrokerID, call core.CallID, err error) {
@@ -1413,18 +1414,26 @@ func (s versionSigner) Sign(ctx context.Context, m []byte) ([]byte, error) {
 // brokerKeys reads a broker's identity key for receipt verification.
 // cursorKeys derives the cursor sealing keys from the workspace MAC key (11 Key hierarchy), one per MAC key version.
 // A cursor sealed before a MAC key rotation opens while the previous version is inside its overlap (ADR-0053); after
-// it, or after --revoke-previous, it fails with cursor_invalid and the caller starts the listing again.
-type cursorKeys struct{ km *keys.Manager }
+// it, or after --revoke-previous, it fails with cursor_invalid and the caller starts the listing again. The keys of
+// content tags are derived the same way under their own label; a tag that no longer checks is a conflict, and the caller
+// reads the content again.
+type cursorKeys struct {
+	km    *keys.Manager
+	label string
+}
 
-const cursorKeyLabel = "kelso-cursor-key-v1"
+const (
+	cursorKeyLabel     = "kelso-cursor-key-v1"
+	contentTagKeyLabel = "kelso-content-tag-key-v1"
+)
 
 func (c cursorKeys) CursorKey(ctx context.Context, wsp core.WorkspaceID) ([]byte, uint32, error) {
-	k, key, err := c.km.MAC(ctx, ids.WorkspaceID(wsp), cursorKeyLabel, nil)
+	k, key, err := c.km.MAC(ctx, ids.WorkspaceID(wsp), c.label, nil)
 	return k, key.Version, err
 }
 
 func (c cursorKeys) CursorKeyVersion(ctx context.Context, wsp core.WorkspaceID, version uint32) ([]byte, error) {
-	k, _, err := c.km.MACWith(ctx, ids.WorkspaceID(wsp), version, cursorKeyLabel, nil)
+	k, _, err := c.km.MACWith(ctx, ids.WorkspaceID(wsp), version, c.label, nil)
 	return k, err
 }
 

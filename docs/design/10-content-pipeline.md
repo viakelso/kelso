@@ -138,8 +138,9 @@ a SHA-256's shape, exactly 64 hex digits (`mail.draft.create`'s `sha256`, which 
 spells no words and its 32 bytes are fewer than a string just under 64 characters carries already, so it gets no
 delimiters; it still goes through the secret detectors (`filter.LongUnmapped`). Any other hex string, 128 digits (64
 bytes) included, is free text. Values the gateway issues itself are never free text: a page's sealed `next` cursor
-and a download result's `content.handle`, `content.url`, `content.expires_at` and `content.sha256`, each recognised
-by its path and its exact shape (`pkg/issued`). A cursor must also have been minted in the same call: base64url can
+and a download result's `content.handle`, `content.url`, `content.expires_at` and `content.sha256` (which the
+gateway sets again when screening changes the text), each recognised by its path and its exact shape
+(`pkg/issued`). A cursor must also have been minted in the same call: base64url can
 spell words, so the kit records each cursor it seals on the call's context and only a recorded one is exempt; a
 cursor-shaped string the gateway didn't seal is screened as text. No detector, injection rule, marker or delimiter
 touches these values, so the caller gets them back byte for byte (a wrapped cursor would come back as

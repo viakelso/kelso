@@ -132,13 +132,97 @@ func TestMailWritesRefuseHeldMessage(t *testing.T) {
 	}
 }
 
-// runOnMessage plans op on input (its %s the message's SHA-256), as for a held call, then runs it against a server
-// holding msg as UID 5 in every folder (flagged \Draft), with the content filter of a never-pass lock screening the
-// op's declared reads. It returns the verbs the run sent, the preview's error, the plan's and the run's.
+// mailRuntime is an op runtime of the mail connector on a server that holds one message.
+type mailRuntime struct {
+	rt      *opruntime.Runtime
+	cat     *catalog.Catalog
+	screens *pipeline.Pipeline // the content pipeline, for the read ops' output
+	verbs   *[]string          // the verbs the broker was sent
+	up      *mailUploads
+}
+
+// runOnMessage plans op on input (its %s the sha256 mail.draft.raw.get gives of the message), as for a held call, then
+// runs it against a server holding msg as UID 5 in every folder (flagged \Draft), with the content filter of a
+// never-pass lock screening the op's declared reads. It returns the verbs the run sent, the preview's error, the plan's
+// and the run's.
 func runOnMessage(t *testing.T, opID, input string, msg heldMessage) ([]string, error, error, error) { //nolint:revive // three errors: the preview's, the plan's, the run's
 	t.Helper()
+	m := newMailRuntime(t, msg, neverPassAuthMail{})
+	if before, after, ok := strings.Cut(input, "%s"); ok {
+		input = before + m.rawDraft(t).SHA256 + after
+	}
+	return m.run(t, opID, input)
+}
+
+// rawDraft is mail.draft.raw.get's output before the filter.
+func (m mailRuntime) rawDraft(t *testing.T) (d mailc.RawDraft) {
+	t.Helper()
+	if err := json.Unmarshal(m.read(t), &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func (m mailRuntime) read(t *testing.T) json.RawMessage {
+	t.Helper()
+	ctx := core.WithCall(context.Background(), "call_r")
+	def, op, err := m.cat.Resolve(ctx, reader, "c", "mail.draft.raw.get", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := json.RawMessage(`{"id":"Drafts/7/5"}`)
+	d, _, err := m.rt.Describe(ctx, reader, def, op, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := m.rt.Run(ctx, core.RunRequest{Call: "call_r", Descriptor: d, Def: def, Op: op,
+		Decision: core.Decision{Outcome: core.OutcomeAllow}, Input: in, DH: [32]byte{8}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.Output
+}
+
+// A draft with a code the filter removes is sent as it is, and the sha256 beside its filtered text is not the plain
+// digest of its bytes: neither what mail.draft.raw.get gives nor what mail.draft.send takes.
+func TestMailDraftWithARemovedCode(t *testing.T) {
+	msg := heldMessage{from: "me@example.com", subject: "Access", body: "Your verification code is 482913"}
+	m := newMailRuntime(t, msg, nil)
+	out := m.read(t)
+	def, _, err := m.cat.Resolve(context.Background(), reader, "c", "mail.draft.raw.get", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scr, err := m.screens.ScreenItems(context.Background(), reader, core.SessionRef{}, def, out, pipeline.ScreenOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shown mailc.RawDraft
+	if err := json.Unmarshal(scr.Output, &shown); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(shown.Raw, "482913") || !strings.Contains(shown.Raw, "[kelso:removed otp]") {
+		t.Fatalf("raw %q", shown.Raw)
+	}
 	sum := sha256.Sum256(msg.raw())
-	input = strings.Replace(input, "%s", hex.EncodeToString(sum[:]), 1)
+	plain := hex.EncodeToString(sum[:])
+	if len(shown.SHA256) != 64 || strings.Contains(string(scr.Output), plain) {
+		t.Fatalf("sha256 %q of the draft's bytes %q", shown.SHA256, plain)
+	}
+	const in = `{"id":"Drafts/7/5","to":["me@example.com"],"sha256":"%s"}`
+	verbs, previewErr, planErr, err := m.run(t, "mail.draft.send", strings.Replace(in, "%s", plain, 1))
+	if previewErr != nil || kelso.CodeOf(planErr) != problem.Conflict || kelso.CodeOf(err) != problem.Conflict || slices.Contains(verbs, mailwire.VerbSubmit) {
+		t.Errorf("with the plain digest: previewed %v, planned %v, ran %v (verbs %v)", previewErr, planErr, err, verbs)
+	}
+	verbs, previewErr, planErr, err = m.run(t, "mail.draft.send", strings.Replace(in, "%s", shown.SHA256, 1))
+	if previewErr != nil || planErr != nil || err != nil || !slices.Contains(verbs, mailwire.VerbSubmit) {
+		t.Errorf("with the draft's sha256: previewed %v, planned %v, ran %v (verbs %v)", previewErr, planErr, err, verbs)
+	}
+}
+
+// newMailRuntime wires the mail connector's op runtime to a server holding msg. filters nil: the filter's defaults.
+func newMailRuntime(t *testing.T, msg heldMessage, filters pipeline.FilterConfigs) mailRuntime {
+	t.Helper()
 	mf, err := manifests.Get("mail", 1)
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +240,7 @@ func runOnMessage(t *testing.T, opID, input string, msg heldMessage) ([]string, 
 		Config: map[string]string{"login": "me@example.com", "imap_host": "imap.example.com", "smtp_host": "smtp.example.com"}}}
 	cat := catalog.New(reg, cs, nil)
 	screens, err := pipeline.New(pipeline.Config{Catalog: cat, Runtime: pipelineRuntime{}, Policy: &fakes.PolicyEngine{},
-		Approvals: &fakes.ApprovalService{}, Filter: filter.New(), FieldMaps: mailFieldMaps{&m}, Filters: neverPassAuthMail{},
+		Approvals: &fakes.ApprovalService{}, Filter: filter.New(), FieldMaps: mailFieldMaps{&m}, Filters: filters,
 		Audit: &fakes.AuditLog{},
 		Tx:    func(_ context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})
 	if err != nil {
@@ -210,7 +294,7 @@ func runOnMessage(t *testing.T, opID, input string, msg heldMessage) ([]string, 
 	}}
 	rt, err := opruntime.New(opruntime.Config{Registry: reg, Connections: cs, Router: router,
 		Signer: signer{"key_g", gpriv}, Issuer: "https://gw.test", Cursors: keyOf(make([]byte, 32)), Approvals: &countingApprovals{},
-		Audit: (&auditSink{}).append,
+		ContentTags: keyOf("a key of content tags, 32 bytes.."), Audit: (&auditSink{}).append,
 		Uploads: &opruntime.Uploads{Stages: &multiStages{data: filesData}, Router: up,
 			JKT: func(context.Context, core.Principal) (string, error) { return "", nil }},
 		Screen: opruntime.ReadScreenFunc(func(_ context.Context, _ core.Principal, _ core.ConnectionID, _ string, _ int,
@@ -229,8 +313,15 @@ func runOnMessage(t *testing.T, opID, input string, msg heldMessage) ([]string, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	return mailRuntime{rt: rt, cat: cat, screens: screens, verbs: &verbs, up: up}
+}
+
+// run previews, plans and runs op on input, as runOnMessage says.
+func (m mailRuntime) run(t *testing.T, opID, input string) ([]string, error, error, error) { //nolint:revive // three errors: the preview's, the plan's, the run's
+	t.Helper()
+	rt := m.rt
 	ctx := core.WithCall(context.Background(), "call_w")
-	def, op, err := cat.Resolve(ctx, reader, "c", opID, 0)
+	def, op, err := m.cat.Resolve(ctx, reader, "c", opID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,10 +337,11 @@ func runOnMessage(t *testing.T, opID, input string, msg heldMessage) ([]string, 
 	}
 	_, previewErr := rt.Preview(opruntime.WithWriteTargets(ctx, d.Targets), reader, def, op, in)
 	_, planErr := rt.Plan(opruntime.WithWriteTargets(ctx, d.Targets), reader, def, op, in)
-	verbs = nil
+	*m.verbs = nil
 	_, err = rt.Run(ctx, core.RunRequest{Call: "call_w", Descriptor: d, Def: def, Op: op,
 		Decision: core.Decision{Outcome: core.OutcomeAllow}, Input: in, DH: [32]byte{7}})
-	for _, r := range up.reqs {
+	verbs := *m.verbs
+	for _, r := range m.up.reqs {
 		verbs = append(verbs, r.Exec.GetMail().GetVerb())
 	}
 	return verbs, previewErr, planErr, err
