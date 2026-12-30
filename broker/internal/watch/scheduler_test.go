@@ -855,6 +855,235 @@ func TestSharedBudgetStarvesAsShared(t *testing.T) {
 	}
 }
 
+// TestPollBudgetStatusHoldsStill: a source waiting for its poll budget is degraded only when its events would come later
+// than its cap, and then until its polls are on time again: the status doesn't turn with every poll. Two connections
+// share one budget of a request every 4 seconds and their sources have a cap of 30 s, so n sources are each polled
+// every 4n seconds.
+func TestPollBudgetStatusHoldsStill(t *testing.T) {
+	const window = 2 * time.Minute
+	slow := func(h *harness) {
+		var err error
+		if h.ms, err = state.NewManifests([]state.ManifestSource{{JSON: manifestJSON(h.t, func(m map[string]any) {
+			m["rate_groups"].(map[string]any)["rest"].(map[string]any)["rps"] = 0.5
+		})}}); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+	fill := func(h *harness, n int) (recs []brokerlocal.SourceRecord) {
+		for i := range n {
+			r := h.messageSource(h.conA, fmt.Sprintf("c%d", i))
+			if i%2 == 1 {
+				r = sourceOfB(h.messageSource(h.conB, fmt.Sprintf("c%d", i)))
+			}
+			r.Cadence.MaxS = 22
+			expectApplied(t, h.source(r))
+			recs = append(recs, r)
+		}
+		h.sch.ShareBudget(h.conA, "sample\x00A0APP")
+		h.sch.ShareBudget(h.conB, "sample\x00A0APP")
+		h.advance(2*window, time.Second) // the burst is used up, and the delay of joining the shared budget is over
+		return recs
+	}
+	// hold fails unless every source keeps the state want through the window.
+	hold := func(t *testing.T, h *harness, want string) {
+		t.Helper()
+		for moved := time.Duration(0); moved < window; moved += time.Second {
+			h.advance(time.Second, time.Second)
+			for _, v := range h.sch.SourceViews() {
+				if v.State != want {
+					t.Fatalf("after %v a source is %s (%s), want %s throughout", moved, v.State, v.Reason, want)
+				}
+			}
+		}
+	}
+
+	t.Run("past the cadence, within the cap", func(t *testing.T) {
+		h := newHarness(t, slow)
+		fill(h, 7)
+		hold(t, h, watch.StateOK)
+	})
+	t.Run("past the cap", func(t *testing.T) {
+		h := newHarness(t, slow)
+		recs := fill(h, 10)
+		hold(t, h, watch.StateDegraded)
+		// Fewer watches: the rest are polled on time, and say so.
+		for _, r := range recs[5:] {
+			r.Exp = 0
+			expectApplied(t, h.source(r))
+		}
+		h.advance(window, time.Second)
+		hold(t, h, watch.StateOK)
+	})
+	t.Run("a looser cap", func(t *testing.T) {
+		h := newHarness(t, slow)
+		recs := fill(h, 10)
+		for _, r := range recs {
+			r.CapS, r.Cadence.MaxS = 90, 60
+			expectApplied(t, h.source(r))
+		}
+		h.advance(90*time.Second, time.Second) // one poll of each
+		hold(t, h, watch.StateOK)
+	})
+	t.Run("over the cap across a restart", func(t *testing.T) {
+		h := newHarness(t, slow)
+		recs := fill(h, 10)
+		restart := func() {
+			h.restart()
+			h.sch.ShareBudget(h.conA, "sample\x00A0APP")
+			h.sch.ShareBudget(h.conB, "sample\x00A0APP")
+		}
+		_, _, sts := h.gw.received()
+		restart()
+		hold(t, h, watch.StateDegraded)
+		_, _, after := h.gw.received()
+		if len(after) < len(sts)+len(recs) {
+			t.Fatalf("%d states announced after the restart, want at least %d", len(after)-len(sts), len(recs))
+		}
+		for _, st := range after[len(sts):] {
+			if st.GetState() != watch.StateDegraded || st.GetReason() != watch.ReasonPollBudgetShared || st.GetExpectedLatencyS() <= 30 {
+				t.Fatalf("announced after the restart: %v", st)
+			}
+		}
+		// Now on time, with a restart after each second poll: the polls of every run count.
+		for _, r := range recs[2:] {
+			r.Exp = 0
+			expectApplied(t, h.source(r))
+		}
+		restart()
+		h.advance(25*time.Second, time.Second)
+		for _, v := range h.sch.SourceViews() {
+			if v.State != watch.StateDegraded {
+				t.Fatalf("a source is %s after one poll on time", v.State)
+			}
+		}
+		for range 3 {
+			restart()
+			h.advance(25*time.Second, time.Second)
+		}
+		hold(t, h, watch.StateOK)
+	})
+	t.Run("within the cap across a restart", func(t *testing.T) {
+		h := newHarness(t, slow)
+		fill(h, 7)
+		h.stop()
+		h.clk.Advance(time.Hour) // the time the broker was off is no wait for the budget
+		h.open()
+		h.start()
+		hold(t, h, watch.StateOK)
+	})
+	t.Run("a reconcile poll beside a working stream", func(t *testing.T) {
+		h := newHarness(t, slow)
+		recs := fill(h, 7)
+		for _, r := range recs[:2] {
+			h.sch.StreamState(r.ID, true)
+		}
+		for range 4 { // the streamed sources are polled every 5 minutes, and wait for the budget then
+			hold(t, h, watch.StateOK)
+		}
+		// The stream delivered until it went down: the time since the last reconcile poll is no lateness.
+		for _, r := range recs[:2] {
+			h.sch.StreamState(r.ID, false)
+		}
+		hold(t, h, watch.StateOK)
+	})
+}
+
+// TestBlockedPollIsLate: a source whose poll can't start, because another poll holds its connection or the limit on
+// parallel polls, is degraded once its cap is missed, not when the poll runs at last, and is ok after three polls on time.
+func TestBlockedPollIsLate(t *testing.T) {
+	state := func(h *harness, id string) string {
+		st, _ := h.sch.Status(id)
+		return st.State + " " + st.Reason
+	}
+	for _, tc := range []struct {
+		name     string
+		maxPolls int
+		others   bool // the other connection's source is held up too
+	}{
+		{"busy connection", 0, false},
+		{"limit on parallel polls", 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, func(h *harness) { h.maxPolls = tc.maxPolls })
+			held, sibling := h.messageSource(h.conA, "c1"), h.messageSource(h.conA, "c2")
+			other := sourceOfB(h.messageSource(h.conB, "c3"))
+			ids := []string{sibling.ID, held.ID}
+			if tc.others {
+				ids = append(ids, other.ID)
+			}
+			for _, r := range []brokerlocal.SourceRecord{held, sibling, other} {
+				expectApplied(t, h.source(r))
+			}
+			h.advance(time.Minute, time.Second)
+			hold := heldPoll(t, h, "/api/channels/c1/messages")
+			h.svc.mu.Lock()
+			h.svc.hold = nil // only the answers already waiting are held
+			h.svc.mu.Unlock()
+			for range 24 {
+				h.clk.Advance(5 * time.Second)
+				time.Sleep(5 * time.Millisecond)
+			}
+			want := "degraded " + watch.ReasonPollLate
+			for i := range ids {
+				deadline := time.Now().Add(5 * time.Second)
+				for state(h, ids[i]) != want {
+					if time.Now().After(deadline) {
+						t.Fatalf("source %d is %q two minutes into a held poll, want %q", i, state(h, ids[i]), want)
+					}
+					time.Sleep(time.Millisecond)
+				}
+			}
+			close(hold)
+			h.settle()
+			// The held poll and the late ones are done: each source needs three polls on time after them.
+			paths := map[string]string{held.ID: "/api/channels/c1/messages", sibling.ID: "/api/channels/c2/messages",
+				other.ID: "/api/channels/c3/messages"}
+			done := map[string]int{}
+			for _, id := range ids {
+				if got := state(h, id); got != want {
+					t.Fatalf("%s is %q after its late poll", paths[id], got)
+				}
+				done[id] = len(pathReqs(h, paths[id]))
+			}
+			for range 120 {
+				h.advance(time.Second, time.Second)
+				for _, id := range ids {
+					if n := len(pathReqs(h, paths[id])) - done[id]; state(h, id) == "ok " && n < 3 {
+						t.Fatalf("%s is ok %d polls after its late poll", paths[id], n)
+					}
+				}
+			}
+			for _, id := range ids {
+				if got := state(h, id); got != "ok " {
+					t.Fatalf("%s is %q after polls on time", paths[id], got)
+				}
+			}
+		})
+	}
+}
+
+// A new source whose first poll can't start is late once its cap has passed since it was added.
+func TestBlockedFirstPollIsLate(t *testing.T) {
+	h := newHarness(t, func(h *harness) { h.maxPolls = 1 })
+	expectApplied(t, h.source(h.messageSource(h.conA, "c1")))
+	heldPoll(t, h, "/api/channels/c1/messages")
+	fresh := sourceOfB(h.messageSource(h.conB, "c2"))
+	if o := h.apply(fresh); o.GetStatus() != brokerlocal.OutcomeApplied {
+		t.Fatalf("source %s %s", o.GetStatus(), o.GetCode())
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if st, _ := h.sch.Status(fresh.ID); st.State == watch.StateDegraded && st.Reason == watch.ReasonPollLate {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a source whose first poll never started is ok")
+		}
+		h.clk.Advance(time.Second)
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // TestBudgetShareReports: a connection with sources on a budget of its own says so ("") once a session, so a gateway
 // drops a share it kept from an earlier session; one that starts sharing reports the key, and one that leaves its
 // app reports "" again.

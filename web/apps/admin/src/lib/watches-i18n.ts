@@ -69,6 +69,7 @@ const en = {
     backoff: "backing off after errors",
     poll_budget: "the connection's poll budget is used up",
     poll_budget_shared: "the poll budget this connection shares with the other connections of its app is used up",
+    poll_late: "its polls start late or take too long, because other polls or unconfirmed events hold them up",
     unauthorized: "the service refused the credential",
     forbidden: "the service refused access",
     status: "the service answered with an error",

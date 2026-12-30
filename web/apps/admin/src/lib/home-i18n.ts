@@ -75,6 +75,7 @@ const en = {
     /** What a source's reason code means (tunnel.proto SourceStatus.reason). */
     reasons: {
       poll_budget: "over its share of the connection's poll budget",
+      poll_late: "its polls start late or take too long",
       retry_after: "the service asked it to slow down",
       backoff: "backing off after errors",
       poll_interval: "polling less often than asked",
