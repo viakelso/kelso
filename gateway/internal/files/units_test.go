@@ -14,24 +14,25 @@ import (
 	"unicode/utf8"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/files"
 )
 
 func TestBudget(t *testing.T) {
 	b := files.NewBudget(100)
-	rel, err := b.Reserve(60)
+	rel, err := b.Reserve("wsp_1", 60)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Doesn't fit now: rate_limited with a retry.
-	_, err = b.Reserve(50)
+	_, err = b.Reserve("wsp_1", 50)
 	var ke *kelso.Error
 	if !errors.As(err, &ke) || ke.Code != problem.RateLimited || ke.RetryAfter != files.BudgetRetryAfter {
 		t.Fatalf("over the budget now: %v", err)
 	}
 	// Never fits: file_too_large.
-	if _, err := b.Reserve(101); kelso.CodeOf(err) != problem.FileTooLarge {
+	if _, err := b.Reserve("wsp_1", 101); kelso.CodeOf(err) != problem.FileTooLarge {
 		t.Fatalf("over the whole budget: %v", err)
 	}
 	rel()
@@ -39,11 +40,53 @@ func TestBudget(t *testing.T) {
 	if b.Used() != 0 {
 		t.Fatalf("used %d after release", b.Used())
 	}
-	if _, err := b.Reserve(100); err != nil {
+	if _, err := b.Reserve("wsp_1", 100); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Reserve(-1); err == nil {
+	if _, err := b.Reserve("wsp_1", -1); err == nil {
 		t.Fatal("negative reservation accepted")
+	}
+}
+
+// Clients of one workspace that never take their files don't stop another workspace's: alone a workspace has the whole
+// budget, and once it is spent each has its part.
+func TestBudgetHasFairParts(t *testing.T) {
+	const file = 10
+	b := files.NewBudget(10 * file)
+	for i := range 10 {
+		if _, err := b.Reserve("wsp_a", file); err != nil {
+			t.Fatalf("file %d of a workspace alone: %v", i, err)
+		}
+	}
+	refused := func(wsp core.WorkspaceID) {
+		t.Helper()
+		if _, err := b.Reserve(wsp, file); kelso.CodeOf(err) != problem.RateLimited {
+			t.Fatalf("%s is over its part: %v", wsp, err)
+		}
+	}
+	refused("wsp_a")
+	var give []func()
+	for i := range 5 {
+		rel, err := b.Reserve("wsp_b", file)
+		if err != nil {
+			t.Fatalf("file %d of the second workspace: %v", i, err)
+		}
+		give = append(give, rel)
+	}
+	refused("wsp_b")
+	// A file larger than a part still gets through for a workspace that holds nothing, one at a time.
+	rel, err := b.Reserve("wsp_c", 9*file)
+	if err != nil {
+		t.Fatalf("the first file of a third workspace: %v", err)
+	}
+	refused("wsp_c")
+	rel()
+	for _, g := range give {
+		g()
+	}
+	refused("wsp_a")
+	if b.Used() != 10*file {
+		t.Fatalf("%d bytes held", b.Used())
 	}
 }
 
@@ -55,7 +98,7 @@ func TestBudgetConcurrent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range 100 {
-				if rel, err := b.Reserve(30); err == nil {
+				if rel, err := b.Reserve("wsp_1", 30); err == nil {
 					if u := b.Used(); u > 1000 {
 						t.Errorf("used %d over the limit", u)
 					}

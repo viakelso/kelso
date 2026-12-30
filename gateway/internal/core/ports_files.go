@@ -117,10 +117,11 @@ type FileSniffer interface {
 	Class(declared string, head []byte) (safeType string, class FileClass, textLike bool)
 }
 
-// FileBudget is the gateway's memory budget for screened text files and inline content: Reserve takes n bytes or
-// fails with file_too_large (never blocks); release returns them and is idempotent.
+// FileBudget is the gateway's memory budget for screened text files and inline content: Reserve takes n bytes for
+// a file of wsp, or fails with file_too_large, or with rate_limited while wsp has its part (never blocks); release returns
+// them and is idempotent.
 type FileBudget interface {
-	Reserve(n int64) (release func(), err error)
+	Reserve(wsp WorkspaceID, n int64) (release func(), err error)
 }
 
 // FileSource is the file step's bytes as the broker streams them: Read returns them in order (at most

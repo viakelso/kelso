@@ -70,6 +70,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/reqbody"
 	"viakelso.com/kelso/gateway/internal/routes"
 	"viakelso.com/kelso/gateway/internal/routing"
+	"viakelso.com/kelso/gateway/internal/stall"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/system"
 	"viakelso.com/kelso/gateway/internal/taint"
@@ -926,9 +927,9 @@ func (g *gateway) tunnelServer(l requestLimits) *http.Server {
 }
 
 // server is an http.Server for h, which the request body guard wraps whole: every request a server takes is under the
-// request limits, also one its mux or net/http answers itself.
+// request limits, also one its mux or net/http answers itself. A client that doesn't take its response loses it.
 func (g *gateway) server(h http.Handler, l requestLimits) *http.Server {
-	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
 		// The deadline of a body net/http reads without calling h: it answers an Expect header it doesn't know itself.
 		// The guard takes over for every request that reaches h.
 		ReadTimeout:    g.bodies.Timeout(),
@@ -936,6 +937,8 @@ func (g *gateway) server(h http.Handler, l requestLimits) *http.Server {
 		// net/http's own answer to "OPTIONS *" reads the body outside h, so without the guard's deadline.
 		DisableGeneralOptionsHandler: true,
 		ErrorLog:                     slog.NewLogLogger(g.log.Handler(), slog.LevelWarn)}
+	stall.Limit(srv, stall.DefaultAfter)
+	return srv
 }
 
 // serve runs the listener and the background work until ctx ends.

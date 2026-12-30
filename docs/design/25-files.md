@@ -378,7 +378,9 @@ sequenceDiagram
   most `max(1, concurrency − 1)` at once (so one slot always remains for calls), at most 2 per chain root, and at
   most half the broker's `max_inflight`. A stream below 16 KiB/s averaged over 30 s, or without credit for 60 s, is
   aborted (`stalled`); the total is bounded at 10 minutes. The gateway bounds its own memory: a global budget
-  (default 64 MiB) for text screening buffers and MCP blobs, and `rate_limited` with `retry_after` when it is spent.
+  (default 64 MiB) for text screening buffers and MCP blobs, and `rate_limited` with `retry_after` when it is spent. Several
+  workspaces have fair parts of it, and a client that takes less than 16 KiB in 60 s loses its download
+  ([16](16-operations.md#fair-parts-of-several-workspaces)).
 - **Cap.** The broker counts bytes (decoded bytes are counted by the gateway for `json_base64`) and stops at the cap:
   it closes the upstream and ends with `ExecTrailer{status: refused, refusal: response_too_large}`.
 - **Leak scan while streaming.** The scanner keeps the last `L − 1` bytes of each chunk back, where `L` is the

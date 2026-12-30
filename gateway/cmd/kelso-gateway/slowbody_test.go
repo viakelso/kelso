@@ -17,6 +17,7 @@ import (
 
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/gateway/internal/reqbody"
+	"viakelso.com/kelso/gateway/internal/stall"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 )
 
@@ -125,6 +126,22 @@ func heldOpen(addr, request string) error {
 		return errors.New("the connection is still open after " + patience.String() + "; the answer so far: " + line)
 	}
 	return nil
+}
+
+// Both servers leave a client that takes nothing of its response, over HTTP/1.1 and HTTP/2; the limit itself is tested in
+// internal/stall.
+func TestEveryServerHasTheLimitOnResponses(t *testing.T) {
+	bodies, err := reqbody.New(reqbody.Limits{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := http.NotFoundHandler()
+	g := &gateway{log: slog.New(slog.DiscardHandler), bodies: bodies, handler: h, tunnelHandler: h}
+	for name, srv := range map[string]*http.Server{"api": g.apiServer(requestLimits{}), "tunnel": g.tunnelServer(requestLimits{})} {
+		if srv.WriteTimeout != stall.DefaultAfter || srv.HTTP2 == nil || srv.HTTP2.WriteByteTimeout != stall.DefaultAfter {
+			t.Errorf("%s: %s %+v", name, srv.WriteTimeout, srv.HTTP2)
+		}
+	}
 }
 
 // The body timeout doesn't end a request whose body has arrived or that has none: a long poll or a stream of events goes

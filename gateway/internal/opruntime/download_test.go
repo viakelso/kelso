@@ -857,9 +857,23 @@ func TestDownloadGateHidesDownloads(t *testing.T) {
 	}
 }
 
+// An empty text file is delivered inline like any other, also as the first file of a gateway: it reserves no memory, and has
+// none to give back.
+func TestDownloadInlineEmpty(t *testing.T) {
+	e := newDLEnv(t, dlOpts{})
+	e.info.Size, e.streams.body = 0, []byte{}
+	out, err := e.call(t, context.Background(), dlInput("inline"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Content.Deliver != kit.DeliverInline || out.Content.Text != "" || e.streams.sent() != 1 || e.budget.Used() != 0 {
+		t.Fatalf("%+v after %d fetches, %d bytes held", out.Content, e.streams.sent(), e.budget.Used())
+	}
+}
+
 func TestDownloadMemoryBudget(t *testing.T) {
 	e := newDLEnv(t, dlOpts{budget: 8})
-	rel, err := e.budget.Reserve(6)
+	rel, err := e.budget.Reserve("wsp_t", 6)
 	if err != nil {
 		t.Fatal(err)
 	}

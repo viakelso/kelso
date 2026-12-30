@@ -476,7 +476,7 @@ func (c *runCtx) inline(fr *fileRequest, meta kit.FileMeta, bind map[string]stri
 		return &kit.Delivery{Result: res}, nil
 	}
 	size := inlineSize(meta)
-	release, err := f.Budget.Reserve(size)
+	release, err := f.Budget.Reserve(c.call.Descriptor.Workspace, size)
 	if err != nil {
 		return nil, err
 	}

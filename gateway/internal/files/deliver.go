@@ -209,7 +209,7 @@ func (dl *Deliverer) prepare(ctx context.Context, d core.FileDelivery, limit int
 		return pl, func() {}, nil
 	}
 	// One byte more than the buffer: readUpTo's probe for the end of the transfer.
-	release, err := dl.cfg.Budget.Reserve(want + 1)
+	release, err := dl.cfg.Budget.Reserve(d.Workspace, want+1)
 	if err != nil {
 		return nil, nil, err
 	}
