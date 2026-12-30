@@ -1,6 +1,6 @@
-// Package pool has the cases that every gateway must pass towards a broker pool (cases.go), and a fake gateway that passes
-// them (this file). The pool process is tested against the fake, and the gateway with the cases. So neither is tested only
-// against what its author thinks of the other.
+// Package pool has the cases that every gateway must pass towards a broker pool (cases.go) and those that every pool must
+// pass towards a gateway (pool_cases.go), with a fake of each side that passes its own (this file and fake_pool.go). So
+// neither side is tested only against what its author thinks of the other.
 //
 // It is test support: throwaway keys, nothing durable, never part of a build.
 package pool
@@ -15,6 +15,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base32"
 	"errors"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/gen/kelso/broker/v1/brokerv1connect"
@@ -43,7 +45,8 @@ type Fake struct {
 	serial int64
 	tokens map[string]*token
 	epoch  uint64
-	link   *link // the pool's present connection
+	link   *link   // the pool's present connection
+	script *script // a case plays the gateway's part (pool_cases.go), nil otherwise
 	stores map[string]*fakeStore
 }
 
@@ -63,7 +66,23 @@ type link struct {
 	nonce []byte
 	pool  string
 	end   context.CancelCauseFunc
-	out   chan *brokerv1.PoolGatewayFrame
+	heard poolwire.Collector // one for the connection, whichever store speaks
+	queue []*brokerv1.PoolGatewayFrame
+	size  int
+	wake  chan struct{}
+}
+
+// put queues a frame, or ends the connection when too much waits: a frame that is dropped alone could be an order.
+func (l *link) put(fr *brokerv1.PoolGatewayFrame) {
+	if l.size += proto.Size(fr); l.size > poolwire.MaxQueue {
+		l.end(errors.New("the pool doesn't read"))
+		return
+	}
+	l.queue = append(l.queue, fr)
+	select {
+	case l.wake <- struct{}{}:
+	default:
+	}
 }
 
 type fakeStore struct {
@@ -72,7 +91,6 @@ type fakeStore struct {
 	offer          *brokerv1.StoreOffer // the first one
 	highest        uint64
 	orders         map[[2]string]uint64
-	heard          poolwire.Collector
 	word           []byte // the digest sent in this epoch
 	permit         []byte
 	permitEpoch    uint64
@@ -86,7 +104,7 @@ func Start(t testing.TB) *Fake {
 	f.newCA("pool")
 	f.newCA("broker")
 	mux := http.NewServeMux()
-	path, h := brokerv1connect.NewPoolHandler(&poolService{f: f})
+	path, h := brokerv1connect.NewPoolHandler(&poolService{f: f}, connect.WithReadMaxBytes(poolwire.MaxFrame))
 	mux.Handle(path, withPeer(h))
 	path, h = brokerv1connect.NewTunnelHandler(&tunnelService{f: f})
 	mux.Handle(path, withPeer(h))
@@ -110,7 +128,7 @@ func Start(t testing.TB) *Fake {
 func (f *Fake) Target() Target {
 	roots := x509.NewCertPool()
 	roots.AddCert(f.srv.Certificate())
-	return Target{URL: f.srv.URL, RootCAs: roots, Token: f.Token, Approve: f.Approve, Want: f.Want, Order: f.Order, Remove: f.Remove}
+	return Target{URL: f.srv.URL, RootCAs: roots, Token: f.Token, Approve: f.Approve, Want: f.Want, Order: f.Order, Remove: f.Remove, Restart: f.Restart}
 }
 
 func newID(prefix string) string {
@@ -174,26 +192,65 @@ func (f *Fake) Want(_ testing.TB, managed bool) (workspace, app string) {
 }
 
 // Order destroys a slot's sign-ins up to a number. It also counts as seen, as a sign-in the gateway began would.
-func (f *Fake) Order(_ testing.TB, workspace, con, slot string, upTo uint64) {
+func (f *Fake) Order(_ testing.TB, workspace, con, slot string, upTo uint64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	s := f.stores[workspace]
-	s.highest = max(s.highest, upTo)
+	return f.stores[workspace].learn(poolwire.List{Highest: upTo, Retired: []poolwire.Retirement{{Connection: con, Slot: slot, UpTo: upTo}}})
+}
+
+// learn adds what somebody ordered or the store said, all of it or nothing.
+func (s *fakeStore) learn(l poolwire.List) error {
+	orders := maps.Clone(s.orders)
 	if s.app != "" {
-		k := [2]string{con, slot}
-		s.orders[k] = max(s.orders[k], upTo)
+		for _, r := range l.Retired {
+			k := [2]string{r.Connection, r.Slot}
+			orders[k] = max(orders[k], r.UpTo)
+		}
 	}
+	next := fakeStore{highest: max(s.highest, l.Highest), orders: orders}
+	if err := next.known().Check(); err != nil {
+		return err
+	}
+	s.highest, s.orders = next.highest, next.orders
+	return nil
+}
+
+// known is the word that the store has to hear now.
+func (s *fakeStore) known() poolwire.List {
+	l := poolwire.List{Highest: s.highest}
+	for k, n := range s.orders {
+		l.Retired = append(l.Retired, poolwire.Retirement{Connection: k[0], Slot: k[1], UpTo: n})
+	}
+	return l
 }
 
 // Remove orders the store of a managed workspace removed.
-func (f *Fake) Remove(_ testing.TB, workspace string) {
+func (f *Fake) Remove(_ testing.TB, workspace string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s := f.stores[workspace]
+	if s.app == "" {
+		return errors.New("an ordinary workspace's store is its host's")
+	}
 	s.removing, s.permit = true, nil
 	if s.offer != nil {
 		f.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Remove{Remove: &brokerv1.RemoveStore{Store: s.offer.GetStore()}}})
 	}
+	return nil
+}
+
+// Restart is a crash and a new start: what the gateway hadn't stored is gone.
+func (f *Fake) Restart(testing.TB) Target {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.link != nil {
+		f.link.end(errors.New("the gateway stops"))
+		f.link = nil
+	}
+	for _, s := range f.stores {
+		s.word = nil
+	}
+	return f.Target()
 }
 
 func enrol(s *fakeStore) *brokerv1.PoolGatewayFrame {
@@ -206,11 +263,7 @@ func (f *Fake) send(fr *brokerv1.PoolGatewayFrame) {
 		return
 	}
 	fr.Epoch = f.link.epoch
-	select {
-	case f.link.out <- fr:
-	default:
-		f.link.end(errors.New("the pool doesn't read"))
-	}
+	f.link.put(fr)
 }
 
 func (f *Fake) refuse(ref *brokerv1.StoreRef, code brokerv1.StoreRefusal_Code) {
@@ -303,7 +356,7 @@ func (s *poolService) Connect(ctx context.Context, stream *connect.BidiStream[br
 	}
 	ctx, end := context.WithCancelCause(ctx)
 	defer end(nil)
-	l := &link{nonce: make([]byte, poolwire.NonceSize), pool: id, end: end, out: make(chan *brokerv1.PoolGatewayFrame, 1024)}
+	l := &link{nonce: make([]byte, poolwire.NonceSize), pool: id, end: end, wake: make(chan struct{}, 1)}
 	_, _ = rand.Read(l.nonce)
 	f.mu.Lock()
 	if f.link != nil {
@@ -312,18 +365,31 @@ func (s *poolService) Connect(ctx context.Context, stream *connect.BidiStream[br
 	f.epoch++
 	l.epoch = f.epoch
 	f.link = l
+	if f.script != nil {
+		f.script.connected(l, first.GetHello())
+		f.mu.Unlock()
+		return f.serve(ctx, l, stream, end)
+	}
 	f.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Welcome{Welcome: &brokerv1.PoolWelcome{
 		Protocol: poolwire.Protocol, Nonce: l.nonce}}})
 	for _, st := range f.stores {
-		st.word, st.heard = nil, poolwire.Collector{}
+		st.word = nil
 		if st.offer == nil && !st.removing {
 			f.send(enrol(st))
 		}
 	}
 	f.mu.Unlock()
+	return f.serve(ctx, l, stream, end)
+}
+
+// serve moves the frames of a connection until it ends.
+func (f *Fake) serve(ctx context.Context, l *link, stream *connect.BidiStream[brokerv1.PoolFrame, brokerv1.PoolGatewayFrame], end context.CancelCauseFunc) error {
 	defer func() {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.script != nil {
+			f.script.gone(l)
+		}
 		if f.link == l {
 			f.link = nil
 		}
@@ -340,9 +406,18 @@ func (s *poolService) Connect(ctx context.Context, stream *connect.BidiStream[br
 	}()
 	for {
 		select {
-		case fr := <-l.out:
-			if err := stream.Send(fr); err != nil {
-				return err
+		case <-l.wake:
+			f.mu.Lock()
+			frames := l.queue
+			l.queue = nil
+			f.mu.Unlock()
+			for _, fr := range frames {
+				if err := stream.Send(fr); err != nil {
+					return err
+				}
+				f.mu.Lock()
+				l.size -= proto.Size(fr)
+				f.mu.Unlock()
 			}
 		case <-ctx.Done():
 			return connect.NewError(connect.CodeAborted, context.Cause(ctx))
@@ -353,6 +428,10 @@ func (s *poolService) Connect(ctx context.Context, stream *connect.BidiStream[br
 func (f *Fake) receive(l *link, fr *brokerv1.PoolFrame) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.script != nil {
+		f.script.heard(l, fr)
+		return
+	}
 	if f.link != l || fr.GetEpoch() != l.epoch {
 		return
 	}
@@ -361,7 +440,7 @@ func (f *Fake) receive(l *link, fr *brokerv1.PoolFrame) {
 		f.offered(l, m.Offer)
 	case *brokerv1.PoolFrame_Standing:
 		if s := f.bound(l, m.Standing.GetStore()); s != nil {
-			f.standing(s, m.Standing)
+			f.standing(l, s, m.Standing)
 		}
 	case *brokerv1.PoolFrame_CaughtUp:
 		if s := f.bound(l, m.CaughtUp.GetStore()); s != nil {
@@ -427,30 +506,27 @@ func (f *Fake) bound(l *link, ref *brokerv1.StoreRef) *fakeStore {
 	return nil
 }
 
-func (f *Fake) standing(s *fakeStore, m *brokerv1.StoreStanding) {
-	l, err := s.heard.Add(m.GetHighest(), fromWire(m.GetRetired()), m.GetPart(), m.GetParts())
-	if err != nil {
+func (f *Fake) standing(link *link, s *fakeStore, m *brokerv1.StoreStanding) {
+	l, err := link.heard.Add(m.GetStore().GetEnrolmentId(), m.GetHighest(), fromWire(m.GetRetired()), m.GetPart(), m.GetParts())
+	if err == nil && l != nil {
+		err = s.learn(*l)
+	}
+	switch {
+	case errors.Is(err, poolwire.ErrTooMuch):
+		f.refuse(m.GetStore(), brokerv1.StoreRefusal_CODE_TOO_MUCH)
+	case err != nil:
 		f.refuse(m.GetStore(), brokerv1.StoreRefusal_CODE_INVALID)
-		return
+	case l != nil:
+		f.sendWord(s)
 	}
-	if l == nil {
-		return
-	}
-	s.highest = max(s.highest, l.Highest)
-	word := poolwire.List{Highest: s.highest}
-	if s.app != "" {
-		for _, r := range l.Retired {
-			k := [2]string{r.Connection, r.Slot}
-			s.orders[k] = max(s.orders[k], r.UpTo)
-		}
-		for k, n := range s.orders {
-			word.Retired = append(word.Retired, poolwire.Retirement{Connection: k[0], Slot: k[1], UpTo: n})
-		}
-	}
+}
+
+func (f *Fake) sendWord(s *fakeStore) {
+	word := s.known()
 	s.word = word.Digest()
 	parts := word.Parts()
 	for i, p := range parts {
-		f.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Word{Word: &brokerv1.StoreWord{Store: m.GetStore(),
+		f.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Word{Word: &brokerv1.StoreWord{Store: s.offer.GetStore(),
 			Highest: word.Highest, Orders: toWire(p), Part: uint32(i), Parts: uint32(len(parts)), Digest: s.word}}}) //nolint:gosec // G115: few parts
 	}
 }
@@ -458,6 +534,11 @@ func (f *Fake) standing(s *fakeStore, m *brokerv1.StoreStanding) {
 func (f *Fake) caughtUp(l *link, s *fakeStore, m *brokerv1.StoreCaughtUp) {
 	if s.word == nil || !bytes.Equal(m.GetDigest(), s.word) {
 		f.refuse(m.GetStore(), brokerv1.StoreRefusal_CODE_INVALID)
+		return
+	}
+	// Under the same lock as every order. One that came since the word would otherwise be in no word and in no tunnel.
+	if !bytes.Equal(s.known().Digest(), s.word) {
+		f.sendWord(s)
 		return
 	}
 	if s.permit == nil || s.permitEpoch != l.epoch {
@@ -528,6 +609,9 @@ func (s *tunnelService) Connect(ctx context.Context, stream *connect.BidiStream[
 		return err
 	}
 	h := first.GetHello()
+	if s.f.script != nil {
+		return s.f.script.tunnel(ctx, ca, h, stream)
+	}
 	if h == nil || h.GetBrokerId() != id || !s.f.admits(ca, id, h.GetPoolPermit()) {
 		return denied("tunnel")
 	}

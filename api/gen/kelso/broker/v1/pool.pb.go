@@ -12,6 +12,10 @@
 // store's certificate for Tunnel only.
 //
 // Nothing here names a path, a key or an OAuth client: the pool's host decides those.
+//
+// Both sides refuse a frame over 512 KiB before they decode it, compressed or not, and with fields they don't know counted.
+// pkg/poolwire has this and every other limit and form: of ids, of fields, of a list in parts, and of what is kept for a
+// store. When something is full it is refused or waits. An order to destroy is never dropped.
 
 package brokerv1
 
@@ -48,12 +52,18 @@ const (
 	StoreRefusal_CODE_POOL_FULL StoreRefusal_Code = 6
 	// The pool: an order to destroy or remove, but the workspace is an ordinary one.
 	StoreRefusal_CODE_ORDINARY StoreRefusal_Code = 7
-	// The pool: the key backend doesn't have the store's key. Its host has to decide.
+	// The pool: the store and the keys in its key backend don't belong together. Its host has to decide.
 	StoreRefusal_CODE_KEY_UNKNOWN StoreRefusal_Code = 8
 	// The word was incomplete, or its digest or numbers were wrong. Nothing of it was carried out.
 	StoreRefusal_CODE_INVALID StoreRefusal_Code = 9
 	// It couldn't be carried out now. It can be sent again.
 	StoreRefusal_CODE_UNAVAILABLE StoreRefusal_Code = 10
+	// The pool: the store's file is missing or damaged. It stays held, and nothing in it or of its keys was changed. Its host
+	// reads the reason and has to repair it.
+	StoreRefusal_CODE_DAMAGED StoreRefusal_Code = 11
+	// The list, or what would then be kept for the store, is over the limit. Nothing of it was carried out or counted as
+	// heard, and the store stays held.
+	StoreRefusal_CODE_TOO_MUCH StoreRefusal_Code = 12
 )
 
 // Enum value maps for StoreRefusal_Code.
@@ -70,6 +80,8 @@ var (
 		8:  "CODE_KEY_UNKNOWN",
 		9:  "CODE_INVALID",
 		10: "CODE_UNAVAILABLE",
+		11: "CODE_DAMAGED",
+		12: "CODE_TOO_MUCH",
 	}
 	StoreRefusal_Code_value = map[string]int32{
 		"CODE_UNSPECIFIED":   0,
@@ -83,6 +95,8 @@ var (
 		"CODE_KEY_UNKNOWN":   8,
 		"CODE_INVALID":       9,
 		"CODE_UNAVAILABLE":   10,
+		"CODE_DAMAGED":       11,
+		"CODE_TOO_MUCH":      12,
 	}
 )
 
@@ -912,7 +926,7 @@ type StoreStanding struct {
 	Store   *StoreRef              `protobuf:"bytes,1,opt,name=store,proto3" json:"store,omitempty"`
 	Highest uint64                 `protobuf:"varint,2,opt,name=highest,proto3" json:"highest,omitempty"` // the newest number of a sign-in
 	Retired []*Retirement          `protobuf:"bytes,3,rep,name=retired,proto3" json:"retired,omitempty"`
-	// The digest of a StoreWord is over all its parts, and so is that of a standing. More than one frame holds go in parts.
+	// More than one frame holds go in parts, which follow each other without another list's parts between them.
 	Part          uint32 `protobuf:"varint,4,opt,name=part,proto3" json:"part,omitempty"`   // from 0
 	Parts         uint32 `protobuf:"varint,5,opt,name=parts,proto3" json:"parts,omitempty"` // at least 1
 	unknownFields protoimpl.UnknownFields
@@ -985,6 +999,10 @@ func (x *StoreStanding) GetParts() uint32 {
 }
 
 // StoreWord is what the gateway knows: its highest number and every order of the workspace, confirmed or not.
+//
+// An order that is recorded before the permit is given is part of the word: if anything changed since the word was sent, the
+// gateway answers StoreCaughtUp with a new word instead of a permit, and the store catches up again. An order recorded after
+// the permit goes over the store's tunnel.
 type StoreWord struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Store   *StoreRef              `protobuf:"bytes,1,opt,name=store,proto3" json:"store,omitempty"`
@@ -1403,10 +1421,10 @@ const file_kelso_broker_v1_pool_proto_rawDesc = "" +
 	"\vRemoveStore\x12/\n" +
 	"\x05store\x18\x01 \x01(\v2\x19.kelso.broker.v1.StoreRefR\x05store\"?\n" +
 	"\fStoreRemoved\x12/\n" +
-	"\x05store\x18\x01 \x01(\v2\x19.kelso.broker.v1.StoreRefR\x05store\"\xe0\x02\n" +
+	"\x05store\x18\x01 \x01(\v2\x19.kelso.broker.v1.StoreRefR\x05store\"\x85\x03\n" +
 	"\fStoreRefusal\x12/\n" +
 	"\x05store\x18\x01 \x01(\v2\x19.kelso.broker.v1.StoreRefR\x05store\x126\n" +
-	"\x04code\x18\x02 \x01(\x0e2\".kelso.broker.v1.StoreRefusal.CodeR\x04code\"\xe6\x01\n" +
+	"\x04code\x18\x02 \x01(\x0e2\".kelso.broker.v1.StoreRefusal.CodeR\x04code\"\x8b\x02\n" +
 	"\x04Code\x12\x14\n" +
 	"\x10CODE_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fCODE_UNKNOWN\x10\x01\x12\x11\n" +
@@ -1419,7 +1437,9 @@ const file_kelso_broker_v1_pool_proto_rawDesc = "" +
 	"\x10CODE_KEY_UNKNOWN\x10\b\x12\x10\n" +
 	"\fCODE_INVALID\x10\t\x12\x14\n" +
 	"\x10CODE_UNAVAILABLE\x10\n" +
-	"2\xbb\x01\n" +
+	"\x12\x10\n" +
+	"\fCODE_DAMAGED\x10\v\x12\x11\n" +
+	"\rCODE_TOO_MUCH\x10\f2\xbb\x01\n" +
 	"\x04Pool\x12L\n" +
 	"\aConnect\x12\x1a.kelso.broker.v1.PoolFrame\x1a!.kelso.broker.v1.PoolGatewayFrame(\x010\x01\x12e\n" +
 	"\x10RenewCertificate\x12(.kelso.broker.v1.RenewCertificateRequest\x1a'.kelso.broker.v1.RenewCertificateResultB5Z3viakelso.com/kelso/api/gen/kelso/broker/v1;brokerv1b\x06proto3"

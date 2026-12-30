@@ -8,12 +8,16 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/gen/kelso/broker/v1/brokerv1connect"
@@ -33,9 +37,12 @@ type Target struct {
 	// Want makes a workspace whose store the pool shall hold: a managed one, or an ordinary one without an app.
 	Want func(t testing.TB, managed bool) (workspace, app string)
 	// Order destroys a slot's sign-ins up to a number. In an ordinary workspace it makes the number known and orders nothing.
-	Order func(t testing.TB, workspace, connection, slot string, upTo uint64)
-	// Remove orders a managed workspace's store removed.
-	Remove func(t testing.TB, workspace string)
+	// It is an error when no more can be kept for the workspace: then whoever asks must be told, and nothing is recorded.
+	Order func(t testing.TB, workspace, connection, slot string, upTo uint64) error
+	// Remove orders a managed workspace's store removed. It is an error for an ordinary one.
+	Remove func(t testing.TB, workspace string) error
+	// Restart stops the gateway, as a crash would, and starts it again on what it had stored.
+	Restart func(t testing.TB) Target
 }
 
 const (
@@ -45,7 +52,8 @@ const (
 	wait = 20 * time.Second
 )
 
-// RunGateway runs every case, each against a gateway of its own.
+// RunGateway runs the cases that test the gateway, each against one of its own. The suite plays the pool, also a pool that
+// is an old copy, is confused or lies. RunPool tests the other side.
 func RunGateway(t *testing.T, start func(*testing.T) Target) {
 	for name, run := range map[string]func(*testing.T, Target){
 		"a join token is for a pool or for a broker":       tokenKinds,
@@ -64,8 +72,13 @@ func RunGateway(t *testing.T, start func(*testing.T) Target) {
 		"a removed store never comes back":                 removal,
 		"a removal the gateway has forgotten still counts": forgottenRemoval,
 		"a long list travels in parts":                     longLists,
+		"an order during the catch-up is heard first":      orderMeanwhile,
+		"an ordinary store can't be removed":               ordinaryRemoval,
+		"what was stored outlives a restart":               gatewayRestarts,
+		"a frame that is too large isn't read":             largeFrames,
+		"what is kept for a store has a limit":             fullStore,
 	} {
-		t.Run(name, func(t *testing.T) { run(t, start(t)) })
+		t.Run("gateway: "+name, func(t *testing.T) { run(t, start(t)) })
 	}
 }
 
@@ -81,17 +94,23 @@ type Keys struct {
 // NewKeys makes throwaway keys.
 func NewKeys(t testing.TB) Keys {
 	t.Helper()
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	k, err := makeKeys()
 	if err != nil {
 		t.Fatal(err)
+	}
+	return k
+}
+
+func makeKeys() (Keys, error) {
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return Keys{}, err
 	}
 	k := Keys{Identity: key, Sealing: make([]byte, 32), ID: grant.BrokerID(pub)}
 	_, _ = rand.Read(k.Sealing)
 	k.SealingSig = ed25519.Sign(key, sas.SealingKeyMessage(k.Sealing))
-	if k.CSR, err = x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: k.ID}}, key); err != nil {
-		t.Fatal(err)
-	}
-	return k
+	k.CSR, err = x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: k.ID}}, key)
+	return k, err
 }
 
 func (k Keys) public() []byte { return k.Identity.Public().(ed25519.PublicKey) } //nolint:forcetypeassert // Ed25519
@@ -99,13 +118,17 @@ func (k Keys) public() []byte { return k.Identity.Public().(ed25519.PublicKey) }
 // client speaks HTTP/2 to the gateway with a certificate, or with none.
 func (tg Target) client(t testing.TB, k Keys, cert []byte) *http.Client {
 	t.Helper()
+	c := tg.httpClient(k, cert)
+	t.Cleanup(c.CloseIdleConnections)
+	return c
+}
+
+func (tg Target) httpClient(k Keys, cert []byte) *http.Client {
 	conf := &tls.Config{RootCAs: tg.RootCAs, MinVersion: tls.VersionTLS13}
 	if cert != nil {
 		conf.Certificates = []tls.Certificate{{Certificate: [][]byte{cert}, PrivateKey: k.Identity}}
 	}
-	tr := &http.Transport{TLSClientConfig: conf, ForceAttemptHTTP2: true}
-	t.Cleanup(tr.CloseIdleConnections)
-	return &http.Client{Transport: tr}
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: conf, ForceAttemptHTTP2: true}}
 }
 
 func (tg Target) register(t testing.TB, k Keys, token string, pool bool) (*brokerv1.RegisterResult, error) {
@@ -147,11 +170,11 @@ type poolConn struct {
 	nonce  []byte
 }
 
-func (tg Target) dial(t testing.TB, k Keys, cert []byte, hello *brokerv1.PoolHello) *poolConn {
+func (tg Target) dial(t testing.TB, k Keys, cert []byte, hello *brokerv1.PoolHello, opts ...connect.ClientOption) *poolConn {
 	t.Helper()
 	ctx, end := context.WithCancel(context.Background())
 	c := &poolConn{t: t, keys: k, end: end, frames: make(chan *brokerv1.PoolGatewayFrame, 4096),
-		stream: brokerv1connect.NewPoolClient(tg.client(t, k, cert), tg.URL).Connect(ctx)}
+		stream: brokerv1connect.NewPoolClient(tg.client(t, k, cert), tg.URL, opts...).Connect(ctx)}
 	t.Cleanup(end)
 	_ = c.stream.Send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Hello{Hello: hello}}) // a refusal shows when it reads
 	go func() {
@@ -171,9 +194,9 @@ func hello(k Keys) *brokerv1.PoolHello {
 	return &brokerv1.PoolHello{PoolId: k.ID, Version: "0.0.0-test", Protocol: poolwire.Protocol, Run: rand.Text()}
 }
 
-func (tg Target) connect(t testing.TB, k Keys, cert []byte) *poolConn {
+func (tg Target) connect(t testing.TB, k Keys, cert []byte, opts ...connect.ClientOption) *poolConn {
 	t.Helper()
-	c := tg.dial(t, k, cert, hello(k))
+	c := tg.dial(t, k, cert, hello(k), opts...)
 	w := next(c, (*brokerv1.PoolGatewayFrame).GetWelcome)
 	if len(c.nonce) != 0 || len(w.GetNonce()) != poolwire.NonceSize || c.epoch == 0 {
 		t.Fatalf("welcome with a nonce of %d bytes, epoch %d", len(w.GetNonce()), c.epoch)
@@ -313,7 +336,7 @@ func (c *poolConn) hear(s store) (poolwire.List, []byte) {
 		if !same(w.GetStore(), s.ref) {
 			c.t.Fatalf("a word for %v, want %v", w.GetStore(), s.ref)
 		}
-		l, err := col.Add(w.GetHighest(), fromWire(w.GetOrders()), w.GetPart(), w.GetParts())
+		l, err := col.Add(w.GetStore().GetEnrolmentId(), w.GetHighest(), fromWire(w.GetOrders()), w.GetPart(), w.GetParts())
 		if err != nil {
 			c.t.Fatalf("part %d of %d: %v", w.GetPart(), w.GetParts(), err)
 		}
@@ -386,6 +409,13 @@ func (tg Target) pool(t testing.TB) (*poolConn, Keys, []byte) {
 	t.Helper()
 	k, cert := tg.join(t, true)
 	return tg.connect(t, k, cert), k, cert
+}
+
+func (tg Target) order(t testing.TB, workspace, con, slot string, upTo uint64) {
+	t.Helper()
+	if err := tg.Order(t, workspace, con, slot, upTo); err != nil {
+		t.Fatalf("order: %v", err)
+	}
 }
 
 func retired(con string, n uint64) poolwire.Retirement {
@@ -552,7 +582,7 @@ func unknownStore(t *testing.T, tg Target) {
 func word(t *testing.T, tg Target) {
 	c, k, cert := tg.pool(t)
 	s := tg.enrol(c, true)
-	tg.Order(t, s.ref.GetWorkspace(), conA, slot, 5)
+	tg.order(t, s.ref.GetWorkspace(), conA, slot, 5)
 	c.sendStanding(s, poolwire.List{Highest: 9, Retired: []poolwire.Retirement{retired(conA, 2), retired(conB, 7)}})
 	expect := func(highest uint64, want ...poolwire.Retirement) []byte {
 		t.Helper()
@@ -575,7 +605,7 @@ func word(t *testing.T, tg Target) {
 func ordinaryStore(t *testing.T, tg Target) {
 	c, _, _ := tg.pool(t)
 	s := tg.enrol(c, false)
-	tg.Order(t, s.ref.GetWorkspace(), conA, slot, 5)
+	tg.order(t, s.ref.GetWorkspace(), conA, slot, 5)
 	c.sendStanding(s, poolwire.List{Highest: 3, Retired: []poolwire.Retirement{retired(conB, 2)}})
 	l, digest := c.hear(s)
 	if l.Highest != 5 || len(l.Retired) != 0 {
@@ -590,7 +620,7 @@ func noPermit(t *testing.T, tg Target) {
 	s := tg.enrol(c, true)
 	c.sendCaughtUp(s, poolwire.List{}.Digest()) // before it heard anything
 	c.refused(brokerv1.StoreRefusal_CODE_INVALID)
-	tg.Order(t, s.ref.GetWorkspace(), conA, slot, 5)
+	tg.order(t, s.ref.GetWorkspace(), conA, slot, 5)
 	c.sendStanding(s, poolwire.List{Highest: 1})
 	_, digest := c.hear(s)
 	for _, d := range [][]byte{nil, poolwire.List{Highest: 5}.Digest()} { // the second one leaves the order out
@@ -660,7 +690,9 @@ func removal(t *testing.T, tg Target) {
 	c, k, cert := tg.pool(t)
 	s := tg.enrol(c, true)
 	permit := c.catchUp(s, poolwire.List{})
-	tg.Remove(t, s.ref.GetWorkspace())
+	if err := tg.Remove(t, s.ref.GetWorkspace()); err != nil {
+		t.Fatal(err)
+	}
 	ordered := func() {
 		t.Helper()
 		if r := next(c, (*brokerv1.PoolGatewayFrame).GetRemove); !same(r.GetStore(), s.ref) {
@@ -715,6 +747,202 @@ func longLists(t *testing.T, tg Target) {
 	got, digest := c.hear(s)
 	if !bytes.Equal(got.Digest(), l.Digest()) {
 		t.Fatalf("%d orders came back, %d were sent, or they are others", len(got.Retired), len(l.Retired))
+	}
+	c.sendCaughtUp(s, digest)
+	c.permit(s)
+}
+
+// orderMeanwhile: somebody asks for a destruction while the store carries out the word. The store then confirms a word that
+// lacks the order, and a permit for that would let it in without ever hearing of it.
+func orderMeanwhile(t *testing.T, tg Target) {
+	c, k, cert := tg.pool(t)
+	s := tg.enrol(c, true)
+	plain := tg.enrol(c, false)
+	hearsAgain := func(s store, digest []byte, want poolwire.List) {
+		t.Helper()
+		c.sendCaughtUp(s, digest)
+		l, digest := c.hearNext(s)
+		if !bytes.Equal(l.Digest(), want.Digest()) {
+			t.Fatalf("the second word is %+v, want %+v", l, want)
+		}
+		c.sendCaughtUp(s, digest)
+		c.permit(s)
+	}
+	c.sendStanding(s, poolwire.List{Highest: 5})
+	_, digest := c.hear(s)
+	tg.order(t, s.ref.GetWorkspace(), conA, slot, 5)
+	hearsAgain(s, digest, poolwire.List{Highest: 5, Retired: []poolwire.Retirement{retired(conA, 5)}})
+	// In an ordinary workspace it is only the number that must not be given again.
+	c.sendStanding(plain, poolwire.List{Highest: 5})
+	_, digest = c.hear(plain)
+	tg.order(t, plain.ref.GetWorkspace(), conA, slot, 6)
+	hearsAgain(plain, digest, poolwire.List{Highest: 6})
+
+	// The same, and the connection breaks before the store confirms.
+	c.sendStanding(s, poolwire.List{Highest: 5})
+	_, digest = c.hear(s)
+	tg.order(t, s.ref.GetWorkspace(), conB, slot, 4)
+	c.end()
+	c = tg.connect(t, k, cert)
+	c.sendCaughtUp(s, digest)
+	c.refused(brokerv1.StoreRefusal_CODE_INVALID)
+	c.sendStanding(s, poolwire.List{Highest: 5})
+	l, _ := c.hear(s)
+	if want := (poolwire.List{Highest: 5, Retired: []poolwire.Retirement{retired(conA, 5), retired(conB, 4)}}); !bytes.Equal(l.Digest(), want.Digest()) {
+		t.Fatalf("word %+v, want %+v", l, want)
+	}
+}
+
+// hearNext is hear for a case where a permit would be wrong.
+func (c *poolConn) hearNext(s store) (poolwire.List, []byte) {
+	c.t.Helper()
+	select {
+	case fr := <-c.frames:
+		if fr.GetWord() == nil {
+			c.t.Fatalf("%T, want another word", fr.GetFrame())
+		}
+		rest := c.frames
+		c.frames = make(chan *brokerv1.PoolGatewayFrame, cap(rest)+1)
+		c.frames <- fr
+		go func(to chan<- *brokerv1.PoolGatewayFrame) {
+			defer close(to)
+			for fr := range rest {
+				to <- fr
+			}
+		}(c.frames)
+		return c.hear(s)
+	case <-time.After(wait):
+		c.t.Fatal("no answer")
+		return poolwire.List{}, nil
+	}
+}
+
+func ordinaryRemoval(t *testing.T, tg Target) {
+	c, _, _ := tg.pool(t)
+	s := tg.enrol(c, false)
+	permit := c.catchUp(s, poolwire.List{})
+	if err := tg.Remove(t, s.ref.GetWorkspace()); err == nil {
+		t.Error("an ordinary workspace's store is ordered removed")
+	}
+	tg.admits(t, "an ordinary store that can't be removed", true, s.keys, s.cert, permit)
+	c.sendStanding(s, poolwire.List{})
+	c.hearNext(s) // no order to remove came
+}
+
+// gatewayRestarts stops the gateway after each thing it must have stored before it answered.
+func gatewayRestarts(t *testing.T, tg Target) {
+	c, k, cert := tg.pool(t)
+	s := tg.enrol(c, true)
+	epoch := c.epoch
+	restart := func() {
+		t.Helper()
+		tg = tg.Restart(t)
+		c = tg.connect(t, k, cert)
+		if c.epoch <= epoch {
+			t.Fatalf("epoch %d after %d: the permits of the older one would count again", c.epoch, epoch)
+		}
+		epoch = c.epoch
+	}
+	restart() // the binding
+	c.sendOffer(c.offer(newStore(t, s.ref.GetWorkspace(), s.app), nil))
+	c.refused(brokerv1.StoreRefusal_CODE_CONFLICT)
+	c.sendStanding(s, poolwire.List{Highest: 9, Retired: []poolwire.Retirement{retired(conA, 2)}})
+	c.hear(s)
+	restart() // what the store said
+	c.sendStanding(s, poolwire.List{})
+	l, digest := c.hear(s)
+	if want := (poolwire.List{Highest: 9, Retired: []poolwire.Retirement{retired(conA, 2)}}); !bytes.Equal(l.Digest(), want.Digest()) {
+		t.Fatalf("word %+v, want %+v", l, want)
+	}
+	c.sendCaughtUp(s, digest)
+	permit := c.permit(s)
+	restart() // the permit, which was for the older connection
+	tg.admits(t, "a permit from before the restart", false, s.keys, s.cert, permit)
+	tg.admits(t, "a store that caught up again", true, s.keys, s.cert, c.catchUp(s, poolwire.List{}))
+	if err := tg.Remove(t, s.ref.GetWorkspace()); err != nil {
+		t.Fatal(err)
+	}
+	restart() // the order to remove it
+	c.sendStanding(s, poolwire.List{})
+	next(c, (*brokerv1.PoolGatewayFrame).GetRemove)
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Removed{Removed: &brokerv1.StoreRemoved{Store: s.ref}}})
+	c.sendOffer(c.offer(s, nil))
+	c.refused(brokerv1.StoreRefusal_CODE_REMOVED)
+	restart() // and that it is gone
+	c.sendOffer(c.offer(newStore(t, s.ref.GetWorkspace(), s.app), nil))
+	c.refused(brokerv1.StoreRefusal_CODE_REMOVED)
+}
+
+// unknown is a frame field of a later version.
+func unknown(m proto.Message, size int) {
+	m.ProtoReflect().SetUnknown(protowire.AppendBytes(protowire.AppendTag(nil, 1000, protowire.BytesType), make([]byte, size)))
+}
+
+func largeFrames(t *testing.T, tg Target) {
+	k, cert := tg.join(t, true)
+	workspace, app := tg.Want(t, true)
+	s := newStore(t, workspace, app)
+	for name, opts := range map[string][]connect.ClientOption{"as it is": nil, "compressed": {connect.WithSendGzip()}} {
+		c := tg.connect(t, k, cert, opts...)
+		c.sendLarge(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Offer{Offer: c.offer(s, func(o *brokerv1.StoreOffer) { o.Csr = make([]byte, poolwire.MaxFrame) })}})
+		t.Log("a large field", name)
+		c.ended()
+		c = tg.connect(t, k, cert, opts...)
+		o := c.offer(s, nil)
+		unknown(o, poolwire.MaxFrame)
+		c.sendLarge(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Offer{Offer: o}})
+		t.Log("a large field nobody knows", name)
+		c.ended()
+	}
+	c := tg.connect(t, k, cert)
+	c.sendOffer(c.offer(s, func(o *brokerv1.StoreOffer) { o.Csr = make([]byte, poolwire.MaxCSR+1) }))
+	c.refused(brokerv1.StoreRefusal_CODE_BAD_SIGNATURE) // the frame is small enough, the field isn't
+	o := c.offer(newStore(t, workspace, app), nil)      // none of those was kept, and a later version may add a field
+	unknown(o, 10)
+	c.sendOffer(o)
+	next(c, (*brokerv1.PoolGatewayFrame).GetBinding)
+}
+
+// sendLarge doesn't care about an error: the gateway may have ended the connection before all of it was sent.
+func (c *poolConn) sendLarge(fr *brokerv1.PoolFrame) {
+	fr.Epoch = c.epoch
+	_ = c.stream.Send(fr)
+}
+
+// longList has n entries of the largest size.
+func longList(n int) poolwire.List {
+	l := poolwire.List{Highest: 9}
+	name := strings.Repeat("s", 64)
+	for i := range n {
+		l.Retired = append(l.Retired, poolwire.Retirement{Connection: fmt.Sprintf("con_%0128d", i), Slot: name, UpTo: 1})
+	}
+	return l
+}
+
+func fullStore(t *testing.T, tg Target) {
+	c, _, _ := tg.pool(t)
+	s := tg.enrol(c, true)
+	per := longList(1).Size()
+	c.sendStanding(s, longList(poolwire.MaxList/per+1))
+	c.refused(brokerv1.StoreRefusal_CODE_TOO_MUCH)
+	// Nothing of that was counted: all of the next one has room, and leaves room for one short entry.
+	full := longList(poolwire.MaxList / per)
+	c.sendStanding(s, full)
+	l, _ := c.hear(s)
+	if len(l.Retired) != len(full.Retired) {
+		t.Fatalf("%d orders, want %d", len(l.Retired), len(full.Retired))
+	}
+	tg.order(t, s.ref.GetWorkspace(), conA, slot, 5)
+	if err := tg.Order(t, s.ref.GetWorkspace(), conB, slot, 5); err == nil {
+		t.Error("an order is taken that can't be kept")
+	}
+	tg.order(t, s.ref.GetWorkspace(), conA, slot, 6) // this one needs no more room
+	c.sendStanding(s, poolwire.List{Highest: 9, Retired: []poolwire.Retirement{retired(conB, 3)}})
+	c.refused(brokerv1.StoreRefusal_CODE_TOO_MUCH)
+	c.sendStanding(s, poolwire.List{Highest: 9})
+	l, digest := c.hear(s)
+	if len(l.Retired) != len(full.Retired)+1 || !slices.Contains(l.Retired, retired(conA, 6)) {
+		t.Fatalf("%d orders, want %d with the last one", len(l.Retired), len(full.Retired)+1)
 	}
 	c.sendCaughtUp(s, digest)
 	c.permit(s)

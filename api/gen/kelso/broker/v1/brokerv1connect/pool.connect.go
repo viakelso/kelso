@@ -10,6 +10,10 @@
 // store's certificate for Tunnel only.
 //
 // Nothing here names a path, a key or an OAuth client: the pool's host decides those.
+//
+// Both sides refuse a frame over 512 KiB before they decode it, compressed or not, and with fields they don't know counted.
+// pkg/poolwire has this and every other limit and form: of ids, of fields, of a list in parts, and of what is kept for a
+// store. When something is full it is refused or waits. An order to destroy is never dropped.
 package brokerv1connect
 
 import (

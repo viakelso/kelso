@@ -1108,7 +1108,8 @@ are fixed; pool and gateway aren't built.
 **Enrolling.** The gateway asks for a workspace's store. The pool answers with an offer: a random enrolment id, the store's
 public keys, and a signature by its identity key over all of that and the connection's nonce. The gateway keeps the first
 offer. The same one again gets the same binding, so a lost answer costs nothing. Other keys, another app, another
-enrolment or a replayed signature are refused.
+enrolment or a replayed signature are refused. At each connection the pool offers again, unasked, every store that has no
+binding yet, and names every store that is removed.
 
 **Before a store is used,** at every connection of the pool:
 
@@ -1121,16 +1122,29 @@ enrolment or a replayed signature are refused.
 | 5 | The gateway confirms these orders and makes a random permit for this epoch and store | at the gateway |
 | 6 | The store's tunnel connects and names the permit | – |
 
+- **No order falls between the word and the permit.** The gateway does step 5 in one transaction, which compares the digest
+  with what it knows at that moment. If an order or a number came since, it sends a new word instead, and the store catches
+  up again. An order after the permit goes over the store's tunnel.
+- The pool answers the frames about one store in the order in which they came.
 - Without the permit of the present epoch the gateway admits no tunnel, sign-in or new order for the store, and counts no
   confirmation. A crash at any step means a new connection and step 1 again.
 - A tunnel that already runs may go on while the pool's connection is away. That is safe because a restore of the
   gateway stops all of them. No tunnel connects again on its own: the pool allows it only while its connection is up.
 - A store that is removed stays removed. The pool's word for it wins over any older order, and the gateway takes it over
   also when it has forgotten that it ordered it. If a backup brings the store back, the order to remove it comes again.
-- An ordinary workspace's store hears the highest number but no order, and refuses one.
+- An ordinary workspace's store hears the highest number but no order, and refuses one. The gateway doesn't order it removed
+  either.
 
-`conformance/pool` has these refusals as cases, and a fake gateway that passes them. The gateway must pass the same cases
-before it enrols, orders or removes anything.
+**Everything has a limit** (`pkg/poolwire`). Both sides refuse a frame over 512 KiB before they decode it, compressed or
+not. One list, in however many parts, has at most 4 MiB, and that is also the most either side keeps for one store. Only
+one list at a time is put together on a connection. When something is full, it is refused or waits: a list that is too large
+isn't carried out in part, the store stays held, and an order to destroy is never forgotten. The gateway keeps a place for
+the order of each slot when a sign-in in it begins. A store that has no place left takes no new connection, but every
+credential in it can still be destroyed.
+
+`conformance/pool` has the refusals as cases for each side: one suite tests a gateway, and one a pool, against a gateway
+that is confused, lies or comes from an old copy. A fake of each side passes its own suite. Gateway and pool must pass
+theirs before the gateway enrols, orders or removes anything.
 
 ### After a restore
 

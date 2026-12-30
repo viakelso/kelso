@@ -163,6 +163,7 @@ request. Never weaken, skip or delete a check to get a pass.
   resolver map (`env.Resolve`, e.g. `api.github.com → 127.0.0.1:port`) and a dialer (`env.DialContext`) for the
   broker. Test manifests for the fakes are `fakes.Manifest(id)`. `conformance/managed` has a fake of the gateway itself,
   for products with managed workspaces, and `conformance/pool` one for broker pools, with the cases both must pass.
+  It has a fake pool too, with the cases that a pool must pass.
 - **No secrets.** The only credential values allowed in tests are canaries from `conformance/testkit/canary`. Each
   contains `KELSOCANARY`; assert that logs, audit entries, rows and responses don't contain it with
   `canary.AssertAbsent`.

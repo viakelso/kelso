@@ -10,6 +10,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"slices"
+	"strings"
+
+	"viakelso.com/kelso/pkg/brokerlocal"
 )
 
 // Protocol is PoolHello.protocol.
@@ -18,16 +21,50 @@ const Protocol = 1
 const (
 	// NonceSize is the size of PoolWelcome.nonce and of StorePermit.permit.
 	NonceSize = 32
-	// PerPart is the most retirements one frame holds.
+	// MaxFrame is the most bytes one frame has, on the wire and after decompression, fields nobody knows included. Both
+	// receivers set it before they decode anything (connect.WithReadMaxBytes). A larger frame ends the connection.
+	MaxFrame = 512 << 10
+	// PerPart is the most retirements one frame holds. That many of the longest ones fit in MaxFrame.
 	PerPart = 2000
-	// MaxParts bounds what a receiver collects for one store.
-	MaxParts = 500
+	// MaxParts and MaxList (List.Size) bound a whole list: what a receiver collects, and what either side keeps for one
+	// store.
+	MaxParts = 100
+	MaxList  = 4 << 20
+	// MaxQueue is the most bytes that wait to be sent on one connection. A sender waits then, or ends the connection. It
+	// never drops a frame and goes on.
+	MaxQueue = 16 << 20
+
+	// The most bytes of the fields that have no fixed size.
+	MaxCSR         = 4 << 10
+	MaxCertificate = 8 << 10
+	MaxTrustBundle = 64 << 10
+	MaxGroupConfig = 16 << 10
+	MaxVersion     = 64 // PoolHello.version and run
 	// maxNumber is the largest number of a sign-in: numbers beyond 2^53 aren't exact in JSON.
 	maxNumber = 1<<53 - 1
 )
 
-// ErrInvalid is returned for a list that isn't whole, or names something impossible.
-var ErrInvalid = errors.New("poolwire: invalid list")
+var (
+	// ErrInvalid is returned for a list that isn't whole, or names something impossible.
+	ErrInvalid = errors.New("poolwire: invalid list")
+	// ErrTooMuch is returned for a list over MaxList. None of it may be carried out or counted as heard.
+	ErrTooMuch = errors.New("poolwire: the list is too large")
+)
+
+// ValidRef reports whether the three have the form of a StoreRef's fields. A frame that names something else is ignored.
+func ValidRef(enrolment, workspace, broker string) bool {
+	return validID(enrolment, "enr_") && validID(workspace, "wsp_") && validID(broker, "brk_")
+}
+
+// ValidWanted reports whether the two have the form of EnrolStore's fields.
+func ValidWanted(workspace, app string) bool {
+	return validID(workspace, "wsp_") && (app == "" || validID(app, "app_"))
+}
+
+func validID(s, prefix string) bool {
+	id, ok := strings.CutPrefix(s, prefix)
+	return ok && len(id) == 26 && strings.Trim(id, "abcdefghijklmnopqrstuvwxyz234567") == ""
+}
 
 // Offer is what a store's identity key signs when its pool offers it.
 type Offer struct {
@@ -56,9 +93,17 @@ func OfferMessage(o Offer) []byte {
 	return b
 }
 
-// VerifyOffer reports whether the offer is signed by its own identity key.
+// VerifyOffer reports whether the offer has its form and is signed by its own identity key.
 func VerifyOffer(o Offer, sig []byte) bool {
-	return len(o.Identity) == ed25519.PublicKeySize && ed25519.Verify(o.Identity, OfferMessage(o), sig)
+	return ValidRef(o.Enrolment, o.Workspace, o.Broker) && ValidWanted(o.Workspace, o.App) && len(o.CSR) <= MaxCSR &&
+		len(o.Sealing) == 32 && len(o.SealingSig) == ed25519.SignatureSize &&
+		len(o.Identity) == ed25519.PublicKeySize && ed25519.Verify(o.Identity, OfferMessage(o), sig)
+}
+
+// ValidBinding reports whether a StoreBinding's fields are there and not too large.
+func ValidBinding(certificate, trustBundle, groupConfig []byte) bool {
+	return len(certificate) > 0 && len(certificate) <= MaxCertificate && len(trustBundle) <= MaxTrustBundle &&
+		len(groupConfig) <= MaxGroupConfig
 }
 
 // Retirement says that every sign-in of a slot up to a number is destroyed.
@@ -73,16 +118,29 @@ type List struct {
 	Retired []Retirement
 }
 
-// Check returns ErrInvalid for a list with an impossible number, or with a slot that is named twice. A store's own standing
-// may name no number above its highest either: every order raises that.
+func (r Retirement) size() int { return len(r.Connection) + len(r.Slot) + 8 }
+
+// Size is what MaxList counts.
+func (l List) Size() (n int) {
+	for _, r := range l.Retired {
+		n += r.size()
+	}
+	return n
+}
+
+// Check returns ErrInvalid for a list with an impossible number or name, or with a slot that is named twice, and ErrTooMuch
+// for one over MaxList. A store's own standing may name no number above its highest either: every order raises that.
 func (l List) Check() error {
 	if l.Highest > maxNumber {
 		return ErrInvalid
 	}
+	if l.Size() > MaxList {
+		return ErrTooMuch
+	}
 	seen := map[[2]string]bool{}
 	for _, r := range l.Retired {
 		k := [2]string{r.Connection, r.Slot}
-		if r.Connection == "" || r.Slot == "" || r.UpTo == 0 || r.UpTo > l.Highest || seen[k] {
+		if !brokerlocal.ValidConnectionID(r.Connection) || !brokerlocal.ValidSlot(r.Slot) || r.Slot == brokerlocal.SlotApp || r.UpTo == 0 || r.UpTo > l.Highest || seen[k] {
 			return ErrInvalid
 		}
 		seen[k] = true
@@ -112,22 +170,31 @@ func (l List) Parts() [][]Retirement {
 	return slices.Collect(slices.Chunk(l.Retired, PerPart))
 }
 
-// Collector puts the parts of one list together. The zero value is ready.
+// Collector puts the parts of one list together. The zero value is ready. A receiver has one for each connection, not for each
+// store: the parts of a list follow each other, with no other list's between them. So however many stores there are, no more
+// than MaxList waits to be whole.
 type Collector struct {
+	store string
 	list  List
+	size  int
 	next  uint32
 	parts uint32
 }
 
-// Add takes the next part. It returns the list when it is whole, and ErrInvalid for a part that doesn't follow. Part 0 always
-// begins anew: the sender may have started again.
-func (c *Collector) Add(highest uint64, rs []Retirement, part, parts uint32) (*List, error) {
+// Add takes the next part of the list of a store, named by its enrolment. It returns the list when it is whole, ErrInvalid
+// for a part that doesn't follow, and ErrTooMuch as soon as the list is over MaxList. Part 0 always begins anew: the sender
+// may have started again, or turned to another store.
+func (c *Collector) Add(store string, highest uint64, rs []Retirement, part, parts uint32) (*List, error) {
 	if part == 0 {
-		*c = Collector{list: List{Highest: highest}, parts: parts}
+		*c = Collector{store: store, list: List{Highest: highest}, parts: parts}
 	}
-	if part != c.next || parts != c.parts || parts == 0 || parts > MaxParts || highest != c.list.Highest || len(rs) > PerPart {
+	if store != c.store || part != c.next || parts != c.parts || parts == 0 || parts > MaxParts || highest != c.list.Highest || len(rs) > PerPart {
 		*c = Collector{}
 		return nil, ErrInvalid
+	}
+	if c.size += (List{Retired: rs}).Size(); c.size > MaxList {
+		*c = Collector{}
+		return nil, ErrTooMuch
 	}
 	c.list.Retired = append(c.list.Retired, rs...)
 	if c.next++; c.next < c.parts {
