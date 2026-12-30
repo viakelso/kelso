@@ -122,10 +122,12 @@ func optional(s string) *string {
 	return &s
 }
 
-// BrokerState records one StateReport.
-func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, r *brokerv1.StateReport) error {
+// BrokerState records one StateReport. It returns the reported digests that aren't of the record the gateway has: the
+// hub asks the broker for those records (BrokerRecord).
+func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, r *brokerv1.StateReport) ([]*brokerv1.ObjectDigest, error) {
 	now := s.now()
-	return s.tx(ctx, wsp, func(q *store.Queries) error {
+	var unknown []*brokerv1.ObjectDigest
+	err := s.tx(ctx, wsp, func(q *store.Queries) error {
 		bs, err := q.BrokerGet(ctx, string(wsp), string(brk))
 		if err != nil {
 			return err
@@ -134,6 +136,7 @@ func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 			return errors.New("routing: state report from an unknown broker")
 		}
 		var errs []error
+		unknown = nil
 		for _, c := range r.GetChanges() {
 			if c.GetKind() == brokerv1.ChangeProposal_SETTINGS || len(c.GetObject()) == 0 {
 				continue
@@ -149,7 +152,7 @@ func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 				prev, label = rows[0].StoredCeiling, rows[0].Label
 			}
 			switch c.GetStatus() {
-			case "applied", "clipped":
+			case "applied", "clipped", statusAnswered:
 				errs = append(errs, Reported(ctx, q, wsp, brk, rec, c.GetObject(), now))
 			case "applied_locally":
 				errs = append(errs, s.adoptable(ctx, q, wsp, bs[0], rec, c, now))
@@ -164,22 +167,44 @@ func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 			if o.GetKind() != "connection" || ids.Check(ids.PrefixConnection, o.GetId()) != nil || len(o.GetSha256()) != sha256.Size {
 				continue
 			}
-			errs = append(errs, s.digest(ctx, q, wsp, brk, o.GetId(), o.GetSha256(), now))
+			known, err := s.digest(ctx, q, wsp, brk, o.GetId(), o.GetSha256(), now)
+			errs = append(errs, err)
+			if !known {
+				unknown = append(unknown, o)
+			}
 		}
 		return errors.Join(errs...)
 	})
+	if err != nil {
+		return nil, err
+	}
+	return unknown, nil
 }
 
-func (s *State) digest(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, con string, d []byte, now time.Time) error {
+// statusAnswered is the status of a record the gateway asked for, in place of a ChangeOutcome's: the outcome of the change
+// that made it was lost.
+const statusAnswered = "answered"
+
+// BrokerRecord records the record a broker answered a RecordRequest with, as BrokerState does one in a change's outcome.
+func (s *State) BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, object []byte) error {
+	_, err := s.BrokerState(ctx, wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{Status: statusAnswered, Object: object}}})
+	return err
+}
+
+// digest stores the digest of the record brk holds for con. It reports whether the gateway has that record; a connection
+// it doesn't have, or has removed, needs none.
+func (s *State) digest(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, con string, d []byte, now time.Time) (bool, error) {
 	rows, err := q.ConnectionGet(ctx, string(wsp), con)
 	if err != nil || len(rows) != 1 || rows[0].ID != con {
-		return err
+		return true, err
 	}
 	if rows[0].BrokerID != nil && *rows[0].BrokerID != string(brk) {
 		// The record is claimed by another broker: never move a connection silently (one record, one broker).
-		return errTwoBrokers
+		return true, errTwoBrokers
 	}
-	return q.ConnectionRecordDigest(ctx, store.ConnectionRecordDigestParams{BrokerID: string(brk), RecordDigest: d,
+	have := sha256.Sum256(rows[0].Record)
+	known := rows[0].Status == "removed" || bytes.Equal(have[:], d)
+	return known, q.ConnectionRecordDigest(ctx, store.ConnectionRecordDigestParams{BrokerID: string(brk), RecordDigest: d,
 		Now: now, WorkspaceID: string(wsp), ID: con})
 }
 

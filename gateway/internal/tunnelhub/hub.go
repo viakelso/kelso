@@ -75,9 +75,12 @@ type Locators interface {
 
 // StateSink is told what a broker reports about its local state: every StateReport (object digests and change
 // outcomes, including connections the local operator created) after its session's Hello (routing updates the
-// connection records).
+// connection records). It returns the digests it has no record for; the hub asks the broker for those records
+// (session.askUnknown).
 type StateSink interface {
-	BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, r *brokerv1.StateReport) error
+	BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, r *brokerv1.StateReport) ([]*brokerv1.ObjectDigest, error)
+	// BrokerRecord records the encoded record a broker answered with.
+	BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, object []byte) error
 }
 
 // Config configures a Hub.
@@ -446,6 +449,16 @@ func (h *Hub) Propose(ctx context.Context, wsp core.WorkspaceID, brk core.Broker
 			Kind: p.GetKind()}, nil
 	}
 	return s.propose(ctx, p)
+}
+
+// AskRecord asks a connected broker for the record it holds for connection con. The answer is stored when it comes
+// (StateSink); a broker before RecordRequest never answers.
+func (h *Hub) AskRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) error {
+	s, err := h.session(wsp, brk)
+	if err != nil {
+		return err
+	}
+	return s.askRecord(ctx, con)
 }
 
 // RenewSource sends a SourceRenew to a connected broker that speaks the watch protocol. The broker clamps exp to at

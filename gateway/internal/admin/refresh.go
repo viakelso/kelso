@@ -57,13 +57,13 @@ const refreshRoute = "/v1/admin/connections/{connection}/refresh"
 
 // planRefresh builds the refresh of connection c from the broker's record and the gateway's manifest of its
 // connector and major.
-func (a *Admin) planRefresh(c store.Connection) (refreshPlan, error) {
+func (a *Admin) planRefresh(ctx context.Context, c store.Connection) (refreshPlan, error) {
 	switch c.Status {
 	case "active", "disabled":
 	default:
 		return refreshPlan{}, kelso.New(problem.Conflict, "only an active or disabled connection is refreshed")
 	}
-	prev, err := current(c)
+	prev, err := a.current(ctx, c)
 	if err != nil {
 		return refreshPlan{}, err
 	}
@@ -230,7 +230,7 @@ func (a *Admin) RefreshStepUpDetails(ctx context.Context, p core.Principal, req 
 	if err != nil {
 		return nil, err
 	}
-	pl, err := a.planRefresh(c)
+	pl, err := a.planRefresh(ctx, c)
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +294,7 @@ func (a *Admin) GetConnectionRefresh(ctx context.Context, req gen.GetConnectionR
 	if c.BrokerID == nil {
 		return nil, kelso.New(problem.Conflict, "no broker holds this connection yet")
 	}
-	pl, err := a.planRefresh(c)
+	pl, err := a.planRefresh(ctx, c)
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +310,7 @@ func (a *Admin) RefreshConnection(ctx context.Context, req gen.RefreshConnection
 	if err != nil {
 		return nil, err
 	}
-	pl, err := a.planRefresh(c)
+	pl, err := a.planRefresh(ctx, c)
 	if err != nil {
 		return nil, err
 	}
@@ -401,7 +401,7 @@ func (a *Admin) PrepareConnectionRefreshConfirmation(ctx context.Context, req ge
 	if err != nil {
 		return nil, err
 	}
-	pl, err := a.planRefresh(c)
+	pl, err := a.planRefresh(ctx, c)
 	if err != nil {
 		return nil, err
 	}

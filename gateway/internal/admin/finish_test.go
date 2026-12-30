@@ -96,7 +96,7 @@ func (w *confirmWorld) reported(id string, rec brokerlocal.ConnectionRecord) []b
 		w.t.Fatal(err)
 	}
 	w.clock.Advance(time.Second)
-	if err := routing.NewState(w.st.WithWorkspace, w.clock).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+	if _, err := routing.NewState(w.st.WithWorkspace, w.clock).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
 		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: id, Sha256: d.SHA256[:]}},
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Id: id, Object: obj}}}); err != nil {
 		w.t.Fatal(err)
@@ -165,6 +165,62 @@ func TestAnUnfinishedBrokerChangeIsAudited(t *testing.T) {
 				t.Errorf("logged %+v", got)
 			}
 		})
+	}
+}
+
+// The broker makes a change and its answer is lost: its next report names a record the gateway doesn't have. Until the
+// gateway gets it, the connection is neither narrowed nor refreshed, and each try asks for the record. Afterwards both work.
+func TestALostAnswerIsMadeGood(t *testing.T) {
+	w := newConfirmWorld(t)
+	con, err := w.createJira(jiraBody("jira", cloudHost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	narrow := func(ops ...string) error {
+		next := *w.get(con.Id).StoredCeiling
+		next.Ops = ops
+		_, err := w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: con.Id, Body: &next})
+		return err
+	}
+	w.broker.lost = true
+	if err := narrow("jira.issue.*"); kelso.CodeOf(err) != problem.UnknownOutcome {
+		t.Fatal(err)
+	}
+	w.broker.lost = false
+
+	d, err := brokerlocal.RecordDigest(w.broker.records[con.Id])
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := routing.NewState(w.st.WithWorkspace, w.clock)
+	unknown, err := st.BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: con.Id, Sha256: d.SHA256[:]}}})
+	if err != nil || len(unknown) != 1 || unknown[0].GetId() != con.Id {
+		t.Fatalf("unknown records %v, %v", unknown, err)
+	}
+	_, planErr := w.admin.GetConnectionRefresh(w.as(), gen.GetConnectionRefreshRequestObject{Connection: con.Id})
+	for _, err := range []error{narrow("jira.issue.get"), planErr} {
+		if kelso.CodeOf(err) != problem.Conflict {
+			t.Errorf("without the record: %v", err)
+		}
+	}
+	if len(w.broker.asked) != 2 || w.broker.asked[0] != con.Id || w.broker.asked[1] != con.Id {
+		t.Errorf("asked for %v", w.broker.asked)
+	}
+
+	obj, err := brokerlocal.Marshal(w.broker.records[con.Id])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.BrokerRecord(w.ctx, w.wsp, w.broker.brk, obj); err != nil {
+		t.Fatal(err)
+	}
+	if ops := w.get(con.Id).StoredCeiling.Ops; len(ops) != 1 || ops[0] != "jira.issue.*" {
+		t.Errorf("shown ceiling %v", ops)
+	}
+	w.refreshPlan(con.Id)
+	if err := narrow("jira.issue.get"); err != nil {
+		t.Error(err)
 	}
 }
 

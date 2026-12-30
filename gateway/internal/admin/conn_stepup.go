@@ -119,7 +119,7 @@ func (a *Admin) adoptStepUpDetails(ctx context.Context, p core.Principal, req co
 	if err := sameRecord(c, b.Record); err != nil {
 		return nil, err
 	}
-	rec, err := current(c)
+	rec, err := a.current(ctx, c)
 	if err != nil {
 		return nil, err
 	}

@@ -287,6 +287,7 @@ message BrokerFrame {
     // 9 reserved: EvidenceReport (broker-verified approvals, later)
     WatchBatch watch_batch = 10; // R2: a source's poll or stream result, with cursor_after, epoch, hash, receipt (23)
     PollSummary poll_summary = 11; // R2: receipt range of polls that produced no batch (23)
+    RecordAnswer record_answer = 19; // the answer to a RecordRequest: the stored record
   }
 }
 
@@ -335,6 +336,7 @@ message GatewayFrame {
     WatchAck watch_ack = 10;   // R2: the batch is queued; the broker commits the cursor (23)
     SourceRenew source_renew = 11; // R2: extends a source's exp
     // 12, 13 reserved: PollNow, WebhookVerify (webhook ingress, later; WebhookVerify carries the raw body, capped)
+    RecordRequest record_request = 16; // the record behind a digest the gateway doesn't know
   }
 }
 
@@ -848,6 +850,14 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
 - **Digests.** `ObjectDigest{kind, id, sha256(dCBOR(object))}` per connection record and for the settings. The
   `state_digest` is SHA-256 over the dCBOR array of all object digests sorted by `(kind, id)`, followed by the
   manifest digests and the trust-bundle hash.
+- **Lost outcomes.** For a change applied as proposed the broker reports no record, only the new digest. If the outcome
+  is lost (the tunnel dropped, the gateway could not store it), the gateway has a digest without its record, and
+  refuses to narrow or refresh the connection (`conflict`). It then asks for the record with
+  `RecordRequest{connection_id}`, once per session for each such digest and again when someone tries to change the
+  connection, and stores the `RecordAnswer{connection_id, object}` like a reported record. The broker
+  sends no more than it does after a change on its host, and a record holds no secret. A broker before this frame
+  ignores it, and the connection stays refused until that broker reports the record for another reason, such as a
+  change on its host.
 - **Change log.** `kelso-broker state log` prints the broker's hash-chained change log, the same structure as the
   receipt log ([12](12-audit-log.md#broker-receipt-log)). An entry is `{seq, at, source: "tunnel" | "local",
   change_id?, kind, id, prev_digest, new_digest, outcome}`. Changes made locally are also reported to the gateway in

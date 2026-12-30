@@ -195,6 +195,16 @@ func (s *State) Report() (*brokerv1.StateReport, error) {
 	return rep, nil
 }
 
+// RecordObject returns the encoded record of connection id as it is now, for a RecordAnswer; nil when there is none, or
+// when the gateway of the session couldn't decode it (file fields, as in Report).
+func (s *State) RecordObject(id string) ([]byte, error) {
+	rec, ok, err := s.Record(id)
+	if err != nil || !ok || (brokerlocal.HasFileFields(rec.Ceiling) && !s.gatewayDecodesFiles()) {
+		return nil, err
+	}
+	return brokerlocal.Marshal(rec)
+}
+
 // CredentialStates is the metadata of every stored credential, by connection and slot, for the report: what fills a
 // slot and until when, never the secret.
 func (s *State) CredentialStates() []*brokerv1.CredentialSlotState {
