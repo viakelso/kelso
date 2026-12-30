@@ -421,6 +421,17 @@ func TestRemovedCAEndsItsSessions(t *testing.T) {
 	}
 }
 
+// admitted waits until the first check of b's session is over. The session is in the hub before that check, and a store
+// that fails then ends it; frames are read only after it.
+func (w *world) admitted(b *fakeBroker, s *connect.BidiStreamForClient[brokerv1.BrokerFrame, brokerv1.GatewayFrame]) {
+	w.t.Helper()
+	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+		ManagementMode: "local"}}}); err != nil {
+		w.t.Fatal(err)
+	}
+	eventually(w.t, 10*time.Second, func() bool { m, _ := w.hub.Management(w.wsp, b.id); return m.Mode == "local" })
+}
+
 // A store that can't be read ends no session: the next check that can be made decides.
 func TestStoreFailureKeepsSessions(t *testing.T) {
 	var l lookups
@@ -428,6 +439,7 @@ func TestStoreFailureKeepsSessions(t *testing.T) {
 	b := newBroker(t)
 	w.join(b)
 	s := w.session(b)
+	w.admitted(b, s)
 	l.fail.Store(true)
 	from := l.n.Load()
 	eventually(t, 10*time.Second, func() bool { return l.n.Load() >= from+3 })
@@ -449,6 +461,7 @@ func TestUnconfirmedSessionEnds(t *testing.T) {
 	b := newBroker(t)
 	w.join(b)
 	s := w.session(b)
+	w.admitted(b, s)
 	hold := func(string) bool { return true }
 	l.hold.Store(&hold)
 	eventually(t, 10*time.Second, func() bool { return l.held.Load() > 0 })
@@ -576,7 +589,7 @@ func TestStoreBackBeforeTheLimitKeepsTheSession(t *testing.T) {
 	w := newWorld(t, l.use, func(c *tunnelhub.Config) { c.Recheck, c.RecheckLimit = 2*time.Second, 4*time.Second })
 	b := newBroker(t)
 	w.join(b)
-	w.session(b)
+	w.admitted(b, w.session(b))
 	l.fail.Store(true)
 	n := l.n.Load()
 	eventually(t, 10*time.Second, func() bool { return l.n.Load() > n }) // the check at 2 s; the next one would be at 4 s
