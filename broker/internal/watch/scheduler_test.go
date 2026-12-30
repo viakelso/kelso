@@ -1126,6 +1126,43 @@ func TestSlowPollDoesNotDelayTheNext(t *testing.T) {
 	}
 }
 
+// holdUp makes the sources ids miss their caps behind a held poll of a new source on channel of connection B, which is
+// gone afterwards. answer, when set, runs just before their late polls get their answers.
+func holdUp(t *testing.T, h *harness, ids map[string]string, channel string, answer func()) {
+	t.Helper()
+	hold := make(chan struct{})
+	h.svc.mu.Lock()
+	h.svc.hold = hold
+	h.svc.mu.Unlock()
+	blocker := sourceOfB(h.messageSource(h.conB, channel))
+	if o := h.apply(blocker); o.GetStatus() != brokerlocal.OutcomeApplied {
+		t.Fatalf("source %s %s", o.GetStatus(), o.GetCode())
+	}
+	for deadline := time.Now().Add(20 * time.Second); len(pathReqs(h, "/api/channels/"+channel+"/messages")) == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the blocking poll didn't reach the service")
+		}
+	}
+	h.svc.mu.Lock()
+	h.svc.hold = nil // only the answer already waiting is held
+	h.svc.mu.Unlock()
+	h.clk.Advance(5 * time.Minute)
+	blocker.Exp = 0 // removed, so that only the sources draw on polls from here on
+	if o := h.apply(blocker); o.GetStatus() != brokerlocal.OutcomeApplied {
+		t.Fatalf("removal %s %s", o.GetStatus(), o.GetCode())
+	}
+	if answer != nil {
+		answer()
+	}
+	close(hold)
+	h.settle()
+	for path, id := range ids {
+		if st, _ := h.sch.Status(id); st.State != watch.StateDegraded || st.Reason != watch.ReasonPollLate {
+			t.Fatalf("%s is %s (%s) after its cap passed", path, st.State, st.Reason)
+		}
+	}
+}
+
 // lateSources makes a source with a loose cap for each project miss it: a held poll of connection B takes the only
 // place for polls until their caps have passed. The sources are connection A's, with shared by turns A's and B's, which
 // then share one budget. It returns their ids by the path they poll; all are degraded, with their next polls to come.
@@ -1147,34 +1184,7 @@ func lateSources(t *testing.T, h *harness, shared bool, projects ...string) map[
 		ids["/api/projects/"+p+"/issues"] = r.ID
 	}
 	h.advance(20*time.Minute, time.Second) // idle: polled at the longest interval
-	hold := make(chan struct{})
-	h.svc.mu.Lock()
-	h.svc.hold = hold
-	h.svc.mu.Unlock()
-	blocker := sourceOfB(h.messageSource(h.conB, "c1"))
-	if o := h.apply(blocker); o.GetStatus() != brokerlocal.OutcomeApplied {
-		t.Fatalf("source %s %s", o.GetStatus(), o.GetCode())
-	}
-	for deadline := time.Now().Add(20 * time.Second); len(pathReqs(h, "/api/channels/c1/messages")) == 0; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the blocking poll didn't reach the service")
-		}
-	}
-	h.svc.mu.Lock()
-	h.svc.hold = nil // only the answer already waiting is held
-	h.svc.mu.Unlock()
-	h.clk.Advance(5 * time.Minute)
-	blocker.Exp = 0 // removed, so that only the two draw on polls from here on
-	if o := h.apply(blocker); o.GetStatus() != brokerlocal.OutcomeApplied {
-		t.Fatalf("removal %s %s", o.GetStatus(), o.GetCode())
-	}
-	close(hold)
-	h.settle()
-	for path, id := range ids {
-		if st, _ := h.sch.Status(id); st.State != watch.StateDegraded || st.Reason != watch.ReasonPollLate {
-			t.Fatalf("%s is %s (%s) after its cap passed", path, st.State, st.Reason)
-		}
-	}
+	holdUp(t, h, ids, "c1", nil)
 	return ids
 }
 
@@ -1204,6 +1214,66 @@ func TestLateSourceCatchesUp(t *testing.T) {
 		if st, _ := h.sch.Status(id); st.State != watch.StateOK {
 			t.Errorf("%s is %s (%s)", path, st.State, st.Reason)
 		}
+	}
+}
+
+// A wait the service asked for holds for a source that catches up, also one shorter than the source's own interval.
+func TestCatchingUpKeepsTheServicesWait(t *testing.T) {
+	const wait = 100 * time.Second // between min_s 30 and the longest interval 234
+	for name, header := range map[string]func(now time.Time) http.Header{
+		"X-Poll-Interval": func(time.Time) http.Header { return http.Header{"X-Poll-Interval": {"100"}} },
+		"Retry-After":     func(time.Time) http.Header { return http.Header{"Retry-After": {"100"}} },
+		"used-up rate limit": func(now time.Time) http.Header {
+			return http.Header{"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {fmt.Sprint(now.Add(wait).Unix())}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, func(h *harness) { h.maxPolls = 1 })
+			const path = "/api/projects/p1/issues"
+			ids := map[string]string{path: lateSources(t, h, false, "p1")[path]}
+			h.advance(time.Hour, time.Second) // ok for long: the next late poll is a new one
+			holdUp(t, h, ids, "c2", func() {
+				h.svc.mu.Lock()
+				defer h.svc.mu.Unlock()
+				h.svc.header = header(h.clk.Now())
+			})
+			n := len(pathReqs(h, path))
+			h.advance(wait+5*time.Second, time.Second)
+			reqs := pathReqs(h, path)
+			if len(reqs) != n+1 {
+				t.Fatalf("%d polls in the %v after the late one, want one", len(reqs)-n, wait+5*time.Second)
+			}
+			if gap := reqs[n].At.Sub(reqs[n-1].At); gap < wait {
+				t.Errorf("polled %v after an answer that asked for %v", gap, wait)
+			}
+		})
+	}
+}
+
+// A source that is late again soon after it was ok recovers at its own interval; one that was ok for long catches up.
+func TestSourceHeldUpAgainKeepsItsInterval(t *testing.T) {
+	h := newHarness(t, func(h *harness) { h.maxPolls = 1 })
+	const path = "/api/projects/p1/issues"
+	ids := lateSources(t, h, false, "p1")
+	polls := func(d time.Duration) int {
+		n := len(pathReqs(h, path))
+		h.advance(d, time.Second)
+		return len(pathReqs(h, path)) - n
+	}
+	if n := polls(2 * time.Minute); n != 3 {
+		t.Fatalf("%d polls after the first late one, want 3", n)
+	}
+	holdUp(t, h, ids, "c2", nil)
+	if n := polls(2 * time.Minute); n != 0 {
+		t.Errorf("%d polls in the two minutes after a second late one, want none", n)
+	}
+	h.advance(time.Hour, time.Second)
+	if st, _ := h.sch.Status(ids[path]); st.State != watch.StateOK {
+		t.Fatalf("%s (%s) an hour later", st.State, st.Reason)
+	}
+	holdUp(t, h, ids, "c3", nil)
+	if n := polls(2 * time.Minute); n != 3 {
+		t.Errorf("%d polls after a late one an hour later, want 3", n)
 	}
 }
 
