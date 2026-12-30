@@ -40,7 +40,7 @@ endif
 
 ROOT    := $(abspath .)
 BIN     := $(ROOT)/.bin
-MODULES := api pkg broker gateway screen connectors cli sdk/go conformance
+MODULES := api pkg broker browser gateway screen connectors cli sdk/go conformance
 TOOLS   := lint vuln sqlc buf protoc oapi actionlint
 
 # Starts the test Postgres for the rest of a recipe line when KELSO_TEST_PG is unset (and removes it when the line's

@@ -30,7 +30,7 @@ cd "$(git rev-parse --show-toplevel)"
 root=$PWD
 BIN=$root/.bin
 base=${BASE:-main}
-modules=(api pkg broker gateway screen connectors cli sdk/go conformance)
+modules=(api pkg broker browser gateway screen connectors cli sdk/go conformance)
 
 if ! git rev-parse -q --verify "$base^{commit}" >/dev/null; then
 	echo "check-changed: no $base to compare with (BASE=<ref>)" >&2

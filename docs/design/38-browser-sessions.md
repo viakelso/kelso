@@ -95,6 +95,9 @@ It is marked `explicit` and falls in `high_risk`: a category's allow never opens
 ([30](30-agent-permissions.md)), and a person decides, never a reviewer agent. The request repeats the sentence in
 bold above.
 
+Where a workspace allows high-risk actions in general, an explicit one without a rule of its own is refused. So making a
+profile writes "ask" for this action on this profile, and opening asks in every workspace.
+
 **Without asking** only if somebody allows it on purpose, for one agent on one profile. It is written with
 the general rules, not with a new kind: this action is allowed on this profile, and a rule asks for every agent but the
 one. The page for it writes both together, and a test has to show that every other agent still asks.
@@ -266,10 +269,11 @@ may carry it in the query, and the host keeps it out of its logs. A request with
 
 One agent connection is one browser connection, so ids and events of others never mix. The debugging port is never
 published. The relay parses each message, writes it anew from what it parsed, limits its size and refuses commands
-that reach beyond the page: other debugging targets, port binding, changed download folders, a proxy of its own, a
-list of all cookies, crashing or closing the browser, file paths outside the [transfer folder](#files), and addresses
-such as `file:`, `chrome:` and `devtools:`. The browser's own policy blocks those pages too. Once control has changed,
-the relay passes nothing on any more, not even what it had already read.
+that reach beyond the page: other debugging targets, port binding, a proxy of its own, a list of all cookies, crashing
+or closing the browser, file paths outside the [transfer folder](#files), and addresses such as `file:`, `chrome:` and
+`devtools:`. The browser's own policy blocks those pages too. The download folder is always the transfer folder,
+whatever a tool asks for. Once control has changed, the relay passes nothing on any more, not even what it had already
+read.
 
 **This prevents accidents and easy ways out. It isn't a wall,** because scripts in the page can do most of the same.
 The walls are the container and the egress proxy.
@@ -326,17 +330,20 @@ Uploads and downloads work from the start, through one folder per session that i
 - **Record:** direction, size, SHA-256, the page's origin and the session, in the journal and in the audit log. Not
   the name, which can be content. A transfer that breaks off is recorded as broken off.
 
-**Not every byte goes this way.** A script can put bytes into a page's upload field or read a download into memory, and
-some tools do that for small files. The journal then shows that a script ran, not that a file moved. The page where
-people read the journal says so.
+**Not every byte goes this way.** A script can put bytes into a page's upload field or read a download into memory.
+**Playwright does this for every upload when it is connected from another machine:** it reads the file where the agent
+runs and hands the content to the page by script. The journal then shows that a script ran, not that a file moved. One
+command may have 16 MiB, about 12 MB of file, but that isn't a limit for the file: a script can send it in pieces. The
+page where people read the journal says so.
 
 kelso doesn't check files for malware or hidden instructions. A downloaded file is as untrusted as a page.
 
 ### The journal
 
 The journal on the host has a line per command: time, session, method and the **origin** of the page. No path, because
-paths carry names and codes. Never typed text, scripts, page content or pictures. A command is written **before** it is
-sent, and when the journal can't be written, nothing is sent.
+paths carry names and codes. Never typed text, scripts, page content or pictures. The agent chooses the method,
+session and origin, so each must have a certain form and has an upper length, but within those the journal holds what
+the agent wrote. A command is written **before** it is sent, and when the journal can't be written, nothing is sent.
 
 It is written by the host, about itself: it helps to understand what happened, and somebody who controls the host can
 change it. Session events and files are also in the gateway's [audit log](12-audit-log.md).

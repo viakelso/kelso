@@ -25,6 +25,7 @@ kelso/
 │   ├── tlog/                 checkpoints, proofs, signed notes (wraps transparency-dev libraries)
 │   └── netguard/             SSRF guard, address classification, resolver pinning
 ├── broker/                   module viakelso.com/kelso/broker: kelso-broker; depends on api, pkg only
+├── browser/                  module viakelso.com/kelso/browser: the browser host, in progress
 ├── gateway/                  module viakelso.com/kelso/gateway: kelso-gateway
 ├── screen/                   module viakelso.com/kelso/screen: the screening library, built into the gateway
 ├── connectors/               module viakelso.com/kelso/connectors: one directory per service or vendor
@@ -55,6 +56,7 @@ backends ([11](11-data-model-and-keys.md#keywrapper-interface)).
 | Gateway `internal/store` is the only package that touches SQL; `WithWorkspace` is the only way to get `Queries` | `depguard` + a custom analyzer (`go vet` pass) |
 | `pkg/keywrap` is the only package that holds key material | `depguard` rule: `crypto/cipher` and `crypto/aes` allowed only in `pkg/aead` and `pkg/keywrap` |
 | `screen` never imports gateway or broker code | separate module |
+| `browser` never imports gateway or broker code | separate module + `depguard` rule |
 
 **Broker dependency budget** (initial allow-list): `fxamacker/cbor`, `veraison/go-cose`, `connectrpc.com/connect`,
 `google.golang.org/protobuf`, `golang.org/x/crypto`, `golang.org/x/net/http2`, `go.etcd.io/bbolt`, and a
