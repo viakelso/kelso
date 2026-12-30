@@ -101,12 +101,15 @@ var ErrBootstrapInvalid = errors.New("store: invalid bootstrap parameters")
 
 // CreateWorkspace creates a workspace with the built-in roles and what p.Provision adds, in one transaction as the
 // application role. It has no owner: nobody can act in it until a user holds the owner role. A slug another workspace
-// holds is a unique violation (IsUniqueViolation).
-func (s *Store) CreateWorkspace(ctx context.Context, p WorkspaceParams) (ids.WorkspaceID, error) {
+// holds is a unique violation (IsUniqueViolation). The workspace is listed in idn's directory first (AddWorkspace).
+func (s *Store) CreateWorkspace(ctx context.Context, idn *Identity, p WorkspaceParams) (ids.WorkspaceID, error) {
 	if err := p.validate(); err != nil {
 		return "", err
 	}
 	wsp := ids.WorkspaceID(ids.New(ids.PrefixWorkspace))
+	if err := idn.AddWorkspace(ctx, wsp); err != nil {
+		return "", fmt.Errorf("store: list the new workspace: %w", err)
+	}
 	err := s.WithWorkspace(ctx, wsp, func(q *Queries) error {
 		if err := setupWorkspace(ctx, q, wsp, p); err != nil {
 			return err

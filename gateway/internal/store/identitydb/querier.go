@@ -13,6 +13,8 @@ import (
 type Querier interface {
 	ActiveAccount(ctx context.Context, id string) ([]Account, error)
 	ActiveMembershipsOfWorkspace(ctx context.Context, workspaceID string) ([]Membership, error)
+	// The workspaces of this install (29 The identity schema, workspace_directory).
+	AddDirectoryWorkspace(ctx context.Context, workspaceID string) error
 	// Marks a ceremony used, once: a second consume, an expired ceremony or another kind finds no row.
 	ConsumeCeremony(ctx context.Context, now time.Time, iD string, kind string) (WebauthnCeremony, error)
 	CountAccountPasskeys(ctx context.Context, accountID string) (int64, error)
@@ -43,6 +45,8 @@ type Querier interface {
 	// The operator's remedy for an entry that can't be delivered: it leaves the outbox undelivered, and the stored
 	// entry comes back for the drop's own audit record.
 	DropAuditOutbox(ctx context.Context, id int64) (DropAuditOutboxRow, error)
+	// Only a row older than age_secs, by the database's time: a younger one may belong to a workspace that is being made.
+	DropDirectoryWorkspace(ctx context.Context, workspaceID string, ageSecs float64) (int64, error)
 	EndMembership(ctx context.Context, now time.Time, accountID string, workspaceID string, userID string) (int64, error)
 	// Ends a session's grant for one workspace (the upstream provider no longer vouches for it); the session's other
 	// grants stay.
@@ -93,6 +97,7 @@ type Querier interface {
 	// The entries not yet delivered, oldest first, as `kelso-gateway admin audit-outbox` shows them.
 	ListAuditOutboxStatus(ctx context.Context, pageSize int32) ([]ListAuditOutboxStatusRow, error)
 	ListCredentialLocatorIDs(ctx context.Context, kind string) ([]string, error)
+	ListDirectoryWorkspaces(ctx context.Context) ([]string, error)
 	// The account's active passkeys that reach the workspace: not one whose passkey.registered for it is still in the
 	// audit outbox (PasskeyRegistrationPending).
 	ListReachingPasskeys(ctx context.Context, accountID string, workspaceID string) ([]AccountPasskey, error)

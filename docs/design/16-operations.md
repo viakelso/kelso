@@ -322,11 +322,13 @@ read-only audit-gap mode and its acknowledgement come in R3.
   - `/readyz`: the gateway can serve (200, else 503): `database` (Postgres answers within the deadline), `keys` (the
     key backend answers with a current key of every purpose the workspace uses and of the gateway identity; the
     local keyring answers from memory, so after start this fails only for disabled or missing keys) and `sequencer`
-    (no audit entry has waited more than 30 s for the audit sequencer, which runs every 50 ms), and `audit_outbox`,
+    (no audit entry has waited more than 30 s for the audit sequencer, which takes about 5 s at most), and `audit_outbox`,
     which is advisory: it shows `failing` while an identity-side audit entry for the workspace is stuck (below,
     Audit outbox) but leaves the gateway ready, since a stuck entry keeps a few people out, not everyone.
     `audit_losses` is advisory too: it shows `failing` from the moment an audit entry could not be written until the
-    log says so itself ([12](12-audit-log.md#entries-that-could-not-be-written)); how many is in the gateway's log. The checks
+    log says so itself ([12](12-audit-log.md#entries-that-could-not-be-written)); how many is in the gateway's log.
+    `background_work` is advisory as well: it shows `failing` while a job has failed three times in a row or more
+    ([Background work](#background-work)). The checks
     run together under a 2 s deadline, and one evaluation answers every probe for a second, so probes can't load the
     database. The database check takes a connection from the gateway's pool: a pool that stays saturated for the
     whole deadline fails readiness, so give probes a failure threshold that tolerates a busy minute rather than one
@@ -476,6 +478,28 @@ on demand while the gateway runs; `--overlap 2h` lengthens the time the previous
 life of what it signs), and `--revoke-previous` cuts it to nothing after a compromise
 ([runbook](../security/host-compromise.md), [ADR-0047](../adr/0047-signing-keys-behind-a-signer.md)). The gateway
 identity key rotates only with `kelso-gateway identity rotate`.
+
+### Background work
+
+One runner in the gateway does the work that no request waits for, for every workspace of the install. So far that is
+the audit log (numbers, checkpoints, lost entries); the other jobs still run for the gateway's own workspace only.
+
+- **Which workspaces:** those in `workspace_directory` ([29](29-workspaces-and-teams.md#the-identity-schema)), read again
+  every minute and when this gateway makes a workspace. A row whose workspace doesn't exist gets no work, and goes after
+  a day.
+- **When:** a job runs for a workspace when something happened there or when something is due, and otherwise about once
+  an hour. An idle workspace therefore costs next to nothing.
+- **Failures stay where they are.** A job that fails, hangs or panics in one workspace is tried again there after a
+  pause that grows with each failure, and the others go on. Each failure is logged as `background work failed` with the
+  job, the workspace and the number of failures in a row, and its end as `background work runs again`.
+- **Several gateways on one database** each run the jobs. A job takes a lock of the database for what it changes, so
+  nothing is done twice; for the audit log that is the lock on the log's head row.
+
+**Several gateways need synchronised clocks** (NTP or the like). What ends (a session, an approval, a token, a kept file)
+is compared with the clock of the gateway that is asked. If the clocks differ, a gateway whose clock is behind still
+accepts what another already refuses, one whose clock is ahead refuses or removes it too early, and proofs a client has
+just signed can be refused as too old or too new. Only a few comparisons use the database's clock instead, such as which
+run of a broker is the current one.
 
 ### Audit outbox
 

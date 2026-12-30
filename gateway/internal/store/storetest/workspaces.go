@@ -22,7 +22,12 @@ type Workspace struct {
 func NewWorkspace(t testing.TB, db *testkit.DB, st *store.Store, handle string,
 	provision func(context.Context, *store.Queries, ids.WorkspaceID) error) Workspace {
 	t.Helper()
-	id, err := st.CreateWorkspace(context.Background(), store.WorkspaceParams{Name: "Workspace of " + handle, Provision: provision})
+	idn, err := store.OpenIdentity(context.Background(), db.IdentityDSN, db.IdentitySchema, store.Options{MaxConns: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idn.Close()
+	id, err := st.CreateWorkspace(context.Background(), idn, store.WorkspaceParams{Name: "Workspace of " + handle, Provision: provision})
 	if err != nil {
 		t.Fatal(err)
 	}

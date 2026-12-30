@@ -1254,6 +1254,11 @@ type Workspace struct {
 	JoinersPerApproval           *int32
 }
 
+type WorkspaceDirectory struct {
+	WorkspaceID string
+	CreatedAt   time.Time
+}
+
 type WorkspaceKey struct {
 	WorkspaceID       string
 	ID                string

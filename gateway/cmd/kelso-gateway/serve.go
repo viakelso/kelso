@@ -56,6 +56,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/files"
 	"viakelso.com/kelso/gateway/internal/httpapi"
 	"viakelso.com/kelso/gateway/internal/idempotency"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/keys/rewrap"
@@ -295,6 +296,7 @@ type gateway struct {
 	bound    system.BoundKeys
 	hub      *tunnelhub.Hub
 	audit    *audit.Log
+	jobs     *jobs.Runner   // the background work of every workspace
 	keys     *keys.Manager  // ExpireRetired in the sweep
 	rewrap   *rewrap.Runner // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
 	clock    core.Clock
@@ -459,7 +461,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
-	acfg := audit.Config{Host: u.Host, Pins: pins, OnError: func(err error) { log.Error("audit", "err", err.Error()) }}
+	acfg := audit.Config{Host: u.Host, Pins: pins, OnError: func(err error) { log.Error("audit", "err", err.Error()) },
+		Appended: func(wsp core.WorkspaceID) { g.jobs.Wake(logJob, wsp) }}
 	if err := e2eAuditOptions(&acfg, log); err != nil {
 		return err
 	}
@@ -468,6 +471,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	g.audit = alog
+	if g.jobs, err = jobs.New(jobs.Config{Home: cfg.Workspace, Directory: g.idn, Exists: st.WorkspaceExists, Log: log},
+		logRounds(alog)); err != nil {
+		return err
+	}
 	if g.rewrap, err = newRewrapRunner(st, km, alog, pins, true, clock, log); err != nil {
 		return err
 	}
@@ -813,8 +820,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		AuditMembers:     members,
 		TwoPerson:        tp,
 
-		Ready:          system.StoreReadiness(cfg.Workspace, st, kr, an.OutboxHealth, alog.LossHealth(cfg.Workspace), log).Check, // /readyz
-		AdvisoryChecks: map[string]bool{system.CheckOutbox: true, system.CheckLosses: true},                                      // shown, the gateway stays ready
+		Ready:          system.StoreReadiness(cfg.Workspace, st, kr, an.OutboxHealth, alog.LossHealth(cfg.Workspace), g.jobs.Health, log).Check, // /readyz
+		AdvisoryChecks: map[string]bool{system.CheckOutbox: true, system.CheckLosses: true, system.CheckJobs: true},                             // shown, the gateway stays ready
 		// The Kelso-Workspace header may name the workspace by its slug.
 		WorkspaceSlugs: func(ctx context.Context, wsp core.WorkspaceID) (slug string, err error) {
 			err = st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
@@ -964,6 +971,10 @@ func (g *gateway) serve(ctx context.Context, f serveFlags) error {
 	if err := g.refreshBinding(ctx); err != nil {
 		return err
 	}
+	// The gateway's own workspace, made before there was a directory or by an init that doesn't write it.
+	if err := g.idn.AddWorkspace(ctx, g.cfg.Workspace); err != nil {
+		return fmt.Errorf("list the workspace: %w", err)
+	}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", f.listen)
 	if err != nil {
 		return err
@@ -986,7 +997,7 @@ func (g *gateway) serve(ctx context.Context, f serveFlags) error {
 		defer wg.Done()
 		g.taint.RunSweeper(bg, g.cfg.Workspace, time.Hour, func(err error) { g.log.Warn("read taint sweep", "err", err.Error()) })
 	}()
-	go func() { defer wg.Done(); g.audit.Run(bg, g.cfg.Workspace) }()
+	go func() { defer wg.Done(); g.jobs.Run(bg) }()
 	wg.Add(1)
 	go func() { defer wg.Done(); g.notify.Run(bg, g.cfg.Workspace) }() // ADR-0054
 	go func() { defer wg.Done(); g.loop(bg, f) }()

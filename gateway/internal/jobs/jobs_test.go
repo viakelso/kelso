@@ -1,0 +1,361 @@
+package jobs_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/jobs"
+)
+
+const home = ids.WorkspaceID("wsp_home")
+
+// directory is a jobs.Directory in memory. Of its workspaces those in missing were never made.
+type directory struct {
+	mu      sync.Mutex
+	listed  []ids.WorkspaceID
+	missing map[ids.WorkspaceID]bool
+	dropped map[ids.WorkspaceID]time.Duration
+	err     error
+}
+
+func (d *directory) Workspaces(context.Context) ([]ids.WorkspaceID, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.listed), d.err
+}
+
+func (d *directory) DropWorkspace(_ context.Context, wsp ids.WorkspaceID, age time.Duration) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.dropped == nil {
+		d.dropped = map[ids.WorkspaceID]time.Duration{}
+	}
+	d.dropped[wsp] = age
+	return false, nil
+}
+
+func (d *directory) exists(_ context.Context, wsp ids.WorkspaceID) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return !d.missing[wsp], nil
+}
+
+func (d *directory) set(wsps ...ids.WorkspaceID) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.listed = wsps
+}
+
+// rounds counts the rounds of a job by workspace.
+type rounds struct {
+	mu sync.Mutex
+	n  map[ids.WorkspaceID]int
+	do func(ctx context.Context, wsp ids.WorkspaceID) (time.Duration, error)
+}
+
+func (r *rounds) run(ctx context.Context, wsp ids.WorkspaceID) (time.Duration, error) {
+	r.mu.Lock()
+	if r.n == nil {
+		r.n = map[ids.WorkspaceID]int{}
+	}
+	r.n[wsp]++
+	r.mu.Unlock()
+	if r.do == nil {
+		return 0, nil
+	}
+	return r.do(ctx, wsp)
+}
+
+func (r *rounds) of(wsp ids.WorkspaceID) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.n[wsp]
+}
+
+// start runs a Runner over d in the test's bubble until the test ends.
+func start(t *testing.T, d *directory, log *slog.Logger, js ...jobs.Job) *jobs.Runner {
+	t.Helper()
+	r, err := jobs.New(jobs.Config{Home: home, Directory: d, Exists: d.exists, Log: log}, js...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); r.Run(ctx) }()
+	t.Cleanup(func() { stop(); <-done })
+	synctest.Wait()
+	return r
+}
+
+// A quiet workspace costs a round an hour, and a thousand of them don't come at the same moment.
+func TestQuietWorkspacesAreLeftAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, all := &directory{}, []ids.WorkspaceID{home}
+		for i := range 1000 {
+			all = append(all, ids.WorkspaceID(fmt.Sprintf("wsp_%d", i)))
+		}
+		d.set(all...)
+		var mu sync.Mutex
+		at := map[time.Time]int{}
+		began := time.Now()
+		w := &rounds{do: func(context.Context, ids.WorkspaceID) (time.Duration, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if time.Since(began) > time.Minute {
+				at[time.Now().Truncate(time.Minute)]++
+			}
+			return 0, nil
+		}}
+		start(t, d, nil, jobs.Job{Name: "a", Run: w.run})
+		time.Sleep(jobs.Idle + time.Second)
+		for _, wsp := range all {
+			if n := w.of(wsp); n != 2 {
+				t.Fatalf("%s: %d rounds in the first hour, want one at the start and one after", wsp, n)
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for m, n := range at {
+			if n > 200 {
+				t.Errorf("%d rounds in the minute of %v", n, m)
+			}
+		}
+	})
+}
+
+// A burst of wake-ups is one round after the job's delay, one that comes while a round runs is not lost, and what a round
+// says is due runs then.
+func TestWakeAndDue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		next, hold := time.Duration(0), time.Duration(0)
+		w := &rounds{do: func(context.Context, ids.WorkspaceID) (time.Duration, error) { time.Sleep(hold); return next, nil }}
+		r := start(t, &directory{}, nil, jobs.Job{Name: "a", Delay: 50 * time.Millisecond, Run: w.run})
+		want := func(what string, n int) {
+			t.Helper()
+			synctest.Wait()
+			if got := w.of(home); got != n {
+				t.Fatalf("%s: %d rounds, want %d", what, got, n)
+			}
+		}
+		want("at the start", 1)
+		for range 100 {
+			r.Wake("a", home)
+		}
+		time.Sleep(49 * time.Millisecond)
+		want("before the delay", 1)
+		time.Sleep(time.Millisecond)
+		want("after a burst", 2)
+		time.Sleep(time.Second)
+		want("later", 2)
+
+		hold = time.Second
+		r.Wake("a", home)
+		time.Sleep(500 * time.Millisecond)
+		r.Wake("a", home) // the round that runs may have looked already
+		time.Sleep(10 * time.Second)
+		want("woken during a round", 4)
+
+		hold, next = 0, 10*time.Second
+		r.Wake("a", home)
+		time.Sleep(time.Second)
+		want("woken", 5)
+		time.Sleep(9*time.Second + 50*time.Millisecond)
+		want("when due", 6)
+	})
+}
+
+// A workspace whose round fails or panics is tried again with growing pauses, however often it is woken, while the others
+// are served. The failure names the job and the workspace to the log, and neither to the public readiness.
+func TestFailureStaysInItsWorkspace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const bad, worse = ids.WorkspaceID("wsp_bad"), ids.WorkspaceID("wsp_worse")
+		d := &directory{}
+		d.set(home, bad, worse)
+		var logs strings.Builder
+		var mu sync.Mutex
+		broken := true
+		w := &rounds{do: func(_ context.Context, wsp ids.WorkspaceID) (time.Duration, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case wsp == bad && broken:
+				return 0, errors.New("boom")
+			case wsp == worse && broken:
+				panic("secret content")
+			}
+			return time.Second, nil
+		}}
+		r := start(t, d, slog.New(slog.NewTextHandler(&logs, nil)), jobs.Job{Name: "a", Run: w.run, MaxPause: 10 * time.Second})
+		for range 6000 { // a minute
+			r.Wake("a", bad)
+			time.Sleep(10 * time.Millisecond)
+		}
+		synctest.Wait()
+		if n := w.of(home); n < 55 {
+			t.Errorf("the healthy workspace had %d rounds in a minute, want about 60", n)
+		}
+		for _, wsp := range []ids.WorkspaceID{bad, worse} { // at 0, 1, 3, 7, 15, 25, 35, 45, 55 s
+			if n := w.of(wsp); n < 5 || n > 9 {
+				t.Errorf("%s had %d rounds in a minute, want growing pauses up to ten seconds", wsp, n)
+			}
+			if r.Ready(wsp) == nil {
+				t.Errorf("%s counts as served", wsp)
+			}
+		}
+		fs := r.Failing()
+		if len(fs) != 2 || fs[0].Job != "a" || fs[0].Times < 3 {
+			t.Errorf("failing: %+v", fs)
+		}
+		if err := r.Health(t.Context()); err == nil || strings.Contains(err.Error(), "wsp_") {
+			t.Errorf("health: %v", err)
+		}
+		if err := r.Ready(home); err != nil {
+			t.Error(err)
+		}
+		mu.Lock()
+		broken = false
+		mu.Unlock()
+		time.Sleep(11 * time.Second)
+		synctest.Wait()
+		if err := errors.Join(r.Health(t.Context()), r.Ready(bad), r.Ready(worse)); err != nil || len(r.Failing()) != 0 {
+			t.Errorf("after the repair: %v, %+v", err, r.Failing())
+		}
+		if l := logs.String(); !strings.Contains(l, "job=a workspace=wsp_bad") || strings.Contains(l, "secret content") {
+			t.Errorf("the log:\n%s", l)
+		}
+	})
+}
+
+// A round that hangs is ended after the job's time, so it doesn't keep the others from their turn.
+func TestHangingRoundIsEnded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const stuck = ids.WorkspaceID("wsp_stuck")
+		d := &directory{}
+		d.set(home, stuck)
+		w := &rounds{do: func(ctx context.Context, wsp ids.WorkspaceID) (time.Duration, error) {
+			if wsp == stuck {
+				<-ctx.Done()
+				return 0, ctx.Err()
+			}
+			return time.Second, nil
+		}}
+		r := start(t, d, nil, jobs.Job{Name: "a", Run: w.run, Limit: 1, Timeout: 5 * time.Second})
+		time.Sleep(time.Minute)
+		if n := w.of(home); n < 10 {
+			t.Errorf("the healthy workspace had %d rounds in a minute", n)
+		}
+		if fs := r.Failing(); len(fs) != 1 || fs[0].Workspace != stuck {
+			t.Errorf("failing: %+v", fs)
+		}
+	})
+}
+
+// A new workspace is served at once when it is announced and within a minute otherwise, one that left the directory no
+// more, and one that was never made gets no round and no error while its row waits to be removed.
+func TestDirectory(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &directory{missing: map[ids.WorkspaceID]bool{"wsp_never": true}}
+		d.set("wsp_a", "wsp_never")
+		w := &rounds{do: func(context.Context, ids.WorkspaceID) (time.Duration, error) { return time.Minute, nil }}
+		r := start(t, d, nil, jobs.Job{Name: "a", Run: w.run}, jobs.Job{Name: "b", Run: w.run})
+		if w.of(home) != 2 || w.of("wsp_a") != 2 {
+			t.Fatalf("rounds at the start: home %d, a %d, want one of each job", w.of(home), w.of("wsp_a"))
+		}
+		if err := r.Ready("wsp_b"); err == nil {
+			t.Error("a workspace nobody made counts as served")
+		}
+		d.set("wsp_a", "wsp_never", "wsp_b")
+		r.Created()
+		synctest.Wait()
+		if err := r.Ready("wsp_b"); err != nil {
+			t.Errorf("an announced workspace: %v", err)
+		}
+		d.set("wsp_never", "wsp_b", "wsp_c")
+		time.Sleep(time.Minute + time.Second)
+		synctest.Wait()
+		if err := r.Ready("wsp_c"); err != nil {
+			t.Errorf("a workspace of another process: %v", err)
+		}
+		n := w.of("wsp_a")
+		time.Sleep(time.Hour)
+		if got := w.of("wsp_a"); got != n {
+			t.Errorf("a workspace that left the directory had %d more rounds", got-n)
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if w.of("wsp_never") != 0 || len(r.Failing()) != 0 || len(d.dropped) != 1 || d.dropped["wsp_never"] != 24*time.Hour {
+			t.Errorf("a workspace never made: %d rounds, failing %+v, dropped %v", w.of("wsp_never"), r.Failing(), d.dropped)
+		}
+	})
+}
+
+// Without the directory the gateway's own workspace is served all the same, and the others as soon as it answers.
+func TestDirectoryDown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &directory{err: errors.New("down")}
+		w := &rounds{}
+		r := start(t, d, nil, jobs.Job{Name: "a", Run: w.run})
+		if err := r.Ready(home); err != nil {
+			t.Error(err)
+		}
+		d.mu.Lock()
+		d.err, d.listed = nil, []ids.WorkspaceID{"wsp_a"}
+		d.mu.Unlock()
+		time.Sleep(6 * time.Second)
+		synctest.Wait()
+		if err := r.Ready("wsp_a"); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// Work that nobody announced is found.
+func TestFind(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &directory{}
+		d.set("wsp_a", "wsp_b")
+		w := &rounds{}
+		start(t, d, nil, jobs.Job{Name: "a", Run: w.run, FindEvery: 5 * time.Second,
+			Find: func(_ context.Context, all []ids.WorkspaceID) ([]ids.WorkspaceID, error) {
+				if len(all) != 3 {
+					t.Errorf("asked for %v", all)
+				}
+				return []ids.WorkspaceID{"wsp_b"}, nil
+			}})
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		if w.of("wsp_b") != 2 || w.of("wsp_a") != 1 {
+			t.Errorf("rounds: a %d, b %d", w.of("wsp_a"), w.of("wsp_b"))
+		}
+	})
+}
+
+// BenchmarkWake is what the wake-up adds to a commit.
+func BenchmarkWake(b *testing.B) {
+	d := &directory{}
+	r, err := jobs.New(jobs.Config{Home: home, Directory: d, Exists: d.exists}, jobs.Job{Name: "a", Delay: 50 * time.Millisecond,
+		Run: func(context.Context, ids.WorkspaceID) (time.Duration, error) { return 0, nil }})
+	if err != nil {
+		b.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(b.Context())
+	defer stop()
+	go r.Run(ctx)
+	for r.Ready(home) != nil {
+		time.Sleep(time.Millisecond)
+	}
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			r.Wake("a", home)
+		}
+	})
+}

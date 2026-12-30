@@ -3,9 +3,12 @@ package store_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -16,8 +19,9 @@ import (
 func TestCreateWorkspaceHasNoOwner(t *testing.T) {
 	ctx := context.Background()
 	db, s := open(t, 2)
+	idn := openIdentity(t, db)
 	var provisioned ids.WorkspaceID
-	wsp, err := s.CreateWorkspace(ctx, store.WorkspaceParams{Name: "Acme", Slug: "acme",
+	wsp, err := s.CreateWorkspace(ctx, idn, store.WorkspaceParams{Name: "Acme", Slug: "acme",
 		Provision: func(_ context.Context, _ *store.Queries, id ids.WorkspaceID) error { provisioned = id; return nil }})
 	if err != nil || provisioned != wsp {
 		t.Fatalf("workspace %q, provisioned %q: %v", wsp, provisioned, err)
@@ -38,16 +42,16 @@ func TestCreateWorkspaceHasNoOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.CreateWorkspace(ctx, store.WorkspaceParams{Name: "Other", Slug: "acme"}); !store.IsUniqueViolation(err) {
+	if _, err := s.CreateWorkspace(ctx, idn, store.WorkspaceParams{Name: "Other", Slug: "acme"}); !store.IsUniqueViolation(err) {
 		t.Errorf("a slug in use: %v", err)
 	}
 	for _, p := range []store.WorkspaceParams{{}, {Name: "x", Slug: "-x"}} {
-		if _, err := s.CreateWorkspace(ctx, p); !errors.Is(err, store.ErrBootstrapInvalid) {
+		if _, err := s.CreateWorkspace(ctx, idn, p); !errors.Is(err, store.ErrBootstrapInvalid) {
 			t.Errorf("%+v: %v", p, err)
 		}
 	}
 	boom := errors.New("boom")
-	if _, err := s.CreateWorkspace(ctx, store.WorkspaceParams{Name: "x",
+	if _, err := s.CreateWorkspace(ctx, idn, store.WorkspaceParams{Name: "x",
 		Provision: func(context.Context, *store.Queries, ids.WorkspaceID) error { return boom }}); !errors.Is(err, boom) {
 		t.Errorf("a failing Provision: %v", err)
 	}
@@ -55,6 +59,107 @@ func TestCreateWorkspaceHasNoOwner(t *testing.T) {
 	if err := db.Admin.QueryRow(ctx, `SELECT count(*) FROM workspaces`).Scan(&n); err != nil || n != 1 {
 		t.Errorf("%d workspaces after the refusals, want 1: %v", n, err)
 	}
+	if l, err := idn.Workspaces(ctx); err != nil || !slices.Contains(l, wsp) {
+		t.Errorf("the directory lists %v, want %s among them: %v", l, wsp, err)
+	}
+	idn.Close()
+	if _, err := s.CreateWorkspace(ctx, idn, store.WorkspaceParams{Name: "x"}); err == nil {
+		t.Error("a workspace was made without its row in the directory")
+	}
+}
+
+// A row of the directory is added once, stays while it is young, for its workspace may be in the making, and goes after.
+func TestWorkspaceDirectory(t *testing.T) {
+	ctx := context.Background()
+	db, s := open(t, 2)
+	idn := openIdentity(t, db)
+	wsp := storetest.NewWorkspace(t, db, s, "owner", nil).ID
+	never := ids.WorkspaceID(ids.New(ids.PrefixWorkspace))
+	for range 2 {
+		if err := idn.AddWorkspace(ctx, never); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := idn.AddWorkspace(ctx, "usr_x"); !errors.Is(err, store.ErrBadWorkspace) {
+		t.Errorf("an id of something else: %v", err)
+	}
+	for id, want := range map[ids.WorkspaceID]bool{wsp: true, never: false} {
+		if ok, err := s.WorkspaceExists(ctx, id); err != nil || ok != want {
+			t.Errorf("%s exists: %v %v, want %v", id, ok, err, want)
+		}
+	}
+	if dropped, err := idn.DropWorkspace(ctx, never, time.Hour); err != nil || dropped {
+		t.Errorf("a young row: dropped %v %v", dropped, err)
+	}
+	if _, err := db.Admin.Exec(ctx, `UPDATE `+db.IdentitySchema+`.workspace_directory SET created_at = now() - interval '2 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	if dropped, err := idn.DropWorkspace(ctx, never, time.Hour); err != nil || !dropped {
+		t.Errorf("an old row: dropped %v %v", dropped, err)
+	}
+	if l, err := idn.Workspaces(ctx); err != nil || !slices.Equal(l, []ids.WorkspaceID{wsp}) {
+		t.Errorf("the directory lists %v, want %s: %v", l, wsp, err)
+	}
+}
+
+// The search for entries without a number answers for the workspaces it is asked about with ids only, and leaves no
+// workspace set in its transaction, neither after it returned nor after it failed.
+func TestUnsequencedWorkspaces(t *testing.T) {
+	ctx := context.Background()
+	db, s := open(t, 1)
+	a, b := storetest.TwoWorkspaces(t, db, s, nil)
+	c := storetest.NewWorkspace(t, db, s, "carol", nil)
+	entry := func(wsp ids.WorkspaceID, id string) {
+		if _, err := db.Admin.Exec(ctx, `INSERT INTO audit_entries (workspace_id, id, kind, body, entry, salt, commit_hash, leaf_hash, created_at)
+			VALUES ($1, $2, 'system', '{}', '{}', $3, $3, $3, now())`, string(wsp), id, make([]byte, 32)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, w := range []ids.WorkspaceID{b.ID, c.ID} {
+		entry(w, ids.New(ids.PrefixAuditEntry))
+		entry(w, ids.New(ids.PrefixAuditEntry))
+	}
+	got, err := s.UnsequencedWorkspaces(ctx, []ids.WorkspaceID{a.ID, b.ID}) // c isn't asked about
+	if err != nil || !slices.Equal(got, []ids.WorkspaceID{b.ID}) {
+		t.Errorf("found %v, want %s: %v", got, b.ID, err)
+	}
+
+	const call = `SELECT kelso_unsequenced_workspaces($1)`
+	asked := []string{string(a.ID), string(b.ID)}
+	inTx := func(when string, do func(tx pgx.Tx)) {
+		t.Helper()
+		tx, err := db.App.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		do(tx)
+		var set string
+		var seen int
+		if err := tx.QueryRow(ctx, `SELECT coalesce(current_setting('kelso.workspace', true), ''), (SELECT count(*) FROM workspaces)`).Scan(&set, &seen); err != nil || set != "" || seen != 0 {
+			t.Errorf("%s: workspace %q is set and %d are visible: %v", when, set, seen, err)
+		}
+	}
+	inTx("after it returned", func(tx pgx.Tx) {
+		if _, err := tx.Exec(ctx, call, asked); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if _, err := db.Admin.Exec(ctx, `ALTER TABLE audit_entries RENAME TO gone`); err != nil { // fails once a workspace is set
+		t.Fatal(err)
+	}
+	inTx("after it failed", func(tx pgx.Tx) {
+		sp, err := tx.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sp.Exec(ctx, call, asked); err == nil {
+			t.Fatal("it ran without its table")
+		}
+		if err := sp.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // With several workspaces in the database, the application role still sees none until it names one, and then that one.

@@ -278,6 +278,9 @@ func (l *Log) Append(ctx context.Context, q *store.Queries, e core.AuditEntry) e
 	}); err != nil {
 		return fmt.Errorf("audit: append: %w", err)
 	}
+	if l.cfg.Appended != nil {
+		store.AfterCommit(store.Join(ctx, q), func(context.Context) { l.cfg.Appended(e.Workspace) })
+	}
 	return nil
 }
 

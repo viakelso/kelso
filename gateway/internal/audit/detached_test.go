@@ -151,7 +151,18 @@ func TestDetachedBurstOnAStalledDatabase(t *testing.T) {
 	resume()
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { defer close(done); b.log.Run(ctx, b.wsp) }()
+	go func() {
+		defer close(done)
+		for next, err := b.log.Round(ctx, b.wsp); ctx.Err() == nil; next, err = b.log.Round(ctx, b.wsp) {
+			if err != nil || next <= 0 {
+				next = 50 * time.Millisecond
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(next):
+			}
+		}
+	}()
 	for deadline := time.Now().Add(20 * time.Second); health(context.Background()) != nil && time.Now().Before(deadline); {
 		time.Sleep(50 * time.Millisecond)
 	}

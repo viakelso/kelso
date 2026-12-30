@@ -1,0 +1,500 @@
+// Package jobs runs the gateway's background work for every workspace (16 Background work): it knows the workspaces, runs
+// each job for each of them when there is something to do, and keeps one workspace's failure to that workspace.
+package jobs
+
+import (
+	"container/heap"
+	"context"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"log/slog"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"viakelso.com/kelso/gateway/internal/core/ids"
+)
+
+const (
+	// Idle is the longest a job leaves a workspace alone in which nothing happens and nothing is due. The rounds are spread
+	// over its last quarter, so workspaces that started together don't stay together.
+	Idle = time.Hour
+	// listEvery is how often the workspaces are read again, for one another process made. listRetry comes after a failure.
+	listEvery = time.Minute
+	listRetry = 5 * time.Second
+	// orphanAge is how old a directory row must be to be removed when its workspace doesn't exist.
+	orphanAge = 24 * time.Hour
+
+	defaultLimit    = 4
+	defaultTimeout  = time.Minute
+	defaultMaxPause = 5 * time.Minute
+	minPause        = time.Second
+)
+
+// Job is one kind of background work.
+type Job struct {
+	Name string
+	// Run does what there is to do in one workspace. It returns how long until something is due there, 0 when nothing is.
+	// It never runs twice at once for one workspace in this process; gateways that share a database are kept apart by the
+	// job's own locks. Its error is logged with the workspace, so it must hold no content.
+	Run func(ctx context.Context, wsp ids.WorkspaceID) (next time.Duration, err error)
+	// Delay is how long a round waits after a Wake for more of them.
+	Delay time.Duration
+	// Find returns the workspaces among all that have work nobody woke the job for. It is asked every FindEvery. Optional.
+	Find      func(ctx context.Context, all []ids.WorkspaceID) ([]ids.WorkspaceID, error)
+	FindEvery time.Duration
+	// Limit is how many workspaces the job serves at once, Timeout ends one round, and MaxPause is the longest pause after
+	// repeated failures. 0: 4, a minute, five minutes.
+	Limit    int
+	Timeout  time.Duration
+	MaxPause time.Duration
+}
+
+// Directory lists the workspaces. *store.Identity implements it.
+type Directory interface {
+	Workspaces(ctx context.Context) ([]ids.WorkspaceID, error)
+	DropWorkspace(ctx context.Context, wsp ids.WorkspaceID, age time.Duration) (bool, error)
+}
+
+// Config configures a Runner. All but Log are required.
+type Config struct {
+	Home      ids.WorkspaceID // the gateway's own workspace, served whatever the directory says
+	Directory Directory
+	Exists    func(ctx context.Context, wsp ids.WorkspaceID) (bool, error) // store.WorkspaceExists
+	Log       *slog.Logger
+}
+
+// Runner runs jobs. Its methods are safe for concurrent use.
+type Runner struct {
+	cfg   Config
+	lanes []*lane
+	list  chan struct{} // read the directory now
+
+	mu    sync.Mutex
+	known map[ids.WorkspaceID]bool
+}
+
+// New returns a Runner of jobs. It does nothing before Run.
+func New(cfg Config, jobs ...Job) (*Runner, error) {
+	if cfg.Home == "" || cfg.Directory == nil || cfg.Exists == nil {
+		return nil, errors.New("jobs: Home, Directory and Exists are required")
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	r := &Runner{cfg: cfg, list: make(chan struct{}, 1), known: map[ids.WorkspaceID]bool{}}
+	for _, j := range jobs {
+		if j.Name == "" || j.Run == nil || (j.Find != nil && j.FindEvery <= 0) || r.lane(j.Name) != nil {
+			return nil, fmt.Errorf("jobs: job %q needs a name of its own, Run, and FindEvery with Find", j.Name)
+		}
+		if j.Limit <= 0 {
+			j.Limit = defaultLimit
+		}
+		if j.Timeout <= 0 {
+			j.Timeout = defaultTimeout
+		}
+		if j.MaxPause <= 0 {
+			j.MaxPause = defaultMaxPause
+		}
+		r.lanes = append(r.lanes, &lane{job: j, log: cfg.Log, items: map[ids.WorkspaceID]*item{}, kick: make(chan struct{}, 1)})
+	}
+	return r, nil
+}
+
+// Run serves every workspace until ctx ends, and returns when the last round has.
+func (r *Runner) Run(ctx context.Context) {
+	r.add(r.cfg.Home)
+	var wg sync.WaitGroup
+	wg.Go(func() { r.follow(ctx) })
+	for _, l := range r.lanes {
+		wg.Go(func() { l.serve(ctx) })
+		if l.job.Find != nil {
+			wg.Go(func() { r.find(ctx, l) })
+		}
+	}
+	wg.Wait()
+}
+
+// Wake makes the job run for wsp soon. It is cheap and never waits: it is called after every commit that leaves work.
+func (r *Runner) Wake(job string, wsp ids.WorkspaceID) {
+	if l := r.lane(job); l != nil && !l.wake(wsp) {
+		r.Created()
+	}
+}
+
+// Created tells the runner that a workspace was made, so it isn't found only at the next look into the directory.
+func (r *Runner) Created() { signal(r.list) }
+
+// Ready returns nil once every job has done a round for wsp and none is failing there: its background work runs (37
+// Lifecycle). Until then it says which job is missing.
+func (r *Runner) Ready(wsp ids.WorkspaceID) error {
+	for _, l := range r.lanes {
+		if !l.ready(wsp) {
+			return fmt.Errorf("jobs: %s doesn't run for %s yet", l.job.Name, wsp)
+		}
+	}
+	return nil
+}
+
+// Failure is a job that failed the last Times times in a row, in Workspace, or in its search for work when that is empty.
+type Failure struct {
+	Job       string
+	Workspace ids.WorkspaceID
+	Times     int
+	Since     time.Time
+}
+
+// Failing returns the jobs that are failing now.
+func (r *Runner) Failing() []Failure {
+	var out []Failure
+	for _, l := range r.lanes {
+		out = l.failing(out)
+	}
+	return out
+}
+
+// failingFrom is how many failures in a row Health reports: one or two are a passing trouble.
+const failingFrom = 3
+
+// Health returns an error while a job keeps failing somewhere, for the gateway's readiness. Its text is public, so it names
+// neither; the log does (state.done).
+func (r *Runner) Health(context.Context) error {
+	n := 0
+	for _, f := range r.Failing() {
+		if f.Times >= failingFrom {
+			n++
+		}
+	}
+	if n > 0 {
+		return fmt.Errorf("background work keeps failing in %d places; the log names them", n)
+	}
+	return nil
+}
+
+func (r *Runner) lane(job string) *lane {
+	for _, l := range r.lanes {
+		if l.job.Name == job {
+			return l
+		}
+	}
+	return nil
+}
+
+// follow keeps the workspaces in line with the directory.
+func (r *Runner) follow(ctx context.Context) {
+	for {
+		wait := listEvery
+		if err := r.refresh(ctx); err != nil && ctx.Err() == nil {
+			r.cfg.Log.WarnContext(ctx, "background work: the workspaces can't all be read", "err", err.Error())
+			wait = listRetry
+		}
+		if !sleep(ctx, wait, r.list) {
+			return
+		}
+	}
+}
+
+// refresh adds the workspaces new in the directory and drops those that left it. One that doesn't exist gets no round,
+// and its row goes once it is old enough. An error leaves the others served.
+func (r *Runner) refresh(ctx context.Context) error {
+	listed, err := r.cfg.Directory.Workspaces(ctx)
+	if err != nil {
+		return err
+	}
+	keep := map[ids.WorkspaceID]bool{r.cfg.Home: true}
+	var errs []error
+	for _, wsp := range listed {
+		keep[wsp] = true
+		if r.knows(wsp) {
+			continue
+		}
+		ok, err := r.cfg.Exists(ctx, wsp)
+		if err == nil && !ok {
+			_, err = r.cfg.Directory.DropWorkspace(ctx, wsp, orphanAge)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", wsp, err))
+		}
+		if ok {
+			r.add(wsp)
+		}
+	}
+	for _, wsp := range r.workspaces() {
+		if !keep[wsp] {
+			r.remove(wsp)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (r *Runner) knows(wsp ids.WorkspaceID) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.known[wsp]
+}
+
+func (r *Runner) workspaces() []ids.WorkspaceID {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Collect(maps.Keys(r.known))
+}
+
+func (r *Runner) add(wsp ids.WorkspaceID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.known[wsp] = true
+	for _, l := range r.lanes {
+		l.add(wsp)
+	}
+}
+
+func (r *Runner) remove(wsp ids.WorkspaceID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.known, wsp)
+	for _, l := range r.lanes {
+		l.remove(wsp)
+	}
+}
+
+// find wakes l for the workspaces its job finds work in.
+func (r *Runner) find(ctx context.Context, l *lane) {
+	for sleep(ctx, l.job.FindEvery, nil) {
+		var with []ids.WorkspaceID
+		err := l.guard(ctx, func(ctx context.Context) (err error) {
+			with, err = l.job.Find(ctx, r.workspaces())
+			return err
+		})
+		if ctx.Err() != nil {
+			return
+		}
+		l.mu.Lock()
+		l.searching.done(l, "", err)
+		l.mu.Unlock()
+		for _, wsp := range with {
+			l.wake(wsp)
+		}
+	}
+}
+
+// lane is one job with its workspaces, the one whose round comes first on top.
+type lane struct {
+	job  Job
+	log  *slog.Logger
+	kick chan struct{} // the next round may be an earlier one
+
+	mu        sync.Mutex
+	items     map[ids.WorkspaceID]*item
+	order     order
+	busy      int
+	searching state // of Find
+}
+
+// state is how a job fares in one place.
+type state struct {
+	fails int
+	since time.Time
+}
+
+// done records a round's outcome, logs a failure or its end, and returns the pause before the next try, 0 after a success.
+// The caller holds l.mu.
+func (s *state) done(l *lane, wsp ids.WorkspaceID, err error) time.Duration {
+	if err == nil {
+		if s.fails > 0 {
+			l.log.Info("background work runs again", "job", l.job.Name, "workspace", string(wsp), "failures", s.fails)
+		}
+		*s = state{}
+		return 0
+	}
+	if s.fails == 0 {
+		s.since = time.Now()
+	}
+	s.fails++
+	pause := min(minPause<<min(s.fails-1, 20), l.job.MaxPause)
+	l.log.Warn("background work failed", "job", l.job.Name, "workspace", string(wsp), "failures", s.fails, "again_in", pause,
+		"err", err.Error())
+	return pause
+}
+
+type item struct {
+	wsp     ids.WorkspaceID
+	at      time.Time // of its next round
+	pos     int       // in order, -1 while its round runs
+	woken   bool      // while its round ran
+	served  bool      // it had a round without an error
+	removed bool
+	state
+}
+
+// serve starts each round when its time has come, at most Limit at once.
+func (l *lane) serve(ctx context.Context) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for ctx.Err() == nil {
+		wait := Idle
+		l.mu.Lock()
+		for l.busy < l.job.Limit && len(l.order) > 0 {
+			if wait = time.Until(l.order[0].at); wait > 0 {
+				break
+			}
+			it := heap.Pop(&l.order).(*item)
+			it.woken = false
+			l.busy++
+			wg.Go(func() { l.round(ctx, it) })
+			wait = Idle
+		}
+		l.mu.Unlock()
+		if !sleep(ctx, wait, l.kick) {
+			return
+		}
+	}
+}
+
+func (l *lane) round(ctx context.Context, it *item) {
+	var next time.Duration
+	err := l.guard(ctx, func(ctx context.Context) (err error) {
+		next, err = l.job.Run(ctx, it.wsp)
+		return err
+	})
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.busy--
+	defer signal(l.kick)
+	if it.removed || ctx.Err() != nil { // a gateway that stops hasn't failed
+		return
+	}
+	switch pause := it.done(l, it.wsp, err); {
+	case err != nil:
+		next = pause // however often it is woken
+	default:
+		it.served = true
+		if next <= 0 || next > Idle {
+			next = idle(it.wsp)
+		}
+		if it.woken {
+			next = min(next, l.job.Delay)
+		}
+	}
+	it.at = time.Now().Add(next)
+	heap.Push(&l.order, it)
+}
+
+// idle is how long a quiet wsp is left alone: its own time in the last quarter of Idle.
+func idle(wsp ids.WorkspaceID) time.Duration {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(wsp))
+	return Idle - time.Duration(h.Sum32()%uint32(Idle/4/time.Second))*time.Second
+}
+
+// guard runs fn within the job's time and turns a panic into an error that doesn't repeat it.
+func (l *lane) guard(ctx context.Context, fn func(ctx context.Context) error) (err error) {
+	ctx, cancel := context.WithTimeout(ctx, l.job.Timeout)
+	defer cancel()
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("panicked with a %T", v)
+		}
+	}()
+	return fn(ctx)
+}
+
+func (l *lane) add(wsp ids.WorkspaceID) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.items[wsp] == nil {
+		it := &item{wsp: wsp, at: time.Now()}
+		l.items[wsp] = it
+		heap.Push(&l.order, it)
+		signal(l.kick)
+	}
+}
+
+func (l *lane) remove(wsp ids.WorkspaceID) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if it := l.items[wsp]; it != nil {
+		it.removed = true
+		if it.pos >= 0 {
+			heap.Remove(&l.order, it.pos)
+		}
+		delete(l.items, wsp)
+	}
+}
+
+// wake brings wsp's next round forward, unless it waits after a failure. It reports whether the lane knows wsp.
+func (l *lane) wake(wsp ids.WorkspaceID) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	it := l.items[wsp]
+	switch {
+	case it == nil:
+		return false
+	case it.pos < 0:
+		it.woken = true
+	case it.fails == 0:
+		if at := time.Now().Add(l.job.Delay); at.Before(it.at) {
+			it.at = at
+			if heap.Fix(&l.order, it.pos); it.pos == 0 {
+				signal(l.kick)
+			}
+		}
+	}
+	return true
+}
+
+func (l *lane) ready(wsp ids.WorkspaceID) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	it := l.items[wsp]
+	return it != nil && it.served && it.fails == 0
+}
+
+func (l *lane) failing(out []Failure) []Failure {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if s := l.searching; s.fails > 0 {
+		out = append(out, Failure{Job: l.job.Name, Times: s.fails, Since: s.since})
+	}
+	for _, it := range l.items {
+		if it.fails > 0 {
+			out = append(out, Failure{Job: l.job.Name, Workspace: it.wsp, Times: it.fails, Since: it.since})
+		}
+	}
+	return out
+}
+
+// order is a heap of the items that wait, by time.
+type order []*item
+
+func (o order) Len() int           { return len(o) }
+func (o order) Less(i, j int) bool { return o[i].at.Before(o[j].at) }
+func (o order) Swap(i, j int)      { o[i], o[j] = o[j], o[i]; o[i].pos, o[j].pos = i, j }
+func (o *order) Push(x any)        { it := x.(*item); it.pos = len(*o); *o = append(*o, it) }
+func (o *order) Pop() any {
+	old := *o
+	it := old[len(old)-1]
+	old[len(old)-1], *o, it.pos = nil, old[:len(old)-1], -1
+	return it
+}
+
+func signal(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// sleep waits for d or early, and reports whether ctx still lasts.
+func sleep(ctx context.Context, d time.Duration, early <-chan struct{}) bool {
+	t := time.NewTimer(max(d, 0))
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-early:
+	case <-t.C:
+	}
+	return ctx.Err() == nil
+}

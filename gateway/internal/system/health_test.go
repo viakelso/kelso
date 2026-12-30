@@ -538,7 +538,7 @@ func TestReadyzFollowsPostgres(t *testing.T) {
 	}
 	// serve's wiring, with its log lines.
 	var logs syncBuffer
-	wired := system.StoreReadiness(wsp, st, kw, nil, nil, slog.New(slog.NewJSONHandler(&logs, nil)))
+	wired := system.StoreReadiness(wsp, st, kw, nil, nil, nil, slog.New(slog.NewJSONHandler(&logs, nil)))
 	if res := wired.Check(ctx); failing(res) != nil {
 		t.Fatalf("serve's readiness at start: %v", res)
 	}
