@@ -67,9 +67,38 @@ func TestConnectionsGoToTheWorkspaceWithTheFewest(t *testing.T) {
 	})
 }
 
+// Workspaces that hold the same get a connection in turns, not one line after the other.
+func TestEqualWorkspacesTakeTurns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		tu := newTurns(1)
+		if err := tu.take(ctx, "first"); err != nil {
+			t.Fatal(err)
+		}
+		got := make(chan string, 8)
+		for _, wsp := range []string{"a", "a", "a", "a", "b", "b", "b", "b"} {
+			go func() {
+				if tu.take(ctx, wsp) == nil {
+					got <- wsp
+				}
+			}()
+			synctest.Wait()
+		}
+		order, last := "", "first"
+		for range 8 {
+			tu.give(last)
+			last = <-got
+			order += last
+		}
+		if order != "abababab" {
+			t.Fatalf("order %s", order)
+		}
+	})
+}
+
 // A turn that comes in the moment its caller gives up isn't lost.
 func TestATurnNobodyTakesGoesBack(t *testing.T) {
-	for range 2000 {
+	synctest.Test(t, func(t *testing.T) {
 		tu := newTurns(1)
 		if err := tu.take(context.Background(), "a"); err != nil {
 			t.Fatal(err)
@@ -77,15 +106,17 @@ func TestATurnNobodyTakesGoesBack(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error)
 		go func() { done <- tu.take(ctx, "b") }()
-		go cancel()
-		tu.give("a")
-		if err := <-done; err == nil {
-			tu.give("b")
-		} else if !errors.Is(err, context.Canceled) {
+		synctest.Wait()
+		// The caller gives up first, but can't leave the line before the turn comes: that needs the lock.
+		tu.mu.Lock()
+		cancel()
+		tu.giveLocked("a")
+		tu.mu.Unlock()
+		if err := <-done; !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
 		if tu.free != 1 || len(tu.held)+len(tu.lines)+len(tu.order) != 0 {
 			t.Fatalf("left behind: %+v", tu)
 		}
-	}
+	})
 }

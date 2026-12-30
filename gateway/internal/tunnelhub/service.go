@@ -194,6 +194,9 @@ func (h *Hub) send(ctx context.Context, stream *tunnelStream, f *brokerv1.Gatewa
 	return rc.SetWriteDeadline(time.Time{})
 }
 
+// errNoRoom refuses a session of a workspace that has its part of the sessions (shares.go). The broker tries again.
+var errNoRoom = connect.NewError(connect.CodeResourceExhausted, errors.New("the gateway has as many broker sessions as it can hold"))
+
 // errStore is stillAdmitted's answer when it couldn't read whether the session may go on.
 var errStore = connect.NewError(connect.CodeUnavailable, errors.New("store unavailable"))
 
@@ -320,6 +323,9 @@ func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
 	if err != nil {
 		return connect.NewError(connect.CodeUnavailable, errors.New("keyset unavailable"))
 	}
+	if !h.hasRoom(sessionKey{wsp, brk}) { // before the broker is recorded as connected and told so
+		return errNoRoom
+	}
 	now := h.cfg.Clock.Now()
 	manifests, _ := json.Marshal(manifestRefs(hello.GetManifests()))
 	mode := hello.GetStoreMode()
@@ -347,11 +353,6 @@ func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
 		return err
 	}
 	ss := newSession(h, p, row.GroupID, hello)
-	if !h.add(ss) {
-		return connect.NewError(connect.CodeResourceExhausted, errors.New("the gateway has as many broker sessions as it can hold"))
-	}
-	go ss.askRecords(ctx)
-	go ss.disableConnections(ctx)
 	defer func() {
 		ss.close()
 		h.remove(ss)
@@ -361,6 +362,11 @@ func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
 			return q.BrokerDisconnected(ctx, h.cfg.Clock.Now(), string(wsp), string(brk))
 		})
 	}()
+	if !h.add(ss) { // the last place went since the check above
+		return errNoRoom
+	}
+	go ss.askRecords(ctx)
+	go ss.disableConnections(ctx)
 	// A revocation or a move since the check above found no session to end (Disconnect): look again now that there is
 	// one. A change after this ends it.
 	confirmed := time.Now()

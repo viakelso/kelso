@@ -159,6 +159,14 @@ func TestRefusedGrantWritesNoLocator(t *testing.T) {
 		RefreshToken: tok.RefreshToken, Resource: issuer + "/mcp"})); oauthCode(err) != "invalid_target" {
 		t.Errorf("another resource: %v", err)
 	}
+	a, err := e.svc.CreateAgent(e.ctx, e.web(e.owner), "ci-bot", tokenstest.NewES256().JKT())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.CreateAgentLogin(e.ctx, e.web(e.owner), a.ID, core.AgentLoginRequest{TTL: time.Hour,
+		Scopes: []string{"events:read"}}); code(err) != problem.InvalidInput {
+		t.Errorf("an agent's sign-in without a scope for MCP: %v", err)
+	}
 	for name, c := range map[string]struct {
 		k   *tokenstest.Key
 		tok string

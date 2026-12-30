@@ -17,8 +17,13 @@ import (
 // DefaultMaxSessions is the default of Config.MaxSessions.
 const DefaultMaxSessions = 2048
 
-// defaultResponseWindows is the default of Config.ResponseMemory, in windows of a session (tunnelwire.Window).
-const defaultResponseWindows = 8
+// The default of Config.ResponseMemory is this many windows of a session (tunnelwire.Window), and at least
+// minResponseMemory. A streamed file counts the same whatever the response size is, so without the floor a gateway with a
+// small response size would refuse its only workspace after a few downloads at once.
+const (
+	defaultResponseWindows = 8
+	minResponseMemory      = 320 << 20
+)
 
 // ResponseMemoryDetail is the detail of the rate_limited error a call gets when the gateway's response memory is used up
 // and its workspace has its part: neither the service's limit nor the broker's (the health view leaves it out).
@@ -85,7 +90,18 @@ func (m *memory) give(wsp core.WorkspaceID, n uint64) {
 }
 
 func responseMemory(maxResponse uint64) uint64 {
-	return defaultResponseWindows * tunnelwire.Window(maxResponse)
+	return max(defaultResponseWindows*tunnelwire.Window(maxResponse), minResponseMemory)
+}
+
+// hasRoom reports whether a session of key would find a place now.
+func (h *Hub) hasRoom(key sessionKey) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sessions[key] != nil {
+		return true
+	}
+	_, ok := h.makeRoom(key.wsp)
+	return ok
 }
 
 // makeRoom finds room for one more session of wsp, with h.mu held: the session to end for it (nil: none need end), and

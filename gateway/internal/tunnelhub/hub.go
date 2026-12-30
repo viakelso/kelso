@@ -131,7 +131,7 @@ type Config struct {
 	// MaxSessions is how many broker sessions the hub holds. 0: DefaultMaxSessions.
 	MaxSessions int
 	// ResponseMemory is the memory for responses on their way through the hub, in bytes: past it, a workspace that has
-	// its part gets no new call through. 0: eight of a session's windows.
+	// its part gets no new call through. 0: eight of a session's windows, at least 320 MiB.
 	ResponseMemory uint64
 	// OAuthCallback is the gateway's OAuth callback URL (its public origin + "/oauth/callback"), told to every
 	// broker in Welcome: the redirect URI its authorization requests name. Empty: Welcome names none.

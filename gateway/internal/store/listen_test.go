@@ -99,7 +99,8 @@ func TestListenReconnectsAfterTheConnectionDies(t *testing.T) {
 		WHERE query LIKE 'LISTEN%kelso_listen_kill%' AND pid <> pg_backend_pid()`); err != nil {
 		t.Fatal(err)
 	}
-	wait("") // reconnected: the caller is told to re-check
+	wait("")           // reconnected: the caller is told to re-check
+	wholePool(t, s, 2) // neither the first connection nor the second one keeps a turn
 	// Notify until one arrives: the re-check call can precede LISTEN's effect by nothing, but be generous.
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {

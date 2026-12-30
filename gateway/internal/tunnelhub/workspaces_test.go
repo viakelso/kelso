@@ -675,6 +675,9 @@ func TestUpdateInTheMiddleOfAJoin(t *testing.T) {
 	w.sql(`UPDATE broker_join_tokens SET expires_at = now() - interval '3 days' WHERE id IN ($1, $2)`, waiting.ID, expired.ID)
 	w.sql(`DELETE FROM ` + w.locators() + ` WHERE kind = 'join_token'`)
 	w.start()
+	if _, err := w.idn.SweepLocators(w.ctx, time.Now()); err != nil { // before the broker asks again
+		t.Fatal(err)
+	}
 	if st, err := register(b, waiting.Token); err != nil || st != brokerv1.RegisterResult_STATUS_PENDING {
 		t.Fatalf("after the update: %v %v", st, err)
 	}

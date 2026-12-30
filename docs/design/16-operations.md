@@ -419,21 +419,30 @@ limits are fixed; together they stay below the smallest default connection pool 
 ### Fair parts of several workspaces
 
 Workspaces on one gateway share its database connections, its broker sessions and the memory for responses. A workspace
-alone may use all of them, so nothing changes for a gateway with one. Only when something is used up does each workspace
-get a part. None of this is a setting: the sizes follow from the database's connection pool and `--max-response-mib`.
+alone may use all of them, up to the sizes below. Only when something is used up does each workspace get a part. None of
+this is a setting: the sizes follow from the database's connection pool and `--max-response-mib`.
 
 | Shared | Size | When it is used up |
 |---|---|---|
-| connections of the database pool | the pool's | the next free one goes to the waiting workspace that holds the fewest, and among equals they take turns; this covers every transaction, those for broker frames as well |
+| connections of the database pool | the pool's | the next free one goes to the waiting workspace that holds the fewest, and among equals they take turns; this covers every transaction in a workspace, those for broker frames as well |
 | broker sessions of a gateway process | 2048 | a new session takes the place of one of the workspace with the most, the one with the least in flight; a workspace that has as many as any other is refused, and its broker tries again |
-| responses on their way through the gateway | 16 times the response size (320 MiB by default); a streamed file counts 1.25 MiB | a workspace that has its equal part gets no new call through: `rate_limited`, before anything is sent |
+| responses on their way through the gateway | 16 times the response size, at least 320 MiB (the default); a streamed file counts 1.25 MiB | a workspace that has its equal part gets no new call through: `rate_limited`, before anything is sent |
 
 - The size of an answer is known only after the call ran. So calls that were already sent may take the memory to twice
-  that size. Beyond it, an answer over its workspace's part fails alone, with `response_too_large`, and the outcome of a
-  write is then unknown until its receipt is reconciled.
+  that size. Beyond it, an answer over its workspace's part is given up alone: its caller gets `unknown_outcome` with the
+  refusal `response_too_large`, for a read as well, and a write is settled when its receipt is reconciled.
+- **What a gateway can take at most** for responses being received: twice the size above, 640 MiB by default, and for
+  each further workspace one answer of the response size. That is a ceiling and nothing is reserved. One broker session
+  takes at most twice the response size (40 MiB by default) and 1.25 MiB for each file streamed at that moment, so a
+  gateway with a few brokers stays far below it. Not counted: answers up to 64 KiB, an answer that is complete and being
+  screened or written to its client, and a file that has arrived and waits for a slow client. On a host with little
+  memory, lower the brokers' `max_inflight` and the response size; a response size below the default doesn't lower the
+  ceiling.
 - A session that gives up its place ends as one does in a restart: its broker connects again, and is refused while its
   workspace has its part.
-- Not shared out: processor time, connections of clients, and request bodies (a limit of their own, above).
+- A part is a workspace's, not an owner's: whoever has many workspaces has many parts.
+- Not shared out: the identity side's database connections (sign-ins, refreshes and broker joins look up workspaces
+  there), processor time, connections of clients, and request bodies (a limit of their own, above).
 
 ## Refresh retries
 

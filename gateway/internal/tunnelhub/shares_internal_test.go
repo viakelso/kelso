@@ -42,6 +42,16 @@ func TestResponseMemoryIsShared(t *testing.T) {
 	}
 }
 
+// A small response size doesn't make the memory small: a streamed file counts the same whatever that size is, and a
+// gateway with one workspace must not refuse its calls after a few downloads.
+func TestResponseMemoryHasAFloor(t *testing.T) {
+	for size, want := range map[uint64]uint64{1 << 20: 320 << 20, 20 << 20: 320 << 20, 100 << 20: 1600 << 20} {
+		if got := responseMemory(size); got != want {
+			t.Errorf("%d MiB for responses of %d MiB, want %d", got>>20, size>>20, want>>20)
+		}
+	}
+}
+
 // Two workspaces whose sessions differ by one leave it at that: a swap would only turn the difference around, and their
 // brokers would push each other out for ever.
 func TestSessionsAreNotSwapped(t *testing.T) {

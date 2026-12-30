@@ -2,6 +2,7 @@ package tunnelhub_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/tunnelwire"
 )
 
@@ -32,7 +34,8 @@ func TestSessionsAreShared(t *testing.T) {
 	}
 	refused := func(w *world, b *fakeBroker) {
 		t.Helper()
-		if err := ends(t, w.hello(b), 10*time.Second); connect.CodeOf(err) != connect.CodeResourceExhausted {
+		// Refused before the Welcome, so before it is recorded as connected.
+		if _, err := w.hello(b).Receive(); connect.CodeOf(err) != connect.CodeResourceExhausted {
 			t.Fatalf("a broker of a workspace that has its part: %v", err)
 		}
 	}
@@ -83,7 +86,17 @@ func TestResponseMemoryRefusesBeforeSending(t *testing.T) {
 	a, b := newBroker(t), newBroker(t)
 	w.join(a)
 	o.join(b)
-	sa, sb := w.session(a), o.session(b)
+	sb := o.session(b)
+	sa := w.client(a.tlsCert()).Connect(w.ctx) // takes uploads
+	t.Cleanup(func() { _ = sa.CloseRequest(); _ = sa.CloseResponse() })
+	if err := sa.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{BrokerId: string(a.id),
+		Version: "1.0.0", ProtocolVersions: []uint32{1}, MaxInflight: 8, FileProtocol: grant.UploadProtocol}}}); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := sa.Receive(); err != nil || f.GetWelcome() == nil {
+		t.Fatalf("%v %v", f, err)
+	}
+	eventually(t, 10*time.Second, func() bool { return len(w.hub.Connected(w.wsp)) == 1 })
 	type out struct {
 		res core.ExecResult
 		err error
@@ -119,11 +132,16 @@ func TestResponseMemoryRefusesBeforeSending(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, 10*time.Second, func() bool { m, _ := w.hub.Management(w.wsp, a.id); return m.Mode == "local" })
-	if _, err := w.hub.ExecuteStream(w.ctx, httpExec(w, a, "stream")); !limited(err) {
+	ctx, cancel := context.WithTimeout(w.ctx, 5*time.Second) // one that is sent gets no answer
+	defer cancel()
+	if _, err := w.hub.ExecuteStream(ctx, httpExec(w, a, "stream")); !limited(err) {
 		t.Fatalf("a stream past the memory: %v", err)
 	}
-	if _, err := w.hub.Execute(w.ctx, httpExec(w, a, "refused")); !limited(err) {
+	if _, err := w.hub.Execute(ctx, httpExec(w, a, "refused")); !limited(err) {
 		t.Fatalf("a call past the memory: %v", err)
+	}
+	if _, err := w.hub.ExecuteUpload(ctx, httpExec(w, a, "upload"), bytes.NewReader(nil)); !limited(err) {
+		t.Fatalf("an upload past the memory: %v", err)
 	}
 	other := run(o, b, "other")
 	if f, err := sb.Receive(); err != nil || f.GetExec().GetExecId() != "other" {
@@ -148,6 +166,72 @@ func TestResponseMemoryRefusesBeforeSending(t *testing.T) {
 	// The next frame is that of the call after: none of the refused ones was sent.
 	if f, err := sa.Receive(); err != nil || f.GetExec().GetExecId() != "after" {
 		t.Fatalf("the first call after it: %v %v", f, err)
+	}
+}
+
+// An answer that would take a workspace past twice the memory is given up alone, and an answer of another workspace still
+// gets in.
+func TestAnswersEndAtTwiceTheMemory(t *testing.T) {
+	const size = tunnelwire.MinMaxResponse
+	w := newWorld(t, func(c *tunnelhub.Config) { c.MaxResponse, c.ResponseMemory = size, size })
+	o := w.second()
+	type out struct {
+		res core.ExecResult
+		err error
+	}
+	// call sends calls to a broker of its own; the function it returns announces the full answer of one.
+	call := func(w *world, ids ...string) (map[string]chan out, func(id string)) {
+		b := newBroker(t)
+		w.join(b)
+		s, got := w.session(b), map[string]chan out{}
+		for _, id := range ids {
+			ch := make(chan out, 1)
+			got[id] = ch
+			go func() {
+				r, err := w.hub.Execute(w.ctx, httpExec(w, b, id))
+				ch <- out{r, err}
+			}()
+			if f, err := s.Receive(); err != nil || f.GetExec().GetExecId() != id {
+				t.Fatalf("%v %v", f, err)
+			}
+		}
+		return got, func(id string) {
+			t.Helper()
+			for _, f := range []*brokerv1.BrokerFrame{
+				{Frame: &brokerv1.BrokerFrame_Result{Result: &brokerv1.ExecResult{ExecId: id, Status: brokerv1.ExecResult_OK,
+					Http: &brokerv1.HttpResponse{Status: 200, BodySize: size}}}},
+				{Frame: &brokerv1.BrokerFrame_KeysetRequest{KeysetRequest: &brokerv1.KeysetRequest{}}},
+			} {
+				if err := s.Send(f); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Frames are taken in order: with the keyset here, the answer before it is counted.
+			if f, err := s.Receive(); err != nil || f.GetKeyset() == nil {
+				t.Fatalf("%v %v", f, err)
+			}
+		}
+	}
+	_, first := call(w, "a1", "a2")
+	second, answer := call(w, "a3")
+	third, others := call(o, "b1")
+	first("a1")
+	first("a2")
+	answer("a3")
+	select {
+	case r := <-second["a3"]:
+		if r.err != nil || r.res.Result.GetStatus() != brokerv1.ExecResult_UNKNOWN_OUTCOME ||
+			r.res.Result.GetRefusal() != grant.RefusalResponseTooLarge {
+			t.Fatalf("%v %v", r.res.Result, r.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the answer past twice the memory is still received")
+	}
+	others("b1")
+	select {
+	case r := <-third["b1"]:
+		t.Fatalf("the other workspace's answer was given up: %v %v", r.res.Result, r.err)
+	default:
 	}
 }
 

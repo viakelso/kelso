@@ -261,3 +261,68 @@ func TestABusyWorkspaceDoesntHoldUpAnother(t *testing.T) {
 	close(step)
 	wg.Wait()
 }
+
+// wholePool runs n transactions at once, which needs n connections and n turns.
+func wholePool(t *testing.T, s *store.Store, n int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	wsp := newWorkspace()
+	var all, wg sync.WaitGroup
+	all.Add(n)
+	met := make(chan struct{})
+	go func() { all.Wait(); close(met) }()
+	for range n {
+		wg.Go(func() {
+			if err := s.WithWorkspace(ctx, wsp, func(*store.Queries) error {
+				all.Done()
+				select {
+				case <-met:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}); err != nil {
+				t.Errorf("%d transactions at once: %v", n, err)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// Whatever ends a transaction, or keeps it from starting, gives its turn back: a lost one would make the pool smaller for
+// as long as the gateway runs.
+func TestEveryTransactionGivesItsTurnBack(t *testing.T) {
+	ctx := context.Background()
+	db := testkit.NewDB(t, migrations.FS)
+	s, err := store.Open(ctx, db.AppDSN, store.Options{MaxConns: 2, AcquireTimeout: 200 * time.Millisecond, Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	wsp, boom := newWorkspace(), errors.New("boom")
+	release, err := s.HoldConns(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // there is a turn for each, and no connection
+		if err := s.WithWorkspace(ctx, wsp, func(*store.Queries) error { return nil }); !errors.Is(err, store.ErrBusy) {
+			t.Fatalf("without a connection: %v", err)
+		}
+	}
+	release()
+	for range 2 {
+		if err := s.WithWorkspace(ctx, wsp, func(*store.Queries) error { return boom }); !errors.Is(err, boom) {
+			t.Fatal(err)
+		}
+		func() {
+			defer func() { _ = recover() }()
+			_ = s.WithWorkspace(ctx, wsp, func(*store.Queries) error { panic(boom) })
+		}()
+		cctx, cancel := context.WithCancel(ctx)
+		if err := s.WithWorkspace(cctx, wsp, func(*store.Queries) error { cancel(); return nil }); err == nil {
+			t.Fatal("a cancelled transaction was committed")
+		}
+	}
+	wholePool(t, s, 2)
+}
