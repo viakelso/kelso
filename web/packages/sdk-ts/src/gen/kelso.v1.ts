@@ -5182,6 +5182,7 @@ export interface components {
             slot: string;
             account_id?: string;
             account_label?: string;
+            /** @description The scopes the service granted, as far as the connector knows them. "others" stands for the rest, whose names are not shown. */
             scopes?: string[];
             expires_at?: components["schemas"]["Time"];
             client_id?: string;

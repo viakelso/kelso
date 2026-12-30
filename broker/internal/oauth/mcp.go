@@ -121,6 +121,7 @@ func (m *Manager) beginMCP(ctx context.Context, rec brokerlocal.ConnectionRecord
 	scopes []string, source string) (Begun, error) {
 	// Room for the authorization first, reserved at once: a sign-in refused for it neither asks the server anything
 	// nor registers a client with it, even when another one begins at the same moment.
+	named := slices.Clone(scopes)
 	room, err := m.reserve(rec.ID)
 	if err != nil {
 		return Begun{}, err
@@ -190,7 +191,7 @@ func (m *Manager) beginMCP(ctx context.Context, rec brokerlocal.ConnectionRecord
 		clear(cl.Secret)
 		return Begun{}, refusal(grantCode(err), "")
 	}
-	if err := m.addPending(st, pendingAuth{con: rec.ID, generation: gen, slot: slot, source: source, verifier: verifier, scopes: scopes,
+	if err := m.addPending(st, pendingAuth{con: rec.ID, generation: gen, slot: slot, source: source, verifier: verifier, scopes: scopes, named: named,
 		redirect: redirect, rec: rec, client: &cl, issuer: d.issuer, issRequired: d.issRequired}, room); err != nil {
 		clear(cl.Secret)
 		return Begun{}, err
@@ -243,7 +244,7 @@ func (m *Manager) completeMCP(ctx context.Context, p pendingAuth, code string) (
 	}
 	defer clear(secret)
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: p.con, Slot: p.slot, Kind: store.KindOAuth2,
-		Secret: secret, ExpiresAt: is.expires, Scopes: is.grantedOr(p.scopes), Source: p.source, Destination: m.c.State.Destination(p.rec),
+		Secret: secret, ExpiresAt: is.expires, Scopes: is.shownScopes(mf.Manifest, true, p.named, is.grantedOr(p.scopes)), Source: p.source, Destination: m.c.State.Destination(p.rec),
 		AccountChecked: len(who.pointers) > 0, Generation: p.generation})
 	if err != nil {
 		return state.Committed{}, refusal(grantCode(err), "")

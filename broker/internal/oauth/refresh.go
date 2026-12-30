@@ -255,7 +255,7 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 		return store.Credential{}, ErrNoRefresh
 	}
 	appFP := m.appFingerprint(con) // before the app is read: a later change of it lifts a refusal of the client
-	is, err := m.renew(ctx, con, slot, old)
+	is, mf, err := m.renew(ctx, con, slot, old)
 	if err != nil {
 		if errors.Is(err, ErrRefused) {
 			rr := &state.RenewRefused{Code: refreshRefusal(err), Err: err}
@@ -273,6 +273,8 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 		next.Refresh = append([]byte(nil), old.Refresh...)
 	}
 	next.Redirect = old.Redirect
+	is.secrets = append(is.secrets, string(old.Access))
+	scopes := is.shownScopes(mf.Manifest, old.Client != nil, nil, is.grantedOr(cur.Scopes))
 	if old.Client != nil {
 		c := *old.Client
 		c.Secret = slices.Clone(c.Secret)
@@ -284,7 +286,7 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 		return store.Credential{}, ErrRefused
 	}
 	nc := store.Credential{Connection: con, Slot: slot, Kind: store.KindOAuth2, Secret: store.NewSecret(secret), ExpiresAt: is.expires,
-		Scopes: is.grantedOr(cur.Scopes), ClientID: cur.ClientID, Generation: cur.Generation}
+		Scopes: scopes, ClientID: cur.ClientID, Generation: cur.Generation}
 	got, err := st.CommitRenewed(ctx, nc, cur.Version, cur.Fingerprint)
 	switch {
 	case err == nil:
@@ -306,30 +308,33 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 }
 
 // renew posts the refresh: an MCP server's own sign-in with its own client at its own endpoint (mcp.go), any other
-// with the manifest's variant and the app slot's client.
-func (m *Manager) renew(ctx context.Context, con, slot string, old Tokens) (issued, error) {
+// with the manifest's variant and the app slot's client. It returns the manifest it used: once the service answered, the
+// connection may be disabled, and the new token is stored with its scopes all the same.
+func (m *Manager) renew(ctx context.Context, con, slot string, old Tokens) (issued, *state.Manifest, error) {
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {string(old.Refresh)}}
 	if cl := old.Client; cl != nil {
-		rec, _, err := m.record(con, slot)
+		rec, mf, err := m.record(con, slot)
 		if err != nil {
-			return issued{}, err
+			return issued{}, nil, err
 		}
 		if cl.Resource != "" {
 			form.Set("resource", cl.Resource)
 		}
-		return m.clientRequest(ctx, rec, slot, *cl, form, identity{})
+		is, err := m.clientRequest(ctx, rec, slot, *cl, form, identity{})
+		return is, mf, err
 	}
 	rec, mf, o, err := m.lookup(con, slot)
 	if err != nil {
-		return issued{}, err
+		return issued{}, nil, err
 	}
 	if o.RefreshRedirectURI && old.Redirect != "" {
 		form.Set("redirect_uri", old.Redirect)
 	}
 	a, err := m.app(ctx, rec)
 	if err != nil {
-		return issued{}, err
+		return issued{}, nil, err
 	}
 	defer a.cred.Secret.Clear()
-	return m.tokenRequest(ctx, rec, o, mf.Manifest.Headers, a, form)
+	is, err := m.tokenRequest(ctx, rec, o, mf.Manifest.Headers, a, form)
+	return is, mf, err
 }

@@ -6542,12 +6542,14 @@ type ContentExplanationUnit string
 
 // CredentialMetadata defines model for CredentialMetadata.
 type CredentialMetadata struct {
-	AccountId    *string   `json:"account_id,omitempty"`
-	AccountLabel *string   `json:"account_label,omitempty"`
-	ClientId     *string   `json:"client_id,omitempty"`
-	ExpiresAt    *Time     `json:"expires_at,omitempty"`
-	Scopes       *[]string `json:"scopes,omitempty"`
-	Slot         string    `json:"slot"`
+	AccountId    *string `json:"account_id,omitempty"`
+	AccountLabel *string `json:"account_label,omitempty"`
+	ClientId     *string `json:"client_id,omitempty"`
+	ExpiresAt    *Time   `json:"expires_at,omitempty"`
+
+	// Scopes The scopes the service granted, as far as the connector knows them. "others" stands for the rest, whose names are not shown.
+	Scopes *[]string `json:"scopes,omitempty"`
+	Slot   string    `json:"slot"`
 }
 
 // CredentialSlotState A credential slot's stored credential, as the broker reports it.

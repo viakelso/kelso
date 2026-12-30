@@ -1097,13 +1097,9 @@ var refusedAfterStateCodes = map[string]bool{
 	grant.RefusalLocalOnly:              true,
 }
 
-// identityScopes are OpenID Connect's scopes, which services answer under other names (Google grants "email" as
-// .../auth/userinfo.email): missingScopes doesn't look for them.
-var identityScopes = []string{"openid", "email", "profile"}
-
 // missingScopes reports whether the service granted fewer scopes than the sign-in asked for: some requested scope
 // (each entry split on spaces and commas, as the broker splits a token answer's) is absent from what the broker
-// stored. Nothing is missing when requested is empty (a flow this instance didn't begin) or granted is nil (not known).
+// stored. Identity scopes aren't looked for (manifest.IdentityScope). Nothing is missing when requested is empty (a flow this instance didn't begin) or granted is nil (not known).
 func missingScopes(requested, granted []string) bool {
 	if len(requested) == 0 || granted == nil {
 		return false
@@ -1119,7 +1115,7 @@ func missingScopes(requested, granted []string) bool {
 	}
 	have := split(granted)
 	for s := range split(requested) {
-		if !have[s] && !slices.Contains(identityScopes, s) {
+		if !have[s] && !manifest.IdentityScope(s) {
 			return true
 		}
 	}

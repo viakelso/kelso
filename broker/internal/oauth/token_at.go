@@ -110,21 +110,3 @@ func beyondVariant(o *manifest.OAuth, granted []string) []string {
 	}
 	return out
 }
-
-// ownNames returns the scopes that some sign-in of the connector lists, and "others" for the rest: those are the service's
-// own text, which no answer repeats.
-func ownNames(m manifest.Manifest, scopes []string) []string {
-	var out []string
-	others := false
-	for _, s := range scopes {
-		if slices.ContainsFunc(m.Auth.Variants, func(v manifest.AuthVariant) bool { return v.OAuth != nil && slices.Contains(v.OAuth.Scopes, s) }) {
-			out = append(out, s)
-		} else {
-			others = true
-		}
-	}
-	if others {
-		out = append(out, "others")
-	}
-	return out
-}

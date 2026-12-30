@@ -688,6 +688,11 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 	if err := CheckServers(m.Manifest, rec, cred.Meta()); err != nil {
 		return Committed{}, refuse(grant.RefusalCredentialMoved, err.Error())
 	}
+	// Renewed or not, the row may be from before sign-ins kept only known names. An MCP server's have no list, and its next
+	// renewal checks them.
+	if cred.Kind == store.KindOAuth2 && !ownMCPSlot(m.Manifest, slot) {
+		cred.Scopes = m.Manifest.ShownScopes(cred.Scopes)
+	}
 	if ownMCPSlot(m.Manifest, slot) { // as when it was stored: no probe is for it
 		return Committed{Version: cred.Version, Scopes: cred.Scopes, Expires: cred.ExpiresAt, ClientID: cred.ClientID}, nil
 	}
