@@ -162,10 +162,7 @@ func (s *Service) UpstreamEnrolCode(ctx context.Context, code string, c core.Cli
 	if _, err := s.dir.member(ctx, *u.AccountID, s.cfg.Workspace); err != nil {
 		return "", "", s.failed(ctx, c, "user", "", nil)
 	}
-	if err := s.itx(ctx, func(q *identitydb.Queries) error {
-		_, err := q.DeleteCredentialLocator(ctx, locatorEnrolCode, codeID)
-		return err
-	}); err != nil {
+	if err := s.cfg.Identity.DropLocator(ctx, store.LocatorEnrolCode, codeID); err != nil {
 		return "", "", internal("delete locator", err)
 	}
 	return core.UserID(u.ID), codeID, nil

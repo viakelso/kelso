@@ -666,7 +666,7 @@ Comments in the code name the slices.
 
 | Slice | State | Delivers |
 |---|---|---|
-| **W0, W1: accounts** | built | the identity schema, accounts, memberships, invitations that attach a membership to an account, leaving and the last-owner rule, passkey provenance, the credential locators' table (used for enrol codes and invites so far), `Kelso-Workspace` checked against the caller's workspace, one provider per workspace, a workspace class on every route |
+| **W0, W1: accounts** | built | the identity schema, accounts, memberships, invitations that attach a membership to an account, leaving and the last-owner rule, passkey provenance, the credential locators' table (used for enrol codes and invites so far), `Kelso-Workspace` checked against the caller's workspace, one provider per workspace, a workspace class on every route, the setup of a workspace apart from its first owner (nothing offers it yet) |
 | **WN: the rename** | built | "tenant" became "workspace" in ids, claims, code and schema |
 | **W2a: many workspaces, runtime** | planned | the workspace resolved per request for tokens, locators for the remaining credentials, the tunnel and background work for many workspaces, `kelso-gateway workspace create`, every operation closed to other workspaces until it is converted |
 | **W2b: many workspaces, people** | planned | sign-in without a configured workspace, several session grants, the switcher and `/w/<slug>` URLs, the workspace choice in device flow and consent, the inbox across workspaces; opening an account without an invite and creating a workspace, both only when an instance setting allows it (off by default) |

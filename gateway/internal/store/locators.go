@@ -1,0 +1,76 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/store/identitydb"
+)
+
+// LocatorKind is the kind of credential a locator finds the workspace of. The table accepts these only.
+type LocatorKind string
+
+// The kinds of credential that carry no workspace (29 How a request names its workspace).
+const (
+	LocatorRefreshToken      LocatorKind = "refresh_token"
+	LocatorPAT               LocatorKind = "pat"
+	LocatorDeviceCode        LocatorKind = "device_code"
+	LocatorUserCode          LocatorKind = "user_code"
+	LocatorAuthorizationCode LocatorKind = "authorization_code"
+	LocatorJoinToken         LocatorKind = "join_token"
+	LocatorInvite            LocatorKind = "invite"
+	LocatorEnrolCode         LocatorKind = "enrol_code"
+	LocatorAppClient         LocatorKind = "app_client"
+	LocatorOAuthFlow         LocatorKind = "oauth_flow"
+)
+
+// ErrNoLocator is returned by Locate when no workspace is known for the credential.
+var ErrNoLocator = errors.New("store: no locator for this credential")
+
+// maxPublicID is the CHECK on credential_locators.public_id.
+const maxPublicID = 200
+
+// AddLocator records that the credential with publicID belongs to wsp. publicID is never the secret or its hash. It is
+// written after the workspace side of the credential, so a locator never names a credential that was rolled back. A
+// second locator for the same credential is a unique violation (IsUniqueViolation): it can't be moved to another
+// workspace.
+func (i *Identity) AddLocator(ctx context.Context, kind LocatorKind, publicID string, wsp ids.WorkspaceID, expires *time.Time) error {
+	if ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
+		return ErrBadWorkspace
+	}
+	return i.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		return q.InsertCredentialLocator(ctx, string(kind), publicID, string(wsp), expires)
+	})
+}
+
+// Locate returns the workspace of the credential with publicID, or ErrNoLocator, also for an id no credential can
+// have: publicID comes from an unauthenticated request. The answer proves nothing. The caller verifies the secret, its
+// expiry and its state inside that workspace, and answers ErrNoLocator as it answers a wrong secret.
+func (i *Identity) Locate(ctx context.Context, kind LocatorKind, publicID string) (ids.WorkspaceID, error) {
+	if !text(publicID, 1, maxPublicID) {
+		return "", ErrNoLocator
+	}
+	var wsp ids.WorkspaceID
+	err := i.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		l, err := q.GetCredentialLocator(ctx, string(kind), publicID)
+		wsp = ids.WorkspaceID(l.WorkspaceID)
+		return err
+	})
+	if IsNotFound(err) {
+		return "", ErrNoLocator
+	}
+	if err != nil {
+		return "", err
+	}
+	return wsp, nil
+}
+
+// DropLocator removes the locator of a credential that was spent or revoked. A missing one is not an error.
+func (i *Identity) DropLocator(ctx context.Context, kind LocatorKind, publicID string) error {
+	return i.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		_, err := q.DeleteCredentialLocator(ctx, string(kind), publicID)
+		return err
+	})
+}

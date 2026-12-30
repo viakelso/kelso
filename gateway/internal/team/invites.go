@@ -126,9 +126,7 @@ func (s *Service) Invite(ctx context.Context, p core.Principal, role string, ttl
 	// The locator is written with the invite, after the workspace side (29 How a request names its workspace).
 	if s.cfg.Identity != nil {
 		exp := out.ExpiresAt
-		if err := s.cfg.Identity.WithIdentity(ctx, func(q *identitydb.Queries) error {
-			return q.InsertCredentialLocator(ctx, "invite", string(id), string(p.Workspace), &exp)
-		}); err != nil {
+		if err := s.cfg.Identity.AddLocator(ctx, store.LocatorInvite, string(id), p.Workspace, &exp); err != nil {
 			s.cfg.Log.Warn("invite locator", "invite", string(id), "err", err.Error())
 		}
 	}
@@ -223,10 +221,7 @@ func (s *Service) dropLocator(ctx context.Context, id core.InviteID) {
 	if s.cfg.Identity == nil {
 		return
 	}
-	if err := s.cfg.Identity.WithIdentity(ctx, func(q *identitydb.Queries) error {
-		_, err := q.DeleteCredentialLocator(ctx, "invite", string(id))
-		return err
-	}); err != nil {
+	if err := s.cfg.Identity.DropLocator(ctx, store.LocatorInvite, string(id)); err != nil {
 		s.cfg.Log.Warn("invite locator", "invite", string(id), "err", err.Error())
 	}
 }

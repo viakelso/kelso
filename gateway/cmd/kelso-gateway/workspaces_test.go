@@ -28,6 +28,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/mcpserver"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/upstream"
 	"viakelso.com/kelso/gateway/internal/webauthn/webauthntest"
@@ -72,29 +73,23 @@ func newSides(t *testing.T) (home, other *side, op *fakes.OIDC) {
 	home = &side{gateway: g, t: t, owner: "alice", ownerID: g.cfg.Owner, db: db}
 	home.account = fix.Scalar(`SELECT account_id FROM users WHERE id = $1`, string(home.ownerID)).(string)
 
-	acc := fix.Account("bob")
-	boot, err := g.st.Bootstrap(ctx, store.BootstrapParams{WorkspaceName: "Other", OwnerHandle: "bob", OwnerAccount: acc,
-		Provision: func(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID) error {
-			if err := g.keys.Backend(ctx, wsp); err != nil {
-				return err
-			}
-			return g.keys.Provision(ctx, q, wsp)
-		}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fix.IndexOnly(string(boot.WorkspaceID), acc, string(boot.OwnerID))
+	w := storetest.NewWorkspace(t, db, g.st, "bob", func(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID) error {
+		if err := g.keys.Backend(ctx, wsp); err != nil {
+			return err
+		}
+		return g.keys.Provision(ctx, q, wsp)
+	})
 	sd := state{dir: dir}
 	kr, err := sd.keyring(false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	g2 := &gateway{cfg: config{Workspace: boot.WorkspaceID, Owner: boot.OwnerID, Origin: g.cfg.Origin}, st: g.st, idn: g.idn,
+	g2 := &gateway{cfg: config{Workspace: w.ID, Owner: w.Owner, Origin: g.cfg.Origin}, st: g.st, idn: g.idn,
 		log: log, identity: g.identity, bound: g.bound}
 	if err := g2.wire(ctx, sd, keys.Envelope(kr, g.st), f, core.SystemClock{}); err != nil {
 		t.Fatal(err)
 	}
-	return home, &side{gateway: g2, t: t, owner: "bob", ownerID: boot.OwnerID, account: acc, db: db}, op
+	return home, &side{gateway: g2, t: t, owner: w.Handle, ownerID: w.Owner, account: w.Account, db: db}, op
 }
 
 // cookie is a web session of the owner's account, with a grant for the side's workspace only.
