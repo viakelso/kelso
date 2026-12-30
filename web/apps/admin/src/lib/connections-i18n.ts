@@ -104,7 +104,7 @@ const en = {
   explicit: {
     title: "Ops that need a rule",
     description:
-      "No permission setting allows these: they reach past the connection's usual targets. Each is refused here until a policy rule allows or asks for it; the settings' asks and refusals still apply.",
+      "No permission setting allows these: they reach past the connection's usual targets. Each is refused here until a policy rule allows or asks for it; the settings' asks and refusals still apply. A search returns results from everything the account can read, also when your other rules allow only some repositories.",
     addRule: "Add rule",
   },
   preset: {

@@ -149,7 +149,7 @@
   },
   "github.search.issues": {
     "label": "Search all issues",
-    "description": "Search issues and pull requests in every repository the account can read."
+    "description": "Search issues and pull requests in every repository the account can read, also when your rules allow only some."
   },
   "github.user.get": {
     "label": "See the connected account",
