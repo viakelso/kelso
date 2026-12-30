@@ -188,6 +188,17 @@ func (a *Admin) setupGuide(c store.Connection) *gen.ConnectorSetup {
 	return out
 }
 
+// ownMCPSlot is the slot of the connector's MCP server when it takes a credential of its own, which the server's own
+// sign-in fills; "" otherwise.
+func (a *Admin) ownMCPSlot(c store.Connection) string {
+	if m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); ok {
+		if s := m.MCPSignInSlot(); s != brokerlocal.SlotDefault {
+			return s
+		}
+	}
+	return ""
+}
+
 func (a *Admin) connectionView(c store.Connection) gen.Connection {
 	v := gen.Connection{
 		Id: c.ID, Label: c.Label, Connector: c.Connector, ConnectorMajor: int(c.ConnectorMajor), BrokerGroup: c.BrokerGroupID,
@@ -218,10 +229,8 @@ func (a *Admin) connectionView(c store.Connection) gen.Connection {
 	if slots := a.credentialSlots(c); slots != nil {
 		v.CredentialSlots = &slots
 	}
-	if m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); ok {
-		if s := m.MCPSignInSlot(); s != "" && s != brokerlocal.SlotDefault && v.CredentialSlots != nil && slices.Contains(*v.CredentialSlots, s) {
-			v.McpSignInSlot = ptr(s) // Its own slot, which the server's own sign-in fills
-		}
+	if s := a.ownMCPSlot(c); s != "" && v.CredentialSlots != nil && slices.Contains(*v.CredentialSlots, s) {
+		v.McpSignInSlot = ptr(s)
 	}
 	v.Setup = a.setupGuide(c)
 	v.Config, v.Fence = connectionConfig(c)
@@ -1437,8 +1446,8 @@ func (a *Admin) GetSealTarget(ctx context.Context, req gen.GetSealTargetRequestO
 	if err != nil {
 		return nil, err
 	}
-	major := int(c.ConnectorMajor)
-	m, _, err := a.manifest(c.Connector, &major)
+	major := int(rec.Major)
+	m, _, err := a.manifest(rec.Connector, &major)
 	if err != nil {
 		return nil, err
 	}

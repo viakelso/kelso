@@ -1054,7 +1054,9 @@ first, as usual.
   the gateway turns into the call's `broker_upgrade_needed` naming the read op (the write isn't sent). So upgrade
   gateways first, then brokers right after; both must run the new manifests before every such write works.
 - **A new major** is a local operation (`kelso-broker connection upgrade <id> --major 2`), because it can widen
-  routes.
+  routes. The gateway takes the major from the record the broker then reports, and offers that major's ops. One that
+  doesn't know the major yet offers none until it is upgraded. The recorded version stays the old major's until the
+  connection is refreshed, so the refresh says when the new major's sign-in asks for more scopes.
 
 ### Broker enrolment
 
@@ -1332,7 +1334,8 @@ these: gateway and broker each take them from their manifest of the connector, a
   nothing (finding the secret in an answer) are listed in a test, which fails when one is added.
 - **A slot is checked at its own servers.** The MCP server's own slot has no identity probe, when a credential is stored or
   checked later: the service's API isn't where it was entered for. Such a check says only that the credential is there and
-  not moved.
+  not moved, so the gateway answers with that alone (`slot_check`) and leaves the connection's health as the last probe
+  left it.
 - **It isn't deleted.** Entering it again binds it to the present servers, and a connection that goes back can use it
   again. `kelso-broker connection set`, `upgrade` and `list` say which credential to enter again (`enter_again`), the
   refresh's step-up screen says it before the change, and the gateway's health after it.

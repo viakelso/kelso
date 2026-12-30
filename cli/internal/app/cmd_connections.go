@@ -362,6 +362,20 @@ func runCheck(ctx context.Context, inv *invocation) error {
 	if err := inv.print(r.JSON200, checkColumns); err != nil {
 		return err
 	}
+	if sc := r.JSON200.SlotCheck; sc != nil {
+		code := ""
+		if sc.Code != nil {
+			code = " (" + *sc.Code + ")"
+		}
+		switch sc.State {
+		case api.ConnectionSlotCheckStateStored:
+			inv.note("slot %s: a credential is stored and was entered for the server the connection uses. It wasn't tried; the health above is that of the connection's own credential.", sc.Slot)
+		case api.ConnectionSlotCheckStateOffline:
+			inv.note("slot %s: the broker could not be reached%s; the health above is that of the connection's own credential.", sc.Slot, code)
+		default:
+			inv.note("slot %s: the credential can't be used%s; the health above is that of the connection's own credential.", sc.Slot, code)
+		}
+	}
 	inv.noteConnections(*r.JSON200)
 	return nil
 }

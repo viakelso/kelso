@@ -43,13 +43,40 @@ func TestSecretFor(t *testing.T) {
 	if _, err := c.SecretFor(a); err != nil {
 		t.Errorf("a sign-in: %v", err)
 	}
-	if s := fmt.Sprintf("%v %+v %#v", c.Secret, c, c.Secret); strings.Contains(s, string(plain)) || strings.Contains(s, fmt.Sprintf("%d", plain)) {
-		t.Errorf("printed: %s", s)
+}
+
+// No verb prints the plaintext, neither of a credential nor of a struct that holds one, also in a private field, where
+// fmt calls none of its methods.
+func TestSecretIsNotPrinted(t *testing.T) {
+	plain := []byte("not-a-secret")
+	c := store.Credential{Slot: "default", Kind: store.KindToken, Secret: store.NewSecret(plain)}
+	type holder struct {
+		cred   store.Credential
+		secret store.Secret
+		all    []store.Secret
+	}
+	h := holder{cred: c, secret: c.Secret, all: []store.Secret{c.Secret}}
+	list := strings.Trim(fmt.Sprintf("%d", plain), "[]") // "110 111 …"
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "% x", "%#x", "%d", "%o", "%b", "%c", "%U", "%T", "%p"} {
+		for _, v := range []any{c.Secret, &c.Secret, c, &c, h, &h, []any{h}, map[string]any{"h": h}} {
+			got := fmt.Sprintf(verb, v)
+			for _, as := range []string{string(plain), list, fmt.Sprintf(verb, plain), strings.Trim(fmt.Sprintf(verb, plain), "[]"),
+				fmt.Sprintf("%x", plain), strings.Trim(fmt.Sprintf("%#v", plain), "[]byte{}")} {
+				if verb != "%T" && verb != "%p" && strings.Contains(strings.ToLower(got), strings.ToLower(as)) {
+					t.Errorf("%s of a %T: %s", verb, v, got)
+					break
+				}
+			}
+		}
+	}
+	if got := fmt.Sprintf("%v %d", c.Secret, c.Secret); got != "secret{…} secret{…}" {
+		t.Errorf("printed as %s", got)
 	}
 }
 
 // Every function of the broker that reads a stored credential's plaintext. A new way of sending one shows up here: it
-// has to get the plaintext by SecretFor, for the server its own request names, and never by SecretUnsent.
+// has to get the plaintext by SecretFor, for the server its own request names, and never by SecretUnsent. Inside the
+// store, where nothing makes a function use those two, it lists who reaches the field itself and the decrypted record.
 func TestWhoReadsSecrets(t *testing.T) {
 	want := map[string][]string{
 		"SecretFor": {
@@ -68,6 +95,22 @@ func TestWhoReadsSecrets(t *testing.T) {
 			"internal/oauth.Refresh",        // reads the refresh token, which goes to the token endpoint in the fence
 			"internal/oauth.expiring",       // looks for a refresh token
 			"internal/outbound.slotSecrets", // removed from an answer
+			"internal/store.Seal",           // encrypts it
+			"internal/store.SecretFor",
+			"internal/store.commit",          // compares what was read back
+			"internal/store.validCredential", // its size
+		},
+		"plaintext": {
+			"internal/store.Clear",
+			"internal/store.Empty",
+			"internal/store.NewSecret",
+			"internal/store.SecretUnsent",
+			"internal/store.a declaration", // its field
+		},
+		"sealedPayload": {
+			"internal/store.Seal",
+			"internal/store.a declaration",
+			"internal/store.open", // decrypts it
 		},
 	}
 	got := map[string][]string{}
@@ -91,12 +134,20 @@ func TestWhoReadsSecrets(t *testing.T) {
 				name = fn.Name.Name
 			}
 			ast.Inspect(decl, func(n ast.Node) bool { // any mention counts, so a method value does too
-				s, ok := n.(*ast.SelectorExpr)
-				if !ok || want[s.Sel.Name] == nil {
-					return true
+				var read string
+				switch n := n.(type) {
+				case *ast.SelectorExpr:
+					x, ok := n.X.(*ast.Ident)
+					if read = n.Sel.Name; read == "AccessToken" && (!ok || x.Name != "oauth") { // a field of that name
+						read = ""
+					}
+				case *ast.Ident:
+					if n.Name == "plaintext" || n.Name == "sealedPayload" { // also in a composite literal
+						read = n.Name
+					}
 				}
-				if x, ok := s.X.(*ast.Ident); s.Sel.Name != "AccessToken" || ok && x.Name == "oauth" { // not a field of that name
-					got[s.Sel.Name] = append(got[s.Sel.Name], filepath.ToSlash(pkg)+"."+name)
+				if want[read] != nil {
+					got[read] = append(got[read], filepath.ToSlash(pkg)+"."+name)
 				}
 				return true
 			})

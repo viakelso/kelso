@@ -103,9 +103,9 @@ func (r credRow) meta() CredentialMeta {
 	return m
 }
 
-// payload is what is encrypted: the secret together with the metadata the broker acts on, so that expiry, scopes, the
+// sealedPayload is what is encrypted: the secret together with the metadata the broker acts on, so that expiry, scopes, the
 // client id and the servers are authenticated too. The row keeps plain copies only for listing without decrypting.
-type payload struct {
+type sealedPayload struct {
 	Secret   []byte   `cbor:"secret"`
 	Exp      int64    `cbor:"exp"`
 	Scopes   []string `cbor:"scopes"`
@@ -129,7 +129,7 @@ func validCredential(c Credential) error {
 		return fmt.Errorf("%w: connection and slot", ErrInvalid)
 	case c.Kind != KindToken && c.Kind != KindOAuth2 && c.Kind != KindApp:
 		return fmt.Errorf("%w: credential kind", ErrInvalid)
-	case c.Secret.Empty() || len(c.Secret.b) > MaxSecretBytes:
+	case c.Secret.Empty() || len(c.SecretUnsent()) > MaxSecretBytes:
 		return fmt.Errorf("%w: secret size", ErrInvalid)
 	}
 	return nil
@@ -159,7 +159,7 @@ func (s *Store) Seal(ctx context.Context, c Credential, version uint32) (*Sealed
 	if !c.ExpiresAt.IsZero() {
 		exp = c.ExpiresAt.Unix()
 	}
-	pt, err := dcbor.Marshal(payload{Secret: c.Secret.b, Exp: exp, Scopes: c.Scopes, ClientID: c.ClientID, Servers: c.Servers})
+	pt, err := dcbor.Marshal(sealedPayload{Secret: c.SecretUnsent(), Exp: exp, Scopes: c.Scopes, ClientID: c.ClientID, Servers: c.Servers})
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +301,7 @@ func (s *Store) open(ctx context.Context, r credRow) (Credential, error) {
 	if err != nil {
 		return Credential{}, fmt.Errorf("%w: credential", ErrCorrupt)
 	}
-	var p payload
+	var p sealedPayload
 	err = dcbor.Unmarshal(pt, &p)
 	clear(pt)
 	if err != nil || len(p.Secret) == 0 {
@@ -355,7 +355,7 @@ func (s *Store) commit(ctx context.Context, c Credential, expect uint32, of *[32
 	if err != nil {
 		return Credential{}, err
 	}
-	if got.Version != expect+1 || subtle.ConstantTimeCompare(got.Secret.b, c.Secret.b) != 1 {
+	if got.Version != expect+1 || subtle.ConstantTimeCompare(got.SecretUnsent(), c.SecretUnsent()) != 1 {
 		return Credential{}, errors.Join(ErrVersionConflict, errors.New("store: read-back differs from the committed credential"))
 	}
 	return got, nil

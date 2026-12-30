@@ -234,8 +234,9 @@ func Reported(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk c
 	if err != nil {
 		return err
 	}
+	major := int32(min(rec.Major, 1<<20))
 	if err := q.ConnectionReported(ctx, store.ConnectionReportedParams{BrokerID: string(brk), Record: obj,
-		RecordDigest: d[:], Config: config, StoredCeiling: CeilingJSON(rec.Ceiling), AccountID: optional(rec.Account), Now: now,
+		RecordDigest: d[:], Config: config, ConnectorMajor: &major, StoredCeiling: CeilingJSON(rec.Ceiling), AccountID: optional(rec.Account), Now: now,
 		WorkspaceID: string(wsp), ID: rec.ID}); err != nil {
 		return err
 	}

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -313,6 +314,9 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 	case "check":
 		if f.checkRefusal != "" {
 			return refused(f.checkRefusal)
+		}
+		if a.GetSlot() == "mcp" { // the MCP server's own slot has no probe
+			break
 		}
 		res.AccountId, res.AccountLabel, res.AccountKind, res.AccountContext = "1234", "octocat", "bot", "Acme"
 		res.AccountAdmin = f.checkAdmin
@@ -2258,6 +2262,171 @@ func TestConnectionNamesTheMCPSignInSlot(t *testing.T) {
 	}
 	if c := gen.Connection(res.(gen.CreateConnection201JSONResponse)); c.McpSignInSlot == nil || *c.McpSignInSlot != "mcp" {
 		t.Fatalf("notion: %v", c.McpSignInSlot)
+	}
+}
+
+// The MCP server's own slot is never tried, so its check says nothing of the connection: neither that it works, over a
+// probe that failed, nor that it doesn't. The answer says what the broker knows of the slot, also right after a probe.
+func TestCheckOfTheMCPSlotIsNoHealth(t *testing.T) {
+	w := newWorld(t)
+	preset := gen.ShortcutReadOnly
+	if _, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "notion", Label: "notes", Shortcut: &preset}}); err != nil {
+		t.Fatal(err)
+	}
+	refusal := func(code string) {
+		w.broker.mu.Lock()
+		w.broker.checkRefusal = code
+		w.broker.mu.Unlock()
+	}
+	check := func(slot string) gen.Connection {
+		t.Helper()
+		out, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "notes", Body: &gen.ConnectionCheck{Slot: &slot}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gen.Connection(out.(gen.CheckConnection200JSONResponse))
+	}
+	expect := func(step string, c gen.Connection, health gen.ConnectionHealth, code string, state gen.ConnectionSlotCheckState, why string) {
+		t.Helper()
+		str := func(s *string) string {
+			if s == nil {
+				return ""
+			}
+			return *s
+		}
+		if c.Health != health || str(c.HealthCode) != code {
+			t.Errorf("%s: health %s %q, want %s %q", step, c.Health, str(c.HealthCode), health, code)
+		}
+		if state == "" {
+			if c.SlotCheck != nil {
+				t.Errorf("%s: slot_check %+v", step, *c.SlotCheck)
+			}
+			return
+		}
+		if c.SlotCheck == nil || c.SlotCheck.Slot != "mcp" || c.SlotCheck.State != state || str(c.SlotCheck.Code) != why {
+			t.Errorf("%s: slot_check %+v, want %s %q", step, c.SlotCheck, state, why)
+		}
+	}
+	const unknown, failing, ok = gen.ConnectionHealthUnknown, gen.ConnectionHealthFailing, gen.ConnectionHealthOk
+	expect("before any probe", check("mcp"), unknown, "", gen.ConnectionSlotCheckStateStored, "")
+	refusal(grant.RefusalAccountProbeFailed)
+	expect("a failed probe", check("default"), failing, grant.RefusalAccountProbeFailed, "", "")
+	refusal("")
+	expect("after it", check("mcp"), failing, grant.RefusalAccountProbeFailed, gen.ConnectionSlotCheckStateStored, "")
+	w.clock.Advance(admin.CheckInterval)
+	expect("a probe that worked", check("default"), ok, "", "", "")
+	refusal(grant.RefusalChangeRequired)
+	expect("an empty slot", check("mcp"), ok, "", gen.ConnectionSlotCheckStateUnusable, grant.RefusalChangeRequired)
+}
+
+// upgradedWorld is a gateway that knows two majors of a connector, whose uploads go to a server of each major's own, and
+// a connection "work" that its broker's host has moved from the first to the second.
+func upgradedWorld(t *testing.T, second func(*manifest.Manifest)) *world {
+	t.Helper()
+	c := github.Connector()
+	mf, err := manifests.Get(c.ID, c.Major)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var srcs []catalog.Source
+	for major, uploads := range map[int]string{1: "uploads.github.com", 2: "uploads2.github.com"} {
+		m, err := manifest.Decode([]byte(strings.ReplaceAll(string(mf.JSON), "uploads.github.com", uploads)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Major, m.Version = major, strconv.Itoa(major)+".0.0"
+		if major == 2 && second != nil {
+			second(&m)
+		}
+		srcs = append(srcs, catalog.Source{Connector: c, Manifest: m, Digest: mf.Digest})
+	}
+	reg, err := catalog.NewRegistry(srcs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorldWith(t, func(cfg *admin.Config) { cfg.Registry = reg })
+	major, preset := 1, gen.ShortcutReadOnly
+	res, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: c.ID, Major: &major, Label: "work", Shortcut: &preset}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	con := gen.Connection(res.(gen.CreateConnection201JSONResponse))
+	if con.ConnectorMajor != 1 {
+		t.Fatalf("made with major %d", con.ConnectorMajor)
+	}
+	rec := w.broker.records[con.Id]
+	rec.Major = 2
+	obj, err := brokerlocal.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: con.Id, Object: obj,
+			Label: "work"}}}); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// The broker's operator upgraded a connection to a major whose files go to another server. The servers a credential is
+// sealed for are the record's, or the broker refuses every credential entered from then on.
+func TestSealTargetAfterAMajorUpgrade(t *testing.T) {
+	w := upgradedWorld(t, nil)
+	target, err := w.admin.GetSealTarget(w.as(), gen.GetSealTargetRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if to := strings.Join(target.(gen.GetSealTarget200JSONResponse).Destination, "\n"); !strings.Contains(to, "https://uploads2.github.com") {
+		t.Errorf("sealed for\n%s", to)
+	}
+}
+
+// TestAMajorUpgradeReachesTheGateway: the upgrade on the broker's host comes back in the reported record. A gateway that
+// kept the old major would offer the old major's ops and refresh the record to the old major's servers.
+func TestAMajorUpgradeReachesTheGateway(t *testing.T) {
+	w := upgradedWorld(t, func(m *manifest.Manifest) {
+		m.Fence["default"] = append(slices.Clone(m.Fence["default"]), "https://uploads2.github.com/")
+	})
+	res, err := w.admin.GetConnection(w.as(), gen.GetConnectionRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := res.(gen.GetConnection200JSONResponse).Body
+	if v.ConnectorMajor != 2 || v.ConnectorVersion == nil || *v.ConnectorVersion != "1.0.0" {
+		t.Errorf("major %d, version %v; want major 2 and the version of the last refresh, 1.0.0", v.ConnectorMajor, v.ConnectorVersion)
+	}
+	plan, err := w.admin.GetConnectionRefresh(w.as(), gen.GetConnectionRefreshRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if to := fmt.Sprint(plan.(gen.GetConnectionRefresh200JSONResponse).Added); !strings.Contains(to, "uploads2.github.com") {
+		t.Errorf("a refresh adds %s", to)
+	}
+}
+
+// TestAMajorUpgradeThatAsksForMoreScopes: the record alone can't show that the new major's sign-in asks for more. The
+// version of the old major does: without it the refresh counts the connection as current and nobody signs in again.
+func TestAMajorUpgradeThatAsksForMoreScopes(t *testing.T) {
+	w := upgradedWorld(t, func(m *manifest.Manifest) {
+		for i := range m.Auth.Variants {
+			if o := m.Auth.Variants[i].OAuth; o != nil {
+				o.Scopes = append(slices.Clone(o.Scopes), "workflow")
+			}
+		}
+	})
+	res, err := w.admin.GetConnectionRefresh(w.as(), gen.GetConnectionRefreshRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := res.(gen.GetConnectionRefresh200JSONResponse)
+	if len(plan.Added)+len(plan.Removed) != 0 {
+		t.Fatalf("the record changes too: +%v -%v", plan.Added, plan.Removed)
+	}
+	if plan.UpToDate || !plan.SignInAgain || plan.FromVersion == nil || *plan.FromVersion != "1.0.0" || plan.ToVersion != "2.0.0" {
+		t.Errorf("up to date %v, sign in again %v, from %v to %s; want a new sign-in, from 1.0.0 to 2.0.0",
+			plan.UpToDate, plan.SignInAgain, plan.FromVersion, plan.ToVersion)
 	}
 }
 

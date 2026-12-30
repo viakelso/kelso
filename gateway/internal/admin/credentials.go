@@ -339,7 +339,8 @@ func explainSealed(err error) error {
 	return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Err: err, Detail: "The connection's server or its broker's key " +
 		"changed after the credential was typed, so it was not used. Check the server the connection goes to now, then enter " +
 		"the credential again. If it is refused again, your kelso CLI is older than the gateway: see its version with " +
-		"kelso version, and install the CLI of the gateway's release."}
+		"kelso version, and install the CLI of the gateway's release. If they match, the broker has another version than the " +
+		"gateway: enter the credential on the broker's host, with kelso-broker credential set."}
 }
 
 // CheckConnection probes the connection's stored credential now (06 Identity probe: "and on check"): a check grant
@@ -373,6 +374,8 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 	if err := othersPersonal(p, c); err != nil {
 		return nil, err
 	}
+	// The MCP server's own slot isn't tried, so the answer says what the broker knows of it and the health stays.
+	untried := slot == a.ownMCPSlot(c)
 	record := mayChange(p, c.Scope, c.OwnerUserID) == nil
 	if !record && !p.HasScope(core.ScopeOpsRead) {
 		return nil, kelso.New(problem.LevelRequired, "an admin or owner checks a shared connection; a member checks one "+
@@ -385,8 +388,9 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 	// Check now asks the broker to probe the provider with the credential. Repeated clicks, or a script, must not
 	// turn that into a stream of provider calls: within CheckInterval of the last recorded result (or, for a member's
 	// unrecorded probe, of the last such probe), and while a probe of the connection is running, the answer is the
-	// connection as last checked. A member's probe never holds back an admin's check, which records.
-	if c.HealthCheckedAt != nil && a.now().Sub(*c.HealthCheckedAt) < CheckInterval || !record && a.probedLately(c.ID) ||
+	// connection as last checked. A member's probe never holds back an admin's check, which records. A check that calls no
+	// provider doesn't wait for one that did.
+	if !untried && c.HealthCheckedAt != nil && a.now().Sub(*c.HealthCheckedAt) < CheckInterval || !record && a.probedLately(c.ID) ||
 		!a.startCheck(c.ID) {
 		return a.checked(ctx, c)
 	}
@@ -408,6 +412,28 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 		a.auditCredential(ctx, p.ID, c, "connection.checked", slot, ex, err)
 	}
 	var ke *kelso.Error
+	if untried {
+		if !record {
+			a.markProbed(c.ID)
+		}
+		sc := gen.ConnectionSlotCheck{Slot: slot, State: gen.ConnectionSlotCheckStateStored}
+		switch {
+		case err == nil:
+		case errors.As(err, &ke) && ke.Code == problem.BrokerRefused && ke.Refusal != "":
+			sc.State, sc.Code = gen.ConnectionSlotCheckStateUnusable, &ke.Refusal
+		case errors.As(err, &ke) && ke.Code == problem.BrokerUnavailable:
+			sc.State, sc.Code = gen.ConnectionSlotCheckStateOffline, ptr(string(ke.Code))
+		default:
+			return nil, err
+		}
+		out, err := a.checked(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		v := gen.Connection(out.(gen.CheckConnection200JSONResponse))
+		v.SlotCheck = &sc
+		return gen.CheckConnection200JSONResponse(v), nil
+	}
 	if !record {
 		// The outcome is shown, never stored.
 		a.markProbed(c.ID)

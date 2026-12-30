@@ -2046,6 +2046,9 @@ export interface paths {
          * @description health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
          *     change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
          *     (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
+         *     The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
+         *     credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
+         *     the connection's health stays as the last probe left it.
          *     A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
          *     is running, the answer is the connection as last checked and the broker is not asked again.
          *     An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
@@ -4863,6 +4866,7 @@ export interface components {
             credential_slots?: string[];
             /** @description The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"), and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. Absent otherwise. */
             mcp_sign_in_slot?: string;
+            slot_check?: components["schemas"]["ConnectionSlotCheck"];
             /** @description What fills each of the connection's credential slots, as its broker last reported (metadata only, never a secret): a slot not listed is empty. Absent while the broker isn't connected or reports none. */
             credentials?: components["schemas"]["CredentialSlotState"][];
             setup?: components["schemas"]["ConnectorSetup"];
@@ -4978,8 +4982,19 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** @description Only in the answer of a check of the MCP server's own slot: what the broker knows of its credential, which it doesn't try. Nothing of it is recorded. */
+        ConnectionSlotCheck: {
+            slot: string;
+            /**
+             * @description stored: a credential is there and was entered for the server the connection uses; whether the server takes it shows with the next call. unusable: code says why, such as change_required for an empty slot. offline: the broker could not be reached.
+             * @enum {string}
+             */
+            state: "stored" | "unusable" | "offline";
+            /** @description The broker's refusal code, or broker_unavailable. */
+            code?: string;
+        };
         ConnectionCheck: {
-            /** @description The credential slot to probe; default "default". Never app (the OAuth app's secret is not a bearer credential). */
+            /** @description The credential slot to check; default "default". Never app (the OAuth app's secret is not a bearer credential). The MCP server's own slot isn't probed, see slot_check. */
             slot?: string;
         };
         ConnectionRename: {

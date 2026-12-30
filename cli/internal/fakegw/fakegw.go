@@ -109,7 +109,9 @@ type Gateway struct {
 	// Test data.
 	Catalog     gen.Catalog
 	Connections []gen.Connection
-	Approvals   map[string]*gen.Approval
+	// SlotCheck answers a check of its slot, which changes no health.
+	SlotCheck *gen.ConnectionSlotCheck
+	Approvals map[string]*gen.Approval
 	// ApprovalQueries are the query parameters of each approval listing, in order.
 	ApprovalQueries []gen.ListApprovalsParams
 	// OpResult answers callOp; nil answers 404.
@@ -1352,6 +1354,10 @@ func (g *Gateway) CheckConnection(_ context.Context, req gen.CheckConnectionRequ
 	defer g.mu.Unlock()
 	for i, c := range g.Connections {
 		if c.Id == req.Connection || c.Label == req.Connection {
+			if g.SlotCheck != nil && req.Body != nil && req.Body.Slot != nil && *req.Body.Slot == g.SlotCheck.Slot {
+				c.SlotCheck = g.SlotCheck
+				return gen.CheckConnection200JSONResponse(c), nil
+			}
 			now := time.Now().UTC().Truncate(time.Second)
 			g.Connections[i].HealthCheckedAt = &now
 			if c.AccountId == nil {

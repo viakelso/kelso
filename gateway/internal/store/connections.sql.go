@@ -644,37 +644,40 @@ func (q *Queries) ConnectionRename(ctx context.Context, arg ConnectionRenamePara
 const connectionReported = `-- name: ConnectionReported :exec
 UPDATE connections SET broker_id = $1::text, record = $2::bytea, record_digest = $3::bytea,
                        config = COALESCE($4::jsonb, connections.config),
-                       stored_ceiling = $5, account_id = $6, updated_at = $7,
+                       connector_major = COALESCE($5::int, connections.connector_major),
+                       stored_ceiling = $6, account_id = $7, updated_at = $8,
                        -- A label describes the account it came with: another account drops it until its own arrives.
-                       account_label = CASE WHEN connections.account_id IS NOT DISTINCT FROM $6
+                       account_label = CASE WHEN connections.account_id IS NOT DISTINCT FROM $7
                          THEN connections.account_label END,
-                       account_kind = CASE WHEN connections.account_id IS NOT DISTINCT FROM $6
+                       account_kind = CASE WHEN connections.account_id IS NOT DISTINCT FROM $7
                          THEN connections.account_kind END,
-                       account_context = CASE WHEN connections.account_id IS NOT DISTINCT FROM $6
+                       account_context = CASE WHEN connections.account_id IS NOT DISTINCT FROM $7
                          THEN connections.account_context END,
-                       account_admin = CASE WHEN connections.account_id IS NOT DISTINCT FROM $6
+                       account_admin = CASE WHEN connections.account_id IS NOT DISTINCT FROM $7
                          THEN connections.account_admin ELSE false END,
                        broker_group_id = CASE WHEN connections.broker_id = $1::text
-                         THEN COALESCE((SELECT b.group_id FROM brokers b WHERE b.workspace_id = $8 AND b.id = $1::text), connections.broker_group_id)
+                         THEN COALESCE((SELECT b.group_id FROM brokers b WHERE b.workspace_id = $9 AND b.id = $1::text), connections.broker_group_id)
                          ELSE connections.broker_group_id END
-WHERE connections.workspace_id = $8 AND connections.id = $9
+WHERE connections.workspace_id = $9 AND connections.id = $10
 `
 
 type ConnectionReportedParams struct {
-	BrokerID      string
-	Record        []byte
-	RecordDigest  []byte
-	Config        json.RawMessage
-	StoredCeiling json.RawMessage
-	AccountID     *string
-	Now           time.Time
-	WorkspaceID   string
-	ID            string
+	BrokerID       string
+	Record         []byte
+	RecordDigest   []byte
+	Config         json.RawMessage
+	ConnectorMajor *int32
+	StoredCeiling  json.RawMessage
+	AccountID      *string
+	Now            time.Time
+	WorkspaceID    string
+	ID             string
 }
 
 // A record a broker reported in a change outcome, or one it applied: who holds it, the record and its digest, its
-// config when given (a setting the local operator changed reaches op code), the stored ceiling and the pinned account (a changed
-// account drops the stored account label). The connection is bound to its broker's group (03 Broker groups and
+// config when given (a setting the local operator changed reaches op code), its connector's major when given (an upgrade
+// on the broker's host; connector_version stays the old major's, so a refresh sees that the sign-in may ask for more
+// scopes now), the stored ceiling and the pinned account (a changed account drops the stored account label). The connection is bound to its broker's group (03 Broker groups and
 // binding), so the group follows the broker's, which also repairs a creation that raced a move. Only a broker that
 // already held the connection moves it: a broker claiming an unheld (legacy) row takes the broker_id, never the group.
 func (q *Queries) ConnectionReported(ctx context.Context, arg ConnectionReportedParams) error {
@@ -683,6 +686,7 @@ func (q *Queries) ConnectionReported(ctx context.Context, arg ConnectionReported
 		arg.Record,
 		arg.RecordDigest,
 		arg.Config,
+		arg.ConnectorMajor,
 		arg.StoredCeiling,
 		arg.AccountID,
 		arg.Now,
