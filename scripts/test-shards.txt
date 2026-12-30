@@ -53,6 +53,7 @@ gateway-3 ./gateway/internal/policyreplay
 gateway-3 ./gateway/internal/upstream
 gateway-3 ./gateway/internal/lograte
 
+rest ./conformance/browserhost
 rest ./conformance/cmd/...
 rest ./conformance/fakes/...
 rest ./conformance/mcp

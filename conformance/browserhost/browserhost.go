@@ -1,0 +1,162 @@
+// Package browserhost has the cases that the gateway and a browser host must pass together (38 Between the gateway and
+// the browser host), and a fake of each side: a real host is tested against the fake gateway, the real gateway against
+// the fake host. The Link between them disturbs what they say to each other.
+//
+// Two fakes that agree prove nothing about the protocol. They show that the cases can be passed.
+package browserhost
+
+import (
+	"net/http"
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/pkg/clock"
+)
+
+// Lease is how long a browser or a viewer may go on after the host asked, and renewEvery how often it asks.
+const (
+	Lease      = 2 * time.Minute
+	renewEvery = 30 * time.Second
+)
+
+// State is a session's state as the gateway shows it to people.
+type State string
+
+// The states of a session. Agent and Person: the host has confirmed who has control.
+const (
+	Waiting State = "waiting"
+	Agent   State = "agent"
+	Person  State = "person"
+	Ending  State = "ending"
+	Ended   State = "ended"
+)
+
+// Gateway is what the cases do with a gateway. It has the profiles "p" and "q" of one host.
+type Gateway interface {
+	// Address is where the host connects to.
+	Address() (url string, client *http.Client)
+	// Open puts an approved session in the profile's queue.
+	Open(profile string) (session string)
+	End(session string)
+	TakeOver(session, viewer string)
+	HandBack(session string)
+	// Lose takes away the access behind a session or viewer, without telling anybody. The next renewal finds out.
+	Lose(sessionOrViewer string)
+	// Token fetches a token for the session's agent.
+	Token(session string) (string, error)
+	// View lets a new viewer watch, EndView ends one.
+	View(profile, viewer string) error
+	EndView(viewer string)
+	State(session string) State
+	// Stored are the sequence numbers of the events it has written down, in that order.
+	Stored() []uint64
+	// Restart loses everything that isn't in the database.
+	Restart()
+	// Tick is called after the clock has moved.
+	Tick()
+}
+
+// Host is what the cases see of a browser host.
+type Host interface {
+	// Running is the session whose browser runs for a profile, or "".
+	Running(profile string) string
+	// LeaseEnd is when that browser stops by itself.
+	LeaseEnd(profile string) time.Time
+	// Accepts reports whether an agent with this token may use the profile's browser now.
+	Accepts(profile, token string) bool
+	Watching(viewer string) bool
+	// MoveFile makes an event.
+	MoveFile(profile string)
+	// Restart is a crash: everything that isn't on disk is lost, browsers too.
+	Restart()
+	Tick()
+}
+
+// Sides makes the two sides of a case.
+type Sides struct {
+	Gateway func(*testing.T, *clock.Fake) Gateway
+	Host    func(t *testing.T, c *clock.Fake, url string, client *http.Client) Host
+}
+
+// Fakes are both fakes.
+var Fakes = Sides{
+	Gateway: func(t *testing.T, c *clock.Fake) Gateway { return NewFakeGateway(t, c) },
+	Host: func(t *testing.T, c *clock.Fake, url string, client *http.Client) Host {
+		return NewFakeHost(t, c, url, client)
+	},
+}
+
+// Run plays every case. Replace one side of Fakes by the real one.
+func Run(t *testing.T, s Sides) {
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := &world{T: t, clock: clock.NewFake(time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))}
+			w.gw = s.Gateway(t, w.clock)
+			w.link = newLink(t, w.gw)
+			w.host = s.Host(t, w.clock, w.link.url, w.link.client)
+			c.run(w)
+		})
+	}
+}
+
+type world struct {
+	*testing.T
+	clock *clock.Fake
+	gw    Gateway
+	link  *link
+	host  Host
+}
+
+func (w *world) advance(d time.Duration) {
+	w.clock.Advance(d)
+	w.gw.Tick()
+	w.host.Tick()
+}
+
+// until waits for something that has to happen.
+func (w *world) until(what string, ok func() bool) {
+	w.Helper()
+	for end := time.Now().Add(15 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			w.Fatalf("never happened: %s", what)
+		}
+	}
+}
+
+func (w *world) state(session string, want State) {
+	w.Helper()
+	w.until(session+" is "+string(want)+", not "+string(w.gw.State(session)), func() bool { return w.gw.State(session) == want })
+}
+
+// open opens a session and waits until its agent can work, under a lease.
+func (w *world) open(profile string) string {
+	w.Helper()
+	s := w.gw.Open(profile)
+	w.state(s, Agent)
+	w.leased(profile)
+	return s
+}
+
+// leased waits until the lease runs as long as it can at this moment.
+func (w *world) leased(profile string) {
+	w.Helper()
+	w.until("a full lease for "+profile, func() bool { return w.host.LeaseEnd(profile).Equal(w.clock.Now().Add(Lease)) })
+}
+
+func (w *world) token(session string) string {
+	w.Helper()
+	tok, err := w.gw.Token(session)
+	if err != nil {
+		w.Fatalf("no token for %s: %v", session, err)
+	}
+	return tok
+}
+
+// heard waits until the gateway has handled everything the host said, by an event that comes after it.
+func (w *world) heard() {
+	w.Helper()
+	n := len(w.gw.Stored())
+	w.host.MoveFile("p")
+	w.until("the event is stored", func() bool { return len(w.gw.Stored()) > n })
+}
