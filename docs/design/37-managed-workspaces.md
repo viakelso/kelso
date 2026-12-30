@@ -746,7 +746,9 @@ one staged credential, and only these transitions, each one transaction at the b
   store.
 - **An order may name a number the store hasn't given,** after a restore. The store then goes on above it, so that a
   retired number is never given again. A number more than 2^32 ahead is refused, so that one order can't use them up. A
-  compromised gateway can still do it with many orders, and then the store takes no sign-in.
+  compromised gateway can still do it with about two million orders, which takes more than two days at the rate a store
+  takes them, and then the store takes no sign-in. That is accepted: whoever can do it can destroy every credential
+  there in one order each.
 - **A pool takes no pasted credential over the tunnel** (`put`, `rotate`). Its sender knows no generation, so one that
   arrives after a destruction would look like a new sign-in.
 - Nothing can use a staged credential: no call, watch, refresh or check. The broker drops it at its deadline by itself,
@@ -1086,6 +1088,50 @@ If only the key backend is away, there is nothing to repair.
 A pool has no pinned approvers, so it refuses connections that need an
 [owner confirmation](26-owner-confirmed-connections.md): only services on fixed or well-known hosts can be connected.
 
+A pool keeps its stores and keys in files on its host. It isn't the hosted pool of
+[ADR-0008](../adr/0008-credential-store-modes.md), whose credentials lie sealed in the gateway's database; that stays
+possible for later.
+
+### Pool and gateway
+
+The pool has one connection of its own to the gateway, the service `Pool` (`pool.proto`), beside the tunnel of each
+store. It carries what no store's tunnel can, because that begins with an open store. The messages and their refusals
+are fixed; pool and gateway aren't built.
+
+- **The pool's certificate is good for `Pool` only,** and a store's for its tunnel only. The pool has no rights in the
+  workspace it was paired from.
+- **No message names a path, a key or an OAuth client.** The gateway names a workspace and its app. The pool's host
+  decides which apps it serves, and whether ordinary workspaces.
+- **Each connection of the pool has an epoch,** which the gateway counts up, and a nonce. A frame of another epoch
+  changes nothing. A newer connection ends the older one.
+
+**Enrolling.** The gateway asks for a workspace's store. The pool answers with an offer: a random enrolment id, the store's
+public keys, and a signature by its identity key over all of that and the connection's nonce. The gateway keeps the first
+offer. The same one again gets the same binding, so a lost answer costs nothing. Other keys, another app, another
+enrolment or a replayed signature are refused.
+
+**Before a store is used,** at every connection of the pool:
+
+| | Step | Stored before the next one |
+|---|---|---|
+| 1 | The pool opens the store held and reports its highest number and what it has retired | – |
+| 2 | The gateway takes over what it didn't know | at the gateway |
+| 3 | It sends its highest number and every order, confirmed or not, with a digest of all | – |
+| 4 | The store catches up, and the pool answers with the digest | in the store and its key backend |
+| 5 | The gateway confirms these orders and makes a random permit for this epoch and store | at the gateway |
+| 6 | The store's tunnel connects and names the permit | – |
+
+- Without the permit of the present epoch the gateway admits no tunnel, sign-in or new order for the store, and counts no
+  confirmation. A crash at any step means a new connection and step 1 again.
+- A tunnel that already runs may go on while the pool's connection is away. That is safe because a restore of the
+  gateway stops all of them. No tunnel connects again on its own: the pool allows it only while its connection is up.
+- A store that is removed stays removed. The pool's word for it wins over any older order, and the gateway takes it over
+  also when it has forgotten that it ordered it. If a backup brings the store back, the order to remove it comes again.
+- An ordinary workspace's store hears the highest number but no order, and refuses one.
+
+`conformance/pool` has these refusals as cases, and a fake gateway that passes them. The gateway must pass the same cases
+before it enrols, orders or removes anything.
+
 ### After a restore
 
 A backup brings old data back. For managed workspaces that is a question of security: an old database forgets stops,
@@ -1134,8 +1180,9 @@ credentials that were destroyed since.
 
 **If database and pool are restored to the same old state, nothing notices by itself.** The operator must run the
 command before the gateway serves anyone; the instructions for restoring must say so first. A compromised gateway can
-also hide a destruction from a restored pool. So a pool's key backend must not be part of the same backup as its stores:
-a store key destroyed there stays destroyed.
+also hide a destruction from a restored pool. So today a pool's key backend must not be part of the same backup as its
+stores: a store key destroyed there stays destroyed. An encrypted backup of both together can be added later without a
+new format, because every store catches up before it is used. It would still have the gap named here.
 
 **Built at the broker:** the held store, catching up, and the enrolment record that a store is made with and never opens
 without. No command and no message uses them yet.

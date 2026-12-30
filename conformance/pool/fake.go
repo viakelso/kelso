@@ -1,0 +1,556 @@
+// Package pool has the cases that every gateway must pass towards a broker pool (cases.go), and a fake gateway that passes
+// them (this file). The pool process is tested against the fake, and the gateway with the cases. So neither is tested only
+// against what its author thinks of the other.
+//
+// It is test support: throwaway keys, nothing durable, never part of a build.
+package pool
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base32"
+	"errors"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/gen/kelso/broker/v1/brokerv1connect"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/poolwire"
+	"viakelso.com/kelso/pkg/sas"
+)
+
+// Fake is a gateway that keeps everything in memory.
+type Fake struct {
+	t   testing.TB
+	srv *httptest.Server
+
+	mu     sync.Mutex
+	cas    map[string]*authority // by what it is for: a workspace, "pool" or "broker"
+	roots  *x509.CertPool
+	serial int64
+	tokens map[string]*token
+	epoch  uint64
+	link   *link // the pool's present connection
+	stores map[string]*fakeStore
+}
+
+type authority struct {
+	cert *x509.Certificate
+	key  ed25519.PrivateKey
+}
+
+type token struct {
+	pool     bool
+	identity []byte // bound by the first Register
+	approved bool
+}
+
+type link struct {
+	epoch uint64
+	nonce []byte
+	pool  string
+	end   context.CancelCauseFunc
+	out   chan *brokerv1.PoolGatewayFrame
+}
+
+type fakeStore struct {
+	workspace, app string
+	pool           string
+	offer          *brokerv1.StoreOffer // the first one
+	highest        uint64
+	orders         map[[2]string]uint64
+	heard          poolwire.Collector
+	word           []byte // the digest sent in this epoch
+	permit         []byte
+	permitEpoch    uint64
+	removing       bool
+}
+
+// Start runs a fake gateway until the test ends.
+func Start(t testing.TB) *Fake {
+	t.Helper()
+	f := &Fake{t: t, cas: map[string]*authority{}, roots: x509.NewCertPool(), serial: 1, tokens: map[string]*token{}, stores: map[string]*fakeStore{}}
+	f.newCA("pool")
+	f.newCA("broker")
+	mux := http.NewServeMux()
+	path, h := brokerv1connect.NewPoolHandler(&poolService{f: f})
+	mux.Handle(path, withPeer(h))
+	path, h = brokerv1connect.NewTunnelHandler(&tunnelService{f: f})
+	mux.Handle(path, withPeer(h))
+	f.srv = httptest.NewUnstartedServer(mux)
+	f.srv.EnableHTTP2 = true
+	f.srv.TLS = &tls.Config{ClientAuth: tls.RequestClientCert, MinVersion: tls.VersionTLS13}
+	f.srv.StartTLS()
+	t.Cleanup(func() {
+		f.mu.Lock()
+		if f.link != nil {
+			f.link.end(errors.New("the gateway stops"))
+		}
+		f.mu.Unlock()
+		f.srv.CloseClientConnections()
+		f.srv.Close()
+	})
+	return f
+}
+
+// Target is the fake as the cases see it.
+func (f *Fake) Target() Target {
+	roots := x509.NewCertPool()
+	roots.AddCert(f.srv.Certificate())
+	return Target{URL: f.srv.URL, RootCAs: roots, Token: f.Token, Approve: f.Approve, Want: f.Want, Order: f.Order, Remove: f.Remove}
+}
+
+func newID(prefix string) string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return prefix + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b[:]))
+}
+
+func (f *Fake) newCA(name string) {
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test CA " + name},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour), IsCA: true, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, key)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	c, err := x509.ParseCertificate(der)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.cas[name] = &authority{c, key}
+}
+
+// Token makes a join token, for a pool or for an ordinary broker.
+func (f *Fake) Token(_ testing.TB, pool bool) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := newID("kelso_join_") + "_test"
+	f.tokens[id] = &token{pool: pool}
+	return id
+}
+
+// Approve is the admin who typed the code of the registration that used the token.
+func (f *Fake) Approve(t testing.TB, tok, _ string) {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if k := f.tokens[tok]; k == nil || k.identity == nil {
+		t.Fatal("nobody registered with this token")
+	} else {
+		k.approved = true
+	}
+}
+
+// Want makes a workspace and asks the pool for its store.
+func (f *Fake) Want(_ testing.TB, managed bool) (workspace, app string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	workspace = newID("wsp_")
+	if managed {
+		app = newID("app_")
+	}
+	f.newCA(workspace)
+	f.stores[workspace] = &fakeStore{workspace: workspace, app: app, orders: map[[2]string]uint64{}}
+	f.send(enrol(f.stores[workspace]))
+	return workspace, app
+}
+
+// Order destroys a slot's sign-ins up to a number. It also counts as seen, as a sign-in the gateway began would.
+func (f *Fake) Order(_ testing.TB, workspace, con, slot string, upTo uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := f.stores[workspace]
+	s.highest = max(s.highest, upTo)
+	if s.app != "" {
+		k := [2]string{con, slot}
+		s.orders[k] = max(s.orders[k], upTo)
+	}
+}
+
+// Remove orders the store of a managed workspace removed.
+func (f *Fake) Remove(_ testing.TB, workspace string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := f.stores[workspace]
+	s.removing, s.permit = true, nil
+	if s.offer != nil {
+		f.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Remove{Remove: &brokerv1.RemoveStore{Store: s.offer.GetStore()}}})
+	}
+}
+
+func enrol(s *fakeStore) *brokerv1.PoolGatewayFrame {
+	return &brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Enrol{Enrol: &brokerv1.EnrolStore{Workspace: s.workspace, App: s.app}}}
+}
+
+// send queues a frame on the pool's present connection, if there is one. Callers hold f.mu.
+func (f *Fake) send(fr *brokerv1.PoolGatewayFrame) {
+	if f.link == nil {
+		return
+	}
+	fr.Epoch = f.link.epoch
+	select {
+	case f.link.out <- fr:
+	default:
+		f.link.end(errors.New("the pool doesn't read"))
+	}
+}
+
+func (f *Fake) refuse(ref *brokerv1.StoreRef, code brokerv1.StoreRefusal_Code) {
+	f.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Refusal{Refusal: &brokerv1.StoreRefusal{Store: ref, Code: code}}})
+}
+
+// issue makes a certificate for the CSR, whose key and name must be the broker's. Callers hold f.mu.
+func (f *Fake) issue(ca string, csrDER, identity []byte) ([]byte, error) {
+	csr, err := x509.ParseCertificateRequest(csrDER)
+	if err != nil || csr.CheckSignature() != nil {
+		return nil, errors.New("csr")
+	}
+	pub, ok := csr.PublicKey.(ed25519.PublicKey)
+	if !ok || !bytes.Equal(pub, identity) || csr.Subject.CommonName != grant.BrokerID(pub) {
+		return nil, errors.New("csr names another broker")
+	}
+	f.serial++
+	a := f.cas[ca]
+	return x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(f.serial), Subject: csr.Subject,
+		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, a.cert, pub, a.key)
+}
+
+type peerKey struct{}
+
+func withPeer(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+			r = r.WithContext(context.WithValue(r.Context(), peerKey{}, r.TLS.PeerCertificates[0]))
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// peer says which CA signed the client's certificate, and for which broker. The CA decides, not the certificate's names.
+func (f *Fake) peer(ctx context.Context) (ca, broker string, pub ed25519.PublicKey) {
+	c, _ := ctx.Value(peerKey{}).(*x509.Certificate)
+	if c == nil {
+		return "", "", nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for name, a := range f.cas {
+		roots := x509.NewCertPool()
+		roots.AddCert(a.cert)
+		if _, err := c.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err == nil {
+			pub, _ := c.PublicKey.(ed25519.PublicKey)
+			return name, grant.BrokerID(pub), pub
+		}
+	}
+	return "", "", nil
+}
+
+func denied(why string) error { return connect.NewError(connect.CodePermissionDenied, errors.New(why)) }
+
+type poolService struct{ f *Fake }
+
+func (s *poolService) RenewCertificate(ctx context.Context, req *connect.Request[brokerv1.RenewCertificateRequest]) (*connect.Response[brokerv1.RenewCertificateResult], error) {
+	ca, _, pub := s.f.peer(ctx)
+	if ca != "pool" {
+		return nil, denied("not a pool")
+	}
+	return s.f.renew(ca, pub, req)
+}
+
+func (f *Fake) renew(ca string, pub ed25519.PublicKey, req *connect.Request[brokerv1.RenewCertificateRequest]) (*connect.Response[brokerv1.RenewCertificateResult], error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	der, err := f.issue(ca, req.Msg.GetCsr(), pub)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&brokerv1.RenewCertificateResult{Certificate: der}), nil
+}
+
+func (s *poolService) Connect(ctx context.Context, stream *connect.BidiStream[brokerv1.PoolFrame, brokerv1.PoolGatewayFrame]) error {
+	f := s.f
+	ca, id, _ := f.peer(ctx)
+	if ca != "pool" {
+		return denied("not a pool")
+	}
+	first, err := stream.Receive()
+	if err != nil {
+		return err
+	}
+	if h := first.GetHello(); h == nil || h.GetProtocol() != poolwire.Protocol {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("hello"))
+	} else if h.GetPoolId() != id {
+		return denied("another pool's id")
+	}
+	ctx, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	l := &link{nonce: make([]byte, poolwire.NonceSize), pool: id, end: end, out: make(chan *brokerv1.PoolGatewayFrame, 1024)}
+	_, _ = rand.Read(l.nonce)
+	f.mu.Lock()
+	if f.link != nil {
+		f.link.end(errors.New("the pool connected again"))
+	}
+	f.epoch++
+	l.epoch = f.epoch
+	f.link = l
+	f.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Welcome{Welcome: &brokerv1.PoolWelcome{
+		Protocol: poolwire.Protocol, Nonce: l.nonce}}})
+	for _, st := range f.stores {
+		st.word, st.heard = nil, poolwire.Collector{}
+		if st.offer == nil && !st.removing {
+			f.send(enrol(st))
+		}
+	}
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.link == l {
+			f.link = nil
+		}
+	}()
+	go func() {
+		for {
+			fr, err := stream.Receive()
+			if err != nil {
+				end(err)
+				return
+			}
+			f.receive(l, fr)
+		}
+	}()
+	for {
+		select {
+		case fr := <-l.out:
+			if err := stream.Send(fr); err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return connect.NewError(connect.CodeAborted, context.Cause(ctx))
+		}
+	}
+}
+
+func (f *Fake) receive(l *link, fr *brokerv1.PoolFrame) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.link != l || fr.GetEpoch() != l.epoch {
+		return
+	}
+	switch m := fr.GetFrame().(type) {
+	case *brokerv1.PoolFrame_Offer:
+		f.offered(l, m.Offer)
+	case *brokerv1.PoolFrame_Standing:
+		if s := f.bound(l, m.Standing.GetStore()); s != nil {
+			f.standing(s, m.Standing)
+		}
+	case *brokerv1.PoolFrame_CaughtUp:
+		if s := f.bound(l, m.CaughtUp.GetStore()); s != nil {
+			f.caughtUp(l, s, m.CaughtUp)
+		}
+	case *brokerv1.PoolFrame_Removed:
+		// It counts also when the gateway ordered nothing: a gateway from a backup has forgotten its order.
+		if s := f.stores[m.Removed.GetStore().GetWorkspace()]; s != nil && s.offer != nil && s.pool == l.pool && same(s.offer.GetStore(), m.Removed.GetStore()) {
+			s.removing, s.permit = true, nil
+		}
+	}
+}
+
+func same(a, b *brokerv1.StoreRef) bool {
+	return a.GetEnrolmentId() == b.GetEnrolmentId() && a.GetWorkspace() == b.GetWorkspace() && a.GetBrokerId() == b.GetBrokerId()
+}
+
+func (f *Fake) offered(l *link, o *brokerv1.StoreOffer) {
+	ref := o.GetStore()
+	s := f.stores[ref.GetWorkspace()]
+	signed := poolwire.VerifyOffer(poolwire.Offer{Pool: l.pool, Epoch: l.epoch, Nonce: l.nonce, Enrolment: ref.GetEnrolmentId(),
+		Workspace: ref.GetWorkspace(), Broker: ref.GetBrokerId(), App: o.GetApp(), Identity: o.GetIdentityPub(),
+		Sealing: o.GetSealingPub(), SealingSig: o.GetSealingPubSig(), CSR: o.GetCsr()}, o.GetSignature())
+	switch {
+	case s == nil:
+		f.refuse(ref, brokerv1.StoreRefusal_CODE_UNKNOWN)
+		return
+	case !signed || !sas.VerifySealingKey(o.GetIdentityPub(), o.GetSealingPub(), o.GetSealingPubSig()):
+		f.refuse(ref, brokerv1.StoreRefusal_CODE_BAD_SIGNATURE)
+		return
+	case s.removing:
+		f.refuse(ref, brokerv1.StoreRefusal_CODE_REMOVED)
+		return
+	case o.GetApp() != s.app || ref.GetEnrolmentId() == "" || ref.GetBrokerId() != grant.BrokerID(o.GetIdentityPub()),
+		s.offer != nil && (s.pool != l.pool || !same(s.offer.GetStore(), ref) || !bytes.Equal(s.offer.GetSealingPub(), o.GetSealingPub())):
+		f.refuse(ref, brokerv1.StoreRefusal_CODE_CONFLICT)
+		return
+	}
+	der, err := f.issue(s.workspace, o.GetCsr(), o.GetIdentityPub())
+	if err != nil {
+		f.refuse(ref, brokerv1.StoreRefusal_CODE_CONFLICT)
+		return
+	}
+	if s.offer == nil {
+		s.offer, s.pool = o, l.pool
+	}
+	f.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Binding{Binding: &brokerv1.StoreBinding{Store: ref, Certificate: der}}})
+}
+
+// bound returns the store that a frame names, or refuses the frame.
+func (f *Fake) bound(l *link, ref *brokerv1.StoreRef) *fakeStore {
+	s := f.stores[ref.GetWorkspace()]
+	switch {
+	case s == nil || s.offer == nil:
+		f.refuse(ref, brokerv1.StoreRefusal_CODE_UNKNOWN)
+	case s.pool != l.pool || !same(s.offer.GetStore(), ref):
+		f.refuse(ref, brokerv1.StoreRefusal_CODE_CONFLICT)
+	case s.removing: // it came back, from a backup
+		f.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Remove{Remove: &brokerv1.RemoveStore{Store: ref}}})
+	default:
+		return s
+	}
+	return nil
+}
+
+func (f *Fake) standing(s *fakeStore, m *brokerv1.StoreStanding) {
+	l, err := s.heard.Add(m.GetHighest(), fromWire(m.GetRetired()), m.GetPart(), m.GetParts())
+	if err != nil {
+		f.refuse(m.GetStore(), brokerv1.StoreRefusal_CODE_INVALID)
+		return
+	}
+	if l == nil {
+		return
+	}
+	s.highest = max(s.highest, l.Highest)
+	word := poolwire.List{Highest: s.highest}
+	if s.app != "" {
+		for _, r := range l.Retired {
+			k := [2]string{r.Connection, r.Slot}
+			s.orders[k] = max(s.orders[k], r.UpTo)
+		}
+		for k, n := range s.orders {
+			word.Retired = append(word.Retired, poolwire.Retirement{Connection: k[0], Slot: k[1], UpTo: n})
+		}
+	}
+	s.word = word.Digest()
+	parts := word.Parts()
+	for i, p := range parts {
+		f.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Word{Word: &brokerv1.StoreWord{Store: m.GetStore(),
+			Highest: word.Highest, Orders: toWire(p), Part: uint32(i), Parts: uint32(len(parts)), Digest: s.word}}}) //nolint:gosec // G115: few parts
+	}
+}
+
+func (f *Fake) caughtUp(l *link, s *fakeStore, m *brokerv1.StoreCaughtUp) {
+	if s.word == nil || !bytes.Equal(m.GetDigest(), s.word) {
+		f.refuse(m.GetStore(), brokerv1.StoreRefusal_CODE_INVALID)
+		return
+	}
+	if s.permit == nil || s.permitEpoch != l.epoch {
+		s.permit, s.permitEpoch = make([]byte, poolwire.NonceSize), l.epoch
+		_, _ = rand.Read(s.permit)
+	}
+	f.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Permit{Permit: &brokerv1.StorePermit{Store: m.GetStore(), Permit: s.permit}}})
+}
+
+func fromWire(rs []*brokerv1.Retirement) []poolwire.Retirement {
+	out := make([]poolwire.Retirement, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, poolwire.Retirement{Connection: r.GetConnectionId(), Slot: r.GetSlot(), UpTo: r.GetUpTo()})
+	}
+	return out
+}
+
+func toWire(rs []poolwire.Retirement) []*brokerv1.Retirement {
+	out := make([]*brokerv1.Retirement, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, &brokerv1.Retirement{ConnectionId: r.Connection, Slot: r.Slot, UpTo: r.UpTo})
+	}
+	return out
+}
+
+type tunnelService struct{ f *Fake }
+
+func (s *tunnelService) Register(_ context.Context, req *connect.Request[brokerv1.RegisterRequest]) (*connect.Response[brokerv1.RegisterResult], error) {
+	f, m := s.f, req.Msg
+	if !sas.VerifySealingKey(m.GetIdentityPub(), m.GetSealingPub(), m.GetSealingPubSig()) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("sealing_pub_sig"))
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	k := f.tokens[m.GetJoinToken()]
+	if k == nil || k.pool != m.GetPool() || k.identity != nil && !bytes.Equal(k.identity, m.GetIdentityPub()) {
+		return nil, denied("join token")
+	}
+	k.identity = m.GetIdentityPub()
+	res := &brokerv1.RegisterResult{BrokerId: grant.BrokerID(m.GetIdentityPub()), Status: brokerv1.RegisterResult_STATUS_PENDING}
+	if k.approved {
+		ca := "broker"
+		if k.pool {
+			ca = "pool"
+		}
+		der, err := f.issue(ca, m.GetCsr(), m.GetIdentityPub())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		res.Certificate, res.Status = der, brokerv1.RegisterResult_STATUS_ACTIVE
+	}
+	return connect.NewResponse(res), nil
+}
+
+func (s *tunnelService) RenewCertificate(ctx context.Context, req *connect.Request[brokerv1.RenewCertificateRequest]) (*connect.Response[brokerv1.RenewCertificateResult], error) {
+	ca, _, pub := s.f.peer(ctx)
+	if ca == "" || ca == "pool" {
+		return nil, denied("not a broker")
+	}
+	return s.f.renew(ca, pub, req)
+}
+
+// Connect admits a tunnel and then keeps it until the broker ends it.
+func (s *tunnelService) Connect(ctx context.Context, stream *connect.BidiStream[brokerv1.BrokerFrame, brokerv1.GatewayFrame]) error {
+	ca, id, _ := s.f.peer(ctx)
+	first, err := stream.Receive()
+	if err != nil {
+		return err
+	}
+	h := first.GetHello()
+	if h == nil || h.GetBrokerId() != id || !s.f.admits(ca, id, h.GetPoolPermit()) {
+		return denied("tunnel")
+	}
+	if err := stream.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Welcome{Welcome: &brokerv1.Welcome{}}}); err != nil {
+		return err
+	}
+	for {
+		if _, err := stream.Receive(); err != nil {
+			return nil //nolint:nilerr // the broker ended it
+		}
+	}
+}
+
+func (f *Fake) admits(ca, id string, permit []byte) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch ca {
+	case "", "pool":
+		return false
+	case "broker":
+		return len(permit) == 0
+	}
+	s := f.stores[ca]
+	return s.offer != nil && s.offer.GetStore().GetBrokerId() == id && !s.removing && f.link != nil && s.permitEpoch == f.link.epoch &&
+		len(permit) == poolwire.NonceSize && bytes.Equal(permit, s.permit)
+}

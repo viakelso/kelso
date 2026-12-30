@@ -1,0 +1,198 @@
+syntax = "proto3";
+
+// A broker pool's own connection to the gateway (docs/design/37-managed-workspaces.md, Broker pool). A pool holds the
+// stores of many workspaces. Each store has its own identity and tunnel (tunnel.proto), like a broker of its own. This
+// service carries what no store's tunnel can: enrolling a store, catching up before one may be used, and removing one.
+//
+// A pool joins with Tunnel.Register and RegisterRequest.pool. Its certificate is good for this service only, and a
+// store's certificate for Tunnel only.
+//
+// Nothing here names a path, a key or an OAuth client: the pool's host decides those.
+package kelso.broker.v1;
+
+option go_package = "viakelso.com/kelso/api/gen/kelso/broker/v1;brokerv1";
+
+import "kelso/broker/v1/tunnel.proto";
+
+service Pool {
+  // Connect is the pool's long-lived connection, over mTLS with the pool's certificate. The gateway counts an epoch up
+  // for each one, and a newer one ends the older.
+  rpc Connect(stream PoolFrame) returns (stream PoolGatewayFrame);
+
+  // RenewCertificate renews the pool's certificate, like Tunnel.RenewCertificate a broker's.
+  rpc RenewCertificate(RenewCertificateRequest) returns (RenewCertificateResult);
+}
+
+message PoolFrame {
+  // The epoch of PoolWelcome, in every frame but the first. The gateway ignores a frame of another epoch.
+  uint64 epoch = 1;
+  oneof frame {
+    PoolHello hello = 2; // first frame
+    StoreOffer offer = 3;
+    StoreStanding standing = 4;
+    StoreCaughtUp caught_up = 5;
+    StoreRemoved removed = 6;
+    StoreRefusal refusal = 7;
+  }
+}
+
+message PoolGatewayFrame {
+  // As in PoolFrame. The pool ignores a frame of another epoch.
+  uint64 epoch = 1;
+  oneof frame {
+    PoolWelcome welcome = 2; // first frame
+    EnrolStore enrol = 3;
+    StoreBinding binding = 4;
+    StoreWord word = 5;
+    StorePermit permit = 6;
+    RemoveStore remove = 7;
+    StoreRefusal refusal = 8;
+  }
+}
+
+message PoolHello {
+  // The pool's broker id. It must be the certificate's.
+  string pool_id = 1;
+  string version = 2; // semver of kelso-broker
+  // The protocol of this service: 1.
+  uint32 protocol = 3;
+  // A random id the pool makes when it starts, as Hello.run. Two that take turns are two copies of one pool.
+  string run = 4;
+}
+
+message PoolWelcome {
+  uint32 protocol = 1;
+  // 32 random bytes. A StoreOffer is signed over them, so that one from an earlier connection is refused.
+  bytes nonce = 2;
+}
+
+// StoreRef names a store. A receiver compares all three with what it has. A frame that doesn't fit changes nothing.
+message StoreRef {
+  // The pool's random id for this enrolment, "enr_…". A store made anew has another one.
+  string enrolment_id = 1;
+  string workspace = 2;
+  // The store's broker id.
+  string broker_id = 3;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Enrolling
+// ---------------------------------------------------------------------------------------------------------------
+
+// EnrolStore asks for a workspace's store. It can be repeated: the pool answers with the offer it made before.
+message EnrolStore {
+  string workspace = 1;
+  // The managing app, "app_…". Empty: an ordinary workspace, which the pool refuses unless its host allows them.
+  string app = 2;
+}
+
+// StoreOffer is the pool's answer. The gateway keeps the first one for a workspace. The same one again gets the same
+// binding and a fresh certificate. One with other keys, another app or a removed enrolment is refused.
+message StoreOffer {
+  StoreRef store = 1;
+  string app = 2;           // as in EnrolStore
+  bytes identity_pub = 3;   // as RegisterRequest's, but the store's own
+  bytes sealing_pub = 4;
+  bytes sealing_pub_sig = 5;
+  bytes csr = 6;
+  // Ed25519 signature by the store's identity key over pkg/poolwire.OfferMessage: every field above, the pool, the
+  // epoch and PoolWelcome.nonce.
+  bytes signature = 7;
+}
+
+// StoreBinding confirms an enrolment. The store then still has to catch up before it is used.
+message StoreBinding {
+  StoreRef store = 1;
+  bytes certificate = 2;  // X.509 (DER) for the store's tunnel
+  bytes trust_bundle = 3; // the workspace's, as RegisterResult's
+  bytes group_config = 4; // as RegisterResult's
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Catching up (37 After a restore)
+// ---------------------------------------------------------------------------------------------------------------
+
+// Retirement: every sign-in of the slot up to a number is destroyed.
+message Retirement {
+  string connection_id = 1;
+  string slot = 2;
+  uint64 up_to = 3;
+}
+
+// StoreStanding is what a held store knows. The gateway stores what it didn't know before it answers with StoreWord.
+message StoreStanding {
+  StoreRef store = 1;
+  uint64 highest = 2; // the newest number of a sign-in
+  repeated Retirement retired = 3;
+  // The digest of a StoreWord is over all its parts, and so is that of a standing. More than one frame holds go in parts.
+  uint32 part = 4;  // from 0
+  uint32 parts = 5; // at least 1
+}
+
+// StoreWord is what the gateway knows: its highest number and every order of the workspace, confirmed or not.
+message StoreWord {
+  StoreRef store = 1;
+  uint64 highest = 2;
+  repeated Retirement orders = 3; // none for an ordinary workspace
+  uint32 part = 4;
+  uint32 parts = 5;
+  // pkg/poolwire.Digest of highest and the orders of all parts, the same in each part.
+  bytes digest = 6;
+}
+
+// StoreCaughtUp says that the store has carried out the whole word, and that its key backend keeps no older key of it.
+message StoreCaughtUp {
+  StoreRef store = 1;
+  bytes digest = 2; // the word's
+}
+
+// StorePermit lets the store's tunnel connect. The tunnel names it in Hello.pool_permit, for this epoch only.
+message StorePermit {
+  StoreRef store = 1;
+  bytes permit = 2; // 32 random bytes
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Removing
+// ---------------------------------------------------------------------------------------------------------------
+
+// RemoveStore orders a managed workspace's store, its credentials and its keys removed for good.
+message RemoveStore {
+  StoreRef store = 1;
+}
+
+// StoreRemoved: the store and its keys are gone, now or since long ago. It wins over every older frame about the store. The
+// pool also sends it instead of StoreStanding.
+message StoreRemoved {
+  StoreRef store = 1;
+}
+
+// StoreRefusal answers a frame about a store that isn't carried out. It holds no secret and no content.
+message StoreRefusal {
+  // What the refused frame named. enrolment_id and broker_id are empty in the pool's answer to EnrolStore.
+  StoreRef store = 1;
+  enum Code {
+    CODE_UNSPECIFIED = 0;
+    // The gateway: it has no such enrolment. The store stays closed, and nobody deletes it.
+    CODE_UNKNOWN = 1;
+    // The offer or frame contradicts what is kept for the workspace: other keys, another app, another enrolment.
+    CODE_CONFLICT = 2;
+    // The signature is wrong or not for this connection.
+    CODE_BAD_SIGNATURE = 3;
+    // The enrolment is removed.
+    CODE_REMOVED = 4;
+    // The pool: its host doesn't allow this app, or ordinary workspaces.
+    CODE_NOT_ALLOWED = 5;
+    // The pool: no room. The gateway may ask again later.
+    CODE_POOL_FULL = 6;
+    // The pool: an order to destroy or remove, but the workspace is an ordinary one.
+    CODE_ORDINARY = 7;
+    // The pool: the key backend doesn't have the store's key. Its host has to decide.
+    CODE_KEY_UNKNOWN = 8;
+    // The word was incomplete, or its digest or numbers were wrong. Nothing of it was carried out.
+    CODE_INVALID = 9;
+    // It couldn't be carried out now. It can be sent again.
+    CODE_UNAVAILABLE = 10;
+  }
+  Code code = 2;
+}

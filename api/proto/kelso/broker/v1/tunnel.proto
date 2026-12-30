@@ -59,6 +59,9 @@ message RegisterRequest {
   // Ed25519 signature by the identity key over pkg/sas.SealingKeyMessage(sealing_pub). The gateway refuses a
   // registration whose signature doesn't verify, and clients verify it again before sealing (SealTarget).
   bytes sealing_pub_sig = 8;
+  // A broker pool registers (pool.proto), which holds the credentials of many workspaces. The join token must have been made
+  // for a pool. A token made for a broker is refused with it, and one made for a pool without it.
+  bool pool = 9;
 }
 
 message RegisterResult {
@@ -191,6 +194,9 @@ message Hello {
   // the broker's store, which can come back from a backup only with a new start (CredentialResult.revision). The
   // gateway refuses a broker that names none.
   string run = 13;
+  // Only from a store of a broker pool: StorePermit.permit (pool.proto) of the pool's present connection. The gateway refuses
+  // such a store without it, and any other broker with it.
+  bytes pool_permit = 14;
 }
 
 message ManifestRef {
