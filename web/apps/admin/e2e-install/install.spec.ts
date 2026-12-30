@@ -53,6 +53,7 @@ const HOST_COMMANDS = [
   "kelso-gateway admin enrol-code", // the admin's sign-in page and the installer's hint; the code enrols a passkey
   "kelso-gateway admin join-token", // its join command joins a second broker
   "kelso-gateway admin apps", // add, list, show and disable a registered app from the host
+  "kelso-gateway admin managing-apps", // add (its key file is root's), list, show, stop and start one from the host
   "kelso-gateway admin audit-outbox", // the runbook's listing: every identity-side entry so far is in its log
   "kelso-gateway admin audit-export", // the log for offline verification, to standard output: entries and checkpoints
   "kelso-gateway admin upstream", // show and test with none set; set refused when discovery fails (nothing stored)
@@ -752,6 +753,17 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       expect(await asRoot(`kelso-gateway admin apps show --app ${appID}`)).toMatch(/^status\s+active$/m);
       expect(await asRoot(`kelso-gateway admin apps disable --app ${appID}`)).toContain(`disabled ${appID}`);
       expect(await asRoot(`kelso-gateway admin apps show --app ${appID}`)).toMatch(/^status\s+disabled$/m);
+
+      // An app that may run workspaces of its own, with the same key file, which only root can read.
+      const managing = await asRoot(
+        "kelso-gateway admin managing-apps add --name Rooms --automation interactive --mint-taint-floor none --users-per-hour 100 --destructions-per-hour none --scope ops:read --connector github --operation 'github.issue.*' --act-jwks-file /root/app-jwks.json",
+      );
+      const managingID = managing.match(/^id\s+(app_\S+)$/m)![1]!;
+      expect(managing).toMatch(/^status\s+active$/m);
+      expect(await asRoot("kelso-gateway admin managing-apps list")).toContain(managingID);
+      expect(await asRoot(`kelso-gateway admin managing-apps stop --app ${managingID}`)).toMatch(/^status\s+stopped/m);
+      expect(await asRoot(`kelso-gateway admin managing-apps start --app ${managingID}`)).toMatch(/^status\s+active$/m);
+      expect(await asRoot(`kelso-gateway admin managing-apps show --app ${managingID}`)).toMatch(/^act key\s+/m);
 
       // The upstream provider from the host. The test network has no OpenID provider (the Go tests run set, show
       // and test against the fake one), so: none is set, a provider whose discovery fails is refused and nothing is
