@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,6 +75,71 @@ func TestSessionsAreShared(t *testing.T) {
 	}
 	if _, ok := w.hub.Management(w.wsp, mine[1].id); !ok {
 		t.Fatal("the session with work in flight was ended")
+	}
+}
+
+// A broker whose place goes to another one between the check for room and the start of its session is refused, isn't left
+// recorded as connected, and gets in once there is room.
+func TestTheLastPlaceGoesMeanwhile(t *testing.T) {
+	recorded, taken := make(chan struct{}), make(chan struct{})
+	var waited atomic.Bool
+	var late atomic.Pointer[fakeBroker]
+	w := newWorld(t, func(c *tunnelhub.Config) {
+		c.MaxSessions = 1
+		tx := c.Tx
+		c.Tx = func(ctx context.Context, wsp core.WorkspaceID, fn func(*store.Queries) error) error {
+			said := false
+			err := tx(ctx, wsp, func(q *store.Queries) error {
+				if err := fn(q); err != nil {
+					return err
+				}
+				if b := late.Load(); b != nil {
+					rows, err := q.BrokerGet(ctx, string(wsp), string(b.id))
+					said = err == nil && len(rows) == 1 && rows[0].LastSeen != nil
+				}
+				return nil
+			})
+			if said && waited.CompareAndSwap(false, true) { // its Hello is recorded, so there was room for it
+				close(recorded)
+				<-taken
+			}
+			return err
+		}
+	})
+	first, second := newBroker(t), newBroker(t)
+	w.join(first)
+	w.join(second)
+	late.Store(second)
+	s := w.hello(second)
+	select {
+	case <-recorded:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the late broker's Hello was not recorded")
+	}
+	other := w.session(first)
+	close(taken)
+	if err := ends(t, s, 10*time.Second); connect.CodeOf(err) != connect.CodeResourceExhausted {
+		t.Fatalf("the late broker: %v", err)
+	}
+	connected := func() (yes bool) {
+		w.q(func(q *store.Queries) error {
+			rows, err := q.BrokerGet(w.ctx, string(w.wsp), string(second.id))
+			yes = err == nil && len(rows) == 1 && rows[0].DisconnectedAt == nil
+			return err
+		})
+		return yes
+	}
+	if connected() {
+		t.Fatal("the refused broker stays recorded as connected")
+	}
+	if at := w.hub.Connected(w.wsp); len(at) != 1 || at[0] != first.id {
+		t.Fatalf("connected: %v", at)
+	}
+	_ = other.CloseRequest()
+	eventually(t, 10*time.Second, func() bool { return len(w.hub.Connected(w.wsp)) == 0 })
+	w.session(second)
+	if !connected() {
+		t.Fatal("the broker didn't get in")
 	}
 }
 

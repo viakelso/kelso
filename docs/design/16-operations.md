@@ -431,15 +431,18 @@ this is a setting: the sizes follow from the database's connection pool and `--m
 - The size of an answer is known only after the call ran. So calls that were already sent may take the memory to twice
   that size. Beyond it, an answer over its workspace's part is given up alone: its caller gets `unknown_outcome` with the
   refusal `response_too_large`, for a read as well, and a write is settled when its receipt is reconciled.
-- **What a gateway can take at most** for responses being received: twice the size above, 640 MiB by default, and for
-  each further workspace one answer of the response size. That is a ceiling and nothing is reserved. One broker session
-  takes at most twice the response size (40 MiB by default) and 1.25 MiB for each file streamed at that moment, so a
-  gateway with a few brokers stays far below it. Not counted: answers up to 64 KiB, an answer that is complete and being
-  screened or written to its client, and a file that has arrived and waits for a slow client. On a host with little
-  memory, lower the brokers' `max_inflight` and the response size; a response size below the default doesn't lower the
-  ceiling.
+- **What a gateway can take at most** for responses being received: with one workspace twice the size above, 640 MiB by
+  default. With several it is more, since each may fill its own part beside what the others already hold: the second up
+  to a half of that, the third a third, and so on. By default that is 960 MiB with two workspaces, about 1.3 GiB with four
+  and 1.7 GiB with eight. It is a ceiling and nothing is reserved. One broker session takes at most twice the response
+  size (40 MiB by default) and 1.25 MiB for each file streamed at that moment, so a gateway with a few brokers stays far
+  below it. Not counted: answers up to 64 KiB, an answer that is complete and being screened or written to its client,
+  and a file that has arrived and waits for a slow client. On a host with little memory, lower the brokers'
+  `max_inflight` and the response size; a response size below the default doesn't lower the ceiling.
 - A session that gives up its place ends as one does in a restart: its broker connects again, and is refused while its
   workspace has its part.
+- **Before a second workspace can be active** on a gateway, two things listed here as open must be closed: what is not
+  counted for a slow client, and the identity side's connections.
 - A part is a workspace's, not an owner's: whoever has many workspaces has many parts.
 - Not shared out: the identity side's database connections (sign-ins, refreshes and broker joins look up workspaces
   there), processor time, connections of clients, and request bodies (a limit of their own, above).
