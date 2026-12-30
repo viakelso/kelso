@@ -6,6 +6,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 )
@@ -79,9 +80,7 @@ func TestAppWithoutSessionMintsNoAgent(t *testing.T) {
 	c := e.register(&reg)
 	tok := c.connect(e.owner, "ops:read agents:mint", nil)
 	p := e.mustVerify(tok.AccessToken)
-	if _, err := e.db.Admin.Exec(e.ctx, `UPDATE token_families SET wsid = NULL WHERE id = $1`, string(p.Family)); err != nil {
-		t.Fatal(err)
-	}
+	storetest.SetFamilySession(t, e.db, string(p.Family), "")
 	tok, err := c.refresh(tok.RefreshToken)
 	if err != nil || tok.Session != "" {
 		t.Fatalf("renewed into session %q: %v", tok.Session, err)
