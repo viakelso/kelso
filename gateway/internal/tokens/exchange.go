@@ -81,11 +81,20 @@ const actorKeep = time.Minute
 func (s *Service) spendActor(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, a verifiedActor) error {
 	h := sha256.Sum256([]byte(a.jti))
 	now, err := q.SpendActorJTI(ctx, string(wsp), string(a.agent), h[:], a.expires)
-	if store.IsNotFound(err) || err == nil && !a.expires.After(now) {
+	if store.IsNotFound(err) {
 		return oauthErr("invalid_request", "actor_token")
 	}
 	if err != nil {
 		return oauthInternal(err)
+	}
+	if !a.expires.After(now) {
+		// Unless the token ran out in between, by this clock too, only the clocks explain it. The gate goes by the
+		// database's time, so a clock that is set back doesn't keep it shut.
+		if own := s.now(); a.expires.After(own) && s.clockBehind.Allow(now, time.Minute) {
+			s.log.Warn("this gateway's clock is behind the database's, so an agent's token exchange was refused; check the time of both hosts",
+				"behind", now.Sub(own).Round(time.Millisecond).String())
+		}
+		return oauthErr("invalid_request", "actor_token")
 	}
 	if err := q.PruneActorJTIs(ctx, string(wsp), now.Add(-actorKeep)); err != nil {
 		return oauthInternal(err)

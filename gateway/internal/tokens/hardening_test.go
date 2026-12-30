@@ -1,8 +1,10 @@
 package tokens_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"slices"
 	"strings"
@@ -425,6 +427,62 @@ func TestActorTokenOnceWhateverTheClocks(t *testing.T) {
 				t.Fatalf("the token again: %v", err)
 			}
 		})
+	}
+}
+
+// A gateway that refuses an actor token only because its clock differs from the database's says so in its log, at most
+// once a minute and without anything from the token. A used or expired token is no reason for it.
+func TestClockDifferenceIsLogged(t *testing.T) {
+	e := setup(t)
+	start := time.Now().UTC().Truncate(time.Second)
+	e.clock.Set(start.Add(-3 * time.Minute))
+	e.restart()
+	dev, dk, dp := e.device("ops:read")
+	a, ak := e.agent(dp, "a")
+	var out bytes.Buffer
+	svc, err := tokens.New(tokens.Config{Issuer: issuer, DisableDPoPNonces: true}, tokens.Deps{Store: e.st, Keys: e.keys,
+		Clock: e.clock, Audit: e.audit, StepUp: e.stepUp, Log: slog.New(slog.NewTextHandler(&out, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := func() string {
+		return ak.ActorToken(string(a.ID), issuer+"/oauth2/token", e.clock.Now(), 50*time.Second)
+	}
+	exchange := func(actor string) error {
+		req := e.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantTokenExchange,
+			SubjectToken: dev.AccessToken, SubjectTokenType: tokens.TokenTypeAccess, ActorToken: actor, ActorTokenType: tokens.TokenTypeJWT,
+			Resource: issuer + "/v1"})
+		req.DPoP = e.proof(dk, req.Method, req.URL, tokenstest.ProofOpts{AccessToken: dev.AccessToken, IAT: e.clock.Now()})
+		_, err := svc.Token(e.ctx, e.wsp, req)
+		return err
+	}
+	refused := func(actor string) {
+		t.Helper()
+		if err := exchange(actor); oauthCode(err) != "invalid_request" || oauthDesc(err) != "actor_token" {
+			t.Fatalf("the exchange: %v", err)
+		}
+	}
+	e.clock.Set(start)
+	used := actor()
+	if err := exchange(used); err != nil {
+		t.Fatal(err)
+	}
+	refused(used)
+	if out.Len() != 0 {
+		t.Fatalf("a used token is logged as a clock difference: %s", out.String())
+	}
+	e.clock.Set(start.Add(-2 * time.Minute))
+	first := actor()
+	refused(first)
+	refused(actor())
+	log := out.String()
+	if strings.Count(log, "\n") != 1 || !strings.Contains(log, "clock is behind the database's") || !strings.Contains(log, "behind=2m") {
+		t.Fatalf("log %q, want one line with the difference", log)
+	}
+	for _, part := range append(strings.Split(first, "."), string(a.ID), ak.JKT()) {
+		if strings.Contains(log, part) {
+			t.Fatalf("the log names something of the token: %q", log)
+		}
 	}
 }
 
