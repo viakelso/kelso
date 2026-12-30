@@ -56,6 +56,7 @@ type accountLockJSON struct {
 	Full        *bool        `json:"full,omitempty"`
 	Max         *ceilingJSON `json:"max,omitempty"`
 	Clear       string       `json:"clear,omitempty"` // the command that ends it
+	Repair      string       `json:"repair,omitempty"`
 	Error       string       `json:"error,omitempty"`
 }
 
@@ -67,6 +68,11 @@ func accountLockOut(l state.AccountLock) accountLockJSON {
 	}
 	if l.Err != nil {
 		out.Error = "can't be read, so the account stays limited: " + l.Err.Error()
+		if damaged, all := state.LimitDamaged(l.Err); all {
+			out.Repair = "put the store's own limits file back, or give up what only the old limits know: kelso-broker limit reset --all"
+		} else if damaged {
+			out.Repair = "kelso-broker limit reset " + l.ID + " makes a new limit from the account's connections"
+		}
 	}
 	return out
 }
@@ -206,7 +212,22 @@ func lockClear(_ context.Context, a *app, raw json.RawMessage) (any, error) {
 		if state.IsAccountID(in.Connection) {
 			return fmt.Sprintf("account %s is unlocked, with all its connections", in.Connection), nil
 		}
-		if !changed {
+		rec, exists, err := a.state.Record(in.Connection)
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("the lock of the account is cleared: %t, but connection %s can't be read: %w", changed, in.Connection, err)
+		case !exists || rec.Account == "": // it stands for the account it locked
+			if !changed {
+				return fmt.Sprintf("connection %s has no account, and none that it locked is locked", in.Connection) + leftLocked(a, in.Connection), nil
+			}
+			out := fmt.Sprintf("the account that connection %s locked before is unlocked, with all its connections", in.Connection)
+			if m, err := a.state.Management(); err != nil {
+				return nil, unreadable(err)
+			} else if _, own := m.Lock(in.Connection); own {
+				out += fmt.Sprintf(". The connection itself stays locked: kelso-broker lock clear %s", in.Connection)
+			}
+			return out + leftLocked(a, in.Connection), nil
+		case !changed:
 			return fmt.Sprintf("the account of connection %s was not locked", in.Connection) + leftLocked(a, in.Connection), nil
 		}
 		return fmt.Sprintf("the account of connection %s is unlocked, with all its connections", in.Connection) + leftLocked(a, in.Connection), nil
@@ -236,7 +257,7 @@ func lockClear(_ context.Context, a *app, raw json.RawMessage) (any, error) {
 
 // leftLocked says which accounts a connection locked and then left: their locks stay, and its id doesn't end them.
 func leftLocked(a *app, con string) string {
-	ids, err := a.state.LocksLeftBy(con)
+	ids, unread, err := a.state.LocksLeftBy(con)
 	if err != nil {
 		return ". Whether it left a lock on another account can't be read: " + err.Error()
 	}
@@ -244,7 +265,57 @@ func leftLocked(a *app, con string) string {
 	for _, id := range ids {
 		fmt.Fprintf(&b, ". Account %s, which it locked before, stays locked: %s ends all locks of that account", id, clearAccount(id))
 	}
+	if unread > 0 {
+		fmt.Fprintf(&b, ". The limits of %s can't be read, so they don't tell whether it locked them: kelso-broker manage show", accounts(unread))
+	}
 	return b.String()
+}
+
+func accounts(n int) string {
+	if n == 1 {
+		return "1 account"
+	}
+	return fmt.Sprintf("%d accounts", n)
+}
+
+type limitResetArgs struct {
+	Account string `json:"account,omitempty"`
+	All     bool   `json:"all,omitempty"`
+}
+
+func limitReset(_ context.Context, a *app, raw json.RawMessage) (any, error) {
+	var in limitResetArgs
+	if err := decode(raw, &in); err != nil {
+		return nil, err
+	}
+	if in.All == (in.Account != "") {
+		return nil, errors.New("limit reset takes the id of an account from kelso-broker manage show, or --all")
+	}
+	var r state.LimitReset
+	var err error
+	if in.All {
+		r, err = a.state.ResetAllLimits()
+	} else {
+		r, err = a.state.ResetAccountLimit(in.Account)
+	}
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	a.notify()
+	out := "account " + in.Account + " has a new limit"
+	if in.All {
+		out = fmt.Sprintf("the store now belongs to this limits file, with new limits for %s", accounts(r.Accounts))
+	}
+	if len(r.Connections) > 0 {
+		out += ": what " + strings.Join(r.Connections, ", ") + " and their own locks allow"
+	} else if !in.All {
+		out = "account " + in.Account + " has no connection, so it has no limit and no lock until somebody signs in to it or it is given to one"
+	}
+	out += ". What only the old limit knew is lost: narrower ceilings, and locks of connections that were deleted or got another account"
+	if len(r.Lost) > 0 {
+		out += " (" + strings.Join(r.Lost, ", ") + ")"
+	}
+	return out + ". Lock an account again by kelso-broker lock set <connection>", nil
 }
 
 // lockedBy names the connections whose locks an account still has.

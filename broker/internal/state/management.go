@@ -145,6 +145,9 @@ func (s *State) SetLock(con string, opts LockOptions) (brokerlocal.Lock, bool, e
 			}
 		}
 		m.Locks[con] = lock
+		if err := s.noCopies(tx, con); err != nil {
+			return err
+		}
 		if err := s.lockAccount(tx, rec, lock); err != nil {
 			return err
 		}

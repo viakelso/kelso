@@ -186,6 +186,9 @@ func (s *State) activate(tx *store.Tx, rec brokerlocal.ConnectionRecord, source 
 		if err := addLock(&lim, rec, copied); err != nil {
 			return rec, err
 		}
+		if !locked && !slices.Contains(lim.Copies, rec.ID) {
+			lim.Copies = append(lim.Copies, rec.ID)
+		}
 		m.Locks[rec.ID] = copied
 		b, err := brokerlocal.MarshalManagement(m)
 		if err != nil {
@@ -278,7 +281,98 @@ func (s *State) unlockAccount(tx *store.Tx, rec brokerlocal.ConnectionRecord) (b
 		return false, nil
 	}
 	delete(lim.Locks, rec.ID)
+	lim.Copies = without(lim.Copies, rec.ID)
 	return true, tx.PutLimit(k, lim)
+}
+
+func without(ids []string, id string) []string {
+	return slices.DeleteFunc(slices.Clone(ids), func(x string) bool { return x == id })
+}
+
+// noCopies makes the copies of locks that a connection has count as set by the host, who now locks the connection itself.
+// It may have left their accounts: dropping one there would end the host's own lock on the connection too.
+func (s *State) noCopies(tx *store.Tx, con string) error {
+	if !s.st.Managed() {
+		return nil
+	}
+	set := map[string]store.AccountLimit{}
+	if err := tx.EachLimit(s.limits, func(name []byte, lim store.AccountLimit, err error) error {
+		if err == nil && slices.Contains(lim.Copies, con) { // one that can't be read is never dropped
+			lim.Copies = without(lim.Copies, con)
+			set[string(name)] = lim
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return putLimits(tx, set)
+}
+
+func putLimits(tx *store.Tx, all map[string]store.AccountLimit) error {
+	for name, lim := range all {
+		if err := tx.PutLimitNamed([]byte(name), lim); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dropCopies removes the copies of an account's lock that a connection leaves when its last credential is destroyed or it
+// is deleted. Otherwise every sign-in to a locked account would leave one more, until no lock fits any more. One without
+// which the account would be locked less stays: only the host ends a lock. It needs no key backend, which a destruction
+// mustn't wait for.
+func (s *State) dropCopies(tx *store.Tx, con string) error {
+	if !s.st.Managed() || inUse(tx, con) {
+		return nil
+	}
+	m, err := managementIn(tx)
+	if err != nil {
+		return nil //nolint:nilerr // the copy stays, which locks no less
+	}
+	if _, shown := m.Locks[con]; !shown {
+		return nil
+	}
+	drop, left := map[string]store.AccountLimit{}, false
+	if err := tx.EachLimit(s.limits, func(name []byte, lim store.AccountLimit, err error) error {
+		if _, set := lim.Locks[con]; err != nil || !set {
+			return nil //nolint:nilerr // what can't be read stays as it is
+		}
+		if rest, ok := withoutCopy(lim, con); ok {
+			drop[string(name)] = rest
+		} else {
+			left = true
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := putLimits(tx, drop); err != nil {
+		return err
+	}
+	if len(drop) == 0 || left {
+		return nil
+	}
+	// The connection's own lock was the copy. Kept, it would count as set by the host at the next sign-in.
+	return unlockDeleted(tx, con)
+}
+
+// withoutCopy returns lim without the copy that con has, if there is one and the others lock the account as much.
+func withoutCopy(lim store.AccountLimit, con string) (store.AccountLimit, bool) {
+	if !slices.Contains(lim.Copies, con) {
+		return lim, false
+	}
+	all, err := accountLock(lim)
+	if err != nil {
+		return lim, false
+	}
+	lim.Locks, lim.Copies = maps.Clone(lim.Locks), without(lim.Copies, con)
+	delete(lim.Locks, con)
+	rest, err := accountLock(lim)
+	if err != nil || rest == nil || rest.Full != all.Full {
+		return lim, false
+	}
+	_, wider, err := limited(rest.Max, all.Max)
+	return lim, err == nil && !wider
 }
 
 // AccountLock is what the host locked an account to.
@@ -310,7 +404,7 @@ func (s *State) AccountLocks() ([]AccountLock, error) {
 	}
 	var out []AccountLock
 	err := s.st.View(func(tx *store.Tx) error {
-		return tx.EachLimit(func(name []byte, lim store.AccountLimit, err error) error {
+		return tx.EachLimit(s.limits, func(name []byte, lim store.AccountLimit, err error) error {
 			switch {
 			case err != nil:
 				out = append(out, AccountLock{ID: accountID(name), Err: err})
@@ -323,16 +417,20 @@ func (s *State) AccountLocks() ([]AccountLock, error) {
 	return out, err
 }
 
-// LocksLeftBy returns the ids of the accounts that a connection locked and that aren't its account now. A limit that
-// can't be read isn't among them: it doesn't tell who locked it.
-func (s *State) LocksLeftBy(con string) (ids []string, err error) {
+// LocksLeftBy returns the ids of the accounts that a connection locked and that aren't its account now. unread is the
+// number of limits that can't be read: they don't tell who locked them.
+func (s *State) LocksLeftBy(con string) (ids []string, unread int, err error) {
 	if !s.st.Managed() {
-		return nil, nil
+		return nil, 0, nil
 	}
 	err = s.st.View(func(tx *store.Tx) error {
-		return tx.EachLimit(func(name []byte, lim store.AccountLimit, err error) error {
-			if _, set := lim.Locks[con]; err != nil || !set {
-				return nil //nolint:nilerr // as said above
+		return tx.EachLimit(s.limits, func(name []byte, lim store.AccountLimit, err error) error {
+			if err != nil {
+				unread++
+				return nil
+			}
+			if _, set := lim.Locks[con]; !set {
+				return nil
 			}
 			here, err := s.pinnedTo(tx, con, name)
 			if err == nil && !here {
@@ -341,7 +439,7 @@ func (s *State) LocksLeftBy(con string) (ids []string, err error) {
 			return err
 		})
 	})
-	return ids, err
+	return ids, unread, err
 }
 
 // AccountLockOf returns the lock of a connection's account, wherever it was set. It has no ID: the limit can still be
@@ -429,7 +527,7 @@ func (s *State) ClearAccountLock(of string) (bool, error) {
 				delete(m.Locks, id)
 			}
 		}
-		lim.Locks = nil
+		lim.Locks, lim.Copies = nil, nil
 		if err := tx.PutLimitNamed(name, lim); err != nil {
 			return err
 		}
@@ -451,6 +549,8 @@ func (s *State) lockedAccount(tx *store.Tx, of string) (name []byte, lim store.A
 		is = func(n []byte, _ store.AccountLimit) bool { return accountID(n) == of }
 	} else if rec, ok, err := tx.Record(of); err != nil {
 		return nil, lim, err
+	} else if !ok && !tx.IDUsed(of) {
+		return nil, lim, refuse(brokerlocal.CodeInvalidObject, "unknown connection")
 	} else if ok && rec.Account != "" {
 		k, err := s.accountKeys(context.Background(), rec)
 		if err != nil {
@@ -464,7 +564,7 @@ func (s *State) lockedAccount(tx *store.Tx, of string) (name []byte, lim store.A
 		}
 	}
 	var ids []string
-	err = tx.EachLimit(func(n []byte, l store.AccountLimit, err error) error {
+	err = tx.EachLimit(s.limits, func(n []byte, l store.AccountLimit, err error) error {
 		if err != nil { // it allows nothing, and mustn't keep another account locked
 			if IsAccountID(of) && is(n, l) {
 				return err
@@ -480,8 +580,8 @@ func (s *State) lockedAccount(tx *store.Tx, of string) (name []byte, lim store.A
 	case err != nil:
 		return nil, lim, err
 	case len(ids) > 1:
-		return nil, lim, refuse(brokerlocal.CodeInvalidObject, of+" locked more than one account: "+
-			"choose one with kelso-broker lock clear <id> --account: "+strings.Join(ids, ", "))
+		return nil, lim, refuse(brokerlocal.CodeInvalidObject, of+" stands for more than one locked account. "+
+			"kelso-broker lock clear <id> --account ends the locks of one, by its id or a connection that has it now: "+strings.Join(ids, ", "))
 	case len(ids) == 0 && IsAccountID(of):
 		return nil, lim, refuse(brokerlocal.CodeInvalidObject, "no locked account "+of+": kelso-broker manage show lists them")
 	}
@@ -493,7 +593,10 @@ func (s *State) lockOutlives(tx *store.Tx, con string) error {
 	if !s.st.Managed() {
 		return nil
 	}
-	return tx.EachLimit(func(_ []byte, lim store.AccountLimit, err error) error {
+	if !tx.IDUsed(con) {
+		return refuse(brokerlocal.CodeInvalidObject, "unknown connection")
+	}
+	return tx.EachLimit(s.limits, func(_ []byte, lim store.AccountLimit, err error) error {
 		if _, ok := lim.Locks[con]; err == nil && ok {
 			return refuse(brokerlocal.CodeCeilingLocked, "the connection was deleted, and its lock stays with the account: "+
 				"kelso-broker lock clear "+con+" --account ends all locks of that account")

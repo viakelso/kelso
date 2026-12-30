@@ -103,7 +103,7 @@ func TestAccountLocksOnTheHost(t *testing.T) {
 	if out := run(manageReset, modeArgs{Mode: "remote"}).(string); !strings.Contains(out, "those on accounts stay") {
 		t.Fatalf("manage reset: %s", out)
 	}
-	if out := run(lockClear, lockClearArgs{Connection: con, Account: true}).(string); !strings.Contains(out, "is unlocked") {
+	if out := run(lockClear, lockClearArgs{Connection: con, Account: true}).(string); !strings.Contains(out, "locked before is unlocked") {
 		t.Fatalf("lock clear --account: %s", out)
 	}
 	if m := run(manageShow, struct{}{}).(manageJSON); len(m.AccountLocks) != 0 {
@@ -137,7 +137,7 @@ func TestAccountLocksOnTheHost(t *testing.T) {
 	}
 	if err := st.Update(func(tx *store.Tx) error {
 		var name []byte
-		if err := tx.EachLimit(func(n []byte, lim store.AccountLimit, _ error) error {
+		if err := tx.EachLimit(limits, func(n []byte, lim store.AccountLimit, _ error) error {
 			if _, ok := lim.Locks[third]; ok {
 				name = n
 			}
@@ -165,6 +165,33 @@ func TestAccountLocksOnTheHost(t *testing.T) {
 	}
 	if out := run(lockClear, lockClearArgs{Connection: left, Account: true}).(string); !strings.Contains(out, left+" is unlocked") {
 		t.Fatalf("lock clear by the account: %s", out)
+	}
+
+	// A deleted connection may have locked the damaged one, which nobody can tell. The host is pointed to it and its repair.
+	if out := run(lockClear, lockClearArgs{Connection: con, Account: true}).(string); !strings.Contains(out, "none that it locked is locked") ||
+		!strings.Contains(out, "of 1 account can't be read") || !strings.Contains(out, "manage show") {
+		t.Fatalf("lock clear of a deleted connection: %s", out)
+	}
+	for _, l := range run(manageShow, struct{}{}).(manageJSON).AccountLocks {
+		if (l.ID == damaged) != strings.Contains(l.Repair, "kelso-broker limit reset "+damaged) {
+			t.Fatalf("manage show: %+v, %s can't be read", l, damaged)
+		}
+	}
+	if out := run(limitReset, limitResetArgs{Account: damaged}).(string); !strings.Contains(out, "what "+third+" ") || !strings.Contains(out, "is lost") {
+		t.Fatalf("limit reset: %s", out)
+	}
+	for _, args := range []string{`{}`, `{"account":"` + damaged + `","all":true}`, `{"all":true}`, `{"account":"` + damaged + `"}`} {
+		if _, err := limitReset(ctx, a, json.RawMessage(args)); err == nil {
+			t.Fatalf("limit reset %s is taken", args)
+		}
+	}
+
+	// Without an account of its own a connection stands for the one it locked, and keeps its own lock.
+	none := ""
+	edit(third, state.LocalEdit{Account: &none})
+	out = run(lockClear, lockClearArgs{Connection: third, Account: true}).(string)
+	if !strings.Contains(out, "that connection "+third+" locked before is unlocked") || !strings.Contains(out, "stays locked: kelso-broker lock clear "+third) {
+		t.Fatalf("lock clear without an account: %s", out)
 	}
 }
 

@@ -291,6 +291,9 @@ func (s *State) LocalDeleteConnection(ctx context.Context, id string) error {
 		if err := tx.DeleteRecord(id); err != nil {
 			return err
 		}
+		if err := s.dropCopies(tx, id); err != nil {
+			return err
+		}
 		if err := unlockDeleted(tx, id); err != nil { // 27: a deleted connection leaves the locks
 			return err
 		}
@@ -381,6 +384,9 @@ func (s *State) LocalDeleteCredential(ctx context.Context, con, slot string) err
 			return refuse(brokerlocal.CodeInvalidObject, "unknown connection")
 		}
 		if existed, err = tx.DeleteCredential(con, slot); err != nil || !existed {
+			return err
+		}
+		if err := s.dropCopies(tx, con); err != nil {
 			return err
 		}
 		d := recordDigest(rec)

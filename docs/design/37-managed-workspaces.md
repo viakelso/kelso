@@ -893,7 +893,8 @@ So the limit belongs to the account, not to the credential:
    know the key a store's limits were written under, which would otherwise look like accounts without a limit.
    Destroying and disabling still work. The host limits and the names of the keys are in one file of the pool. It is
    made only when the pool is set up, on an explicit order; without it no pool opens. A setup that breaks off can
-   leave a file that nothing opens. It says so, and the operator deletes the file and sets the pool up again.
+   leave a file that nothing opens. It says so, and the operator deletes the file and sets the pool up again. Only the
+   host [gives up a limit that can't be read](#when-a-limit-cant-be-read).
 7. **Save the limits file together with the stores.** A store restored from a backup has the limits of that time: what
    was narrowed since is wide again. The same holds for the limits file, and nothing notices it: host limits set since
    the backup are lost and must be set again.
@@ -923,9 +924,9 @@ ceiling. Narrow the broker's ceiling only for limits meant to last: they stay wi
 another person of the workspace who connects it later, and only the pool host widens them. A clipped connection says
 so (`limited: true`) without giving a reason.
 
-**Built at the broker:** points 1 to 9 in a pool's store, without a command for host limits or for a new key. The
-broker doesn't report yet that it clipped a connection: its records show the connection's own ceiling, so a host limit
-is seen only as a refusal.
+**Built at the broker:** points 1 to 9 in a pool's store, with both repairs, but without a command for host limits or
+for a new key. The broker doesn't report yet that it clipped a connection: its records show the connection's own
+ceiling, so a host limit is seen only as a refusal.
 
 #### When an account's lock ends
 
@@ -938,7 +939,7 @@ lock is all of them together:
 | lock a connection | gets that lock added, whether or not the connection has a credential. It never gets less, also when the connection had a stricter lock |
 | `lock clear` on a connection without a lock | stays as it is |
 | `lock clear` on a connection with a lock | loses only what that connection added. What the other connections of the account added stays, with or without a credential. A connection that signed in under the lock has a copy of it, and that counts too |
-| delete a locked connection, or give it another account | keeps what it added |
+| delete a locked connection, or give it another account | keeps what it added, except a copy that the account doesn't need (below) |
 | `lock clear <connection> --account` | ends, for all connections of the account that the connection has now, and for no other one. A connection without an account, such as a deleted one, stands for the account it locked. If it locked several, the command refuses and lists them |
 | `lock clear <account> --account` | ends, for all connections of the account. `<account>` is an id from `manage show` |
 
@@ -947,8 +948,32 @@ the connection locked before the host gave it another one: their locks stay. `ma
 with the connections that locked it, the deleted ones too, and `connection list` shows the account's lock on each
 connection. One account that can't be read doesn't hide the others.
 
+A connection that signs in to a locked account gets a copy of the lock, so that it shows it. The copy goes when the
+connection's last credential is destroyed or the connection is deleted, if the account stays locked as much without it.
+Otherwise each sign-in to such an account would leave one more, until the account has as many locks as it can have and
+no sign-in fits. If the copy is all that still locks the account so far, it stays: no order of the gateway ends a lock.
+A lock the host sets on the connection is no copy, also when it had one before.
+
 The account's id there (`lim_…`) comes from its keyed hash in the store, because the store doesn't know the account's
 name at the service. It changes when the limit is stored under a new key, so take it from `manage show`.
+
+#### When a limit can't be read
+
+A damaged limit keeps its account from working, signing in and being unlocked. `manage show` lists it with its id and
+the command that repairs it. That is an order of its own, because it can lose something:
+
+- **`limit reset <account>`** replaces the limit of one account. The new one is what the ceilings and locks of the
+  account's connections allow together, with or without a credential. If the account has none, it has no limit until
+  the next sign-in. What only the old limit knew is lost: a narrower ceiling, and locks of connections that were
+  deleted or got another account. A limit that can be read is refused, because `ceiling apply` and `lock clear` change
+  that one.
+- **`limit reset --all`** gives a store another limits file, when its own is lost and no backup has it. It makes the
+  limits of all accounts in the same way and names the connections whose locks are lost, as far as they can be read.
+  While the file fits the store, it is refused. Until then no lock can be ended and every account is listed as
+  unreadable: the names in the store fit no account, so each connection would look as if it had left. Host limits were
+  in the lost file, and must be set again.
+
+If only the key backend is away, there is nothing to repair.
 
 ## Broker pool
 

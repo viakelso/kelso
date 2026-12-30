@@ -63,7 +63,7 @@ func (p *poolEnv) clearAccount(of string, want bool) {
 // left returns the ids of the accounts a connection locked and left.
 func (p *poolEnv) left(con string, want int) []string {
 	p.t.Helper()
-	ids, err := p.st.LocksLeftBy(con)
+	ids, _, err := p.st.LocksLeftBy(con)
 	if err != nil || len(ids) != want {
 		p.t.Fatalf("locks left behind: %v, %v, want %d", ids, err, want)
 	}
