@@ -3,7 +3,12 @@ package tunnel
 import "time"
 
 // Queued returns how many results the current session has queued for sending, sent or not.
-func Queued(cl *Client) int {
+func Queued(cl *Client) int { return results(cl, func(q *scheduler) int { return q.queued }) }
+
+// Waiting returns how many results wait for room in the current session's window.
+func Waiting(cl *Client) int { return results(cl, func(q *scheduler) int { return len(q.waiting) }) }
+
+func results(cl *Client, n func(*scheduler) int) int {
 	cl.mu.Lock()
 	s := cl.cur
 	cl.mu.Unlock()
@@ -12,7 +17,7 @@ func Queued(cl *Client) int {
 	}
 	s.bodies.mu.Lock()
 	defer s.bodies.mu.Unlock()
-	return s.bodies.queued
+	return n(s.bodies)
 }
 
 // Running returns how many dispatched executions hold an in-flight slot.

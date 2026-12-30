@@ -96,7 +96,9 @@ func TestSmallResultsDoNotWaitForALargeOne(t *testing.T) {
 // still goes at once; an answer over the gateway's response size fails alone (response_too_large, the call ran:
 // UNKNOWN_OUTCOME); and the executor is told the announced size.
 func TestResultsKeepToTheGatewaysWindow(t *testing.T) {
-	const maxr = tunnelwire.MinMaxResponse
+	// Well over what HTTP/2's flow control lets through to a gateway that doesn't read, so no large answer can end
+	// before Resume.
+	const maxr = 4 << 20
 	gw := tunneltest.Start(t)
 	gw.MaxResponseBody = maxr
 	told := make(chan uint64, 4)
@@ -120,6 +122,9 @@ func TestResultsKeepToTheGatewaysWindow(t *testing.T) {
 	for i, id := range []string{"a", "b", "c", "small"} {
 		get(t, s, id)
 		waitQueued(t, b, i+1)
+	}
+	if n := tunnel.Waiting(b.client); n != 1 {
+		t.Fatalf("%d answers wait for room in the window, want the third large one", n)
 	}
 	s.Resume()
 	for _, id := range []string{"a", "b", "c"} {
