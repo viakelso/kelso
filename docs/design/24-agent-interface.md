@@ -652,7 +652,12 @@ the gateway serves **sized by a token budget**:
 - `kelso mcp --services github,jira` narrows one server further, for people who want per-service servers; it is the
   same server with a narrower focus, not a separate product.
 - The tool list stays stable within a conversation: it changes only when the catalog does
-  (`notifications/tools/list_changed`, R1), because adding or removing tools invalidates the host's prompt cache.
+  (`notifications/tools/list_changed`, R1), because adding or removing tools invalidates the host's prompt cache. The
+  gateway ends a client's `subscriptions/listen` stream with its access token
+  ([13](13-public-api-and-integrations.md)). `kelso mcp` then opens the next one with a new token by itself and sends one
+  `tools/list_changed`, because a change in between would be missed. The stream ends when the client cancels it or closes
+  the input, or with the gateway's refusal of a new one. With [several profiles](34-project-setup-and-multi-profile-mcp.md)
+  `kelso mcp` doesn't serve the stream yet.
 
 **Accounts in MCP.** A tool gets an `account` argument only when its service has more than one usable account. It
 replaces R1's `connection` argument, and like it, it is renamed (`kelso_account`) when the op's input already has a

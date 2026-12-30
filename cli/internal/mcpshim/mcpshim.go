@@ -103,6 +103,9 @@ type Shim struct {
 	// stageFields names each tool's staged-file fields (stage.go): learned from tools/list, and per op from
 	// FileDelivery.StageFields.
 	stageFields map[string]map[string]bool
+	// listens ends the client's open subscriptions/listen streams, by request id.
+	listens     map[string]context.CancelFunc
+	listenEvery time.Duration // 0: the constant
 	// accountsTried is when LoadAccounts last failed; loading clears LoadAccounts.
 	accountsTried time.Time
 }
@@ -113,6 +116,8 @@ type envelope struct {
 	Method  string          `json:"method,omitempty"`
 	Params  json.RawMessage `json:"params,omitempty"`
 	file    *pathCall       // a deliver "path" call (files.go)
+	// listening is the stream a subscriptions/listen request is answered with (listen.go).
+	listening *listening
 }
 
 // kelsoView is the view header (sdk/go/view.Header).
@@ -189,6 +194,7 @@ func (s *Shim) Run(ctx context.Context) error {
 	sem := make(chan struct{}, maxConcurrent)
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	defer s.endListening()
 	for {
 		line, err := readLine(r)
 		if msg := bytes.TrimSpace(line); errors.Is(err, errTooLong) {
@@ -200,6 +206,7 @@ func (s *Shim) Run(ctx context.Context) error {
 				s.writeError(nil, CodeParseError, "parse error", nil)
 			case msg[0] != '{' || json.Unmarshal(msg, &env) != nil || env.JSONRPC != "2.0":
 				s.writeError(idOf(msg), CodeInvalidRequest, "invalid request", nil)
+			case env.Method == methodCancelled && s.cancelListening(env):
 			default:
 				select {
 				case sem <- struct{}{}:
@@ -214,16 +221,26 @@ func (s *Shim) Run(ctx context.Context) error {
 					s.handshake = handshake
 					s.mu.Unlock()
 				}
+				rctx, end := ctx, func() {}
+				isListen := env.Method == methodListen && len(env.ID) > 0
+				if isListen {
+					rctx, end = s.startListening(ctx, env)
+				}
 				wg.Add(1)
 				go func(msg []byte, env envelope) {
 					defer wg.Done()
 					defer func() { <-sem }()
+					defer end()
 					if handshake != nil {
 						defer close(handshake)
 					} else {
-						s.awaitHandshake(ctx, env)
+						s.awaitHandshake(rctx, env)
 					}
-					s.forward(ctx, msg, env)
+					if isListen {
+						s.listen(rctx, msg, env)
+						return
+					}
+					s.forward(rctx, msg, env)
 				}(bytes.Clone(msg), env)
 			}
 		}
@@ -464,6 +481,7 @@ func (s *Shim) emit(b []byte, env envelope) bool {
 	}
 	var msg struct {
 		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
 		Result json.RawMessage `json:"result"`
 		Error  json.RawMessage `json:"error"`
 	}
@@ -482,6 +500,11 @@ func (s *Shim) emit(b []byte, env envelope) bool {
 		}
 	}
 	line := out.Bytes()
+	if env.listening != nil {
+		if line = env.listening.take(msg.Method, line, isResponse && msg.Error == nil); line == nil || env.listening.isOver() {
+			return isResponse
+		}
+	}
 	if isResponse && s.Files != nil {
 		line = s.fileResponse(env, line)
 	}
@@ -498,6 +521,9 @@ func sameID(a, b json.RawMessage) bool {
 }
 
 func (s *Shim) fail(env envelope, isRequest bool, code, msg string, p *kelso.Problem) {
+	if env.listening.isOver() {
+		return // cancelled by the client, which expects no answer
+	}
 	if !isRequest {
 		s.logf("kelso mcp: %s (%s)", msg, code)
 		return
