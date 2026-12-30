@@ -144,15 +144,17 @@ have to be looked through too, and a review that disappears would shift the rest
 - **Every request has that last review in its answer.** Page number and page size (at most 100) are chosen so that the
   answer begins at it or a little before it. At least 49 reviews of a full answer are then new, usually about 88; 2 000
   old reviews take 23 requests, so two pages.
-- **If it stands at its number,** nothing before it was added or removed, and the read goes on behind it.
+- **The condition checked is that it stands at its number.** If it does, the read goes on behind it. This is no proof
+  that nothing before it changed: a review that disappears while another appears keeps the numbers.
 - **If it doesn't,** a review before it has appeared or disappeared. The read looks through this pull request once more
-  from the start. That gives repeats, and skips nothing.
+  from the start, which gives repeats.
 - **If that happens a second time,** the read doesn't start over again. It goes on behind the last review if the answer
   has it, otherwise from the same number, and the answer says `not_covered: reviews` with the pull request.
 
 So every answer moves the position on, except the one that sends it back, once for each time the pull request is read.
-Only the account's own unsent reviews can disappear. One that disappears while another appears would keep the numbers;
-the one that appeared [changes the pull request](#to-check-first), which then comes again.
+What the condition can't show, the pull request's time of change should: a review that appears changes it, and the pull
+request comes again. That and a lasting order of the list are [to be checked](#to-check-first), not documented. If
+either isn't so, `not_covered: reviews` is on every answer with reviews.
 
 ### Replies to older threads
 
@@ -263,27 +265,71 @@ What the service's API can do, and what an app may be used for, are two question
 "Permitted" is a declaration by the one who answers for the app. kelso doesn't judge a service's terms.
 
 **Own app.** An app that an organisation made at the service for itself, and whose credentials are in this workspace
-only. An owner of the workspace states, once for each app, that it is internal to the organisation and may be used to
-read history. Until then it isn't permitted. The statement widens what the connection does, so it is [confirmed by an
-owner](26-owner-confirmed-connections.md) and stands in the broker's record. For a pasted token kelso can't see whose
-app it is from, so the same statement is asked for. An own app is **for an organisation's internal use**. It is no way
-to offer an app to other organisations without the service's rules for that, and the setup guide and the statement say
-so.
+only. An owner of the workspace states that it is internal to the organisation and may be used to read history. Until
+then it isn't permitted. It is **one short question**, when the connection is made or at the first use, on the page and
+in the command line, and the answer is a line in the audit log. The statement widens what the connection does, so it is
+[confirmed by an owner](26-owner-confirmed-connections.md) and stands in the broker's record. An own app is **for an
+organisation's internal use**. It is no way to offer an app to other organisations without the service's rules for that,
+and the setup guide and the statement say so.
+
+**The statement holds for one app,** the one the broker verified: its id at the service, from the sign-in or the check
+of the token, not from what somebody typed.
+
+| What happens | The statement |
+|---|---|
+| a token of the same app is renewed, or the account signs in again with it | stays |
+| the connection gets another app, by a new sign-in, a changed `app` slot or a pasted token | ends |
+| the app now comes from another source: the host's instead of the workspace's, or the other way round | ends |
+| the credential is replaced, and the app of the new one can't be determined | ends |
+
+After it has ended, history is off until an owner states it again. For a credential whose app can't be determined, the
+statement holds for that credential alone, and any replacement ends it.
 
 **Shared app.** An app that whoever runs kelso set up on the host, and that connections of several workspaces use.
 
 - **It is off by default.** It stays off until the service has authorized this use of this app. An approval for the
   service's marketplace alone doesn't count as that.
-- **Only the operator turns it on,** on the host, for one app and one ability, naming the authorization. There is no
-  route in the API for it, and no owner, managing app or agent can do it. Turning it on and off is in the audit log.
+- **Only the operator turns it on,** on the host, for exactly one app and one ability, naming the authorization. There
+  is no route in the API for it, and no owner, managing app or agent can do it. Turning it on and off is in the audit
+  log.
 - **The broker enforces it.** The switch stands beside the app's secret there. A gateway can't lift it.
+
+**Nothing passes from one to the other.** An owner's statement never counts for a shared app, and an operator's
+permission never for an own one. An app whose verified id is that of a shared app is a shared app, however its token
+came in.
+
+### Without the permission of a shared app
+
+The long read is refused. The ordinary reads stay, for a look at what is recent, but **they reach back 30 days at
+most**:
+
+| Way to the messages | What it gives |
+|---|---|
+| lists of messages and threads | nothing older than the limit. A thread that began before it gives its newer replies |
+| search, and reading one message | the same: older messages aren't found or shown |
+| raw requests to the service's routes for history and replies, and to any other that gives messages | refused |
+| a `cursor` or `resume` from before, for example from when the permission was there | checked like a new request: nothing older comes out |
+
+- **The 30 days are kelso's own first value,** not a rule of the service. They change if the service says something
+  else. The operator can make them shorter for an app, never longer.
+- **The broker enforces the limit on every request,** whatever operation it comes from. A request for messages must name
+  a start that is within the limit, also when it carries a cursor of the service, and a message in the answer that is
+  older is left out; the manifest says where both times stand. A request that can't be bounded like this is refused.
+- **No rule, no approval and no level of a token lifts it.**
+- **It says why.** A list that ends at the limit has `complete: false` and `incomplete: not_permitted`; a refusal is
+  `use_not_permitted`, as below. Both name the limit.
+
+A connection of an own app without the statement has no such limit on its ordinary reads; only the long read is off.
+
+This is part of the same step as the switch. Both come before Slack is offered through a shared app at all.
 
 **A client asks before it starts.** Each connection in the API carries the answer, and so does the list of what a
 [managing app](37-managed-workspaces.md#oauth-apps) can offer, before anybody connects:
 
 ```json
 "abilities": {
-  "history": { "possible": true, "permitted": false, "reason": "shared_app_not_authorized", "app": "shared" }
+  "history": { "possible": true, "permitted": false, "reason": "shared_app_not_authorized", "app": "shared",
+               "recent_days": 30 }
 }
 ```
 
@@ -291,11 +337,12 @@ so.
 |---|---|---|
 | `not_supported` | the connector has no long read, or not for this kind of account | nobody |
 | `missing_scope` | the credential lacks a scope; `needed` names it | whoever may reconnect |
-| `own_app_not_stated` | no owner has made the statement for this app | an owner of the workspace |
+| `own_app_not_stated` | no owner has made the statement for this app, or it [ended](#possible-and-permitted) | an owner of the workspace |
 | `shared_app_not_authorized` | the operator hasn't turned this use on | the operator |
 
-Where the service limits this connection more than usual, `limits` says how: requests a minute, items an answer. The
-operation isn't offered to agents on a connection where it isn't possible and permitted.
+`recent_days` says how far the ordinary reads go back, where that is limited. Where the service limits this connection
+more than usual, `limits` says how: requests a minute, items an answer. The operation isn't offered to agents on a
+connection where it isn't possible and permitted.
 
 **The refusal.** A call that comes anyway is refused before anything is sent and before anybody is asked to approve it.
 If it isn't permitted, the new code is `use_not_permitted` (403), with the `reason` and a sentence on who can change it,
@@ -392,6 +439,12 @@ the test checks that:
 - long reads over two connections that share a limit stay within one half together, and other calls still get through;
 - a connection where a history isn't possible or permitted says so, a call is refused with that reason, and nothing is
   sent, also when the switch is turned off between two pages;
+- the statement for an own app ends when the connection signs in with another app, when its `app` slot changes, when a
+  pasted token is replaced, and when the app moves between workspace and host; it stays when a token of the same app is
+  renewed;
+- without the permission of a shared app nothing older than the limit comes out: not by lists, threads, search or one
+  message, not with an old `cursor` or `resume`, and a raw request is refused, also with a rule and an approval that
+  allow it and a gateway that asks for more;
 - each case under [When something may be missing](#when-something-may-be-missing) shows its sign, and a hidden place is
   an error.
 
@@ -401,6 +454,8 @@ the test checks that:
 |---|---|
 | An agent takes a whole channel or repository in one go | it could with today's reads, only slower. The operation has a rule of its own, half the budget, and an audit entry a page |
 | A shared app is used to collect many organisations' histories | off by default, turned on by the operator only, enforced by the broker |
+| Ordinary reads or raw requests are used to collect a history through a shared app | at most 30 days back, held by the broker on every way to the messages |
+| An app gets a permission given to another | the statement and the switch are each bound to one verified app |
 | Somebody states an app to be internal that isn't | kelso can't see it. An owner makes the statement by name, and it is in the audit log |
 | Text written to steer agents, in years of messages | screened and tainted as in every read |
 | `next` or `resume` from somebody else | sealed and bound; the rules are checked for whoever calls, as for every cursor |
@@ -415,12 +470,8 @@ connector is written:
 |---|---|
 | Slack: do messages in a channel's history carry the time of their last reply? | every older message with replies takes a request; the default of 90 days may then be too much |
 | GitHub: does a comment or a review, new or edited, move the time of change of its issue or pull request? | reviews can be missed, and `not_covered` has to say so; for comments, events come less often, and reading at intervals matters more |
-| GitHub: are reviews listed in one lasting order, a late sent one included? | the check of the last review's number catches it; more pull requests are read twice |
-| Slack: does the sign-in or the check of a token name its app? | connections of one Slack workspace share one budget |
-
-**To settle before Slack is offered through a shared app:** the ordinary lists (`slack.message.list`,
-`slack.thread.get`) also go back page by page. Without the authorization they must not become a way to collect a history
-either. How far back they go then is decided with that step.
+| GitHub: are reviews listed in one lasting order, a late sent one included? | the condition for going on is worth less: `not_covered: reviews` on every answer with reviews |
+| Slack: does the sign-in or the check of a token name its app? | connections of one Slack workspace share one budget, and an owner's statement holds for one credential alone |
 
 ## Order of work
 
@@ -429,7 +480,7 @@ either. How far back they go then is decided with that step.
 3. GitHub. Conditions: 1, 2, and [rules on the covered reads hold](#rules-filters-taint-and-approvals), with their
    tests.
 4. Links, `--all` and `covering_since`.
-5. [Possible and permitted](#possible-and-permitted), then Slack.
+5. [Possible and permitted](#possible-and-permitted), with the limit for ordinary reads and raw requests. Then Slack.
 6. One approval for a whole read.
 
 One reference for a whole page comes before pages of more than 100 items.

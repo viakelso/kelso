@@ -22,7 +22,8 @@ list reviews for a repository.
    change. The ability belongs to the core and is open to every service with a history. kelso keeps nothing it reads
    beyond the call.
 2. **The position is made of times and ids.** `next` goes on within a read. `resume`, on the last page, starts the next
-   one. Where GitHub takes neither (reviews), it is the number of reviews looked at, checked by the id of the last one.
+   one. Where GitHub takes neither (reviews), it is the number of reviews looked at, with the id of the last one as a
+   condition to check, and a sign when that fails.
 3. **Nothing is lost silently, and a repeat is recognisable.** We don't promise that nothing comes twice. The answer
    names what it can't cover.
 4. **A page is bounded** by items, requests and time, and may stop in the middle of a thread or a pull request. It says
@@ -36,7 +37,10 @@ list reviews for a repository.
 9. **Possible and permitted are two answers, for each connection.** The first comes from the service and the credential,
    the second from whoever answers for the app. A client sees both before it starts, and a refusal says why.
 10. **Slack through an organisation's own internal app,** after an owner of the workspace has stated that it is one.
-    **Through a shared app it is off** until the service has authorized this use. Only the app's operator turns it on.
+    The statement holds for that verified app only and ends with it. **Through a shared app it is off** until the
+    service has authorized this use. Only the app's operator turns it on, for one app.
+11. **Without the permission of a shared app, ordinary reads go back 30 days at most** and raw requests for messages are
+    refused. The broker holds this on every way to the messages. The number is kelso's first value, not the service's.
 
 ## Consequences
 
