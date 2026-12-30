@@ -972,7 +972,7 @@ func (a *Admin) CreateConnection(ctx context.Context, req gen.CreateConnectionRe
 			return err
 		}
 		return a.tx(ctx, func(q *store.Queries) error {
-			applied, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(brk.ID), pending, rec, stored, out.Place(), a.now())
+			applied, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(brk.ID), pending.ID, rec, stored, out.Place(), a.now())
 			if err != nil {
 				return internal(err)
 			}
@@ -1338,7 +1338,7 @@ func (a *Admin) NarrowConnectionCeiling(ctx context.Context, req gen.NarrowConne
 	var row store.Connection
 	if err := a.finish(ctx, "connection.ceiling_narrowed", p.ID, entry, func(ctx context.Context) error {
 		return a.tx(ctx, func(q *store.Queries) error {
-			stored, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(*c.BrokerID), c, rec, obj, at, a.now())
+			stored, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(*c.BrokerID), c.ID, rec, obj, at, a.now())
 			if err != nil {
 				return internal(err)
 			}
@@ -1410,7 +1410,7 @@ func (a *Admin) disableAtBroker(ctx context.Context, c store.Connection, stop in
 	ctx, cancel := audit.Outlive(ctx)
 	defer cancel()
 	if err := a.tx(ctx, func(q *store.Queries) error {
-		if _, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(*c.BrokerID), c, rec, obj, at, a.now()); err != nil {
+		if _, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(*c.BrokerID), c.ID, rec, obj, at, a.now()); err != nil {
 			return err
 		}
 		return q.ConnectionStopConfirmed(ctx, stop, string(a.cfg.Workspace), c.ID, *c.BrokerID)

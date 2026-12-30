@@ -82,14 +82,12 @@ WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending';
 -- scopes now), the stored ceiling and the pinned account (a changed account drops the stored account label). The connection is bound to its broker's group (03 Broker groups and
 -- binding), so the group follows the broker's, which also repairs a creation that raced a move. Only a broker that
 -- already held the connection moves it: a broker claiming an unheld (legacy) row takes the broker_id, never the group.
--- run and revision are the report's place in the broker's order, and ahead says whether the record is from after that place;
--- NULL keeps what the connection has.
+-- run and revision are the record's place in the broker's order; NULL keeps what the connection has.
 UPDATE connections SET broker_id = @broker_id::text, record = @record::bytea, record_digest = @record_digest::bytea,
                        record_run = COALESCE(sqlc.narg(run)::bigint,
                          CASE WHEN connections.broker_id = @broker_id::text THEN connections.record_run ELSE 0 END),
                        record_revision = COALESCE(sqlc.narg(revision)::bigint,
                          CASE WHEN connections.broker_id = @broker_id::text THEN connections.record_revision ELSE 0 END),
-                       record_ahead = COALESCE(sqlc.narg(ahead)::boolean, connections.record_ahead),
                        config = COALESCE(sqlc.narg(config)::jsonb, connections.config),
                        connector_major = COALESCE(sqlc.narg(connector_major)::int, connections.connector_major),
                        stored_ceiling = sqlc.narg(stored_ceiling), account_id = sqlc.narg(account_id), updated_at = @now,
@@ -219,7 +217,7 @@ SELECT * FROM connections WHERE workspace_id = @workspace_id AND broker_id = @br
 -- A StateReport's digest of a record the broker holds (no record body); the group follows the broker's when that
 -- broker already held the connection (as ConnectionReported).
 UPDATE connections SET broker_id = @broker_id::text, record_digest = @record_digest::bytea, updated_at = @now,
-                       record_run = @run::bigint, record_revision = @revision::bigint, record_ahead = @ahead::boolean,
+                       record_run = @run::bigint, record_revision = @revision::bigint,
                        broker_group_id = CASE WHEN connections.broker_id = @broker_id::text
                          THEN COALESCE((SELECT b.group_id FROM brokers b WHERE b.workspace_id = @workspace_id AND b.id = @broker_id::text), connections.broker_group_id)
                          ELSE connections.broker_group_id END

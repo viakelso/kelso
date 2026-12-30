@@ -1121,8 +1121,8 @@ type Hello struct {
 	// stores number their sign-ins and take CredentialAction "destroy" (37 Destroying a credential).
 	DestroyProtocol uint32 `protobuf:"varint,12,opt,name=destroy_protocol,json=destroyProtocol,proto3" json:"destroy_protocol,omitempty"`
 	// A random id the broker makes when it starts, the same in the Hello of each of its tunnels. It orders what depends on
-	// the broker's store, which can come back from a backup only with a new start (CredentialResult.revision). Empty: a
-	// broker from before this field.
+	// the broker's store, which can come back from a backup only with a new start (CredentialResult.revision). The
+	// gateway refuses a broker that names none.
 	Run           string `protobuf:"bytes,13,opt,name=run,proto3" json:"run,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1617,8 +1617,8 @@ type RecordAnswer struct {
 	// The stored dCBOR record. Empty: the broker has none, or it has file fields and the gateway of the session
 	// announced none (Welcome.file_protocol).
 	Object []byte `protobuf:"bytes,2,opt,name=object,proto3" json:"object,omitempty"`
-	// Up to which write of a connection record this is the record: as StateReport.record_revision, as of object. 0: a broker
-	// from before this field.
+	// Up to which write of a connection record this is the record: as StateReport.record_revision, as of object. The
+	// gateway refuses an object without it.
 	RecordRevision int64 `protobuf:"varint,3,opt,name=record_revision,json=recordRevision,proto3" json:"record_revision,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -3507,7 +3507,7 @@ type ChangeOutcome struct {
 	// As CredentialResult.account_admin: the probe found the account to be the service's administrator (a warning).
 	AccountAdmin bool `protobuf:"varint,13,opt,name=account_admin,json=accountAdmin,proto3" json:"account_admin,omitempty"`
 	// The write that made this change of a connection record: as StateReport.record_revision, right after it. 0: the change
-	// wrote no record, or the broker is from before this field.
+	// wrote no record. The gateway refuses the outcome of one that did without it.
 	RecordRevision int64 `protobuf:"varint,14,opt,name=record_revision,json=recordRevision,proto3" json:"record_revision,omitempty"`
 	// As CredentialResult.account_acts_as; kept only for the pinned account, like account_kind.
 	AccountActsAs string `protobuf:"bytes,15,opt,name=account_acts_as,json=accountActsAs,proto3" json:"account_acts_as,omitempty"`
@@ -3680,7 +3680,7 @@ type StateReport struct {
 	// How many writes to its connection records the broker's store has counted, as of objects. It orders the reports of one
 	// run of the broker (Hello.run), whichever tunnel brings them, and a later run comes after an earlier one: of a report
 	// from before what the gateway knows, it takes nothing about records. A broker restored from a backup counts on from the
-	// backup's, in a new run. 0: a broker from before this field, whose reports count as they come.
+	// backup's, in a new run. Never 0: the gateway refuses such a report.
 	RecordRevision int64 `protobuf:"varint,8,opt,name=record_revision,json=recordRevision,proto3" json:"record_revision,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache

@@ -149,7 +149,7 @@ func TestLocallyCreatedConnectionsBecomeAdoptable(t *testing.T) {
 	brk := w.broker()
 	con := ids.New(ids.PrefixConnection)
 	st := routing.NewState(w.st.WithWorkspace, nil)
-	_, err := st.BrokerState(w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+	_, err := sendReport(st, w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 		Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: con, Object: record(t, con),
 		Label: "work-github", Preset: "github-readonly"}}})
 	if err != nil {
@@ -160,14 +160,14 @@ func TestLocallyCreatedConnectionsBecomeAdoptable(t *testing.T) {
 		t.Fatalf("%+v %v", c, err)
 	}
 	// Reported again: nothing changes.
-	if _, err := st.BrokerState(w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+	if _, err := sendReport(st, w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 		Status: "applied_locally", Id: con, Object: record(t, con), Label: "other"}}}); err != nil {
 		t.Fatal(err)
 	}
 	// Another broker can't claim the record.
 	other := w.broker()
 	digest := make([]byte, 32)
-	if _, err := st.BrokerState(w.ctx, w.wsp, other, 1, &brokerv1.StateReport{Objects: []*brokerv1.ObjectDigest{{
+	if _, err := sendReport(st, w.ctx, w.wsp, other, 1, &brokerv1.StateReport{Objects: []*brokerv1.ObjectDigest{{
 		Kind: "connection", Id: con, Sha256: digest}}}); err == nil {
 		t.Fatal("a second broker claimed the record")
 	}
@@ -183,7 +183,7 @@ func TestAccountLabelOfALocalCredential(t *testing.T) {
 	st := routing.NewState(w.st.WithWorkspace, nil)
 	report := func(status, account, label string) {
 		t.Helper()
-		if _, err := st.BrokerState(w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+		if _, err := sendReport(st, w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 			Status: status, Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con, Object: recordOf(t, con, account),
 			Label: "gh-local", AccountLabel: label}}}); err != nil {
 			t.Fatal(err)
@@ -266,7 +266,7 @@ func TestActsAsOfALocalCredential(t *testing.T) {
 		{"applied", "space:other", "", 2, 2, ""},
 		{"applied", "space:person", "bot-2", 1, 7, ""}, // late, though the account is this one again
 	} {
-		if _, err := st.BrokerState(w.ctx, w.wsp, brk, step.run, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+		if _, err := sendReport(st, w.ctx, w.wsp, brk, step.run, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 			Status: step.status, Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con, Object: recordOf(t, con, step.account),
 			AccountActsAs: step.actsAs, CredentialRevision: step.revision}}}); err != nil {
 			t.Fatal(err)
@@ -299,7 +299,7 @@ func TestScopesFollowTheNewestCredential(t *testing.T) {
 	run := int64(1)
 	report := func(from core.BrokerID, r *brokerv1.StateReport) {
 		t.Helper()
-		if _, err := st.BrokerState(w.ctx, w.wsp, from, run, r); err != nil {
+		if _, err := sendReport(st, w.ctx, w.wsp, from, run, r); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -399,7 +399,7 @@ func TestReconnectsLeaveAConnectionAlone(t *testing.T) {
 		Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con, Object: recordOf(t, con, "T1:U1"), Label: "slack-local"}}}
 	updated := func(run int64) (at time.Time) {
 		t.Helper()
-		if _, err := st.BrokerState(w.ctx, w.wsp, brk, run, r); err != nil {
+		if _, err := sendReport(st, w.ctx, w.wsp, brk, run, r); err != nil {
 			t.Fatal(err)
 		}
 		w.q(func(q *store.Queries) error {
@@ -431,7 +431,7 @@ func TestAccountKindOfALocalCredential(t *testing.T) {
 	report := func(account, label, kind, context string) {
 		t.Helper()
 		defer func() { status = "applied" }()
-		if _, err := st.BrokerState(w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+		if _, err := sendReport(st, w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 			Status: status, Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con, Object: recordOf(t, con, account),
 			Label: "slack-local", AccountLabel: label, AccountKind: kind, AccountContext: context}}}); err != nil {
 			t.Fatal(err)
@@ -498,7 +498,7 @@ func TestAccountAdminOfALocalCredential(t *testing.T) {
 	report := func(account, label string, admin bool) {
 		t.Helper()
 		defer func() { status = "applied" }()
-		if _, err := st.BrokerState(w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+		if _, err := sendReport(st, w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 			Status: status, Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con, Object: recordOf(t, con, account),
 			Label: "mm-local", AccountLabel: label, AccountKind: "person", AccountAdmin: admin}}}); err != nil {
 			t.Fatal(err)
@@ -568,21 +568,20 @@ func TestReportedRecordCarriesConfig(t *testing.T) {
 }
 
 // Two proposals for one connection, applied by the broker one after the other: whichever the gateway stores last, it
-// ends with the record the broker holds, by the digests of the broker's reports.
+// ends with the record the broker holds, by the places of the changes and the digests of the broker's reports.
 func TestAppliedKeepsWhatTheBrokerHolds(t *testing.T) {
-	old, a, b := []byte{1}, []byte{2}, []byte{3}
+	old, a, b := []byte{1}, []byte{2}, []byte{3} // by the write that made them
 	digest := func(obj []byte) []byte { d := sha256.Sum256(obj); return d[:] }
 	for name, c := range map[string]struct {
 		reported [][]byte // the records whose digests the broker reported since, in order
 		store    [][]byte // the order the proposals' records are stored in
-		touched  bool     // the connection changed otherwise
 		want     []byte
 	}{
-		"in order":                                     {[][]byte{a, b}, [][]byte{a, b}, false, b},
-		"the first one late":                           {[][]byte{a, b}, [][]byte{b, a}, false, b},
-		"stored between the reports":                   {[][]byte{b}, [][]byte{b}, false, b},
-		"its report wasn't stored":                     {nil, [][]byte{a}, false, a},
-		"its report wasn't stored, and it was touched": {nil, [][]byte{a}, true, old},
+		"in order":                   {[][]byte{a, b}, [][]byte{a, b}, b},
+		"the first one late":         {[][]byte{a, b}, [][]byte{b, a}, b},
+		"stored between the reports": {[][]byte{b}, [][]byte{b}, b},
+		"its report wasn't stored":   {nil, [][]byte{a}, a},
+		"neither report was stored":  {nil, [][]byte{b, a}, b},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
@@ -605,22 +604,16 @@ func TestAppliedKeepsWhatTheBrokerHolds(t *testing.T) {
 				}
 				return routing.Reported(w.ctx, q, w.wsp, brk, rec, old, now)
 			})
-			base := get()
 			state := routing.NewState(w.st.WithWorkspace, nil)
 			for _, obj := range c.reported {
-				if _, err := state.BrokerState(w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Objects: []*brokerv1.ObjectDigest{
+				if _, err := sendReport(state, w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{RecordRevision: int64(obj[0]), Objects: []*brokerv1.ObjectDigest{
 					{Kind: "connection", Id: con, Sha256: digest(obj)}}}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if c.touched {
-				w.q(func(q *store.Queries) error {
-					return q.ConnectionSetStatus(w.ctx, "active", now.Add(time.Second), string(w.wsp), con)
-				})
-			}
 			for _, obj := range c.store {
 				w.q(func(q *store.Queries) error {
-					_, err := routing.Applied(w.ctx, q, w.wsp, brk, base, rec, obj, core.RecordPlace{}, now)
+					_, err := routing.Applied(w.ctx, q, w.wsp, brk, con, rec, obj, core.PlaceOf(1, int64(obj[0])), now)
 					return err
 				})
 			}
@@ -636,7 +629,7 @@ func TestAReportsDigestIsItsLastWord(t *testing.T) {
 	w := newWorld(t)
 	brk, con := w.broker(), ids.New(ids.PrefixConnection)
 	now := sha256.Sum256([]byte("the record a later change left"))
-	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{
+	if _, err := sendReport(routing.NewState(w.st.WithWorkspace, nil), w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{
 		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: con, Sha256: now[:]}},
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Id: con, Object: record(t, con), Label: "mail"}}}); err != nil {
 		t.Fatal(err)

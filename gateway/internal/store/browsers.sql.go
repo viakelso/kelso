@@ -121,7 +121,7 @@ func (q *Queries) BrowserHostSetEvents(ctx context.Context, eventsStored int64, 
 }
 
 const browserProfileConnection = `-- name: BrowserProfileConnection :many
-SELECT c.workspace_id, c.id, c.label, c.connector, c.connector_major, c.connector_version, c.scope, c.owner_user_id, c.broker_group_id, c.config, c.fence, c.env, c.status, c.health, c.origin, c.requested_ceiling, c.stored_ceiling, c.record_digest, c.account_id, c.account_label, c.app_client_id, c.preset_hint, c.adopted_by, c.adopted_at, c.created_at, c.updated_at, c.broker_id, c.record, c.former_labels, c.health_checked_at, c.health_code, c.app_state, c.account_kind, c.account_context, c.account_admin, c.credential_scopes, c.scopes_run, c.scopes_revision, c.record_run, c.record_revision, c.record_ahead, c.stops, c.stops_confirmed, c.stops_noted, c.account_acts_as, c.acts_as_run, c.acts_as_revision, c.browser_host_id, h.status AS host_status, h.connection AS host_connection FROM connections c
+SELECT c.workspace_id, c.id, c.label, c.connector, c.connector_major, c.connector_version, c.scope, c.owner_user_id, c.broker_group_id, c.config, c.fence, c.env, c.status, c.health, c.origin, c.requested_ceiling, c.stored_ceiling, c.record_digest, c.account_id, c.account_label, c.app_client_id, c.preset_hint, c.adopted_by, c.adopted_at, c.created_at, c.updated_at, c.broker_id, c.record, c.former_labels, c.health_checked_at, c.health_code, c.app_state, c.account_kind, c.account_context, c.account_admin, c.credential_scopes, c.scopes_run, c.scopes_revision, c.record_run, c.record_revision, c.stops, c.stops_confirmed, c.stops_noted, c.account_acts_as, c.acts_as_run, c.acts_as_revision, c.browser_host_id, h.status AS host_status, h.connection AS host_connection FROM connections c
 JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
 WHERE c.workspace_id = $1 AND (c.id = $2 OR c.label = $2)
 `
@@ -183,7 +183,6 @@ func (q *Queries) BrowserProfileConnection(ctx context.Context, workspaceID stri
 			&i.Connection.ScopesRevision,
 			&i.Connection.RecordRun,
 			&i.Connection.RecordRevision,
-			&i.Connection.RecordAhead,
 			&i.Connection.Stops,
 			&i.Connection.StopsConfirmed,
 			&i.Connection.StopsNoted,

@@ -33,6 +33,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/reqbody"
 	"viakelso.com/kelso/gateway/internal/routes"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/grant/dcbor"
 	"viakelso.com/kelso/pkg/sas"
@@ -305,11 +306,8 @@ const (
 )
 
 // brokerRun is the number of the run that names itself id (Hello.run): the one it got at its first tunnel, else the next.
-// 0 for a broker that names none. The transaction holds the lock on the broker's row (BrokerHello).
+// The transaction holds the lock on the broker's row (BrokerHello).
 func brokerRun(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, id string) (int64, error) {
-	if id == "" {
-		return 0, nil
-	}
 	known, err := q.BrokerRunKnown(ctx, string(wsp), string(brk), id)
 	if err != nil {
 		return 0, err
@@ -341,6 +339,9 @@ func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
 	}
 	if !slices.Contains(hello.GetProtocolVersions(), ProtocolMajor) {
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("no common protocol version"))
+	}
+	if hello.GetRun() == "" {
+		return connect.NewError(connect.CodeFailedPrecondition, tooOld("run in its hello"))
 	}
 	row, err := h.brokerRow(ctx, wsp, brk)
 	if err != nil || row.Status != "active" {
@@ -506,7 +507,7 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 		default:
 		}
 		if err := checkRevisions(f); err != nil { // before anything of the frame counts
-			return connect.NewError(connect.CodeInvalidArgument, err)
+			return err
 		}
 		switch fr := f.GetFrame().(type) {
 		case *brokerv1.BrokerFrame_Result:
@@ -590,22 +591,52 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 	}
 }
 
-// checkRevisions refuses a record revision that is no place in an order: a negative one would count as that of a broker
-// without an order, and after the highest number no change of the run could count any more.
+// tooOld is the refusal of a broker from before a field the gateway can't do without.
+func tooOld(missing string) error {
+	return fmt.Errorf("this kelso-broker is too old for the gateway: it names no %s; update kelso-broker", missing)
+}
+
+// checkRevisions refuses what says something of a connection record without its place in the broker's order: the gateway
+// couldn't tell an old record from a new one, and might bring back a wider one. A negative revision is no place, and after
+// the highest number no later change of the run could count.
 func checkRevisions(f *brokerv1.BrokerFrame) error {
-	bad := func(r int64) bool { return r < 0 || r == math.MaxInt64 }
-	if r := f.GetState().GetRecordRevision(); bad(r) {
-		return fmt.Errorf("state report: record_revision %d is out of range", r)
-	}
-	for _, c := range f.GetState().GetChanges() {
-		if r := c.GetRecordRevision(); bad(r) {
-			return fmt.Errorf("change outcome: record_revision %d is out of range", r)
+	check := func(what string, revision int64, needed bool) error {
+		switch {
+		case revision < 0 || revision == math.MaxInt64:
+			return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("%s: record_revision %d is out of range", what, revision))
+		case revision == 0 && needed:
+			return connect.NewError(connect.CodeFailedPrecondition, tooOld("record_revision in a "+what))
 		}
+		return nil
 	}
-	if r := f.GetRecordAnswer().GetRecordRevision(); bad(r) {
-		return fmt.Errorf("record answer: record_revision %d is out of range", r)
+	switch fr := f.GetFrame().(type) {
+	case *brokerv1.BrokerFrame_State:
+		if err := check("state report", fr.State.GetRecordRevision(), true); err != nil {
+			return err
+		}
+		for _, c := range fr.State.GetChanges() {
+			if err := check("change outcome", c.GetRecordRevision(), wroteRecord(c)); err != nil {
+				return err
+			}
+		}
+	case *brokerv1.BrokerFrame_RecordAnswer:
+		return check("record answer", fr.RecordAnswer.GetRecordRevision(), len(fr.RecordAnswer.GetObject()) != 0)
 	}
 	return nil
+}
+
+// wroteRecord reports whether c is the outcome of a change that wrote a connection record: it brings the record, or was
+// applied as proposed. A deletion on the host (applied_locally, without a record) leaves none, and needs no place.
+func wroteRecord(c *brokerv1.ChangeOutcome) bool {
+	switch c.GetKind() {
+	case brokerv1.ChangeProposal_SETTINGS, brokerv1.ChangeProposal_SOURCE:
+		return false
+	case brokerv1.ChangeProposal_CREATE, brokerv1.ChangeProposal_NARROW, brokerv1.ChangeProposal_REFRESH:
+		if c.GetStatus() == brokerlocal.OutcomeApplied {
+			return true
+		}
+	}
+	return len(c.GetObject()) != 0
 }
 
 type manifestRef struct {

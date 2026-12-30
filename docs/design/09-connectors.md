@@ -126,8 +126,9 @@ the other reconnects. The gateway remembers the newest 100 runs of a broker, and
 for an hour after, by the database's clock; one that comes back later than that counts as a new run. So neither an answer nor a report that comes late brings an older
 credential's back, whichever of the broker's tunnels it comes through, while a broker restored from a backup, which
 counts on from the backup's revisions, is believed as soon as it connects: it had to start again. What can't be ordered
-says nothing of the scopes: a message without a revision, or a broker that names no run. The last known scopes then stay,
-or none are known. A credential missing from a report leaves them too; without it the broker refuses the call anyway.
+says nothing of the scopes: a message without a revision. The last known scopes then stay, or none are known. A broker
+that names no run is refused ([06](06-broker-protocol-and-grants.md#change-proposals)). A credential missing from a
+report leaves them too; without it the broker refuses the call anyway.
 Unknown scopes hold nothing back: a pasted token's. This keeps agents from being offered ops that would fail; it is no
 permission. The ceiling and the service's own refusal stay as they are, and raw requests aren't matched against scopes.
 Lint: some sign-in of the connector holds the op's scopes (`op_scopes_unheld`), and where the sign-ins differ in their

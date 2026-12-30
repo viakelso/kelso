@@ -34,7 +34,7 @@ func (s runsSeen) BrokerState(_ context.Context, _ core.WorkspaceID, _ core.Brok
 
 // TestRunsAreNumbered: what a broker says of its store is ordered by its run first (a broker restored from a backup
 // starts again), so reports and answers carry the run's number. A new tunnel or a gateway that started again is no new
-// run, and a broker that names none has no place in the order.
+// run.
 func TestRunsAreNumbered(t *testing.T) {
 	seen := runsSeen{runs: make(chan int64, 1)}
 	sink := func(c *tunnelhub.Config) { c.State = seen }
@@ -52,8 +52,6 @@ func TestRunsAreNumbered(t *testing.T) {
 		{"connected again", "a", false, 1},
 		{"after the gateway started again", "a", true, 1},
 		{"after the broker started again", "b", false, 2},
-		{"a broker that names no run", "", false, 0},
-		{"the run from before it", "b", false, 2},
 		{"another start", "c", false, 3},
 		{"a copy that started first, connected again", "a", false, 1},
 		{"the newest run after it", "c", false, 3},
@@ -65,7 +63,7 @@ func TestRunsAreNumbered(t *testing.T) {
 		w.session(other)
 		b.run = step.run
 		s := w.session(b)
-		if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{}}}); err != nil {
+		if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1}}}); err != nil {
 			t.Fatal(err)
 		}
 		select {
@@ -117,10 +115,10 @@ func TestOneBrokerAtTwoGateways(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := func(revision int64, scopes ...string) *brokerv1.BrokerFrame {
-		return &brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+		return &brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1,
 			Credentials: []*brokerv1.CredentialSlotState{{ConnectionId: con, Slot: "default", Kind: "oauth2", Scopes: scopes, Revision: revision}},
 			Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con,
-				Object: record, Label: "github-local"}}}}}
+				Object: record, RecordRevision: 1, Label: "github-local"}}}}}
 	}
 	expect := func(step string, want ...string) {
 		t.Helper()
@@ -233,10 +231,10 @@ func TestACopyOfABrokerStaysOlder(t *testing.T) {
 		{second, &other, 2, 11, []string{"read"}, []string{"read"}},
 	} {
 		s := step.gateway.session(step.as)
-		if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+		if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1,
 			Credentials: []*brokerv1.CredentialSlotState{{ConnectionId: con, Slot: "default", Kind: "oauth2", Scopes: step.scopes, Revision: step.revision}},
 			Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con,
-				Object: record, Label: "github-local"}}}}}); err != nil {
+				Object: record, RecordRevision: 1, Label: "github-local"}}}}}); err != nil {
 			t.Fatal(err)
 		}
 		if run := wait(t, stored); run != step.run {
@@ -288,7 +286,7 @@ func TestARunIsNumberedOnce(t *testing.T) {
 		b.run = "start-" + strconv.FormatInt(i, 10)
 		for _, g := range []*world{w, second} {
 			go func() {
-				if err := g.session(b).Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{}}}); err != nil {
+				if err := g.session(b).Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1}}}); err != nil {
 					t.Error(err)
 				}
 			}()
@@ -303,7 +301,7 @@ func TestARunIsNumberedOnce(t *testing.T) {
 // the database's to say: a gateway whose clock is ahead would drop a run that reports to the other one, and one whose clock
 // is behind would keep them all.
 func TestOldRunsAreForgotten(t *testing.T) {
-	report := &brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{}}}
+	report := &brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1}}}
 	heartbeat := &brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Health{Health: &brokerv1.Health{}}}
 	for _, tc := range []struct {
 		name          string

@@ -156,7 +156,7 @@ func TestResponseMemoryRefusesBeforeSending(t *testing.T) {
 	sa := w.client(a.tlsCert()).Connect(w.ctx) // takes uploads
 	t.Cleanup(func() { _ = sa.CloseRequest(); _ = sa.CloseResponse() })
 	if err := sa.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{BrokerId: string(a.id),
-		Version: "1.0.0", ProtocolVersions: []uint32{1}, MaxInflight: 8, FileProtocol: grant.UploadProtocol}}}); err != nil {
+		Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start", MaxInflight: 8, FileProtocol: grant.UploadProtocol}}}); err != nil {
 		t.Fatal(err)
 	}
 	if f, err := receive(t, sa, "the Welcome"); err != nil || f.GetWelcome() == nil {
@@ -196,7 +196,7 @@ func TestResponseMemoryRefusesBeforeSending(t *testing.T) {
 		return errors.As(err, &ke) && ke.Code == problem.RateLimited && ke.Detail == tunnelhub.ResponseMemoryDetail && ke.RetryAfter > 0
 	}
 	// Frames are taken in order: once this one shows, the answer before it is counted.
-	if err := sa.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{ManagementMode: "local"}}}); err != nil {
+	if err := sa.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1, ManagementMode: "local"}}}); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, 10*time.Second, func() bool { m, _ := w.hub.Management(w.wsp, a.id); return m.Mode == "local" })

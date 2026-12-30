@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -153,6 +154,27 @@ func (f *fakeBroker) AskRecord(_ core.WorkspaceID, _ core.BrokerID, con string) 
 	return nil
 }
 
+// places counts the writes of a test's brokers.
+var places atomic.Int64
+
+// sendReport has the broker report r, in its order: what of it names no place comes after everything before it.
+func sendReport(st *routing.State, ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, run int64, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
+	if r.GetRecordRevision() == 0 {
+		r.RecordRevision = places.Add(int64(len(r.GetChanges())) + 1)
+	}
+	return st.BrokerState(ctx, wsp, brk, run, ordered(r))
+}
+
+// ordered gives the outcomes of r that name no place the last ones up to the report's.
+func ordered(r *brokerv1.StateReport) *brokerv1.StateReport {
+	for i, c := range r.GetChanges() {
+		if c.GetRecordRevision() == 0 {
+			c.RecordRevision = r.GetRecordRevision() - int64(len(r.GetChanges())-1-i)
+		}
+	}
+	return r
+}
+
 func (f *fakeBroker) Propose(_ context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (_ core.ChangeOutcome, err error) {
 	if f.answered != nil {
 		defer f.answered()
@@ -258,7 +280,10 @@ func (f *fakeBroker) Propose(_ context.Context, wsp core.WorkspaceID, brk core.B
 	default:
 		return refuse(brokerlocal.CodeInvalidObject)
 	}
-	return core.ChangeOutcome{ChangeOutcome: out}, nil
+	if p.GetKind() != brokerv1.ChangeProposal_SETTINGS && p.GetKind() != brokerv1.ChangeProposal_CREDENTIAL {
+		out.RecordRevision = places.Add(1)
+	}
+	return core.ChangeOutcome{ChangeOutcome: out, Run: 1}, nil
 }
 
 func (f *fakeBroker) Offer(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) error {
@@ -541,7 +566,7 @@ func (w *world) holds(id string) {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	if _, err := routing.NewState(w.st.WithWorkspace, w.clock).BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
+	if _, err := sendReport(routing.NewState(w.st.WithWorkspace, w.clock), w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
 		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: id, Sha256: d.SHA256[:]}}}); err != nil {
 		w.t.Fatal(err)
 	}
@@ -1955,7 +1980,7 @@ func TestAdoptALocallyCreatedConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
+	if _, err := sendReport(routing.NewState(w.st.WithWorkspace, nil), w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: con, Object: obj,
 			Label: "local-gh"}}}); err != nil {
 		t.Fatal(err)
@@ -1981,7 +2006,7 @@ func TestAdoptALocallyCreatedConnection(t *testing.T) {
 	prec := rec
 	prec.ID, prec.Account = person, "1234"
 	pobj, _ := brokerlocal.Marshal(prec)
-	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
+	if _, err := sendReport(routing.NewState(w.st.WithWorkspace, nil), w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: person, Object: pobj,
 			Label: "local-me", AccountKind: "person", AccountLabel: "alex"}}}); err != nil {
 		t.Fatal(err)
@@ -2020,7 +2045,7 @@ func TestAdoptALocallyCreatedConnection(t *testing.T) {
 	// The local operator disables it: the gateway mirrors that and keeps the new record.
 	rec.Status = brokerlocal.StatusDisabled
 	obj, _ = brokerlocal.Marshal(rec)
-	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
+	if _, err := sendReport(routing.NewState(w.st.WithWorkspace, nil), w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_NARROW, Id: con, Object: obj}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -2482,7 +2507,7 @@ func TestCheckOfASlotOfAnUnknownMajor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
+	if _, err := sendReport(routing.NewState(w.st.WithWorkspace, nil), w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Id: con.Id, Object: obj, Label: "chat"}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -2553,7 +2578,7 @@ func upgradedWorld(t *testing.T, second func(*manifest.Manifest)) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
+	if _, err := sendReport(routing.NewState(w.st.WithWorkspace, nil), w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: con.Id, Object: obj,
 			Label: "work"}}}); err != nil {
 		t.Fatal(err)

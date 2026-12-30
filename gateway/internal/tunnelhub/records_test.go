@@ -97,14 +97,13 @@ type recordBroker struct {
 func (w *world) recordBroker() *recordBroker {
 	w.t.Helper()
 	b := newBroker(w.t)
-	b.run = "start"
 	w.join(b)
 	return &recordBroker{world: w, b: b, s: w.session(b)}
 }
 
 func (r *recordBroker) report(con, digest string, changes ...*brokerv1.ChangeOutcome) {
 	r.t.Helper()
-	if err := r.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+	if err := r.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1,
 		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: con, Sha256: []byte(digest)}}, Changes: changes}}}); err != nil {
 		r.t.Fatal(err)
 	}
@@ -113,7 +112,7 @@ func (r *recordBroker) report(con, digest string, changes ...*brokerv1.ChangeOut
 func (r *recordBroker) answer(con, object string) {
 	r.t.Helper()
 	if err := r.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_RecordAnswer{RecordAnswer: &brokerv1.RecordAnswer{
-		ConnectionId: con, Object: []byte(object)}}}); err != nil {
+		ConnectionId: con, Object: []byte(object), RecordRevision: 1}}}); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -301,7 +300,7 @@ func (w *disablingWorld) proposedDisabling() *brokerv1.ChangeProposal {
 
 func (w *disablingWorld) outcome(status string, ps ...*brokerv1.ChangeProposal) {
 	w.t.Helper()
-	r := &brokerv1.StateReport{}
+	r := &brokerv1.StateReport{RecordRevision: 1}
 	for _, p := range ps {
 		r.Changes = append(r.Changes, &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Id: p.GetConnectionId(), Status: status})
 	}
@@ -460,7 +459,7 @@ func TestPlacesAreFreedByAnswers(t *testing.T) {
 	w := newWorld(t, func(c *tunnelhub.Config) { c.State = sink })
 	r := w.recordBroker()
 	for from := 0; from < places+batch; from += batch {
-		rep := &brokerv1.StateReport{}
+		rep := &brokerv1.StateReport{RecordRevision: 1}
 		for i := range batch {
 			rep.Objects = append(rep.Objects, &brokerv1.ObjectDigest{Kind: "connection", Id: fmt.Sprintf("con_%d", from+i), Sha256: []byte("one")})
 		}
@@ -496,7 +495,7 @@ func TestPlacesAreBounded(t *testing.T) {
 	const places = 4096
 	w := newWorld(t, func(c *tunnelhub.Config) { c.State = newRecordSink() })
 	r := w.recordBroker()
-	rep := &brokerv1.StateReport{}
+	rep := &brokerv1.StateReport{RecordRevision: 1}
 	for i := range places + 100 {
 		rep.Objects = append(rep.Objects, &brokerv1.ObjectDigest{Kind: "connection", Id: fmt.Sprintf("con_%d", i), Sha256: []byte("one")})
 	}
@@ -514,7 +513,7 @@ func TestPlacesAreBounded(t *testing.T) {
 		done <- err
 	}()
 	p := r.proposed() // one request too many would come before it
-	if err := r.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+	if err := r.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1,
 		Changes: []*brokerv1.ChangeOutcome{{ChangeId: p.GetChangeId(), Status: "applied"}}}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -542,7 +541,7 @@ func TestARecordsPlaceIsPassedOn(t *testing.T) {
 		t.Errorf("the answer is from %+v", at)
 	}
 	p := w.proposedDisabling()
-	if err := w.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+	if err := w.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1,
 		Changes: []*brokerv1.ChangeOutcome{{ChangeId: p.GetChangeId(), Id: "con_a", Status: "applied", RecordRevision: 8}}}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -602,6 +601,71 @@ func TestAnImpossibleRevisionEndsTheSession(t *testing.T) {
 	}
 }
 
+// A broker that doesn't say where in its order a record stands is refused, with what to do: taken as it comes, an old record
+// of it would replace a newer one. An outcome that wrote no record needs no place.
+func TestABrokerWithoutPlacesIsRefused(t *testing.T) {
+	state := func(revision int64, cs ...*brokerv1.ChangeOutcome) *brokerv1.BrokerFrame {
+		return &brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: revision, Changes: cs}}}
+	}
+	refused := func(t *testing.T, missing string, err error) {
+		t.Helper()
+		if connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), missing) ||
+			!strings.Contains(err.Error(), "update kelso-broker") {
+			t.Errorf("%v, want a refusal that names its %s", err, missing)
+		}
+	}
+	sink := newRecordSink()
+	sink.reported = make(chan struct{}, 8)
+	w := newWorld(t, func(c *tunnelhub.Config) { c.State = sink })
+	t.Run("run", func(t *testing.T) {
+		b := newBroker(t)
+		w.join(b)
+		s := w.client(b.tlsCert()).Connect(w.ctx)
+		defer func() { _ = s.CloseRequest(); _ = s.CloseResponse() }()
+		if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
+			BrokerId: string(b.id), ProtocolVersions: []uint32{1}}}}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := receive(t, s, "the refusal")
+		refused(t, "run", err)
+	})
+	const create, narrow, credential = brokerv1.ChangeProposal_CREATE, brokerv1.ChangeProposal_NARROW, brokerv1.ChangeProposal_CREDENTIAL
+	for name, c := range map[string]struct {
+		f       *brokerv1.BrokerFrame
+		missing string // "" when the frame counts
+	}{
+		"report":              {state(0), "state report"},
+		"clipped creation":    {state(5, &brokerv1.ChangeOutcome{Kind: create, Status: "clipped", Object: []byte("on")}), "change outcome"},
+		"applied as proposed": {state(5, &brokerv1.ChangeOutcome{Kind: narrow, Status: "applied"}), "change outcome"},
+		"pinned account":      {state(5, &brokerv1.ChangeOutcome{Kind: credential, Status: "applied", Object: []byte("on")}), "change outcome"},
+		"answer": {&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_RecordAnswer{RecordAnswer: &brokerv1.RecordAnswer{
+			ConnectionId: "con_a", Object: []byte("on")}}}, "record answer"},
+		"no record written": {state(5, &brokerv1.ChangeOutcome{Kind: narrow, Status: "refused"}, &brokerv1.ChangeOutcome{Kind: narrow, Status: "applied_locally"},
+			&brokerv1.ChangeOutcome{Kind: credential, Status: "applied"}, &brokerv1.ChangeOutcome{Kind: brokerv1.ChangeProposal_SETTINGS, Status: "applied"},
+			&brokerv1.ChangeOutcome{Kind: brokerv1.ChangeProposal_SOURCE, Status: "clipped", Object: []byte("source")}), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := w.recordBroker()
+			if err := r.s.Send(c.f); err != nil {
+				t.Fatal(err)
+			}
+			if c.missing == "" {
+				select {
+				case <-sink.reported:
+				case <-time.After(10 * time.Second):
+					t.Error("the report doesn't count")
+				}
+				return
+			}
+			_, err := r.receive()
+			refused(t, "record_revision in a "+c.missing, err)
+			if len(sink.reported) != 0 {
+				t.Error("the frame counts")
+			}
+		})
+	}
+}
+
 // proposedAt has the broker apply a caller's change with that revision, and returns the run the caller learns.
 func (w *disablingWorld) proposedAt(revision int64) int64 {
 	w.t.Helper()
@@ -615,7 +679,7 @@ func (w *disablingWorld) proposedAt(revision int64) int64 {
 		done <- answer{out, err}
 	}()
 	id := w.proposed().GetChangeId()
-	if err := w.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+	if err := w.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1,
 		Changes: []*brokerv1.ChangeOutcome{{ChangeId: id, Id: "con_b", Status: "applied", RecordRevision: revision}}}}}); err != nil {
 		w.t.Fatal(err)
 	}

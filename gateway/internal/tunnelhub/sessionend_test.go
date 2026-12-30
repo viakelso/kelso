@@ -94,7 +94,7 @@ func (w *world) hello(b *fakeBroker) stream {
 	s := brokerv1connect.NewTunnelClient(&http.Client{Transport: tr}, w.srv.URL, connect.WithGRPC()).Connect(w.ctx)
 	w.t.Cleanup(func() { _ = s.CloseRequest(); _ = s.CloseResponse() })
 	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
-		BrokerId: string(b.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, MaxInflight: 8}}}); err != nil {
+		BrokerId: string(b.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start", MaxInflight: 8}}}); err != nil {
 		w.t.Fatal(err)
 	}
 	return s
@@ -257,7 +257,7 @@ func TestCancelledUploadsReleaseTheWindow(t *testing.T) {
 	s := w.client(b.tlsCert()).Connect(w.ctx)
 	t.Cleanup(func() { _ = s.CloseRequest(); _ = s.CloseResponse() })
 	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
-		BrokerId: string(b.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, MaxInflight: 8,
+		BrokerId: string(b.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start", MaxInflight: 8,
 		FileProtocol: grant.UploadProtocol}}}); err != nil {
 		t.Fatal(err)
 	}

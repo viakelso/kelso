@@ -2,6 +2,7 @@ package routing
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -158,32 +159,9 @@ func optional(s string) *string {
 	return &s
 }
 
-// standing is how what a report says about a connection's record relates to what the gateway knows of it.
-type standing int
-
-const (
-	newer     standing = iota // or without an order: it counts as it comes
-	repeated                  // from the place the gateway knows the record from
-	overtaken                 // from before it
-	// unsure: the gateway knows the record from a change the broker applied, whose report it couldn't store
-	// (connections.record_ahead). That change came after the known place, but this report can be from before or after it.
-	unsure
-)
-
-// standingAt is how what comes from place p relates to what the gateway knows of c.
-func standingAt(p core.RecordPlace, c store.Connection) standing {
-	known := core.RecordPlace{Run: c.RecordRun, Revision: c.RecordRevision}
-	switch {
-	case p != core.RecordPlace{} && (p.Run < known.Run || p.Run == known.Run && p.Revision < known.Revision):
-		return overtaken
-	case p != core.RecordPlace{} && p == known && c.RecordAhead:
-		return overtaken
-	case p != core.RecordPlace{} && p == known:
-		return repeated
-	case c.RecordAhead:
-		return unsure
-	}
-	return newer
+// order says whether place p comes before (-1) or after (1) the place the gateway knows c's record from, or is it (0).
+func order(p core.RecordPlace, c store.Connection) int {
+	return cmp.Or(cmp.Compare(p.Run, c.RecordRun), cmp.Compare(p.Revision, c.RecordRevision))
 }
 
 // stopPending reports whether the gateway disabled c and the broker hasn't confirmed the last time it did.
@@ -225,8 +203,6 @@ func (s *State) brokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 		var errs []error
 		at := core.PlaceOf(run, r.GetRecordRevision())
 		kept := map[string]string{} // the connections active on the host that stay disabled here, with their labels
-		// By connection, as it was before this report: its own outcomes don't overtake each other.
-		stands := map[string]standing{}
 		for _, c := range r.GetChanges() {
 			if c.GetKind() == brokerv1.ChangeProposal_SETTINGS || len(c.GetObject()) == 0 {
 				continue
@@ -245,27 +221,15 @@ func (s *State) brokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 			} else if len(rows) == 1 {
 				prev, label = rows[0], rows[0].Label
 			}
-			if _, seen := stands[rec.ID]; !seen {
-				stands[rec.ID] = standingAt(at, prev)
-			}
-			from, stand := source{at: &at, ahead: new(bool)}, stands[rec.ID]
-			if own := core.PlaceOf(run, c.GetRecordRevision()); own != (core.RecordPlace{}) {
-				from.at, stand = &own, standingAt(own, prev) // its own: the report's is only not before it
-			}
-			switch stand {
-			case overtaken, repeated:
+			own := core.PlaceOf(run, c.GetRecordRevision())
+			from := source{at: &own}
+			if order(own, prev) <= 0 {
 				// Another tunnel was faster. Its report had the digests, but an outcome goes out on one tunnel only: it still
 				// counts if its record is the newest.
 				if d := sha256.Sum256(c.GetObject()); !bytes.Equal(d[:], prev.RecordDigest) {
 					continue
 				}
 				from = source{}
-			case unsure:
-				// The digest asks the broker for its record. An outcome with the known record shows that the report is newer.
-				if !bytes.Equal(c.GetObject(), prev.Record) {
-					continue
-				}
-				stands[rec.ID] = newer
 			}
 			switch c.GetStatus() {
 			case "applied", "clipped":
@@ -426,8 +390,8 @@ func (s *State) BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core
 		if prev.BrokerID == nil || !mayHold(prev, brk) {
 			return errTwoBrokers
 		}
-		from, expected := source{ahead: new(bool)}, bytes.Equal(prev.RecordDigest, d[:])
-		if st := standingAt(at, prev); at != (core.RecordPlace{}) && (st == newer || st == unsure && expected) {
+		from, expected := source{}, bytes.Equal(prev.RecordDigest, d[:])
+		if order(at, prev) > 0 {
 			from.at = &at
 		} else if !expected {
 			return nil
@@ -512,12 +476,12 @@ func sorted(s []string) []string {
 // said that the broker wasn't told.
 func (s *State) BrokerDisabled(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, d core.Disabled) error {
 	return s.tx(ctx, wsp, func(q *store.Queries) error {
-		if d.Place != (core.RecordPlace{}) && len(d.Object) != 0 {
+		if len(d.Object) != 0 {
 			rec, err := brokerlocal.DecodeRecord(d.Object)
 			if err != nil {
 				return err
 			}
-			if _, err := Applied(ctx, q, wsp, brk, store.Connection{ID: con}, rec, d.Object, d.Place, s.now()); err != nil {
+			if _, err := Applied(ctx, q, wsp, brk, con, rec, d.Object, d.Place, s.now()); err != nil {
 				return err
 			}
 		}
@@ -547,7 +511,7 @@ func (s *State) digest(ctx context.Context, q *store.Queries, wsp core.Workspace
 		// The record is claimed by another broker: never move a connection silently (one record, one broker).
 		return errTwoBrokers
 	}
-	if standingAt(at, c) == overtaken {
+	if order(at, c) < 0 {
 		return nil
 	}
 	have := sha256.Sum256(c.Record)
@@ -559,12 +523,12 @@ func (s *State) digest(ctx context.Context, q *store.Queries, wsp core.Workspace
 		todo.Disable = append(todo.Disable, con)
 	case !known && off != nil && sha256.Sum256(off) == [sha256.Size]byte(d):
 		// The broker made exactly the gateway's disabling: the record is known without its answer.
-		return reported(ctx, q, wsp, brk, rec, off, source{at: &at, ahead: new(bool)}, now)
+		return reported(ctx, q, wsp, brk, rec, off, source{at: &at}, now)
 	case !known:
 		todo.Unknown = append(todo.Unknown, o)
 	}
 	return q.ConnectionRecordDigest(ctx, store.ConnectionRecordDigestParams{BrokerID: string(brk), RecordDigest: d,
-		Run: at.Run, Revision: at.Revision, Ahead: c.RecordAhead && !known, Now: now, WorkspaceID: string(wsp), ID: con})
+		Run: at.Run, Revision: at.Revision, Now: now, WorkspaceID: string(wsp), ID: con})
 }
 
 var errTwoBrokers = errors.New("routing: a broker reports a connection that isn't its own")
@@ -574,48 +538,42 @@ func mayHold(c store.Connection, brk core.BrokerID) bool {
 	return c.BrowserHostID == nil && (c.BrokerID == nil || *c.BrokerID == string(brk))
 }
 
-// Applied stores a record the broker applied as the gateway proposed it, unless the connection has a newer one by now:
-// between the broker's answer and this write, another change may have been reported or stored. base is the connection as
-// it was read before the proposal. It reports whether rec was stored.
+// Applied stores a record the broker applied to con as the gateway proposed it, unless the connection has a newer one by
+// now: between the broker's answer and this write, another change may have been reported or stored. It reports whether rec
+// was stored.
 //
 // at is the change's place in the broker's order: a record from after what the gateway knows is stored, another one only if
-// its digest is the one the broker reported last. A broker that names no place: the report that carries the outcome has
-// stored the digest of what the broker held by then, and if it could not be stored, nothing may have touched the connection
-// since base.
-func Applied(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, base store.Connection,
+// its digest is the one the broker reported last. A caller whose record the broker had already, so that nothing was
+// proposed, has no place: it gives the zero one.
+func Applied(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, con string,
 	rec brokerlocal.ConnectionRecord, obj []byte, at core.RecordPlace, now time.Time) (bool, error) {
-	rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), base.ID)
+	rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), con)
 	if err != nil || len(rows) != 1 {
 		return false, err
 	}
 	if !mayHold(rows[0], brk) {
 		return false, errTwoBrokers
 	}
-	d := sha256.Sum256(obj)
-	if st := standingAt(at, rows[0]); at != (core.RecordPlace{}) && (st == newer || st == unsure) {
-		return true, reported(ctx, q, wsp, brk, rec, obj, source{at: &at, ahead: new(bool)}, now)
+	if order(at, rows[0]) > 0 {
+		return true, reported(ctx, q, wsp, brk, rec, obj, source{at: &at}, now)
 	}
-	untouched := at == core.RecordPlace{} && bytes.Equal(rows[0].RecordDigest, base.RecordDigest) && rows[0].UpdatedAt.Equal(base.UpdatedAt)
-	if !untouched && !bytes.Equal(rows[0].RecordDigest, d[:]) {
+	if d := sha256.Sum256(obj); !bytes.Equal(rows[0].RecordDigest, d[:]) {
 		return false, nil
 	}
-	// untouched: no report says yet where in the broker's order this record stands, only that it is after the known one.
-	return true, reported(ctx, q, wsp, brk, rec, obj, source{ahead: &untouched}, now)
+	return true, reported(ctx, q, wsp, brk, rec, obj, source{}, now)
 }
 
 // Reported stores a record the broker holds. It enables nothing.
 func Reported(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, rec brokerlocal.ConnectionRecord,
 	obj []byte, now time.Time) error {
-	return reported(ctx, q, wsp, brk, rec, obj, source{ahead: new(bool)}, now)
+	return reported(ctx, q, wsp, brk, rec, obj, source{}, now)
 }
 
 // source is where a record comes from. enable: a record with the status active also enables a disabled connection. at is the
-// place of the change or the report that brought it, and ahead whether the record is from after the connection's place
-// (connections.record_ahead); nil leaves the connection's as it is.
+// place of the change, the answer or the report that brought it; nil leaves the connection's as it is.
 type source struct {
 	enable bool
 	at     *core.RecordPlace
-	ahead  *bool
 }
 
 // reported stores a record the broker holds (reported in a change outcome, or applied as the gateway proposed it): the
@@ -649,7 +607,7 @@ func reported(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk c
 	if from.at != nil {
 		run, revision = &from.at.Run, &from.at.Revision
 	}
-	if err := q.ConnectionReported(ctx, store.ConnectionReportedParams{Run: run, Revision: revision, Ahead: from.ahead, BrokerID: string(brk), Record: obj,
+	if err := q.ConnectionReported(ctx, store.ConnectionReportedParams{Run: run, Revision: revision, BrokerID: string(brk), Record: obj,
 		RecordDigest: d[:], Config: config, ConnectorMajor: &major, StoredCeiling: CeilingJSON(rec.Ceiling), AccountID: optional(rec.Account), Now: now,
 		WorkspaceID: string(wsp), ID: rec.ID}); err != nil {
 		return err

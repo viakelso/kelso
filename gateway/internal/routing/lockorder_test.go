@@ -70,7 +70,7 @@ func TestReportsLockConnectionsInOneOrder(t *testing.T) {
 	var tries atomic.Int32
 	for _, r := range reports {
 		go func() {
-			_, err := w.countingState(&tries).WithAudit(log).BrokerState(ctx, w.wsp, w.brk, 1, r)
+			_, err := sendReport(w.countingState(&tries).WithAudit(log), ctx, w.wsp, w.brk, 1, r)
 			errs <- err
 		}()
 	}
@@ -148,7 +148,7 @@ func (w *recordWorld) against(brk core.BrokerID, r *brokerv1.StateReport, first,
 			return err
 		}
 		go func() {
-			_, err := st.BrokerState(ctx, w.wsp, brk, 1, r)
+			_, err := sendReport(st, ctx, w.wsp, brk, 1, r)
 			stored <- err
 		}()
 		if !locks.WaitBlocked(ctx) {
@@ -301,7 +301,7 @@ func TestAReportEndedByADeadlockIsStoredAgain(t *testing.T) {
 				return err
 			}
 			go func() {
-				_, err := st.BrokerState(ctx, w.wsp, w.brk, 1, r)
+				_, err := sendReport(st, ctx, w.wsp, w.brk, 1, r)
 				stored <- err
 			}()
 			if !locks.WaitBlocked(ctx) {
@@ -327,7 +327,7 @@ func (w *recordWorld) whileTaken(ctx context.Context, label string, st *routing.
 			return err
 		}
 		go func() {
-			_, err := st.BrokerState(ctx, w.wsp, w.brk, 1, r)
+			_, err := sendReport(st, ctx, w.wsp, w.brk, 1, r)
 			stored <- err
 		}()
 		if !locks.WaitBlocked(ctx) {
@@ -373,7 +373,7 @@ func TestASecondTryDoesNotUndoANewerReport(t *testing.T) {
 	var tries atomic.Int32
 	st := routing.NewState(func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
 		if tries.Add(1) == 2 {
-			if _, err := w.st.BrokerState(ctx, wsp, w.brk, 1, at(7, change("applied_locally", w.con, narrow))); err != nil {
+			if _, err := sendReport(w.st, ctx, wsp, w.brk, 1, at(7, change("applied_locally", w.con, narrow))); err != nil {
 				return err
 			}
 		}

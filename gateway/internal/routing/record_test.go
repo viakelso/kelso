@@ -1,12 +1,14 @@
 package routing_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +30,28 @@ type recordWorld struct {
 	brk      core.BrokerID
 	con      string
 	original []byte // the record of the first report, active
+	last     int64  // the place of the broker's last report
+}
+
+// places counts the writes of a test's brokers.
+var places atomic.Int64
+
+// sendReport has the broker report r, in its order: what of it names no place comes after everything before it.
+func sendReport(st *routing.State, ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, run int64, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
+	if r.GetRecordRevision() == 0 {
+		r.RecordRevision = places.Add(int64(len(r.GetChanges())) + 1)
+	}
+	return st.BrokerState(ctx, wsp, brk, run, ordered(r))
+}
+
+// ordered gives the outcomes of r that name no place the last ones up to the report's.
+func ordered(r *brokerv1.StateReport) *brokerv1.StateReport {
+	for i, c := range r.GetChanges() {
+		if c.GetRecordRevision() == 0 {
+			c.RecordRevision = r.GetRecordRevision() - int64(len(r.GetChanges())-1-i)
+		}
+	}
+	return r
 }
 
 func newRecordWorld(t *testing.T) *recordWorld {
@@ -52,21 +76,27 @@ func holds(con string, obj []byte) *brokerv1.StateReport {
 	return &brokerv1.StateReport{Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: con, Sha256: d[:]}}}
 }
 
+// report has the broker report r, after its last report if r names no place.
 func (w *recordWorld) report(r *brokerv1.StateReport) core.RecordFollowUp {
 	w.t.Helper()
-	todo, err := w.st.BrokerState(w.ctx, w.wsp, w.brk, 1, r)
+	if r.GetRecordRevision() == 0 {
+		r.RecordRevision = w.last + int64(max(1, len(r.GetChanges())))
+	}
+	w.last = max(w.last, r.GetRecordRevision())
+	todo, err := w.st.BrokerState(w.ctx, w.wsp, w.brk, 1, ordered(r))
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	return todo
 }
 
+// answer is an answer from the place of the last report.
 func (w *recordWorld) answer(obj []byte) core.RecordFollowUp {
 	w.t.Helper()
-	return w.answerAt(0, obj)
+	return w.answerAt(w.last, obj)
 }
 
-// answerAt is an answer with that revision, 0 for a broker that names none.
+// answerAt is an answer with that revision.
 func (w *recordWorld) answerAt(revision int64, obj []byte) core.RecordFollowUp {
 	w.t.Helper()
 	todo, err := w.st.BrokerRecord(w.ctx, w.wsp, w.brk, w.con, obj, core.PlaceOf(1, revision))
@@ -358,7 +388,7 @@ func TestALateReportChangesNothing(t *testing.T) {
 			obj  []byte
 			want []byte
 		}{{2, w.original, w.original}, {1, narrow, w.original}} {
-			if _, err := w.st.BrokerState(w.ctx, w.wsp, w.brk, step.run, at(3, change("applied_locally", w.con, step.obj))); err != nil {
+			if _, err := sendReport(w.st, w.ctx, w.wsp, w.brk, step.run, at(3, change("applied_locally", w.con, step.obj))); err != nil {
 				t.Fatal(err)
 			}
 			if string(w.row().Record) != string(step.want) {
@@ -366,36 +396,18 @@ func TestALateReportChangesNothing(t *testing.T) {
 			}
 		}
 	})
-	// A broker from before the order, after a newer one: its reports count as they come.
-	t.Run("a broker without an order", func(t *testing.T) {
-		w := newRecordWorld(t)
-		narrow := w.edited(narrower)
-		w.report(at(5, change("applied_locally", w.con, w.original)))
-		w.report(change("applied_locally", w.con, narrow))
-		if r := w.row(); string(r.Record) != string(narrow) || r.RecordRevision != 0 || r.RecordRun != 0 {
-			t.Errorf("run %d, revision %d, or the record isn't stored", r.RecordRun, r.RecordRevision)
-		}
-	})
 }
 
-// applied stores obj as admin does after the broker applied it. The report with the outcome isn't stored, unless the test
-// does so before.
-func (w *recordWorld) applied(base store.Connection, obj []byte) {
-	w.t.Helper()
-	if !w.appliedAt(0, base, obj) {
-		w.t.Fatal("the record isn't stored")
-	}
-}
-
-// appliedAt is applied for a change with that revision, 0 for a broker that names none. It reports whether it was stored.
-func (w *recordWorld) appliedAt(revision int64, base store.Connection, obj []byte) (stored bool) {
+// appliedAt stores obj, a change with that revision, as admin does after the broker applied it. The report with the outcome
+// isn't stored, unless the test does so before. It says whether obj was stored.
+func (w *recordWorld) appliedAt(revision int64, obj []byte) (stored bool) {
 	w.t.Helper()
 	rec, err := brokerlocal.DecodeRecord(obj)
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	w.q(func(q *store.Queries) error {
-		stored, err = routing.Applied(w.ctx, q, w.wsp, w.brk, base, rec, obj, core.PlaceOf(1, revision), time.Now())
+		stored, err = routing.Applied(w.ctx, q, w.wsp, w.brk, w.con, rec, obj, core.PlaceOf(1, revision), time.Now())
 		return err
 	})
 	return stored
@@ -408,83 +420,67 @@ func (w *recordWorld) wantRecord(when string, obj []byte) {
 	}
 }
 
-// The gateway narrowed a connection and the report with the outcome was lost, so no report says where in the broker's order
-// the narrowing stands. No report that may be from before it brings the wider record back.
+// The gateway narrowed a connection and the report with the outcome was lost. The outcome says where in the broker's order the
+// narrowing stands: no report from before it brings the wider record back, and one from after it counts.
 func TestAReportDoesNotUndoANarrowing(t *testing.T) {
 	setup := func(t *testing.T) (*recordWorld, []byte) {
 		w := newRecordWorld(t)
 		w.report(at(5, change("applied_locally", w.con, w.original)))
 		narrow := w.edited(narrower)
-		w.applied(w.row(), narrow)
+		if !w.appliedAt(8, narrow) {
+			t.Fatal("the narrowing isn't stored")
+		}
 		return w, narrow
+	}
+	quiet := func(t *testing.T, todo core.RecordFollowUp) {
+		t.Helper()
+		if len(todo.Unknown) != 0 {
+			t.Errorf("asks for the record: %v", todo.Unknown)
+		}
 	}
 	major := func(r *brokerlocal.ConnectionRecord) { r.Major = 2 } // as wide as the original
 	t.Run("the known report again", func(t *testing.T) {
 		w, narrow := setup(t)
 		for _, r := range []*brokerv1.StateReport{at(5, change("applied_locally", w.con, w.original)), at(5, holds(w.con, w.original))} {
-			if todo := w.report(r); len(todo.Unknown) != 0 {
-				t.Errorf("asks for the older record: %v", todo.Unknown)
-			}
+			quiet(t, w.report(r))
 			w.wantRecord("after the report", narrow)
 		}
 	})
-	// 6 and 7 are from before the narrowing, which is 8. The broker's answer, if it comes before 8 does, is the narrowed record.
 	t.Run("reports of older changes", func(t *testing.T) {
 		w, narrow := setup(t)
 		for i, obj := range [][]byte{w.edited(major), w.original} {
-			if todo := w.report(at(int64(6+i), change("applied_locally", w.con, obj))); len(todo.Unknown) != 1 {
-				t.Errorf("doesn't ask for the record: %+v", todo)
-			}
-			w.answer(narrow)
+			quiet(t, w.report(at(int64(6+i), change("applied_locally", w.con, obj))))
 			w.wantRecord("after the report", narrow)
 		}
-		if todo := w.report(at(8, holds(w.con, narrow))); len(todo.Unknown) != 0 {
-			t.Errorf("asks for the known record: %v", todo.Unknown)
-		}
-		w.report(at(7, change("applied_locally", w.con, w.original)))
+		quiet(t, w.report(at(8, holds(w.con, narrow))))
+		quiet(t, w.report(at(7, change("applied_locally", w.con, w.original))))
 		w.wantRecord("after the outcome's report", narrow)
 	})
-	// The host changed the connection after the narrowing: what it made counts once the broker says that it has it.
 	t.Run("a newer change", func(t *testing.T) {
-		w, narrow := setup(t)
+		w, _ := setup(t)
 		wider := w.edited(major)
-		if todo := w.report(at(9, change("applied_locally", w.con, wider))); len(todo.Unknown) != 1 {
-			t.Errorf("doesn't ask for the record: %+v", todo)
-		}
-		w.wantRecord("before the answer", narrow)
-		w.answer(wider)
-		w.wantRecord("after the answer", wider)
-		w.report(at(10, change("applied_locally", w.con, w.original)))
-		w.wantRecord("after the next report", w.original)
+		quiet(t, w.report(at(9, change("applied_locally", w.con, wider))))
+		w.wantRecord("after the report", wider)
 	})
 	t.Run("the known record and a newer change", func(t *testing.T) {
 		w, narrow := setup(t)
 		r := at(9, change("applied_locally", w.con, w.original))
 		r.Changes = append(change("applied", w.con, narrow).GetChanges(), r.GetChanges()...)
-		if todo := w.report(r); len(todo.Unknown) != 0 {
-			t.Errorf("asks for the record: %v", todo.Unknown)
-		}
+		quiet(t, w.report(r))
 		w.wantRecord("after the report", w.original)
 	})
-	t.Run("a broker without an order", func(t *testing.T) {
-		w, narrow := setup(t)
-		if todo := w.report(change("applied_locally", w.con, w.original)); len(todo.Unknown) != 1 {
-			t.Errorf("doesn't ask for the record: %+v", todo)
-		}
-		w.wantRecord("after the report", narrow)
-	})
-	// The usual way: the report with the outcome is stored first, and says where the narrowing stands.
+	// The usual way: the report with the outcome is stored first.
 	t.Run("with the outcome's report", func(t *testing.T) {
 		w := newRecordWorld(t)
 		w.report(at(5, change("applied_locally", w.con, w.original)))
-		base, narrow := w.row(), w.edited(narrower)
+		narrow := w.edited(narrower)
 		w.report(at(6, holds(w.con, narrow)))
-		w.applied(base, narrow)
+		if !w.appliedAt(6, narrow) {
+			t.Error("the narrowing isn't stored")
+		}
 		w.report(at(5, change("applied_locally", w.con, w.original)))
 		w.wantRecord("after the older report", narrow)
-		if todo := w.report(at(7, change("applied_locally", w.con, w.original))); len(todo.Unknown) != 0 {
-			t.Errorf("asks for a record that came: %v", todo.Unknown)
-		}
+		quiet(t, w.report(at(7, change("applied_locally", w.con, w.original))))
 		w.wantRecord("after a newer report", w.original)
 	})
 }
@@ -708,7 +704,7 @@ func TestABrokerReportsABrowserProfile(t *testing.T) {
 		"made locally": change("applied_locally", profile, record(t, profile)),
 		"brings one":   change("applied_locally", made, browser),
 	} {
-		if todo, err := w.st.BrokerState(w.ctx, w.wsp, w.brk, 1, r); err == nil {
+		if todo, err := sendReport(w.st, w.ctx, w.wsp, w.brk, 1, r); err == nil {
 			t.Errorf("%s: %+v", name, todo)
 		}
 		if after := w.row(); !reflect.DeepEqual(before, after) {
@@ -805,14 +801,14 @@ func TestALostReportLeavesNothingOpen(t *testing.T) {
 	}
 	t.Run("an answer from before a narrowing", func(t *testing.T) {
 		w, wide, narrow := setup(t)
-		w.appliedAt(8, w.row(), narrow)
+		w.appliedAt(8, narrow)
 		quiet(t, w.report(at(7, holds(w.con, wide))))
 		w.answerAt(7, wide)
 		w.wantRecord("after the answer", narrow)
 	})
 	t.Run("the same record from before a narrowing", func(t *testing.T) {
 		w, wide, narrow := setup(t)
-		w.appliedAt(8, w.row(), narrow)
+		w.appliedAt(8, narrow)
 		quiet(t, w.report(at(6, own(change("applied_locally", w.con, narrow), 6))))
 		quiet(t, w.report(at(7, own(change("applied_locally", w.con, wide), 7))))
 		w.wantRecord("after the late reports", narrow)
@@ -876,18 +872,10 @@ func TestALostReportLeavesNothingOpen(t *testing.T) {
 			}
 		})
 	}
-	t.Run("the known record after a change without a place", func(t *testing.T) {
-		w, wide, narrow := setup(t)
-		w.appliedAt(0, w.row(), narrow)
-		w.answerAt(8, narrow)
-		quiet(t, w.report(at(7, own(change("applied_locally", w.con, wide), 7))))
-		w.wantRecord("after the change in between", narrow)
-	})
 	t.Run("a change from before what is known", func(t *testing.T) {
 		w, wide, narrow := setup(t)
-		base := w.row()
 		w.report(at(9, own(change("applied_locally", w.con, wide), 9)))
-		if w.appliedAt(8, base, narrow) {
+		if w.appliedAt(8, narrow) {
 			t.Error("an older change is said to be stored")
 		}
 		w.wantRecord("after the late write", wide)
