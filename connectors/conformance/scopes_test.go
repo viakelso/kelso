@@ -21,6 +21,12 @@ func TestOpsASignInCannotRun(t *testing.T) {
 			"slack.message.post", "slack.message.update", "slack.reaction.add", "slack.reaction.remove"},
 		"slack oauth_user": nil,
 		"google oauth_app": nil,
+		"google oauth_calendar_send": {"google.draft.attach.create", "google.draft.create", "google.draft.delete", "google.draft.get",
+			"google.draft.list", "google.draft.raw.get", "google.draft.send", "google.draft.update", "google.history.list",
+			"google.label.list", "google.mail.attachment.download", "google.message.get", "google.message.labels.update",
+			"google.message.list", "google.message.search", "google.message.trash", "google.message.untrash", "google.thread.get"},
+		"google oauth_mail_files": {"google.calendar.event.create", "google.calendar.event.delete", "google.calendar.event.get",
+			"google.calendar.event.list", "google.calendar.event.respond", "google.calendar.event.update", "google.calendar.list"},
 		"github oauth_app": nil,
 		"linear oauth_app": nil,
 		"notion oauth_app": nil, // Notion has no scopes
