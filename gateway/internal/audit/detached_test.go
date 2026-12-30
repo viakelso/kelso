@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/audit"
@@ -22,7 +23,7 @@ import (
 func TestDetachedOutlivesTheCallerWithinABound(t *testing.T) {
 	type key struct{}
 	for name, detach := range map[string]func(context.Context, core.WorkspaceID, core.AuditKind, func(context.Context) error) error{
-		"ran": audit.Ran, "refused": audit.Refused} {
+		"ran": audit.Ran, "step": audit.Step, "refused": audit.Refused} {
 		gone, leave := context.WithCancel(context.WithValue(context.Background(), key{}, "v"))
 		leave()
 		if err := detach(gone, "wsp_t", core.AuditCall, func(ctx context.Context) error {
@@ -275,5 +276,108 @@ func TestDetachedNeverWaitsForItself(t *testing.T) {
 	}
 	if err := e.log.LossHealth(e.wsp)(bg); err == nil || !strings.HasPrefix(err.Error(), "2 audit entries") {
 		t.Errorf("losses: %v", err) // the write without a turn, and the one inside another
+	}
+}
+
+// spend waits as an entry's write does on a slow (d) or, without d, a stalled database.
+func spend(d time.Duration) func(context.Context) error {
+	return func(ctx context.Context) error {
+		var done <-chan time.Time
+		if d > 0 {
+			done = time.After(d)
+		}
+		select {
+		case <-done:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// All entries of one request together take no longer than the limit and the reserve, one after another or at the same
+// time and however slow each is. What comes after is lost at once and counted. Another request has a limit of its own.
+func TestOneRequestHasOneLimit(t *testing.T) {
+	const limit, reserve = 30 * time.Second, 15 * time.Second
+	for name, burst := range map[string]func(ctx context.Context, d audit.Detacher) (failed int){
+		"slow, one after another": func(ctx context.Context, d audit.Detacher) (failed int) {
+			for range 40 {
+				if d.Ran(ctx, "wsp_t", core.AuditCall, spend(limit/4)) != nil {
+					failed++
+				}
+			}
+			return failed
+		},
+		"one that stalls, another during it": func(ctx context.Context, d audit.Detacher) (failed int) {
+			first := make(chan error)
+			go func() { first <- d.Ran(ctx, "wsp_t", core.AuditCall, spend(0)) }()
+			time.Sleep(limit * 3 / 4)
+			if d.Ran(ctx, "wsp_t", core.AuditCall, spend(0)) != nil {
+				failed++
+			}
+			if <-first != nil {
+				failed++
+			}
+			return failed
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var logs bytes.Buffer
+				d := audit.NewDetacher(limit, 10, slog.New(slog.NewTextHandler(&logs, nil)))
+				ctx := audit.OneLimit(context.Background())
+				start := time.Now()
+				failed := burst(ctx, d)
+				if took := time.Since(start); took > limit+reserve {
+					t.Errorf("the entries of one request took %v", took)
+				}
+				if failed == 0 || strings.Count(logs.String(), "an entry was lost") != failed {
+					t.Errorf("%d entries failed, logged:\n%s", failed, logs.String())
+				}
+				if err := d.Ran(audit.OneLimit(ctx), "wsp_t", core.AuditCall, spend(limit/4)); err != nil {
+					t.Errorf("another request shares the limit: %v", err)
+				}
+			})
+		})
+	}
+}
+
+// A request's reads, refusals and other late writes may use up its limit. The entry of the call that ran after them is
+// written all the same: they never get the reserve.
+func TestReadsNeverCostTheEntryOfTheirCall(t *testing.T) {
+	for name, before := range map[string]func(ctx context.Context){
+		"slow reads":        func(ctx context.Context) { _ = audit.Step(ctx, "wsp_reads", core.AuditCall, spend(2*time.Second)) },
+		"stalled reads":     func(ctx context.Context) { _ = audit.Step(ctx, "wsp_reads", core.AuditCall, spend(0)) },
+		"stalled refusals":  func(ctx context.Context) { _ = audit.Refused(ctx, "wsp_reads", core.AuditRefusal, spend(0)) },
+		"other late writes": func(ctx context.Context) { out, end := audit.Outlive(ctx); defer end(); <-out.Done() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := audit.OneLimit(context.Background())
+				start := time.Now()
+				for range 50 {
+					before(ctx)
+				}
+				if took := time.Since(start); took > audit.DetachedTimeout {
+					t.Errorf("they took %v", took)
+				}
+				if err := audit.Ran(ctx, "wsp_reads", core.AuditCall, spend(2*time.Second)); err != nil {
+					t.Errorf("the entry of the call: %v", err)
+				}
+			})
+		})
+	}
+}
+
+// What a request does between its entries doesn't count towards their limit.
+func TestOnlyWritesUseTheLimit(t *testing.T) {
+	const limit = 500 * time.Millisecond
+	d := audit.NewDetacher(limit, 10, slog.New(slog.DiscardHandler))
+	ctx := audit.OneLimit(context.Background())
+	for range 3 {
+		if err := d.Ran(ctx, "wsp_t", core.AuditCall, func(ctx context.Context) error { return ctx.Err() }); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(limit / 2)
 	}
 }

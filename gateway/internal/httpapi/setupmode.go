@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/changeset"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -100,8 +101,9 @@ func (s *Server) runInSetupMode(ctx context.Context, m *changeset.Mode, agent co
 			return nil, err
 		}
 	}
-	logCtx := context.WithoutCancel(ctx)
+	logCtx, cancel := audit.Outlive(ctx)
 	idx, err := s.cfg.ChangeSets.BeginModeItem(logCtx, s.cfg.Workspace, *m, it, before)
+	cancel()
 	if errors.Is(err, kelso.New(problem.Conflict, "")) {
 		return nil, kelso.New(problem.Conflict, "setup mode ended before the change was made, so it isn't made")
 	}
@@ -110,6 +112,8 @@ func (s *Server) runInSetupMode(ctx context.Context, m *changeset.Mode, agent co
 	}
 	resp, err := f(ctx, w, r, req)
 	if err != nil {
+		logCtx, cancel := audit.Outlive(ctx)
+		defer cancel()
 		if derr := s.cfg.ChangeSets.DropModeItem(logCtx, s.cfg.Workspace, *m, idx); derr != nil {
 			s.cfg.Log.Error("setup mode: a failed change stays logged; when the mode ends it is reported as maybe made, to check by hand", "setup_mode", m.ID, "route", e.Route, "err", derr.Error())
 		}
@@ -139,6 +143,8 @@ func (s *Server) runInSetupMode(ctx context.Context, m *changeset.Mode, agent co
 	if after == before {
 		after = ""
 	}
+	logCtx, cancel = audit.Outlive(ctx)
+	defer cancel()
 	if err := s.cfg.ChangeSets.FinishModeItem(logCtx, s.cfg.Workspace, *m, idx, ref, after, follow); err != nil {
 		s.cfg.Log.Error("setup mode: a change was made but its log not completed", "setup_mode", m.ID, "route", e.Route, "err", err.Error())
 		return nil, kelso.Wrap(problem.Internal, err, "setup mode: the change was made, but its log in the set wasn't completed: Undo all doesn't cover it, and when the mode ends it is listed with a notice to check it and undo it by hand")

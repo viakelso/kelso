@@ -354,9 +354,8 @@ func (ft *fetch) deliver(ctx context.Context, w http.ResponseWriter, tr *oprunti
 	} else {
 		facts.SHA256 = sent.SHA256[:]
 	}
-	ctx, cancel := audit.Detached(ctx) // the attempt ran: ended and logged though the caller went
-	defer cancel()
-	if err := cfg.Handles.Finish(ctx, p.Workspace, ft.id, ft.claim.Attempt, outcome); err != nil && derr == nil {
+	octx, cancel := audit.Outlive(ctx) // the attempt ran: ended and logged though the caller went
+	if err := cfg.Handles.Finish(octx, p.Workspace, ft.id, ft.claim.Attempt, outcome); err != nil && derr == nil {
 		derr = err
 		outcome = core.FileFailed
 	}
@@ -368,7 +367,8 @@ func (ft *fetch) deliver(ctx context.Context, w http.ResponseWriter, tr *oprunti
 		}
 	}
 	e := audit.FileFetched(p.Workspace, ft.claim.Call, ft.id, outcome, step,
-		audit.FileObject(ctx, cfg.Namer, p.Workspace, facts), cfg.Clock.Now())
+		audit.FileObject(octx, cfg.Namer, p.Workspace, facts), cfg.Clock.Now())
+	cancel()
 	if aerr := ft.append(ctx, e); aerr != nil && derr == nil {
 		derr = aerr
 	}
@@ -385,14 +385,13 @@ func (ft *fetch) deliver(ctx context.Context, w http.ResponseWriter, tr *oprunti
 // and returns err for the caller. Nothing has been written to the response.
 func (ft *fetch) refuse(ctx context.Context, err error, tr *opruntime.Transfer) error {
 	cfg := ft.f.cfg
-	ctx, cancel := audit.Detached(ctx)
-	defer cancel()
+	octx, cancel := audit.Outlive(ctx)
 	code := kelso.CodeOf(err)
 	outcome := core.FileRefused
 	if tr != nil && tr.Step().Status != "ok" && code != problem.FileTypeRefused {
 		outcome = core.FileFailed
 	}
-	_ = cfg.Handles.Finish(ctx, ft.p.Workspace, ft.id, ft.claim.Attempt, outcome)
+	_ = cfg.Handles.Finish(octx, ft.p.Workspace, ft.id, ft.claim.Attempt, outcome)
 	facts := audit.FileFacts{Deliver: kit.DeliverHandle, Size: -1, Binding: ft.bind}
 	if ft.meta != nil {
 		facts.TypeDeclared, facts.Size = kit.NormalizeMediaType(ft.meta.Type), ft.meta.Size
@@ -400,7 +399,8 @@ func (ft *fetch) refuse(ctx context.Context, err error, tr *opruntime.Transfer) 
 	if tr != nil {
 		facts.Hosts, facts.SHA256Source = tr.Hosts(), tr.SourceSHA256()
 	}
-	obj := audit.FileObject(ctx, nil, ft.p.Workspace, facts) // a refusal never names the file
+	obj := audit.FileObject(octx, nil, ft.p.Workspace, facts) // a refusal never names the file
+	cancel()
 	var e core.AuditEntry
 	if tr != nil {
 		// A file step reached a broker: file.fetched with the step, so reconcile matches its receipt.
@@ -418,13 +418,17 @@ func (ft *fetch) refuse(ctx context.Context, err error, tr *opruntime.Transfer) 
 	return ke
 }
 
-// append writes a file entry, under a context from audit.Detached, with the caller, the connection and op.
+// append writes a file entry, also when the caller has gone, with the caller, the connection and op.
 func (ft *fetch) append(ctx context.Context, e core.AuditEntry) error {
 	e = audit.WithCaller(e, ft.p, ft.in.Connection, ft.op)
 	if e.Fields["handle"] == nil {
 		e.Fields["handle"] = string(ft.id)
 	}
-	return ft.f.cfg.Audit(ctx, e)
+	record := audit.Ran
+	if e.Event == audit.EventFileRefused {
+		record = audit.Refused
+	}
+	return record(ctx, e.Workspace, e.Kind, func(ctx context.Context) error { return ft.f.cfg.Audit(ctx, e) })
 }
 
 func asKelso(err error) *kelso.Error {

@@ -332,9 +332,8 @@ func (c *runCtx) createHandle(meta kit.FileMeta, bind map[string]string, fallbac
 	if c.rt.cfg.Audit != nil {
 		e := audit.FileHandleCreated(wsp, c.call.Call, h.ID, h.ExpiresAt, now)
 		e = audit.WithCaller(e, d.Principal, d.Connection.ID, manifest.OpRef(c.op))
-		actx, cancel := audit.Detached(c) // the handle is stored: logged though the caller went
-		defer cancel()
-		if err := c.rt.cfg.Audit(actx, e); err != nil {
+		// The handle is stored: logged though the caller went.
+		if err := audit.Step(c, e.Workspace, e.Kind, func(ctx context.Context) error { return c.rt.cfg.Audit(ctx, e) }); err != nil {
 			return kit.FileContent{}, &kelso.Error{Code: problem.Internal, Call: string(c.call.Call), Err: err}
 		}
 	}

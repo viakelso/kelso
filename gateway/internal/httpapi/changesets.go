@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/authn"
 	"viakelso.com/kelso/gateway/internal/changeset"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -855,8 +856,11 @@ func (s *Server) ConfirmChangeSet(ctx context.Context, req gen.ConfirmChangeSetR
 		return nil, err
 	}
 	// The set is applied to its end once claimed, whether or not the confirmer stays connected: a dropped request
-	// would otherwise fail a later item's recheck after earlier items were applied. The apply timeout bounds it.
-	out, err := s.applySet(context.WithoutCancel(ctx), cs, p, v)
+	// would otherwise fail a later item's recheck after earlier items were applied. No item starts after the apply
+	// timeout; the last one gets a little longer to end.
+	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cs.ApplyTimeout()+audit.DetachedTimeout)
+	defer cancel()
+	out, err := s.applySet(actx, cs, p, v)
 	if err != nil {
 		return nil, err
 	}

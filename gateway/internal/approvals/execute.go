@@ -2,6 +2,7 @@ package approvals
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -468,7 +470,8 @@ func (s *Service) failClaim(ctx context.Context, rec record, code, summary strin
 }
 
 // Finish implements core.ApprovalService: an executing approval ends as executed, failed or unknown, with a short
-// result code and summary (no content). The sealed input is already gone.
+// result code and summary (no content). The sealed input is already gone. The call has run by then, so the end is
+// recorded also when the caller has gone (audit.Ran).
 func (s *Service) Finish(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, r core.ExecutionResult) error {
 	switch r.Status {
 	case core.ApprovalExecuted, core.ApprovalFailed, core.ApprovalUnknown:
@@ -485,20 +488,23 @@ func (s *Service) Finish(ctx context.Context, wsp core.WorkspaceID, id core.Appr
 	}
 	now := s.now()
 	var aud core.Audience
-	err := s.tx(ctx, wsp, func(q *store.Queries) error {
+	var closed error // there is nothing to end, so no entry is lost
+	end := func(ctx context.Context, q *store.Queries) error {
 		rows, err := q.ApprovalGetForUpdate(ctx, string(wsp), string(id))
 		if err != nil {
 			return internal("lock approval", err)
 		}
 		if len(rows) == 0 {
-			return kelso.New(problem.NotFound, "approval")
+			closed = kelso.New(problem.NotFound, "approval")
+			return nil
 		}
 		rec, err := decodeRecord(rows[0])
 		if err != nil {
 			return internal("decode", err)
 		}
 		if rec.status() != core.ApprovalExecuting {
-			return kelso.New(problem.ApprovalClosed, string(rec.status()))
+			closed = kelso.New(problem.ApprovalClosed, string(rec.status()))
+			return nil
 		}
 		aud = rec.audience()
 		if err := s.end(ctx, q, rec, r.Status, code, summary, now); err != nil {
@@ -510,8 +516,11 @@ func (s *Service) Finish(ctx context.Context, wsp core.WorkspaceID, id core.Appr
 				"summary": truncate(summary, MaxResultBytes), "op": rec.row.Op, "connection": string(rec.connection()),
 				"call": rec.row.CallID},
 		})
+	}
+	err := audit.Ran(ctx, wsp, core.AuditApproval, func(ctx context.Context) error {
+		return s.tx(ctx, wsp, func(q *store.Queries) error { return end(ctx, q) })
 	})
-	if err != nil {
+	if err = cmp.Or(err, closed); err != nil {
 		return err
 	}
 	s.notify(id)

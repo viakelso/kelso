@@ -961,9 +961,7 @@ func (rd *reader) refuseWith(ctx context.Context, ro *manifest.Op, reason string
 		f["rule"] = rule
 	}
 	e.Fields["refusal"] = f
-	ctx, cancel := audit.Detached(ctx) // also when the caller has gone, as audit does
-	defer cancel()
-	if aerr := rd.rt.cfg.Audit(ctx, e); aerr != nil {
+	if aerr := audit.Refused(ctx, e.Workspace, e.Kind, func(ctx context.Context) error { return rd.rt.cfg.Audit(ctx, e) }); aerr != nil {
 		return &kelso.Error{Code: problem.Internal, Call: string(rd.call), Err: aerr}
 	}
 	return err
@@ -994,9 +992,11 @@ func (rd *reader) audit(ctx context.Context, ro manifest.Op, out readOutcome, er
 		}
 		f["refusal"] = r
 	}
-	ctx, cancel := audit.Detached(ctx)
-	defer cancel()
-	return rd.rt.cfg.Audit(ctx, e)
+	record := audit.Step
+	if out.gid == nil {
+		record = audit.Refused
+	}
+	return record(ctx, e.Workspace, e.Kind, func(ctx context.Context) error { return rd.rt.cfg.Audit(ctx, e) })
 }
 
 // entry is the common part of a declared read's audit entry (12 Entry shape): the call, the chain, the connection,

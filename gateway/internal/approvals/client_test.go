@@ -686,6 +686,38 @@ func (l *deadlineLog) Append(ctx context.Context, q *store.Queries, e core.Audit
 	return l.AuditLog.Append(ctx, q, e)
 }
 
+// The end of an approval whose call ran is recorded also when nobody waits for it any more, but not without a limit.
+// An approval that isn't executing has no end to record, and loses no entry.
+func TestFinishWhenTheCallerIsGone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	c := newClientApp(w)
+	p := c.token(w.ownerID, "owner")
+	a := w.hold(c.ask("gone"))
+	if _, err := c.decide(p, a.ID, "approve", nil); err != nil {
+		t.Fatal(err)
+	}
+	log := &deadlineLog{AuditLog: w.audit}
+	svc, err := approvals.New(approvals.Config{Store: w.store, Keys: w.keys, Passkeys: w.authn, Policy: w.policy, Tokens: w.tokens,
+		Brokers: w.broker, Audit: log, Clock: w.clock, Sessions: w.sessions, Clients: c.reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Claim(w.ctx, w.wsp, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	log.bounded = nil
+	gone, leave := context.WithCancel(w.ctx)
+	leave()
+	if err := svc.Finish(gone, w.wsp, a.ID, core.ExecutionResult{Status: core.ApprovalExecuted}); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, svc.Finish(gone, w.wsp, a.ID, core.ExecutionResult{Status: core.ApprovalExecuted}), problem.ApprovalClosed)
+	if ev := w.events(a.ID); !slices.Equal(log.bounded, []bool{true}) || ev[len(ev)-1] != approvals.EventFinished {
+		t.Fatalf("appends with a time limit: %v, events %v", log.bounded, ev)
+	}
+}
+
 // A refused client decision is audited also when the app has gone, but its write can't hold a connection forever.
 func TestClientRefusalAuditedWhenTheCallerIsGone(t *testing.T) {
 	t.Parallel()

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -23,6 +24,7 @@ import (
 // the op runtime), and the approval is finished with the outcome. The result is kept in Results for the
 // requester's wait.
 func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (CallResponse, error) {
+	ctx = audit.OneLimit(ctx) // not the limit of the request that decided it
 	cl, err := p.cfg.Approvals.Claim(ctx, wsp, id)
 	if err != nil {
 		return CallResponse{}, err
@@ -37,7 +39,7 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 		if p.cfg.Results != nil {
 			p.cfg.Results.put(wsp, id, resp, err)
 		}
-		if ferr := p.cfg.Approvals.Finish(context.WithoutCancel(ctx), wsp, id, res); ferr != nil && p.cfg.OnAuditError != nil {
+		if ferr := p.cfg.Approvals.Finish(ctx, wsp, id, res); ferr != nil && p.cfg.OnAuditError != nil {
 			p.cfg.OnAuditError(ferr)
 		}
 	}

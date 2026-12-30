@@ -650,14 +650,18 @@ func (c *runCtx) unexecuted(notSent bool, r *brokerv1.ExecResult, gid, rh []byte
 		}
 		// The proof reads the broker's key as the return writes: past the run's own end, so a refusal that arrives
 		// as the run is cancelled is still proved.
-		if err := c.rt.refusalProof(context.WithoutCancel(c), wsp, c.broker, c.call.Call, r, gid, rh); err != nil {
+		ctx, cancel := audit.Outlive(c)
+		defer cancel()
+		if err := c.rt.refusalProof(ctx, wsp, c.broker, c.call.Call, r, gid, rh); err != nil {
 			if c.rt.cfg.OnGrantKept != nil {
 				c.rt.cfg.OnGrantKept(wsp, c.broker, c.call.Call, r.GetRefusal(), err)
 			}
 			return
 		}
 	}
-	_ = c.rt.cfg.Approvals.ReturnGrant(context.WithoutCancel(c), wsp, c.call.Approval)
+	ctx, cancel := audit.Outlive(c)
+	defer cancel()
+	_ = c.rt.cfg.Approvals.ReturnGrant(ctx, wsp, c.call.Approval)
 }
 
 // ranNothing reports whether the broker's answer says its grant ran nothing at the service: refused (the status
@@ -960,7 +964,7 @@ func (r *Runtime) verifyReceipt(ctx context.Context, wsp core.WorkspaceID, brk c
 	if r.cfg.Brokers == nil {
 		return
 	}
-	ctx, cancel := audit.Detached(ctx)
+	ctx, cancel := audit.Outlive(ctx)
 	defer cancel()
 	if _, err := r.checkReceipt(ctx, wsp, brk, call, b, gid, rh); err != nil && r.cfg.OnReceiptError != nil {
 		r.cfg.OnReceiptError(wsp, brk, call, err)

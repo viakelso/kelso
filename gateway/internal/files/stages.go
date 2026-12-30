@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -212,8 +213,10 @@ func (s *Stages) Create(ctx context.Context, wsp core.WorkspaceID, spec core.Sta
 	facts, err := s.fill(ctx, wsp, id, dek, name, spec.Declared, limit, body)
 	if err != nil {
 		// Nothing of a failed stage is kept.
-		_ = s.cfg.Tx(context.WithoutCancel(ctx), wsp, func(q *store.Queries) error {
-			_, err := q.StageDelete(context.WithoutCancel(ctx), string(wsp), string(id))
+		ctx, cancel := audit.Outlive(ctx)
+		defer cancel()
+		_ = s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+			_, err := q.StageDelete(ctx, string(wsp), string(id))
 			return err
 		})
 		return core.StageFacts{}, err

@@ -306,8 +306,10 @@ func (r *run) dropStage(ctx context.Context, why core.StageDeleteReason) {
 		return
 	}
 	for _, st := range r.stages {
-		if err := r.p.cfg.Stages.Delete(context.WithoutCancel(ctx), r.pr.Workspace, st, why); err != nil &&
-			r.p.cfg.OnAuditError != nil {
+		ctx, cancel := audit.Outlive(ctx)
+		err := r.p.cfg.Stages.Delete(ctx, r.pr.Workspace, st, why)
+		cancel()
+		if err != nil && r.p.cfg.OnAuditError != nil {
 			r.p.cfg.OnAuditError(err) // the sweep deletes it at its expiry
 		}
 	}
@@ -976,9 +978,9 @@ func (r *run) refuse(ctx context.Context, err error) error {
 	}
 	e := r.entry(core.AuditRefusal, "call.refused")
 	e.Fields["refusal"] = refusalField(ke, r.step)
-	ctx, cancel := audit.Detached(ctx)
-	defer cancel()
-	if lerr := r.p.cfg.Tx(ctx, r.pr.Workspace, func(q *store.Queries) error { return r.logRefusal(ctx, q, e, ke, false) }); lerr != nil {
+	if lerr := audit.Refused(ctx, r.pr.Workspace, e.Kind, func(ctx context.Context) error {
+		return r.p.cfg.Tx(ctx, r.pr.Workspace, func(q *store.Queries) error { return r.logRefusal(ctx, q, e, ke, false) })
+	}); lerr != nil {
 		if r.p.cfg.OnAuditError != nil {
 			r.p.cfg.OnAuditError(lerr)
 		}
@@ -1024,7 +1026,11 @@ func (r *run) refuseAfterSend(ctx context.Context, err error, res core.RunResult
 	e.Fields["result"] = result
 	// Requests may have run: the entry is written even when the caller has gone (a client timeout, which is often
 	// why the call failed), or their receipts would have no entry. The write is bounded (audit.Ran).
-	if lerr := audit.Ran(ctx, r.pr.Workspace, e.Kind, func(ctx context.Context) error {
+	record := audit.Ran
+	if kind == core.AuditRefusal {
+		record = audit.Refused // nothing was sent: it takes no turn from a call that ran
+	}
+	if lerr := record(ctx, r.pr.Workspace, e.Kind, func(ctx context.Context) error {
 		return r.p.cfg.Tx(ctx, r.pr.Workspace, func(q *store.Queries) error {
 			if err := r.dropGone(ctx, q, ke); err != nil { // keep.go: the item an unkeep op ends is gone
 				return err

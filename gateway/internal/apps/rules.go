@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -233,9 +234,11 @@ func (r *Registry) announce(ctx context.Context, wsp core.WorkspaceID, user core
 	}
 	for _, a := range apps {
 		owner := core.OwnerKey{Root: core.PrincipalID(user), Client: string(a.App)}
-		_ = r.cfg.Events.System(context.WithoutCancel(ctx), wsp, core.Audience{Root: owner.Root, Owner: &owner},
+		ctx, cancel := audit.Outlive(ctx)
+		_ = r.cfg.Events.System(ctx, wsp, core.Audience{Root: owner.Root, Owner: &owner},
 			SystemConnectionGranted, string(con.ID), map[string]any{"connection": string(con.ID), "label": con.Label,
 				"connector": con.Connector})
+		cancel()
 	}
 }
 
