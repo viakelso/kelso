@@ -2,6 +2,7 @@ package taint_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -21,7 +22,9 @@ import (
 	"viakelso.com/kelso/gateway/internal/taint"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/pkg/eventref"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen"
+	"viakelso.com/kelso/screen/filter"
 )
 
 // The acceptance tests of taint by provenance, on the call path with a real database.
@@ -550,4 +553,37 @@ func TestChildSessionReadsTaintInItsTransaction(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestTaintedEntryNamesOnlyUnchangedIDs: the session.tainted entry of a read holds the references of the items whose
+// ids the result shows unchanged, and no other.
+func TestTaintedEntryNamesOnlyUnchangedIDs(t *testing.T) {
+	w := newWorld(t, policy.Trust{}, policy.Modes{})
+	p := w.actor(nil, ids.KindUser)
+	con := string(w.conn.Ref.ID)
+	f := &taint.Filter{Inner: filter.New(), Identities: folderIdentity{}}
+	_, sc := f.FilterResponse(w.ctx, screen.Connection{ID: con, Label: "mail", Connector: "mail"},
+		screen.Op{ID: "mail.folder.list", Version: 1}, manifest.ContentMap{FreeText: []string{"items[*].name"}},
+		[]byte(`{"items":[{"name":"Your verification code is 482913"},{"name":"Receipts"}]}`))
+	if _, err := w.tracker.Observe(w.ctx, p, p.Session, &sc); err != nil {
+		t.Fatal(err)
+	}
+	want, err := eventref.ItemRef(eventref.Item{Connection: con, Type: "mail.folder", ID: "Receipts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tainted := w.tainted()
+	if len(tainted) != 1 {
+		t.Fatalf("session.tainted: %+v", tainted)
+	}
+	if refs, _ := tainted[0].Fields["refs"].([]string); !slices.Equal(refs, []string{want}) {
+		t.Fatalf("refs %v, want only %s", tainted[0].Fields["refs"], want)
+	}
+}
+
+// folderIdentity identifies the items of a folder list by their names.
+type folderIdentity struct{}
+
+func (folderIdentity) Identity(context.Context, core.WorkspaceID, screen.Connection, screen.Op) (*manifest.ItemIdentity, error) {
+	return &manifest.ItemIdentity{Type: "mail.folder", List: "/items", ID: "/name"}, nil
 }

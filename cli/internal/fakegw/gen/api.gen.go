@@ -8367,7 +8367,7 @@ type Screening struct {
 	EscapedMarkers int              `json:"escaped_markers"`
 	Fields         []ScreeningField `json:"fields"`
 
-	// Items One item reference per item of the result, for kelso_taint_from.
+	// Items The item references of the result, for kelso_taint_from. An item whose id screening changed has none.
 	Items    *[]ItemRef `json:"items,omitempty"`
 	Note     *string    `json:"note,omitempty"`
 	Pipeline string     `json:"pipeline"`

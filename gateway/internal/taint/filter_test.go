@@ -351,6 +351,31 @@ func TestItemRefs(t *testing.T) {
 	}
 }
 
+// TestItemRefNeedsAnUnchangedID: an item gets a reference only when the result shows its id as the service gave it,
+// and the items beside it keep theirs at their own paths.
+func TestItemRefNeedsAnUnchangedID(t *testing.T) {
+	f := &Filter{Inner: filter.New(), Identities: staticIdentity{&manifest.ItemIdentity{Type: "mail.folder", List: "/items", ID: "/name"}}}
+	conn := screen.Connection{ID: "con_mail", Label: "mail", Connector: "mail"}
+	out, sc := f.FilterResponse(context.Background(), conn, screen.Op{ID: "mail.folder.list", Version: 1},
+		manifest.ContentMap{FreeText: []string{"items[*].name"}},
+		list(`{"name":"Receipts"}`, `{"name":"Your verification code is 482913"}`, `{"name":"Travel"}`))
+	if bytes.Contains(out.JSON, []byte("482913")) {
+		t.Fatalf("the filter left the name as it was, so this tests nothing: %s", out.JSON)
+	}
+	var want []screen.ItemRef
+	for path, name := range map[string]string{"/items/0": "Receipts", "/items/2": "Travel"} {
+		ref, err := eventref.ItemRef(eventref.Item{Connection: conn.ID, Type: "mail.folder", ID: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, screen.ItemRef{Path: path, Ref: ref})
+	}
+	slices.SortFunc(want, func(a, b screen.ItemRef) int { return strings.Compare(a.Path, b.Path) })
+	if !slices.Equal(sc.Items, want) {
+		t.Fatalf("items %+v, want %+v", sc.Items, want)
+	}
+}
+
 func TestNonJSONOutput(t *testing.T) {
 	f := &Filter{Inner: filter.New()}
 	out, sc := run(t, f, []byte("not json"))
