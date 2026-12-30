@@ -4,7 +4,9 @@
 > building it, except where a sentence says what holds today. The broker can already number sign-ins, [destroy a
 > credential](#destroying-a-credential) and [keep an account's limit](#the-account-keeps-its-limit) in a pool's store,
 > but nothing opens such a store yet. The gateway keeps the [managing apps](#the-ceiling-and-the-stop) with their ceiling,
-> [keys](#keys) and stop, but nothing asks them yet. It needs the runtime part of several workspaces per gateway, slice W2a of
+> [keys](#keys) and stop, and which workspace each runs. It makes the [live check](#the-ceiling-and-the-stop) at every
+> request, token and background job of a managed workspace, but not yet before each grant and without the ceiling and the
+> limits. Nothing can make a workspace managed yet. The rest needs the runtime part of several workspaces per gateway, slice W2a of
 > [29](29-workspaces-and-teams.md#what-is-built), which isn't built either.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
@@ -506,11 +508,23 @@ Retry-After: 5
 
 `history` is an opaque random id of the database's past. It changes when a backup is restored ([After a
 restore](#after-a-restore)), and then statements from before may no longer be true. Histories have no order: two of them
-can only be equal or different. These answers carry the one they were read from, in the same transaction:
+can only be equal or different. These answers carry the one they were read from:
 
 - the token answer and `/.well-known/kelso`;
 - the refusals `workspace_deleted`, `workspace_unknown` and `user_unknown`;
 - reading and listing workspaces, and the outcome of a request, `not_found` included.
+
+**The two sides of the database.** Users and tokens are in the workspace's schema, apps, keys and stops on the identity
+side, and no transaction spans both. So each side keeps the history, and a restore gives both the same new one while no
+gateway runs:
+
+- A gateway remembers the history it started with. It doesn't start when the two sides differ, and stops serving, after at
+  most 15 seconds, when one of them has another history than at the start.
+- `workspace_deleted` and `user_unknown` are answered only when both sides show that history. Otherwise the answer is
+  `check_unavailable`.
+
+The command that gives a new history isn't built yet ([After a restore](#after-a-restore)). Until it is, a restore changes
+none, and nothing here notices it.
 
 **The rule.** A client keeps one record that all its processes share: the `history` it knows, whether it has
 **reconciled** with it, and a `generation`, a random value that is new with every change of the other two.

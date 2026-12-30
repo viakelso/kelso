@@ -90,7 +90,10 @@ type OAuthError struct {
 	DPoPNonce   string       // a fresh nonce to send as DPoP-Nonce, when the error asks for one
 	Problem     problem.Code // the cause's stable code, beside the standard one; "" when there is none
 	CanPass     *bool        // with Problem: whether the same request may succeed later as it is
-	Err         error        // internal cause; logged, never sent
+	Detail      string       // with Problem: its safe detail
+	History     string       // with Problem: the database's history the answer was read from (37)
+	RetryAfter  time.Duration
+	Err         error // internal cause; logged, never sent
 }
 
 // Error renders the code and description only.

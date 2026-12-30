@@ -2,6 +2,7 @@ package migrations_test
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -40,6 +41,8 @@ UNION ALL SELECT 'role ' || rolname || ' ' || rolsuper || rolbypassrls || rolcre
   FROM pg_roles WHERE rolname = $2
 UNION ALL SELECT 'owner may create schemas ' || has_database_privilege('kelso_owner', current_database(), 'CREATE')`
 
+var history = regexp.MustCompile(`'hst_[a-z2-7]{26}'`)
+
 func catalog(t *testing.T, db *testkit.DB) []string {
 	t.Helper()
 	rows, err := db.Admin.Query(context.Background(), catalogSQL, db.Schema, db.IdentitySchema)
@@ -51,7 +54,8 @@ func catalog(t *testing.T, db *testkit.DB) []string {
 		t.Fatal(err)
 	}
 	for i, l := range lines {
-		lines[i] = strings.ReplaceAll(l, db.Schema, "SCHEMA")
+		// Every migrated schema has a history of its own (kelso_history), and a clone its template's.
+		lines[i] = history.ReplaceAllString(strings.ReplaceAll(l, db.Schema, "SCHEMA"), "'HISTORY'")
 	}
 	slices.Sort(lines)
 	return lines

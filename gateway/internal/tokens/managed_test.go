@@ -1,0 +1,408 @@
+package tokens_test
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/managed"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/identitydb"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
+	"viakelso.com/kelso/gateway/internal/tokens"
+	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
+)
+
+// managedEnv is an env whose workspace a managing app runs, with a user's token, an agent's below it, and both sides of
+// the database as in production.
+type managedEnv struct {
+	*env
+	reg     *managed.Registry
+	app     core.AppID
+	history string
+	user    ids.UserID
+	dev     core.TokenResult
+	dk      *tokenstest.Key
+	p       core.Principal
+	a       core.AgentRecord
+	ak      *tokenstest.Key
+	agt     core.TokenResult
+	ap      core.Principal
+}
+
+func setupManaged(t *testing.T, mod ...func(*tokens.Config)) *managedEnv {
+	t.Helper()
+	m := &managedEnv{}
+	m.env = setupDeps(t, func(d *tokens.Deps) {
+		// The home workspace is another one: it is never managed.
+		s, err := managed.NewStandings(t.Context(), d.Store, d.Locators.(*store.Identity), core.WorkspaceID(ids.New(ids.PrefixWorkspace)), d.Clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Managed = s
+	}, mod...)
+	var err error
+	if m.reg, err = managed.New(managed.Config{Identity: m.idn, Home: core.WorkspaceID(ids.New(ids.PrefixWorkspace)),
+		Connectors: []string{"github"}, Clock: m.clock}); err != nil {
+		t.Fatal(err)
+	}
+	j := tokenstest.NewES256().JWK()
+	j["kid"] = "act-1"
+	raw, _ := json.Marshal(map[string]any{"keys": []any{j}})
+	keys, err := tokens.ParseClientJWKS(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := m.reg.Add(t.Context(), "Board", managed.Ceiling{Automation: core.AutomationInteractive, MintTaintFloor: core.TaintNone,
+		Steering: "off", Scopes: []string{core.ScopeOpsRead}, Connectors: []string{"github"}, Operations: []string{"github.issue.*"},
+		Loosest:      managed.Loosest{Read: core.OutcomeAllow, Write: core.OutcomeAllow, Outward: core.OutcomeAsk, HighRisk: core.OutcomeAsk},
+		UsersPerHour: managed.Unlimited, DestructionsPerHour: managed.Unlimited}, map[managed.Set]tokens.ClientKeys{managed.SetAct: keys})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.app = app.ID
+	if err := m.idn.WithIdentity(t.Context(), func(q *identitydb.Queries) error {
+		var err error
+		m.history, err = q.GetIdentityHistory(t.Context())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Tokens can't be issued for a managed workspace yet: these were, before the app took it over.
+	m.user, m.dk = m.addUser("ann"), tokenstest.NewES256()
+	m.dev = m.login(m.user, m.dk, "ops:read agents:mint")
+	m.a, m.ak = m.agent(m.mustVerify(m.dev.AccessToken, m.dk), "a")
+	m.agt = m.mustExchange(m.dev.AccessToken, m.a, m.ak, exch{})
+	storetest.Manage(t, m.db, string(m.wsp), string(m.app))
+	storetest.SetFamilyKey(t, m.db, string(m.wsp), "act-1")
+	m.p, m.ap = m.mustVerify(m.dev.AccessToken, m.dk), m.mustVerify(m.agt.AccessToken, m.ak)
+	return m
+}
+
+func (m *managedEnv) refresh() (core.TokenResult, error) {
+	return m.svc.Token(m.ctx, m.wsp, m.tokenReq(m.dk, core.TokenRequest{GrantType: tokens.GrantRefreshToken,
+		RefreshToken: m.dev.RefreshToken, ClientID: "kelso-cli"}))
+}
+
+// uses are the ways to use a token of the workspace: with the token itself, and at the token endpoint.
+func (m *managedEnv) uses() (requests, grants map[string]error) {
+	resource := m.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantTokenExchange, SubjectToken: m.dev.AccessToken,
+		SubjectTokenType: tokens.TokenTypeAccess, Resource: issuer + "/mcp", ClientID: "kelso-cli"})
+	resource.DPoP = m.proof(m.dk, resource.Method, resource.URL, tokenstest.ProofOpts{AccessToken: m.dev.AccessToken})
+	last := func(_ any, err error) error { return err }
+	_, _, list := m.svc.ListFamilies(m.ctx, m.p, core.TokenPage{Limit: 10})
+	requests = map[string]error{
+		"request":         last(m.verify(m.dev.AccessToken, m.dk, "/v1")),
+		"agent's request": last(m.verify(m.agt.AccessToken, m.ak, "/v1")),
+		"open stream":     last(m.svc.Current(m.ctx, m.p)),
+		"approved call":   last(m.svc.CheckLineage(m.ctx, m.wsp, m.ap.Family, core.Descriptor{Workspace: m.wsp})),
+		"list of tokens":  list,
+	}
+	grants = map[string]error{
+		"agent":    last(m.exchange(m.dev.AccessToken, m.a, m.ak, exch{})),
+		"resource": last(m.svc.Token(m.ctx, m.wsp, resource)),
+		"refresh":  last(m.refresh()),
+	}
+	return requests, grants
+}
+
+// Every use of a token asks the live check, a refusal says its cause with the same code at both places, and what was
+// refused works again once the cause is gone: no refused refresh spends its token.
+func TestEveryUseOfATokenAsksTheLiveCheck(t *testing.T) {
+	m := setupManaged(t)
+	set := func(s string) func() func() {
+		return func() func() {
+			storetest.SetManaged(t, m.db, string(m.wsp), s)
+			return func() {
+				storetest.SetManaged(t, m.db, string(m.wsp), `state = 'active', deleted_by = NULL, restorable_until = NULL,
+					suspended_by_app = false, suspended_by_operator = false`)
+			}
+		}
+	}
+	const yes, no = true, false
+	for _, c := range []struct {
+		name   string
+		begin  func() (undo func())
+		code   problem.Code
+		detail string
+		can    bool
+		oauth  string
+		status int
+	}{
+		{"creating", set(`state = 'creating'`), problem.WorkspaceCreating, "", yes, "unauthorized_client", 400},
+		{"suspended by the app", set(`suspended_by_app = true`), problem.WorkspaceSuspended, "by_app", yes, "unauthorized_client", 400},
+		{"suspended by the operator", set(`suspended_by_operator = true`), problem.WorkspaceSuspended, "by_operator", yes, "unauthorized_client", 400},
+		{"suspended by both", set(`suspended_by_app = true, suspended_by_operator = true`), problem.WorkspaceSuspended, "by_operator", yes, "unauthorized_client", 400},
+		{"deleting", set(`state = 'deleting', deleted_by = 'by_app', restorable_until = '2200-01-01'`), problem.WorkspaceDeleting, "by_app", yes, "unauthorized_client", 400},
+		{"deleting for good", set(`state = 'deleting', deleted_by = 'by_operator', restorable_until = '2000-01-01'`), problem.WorkspaceDeleting, "by_operator", no, "unauthorized_client", 400},
+		{"deleting without grace", set(`state = 'deleting', deleted_by = 'by_app'`), problem.WorkspaceDeleting, "by_app", no, "unauthorized_client", 400},
+		{"deleted", set(`state = 'deleted', deleted_by = 'by_app'`), problem.WorkspaceDeleted, "", no, "invalid_grant", 400},
+		{"user disabled", func() func() { m.status("disabled"); return func() { m.status("active") } }, problem.UserDisabled, "", yes, "unauthorized_client", 400},
+		{"user removed", func() func() { m.status("deleted"); return func() { m.status("active") } }, problem.UserUnknown, "", no, "invalid_grant", 400},
+		{"user removed, their tokens revoked with them", func() func() {
+			m.status("deleted")
+			families := func(set string) {
+				t.Helper()
+				if err := storetest.TryAdmin(t, m.db, `UPDATE token_families SET `+set+` WHERE root_principal_id = '`+string(m.user)+`'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			families(`revoked_at = now(), revoked_reason = 'user_removed'`)
+			return func() { families(`revoked_at = NULL, revoked_reason = NULL`); m.status("active") }
+		}, problem.UserUnknown, "", no, "invalid_grant", 400},
+		{"suspended, user removed", func() func() {
+			m.status("deleted")
+			undo := set(`suspended_by_app = true`)()
+			return func() { undo(); m.status("active") }
+		}, problem.WorkspaceSuspended, "by_app", yes, "unauthorized_client", 400},
+		{"unknown to the workspace", func() func() { return storetest.LoseManager(t, m.db, string(m.wsp), false) }, problem.CheckUnavailable, "", yes, "temporarily_unavailable", 503},
+		{"unknown to the identity side", func() func() { return storetest.LoseManager(t, m.db, string(m.wsp), true) }, problem.CheckUnavailable, "", yes, "temporarily_unavailable", 503},
+		{"the workspace side restored", func() func() {
+			storetest.SetHistory(t, m.db, false, "hst_other")
+			return func() { storetest.SetHistory(t, m.db, false, m.history) }
+		}, problem.CheckUnavailable, "", yes, "temporarily_unavailable", 503},
+		{"the identity side restored", func() func() {
+			storetest.SetHistory(t, m.db, true, "hst_other")
+			return func() { storetest.SetHistory(t, m.db, true, m.history) }
+		}, problem.CheckUnavailable, "", yes, "temporarily_unavailable", 503},
+		{"both restored under the gateway, user removed", func() func() {
+			m.status("deleted")
+			storetest.SetHistory(t, m.db, false, "hst_other")
+			storetest.SetHistory(t, m.db, true, "hst_other")
+			return func() {
+				storetest.SetHistory(t, m.db, false, m.history)
+				storetest.SetHistory(t, m.db, true, m.history)
+				m.status("active")
+			}
+		}, problem.CheckUnavailable, "", yes, "temporarily_unavailable", 503},
+	} {
+		undo := c.begin()
+		history := ""
+		if c.code == problem.WorkspaceDeleted || c.code == problem.UserUnknown {
+			history = m.history
+		}
+		requests, grants := m.uses()
+		for use, err := range requests {
+			var ke *kelso.Error
+			if !errors.As(err, &ke) || ke.Code != c.code || ke.Detail != c.detail || ke.History != history || ke.CanPass() == nil ||
+				*ke.CanPass() != c.can || (ke.RetryAfter > 0) != (c.code == problem.CheckUnavailable) {
+				t.Errorf("%s, %s: %#v", c.name, use, err)
+			}
+		}
+		for use, err := range grants {
+			var oe *core.OAuthError
+			if !errors.As(err, &oe) || oe.Code != c.oauth || oe.Status != c.status || oe.Problem != c.code || oe.Detail != c.detail ||
+				oe.History != history || oe.CanPass == nil || *oe.CanPass != c.can || (oe.RetryAfter > 0) != (c.status == 503) {
+				t.Errorf("%s, %s: %#v", c.name, use, err)
+			}
+		}
+		undo()
+		m.mustVerify(m.dev.AccessToken, m.dk)
+	}
+	requests, grants := m.uses()
+	for _, uses := range []map[string]error{requests, grants} {
+		for use, err := range uses {
+			if err != nil {
+				t.Errorf("%s, with every cause gone: %v", use, err)
+			}
+		}
+	}
+}
+
+func (m *managedEnv) status(s string) {
+	m.t.Helper()
+	if err := storetest.TryAdmin(m.t, m.db, `UPDATE users SET status = '`+s+`' WHERE id = '`+string(m.user)+`'`); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+// A stop is the operator's brake: it is said whatever else is wrong, it ends what was admitted before it for good, and a
+// token works again after the start.
+func TestStopAndStartOfAManagingApp(t *testing.T) {
+	m := setupManaged(t)
+	if _, err := m.reg.Stop(m.ctx, m.app); err != nil {
+		t.Fatal(err)
+	}
+	stopped := func(when string) {
+		t.Helper()
+		requests, grants := m.uses()
+		for use, err := range requests {
+			if code(err) != problem.AppStopped {
+				t.Errorf("%s, %s: %v", when, use, err)
+			}
+		}
+		for use, err := range grants {
+			var oe *core.OAuthError
+			if !errors.As(err, &oe) || oe.Code != "unauthorized_client" || oe.Problem != problem.AppStopped {
+				t.Errorf("%s, %s: %+v", when, use, err)
+			}
+		}
+	}
+	stopped("stopped")
+	storetest.SetManaged(t, m.db, string(m.wsp), `suspended_by_app = true`)
+	m.status("deleted")
+	undo := storetest.LoseManager(t, m.db, string(m.wsp), false)
+	storetest.SetHistory(t, m.db, true, "hst_other")
+	stopped("stopped, and everything else wrong")
+	storetest.SetHistory(t, m.db, true, m.history)
+	undo()
+	m.status("active")
+	storetest.SetManaged(t, m.db, string(m.wsp), `suspended_by_app = false`)
+	if _, err := m.reg.Start(m.ctx, m.app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.svc.Current(m.ctx, m.p); code(err) != problem.Unauthenticated {
+		t.Fatalf("a stream from before the stop, after the start: %v", err)
+	}
+	now := m.mustVerify(m.dev.AccessToken, m.dk)
+	if now.ManagedEpoch <= m.p.ManagedEpoch {
+		t.Fatalf("the stop left no number: %d, before %d", now.ManagedEpoch, m.p.ManagedEpoch)
+	}
+	if _, err := m.svc.Current(m.ctx, now); err != nil {
+		t.Fatalf("a stream begun after the start: %v", err)
+	}
+	// An approval compares this number with the one it was asked for under.
+	if p, err := m.svc.CheckLineage(m.ctx, m.wsp, m.p.Family, core.Descriptor{Workspace: m.wsp}); err != nil || p.ManagedEpoch != now.ManagedEpoch {
+		t.Fatalf("the requester of an approved call: number %d, want %d: %v", p.ManagedEpoch, now.ManagedEpoch, err)
+	}
+}
+
+// Whoever merely holds a bearer token learns no cause: it is answered as a revoked one. A check that can't be made is said,
+// or the client would drop a token that is good.
+func TestRefusalsToldToABearer(t *testing.T) {
+	m := setupManaged(t, func(c *tokens.Config) {
+		c.Clients = append(tokens.DefaultClients(), tokens.Client{ID: "legacy-mcp",
+			Grants: []string{tokens.GrantDeviceCode, tokens.GrantRefreshToken}, AllowBearer: true})
+	})
+	g, err := m.svc.DeviceAuthorization(m.ctx, m.wsp, core.DeviceAuthorizationRequest{ClientID: "legacy-mcp", Scope: "ops:read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.approve(m.owner, g.UserCode); err != nil {
+		t.Fatal(err)
+	}
+	r, err := m.svc.Token(m.ctx, m.wsp, m.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantDeviceCode, ClientID: "legacy-mcp", DeviceCode: g.DeviceCode}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.SetFamilyKey(t, m.db, string(m.wsp), "act-1")
+	p := m.mustVerify(r.AccessToken, nil)
+	told := func(when string, want problem.Code, oauth string) {
+		t.Helper()
+		if _, err := m.verify(r.AccessToken, nil, "/v1"); code(err) != want {
+			t.Errorf("%s, request: %v", when, err)
+		}
+		if _, err := m.svc.Current(m.ctx, p); code(err) != want {
+			t.Errorf("%s, open stream: %v", when, err)
+		}
+		_, exchanged := m.exchange(r.AccessToken, m.a, m.ak, exch{})
+		_, refreshed := m.svc.Token(m.ctx, m.wsp, m.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantRefreshToken,
+			ClientID: "legacy-mcp", RefreshToken: r.RefreshToken}))
+		for use, err := range map[string]error{"exchange": exchanged, "refresh": refreshed} {
+			var oe *core.OAuthError
+			if !errors.As(err, &oe) || oe.Code != oauth || (oe.Problem != "") != (want == problem.CheckUnavailable) {
+				t.Errorf("%s, %s: %+v", when, use, err)
+			}
+		}
+	}
+	storetest.SetManaged(t, m.db, string(m.wsp), `suspended_by_app = true`)
+	told("suspended", problem.Unauthenticated, "invalid_grant")
+	storetest.SetManaged(t, m.db, string(m.wsp), `suspended_by_app = false`)
+	defer storetest.LoseManager(t, m.db, string(m.wsp), false)()
+	told("one side lost it", problem.CheckUnavailable, "temporarily_unavailable")
+}
+
+// A retired key ends the tokens issued with it and what was derived from them, also when they are renewed, as a revoked
+// family does. A token that names no key was never issued for the app.
+func TestRetiredActKeyEndsItsTokens(t *testing.T) {
+	for name, end := range map[string]func(t *testing.T, m *managedEnv){
+		"retired": func(t *testing.T, m *managedEnv) {
+			if _, err := m.reg.RetireKey(m.ctx, m.app, "act-1"); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"another key's": func(t *testing.T, m *managedEnv) { storetest.SetFamilyKey(t, m.db, string(m.wsp), "act-2") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := setupManaged(t)
+			end(t, m)
+			requests, grants := m.uses()
+			for use, err := range requests {
+				if code(err) != problem.Unauthenticated {
+					t.Errorf("%s: %v", use, err)
+				}
+			}
+			for use, err := range grants {
+				var oe *core.OAuthError
+				if !errors.As(err, &oe) || oe.Code != "invalid_grant" || oe.Problem != "" || oe.CanPass != nil {
+					t.Errorf("%s: %+v", use, err)
+				}
+			}
+		})
+	}
+}
+
+// A side that can't be read is check_unavailable, with no cause named; so is a workspace whose own side fails.
+func TestUnreadableSides(t *testing.T) {
+	check := func(t *testing.T, m *managedEnv, want problem.Code) {
+		t.Helper()
+		if _, err := m.verify(m.dev.AccessToken, m.dk, "/v1"); code(err) != want {
+			t.Errorf("request: %v, want %s", err, want)
+		}
+		var oe *core.OAuthError
+		if _, err := m.exchange(m.dev.AccessToken, m.a, m.ak, exch{}); !errors.As(err, &oe) || oe.Problem != want {
+			t.Errorf("exchange: %+v, want %s", err, want)
+		}
+	}
+	t.Run("identity", func(t *testing.T) {
+		m := setupManaged(t)
+		m.idn.Close()
+		check(t, m, problem.CheckUnavailable)
+	})
+	breakSide := func(t *testing.T, m *managedEnv) {
+		if err := storetest.TryAdmin(t, m.db, `REVOKE SELECT ON users FROM kelso_app`); err != nil {
+			t.Fatal(err)
+		}
+		if err := storetest.TryAdmin(t, m.db, `ALTER TABLE users RENAME COLUMN status TO status_gone`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("workspace", func(t *testing.T) {
+		m := setupManaged(t)
+		breakSide(t, m)
+		check(t, m, problem.CheckUnavailable)
+	})
+	t.Run("workspace, stopped", func(t *testing.T) {
+		m := setupManaged(t)
+		if _, err := m.reg.Stop(m.ctx, m.app); err != nil {
+			t.Fatal(err)
+		}
+		breakSide(t, m)
+		check(t, m, problem.AppStopped)
+	})
+}
+
+// A retry of a refresh that was answered gets the answer again while the access may come back, and not once it is over.
+func TestRefreshRetryDuringARefusal(t *testing.T) {
+	m := setupManaged(t)
+	first, err := m.refresh()
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.SetManaged(t, m.db, string(m.wsp), `suspended_by_app = true`)
+	if again, err := m.refresh(); err != nil || again.RefreshToken != first.RefreshToken {
+		t.Fatalf("suspended: %v", err)
+	}
+	if _, err := m.verify(first.AccessToken, m.dk, "/v1"); code(err) != problem.WorkspaceSuspended {
+		t.Fatalf("the token of the answer: %v", err)
+	}
+	storetest.SetManaged(t, m.db, string(m.wsp), `state = 'deleted', deleted_by = 'by_app', suspended_by_app = false`)
+	var oe *core.OAuthError
+	if _, err := m.refresh(); !errors.As(err, &oe) || oe.Problem != problem.WorkspaceDeleted || oe.History != m.history {
+		t.Fatalf("deleted: %+v", err)
+	}
+}

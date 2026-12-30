@@ -13,7 +13,7 @@
         "detail": {"type": "string"},
         "can_pass": {"type": "boolean"},
         "history": {"$ref": "#/$defs/history"},
-        "retry_after": {"type": "integer", "minimum": 0}
+        "retry_after": {"type": ["integer", "null"], "minimum": 0}
       },
       "allOf": [
         {
@@ -98,7 +98,7 @@
       "description": "A refusal at the token endpoint. A protocol error without a cause of design 37, such as use_dpop_nonce, has no code.",
       "type": "object",
       "required": ["error"],
-      "properties": {"error": {"type": "string"}},
+      "properties": {"error": {"type": "string"}, "retry_after": {"type": "integer"}},
       "allOf": [
         {"$ref": "#/$defs/cause"},
         {

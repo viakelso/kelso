@@ -180,14 +180,15 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		}
 	}
 	var m minted
+	st := s.standing(ctx, wsp)
 	err = s.withRefreshIDs(ctx, wsp, func(q *store.Queries, fresh *refreshIDs) error {
-		l, err := s.loadLineage(ctx, q, wsp, subj.Kelso.Fam)
-		disabled := errors.Is(err, errUserDisabled) // answered below, once the caller has proven who it is
-		if err != nil && !disabled {
+		l, err := s.loadLineage(ctx, q, wsp, subj.Kelso.Fam, st)
+		refused := late(err) // answered below, once the caller has proven who it is
+		if err != nil && refused == nil {
 			return asOAuth(err)
 		}
-		if disabled && subj.Cnf == nil { // a bearer token proves nobody: no other fault may tell this from a revoked one
-			return asOAuth(errRevoked)
+		if refused != nil && subj.Cnf == nil { // a bearer token proves nobody: no other fault may tell this from a revoked one
+			return asOAuth(refused.unproven())
 		}
 		if err := l.withinRoles(ctx, q); err != nil {
 			return asOAuth(err)
@@ -227,8 +228,8 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		if err := s.spendOAuth(pr); err != nil {
 			return err
 		}
-		if disabled {
-			return asOAuth(errUserDisabled)
+		if refused != nil {
+			return asOAuth(refused)
 		}
 		if err := s.checkExchangeSession(ctx, l, ws); err != nil {
 			return err
@@ -293,7 +294,7 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		return err
 	})
 	if err != nil {
-		return core.TokenResult{}, asOAuth(err)
+		return core.TokenResult{}, faultOAuth(st, err, subj.Cnf != nil)
 	}
 	return s.finish(ctx, m, TokenTypeAccess)
 }
@@ -358,10 +359,11 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		return core.TokenResult{}, oauthErr("invalid_dpop_proof", "the proof must be signed with the subject token's key")
 	}
 	var m minted
+	st := s.standing(ctx, wsp)
 	err = s.withRefreshIDs(ctx, wsp, func(q *store.Queries, fresh *refreshIDs) error {
-		l, err := s.loadLineage(ctx, q, wsp, subj.Kelso.Fam)
-		disabled := errors.Is(err, errUserDisabled) // answered below, once the caller has proven who it is
-		if err != nil && !disabled {
+		l, err := s.loadLineage(ctx, q, wsp, subj.Kelso.Fam, st)
+		refused := late(err) // answered below, once the caller has proven who it is
+		if err != nil && refused == nil {
 			return asOAuth(err)
 		}
 		if err := l.withinRoles(ctx, q); err != nil {
@@ -391,8 +393,8 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		if err := s.spendOAuth(&p); err != nil {
 			return err
 		}
-		if disabled {
-			return asOAuth(errUserDisabled)
+		if refused != nil {
+			return asOAuth(refused)
 		}
 		if err := s.checkExchangeSession(ctx, l, ws); err != nil {
 			return err
@@ -443,7 +445,7 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		return err
 	})
 	if err != nil {
-		return core.TokenResult{}, asOAuth(err)
+		return core.TokenResult{}, faultOAuth(st, err, subj.Cnf != nil)
 	}
 	return s.finish(ctx, m, TokenTypeAccess)
 }

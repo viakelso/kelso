@@ -452,6 +452,7 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 		}
 	}
 	var out core.AgentLogin
+	st := s.standing(ctx, p.Workspace)
 	err := s.withRefreshIDs(ctx, p.Workspace, func(q *store.Queries, fresh *refreshIDs) error {
 		a, err := q.GetAgent(ctx, string(p.Workspace), string(agent))
 		if err != nil {
@@ -520,7 +521,7 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			out.Session = core.SessionID(wsid)
 			// The /mcp family is a child of the /v1 one (05 Resource exchange): revoking the login revokes both.
 			if parent == nil {
-				if parent, err = s.loadLineage(ctx, q, p.Workspace, famID); err != nil {
+				if parent, err = s.loadLineage(ctx, q, p.Workspace, famID, st); err != nil {
 					return err
 				}
 			}

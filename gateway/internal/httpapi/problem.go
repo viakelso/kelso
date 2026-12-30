@@ -33,12 +33,10 @@ func problemOf(err error) gen.Problem {
 		p.Refusal = nonEmpty(ke.Refusal)
 	}
 	p.CanPass = ke.CanPass()
+	p.History = nonEmpty(ke.History)
 	p.Call, p.Approval = nonEmpty(ke.Call), nonEmpty(ke.Approval)
 	p.ReachedService = (*gen.ProblemReachedService)(nonEmpty(string(ke.ReachedService())))
-	if ke.RetryAfter > 0 {
-		n := int((ke.RetryAfter + 999_999_999) / 1_000_000_000)
-		p.RetryAfter = &n
-	}
+	p.RetryAfter = seconds(ke.RetryAfter)
 	if ke.FitCapS > 0 && code == problem.LimitExceeded {
 		n := ke.FitCapS
 		p.FitCapS = &n
@@ -71,6 +69,15 @@ func problemOf(err error) gen.Problem {
 func mustLookup(c problem.Code) problem.Info {
 	i, _ := problem.Lookup(c)
 	return i
+}
+
+// seconds rounds up; nil for none.
+func seconds(d time.Duration) *int {
+	if d <= 0 {
+		return nil
+	}
+	n := int((d + time.Second - 1) / time.Second)
+	return &n
 }
 
 func nonEmpty(s string) *string {
@@ -189,12 +196,17 @@ func (s *Server) oauthError(ctx context.Context, err error) (int, gen.OAuthError
 	if oe.DPoPNonce != "" {
 		info(ctx).header.Set("DPoP-Nonce", oe.DPoPNonce)
 	}
+	retry := seconds(oe.RetryAfter)
+	if retry != nil {
+		info(ctx).header.Set("Retry-After", strconv.Itoa(*retry))
+	}
 	status := oe.Status
 	if status == 0 {
 		status = http.StatusBadRequest
 	}
 	return status, gen.OAuthError{Error: oe.Code, ErrorDescription: nonEmpty(oe.Description),
-		Code: (*gen.ErrorCode)(nonEmpty(string(oe.Problem))), CanPass: oe.CanPass}, true
+		Code: (*gen.ErrorCode)(nonEmpty(string(oe.Problem))), CanPass: oe.CanPass,
+		Detail: nonEmpty(oe.Detail), History: nonEmpty(oe.History), RetryAfter: retry}, true
 }
 
 // into converts a value to a generated type through JSON, for types whose JSON shapes already agree.

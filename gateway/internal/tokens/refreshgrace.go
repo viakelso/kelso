@@ -2,7 +2,6 @@ package tokens
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
@@ -106,6 +105,7 @@ func (s *Service) graceRetry(ctx context.Context, wsp ids.WorkspaceID, req core.
 		return core.TokenResult{}, false, nil
 	}
 	ok := false
+	st := s.standing(ctx, wsp)
 	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		rt, err := q.GetRefreshToken(ctx, string(wsp), id)
 		if err != nil || rt.UsedAt == nil || s.now().Sub(*rt.UsedAt) > s.cfg.RefreshGrace {
@@ -115,15 +115,21 @@ func (s *Service) graceRetry(ctx context.Context, wsp ids.WorkspaceID, req core.
 		if err != nil || next.UsedAt != nil || next.FamilyID != family {
 			return nil
 		}
-		l, err := s.loadLineage(ctx, q, wsp, family)
-		// A disabled user's client gets its answer too: with only the old refresh token it would be taken for reuse once
-		// they are enabled. The tokens in it are refused until then.
-		if err != nil && !errors.Is(err, errUserDisabled) {
+		l, err := s.loadLineage(ctx, q, wsp, family, st)
+		// A client refused for now (the user disabled, the app stopped) gets its answer too: with only the old refresh token
+		// it would be taken for reuse once the access is back. The tokens in it are refused until then.
+		refused := late(err)
+		if err != nil && refused == nil {
 			return nil
 		}
 		leaf := l.leaf()
 		if leaf.DpopJkt == nil || pr.jkt != *leaf.DpopJkt || req.ClientID != deref(leaf.ClientID) || appClient(ctx, l) != nil {
 			return nil
+		}
+		if refused != nil {
+			if can := refused.why.CanPass(); can == nil || !*can {
+				return refused
+			}
 		}
 		// The rotation's tokens are of no use once the session was closed. A refusal, not reuse: the client did nothing wrong.
 		if err := s.checkRenewalSession(ctx, q, l); err != nil {
@@ -132,8 +138,11 @@ func (s *Service) graceRetry(ctx context.Context, wsp ids.WorkspaceID, req core.
 		ok = true
 		return s.appendAudit(ctx, q, wsp, "token.refresh_retried", map[string]any{"family": family, "refresh_token": id})
 	})
-	if err != nil || !ok {
-		return core.TokenResult{}, false, err
+	if err != nil {
+		return core.TokenResult{}, false, faultOAuth(st, err, false)
+	}
+	if !ok {
+		return core.TokenResult{}, false, nil
 	}
 	// A proof is good for one request: a replayed one is refused as a proof, without ending the family.
 	if err := s.spendOAuth(pr); err != nil {

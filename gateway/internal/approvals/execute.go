@@ -26,6 +26,7 @@ const (
 	CodeSealedInput = "sealed_input"     // the held request doesn't open (moved, tampered or its key is gone)
 	CodeDescriptor  = "descriptor"       // the held descriptor no longer matches the approval
 	CodeRestarted   = "gateway_restart"  // its gateway ended while executing: never re-run
+	CodeStopped     = "stopped_since"    // the app or the workspace was stopped after the request was held (37)
 	MaxResultBytes  = 500                // result summaries are short, human-readable and value-free
 	sweepBatch      = 100                // approvals expired per sweep round
 	ChallengeGrace  = 1 * time.Hour      // how long spent or expired approval challenges are kept
@@ -261,6 +262,10 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 		if err != nil {
 			code := string(kelso.CodeOf(err))
 			return d, core.Decision{}, s.failClaim(ctx, rec, code, "re-decision: the requester is no longer valid ("+code+")", err)
+		}
+		if p.ManagedEpoch != rec.row.ManagedEpoch {
+			return d, core.Decision{}, s.failClaim(ctx, rec, CodeStopped, "re-decision: access was stopped after the request was held",
+				kelso.New(problem.Conflict, CodeStopped))
 		}
 		if !sameChain(p.Chain, rec.chain()) {
 			return d, core.Decision{}, s.failClaim(ctx, rec, CodeDescriptor, "re-decision: the requester's chain changed",

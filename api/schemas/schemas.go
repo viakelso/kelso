@@ -25,7 +25,7 @@ var LatencyClasses []byte
 var UserAssertionV1 []byte
 
 // ManagedAnswersV1 is the JSON Schema of what a managing app is answered, by kind of answer in $defs: the form of each
-// refusal, and where can_pass and history must be (docs/design/37-managed-workspaces.md, Refusals; not built yet).
+// refusal, and where can_pass and history must be (docs/design/37-managed-workspaces.md, Refusals).
 //
 //go:embed managed-answers.v1.json
 var ManagedAnswersV1 []byte

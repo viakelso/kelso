@@ -61,6 +61,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/keys/rewrap"
+	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/mcpserver"
 	"viakelso.com/kelso/gateway/internal/notify"
 	"viakelso.com/kelso/gateway/internal/opruntime"
@@ -305,10 +306,11 @@ const maxRetentionDays = 36500
 type gateway struct {
 	cfg      config
 	st       *store.Store
-	idn      *store.Identity   // the identity side
-	lease    *store.Lease      // shows other gateways on the database that this process runs
-	authn    *authn.Service    // its audit outbox is delivered in the background (RunOutbox)
-	upstream *upstream.Service // its rechecks forget a person another process deprovisioned (LISTEN upstream_ended)
+	idn      *store.Identity    // the identity side
+	live     *managed.Standings // the live check of managed workspaces
+	lease    *store.Lease       // shows other gateways on the database that this process runs
+	authn    *authn.Service     // its audit outbox is delivered in the background (RunOutbox)
+	upstream *upstream.Service  // its rechecks forget a person another process deprovisioned (LISTEN upstream_ended)
 	log      *slog.Logger
 	identity *system.Identity
 	bound    system.BoundKeys
@@ -485,7 +487,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	g.keepDays = f.auditRetentionDays
-	g.mayUse = core.AlwaysUsable
+	if g.live, err = managed.NewStandings(ctx, st, g.idn, cfg.Workspace, clock); err != nil { // refuses a half-restored database
+		return err
+	}
+	g.mayUse = g.live.MayUse
 	mayUse := func(ctx context.Context, wsp core.WorkspaceID) (bool, error) { return g.mayUse(ctx, wsp) }
 	wakeNotify := func(wsp core.WorkspaceID) { g.jobs.Wake(notifyJob, wsp) }
 	acfg := audit.Config{Host: u.Host, Pins: pins, OnError: func(err error) { log.Error("audit", "err", err.Error()) },
@@ -616,7 +621,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	tok, err := tokens.New(tokens.Config{Issuer: cfg.Origin, Clients: clients, TopMaxTTL: f.adminSessionMax,
 		DeviceRequests: f.limits.deviceRequests, AccessTTL: f.accessTTL},
 		tokens.Deps{Store: st, Keys: km, Clock: clock, Audit: alog, StepUp: stepUp,
-			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Locators: g.idn, Log: log})
+			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Managed: g.live, Locators: g.idn, Log: log})
 	if err != nil {
 		return err
 	}
@@ -1086,7 +1091,14 @@ func (g *gateway) serve(ctx context.Context, f serveFlags) error {
 		defer wg.Done()
 		g.files.Run(bg, func(err error) { g.log.Warn("files", "err", err.Error()) })
 	}()
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := g.watchHistory(bg, historyEvery); err != nil {
+			errc <- err
+		}
+	}()
 	go func() {
 		if hs.TLSConfig != nil {
 			errc <- hs.ServeTLS(ln, "", "")
@@ -1117,6 +1129,26 @@ func (g *gateway) serve(ctx context.Context, f serveFlags) error {
 		err = nil
 	}
 	return err
+}
+
+// historyEvery is how soon a gateway that runs on a restored database stops serving.
+const historyEvery = 15 * time.Second
+
+// watchHistory returns when the database has another history than at the start: a backup was restored under the running
+// gateway, and what it holds in memory is of another past.
+func (g *gateway) watchHistory(ctx context.Context, every time.Duration) error {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-t.C:
+		}
+		if err := g.live.SameHistory(ctx); errors.Is(err, managed.ErrHistory) {
+			return err
+		}
+	}
 }
 
 func isLoopback(host string) bool {

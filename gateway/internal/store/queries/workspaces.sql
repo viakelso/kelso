@@ -89,3 +89,12 @@ UPDATE workspaces SET watches_per_principal = sqlc.narg(watches_per_principal),
     pending_approvals_per_principal = sqlc.narg(pending_approvals_per_principal),
     joiners_per_approval = sqlc.narg(joiners_per_approval)
 WHERE workspace_id = @workspace_id;
+
+-- name: GetManagedSide :one
+-- The workspace side of the live check without a token (37): the database's history, and the app that runs the workspace
+-- ('' for none).
+SELECT kelso_history()::text AS history,
+       coalesce((SELECT m.app_id FROM workspace_manager m WHERE m.workspace_id = @workspace_id), '')::text AS manager;
+
+-- name: InsertWorkspaceManager :exec
+INSERT INTO workspace_manager (workspace_id, app_id) VALUES (@workspace_id, @app_id);

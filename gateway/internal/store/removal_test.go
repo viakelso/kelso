@@ -28,7 +28,7 @@ var rowsOnly = strings.Fields(`agent_actor_jtis agents app_consents approval_dec
 	oauth_client_jtis oauth_clients oauth_flows oidc_links owner_offers passkey_enrolments pats policy_active
 	policy_versions read_taints refresh_tokens role_bindings roles services setup_modes subscriptions
 	taint_reader_sessions token_families upstream_consumed_tokens upstream_events upstream_keys upstream_requests
-	upstream_sessions users watch_batches watches withheld_items work_sessions write_marks`)
+	upstream_sessions users watch_batches watches withheld_items work_sessions workspace_manager write_marks`)
 
 // rowsAfter are the workspace's tables whose rows go too, but only after something else: what they stand for is outside
 // the database, or something still needs them.
@@ -66,6 +66,7 @@ var identityRemoval = map[string]string{
 	"credential_locators": "go",
 	"gateway_leases":      "stay: of no workspace",
 	"instance":            "stay: of the install; its own workspace can't be deleted",
+	"managed_workspaces":  "stay, as deleted: the managing app is still told so",
 	"managing_app_keys":   "stay: of the managing app",
 	"managing_apps":       "stay: of the operator",
 	"memberships":         "go",
@@ -77,7 +78,8 @@ var identityRemoval = map[string]string{
 // identityNames are the columns on the identity side that name a workspace or something of one: by them a deletion finds
 // its rows.
 var identityNames = strings.Fields(`account_emails.verified_by account_passkeys.idp_workspace audit_outbox.workspace_id
-	credential_locators.workspace_id instance.operator_workspace memberships.user_id memberships.workspace_id
+	credential_locators.workspace_id instance.operator_workspace managed_workspaces.workspace_id memberships.user_id
+	memberships.workspace_id
 	session_grants.idp_id session_grants.workspace_id webauthn_ceremonies.enrol_code_id webauthn_ceremonies.invite_id
 	workspace_directory.workspace_id`)
 
@@ -89,7 +91,8 @@ var identityOthers = map[string]string{
 		account_sessions.id_hash account_sessions.account_id account_sessions.passkey_id account_sessions.dpop_jkt`,
 	"in a row that is found by its workspace_id": `session_grants.session_id session_grants.method session_grants.ended_reason
 		memberships.account_id memberships.status audit_outbox.entry audit_outbox.last_error audit_outbox.passkey_id
-		credential_locators.kind credential_locators.public_id`,
+		credential_locators.kind credential_locators.public_id managed_workspaces.app_id managed_workspaces.external_id
+		managed_workspaces.state managed_workspaces.deleted_by`,
 	"in a row that is found by its invite or enrolment code, or is of no workspace": `webauthn_ceremonies.id webauthn_ceremonies.kind
 		webauthn_ceremonies.challenge webauthn_ceremonies.account_id webauthn_ceremonies.session_id
 		webauthn_ceremonies.new_account_id webauthn_ceremonies.new_account_name`,
@@ -109,6 +112,7 @@ var references = map[string]string{
 	"account_passkeys(account_id) -> accounts(id)":         "the account stays",
 	"account_sessions(account_id) -> accounts(id)":         "neither is a workspace's",
 	"account_sessions(passkey_id) -> account_passkeys(id)": "cleared for a passkey that goes; the session stays",
+	"managed_workspaces(app_id) -> managing_apps(id)":      "both stay",
 	"managing_app_keys(app_id) -> managing_apps(id)":       "neither is a workspace's",
 	"memberships(account_id) -> accounts(id)":              "the membership goes; the account stays",
 	"session_grants(session_id) -> account_sessions(id)":   "the grant goes; the session stays",

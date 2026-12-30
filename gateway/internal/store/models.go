@@ -140,6 +140,7 @@ type Approval struct {
 	ResultSummary *string
 	ResultCode    *string
 	Executor      *string
+	ManagedEpoch  int64
 }
 
 type ApprovalDecision struct {
@@ -834,6 +835,20 @@ type KeyRewrapJob struct {
 	RetiredAt       *time.Time
 }
 
+type ManagedWorkspace struct {
+	WorkspaceID         string
+	AppID               string
+	ExternalID          string
+	State               string
+	SuspendedByApp      bool
+	SuspendedByOperator bool
+	DeletedBy           *string
+	RestorableUntil     *time.Time
+	Stops               int64
+	CreatedAt           time.Time
+	ChangedAt           time.Time
+}
+
 type ManagingApp struct {
 	ID                  string
 	Name                string
@@ -1183,6 +1198,7 @@ type TokenFamily struct {
 	Refreshable        bool
 	Resource           *string
 	AppID              *string
+	ManagedKid         *string
 }
 
 type UpstreamConsumedToken struct {
@@ -1392,6 +1408,11 @@ type WorkspaceKeyMaterial struct {
 	RootRef     string
 	State       string
 	CreatedAt   time.Time
+}
+
+type WorkspaceManager struct {
+	WorkspaceID string
+	AppID       string
 }
 
 type WriteMark struct {

@@ -208,6 +208,9 @@ type Deps struct {
 	// Upstream, when set, is asked about the root user of every family refreshed (the backstop of ADR-0026 §6). Without
 	// it a refresh asks nobody.
 	Upstream core.UpstreamIdentity
+	// Managed answers whether an app runs a workspace and may use it now (37). Without it a workspace that says an app
+	// runs it is refused.
+	Managed core.ManagedStandings
 	// Locators finds the workspace of a refresh token. Without it every refresh token belongs to the caller's workspace.
 	Locators Locators
 	Log      *slog.Logger // optional
@@ -239,6 +242,7 @@ type Service struct {
 	apps     core.AppRegistry
 	children core.ChildSessions
 	upstream core.UpstreamIdentity
+	managed  core.ManagedStandings
 	locators Locators
 	clients  map[string]Client
 	issuer   string
@@ -332,7 +336,7 @@ func New(cfg Config, d Deps) (*Service, error) {
 	s := &Service{
 		log: log, boot: clock.Now(),
 		cfg: cfg, st: d.Store, keys: d.Keys, clock: clock, audit: d.Audit, stepUp: d.StepUp, clients: clients,
-		apps: d.Apps, children: d.Children, upstream: d.Upstream, locators: d.Locators,
+		apps: d.Apps, children: d.Children, upstream: d.Upstream, managed: d.Managed, locators: d.Locators,
 		issuer: iss, replay: newReplayCache(1 << 20), grace: newRefreshGrace(), vkeys: &verifierCache{entries: map[ids.WorkspaceID]*verifierEntry{}},
 	}
 	s.nonces = &nonceSource{cache: map[nonceKey]nonceTag{}, mac: func(ctx context.Context, wsp ids.WorkspaceID, label string, data []byte) ([]byte, error) {
@@ -518,8 +522,15 @@ func asOAuth(err error) error {
 		switch ke.Code {
 		case problem.UserDisabled:
 			// Not invalid_grant: that tells a client to drop a refresh token that works again once the user is enabled.
-			return &core.OAuthError{Code: "unauthorized_client", Description: "The user is disabled.", Status: 400,
-				Problem: problem.UserDisabled, CanPass: problem.CanPass(ke.Code), Err: err}
+			return refusedOAuth("unauthorized_client", "The user is disabled.", 400, ke)
+		case problem.AppStopped, problem.WorkspaceCreating, problem.WorkspaceSuspended, problem.WorkspaceDeleting:
+			return refusedOAuth("unauthorized_client", "The app may not use this workspace now.", 400, ke)
+		case problem.WorkspaceDeleted:
+			return refusedOAuth("invalid_grant", "The workspace was deleted.", 400, ke)
+		case problem.UserUnknown:
+			return refusedOAuth("invalid_grant", "The workspace has no such user.", 400, ke)
+		case problem.CheckUnavailable:
+			return refusedOAuth("temporarily_unavailable", "Try again later.", 503, ke)
 		case problem.Unauthenticated, problem.NotFound:
 			return &core.OAuthError{Code: "invalid_grant", Description: ke.Detail, Status: 400, Err: err}
 		case problem.InvalidDPoP:
@@ -540,6 +551,12 @@ func asOAuth(err error) error {
 		}
 	}
 	return oauthInternal(err)
+}
+
+// refusedOAuth names a refusal's cause beside the standard error (37 Refusals).
+func refusedOAuth(code, desc string, status int, ke *kelso.Error) *core.OAuthError {
+	return &core.OAuthError{Code: code, Description: desc, Status: status, Problem: ke.Code, Detail: ke.Detail,
+		CanPass: ke.CanPass(), History: ke.History, RetryAfter: ke.RetryAfter, Err: ke}
 }
 
 // appendAudit writes an audit entry in the caller's transaction when an AuditLog is configured. Fields hold ids,

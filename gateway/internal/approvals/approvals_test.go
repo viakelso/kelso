@@ -1291,3 +1291,33 @@ func TestByPasskeyIgnoresTheDevicesConstraints(t *testing.T) {
 		t.Fatalf("list: %+v %v", list, err)
 	}
 }
+
+// What was approved before a stop never runs, also when the app was started again, and nothing joins it: a call made after
+// the start asks for an approval of its own.
+func TestApprovalFromBeforeAStop(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.tokens.Epoch, w.agent.ManagedEpoch = 3, 3
+	before := w.hold(w.comment("before"))
+	waiting := w.hold(w.comment("waiting"))
+	if _, err := w.approve(w.owner, w.ownerKey, before.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.tokens.Epoch, w.agent.ManagedEpoch = 4, 4 // a stop and a start
+	_, err := w.svc.Claim(w.ctx, w.wsp, before.ID)
+	wantCode(t, err, problem.Conflict)
+	got, err := w.svc.Get(w.ctx, w.wsp, before.ID)
+	if err != nil || got.Status != core.ApprovalFailed || got.Result == nil || got.Result.Code != approvals.CodeStopped {
+		t.Fatalf("approved before the stop: %+v %v", got, err)
+	}
+	again := w.hold(w.comment("waiting"))
+	if again.ID == waiting.ID {
+		t.Fatal("a call after the start joined an approval that can't run any more")
+	}
+	if _, err := w.approve(w.owner, w.ownerKey, again.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.Claim(w.ctx, w.wsp, again.ID); err != nil {
+		t.Fatalf("approved after the start: %v", err)
+	}
+}

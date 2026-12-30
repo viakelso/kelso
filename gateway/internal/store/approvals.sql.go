@@ -229,7 +229,7 @@ SET status = $1::text, input_enc = NULL, input_wdek = NULL, input_kref = NULL,
     executed_at = CASE WHEN $1::text IN ('executed', 'failed', 'unknown') THEN $2::timestamptz ELSE executed_at END,
     result_code = $3, result_summary = $4
 WHERE workspace_id = $5 AND id = $6 AND status = ANY($7::text[])
-RETURNING workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, session_id, connection_id, op, tier, action, dh, rh, bind, bh, n, effects, critical, summary, preview, context, input_enc, input_wdek, input_kref, rules, policy_version, approvers, quorum, status, broker_id, created_at, expires_at, decided_at, executed_at, result_summary, result_code, executor
+RETURNING workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, session_id, connection_id, op, tier, action, dh, rh, bind, bh, n, effects, critical, summary, preview, context, input_enc, input_wdek, input_kref, rules, policy_version, approvers, quorum, status, broker_id, created_at, expires_at, decided_at, executed_at, result_summary, result_code, executor, managed_epoch
 `
 
 type ApprovalEndParams struct {
@@ -301,6 +301,7 @@ func (q *Queries) ApprovalEnd(ctx context.Context, arg ApprovalEndParams) ([]App
 			&i.ResultSummary,
 			&i.ResultCode,
 			&i.Executor,
+			&i.ManagedEpoch,
 		); err != nil {
 			return nil, err
 		}
@@ -345,7 +346,7 @@ func (q *Queries) ApprovalExecuting(ctx context.Context, workspaceID string, aft
 }
 
 const approvalFindPending = `-- name: ApprovalFindPending :many
-SELECT workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, session_id, connection_id, op, tier, action, dh, rh, bind, bh, n, effects, critical, summary, preview, context, input_enc, input_wdek, input_kref, rules, policy_version, approvers, quorum, status, broker_id, created_at, expires_at, decided_at, executed_at, result_summary, result_code, executor FROM approvals
+SELECT workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, session_id, connection_id, op, tier, action, dh, rh, bind, bh, n, effects, critical, summary, preview, context, input_enc, input_wdek, input_kref, rules, policy_version, approvers, quorum, status, broker_id, created_at, expires_at, decided_at, executed_at, result_summary, result_code, executor, managed_epoch FROM approvals
 WHERE workspace_id = $1 AND requester_root = $2 AND dh = $3 AND status = 'pending'
   AND expires_at > $4
 ORDER BY created_at, id
@@ -408,6 +409,7 @@ func (q *Queries) ApprovalFindPending(ctx context.Context, workspaceID string, r
 			&i.ResultSummary,
 			&i.ResultCode,
 			&i.Executor,
+			&i.ManagedEpoch,
 		); err != nil {
 			return nil, err
 		}
@@ -420,7 +422,7 @@ func (q *Queries) ApprovalFindPending(ctx context.Context, workspaceID string, r
 }
 
 const approvalGet = `-- name: ApprovalGet :many
-SELECT workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, session_id, connection_id, op, tier, action, dh, rh, bind, bh, n, effects, critical, summary, preview, context, input_enc, input_wdek, input_kref, rules, policy_version, approvers, quorum, status, broker_id, created_at, expires_at, decided_at, executed_at, result_summary, result_code, executor FROM approvals WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, session_id, connection_id, op, tier, action, dh, rh, bind, bh, n, effects, critical, summary, preview, context, input_enc, input_wdek, input_kref, rules, policy_version, approvers, quorum, status, broker_id, created_at, expires_at, decided_at, executed_at, result_summary, result_code, executor, managed_epoch FROM approvals WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) ApprovalGet(ctx context.Context, workspaceID string, iD string) ([]Approval, error) {
@@ -472,6 +474,7 @@ func (q *Queries) ApprovalGet(ctx context.Context, workspaceID string, iD string
 			&i.ResultSummary,
 			&i.ResultCode,
 			&i.Executor,
+			&i.ManagedEpoch,
 		); err != nil {
 			return nil, err
 		}
@@ -484,7 +487,7 @@ func (q *Queries) ApprovalGet(ctx context.Context, workspaceID string, iD string
 }
 
 const approvalGetForUpdate = `-- name: ApprovalGetForUpdate :many
-SELECT workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, session_id, connection_id, op, tier, action, dh, rh, bind, bh, n, effects, critical, summary, preview, context, input_enc, input_wdek, input_kref, rules, policy_version, approvers, quorum, status, broker_id, created_at, expires_at, decided_at, executed_at, result_summary, result_code, executor FROM approvals WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, session_id, connection_id, op, tier, action, dh, rh, bind, bh, n, effects, critical, summary, preview, context, input_enc, input_wdek, input_kref, rules, policy_version, approvers, quorum, status, broker_id, created_at, expires_at, decided_at, executed_at, result_summary, result_code, executor, managed_epoch FROM approvals WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 // Locks the row for the rest of the transaction: decisions, claims and expiries of one approval are serialised.
@@ -537,6 +540,7 @@ func (q *Queries) ApprovalGetForUpdate(ctx context.Context, workspaceID string, 
 			&i.ResultSummary,
 			&i.ResultCode,
 			&i.Executor,
+			&i.ManagedEpoch,
 		); err != nil {
 			return nil, err
 		}
@@ -590,12 +594,12 @@ const approvalInsert = `-- name: ApprovalInsert :one
 INSERT INTO approvals (workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id,
                        session_id, connection_id, op, tier, action, dh, rh, bind, bh, n, effects, critical, summary,
                        preview, context, input_enc, input_wdek, input_kref, rules, policy_version, approvers, quorum,
-                       status, created_at, expires_at)
+                       status, created_at, expires_at, managed_epoch)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
         $9, NULLIF($10::text, ''), $11, $12, $13, $14, $15, $16, $17, $18, $19,
         $20, $21, $22, $23, $24, $25, $26, $27, $28,
-        $29, $30, 'pending', $31, $32)
-RETURNING workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, session_id, connection_id, op, tier, action, dh, rh, bind, bh, n, effects, critical, summary, preview, context, input_enc, input_wdek, input_kref, rules, policy_version, approvers, quorum, status, broker_id, created_at, expires_at, decided_at, executed_at, result_summary, result_code, executor
+        $29, $30, 'pending', $31, $32, $33)
+RETURNING workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, session_id, connection_id, op, tier, action, dh, rh, bind, bh, n, effects, critical, summary, preview, context, input_enc, input_wdek, input_kref, rules, policy_version, approvers, quorum, status, broker_id, created_at, expires_at, decided_at, executed_at, result_summary, result_code, executor, managed_epoch
 `
 
 type ApprovalInsertParams struct {
@@ -631,6 +635,7 @@ type ApprovalInsertParams struct {
 	Quorum        int32
 	Now           time.Time
 	ExpiresAt     time.Time
+	ManagedEpoch  int64
 }
 
 func (q *Queries) ApprovalInsert(ctx context.Context, arg ApprovalInsertParams) (Approval, error) {
@@ -667,6 +672,7 @@ func (q *Queries) ApprovalInsert(ctx context.Context, arg ApprovalInsertParams) 
 		arg.Quorum,
 		arg.Now,
 		arg.ExpiresAt,
+		arg.ManagedEpoch,
 	)
 	var i Approval
 	err := row.Scan(
@@ -709,6 +715,7 @@ func (q *Queries) ApprovalInsert(ctx context.Context, arg ApprovalInsertParams) 
 		&i.ResultSummary,
 		&i.ResultCode,
 		&i.Executor,
+		&i.ManagedEpoch,
 	)
 	return i, err
 }
@@ -814,7 +821,7 @@ func (q *Queries) ApprovalJoinersMost(ctx context.Context, workspaceID string, n
 }
 
 const approvalList = `-- name: ApprovalList :many
-SELECT workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, session_id, connection_id, op, tier, action, dh, rh, bind, bh, n, effects, critical, summary, preview, context, input_enc, input_wdek, input_kref, rules, policy_version, approvers, quorum, status, broker_id, created_at, expires_at, decided_at, executed_at, result_summary, result_code, executor FROM approvals
+SELECT workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, session_id, connection_id, op, tier, action, dh, rh, bind, bh, n, effects, critical, summary, preview, context, input_enc, input_wdek, input_kref, rules, policy_version, approvers, quorum, status, broker_id, created_at, expires_at, decided_at, executed_at, result_summary, result_code, executor, managed_epoch FROM approvals
 WHERE workspace_id = $1
   AND (created_at, id) < ($2::timestamptz, $3::text)
   AND (cardinality($4::text[]) = 0 OR status = ANY($4::text[]))
@@ -900,6 +907,7 @@ func (q *Queries) ApprovalList(ctx context.Context, arg ApprovalListParams) ([]A
 			&i.ResultSummary,
 			&i.ResultCode,
 			&i.Executor,
+			&i.ManagedEpoch,
 		); err != nil {
 			return nil, err
 		}
