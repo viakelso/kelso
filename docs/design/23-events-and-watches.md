@@ -535,10 +535,18 @@ the event in the subscriber's queue while the source is healthy.
 - **Polls take from the ceiling, too.** Every poll request also takes a token and a concurrency slot from the
   connection ceiling's limiter (the one calls use, without waiting), so calls and polls together never exceed the
   ceiling's rate, its concurrency or the broker's in-flight cap; a refused poll backs off with reason `poll_budget`.
-- **A starved source says so.** When the poll budget can't serve a source before it would miss its cap (more sources
-  than the share holds, a burst of calls), it reports `source.degraded` with reason `poll_budget` (or
-  `poll_budget_shared` when its connection shares the app's budget) and the latency it will meet, until a poll on
-  time brings it back to `ok`. Owners see the sharing: a watch and its connection's health report carry
+- **A starved source says so, and only then.** When the poll budget can't serve a source before it would miss its cap
+  (more sources than the share holds, a burst of calls), it reports `source.degraded` with reason `poll_budget` (or
+  `poll_budget_shared` when its connection shares the app's budget) and the latency it will meet. The measure is the
+  cap itself: the wait since the last poll plus the poll's own time. A poll that waits past `max_s` or into the 5 s
+  margin still delivers within the cap, and the source stays `ok`; so does one whose working stream delivers while its
+  reconcile poll waits. The source is `ok` again after three polls in a row on time: sources of a full budget take
+  turns at being late, and a state that ended with the first poll on time would change every minute. A poll that can't
+  start for another reason (another poll holds the connection or the limit on parallel polls, batches wait for their
+  acks), or doesn't end, makes the source `source.degraded` with reason `poll_late` when the cap passes, not when the
+  poll runs at last; the same three polls end it. The wait counts from the start of the session at the earliest: no poll
+  runs without one, and a broker that was off is offline, not slow. The broker keeps a source's state and its count of
+  polls on time with the source, so after a restart it announces what it last knew, not `ok`. Owners see the sharing: a watch and its connection's health report carry
   `budget_shared_connections` (how many connections share the budget), and sources slowed by a shared budget raise
   the health issue `watch_budget_shared` (a warning: it lasts until watches change; fix `loosen_watches`).
 - **Jitter.** Every next-poll time gets ±10 % jitter so sources of one connection don't fire together.
@@ -604,7 +612,7 @@ Streams need an app-level credential at some services. The manifest declares it 
 - **Sources don't block each other.** Each source of a socket has its own queue of 64 messages. A message that finds
   its source's queue full is dropped and the source's next batch reports a gap.
 - **Reasons** a source reports (`SourceStatus.reason`): `retry_after`, `backoff`, `poll_budget`, `poll_budget_shared`,
-  `unauthorized`, `forbidden`, `ceiling_denied`, `stream_url_outside_fence`, `stream_account_in_use`,
+  `poll_late`, `unauthorized`, `forbidden`, `ceiling_denied`, `stream_url_outside_fence`, `stream_account_in_use`,
   `bot_token_in_use`, `stream_unavailable` (a kind read only by a stream whose stream can't run, for example because
   its credential slot is empty), `stream_shared` and `stream_down` (below).
 - **Kinds only a stream carries** (cursor `stream`; lint `watch_cursor_stream`). Slack has no listing of what changed:

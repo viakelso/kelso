@@ -45,10 +45,11 @@ const (
 	metaSource  = "watch/src/"
 	metaCursor  = "watch/cur/"
 	metaSeen    = "watch/seen/"
-	metaGap     = "watch/gap/"  // set while a rejected batch's gap hasn't reached the gateway in a later batch
-	metaBorn    = "watch/born/" // the unix second a source was created, on the watch clock (8 bytes, big-endian)
-	metaSum     = "watch/sum/"  // a source's open and unsent poll summaries (PollSummaries)
-	metaSumIdx  = "watch/sumix" // the ids with a metaSum entry
+	metaGap     = "watch/gap/"   // set while a rejected batch's gap hasn't reached the gateway in a later batch
+	metaBorn    = "watch/born/"  // the unix second a source was created, on the watch clock (8 bytes, big-endian)
+	metaState   = "watch/state/" // the state a source's polls gave it (PollState, JSON), unless it is ok
+	metaSum     = "watch/sum/"   // a source's open and unsent poll summaries (PollSummaries)
+	metaSumIdx  = "watch/sumix"  // the ids with a metaSum entry
 	maxSeenSize = 4 << 20
 )
 
@@ -495,6 +496,61 @@ func (s *Sources) StorePrimed(st *store.Store, id string, cursor, seen []byte) e
 	})
 }
 
+// PollState is the state a source's polls gave it, as the store keeps it across a restart. The stream host's report on
+// the source's stream isn't in it: that is made anew when the stream connects or fails to.
+type PollState struct {
+	State     string `json:"state"`
+	Reason    string `json:"reason,omitempty"`
+	ExpectedS uint32 `json:"expected_s,omitempty"`
+	OnTime    int    `json:"on_time,omitempty"` // polls on time in a row, while they decide the state (onTimePolls)
+}
+
+// PollStates returns the stored state of every source whose polls left it degraded or failing. One that can't be read is
+// left out: the source starts as ok, and its next poll says what it is.
+func (s *Sources) PollStates(st *store.Store) (map[string]PollState, error) {
+	out := map[string]PollState{}
+	err := st.View(func(tx *store.Tx) error {
+		ids, err := index(tx)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			var p PollState
+			if b := tx.Meta(metaState + id); len(b) > 0 && json.Unmarshal(b, &p) == nil &&
+				(p.State == StateDegraded || p.State == StateFailing) {
+				out[id] = p
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+// KeepPollStates stores the states of sources in one transaction; ok deletes a source's. A source that was removed
+// meanwhile is left alone.
+func (s *Sources) KeepPollStates(st *store.Store, states map[string]PollState) error {
+	return st.Update(func(tx *store.Tx) error {
+		for id, p := range states {
+			if _, ok, err := getSource(tx, id); err != nil {
+				return err
+			} else if !ok {
+				continue
+			}
+			var b []byte
+			if p.State != StateOK {
+				var err error
+				if b, err = json.Marshal(p); err != nil {
+					return err
+				}
+			}
+			if err := tx.PutMeta(metaState+id, b); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // LoadSummaries returns every source's saved poll summary state (PollSummaries), removed sources' included.
 func (s *Sources) LoadSummaries(st *store.Store) (map[string][]byte, error) {
 	out := map[string][]byte{}
@@ -555,7 +611,7 @@ func sumIndex(tx *store.Tx) ([]string, error) {
 
 // drop deletes a source's record and cursor state (not its poll summaries, which still go out).
 func drop(tx *store.Tx, id string) error {
-	for _, k := range []string{metaSource, metaCursor, metaSeen, metaGap, metaBorn} {
+	for _, k := range []string{metaSource, metaCursor, metaSeen, metaGap, metaBorn, metaState} {
 		if err := tx.PutMeta(k+id, nil); err != nil {
 			return err
 		}

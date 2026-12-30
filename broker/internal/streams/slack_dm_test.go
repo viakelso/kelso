@@ -200,8 +200,8 @@ func TestSlackDMRoutedByAuthorization(t *testing.T) {
 	// Every source's first poll ran at once, and what the user and peer connections' own budgets spent before
 	// they joined the app's was carried into it: the shared budget starts short. With the socket up the sources
 	// poll only every reconcile_s, so a minute refills it, as Slack's limit would. The waits until then are
-	// reported (poll_budget_shared); none after.
-	h.advanceSettled(h.env.Slack.Script, time.Minute, 5*time.Second)
+	// reported (poll_budget_shared), until three polls in a row were on time; none after.
+	h.advanceSettled(h.env.Slack.Script, 3*time.Minute, 5*time.Second)
 	_, sts := h.gw.received()
 	reported := len(sts)
 	only := func(text string, want ...string) {
@@ -312,9 +312,7 @@ func TestSlackDMSharedBudgetReported(t *testing.T) {
 	h.streamGap(dmU)
 	h.streamGap(dmP)
 	s := h.env.Slack.Script
-	h.advanceSettled(s, time.Minute, 5*time.Second) // the start-up polls' cost refills (TestSlackDMRoutedByAuthorization)
-	_, sts := h.gw.received()
-	before := len(sts)
+	h.advanceSettled(s, 3*time.Minute, 5*time.Second) // the start-up polls' cost refills (TestSlackDMRoutedByAuthorization)
 
 	// A group DM of both users reaches each source once over the stream and once by its poll, the other then
 	// polled at its cadence until the socket drops: both fan-outs poll at the chat cap.
@@ -323,23 +321,27 @@ func TestSlackDMSharedBudgetReported(t *testing.T) {
 	h.env.Slack.SetNamedFirst(fakes.SlackPeerID)
 	h.sendSlack(both, "group DM, peer named", fakes.SlackOutsiderID)
 	h.waitFor("the peer's streamed group DM", latency, func() bool { return h.streamedHave(dmP, "group DM, peer named") })
-	var waited *brokerv1.SourceStatus
-	for t0 := s.Clock().Now(); waited == nil && s.Clock().Now().Sub(t0) < 3*time.Minute; {
+	// Both are past their caps for good, and say so throughout: the state doesn't turn with their polls.
+	for range 36 {
 		h.advanceSettled(s, 5*time.Second, time.Second)
-		_, sts := h.gw.received()
-		for _, st := range sts[before:] {
-			if (st.GetSourceId() == dmU || st.GetSourceId() == dmP) && st.GetState() == watch.StateDegraded {
-				waited = st
+		for _, src := range []string{dmU, dmP} {
+			if st, _ := h.sch.Status(src); st.State != watch.StateDegraded || st.Reason != watch.ReasonPollBudgetShared {
+				t.Fatalf("%s: %q %q, want degraded %s", src, st.State, st.Reason, watch.ReasonPollBudgetShared)
 			}
 		}
 	}
-	switch {
-	case waited == nil:
-		t.Fatal("two DM fan-outs at the chat cap fit the app's budget: no wait reported")
-	case waited.GetReason() != watch.ReasonPollBudgetShared:
-		t.Errorf("reason %q, want %q", waited.GetReason(), watch.ReasonPollBudgetShared)
-	case waited.GetExpectedLatencyS() <= 30:
-		t.Errorf("the wait reported a latency of %d s, within the 30 s cap", waited.GetExpectedLatencyS())
+	_, sts := h.gw.received()
+	for _, src := range []string{dmU, dmP} {
+		var last *brokerv1.SourceStatus
+		for _, st := range sts {
+			if st.GetSourceId() == src {
+				last = st
+			}
+		}
+		if last.GetState() != watch.StateDegraded || last.GetReason() != watch.ReasonPollBudgetShared ||
+			last.GetExpectedLatencyS() <= 30 {
+			t.Errorf("the gateway last heard %v, want degraded %s past the 30 s cap", last, watch.ReasonPollBudgetShared)
+		}
 	}
 
 	shares := h.gw.budgetShares()

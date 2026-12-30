@@ -67,6 +67,15 @@ const (
 	ReasonPollBudgetShared = "poll_budget_shared"
 )
 
+// ReasonPollLate is reported by a source past its cap because a poll can't start or end: another poll holds its
+// connection or the limit on parallel polls, its batches wait for acks, or its own poll takes that long.
+const ReasonPollLate = "poll_late"
+
+// onTimePolls is how many polls in a row must start within the cap before a source degraded for a late poll is ok
+// again. Sources of a full budget take turns, so one of them may be late and on time by turns: clearing the state at the
+// first poll on time would turn it with every poll.
+const onTimePolls = 3
+
 // Config configures a PollScheduler.
 type Config struct {
 	State    *state.State // with Sources as its SourceStore
@@ -165,9 +174,14 @@ type source struct {
 	interval  time.Duration
 	due       time.Time
 	lastStart time.Time
-	durs      []time.Duration // recent poll durations, newest last
-	failures  int
-	streamUp  bool
+	// from is when the wait for the next poll began, which missesCap measures: the last poll's start, or since then the
+	// source's creation, the session's start (no poll runs without one) or the end of the stream that delivered.
+	from     time.Time
+	durs     []time.Duration // recent poll durations, newest last
+	failures int
+	onTime   int // polls in a row that started within the cap (missesCap)
+	streamUp bool
+	asked    bool // the service's own poll interval set due (pollInterval)
 	// streamState and streamReason are what the stream host reports for the source's stream (StreamStatus): while
 	// set, they stand in for an "ok" of the polls (a stream that can't run is visible even while polls work).
 	streamState, streamReason string
@@ -177,6 +191,10 @@ type source struct {
 
 	// last is the source's last poll as logPoll saw it (Sources).
 	last PollView
+
+	// polls is the state the polls alone give the source, without the stream host's; kept is what the store holds of it
+	// (keepStates).
+	polls, kept PollState
 
 	state, reason string
 	expected      time.Duration
@@ -229,9 +247,18 @@ func NewScheduler(c Config) (*PollScheduler, error) {
 	if err != nil {
 		return nil, err
 	}
+	states, err := c.Sources.PollStates(st)
+	if err != nil {
+		return nil, err
+	}
 	now := c.Clock.Now()
 	for _, r := range recs {
-		s.srcs[r.ID] = newSource(r, now)
+		src := newSource(r, now)
+		if k, ok := states[r.ID]; ok {
+			src.polls, src.kept, src.onTime = k, k, k.OnTime
+			src.state, src.reason, src.expected = k.State, k.Reason, time.Duration(k.ExpectedS)*time.Second
+		}
+		s.srcs[r.ID] = src
 	}
 	c.Sources.OnChange(s.Sources)
 	return s, nil
@@ -240,7 +267,7 @@ func NewScheduler(c Config) (*PollScheduler, error) {
 var _ Scheduler = (*PollScheduler)(nil)
 
 func newSource(r brokerlocal.SourceRecord, now time.Time) *source {
-	src := &source{rec: r, due: now, interval: time.Duration(r.Cadence.MinS) * time.Second, state: StateOK,
+	src := &source{rec: r, due: now, from: now, polls: PollState{State: StateOK}, kept: PollState{State: StateOK}, interval: time.Duration(r.Cadence.MinS) * time.Second, state: StateOK,
 		batches: map[uint64][]pollspec.Item{}}
 	src.sent.state = StateOK // a new source is "ok" until it says otherwise
 	return src
@@ -270,6 +297,7 @@ func (s *PollScheduler) Run(ctx context.Context) error {
 	for {
 		next := s.dispatch(ctx)
 		s.shareTick()
+		s.keepStates() // before statusTick: a state the gateway has heard is still there after a restart
 		for _, t := range []time.Time{s.em.Resend(), s.sum.Tick(), s.statusTick()} {
 			if !t.IsZero() && (next.IsZero() || t.Before(next)) {
 				next = t
@@ -337,6 +365,9 @@ func (s *PollScheduler) dispatch(ctx context.Context) time.Time {
 			continue // polls pause while the tunnel is down; Connected wakes the loop
 		}
 		if s.hosted(src) {
+			if src.polls.State != StateOK {
+				s.setState(src, StateOK, "", 0) // kept from when polls read the kind: none will clear it now
+			}
 			continue // the stream host alone reads it (a long-poll stream); never polled here
 		}
 		if src.due.After(now) {
@@ -345,21 +376,33 @@ func (s *PollScheduler) dispatch(ctx context.Context) time.Time {
 		}
 		if s.busy[src.rec.Con] || s.inflight >= s.c.MaxConcurrent || s.em.Unacked(src.rec.ID) >= watchwire.MaxUnacked ||
 			(src.windowOne && s.em.Unacked(src.rec.ID) > 0) {
-			continue // woken when the poll in flight ends or a batch is committed
+			// Woken when the poll in flight ends or a batch is committed, or to say that this one is late.
+			if missesCap(src, now) {
+				s.late(src, now)
+			} else if end, ok := deadline(src); ok {
+				later(end.Add(time.Millisecond))
+			}
+			continue
 		}
 		ok, wait := s.reserve(src, now)
 		if !ok {
 			at := now.Add(wait)
 			later(at)
 			// A missed cap is visible, never silent (23 Cadence, budgets and backoff).
-			if last := src.lastStart; !last.IsZero() && at.After(last.Add(maxInterval(src))) {
-				s.setState(src, StateDegraded, s.budgetReason(src.rec.Con), at.Sub(last)+latency.Margin)
+			if missesCap(src, at) {
+				src.onTime = 0
+				s.setState(src, StateDegraded, s.budgetReason(src.rec.Con), at.Sub(src.from)+latency.Margin)
 			}
 			continue
 		}
 		s.busy[src.rec.Con] = true
 		s.inflight++
-		src.lastStart = now
+		if missesCap(src, now) {
+			s.late(src, now)
+		} else if src.from.Equal(src.lastStart) { // measured from a poll: the first one of a session shows nothing
+			src.onTime++
+		}
+		src.lastStart, src.from = now, now
 		src.again = false
 		s.polls.Add(1)
 		go s.poll(ctx, src)
@@ -885,13 +928,67 @@ func (s *PollScheduler) committed(id string, seq uint64) {
 // maxInterval is the longest interval that keeps a source within its cap: cap − the recent poll duration − the
 // margin, and never above max_s.
 func maxInterval(src *source) time.Duration {
+	m := latency.MaxInterval(time.Duration(src.rec.CapS)*time.Second, recentDuration(src))
+	m = min(m, time.Duration(src.rec.Cadence.MaxS)*time.Second)
+	return max(m, time.Second)
+}
+
+// recentDuration is the longest of a source's recent polls.
+func recentDuration(src *source) time.Duration {
 	var d time.Duration
 	for _, x := range src.durs {
 		d = max(d, x)
 	}
-	m := latency.MaxInterval(time.Duration(src.rec.CapS)*time.Second, d)
-	m = min(m, time.Duration(src.rec.Cadence.MaxS)*time.Second)
-	return max(m, time.Second)
+	return d
+}
+
+// missesCap reports whether a poll of src that starts at at comes too late for its cap (deadline). It is not maxInterval, the interval the scheduler aims for, which also
+// keeps within max_s and leaves latency.Margin free: a poll that waits past that still delivers within the cap.
+func missesCap(src *source, at time.Time) bool {
+	end, ok := deadline(src)
+	return ok && at.After(end)
+}
+
+// deadline is the latest start of src's next poll that keeps the cap: a change made right after the last poll started
+// is read within it. The reconcile poll of a source whose stream is up is due later than that by design and has none
+// (false): the stream delivers meanwhile. Nor is the interval the service asked for lateness, only what comes on top.
+func deadline(src *source) (time.Time, bool) {
+	end := src.from.Add(time.Duration(src.rec.CapS)*time.Second - recentDuration(src))
+	if src.due.After(end) {
+		if src.streamUp {
+			return time.Time{}, false
+		}
+		if src.asked {
+			end = src.due.Add(latency.Margin)
+		}
+	}
+	return end, true
+}
+
+// late degrades a source whose next poll missed its deadline, and starts its count of polls on time over: a poll that
+// started on time but was held up past the deadline proves nothing. A state its polls already gave it
+// stays: it says why, and the reason doesn't turn between a full budget and the polls that budget delays. Callers hold
+// s.mu.
+func (s *PollScheduler) late(src *source, now time.Time) {
+	src.onTime = 0
+	if src.polls.State == StateOK {
+		s.setState(src, StateDegraded, ReasonPollLate, now.Sub(src.from)+latency.Margin)
+	}
+}
+
+// slowed reports whether a source is degraded because its polls start late, which only polls on time end.
+func slowed(p PollState) bool {
+	return p.State == StateDegraded &&
+		(p.Reason == ReasonPollBudget || p.Reason == ReasonPollBudgetShared || p.Reason == ReasonPollLate)
+}
+
+// pollsOK records that nothing in a source's last poll keeps it past its cap. A source degraded for late polls
+// stays so until onTimePolls polls in a row were on time. Callers hold s.mu.
+func (s *PollScheduler) pollsOK(src *source) {
+	if slowed(src.polls) && src.onTime < onTimePolls {
+		return
+	}
+	s.setState(src, StateOK, "", 0)
 }
 
 func (s *PollScheduler) jitter(d time.Duration) time.Duration {
@@ -932,12 +1029,13 @@ func (s *PollScheduler) schedule(src *source, o outcome, changed bool, now time.
 		src.due = now
 	}
 	src.again = false
+	src.asked = hinted && why == pollInterval
 	// The service's own poll interval (X-Poll-Interval) is not a missed cap: it won't answer sooner, so following
 	// it is the best latency there is (doc 23).
 	if next > maxI && why != pollInterval && (!src.streamUp || o.reconcil <= 0) {
 		s.setState(src, StateDegraded, why, next+src.durs[len(src.durs)-1]+latency.Margin)
 	} else {
-		s.setState(src, StateOK, "", 0)
+		s.pollsOK(src)
 	}
 }
 
@@ -998,6 +1096,7 @@ func (s *PollScheduler) failed(src *source, o outcome, now time.Time) {
 		next, reason = hint, why
 	}
 	src.due = now.Add(next)
+	src.asked = reason == pollInterval
 	if state == StateFailing {
 		s.setState(src, StateFailing, reason, 0)
 		return
@@ -1005,12 +1104,13 @@ func (s *PollScheduler) failed(src *source, o outcome, now time.Time) {
 	if next > maxInterval(src) && reason != pollInterval {
 		s.setState(src, StateDegraded, reason, next+latency.Margin)
 	} else {
-		s.setState(src, StateOK, "", 0)
+		s.pollsOK(src)
 	}
 }
 
 // setState records a source's state; the loop sends it (statusTick). Callers hold s.mu.
 func (s *PollScheduler) setState(src *source, st, reason string, expected time.Duration) {
+	src.polls = PollState{State: st, Reason: reason, ExpectedS: uint32(min(max(expected/time.Second, 0), math.MaxUint32))}
 	if st == StateOK && src.streamState != "" {
 		st, reason, expected = src.streamState, src.streamReason, src.streamExpected
 	}
@@ -1023,6 +1123,41 @@ func (s *PollScheduler) setState(src *source, st, reason string, expected time.D
 		s.poke()
 	}
 	src.state, src.reason, src.expected = st, reason, expected
+}
+
+// keepStates stores the states of the polls that changed (Sources.KeepPollStates), with the count of polls on time while
+// it decides one, so a restart neither announces a source better than it was nor starts its recovery over.
+func (s *PollScheduler) keepStates() {
+	changed := map[string]PollState{}
+	s.mu.Lock()
+	for id, src := range s.srcs {
+		p := src.polls
+		if p.State == StateLapsed {
+			continue // the record's exp says so
+		}
+		if slowed(p) {
+			p.OnTime = min(src.onTime, onTimePolls)
+		}
+		// The expected latency alone moves with every poll; it is stored with the next change.
+		if p.State != src.kept.State || p.Reason != src.kept.Reason || p.OnTime != src.kept.OnTime {
+			changed[id] = p
+		}
+	}
+	s.mu.Unlock()
+	if len(changed) == 0 {
+		return
+	}
+	if err := s.c.Sources.KeepPollStates(s.c.State.Store(), changed); err != nil {
+		s.c.Log.Error("watch: source states not stored", "err", err) // tried again at the next turn of the loop
+		return
+	}
+	s.mu.Lock()
+	for id, p := range changed {
+		if src := s.srcs[id]; src != nil {
+			src.kept = p
+		}
+	}
+	s.mu.Unlock()
 }
 
 // statusTick sends the SourceStatus frames that are due and returns when the next held-back one is.
@@ -1070,7 +1205,9 @@ func (s *PollScheduler) statusTick() time.Time {
 func (s *PollScheduler) Connected(snd Sender) {
 	s.mu.Lock()
 	s.sender = snd
+	now := s.c.Clock.Now()
 	for _, src := range s.srcs {
+		src.from = now                                                     // no poll could run without a session: that wait is not the source's
 		src.sent.state, src.sent.reason, src.sent.at = "", "", time.Time{} // unknown: statusTick sends every state
 	}
 	clear(s.shareSent) // every shared budget is reported again on the new session
@@ -1122,6 +1259,9 @@ func (s *PollScheduler) Sources(changed []brokerlocal.SourceRecord) {
 			if r.Exp > src.rec.Exp && src.state == StateLapsed {
 				src.state, src.reason, src.due = StateOK, "", now
 			}
+			if r.CapS > src.rec.CapS {
+				src.onTime = max(src.onTime, onTimePolls-1) // a looser cap: the next poll shows whether it is met
+			}
 			// Only these fields change (Sources.ApplySource refuses another key): the id, connection, kind and
 			// arguments a running poll reads without s.mu stay as they are.
 			src.rec.V, src.rec.Cadence, src.rec.CapS, src.rec.Exp = r.V, r.Cadence, r.CapS, r.Exp
@@ -1146,7 +1286,8 @@ func (s *PollScheduler) StreamState(id string, up bool) {
 		src.streamUp = up
 		if !up {
 			// The stream went down: poll at the cap from now on, starting no later than one cap interval away.
-			src.due = minTime(src.due, s.c.Clock.Now().Add(maxInterval(src)))
+			src.from = s.c.Clock.Now()
+			src.due = minTime(src.due, src.from.Add(maxInterval(src)))
 		}
 	}
 	s.mu.Unlock()

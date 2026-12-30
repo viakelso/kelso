@@ -380,35 +380,36 @@ func (prober) Probe(context.Context, state.ProbeRequest) (state.Account, error) 
 // harness is a broker without a tunnel: the real store, state, outbound, leak scan and receipt log, with the
 // sample service on loopback, a fake clock, and a scheduler driven by the test.
 type harness struct {
-	t       testing.TB
-	ctx     context.Context
-	cancel  context.CancelFunc
-	clk     *clock.Fake
-	dir     string
-	kr      *localfile.Keyring
-	svc     *service
-	gw      *gateway
-	st      *store.Store
-	state   *state.State
-	srcs    *watch.Sources
-	sch     *watch.PollScheduler
-	rl      *receipts.Log
-	idPub   ed25519.PublicKey
-	signer  cose.Ed25519Signer
-	out     *outbound.Outbound
-	outCfg  outbound.Config
-	ms      *state.Manifests
-	runDone chan struct{}
-	conA    string // sample, token A
-	conB    string // sample, token B, root principals usrB only
-	tokA    string
-	tokB    string
-	tokS    string // the stream slot's canary on conA
-	rnd     func() float64
-	lim     *ceiling.Limiter // the ceiling's limiter, shared with calls, when set
-	groups  *ceiling.Groups  // the rate group budget, shared with calls, when set
-	log     *slog.Logger     // the scheduler's log, when set
-	mail    verify.Mail      // the mail transport, when set
+	t        testing.TB
+	ctx      context.Context
+	cancel   context.CancelFunc
+	clk      *clock.Fake
+	dir      string
+	kr       *localfile.Keyring
+	svc      *service
+	gw       *gateway
+	st       *store.Store
+	state    *state.State
+	srcs     *watch.Sources
+	sch      *watch.PollScheduler
+	rl       *receipts.Log
+	idPub    ed25519.PublicKey
+	signer   cose.Ed25519Signer
+	out      *outbound.Outbound
+	outCfg   outbound.Config
+	ms       *state.Manifests
+	runDone  chan struct{}
+	conA     string // sample, token A
+	conB     string // sample, token B, root principals usrB only
+	tokA     string
+	tokB     string
+	tokS     string // the stream slot's canary on conA
+	rnd      func() float64
+	lim      *ceiling.Limiter // the ceiling's limiter, shared with calls, when set
+	groups   *ceiling.Groups  // the rate group budget, shared with calls, when set
+	log      *slog.Logger     // the scheduler's log, when set
+	mail     verify.Mail      // the mail transport, when set
+	maxPolls int              // polls in flight across connections, when set
 }
 
 type hopt func(*harness)
@@ -549,7 +550,7 @@ func (h *harness) open() {
 func (h *harness) start() {
 	h.t.Helper()
 	cfg := watch.Config{State: h.state, Sources: h.srcs, Outbound: h.out, Scanner: leakscan.Scanner{}, Receipts: h.rl,
-		Clock: h.clk, Rand: h.rnd}
+		Clock: h.clk, Rand: h.rnd, MaxConcurrent: h.maxPolls}
 	if h.lim != nil {
 		cfg.Limiter = h.lim
 	}
