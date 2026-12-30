@@ -506,6 +506,10 @@ func asOAuth(err error) error {
 	var ke *kelso.Error
 	if errors.As(err, &ke) {
 		switch ke.Code {
+		case problem.UserDisabled:
+			// Not invalid_grant: that tells a client to drop a refresh token that works again once the user is enabled.
+			return &core.OAuthError{Code: "unauthorized_client", Description: "The user is disabled.", Status: 400,
+				Problem: problem.UserDisabled, CanPass: problem.CanPass(ke.Code), Err: err}
 		case problem.Unauthenticated, problem.NotFound:
 			return &core.OAuthError{Code: "invalid_grant", Description: ke.Detail, Status: 400, Err: err}
 		case problem.InvalidDPoP:

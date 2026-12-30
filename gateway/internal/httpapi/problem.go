@@ -31,6 +31,7 @@ func problemOf(err error) gen.Problem {
 		p.Detail = nonEmpty(ke.Detail)
 		p.Refusal = nonEmpty(ke.Refusal)
 	}
+	p.CanPass = ke.CanPass()
 	p.Call, p.Approval = nonEmpty(ke.Call), nonEmpty(ke.Approval)
 	p.ReachedService = (*gen.ProblemReachedService)(nonEmpty(string(ke.ReachedService())))
 	if ke.RetryAfter > 0 {
@@ -167,7 +168,8 @@ func (s *Server) oauthError(ctx context.Context, err error) (int, gen.OAuthError
 	if status == 0 {
 		status = http.StatusBadRequest
 	}
-	return status, gen.OAuthError{Error: oe.Code, ErrorDescription: nonEmpty(oe.Description)}, true
+	return status, gen.OAuthError{Error: oe.Code, ErrorDescription: nonEmpty(oe.Description),
+		Code: (*gen.ErrorCode)(nonEmpty(string(oe.Problem))), CanPass: oe.CanPass}, true
 }
 
 // into converts a value to a generated type through JSON, for types whose JSON shapes already agree.

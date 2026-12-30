@@ -8044,7 +8044,7 @@ type Problem struct {
 	Approval *string `json:"approval,omitempty"`
 	Call     *string `json:"call,omitempty"`
 
-	// CanPass user_disabled, and the refusals of a managed workspace (37 Refusals): whether the same request may succeed later as it is. Absent where the problem doesn't say.
+	// CanPass user_disabled, and the refusals of a managed workspace (37 Refusals): whether the same request may succeed later as it is. Absent where the problem doesn't say, as for a call or an approval that ended with user_disabled, which is over.
 	CanPass *bool `json:"can_pass,omitempty"`
 
 	// Choices The candidates of an ambiguity or the allowed alternatives of a refusal. From the gateway, for account_ambiguous, account_unknown, outside_focus and actor_mismatch: the connections of the op's service the token can see that could run the op (visible connections only, so nothing a catalog read wouldn't show). From the CLI, also for its local references, and profile names in ref for profile_ambiguous and profile_not_allowed.

@@ -265,6 +265,27 @@ type syncBuf struct {
 func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
 func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
+// disabledAS refuses a token request as the token service does for a disabled user.
+type disabledAS struct{ core.AuthorizationServer }
+
+func (disabledAS) Token(context.Context, core.WorkspaceID, core.TokenRequest) (core.TokenResult, error) {
+	can := true
+	return core.TokenResult{}, &core.OAuthError{Code: "unauthorized_client", Status: http.StatusBadRequest,
+		Problem: problem.UserDisabled, CanPass: &can}
+}
+
+// The cause of a token refusal stands beside the standard error, which a client that doesn't know it still reads.
+func TestOAuthErrorNamesACauseThatCanPass(t *testing.T) {
+	w := newWorld(t, func(cfg *httpapi.Config) { cfg.AS = disabledAS{cfg.AS} })
+	r := w.do(http.MethodPost, "/oauth2/token", "grant_type=refresh_token&refresh_token=x&client_id=kelso-cli",
+		"Content-Type", "application/x-www-form-urlencoded", client, "cli")
+	var got map[string]any
+	if err := json.Unmarshal(r.body, &got); err != nil || r.code != http.StatusBadRequest || len(got) != 3 ||
+		got["error"] != "unauthorized_client" || got["code"] != "user_disabled" || got["can_pass"] != true {
+		t.Fatalf("%d %s", r.code, r.body)
+	}
+}
+
 func TestOAuthErrorsAreRFC6749(t *testing.T) {
 	w := newWorld(t)
 	r := w.do(http.MethodPost, "/oauth2/token", "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=nope&client_id=kelso-cli",

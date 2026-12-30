@@ -6254,7 +6254,8 @@ components:
           type: boolean
           description: >-
             user_disabled, and the refusals of a managed workspace (37 Refusals): whether the same request may succeed later
-            as it is. Absent where the problem doesn't say.
+            as it is. Absent where the problem doesn't say, as for a call or an approval that ended with user_disabled,
+            which is over.
         history:
           $ref: "#/components/schemas/HistoryId"
           description: >-

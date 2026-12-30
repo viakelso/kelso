@@ -345,6 +345,7 @@ func TestIdempotentHeldCallReturnsItsOutcomeOnceSettled(t *testing.T) {
 		{core.ApprovalFailed, "", http.StatusInternalServerError, problem.Internal},
 		{core.ApprovalDenied, "", http.StatusConflict, problem.ApprovalClosed},
 		{core.ApprovalCancelled, "", http.StatusConflict, problem.ApprovalClosed},
+		{core.ApprovalFailed, string(problem.UserDisabled), http.StatusForbidden, problem.UserDisabled},
 		{core.ApprovalExpired, "", http.StatusGone, problem.ApprovalExpired},
 		{core.ApprovalExecuted, "", http.StatusOK, ""},
 	} {
@@ -358,6 +359,8 @@ func TestIdempotentHeldCallReturnsItsOutcomeOnceSettled(t *testing.T) {
 		case c.code != "":
 			if p := r.problem(); p["code"] != string(c.code) || p["approval"] != held.Approval.Id || p["call"] != deref(held.Call) {
 				t.Errorf("%s: %s", c.approval, r.body)
+			} else if _, says := p["can_pass"]; says { // the approval is over, whatever ended it
+				t.Errorf("%s says it can pass: %s", c.approval, r.body)
 			}
 		case c.status == http.StatusOK:
 			var res gen.CallResult

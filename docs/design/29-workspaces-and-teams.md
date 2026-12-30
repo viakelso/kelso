@@ -627,7 +627,8 @@ Planned:
 | `GET, POST /v1/admin/join-requests`, `POST …/{r}/approve` or `…/deny` | auto-join requests |
 
 Problem codes: `workspace_mismatch` (403), `workspace_unknown` (404, also for a workspace the account isn't in, so
-membership isn't disclosed), `last_owner` (409), `membership_inconsistent` (403, logged). Planned:
+membership isn't disclosed), `last_owner` (409), `membership_inconsistent` (403, logged),
+`user_disabled` (403, passes once the user is enabled again; [05](05-identity-and-tokens.md)). Planned:
 `workspace_required` (400), `sso_required` (403, with the providers to use), `link_confirmation_required` (403) and
 the CLI's `profile_workspace_changed`.
 

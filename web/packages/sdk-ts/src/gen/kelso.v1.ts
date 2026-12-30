@@ -4066,7 +4066,7 @@ export interface components {
             reached_service?: "no" | "unknown";
             /** @description Seconds. */
             retry_after?: number | null;
-            /** @description user_disabled, and the refusals of a managed workspace (37 Refusals): whether the same request may succeed later as it is. Absent where the problem doesn't say. */
+            /** @description user_disabled, and the refusals of a managed workspace (37 Refusals): whether the same request may succeed later as it is. Absent where the problem doesn't say, as for a call or an approval that ended with user_disabled, which is over. */
             can_pass?: boolean;
             /** @description workspace_deleted, workspace_unknown and user_unknown for a managing app, and not_found of getManagedOutcome: the history the answer was read from. Conclude nothing when it is missing there. */
             history?: components["schemas"]["HistoryId"];

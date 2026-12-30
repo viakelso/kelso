@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"viakelso.com/kelso/api/problem"
 )
 
 // This file adds the token service's REST-facing ports: AuthorizationServer and TokenAdmin, both implemented by
@@ -67,9 +69,11 @@ type AuthorizationServer interface {
 type OAuthError struct {
 	Code        string // e.g. invalid_request, invalid_grant, authorization_pending, use_dpop_nonce
 	Description string
-	Status      int    // HTTP status: 400 (use_dpop_nonce too, RFC 9449 §8), or 401 for invalid_client and invalid_dpop_proof
-	DPoPNonce   string // a fresh nonce to send as DPoP-Nonce, when the error asks for one
-	Err         error  // internal cause; logged, never sent
+	Status      int          // HTTP status: 400 (use_dpop_nonce too, RFC 9449 §8), or 401 for invalid_client and invalid_dpop_proof
+	DPoPNonce   string       // a fresh nonce to send as DPoP-Nonce, when the error asks for one
+	Problem     problem.Code // the cause's stable code, beside the standard one; "" when there is none
+	CanPass     *bool        // with Problem: whether the same request may succeed later as it is
+	Err         error        // internal cause; logged, never sent
 }
 
 // Error renders the code and description only.

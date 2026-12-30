@@ -2,6 +2,7 @@ package tokens
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -115,7 +116,9 @@ func (s *Service) graceRetry(ctx context.Context, wsp ids.WorkspaceID, req core.
 			return nil
 		}
 		l, err := s.loadLineage(ctx, q, wsp, family)
-		if err != nil {
+		// A disabled user's client gets its answer too: with only the old refresh token it would be taken for reuse once
+		// they are enabled. The tokens in it are refused until then.
+		if err != nil && !errors.Is(err, errUserDisabled) {
 			return nil
 		}
 		leaf := l.leaf()

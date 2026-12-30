@@ -229,6 +229,16 @@ func TestEveryCodeHasALine(t *testing.T) {
 			}
 		}
 	}
+	// Only a refused token can pass later; a call or an approval that ended with the same code is over.
+	if p := problemOf(kelso.New(problem.UserDisabled, "")); p.CanPass == nil || !*p.CanPass {
+		t.Errorf("a disabled user's token: can_pass %v", p.CanPass)
+	}
+	for _, e := range []kelso.Error{{Call: "call_x"}, {Approval: "apr_x"}} {
+		e.Code = problem.UserDisabled
+		if p := problemOf(&e); p.CanPass != nil {
+			t.Errorf("%+v says it can pass", e)
+		}
+	}
 	secret := canary.New("cause")
 	p := problemOf(kelso.Wrap(problem.Internal, &json.SyntaxError{}, secret))
 	b, _ := json.Marshal(p)
