@@ -532,7 +532,12 @@ func TestEndsWhenTheDaemonIsKilled(t *testing.T) {
 	}
 	at := time.Now()
 	r.ended(at.Add(lease), "")
-	t.Logf("all gone %v after the daemon was killed", time.Since(at).Round(time.Millisecond))
+	took := time.Since(at).Round(time.Millisecond)
+	t.Logf("all gone %v after the daemon was killed", took)
+	// Far more than Docker needs to clean up, and far less than what is left of the lease.
+	if took > lease/3 {
+		t.Errorf("the end waited for the deadline: %v", took)
+	}
 }
 
 // page is a page of a browser, driven over CDP.
@@ -862,7 +867,7 @@ func TestViewers(t *testing.T) {
 }
 
 // Bob is ended while his picture is still connecting. Neko forgets such a connection without closing it, so whoever
-// stands in front of it has to close it. This says what Neko does alone.
+// stands in front of it has to close it.
 func TestEndedWhileConnecting(t *testing.T) {
 	r := start(t)
 	n := r.neko()
@@ -884,12 +889,15 @@ func TestEndedWhileConnecting(t *testing.T) {
 	r.until(10*time.Second, "bob's signals are closed", func() bool { return p.look("bob").Signals == 3 })
 	close(held)
 	r.until(30*time.Second, "ann sees", func() bool { return p.look("ann").Frames > 0 })
-	time.Sleep(8 * time.Second)
-	l := p.look("bob")
+	// Picture and sound have to be running, or closing the connection below would show nothing. When this fails with a
+	// newer Neko, it may close such a connection itself by now.
+	var l look
+	r.until(30*time.Second, "Neko alone shows bob the picture although he was ended", func() bool {
+		before := l
+		l = p.look("bob")
+		return before.Frames > 0 && l.Frames > before.Frames && before.Sound > 0 && l.Sound > before.Sound
+	})
 	t.Logf("ended while connecting, bob then has: %+v", l)
-	if l.Frames > 0 {
-		t.Log("FINDING: Neko alone shows the picture to a viewer who was ended while connecting")
-	}
 	closed := n.end(l.Name)
 	time.Sleep(time.Second)
 	before, ann := p.look("bob"), p.look("ann")
