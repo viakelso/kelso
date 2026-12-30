@@ -486,7 +486,7 @@ func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (cor
 		if err != nil {
 			return err
 		}
-		p.TokenExpiresAt, p.ManagedEpoch = time.Unix(c.Exp, 0), st.Epoch
+		p.TokenExpiresAt, p.ManagedEpoch, p.ManagedNarrowings = time.Unix(c.Exp, 0), st.Epoch, st.Narrowings
 		// The token's scope can be narrower than the family's (refresh with a narrower scope), never wider.
 		p.Scopes = intersectScopes(p.Scopes, strings.Fields(c.Scope))
 		// ip_allow: an unknown address never passes a restricted family.
@@ -552,7 +552,7 @@ func (s *Service) Current(ctx context.Context, p core.Principal) (core.Principal
 		}
 		now, err = s.principalOf(ctx, q, l)
 		now.Scopes, now.TokenExpiresAt = intersectScopes(now.Scopes, p.Scopes), p.TokenExpiresAt
-		now.ManagedEpoch = st.Epoch
+		now.ManagedEpoch, now.ManagedNarrowings = st.Epoch, st.Narrowings
 		return err
 	})
 	if err != nil {
@@ -623,7 +623,7 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		if err != nil {
 			return err
 		}
-		p.ManagedEpoch = st.Epoch
+		p.ManagedEpoch, p.ManagedNarrowings = st.Epoch, st.Narrowings
 		if !ConnectionAllowed(p.Constraints, d.Connection.ID, d.Connection.Label) {
 			return kelso.New(problem.PolicyDenied, "constraints: connection")
 		}

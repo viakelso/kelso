@@ -141,6 +141,8 @@ type Principal struct {
 	// ManagedEpoch counts the stops of the workspace and its managing app when the principal was checked (Standing.Epoch).
 	// What waits keeps it, and is refused once it has grown.
 	ManagedEpoch int64 `json:"-"`
+	// ManagedNarrowings counts what was taken out of the app's ceiling by then (Standing.Narrowings).
+	ManagedNarrowings int64 `json:"-"`
 	// WebSessionExpiresAt, WebSessionIdle and WebSessionIdleExpiresAt are a web session's absolute expiry, idle timeout
 	// and current idle expiry (GET /v1/me shows them, so a reloaded page or a second tab knows when the session ends).
 	WebSessionExpiresAt     time.Time     `json:"-"`

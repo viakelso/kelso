@@ -10,6 +10,10 @@ ALTER TABLE token_families ADD COLUMN managed_kid text CHECK (managed_kid IS NUL
 -- workspace no app runs. It never matches again after a stop, whether or not a start followed.
 ALTER TABLE approvals ADD COLUMN managed_epoch bigint NOT NULL DEFAULT 0 CHECK (managed_epoch >= 0);
 
+-- The app's narrowings when the approval was asked for (managing_apps.narrowings): one from before the latest ends, also when
+-- the ceiling was widened again.
+ALTER TABLE approvals ADD COLUMN managed_narrowings bigint NOT NULL DEFAULT 0 CHECK (managed_narrowings >= 0);
+
 -- The workspace's own word on who runs it. The live check takes a workspace as managed only when this and
 -- managed_workspaces name the same app, and as ordinary only when neither names one: a row lost on one side opens nothing.
 CREATE TABLE workspace_manager (
@@ -46,12 +50,13 @@ END
 $$;
 -- +goose StatementEnd
 
--- A row outlives its workspace, so that "deleted" can still be said. Both the app and the operator can suspend, and each
+-- A row outlives its workspace, so that "deleted" can still be said, but not external_id: it is the app's own name for a
+-- customer, who may be a person. Both the app and the operator can suspend, and each
 -- lifts only its own. stops grows with each suspension and deletion and never goes back, as managing_apps.stops does.
 CREATE TABLE managed_workspaces (
   workspace_id          text        NOT NULL CHECK (workspace_id LIKE 'wsp\_%'),
   app_id                text        NOT NULL REFERENCES managing_apps (id),
-  external_id           text        NOT NULL,
+  external_id           text,
   state                 text        NOT NULL CHECK (state IN ('creating', 'active', 'deleting', 'deleted')),
   suspended_by_app      boolean     NOT NULL DEFAULT false,
   suspended_by_operator boolean     NOT NULL DEFAULT false,
@@ -61,6 +66,7 @@ CREATE TABLE managed_workspaces (
   created_at            timestamptz NOT NULL,
   changed_at            timestamptz NOT NULL,
   PRIMARY KEY (workspace_id),
+  CHECK ((external_id IS NULL) = (state = 'deleted')),
   CHECK ((deleted_by IS NOT NULL) = (state IN ('deleting', 'deleted'))),
   CHECK (restorable_until IS NULL OR state = 'deleting')
 );

@@ -180,8 +180,7 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		}
 	}
 	var m minted
-	st := s.standing(ctx, wsp)
-	err = s.withRefreshIDs(ctx, wsp, func(q *store.Queries, fresh *refreshIDs) error {
+	st, err := s.withLiveRefreshIDs(ctx, wsp, func(q *store.Queries, st core.Standing, fresh *refreshIDs) error {
 		l, err := s.loadLineage(ctx, q, wsp, subj.Kelso.Fam, st)
 		refused := late(err) // answered below, once the caller has proven who it is
 		if err != nil && refused == nil {
@@ -359,8 +358,7 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		return core.TokenResult{}, oauthErr("invalid_dpop_proof", "the proof must be signed with the subject token's key")
 	}
 	var m minted
-	st := s.standing(ctx, wsp)
-	err = s.withRefreshIDs(ctx, wsp, func(q *store.Queries, fresh *refreshIDs) error {
+	st, err := s.withLiveRefreshIDs(ctx, wsp, func(q *store.Queries, st core.Standing, fresh *refreshIDs) error {
 		l, err := s.loadLineage(ctx, q, wsp, subj.Kelso.Fam, st)
 		refused := late(err) // answered below, once the caller has proven who it is
 		if err != nil && refused == nil {

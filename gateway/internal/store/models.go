@@ -101,46 +101,47 @@ type AppConsent struct {
 }
 
 type Approval struct {
-	WorkspaceID   string
-	ID            string
-	CallID        string
-	RequesterLeaf string
-	RequesterRoot string
-	Chain         []string
-	ChainHash     []byte
-	FamilyID      string
-	SessionID     *string
-	ConnectionID  *string
-	Op            string
-	Tier          string
-	Action        string
-	Dh            []byte
-	Rh            []byte
-	Bind          json.RawMessage
-	Bh            json.RawMessage
-	N             int32
-	Effects       []string
-	Critical      bool
-	Summary       string
-	Preview       json.RawMessage
-	Context       json.RawMessage
-	InputEnc      []byte
-	InputWdek     []byte
-	InputKref     *string
-	Rules         []string
-	PolicyVersion []byte
-	Approvers     json.RawMessage
-	Quorum        int32
-	Status        string
-	BrokerID      *string
-	CreatedAt     time.Time
-	ExpiresAt     time.Time
-	DecidedAt     *time.Time
-	ExecutedAt    *time.Time
-	ResultSummary *string
-	ResultCode    *string
-	Executor      *string
-	ManagedEpoch  int64
+	WorkspaceID       string
+	ID                string
+	CallID            string
+	RequesterLeaf     string
+	RequesterRoot     string
+	Chain             []string
+	ChainHash         []byte
+	FamilyID          string
+	SessionID         *string
+	ConnectionID      *string
+	Op                string
+	Tier              string
+	Action            string
+	Dh                []byte
+	Rh                []byte
+	Bind              json.RawMessage
+	Bh                json.RawMessage
+	N                 int32
+	Effects           []string
+	Critical          bool
+	Summary           string
+	Preview           json.RawMessage
+	Context           json.RawMessage
+	InputEnc          []byte
+	InputWdek         []byte
+	InputKref         *string
+	Rules             []string
+	PolicyVersion     []byte
+	Approvers         json.RawMessage
+	Quorum            int32
+	Status            string
+	BrokerID          *string
+	CreatedAt         time.Time
+	ExpiresAt         time.Time
+	DecidedAt         *time.Time
+	ExecutedAt        *time.Time
+	ResultSummary     *string
+	ResultCode        *string
+	Executor          *string
+	ManagedEpoch      int64
+	ManagedNarrowings int64
 }
 
 type ApprovalDecision struct {
@@ -838,7 +839,7 @@ type KeyRewrapJob struct {
 type ManagedWorkspace struct {
 	WorkspaceID         string
 	AppID               string
-	ExternalID          string
+	ExternalID          *string
 	State               string
 	SuspendedByApp      bool
 	SuspendedByOperator bool

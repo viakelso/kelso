@@ -281,6 +281,7 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 			InputEnc: ct, InputWdek: w.DEK, InputKref: &kref, Rules: nonNil(h.Decision.Rules),
 			PolicyVersion: h.Decision.PolicyVersion[:], Approvers: specJ, Quorum: int32(quorum), //nolint:gosec // 1..100
 			Now: now, ExpiresAt: now.Add(expiry(h.Decision.ExpiresIn)), ManagedEpoch: d.Principal.ManagedEpoch,
+			ManagedNarrowings: d.Principal.ManagedNarrowings,
 		})
 		if err != nil {
 			return internal("insert", err)

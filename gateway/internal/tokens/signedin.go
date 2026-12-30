@@ -452,8 +452,7 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 		}
 	}
 	var out core.AgentLogin
-	st := s.standing(ctx, p.Workspace)
-	err := s.withRefreshIDs(ctx, p.Workspace, func(q *store.Queries, fresh *refreshIDs) error {
+	_, err := s.withLiveRefreshIDs(ctx, p.Workspace, func(q *store.Queries, st core.Standing, fresh *refreshIDs) error {
 		a, err := q.GetAgent(ctx, string(p.Workspace), string(agent))
 		if err != nil {
 			if store.IsNotFound(err) {

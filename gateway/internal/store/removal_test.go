@@ -66,7 +66,7 @@ var identityRemoval = map[string]string{
 	"credential_locators": "go",
 	"gateway_leases":      "stay: of no workspace",
 	"instance":            "stay: of the install; its own workspace can't be deleted",
-	"managed_workspaces":  "stay, as deleted: the managing app is still told so",
+	"managed_workspaces":  "stay, as deleted and without external_id: the managing app is still told so",
 	"managing_app_keys":   "stay: of the managing app",
 	"managing_apps":       "stay: of the operator",
 	"memberships":         "go",

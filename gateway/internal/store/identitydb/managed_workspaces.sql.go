@@ -33,6 +33,7 @@ SELECT kelso_history()::text AS history,
        coalesce(w.deleted_by, '')::text AS deleted_by,
        w.restorable_until,
        (coalesce(a.stops, 0) + coalesce(w.stops, 0))::bigint AS epoch,
+       coalesce(a.narrowings, 0)::bigint AS narrowings,
        ARRAY(SELECT k.kid FROM managing_app_keys k
              WHERE k.app_id = w.app_id AND k.key_set = 'act' AND k.retired_at IS NULL ORDER BY k.kid)::text[] AS act_kids
 FROM (SELECT $1::text AS id) asked
@@ -50,6 +51,7 @@ type GetManagedStandingRow struct {
 	DeletedBy           string
 	RestorableUntil     *time.Time
 	Epoch               int64
+	Narrowings          int64
 	ActKids             []string
 }
 
@@ -69,6 +71,7 @@ func (q *Queries) GetManagedStanding(ctx context.Context, workspaceID string) (G
 		&i.DeletedBy,
 		&i.RestorableUntil,
 		&i.Epoch,
+		&i.Narrowings,
 		&i.ActKids,
 	)
 	return i, err

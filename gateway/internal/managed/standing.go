@@ -81,13 +81,13 @@ func (s *Standings) Standing(ctx context.Context, wsp core.WorkspaceID) core.Sta
 	ctx, cancel := context.WithTimeout(ctx, standingTimeout)
 	defer cancel()
 	var r identitydb.GetManagedStandingRow
-	if err := s.idn.WithIdentity(ctx, func(q *identitydb.Queries) (err error) {
+	if err := s.idn.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) (err error) {
 		r, err = q.GetManagedStanding(ctx, string(wsp))
 		return err
 	}); err != nil {
 		return core.Standing{Refusal: core.CheckUnavailable(err)}
 	}
-	out := core.Standing{App: core.AppID(r.AppID), Epoch: r.Epoch, ActKids: r.ActKids, History: r.History}
+	out := core.Standing{App: core.AppID(r.AppID), Epoch: r.Epoch, Narrowings: r.Narrowings, ActKids: r.ActKids, History: r.History}
 	switch {
 	case r.AppID == "":
 		return core.Standing{}

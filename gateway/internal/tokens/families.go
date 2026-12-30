@@ -176,9 +176,23 @@ func (r *refreshIDs) take(expires time.Time) (string, error) {
 // fn runs more than once: what it does outside the transaction must stand a repetition, and what can refuse the grant
 // comes before the id.
 func (s *Service) withRefreshIDs(ctx context.Context, wsp ids.WorkspaceID, fn func(q *store.Queries, r *refreshIDs) error) error {
+	return s.refreshRounds(ctx, wsp, func() {}, fn)
+}
+
+// withLiveRefreshIDs is withRefreshIDs for a grant that asks the live check. Each round gets a standing of its own: a stop may
+// have come while the locator was written. It returns the last one.
+func (s *Service) withLiveRefreshIDs(ctx context.Context, wsp ids.WorkspaceID,
+	fn func(q *store.Queries, st core.Standing, r *refreshIDs) error) (st core.Standing, err error) {
+	err = s.refreshRounds(ctx, wsp, func() { st = s.standing(ctx, wsp) },
+		func(q *store.Queries, r *refreshIDs) error { return fn(q, st, r) })
+	return st, err
+}
+
+func (s *Service) refreshRounds(ctx context.Context, wsp ids.WorkspaceID, before func(), fn func(q *store.Queries, r *refreshIDs) error) error {
 	r := &refreshIDs{}
 	for {
 		r.next = 0
+		before()
 		err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error { return fn(q, r) })
 		if !errors.Is(err, errNoRefreshID) {
 			return err
@@ -511,8 +525,7 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		retry  *graceEntry // reused within the grace window of a rotation this instance did
 		rotate *graceEntry // this rotation, for its retries
 	)
-	st := s.standing(ctx, wsp) // after the provider was asked, which can take long
-	err = s.withRefreshIDs(ctx, wsp, func(q *store.Queries, fresh *refreshIDs) error {
+	st, err := s.withLiveRefreshIDs(ctx, wsp, func(q *store.Queries, st core.Standing, fresh *refreshIDs) error {
 		rt, err := q.GetRefreshToken(ctx, string(wsp), id)
 		if err != nil {
 			if store.IsNotFound(err) {

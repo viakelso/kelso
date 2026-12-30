@@ -3,7 +3,10 @@ package managed_test
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -11,6 +14,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/identitydb"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 )
@@ -149,5 +153,67 @@ func TestStandingCountsBothStops(t *testing.T) {
 	}
 	if st := s.Standing(context.Background(), core.WorkspaceID(ids.New(ids.PrefixWorkspace))); st.App != "" || st.Refusal != nil {
 		t.Fatalf("a workspace that isn't there: %+v", st)
+	}
+}
+
+// The live check waits for a connection in its workspace's line, so one workspace's requests hold up neither another's nor a
+// sign-in, which waits in the line of no workspace.
+func TestStandingWaitsInItsWorkspacesLine(t *testing.T) {
+	w := newStandings(t)
+	idn, err := store.OpenIdentity(t.Context(), w.db.IdentityDSN, w.db.IdentitySchema, store.Options{MaxConns: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(idn.Close)
+	s, err := managed.NewStandings(t.Context(), w.st, idn, w.home, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, release := make(chan struct{}), make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if err := idn.WithIdentity(t.Context(), func(*identitydb.Queries) error { close(held); <-release; return nil }); err != nil {
+			t.Error(err)
+		}
+	})
+	<-held
+	const busy = 20
+	var mu sync.Mutex
+	var order []string
+	wait := func(line, name string, f func()) {
+		before := idn.Waiting()[line]
+		wg.Go(func() {
+			f()
+			mu.Lock()
+			defer mu.Unlock()
+			order = append(order, name)
+		})
+		for end := time.Now().Add(4 * time.Second); idn.Waiting()[line] == before; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s doesn't wait in the line %q: %v", name, line, idn.Waiting())
+			}
+		}
+	}
+	for range busy {
+		wait(string(w.run), "busy", func() { s.Standing(t.Context(), w.run) })
+	}
+	wait(string(w.ordi), "other", func() {
+		if st := s.Standing(t.Context(), w.ordi); st.Refusal != nil {
+			t.Error(st.Refusal)
+		}
+	})
+	wait("", "sign-in", func() {
+		if err := idn.WithIdentity(t.Context(), func(*identitydb.Queries) error { return nil }); err != nil {
+			t.Error(err)
+		}
+	})
+	free()
+	wg.Wait()
+	for _, name := range []string{"other", "sign-in"} {
+		if at := slices.Index(order, name); at > busy/2 {
+			t.Errorf("%s came after %d of the busy workspace: %v", name, at, order)
+		}
 	}
 }

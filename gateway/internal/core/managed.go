@@ -25,8 +25,10 @@ type Standing struct {
 	// Refusal is why nothing may be used now, by the app's stop or the workspace's state, or check_unavailable.
 	Refusal *kelso.Error
 	// Epoch counts the stops of the app and of the workspace. What waits carries the one it began under.
-	Epoch   int64
-	ActKids []string // the app's act keys that work
+	Epoch int64
+	// Narrowings counts the changes that took something out of the app's ceiling.
+	Narrowings int64
+	ActKids    []string // the app's act keys that work
 	// History is the database's, by this side, and the one the gateway started with.
 	History string
 }
