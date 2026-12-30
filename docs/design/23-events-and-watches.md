@@ -677,7 +677,8 @@ group's poll budget). A DM someone sends arrives within a poll or two (30–60 s
 however many direct conversations the account has. The turns still read every conversation (every ceil(n / 4)
 polls at best) and catch what search misses: messages the owner sent (not `to:me`), a lagging index, a search the
 ceiling doesn't allow (the connection's ceiling must allow `slack.search.messages` for the watch's root) or that
-Slack refuses or rate-limits (Tier 2, about 20 a minute; one a poll per DM source).
+Slack refuses or rate-limits (Tier 2, about 20 a minute; one a poll per DM source). On a sign-in without `search:read` the broker
+doesn't send it.
 
 **What Slack offers** (its Events API and Socket Mode documentation, as of 2026-12):
 

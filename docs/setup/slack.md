@@ -21,6 +21,7 @@ set of redirect URLs, and one socket for events.
 | as a bot | `oauth_app` | bot (`xoxb-`) | the app's bot scopes: channels, history, `chat:write`, reactions (read and write), users, files |
 | as you, read only | `oauth_user_read` | user (`xoxp-`) | user scopes: channels, DMs and group DMs, history, `search:read`, reactions, users, files |
 | as you | `oauth_user` | user (`xoxp-`) | the read scopes and `chat:write`, `reactions:write`, `im:write`, `mpim:write` |
+| as you, without search | `oauth_user_no_search` | user (`xoxp-`) | the scopes of `oauth_user` except `search:read` |
 
 The manifest ([`api/manifests/slack/v1.yaml`](../../api/manifests/slack/v1.yaml)) is the list of record. Install the
 app once for the bot and once more, as yourself, for the user token; both installs land in the same app.
@@ -46,6 +47,12 @@ starves the other's.
    subscribe the app to the bot events `message.channels` and `message.groups` (and, for your DMs, to `message.im` and
    `message.mpim` on behalf of users). For reactions, add `reaction_added` and `reaction_removed`. Set the app-level
    token on each connection's `stream` slot on the broker host; the connections share one socket.
+
+**Without search.** With `oauth_user_no_search`, kelso can't search Slack as you. `slack.search.messages` isn't offered,
+and the watches that stand on it are refused: `slack.message.mention_created`, `slack.message.account_changed` and
+`slack.message.account_reacted`. A watch of your direct messages reads the conversations in turns only, about 13 minutes
+for 100 of them, so set up real time for it. If you signed in to the same app with search before, or to Slack's MCP
+server, Slack puts those scopes into every new token and the broker refuses it: remove the app's access in Slack first.
 
 Agents then name the role: `slack@me` and `slack@bot` resolve to the person's and the bot's connection, and an op
 only a person can run (`slack.search.messages`) picks the person by itself.

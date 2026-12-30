@@ -18,7 +18,8 @@ import (
 // oauth_app's reactions:read, since 1.26.0, stays for the same reason.
 // 1.23.0 (Slack drafts) adds the fence slot mcp (Slack's MCP server and its sign-in's token endpoint) within major 1,
 // as Notion 1.6.0 did for its MCP server (kelso is pre-release): new connections get it, existing ones
-// through a connector update. Any further incompatible change is a new finding this test fails on.
+// through a connector update. 1.30.0 adds a sign-in that asks for less than oauth_user (compat_auth_variant), on the
+// same terms. Any further incompatible change is a new finding this test fails on.
 func TestCompatWithPrevious(t *testing.T) {
 	decode := func(b []byte) manifest.Manifest {
 		t.Helper()
@@ -43,7 +44,7 @@ func TestCompatWithPrevious(t *testing.T) {
 		codes = append(codes, f.Code)
 		t.Log(f)
 	}
-	if want := []string{"compat_auth_scopes", "compat_auth_scopes", "compat_fence_slot"}; !slices.Equal(codes, want) {
+	if want := []string{"compat_auth_scopes", "compat_auth_scopes", "compat_auth_variant", "compat_fence_slot"}; !slices.Equal(codes, want) {
 		t.Errorf("compat findings %v, want %v", codes, want)
 	}
 }

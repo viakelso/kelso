@@ -498,13 +498,40 @@ func (s *PollScheduler) reserve(src *source, now time.Time) (bool, time.Duration
 	return ok, wait
 }
 
+// firstHeld reports whether the connection's sign-in holds the scopes the recency request's op needs, as far as they are
+// known: without them the service refuses every one (Slack's search on a sign-in without search:read).
+func (s *PollScheduler) firstHeld(src *source, m *manifest.Manifest) bool {
+	spec, ok := m.Watches[src.rec.Kind]
+	if !ok || spec.Each == nil || spec.Each.First == nil {
+		return true
+	}
+	var meta store.CredentialMeta
+	if err := s.c.State.Store().View(func(tx *store.Tx) error {
+		var err error
+		meta, _, err = tx.CredentialMeta(src.rec.Con, brokerlocal.SlotDefault)
+		return err
+	}); err != nil {
+		return false
+	}
+	return !slices.ContainsFunc(m.Ops, func(o manifest.Op) bool {
+		return manifest.OpRef(o) == spec.Each.First.Op && !o.HeldBy(meta.Scopes)
+	})
+}
+
 // reserveFirst takes the one request of a fan-out's recency request from its own rate group (manifest.FirstRateGroup:
 // Slack's search.messages, a Tier 2 method, beside a DM poll's history reads), from the source's poll budget there
 // and the group (Groups), both or neither. The request is optional: when the group has no budget left the poll runs
 // without it (the turns carry it), never waiting, so a search the service would refuse isn't sent. A source with no
-// such group always may send its recency request (it is in the kind's reservation). Callers hold s.mu.
+// such group always may send its recency request (it is in the kind's reservation), and one whose sign-in lacks the
+// request's scopes never. Callers hold s.mu.
 func (s *PollScheduler) reserveFirst(src *source, m *manifest.Manifest, now time.Time) bool {
-	if src.fgroup == "" || m == nil {
+	if m == nil {
+		return true
+	}
+	if !s.firstHeld(src, m) {
+		return false
+	}
+	if src.fgroup == "" {
 		return true
 	}
 	conn, ok, err := s.c.State.Record(src.rec.Con)

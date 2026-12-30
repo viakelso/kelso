@@ -114,3 +114,41 @@ func TestSlackUserTokenWiderThanVariant(t *testing.T) {
 		t.Fatalf("under oauth_user: %v", err)
 	}
 }
+
+// The sign-in without search never asks for search:read, and a token that brings it back from an earlier sign-in with
+// the app is refused, so that kelso can't search as a person who chose this one.
+func TestSlackSignInWithoutSearch(t *testing.T) {
+	w := newWorld(t)
+	held := fakes.SlackUserClient
+	held.ID, held.HeldUserScopes = "kelso-test-slack-searched", []string{"search:read"}
+	w.env.OAuth.Register(held)
+	for _, c := range []struct {
+		name    string
+		app     fakes.Client
+		refused bool
+	}{{"never searched", fakes.SlackUserClient, false}, {"searched before", held, true}} {
+		con := w.connection("slack", true)
+		w.app(con, c.app)
+		b, err := w.oauth.Begin(w.ctx, con, "", nil, "oauth_user_no_search", state.SourceTunnel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u, _ := url.Parse(b.AuthorizeURL); strings.Contains(u.Query().Get("user_scope"), "search") || !strings.Contains(u.Query().Get("user_scope"), "chat:write") {
+			t.Errorf("%s: asks for %q", c.name, u.Query().Get("user_scope"))
+		}
+		code, st := w.consent(b.AuthorizeURL)
+		_, err = w.oauth.Complete(w.ctx, con, "", st, code, "")
+		if !c.refused {
+			if err != nil {
+				t.Errorf("%s: %v", c.name, err)
+			}
+			continue
+		}
+		if refusal(err) != grant.RefusalRequestMismatch || !strings.Contains(err.Error(), "search:read") {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if _, err := w.st.Credential(w.ctx, con, brokerlocal.SlotDefault); err == nil {
+			t.Errorf("%s: the token was stored", c.name)
+		}
+	}
+}

@@ -119,6 +119,40 @@
           "token_at": "/authed_user",
           "token_url": "https://slack.com/api/oauth.v2.access"
         }
+      },
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "oauth_user_no_search",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_url": "https://slack.com/oauth/v2/authorize",
+          "client_auth": "post",
+          "pkce": "S256",
+          "scope_param": "user_scope",
+          "scopes": [
+            "channels:read",
+            "groups:read",
+            "im:read",
+            "mpim:read",
+            "channels:history",
+            "groups:history",
+            "im:history",
+            "mpim:history",
+            "reactions:read",
+            "users:read",
+            "chat:write",
+            "reactions:write",
+            "im:write",
+            "mpim:write",
+            "files:read",
+            "files:write"
+          ],
+          "token_at": "/authed_user",
+          "token_url": "https://slack.com/api/oauth.v2.access"
+        }
       }
     ]
   },
@@ -2174,7 +2208,7 @@
     }
   ],
   "title": "Slack",
-  "version": "1.29.0",
+  "version": "1.30.0",
   "watches": {
     "slack.dm.message.created": {
       "cadence": {
