@@ -1,6 +1,7 @@
 package outbound_test
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"sync"
@@ -32,19 +33,29 @@ func TestStalledDownloadsLeaveCallsASlot(t *testing.T) {
 	var mu sync.Mutex
 	var streams []verify.StreamBody
 	var wg sync.WaitGroup
-	results := make(chan verify.Result, 4)
-	for _, root := range roots {
+	type result struct {
+		n int
+		verify.Result
+	}
+	results := make(chan result, 4)
+	giveUp := make([]context.CancelFunc, len(roots))
+	const limit = time.Minute // how long a download waits for a slot
+	start := time.Now()
+	for n, root := range roots {
+		ctx, cancel := context.WithCancel(w.ctx)
+		defer cancel()
+		giveUp[n] = cancel
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r := w.start(step{con: con, op: "filesvc.file.download@1", url: fileURL, root: root, tmo: u64(5000)})
+			r := w.startCtx(ctx, step{con: con, op: "filesvc.file.download@1", url: fileURL, root: root, tmo: u64(uint64(limit.Milliseconds()))})
 			if r.Stream != nil {
 				_, _ = r.Stream.Next() // reads the first chunk; the next read would stall
 				mu.Lock()              // Next and Finish run in sequence, never at once (verify.StreamBody)
 				streams = append(streams, r.Stream)
 				mu.Unlock()
 			}
-			results <- r
+			results <- result{n, r}
 		}()
 	}
 	// Three streams start; the fourth waits for a stream slot.
@@ -59,24 +70,28 @@ func TestStalledDownloadsLeaveCallsASlot(t *testing.T) {
 	if call.frame.GetStatus() != brokerv1.ExecResult_OK || call.frame.GetHttp().GetStatus() != 200 {
 		t.Fatalf("call next to stalled downloads: %s/%s", call.frame.GetStatus(), call.frame.GetRefusal())
 	}
-	// The fourth download still waits, so the call didn't need it to give up first.
-	if n := len(results); n > 3 {
-		t.Fatal("the call ran only once the fourth download had given up")
+	// No download reached its limit yet, so the call didn't need the fourth to give up first.
+	if took := time.Since(start); took >= limit {
+		t.Fatalf("the call was answered %v after the downloads started, when the fourth may have given up", took)
 	}
-	// The fourth download gives up waiting (rate_limited) without having held a slot.
-	var refused int
-	for range 1 {
+	// The fourth still waits, without a slot; the test ends its wait.
+	waiting := map[int]bool{0: true, 1: true, 2: true, 3: true}
+	for range 3 {
 		r := <-results
-		for r.Stream != nil {
-			r = <-results
+		if r.Stream == nil {
+			t.Fatalf("a download ended before the fourth's wait did: %s/%s", r.Frame.GetStatus(), r.Frame.GetRefusal())
 		}
-		if r.Frame.GetRefusal() == grant.RefusalRateLimited {
-			refused++
-		}
+		delete(waiting, r.n)
 	}
-	if refused != 1 {
-		t.Fatal("the fourth download was not held back")
+	for n := range waiting {
+		giveUp[n]()
 	}
+	if r := <-results; r.Stream != nil || r.Frame.GetRefusal() != grant.RefusalRateLimited {
+		t.Fatalf("the fourth download was not held back: %s/%s", r.Frame.GetStatus(), r.Frame.GetRefusal())
+	}
+	// Without that it gives up at its own time limit.
+	w.expect(w.run(step{con: con, op: "filesvc.file.download@1", url: fileURL, root: roots[3], tmo: u64(100)}),
+		brokerv1.ExecResult_REFUSED, grant.RefusalRateLimited)
 	close(release)
 	mu.Lock()
 	for _, s := range streams {

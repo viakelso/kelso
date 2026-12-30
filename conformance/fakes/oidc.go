@@ -51,11 +51,12 @@ type OIDC struct {
 	codes     map[string]oidcCode
 	refresh   map[string]oidcRefresh
 	faults    map[OIDCFault]int
-	onRefresh func()          // run once by the next refresh request, BeforeRefresh
-	refuse    *oidcRefusal    // the next refresh's error answer, RefuseRefresh
-	jwksN     int             // JWKS requests answered, JWKSRequests
-	jwksHold  chan struct{}   // closed to answer the held JWKS requests, HoldJWKS
-	used      map[string]bool // client assertion jti
+	slowWait  func(context.Context) // holds the request that takes FaultSlow
+	onRefresh func()                // run once by the next refresh request, BeforeRefresh
+	refuse    *oidcRefusal          // the next refresh's error answer, RefuseRefresh
+	jwksN     int                   // JWKS requests answered, JWKSRequests
+	jwksHold  chan struct{}         // closed to answer the held JWKS requests, HoldJWKS
+	used      map[string]bool       // client assertion jti
 	srvs      []*http.Server
 	now       func() time.Time
 	otherHost atomic.Bool // the endpoints are on OtherHost (OIDCOptions.EndpointsOnOtherHost, SetEndpointsOnOtherHost)
@@ -193,7 +194,7 @@ func NewOIDC(opt OIDCOptions) (*OIDC, error) {
 		return nil, err
 	}
 	o := &OIDC{CA: ca, opt: opt, clients: map[string]OIDCClient{}, sessions: map[string]OIDCLogin{},
-		codes: map[string]oidcCode{}, refresh: map[string]oidcRefresh{}, faults: map[OIDCFault]int{},
+		codes: map[string]oidcCode{}, refresh: map[string]oidcRefresh{}, faults: map[OIDCFault]int{}, slowWait: slowWait,
 		used: map[string]bool{}, now: time.Now}
 	o.otherHost.Store(opt.EndpointsOnOtherHost)
 	if o.opt.Lifetime == 0 {
@@ -360,27 +361,40 @@ func (o *OIDC) handler() http.Handler {
 	mux.HandleFunc("GET /end_session", o.endSession)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		o.mu.Lock()
-		slow, drop := o.take(FaultSlow), o.take(FaultUnavailable)
+		slow, drop, wait := o.take(FaultSlow), o.take(FaultUnavailable), o.slowWait
 		o.mu.Unlock()
 		if drop {
-			if hj, ok := w.(http.Hijacker); ok {
-				if c, _, err := hj.Hijack(); err == nil {
-					_ = c.Close()
-					return
-				}
-			}
-			w.WriteHeader(http.StatusServiceUnavailable)
+			closeUnanswered(w)
 			return
 		}
 		if slow {
-			select {
-			case <-time.After(2 * time.Second):
-			case <-r.Context().Done():
+			if wait(r.Context()); r.Context().Err() != nil {
+				// Returning would answer an empty 200, which a client that is just closing its connection can still read.
+				closeUnanswered(w)
 				return
 			}
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// closeUnanswered closes the request's connection without an answer.
+func closeUnanswered(w http.ResponseWriter) {
+	if hj, ok := w.(http.Hijacker); ok {
+		if c, _, err := hj.Hijack(); err == nil {
+			_ = c.Close()
+			return
+		}
+	}
+	w.WriteHeader(http.StatusServiceUnavailable)
+}
+
+// slowWait is FaultSlow's wait: 2 s, or until the client gives up.
+func slowWait(ctx context.Context) {
+	select {
+	case <-time.After(2 * time.Second):
+	case <-ctx.Done():
+	}
 }
 
 func oidcJSON(w http.ResponseWriter, status int, v any) {

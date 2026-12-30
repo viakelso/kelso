@@ -374,10 +374,32 @@ func TestOIDCOtherHostAndRotation(t *testing.T) {
 
 func TestOIDCSlowAndUnavailable(t *testing.T) {
 	o := StartOIDC(t, OIDCOptions{})
+	discovery := o.Issuer + "/.well-known/openid-configuration"
+	o.Inject(FaultSlow)
+	start := time.Now()
+	resp, err := o.Client().Get(discovery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if took := time.Since(start); took < 2*time.Second {
+		t.Fatalf("slow fault answered after %v, want 2s", took)
+	}
+
+	// A client that gives up gets no answer. The fault holds this request until then, however late the test runs on,
+	// and the request is over before the next fault is set, so it can't take that one too.
+	held, over := make(chan struct{}), make(chan struct{})
+	o.mu.Lock()
+	o.slowWait = func(ctx context.Context) {
+		close(held)
+		<-ctx.Done()
+		close(over)
+	}
+	o.mu.Unlock()
 	o.Inject(FaultSlow)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, o.Issuer+"/.well-known/openid-configuration", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discovery, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,30 +411,18 @@ func TestOIDCSlowAndUnavailable(t *testing.T) {
 		}
 		done <- err
 	}()
-	// The client gives up only once the request took the fault. A request abandoned before the server got to it would
-	// take the next fault as well, and the request that one is for would be answered.
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
-		o.mu.Lock()
-		left := o.faults[FaultSlow]
-		o.mu.Unlock()
-		if left == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no request took the slow fault")
-		}
-	}
 	select {
+	case <-held:
 	case err := <-done:
-		t.Fatalf("slow fault answered in time (%v)", err)
-	case <-time.After(300 * time.Millisecond):
+		t.Fatalf("the slow request ended before the client gave up: %v", err)
 	}
 	cancel()
-	if err := <-done; err == nil {
-		t.Fatal("slow fault answered in time")
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the abandoned request: %v, want canceled", err)
 	}
+	<-over
 	o.Inject(FaultUnavailable)
-	if resp, err := o.Client().Get(o.Issuer + "/.well-known/openid-configuration"); err == nil {
+	if resp, err := o.Client().Get(discovery); err == nil {
 		_ = resp.Body.Close()
 		t.Fatal("unavailable fault answered")
 	}

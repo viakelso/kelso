@@ -22,21 +22,11 @@ func get(t *testing.T, s *tunneltest.Session, id string) {
 	}
 }
 
-// waitDone waits until the executor finished each of ids (in any order).
-func waitDone(t *testing.T, b *broker, ids ...string) {
+// waitQueued waits until the session queued n results. The executor being done is not enough: its result is queued
+// after that, so one asked for next could pass it.
+func waitQueued(t *testing.T, b *broker, n int) {
 	t.Helper()
-	want := map[string]bool{}
-	for _, id := range ids {
-		want[id] = true
-	}
-	for len(want) > 0 {
-		select {
-		case id := <-b.exec.done:
-			delete(want, id)
-		case <-time.After(10 * time.Second):
-			t.Fatalf("not executed: %v", want)
-		}
-	}
+	waitFor(t, func() bool { return tunnel.Queued(b.client) >= n })
 }
 
 // lastFrame returns the index, in frames, of the last frame of execution id: its result, or its last body chunk.
@@ -78,12 +68,11 @@ func TestSmallResultsDoNotWaitForALargeOne(t *testing.T) {
 	// The gateway stops reading: the large answer's chunks back up behind the flow control, as on a slow link.
 	s.Pause()
 	get(t, s, "big")
-	waitDone(t, b, "big")
+	waitQueued(t, b, 1)
 	for id := range small {
 		get(t, s, id)
 	}
-	waitDone(t, b, "s1", "s2", "s3")
-	time.Sleep(50 * time.Millisecond) // the small results reach the writer's queue
+	waitQueued(t, b, 1+len(small))
 	s.Resume()
 	r, got := s.Result(t, "big")
 	if r.GetStatus() != brokerv1.ExecResult_OK || !bytes.Equal(got, big) {
@@ -128,16 +117,10 @@ func TestResultsKeepToTheGatewaysWindow(t *testing.T) {
 	b.exec.reply("over", append(bytes.Clone(full), 'x'))
 	b.exec.reply("small", []byte("small"))
 	s.Pause()
-	for _, id := range []string{"a", "b"} {
+	for i, id := range []string{"a", "b", "c", "small"} {
 		get(t, s, id)
-		waitDone(t, b, id)
+		waitQueued(t, b, i+1)
 	}
-	get(t, s, "c")
-	waitDone(t, b, "c")
-	time.Sleep(50 * time.Millisecond)
-	get(t, s, "small")
-	waitDone(t, b, "small")
-	time.Sleep(50 * time.Millisecond)
 	s.Resume()
 	for _, id := range []string{"a", "b", "c"} {
 		if r, got := s.Result(t, id); r.GetStatus() != brokerv1.ExecResult_OK || !bytes.Equal(got, full) {
@@ -188,15 +171,14 @@ func TestCancelledResultsFreeTheWindow(t *testing.T) {
 		b.exec.reply(id, full)
 	}
 	s.Pause()
-	for _, id := range []string{"a", "b", "c", "d"} { // a and b fill the window; c and d wait
+	for i, id := range []string{"a", "b", "c", "d"} { // a and b fill the window; c and d wait
 		get(t, s, id)
-		waitDone(t, b, id)
-		time.Sleep(20 * time.Millisecond)
+		waitQueued(t, b, i+1)
 	}
 	cancel(t, s, "a") // part sent: the rest is dropped and c starts
 	cancel(t, s, "d") // waiting: never sent
-	time.Sleep(100 * time.Millisecond)
-	for _, id := range []string{"e", "f"} { // the four slots were full: the cancelled ones' are free again
+	waitFor(t, func() bool { return tunnel.Running(b.client) == 2 })
+	for _, id := range []string{"e", "f"} { // the four slots were full
 		b.exec.reply(id, []byte(id))
 		get(t, s, id)
 	}
