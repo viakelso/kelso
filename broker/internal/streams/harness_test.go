@@ -331,9 +331,8 @@ func (h *harness) sourceAt(con, kind string, args map[string]any, root string, c
 }
 
 // together runs add, which stores sources, while the host's reconcile is held, so each stream takes up all of its
-// new sources at once. A test that waits for every source's connect gap needs it: a source added once its stream is
-// up is owed no gap (it gets the kept updates replayed instead), so a stream that went up between two additions
-// would never report one to the second.
+// new sources at once: a test that counts gaps or batches then sees the same ones whichever comes first, the stream
+// or the second source (one that joins a stream already up is told of it separately).
 func (h *harness) together(add func()) {
 	release := make(chan struct{})
 	var once sync.Once

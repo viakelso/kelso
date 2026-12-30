@@ -601,7 +601,9 @@ Streams need an app-level credential at some services. The manifest declares it 
   neither it nor the URL is logged, audited or put in a receipt, an error or a metric label.
 - **A gap after an outage.** A stream without a resume point (Slack's) loses what was pushed while it was down. The
   first batch of each of its sources after the stream was missing, down or reconnected reports a gap even when the
-  reconcile poll ran, because some events (Slack's thread replies) come only over the stream.
+  reconcile poll ran, because some events (Slack's thread replies) come only over the stream. So does the first batch
+  of a source that joins such a stream while it is up (a new watch, or a lapsed source proposed again): what was
+  pushed before it joined didn't reach it.
 - **One consumer per bot.** A long-poll stream (Telegram's `getUpdates`) is held once per account and broker, never
   once per source. A second connection of the same bot fails with `stream_account_in_use`. While the stream is open
   the broker refuses, before sending, every call on the stream's route for that bot (`conflict`). A `409` from the
@@ -620,7 +622,7 @@ Streams need an app-level credential at some services. The manifest declares it 
   `conversations.history` shows an edited message at its old `ts` and leaves a deleted one out. So
   `slack.message.changed`, `slack.message.reacted` and their account-wide forms are never polled, take no poll budget,
   and lose what the socket doesn't bring. What kelso can know of the loss shows:
-  - every connect and reconnect of the stream gives each source a gap;
+  - every connect and reconnect of the stream gives each source a gap, and so does joining a stream already up;
   - a connection without the stream credential is failing with `stream_unavailable`: the watch exists, nothing arrives;
   - while the stream can't connect the source is degraded with `stream_down`, where a polled kind says `backoff` or
     `retry_after`: its events are lost, not late;

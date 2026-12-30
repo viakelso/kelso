@@ -189,8 +189,9 @@ func (r *runner) session(ctx context.Context, st stream) retry {
 func (r *runner) attached(ctx context.Context, a *attachment) {
 	defer r.h.reg.leaveApp(a.connector, a.app, r)
 	r.setStatus("", "", 0)
-	r.up(true)
-	r.flushGaps(a.acct, http.StatusSwitchingProtocols, a.t0)
+	gap := delivery{acct: a.acct, status: http.StatusSwitchingProtocols, t0: a.t0}
+	r.up(&gap)
+	r.flushGaps(gap)
 	select {
 	case <-ctx.Done():
 	case <-a.gone:
@@ -352,8 +353,9 @@ func (s *socket) markUp() {
 		return
 	}
 	s.r.setStatus("", "", 0)
-	s.r.up(true)
-	s.r.flushGaps(s.acct, http.StatusSwitchingProtocols, s.t0)
+	gap := delivery{acct: s.acct, status: http.StatusSwitchingProtocols, t0: s.t0}
+	s.r.up(&gap)
+	s.r.flushGaps(gap)
 }
 
 // handle processes one text message; done ends the session.
