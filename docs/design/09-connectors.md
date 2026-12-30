@@ -122,7 +122,7 @@ tunnel (`Hello.run`); the gateway numbers these runs in the order in which they 
 replaces the scopes only with those of a later run, or of a higher revision in the same one. A run keeps its number: when
 a copy of a broker was started by mistake, both are served, and the scopes of the one started last count, however often
 the other reconnects. The gateway remembers the newest 100 runs of a broker, and an older one while it is connected and
-for an hour after; one that comes back later than that counts as a new run. So neither an answer nor a report that comes late brings an older
+for an hour after, by the database's clock; one that comes back later than that counts as a new run. So neither an answer nor a report that comes late brings an older
 credential's back, whichever of the broker's tunnels it comes through, while a broker restored from a backup, which
 counts on from the backup's revisions, is believed as soon as it connects: it had to start again. What can't be ordered
 says nothing of the scopes: a message without a revision, or a broker that names no run. The last known scopes then stay,

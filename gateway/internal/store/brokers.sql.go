@@ -726,19 +726,15 @@ func (q *Queries) BrokerRevoke(ctx context.Context, workspaceID string, iD strin
 }
 
 const brokerRunKnown = `-- name: BrokerRunKnown :many
-UPDATE broker_runs SET seen_at = $1::timestamptz
-WHERE workspace_id = $2 AND broker_id = $3 AND run_id = $4
+UPDATE broker_runs SET seen_at = clock_timestamp()
+WHERE workspace_id = $1 AND broker_id = $2 AND run_id = $3
 RETURNING run
 `
 
-// The number of a run that connected before (zero or one row). Runs after BrokerHello.
-func (q *Queries) BrokerRunKnown(ctx context.Context, now time.Time, workspaceID string, brokerID string, runID string) ([]int64, error) {
-	rows, err := q.db.Query(ctx, brokerRunKnown,
-		now,
-		workspaceID,
-		brokerID,
-		runID,
-	)
+// The number of a run that connected before (zero or one row). Runs after BrokerHello. seen_at is always the database's
+// time, here and in the queries below: gateways whose clocks differ would drop each other's connected runs.
+func (q *Queries) BrokerRunKnown(ctx context.Context, workspaceID string, brokerID string, runID string) ([]int64, error) {
+	rows, err := q.db.Query(ctx, brokerRunKnown, workspaceID, brokerID, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -760,52 +756,42 @@ func (q *Queries) BrokerRunKnown(ctx context.Context, now time.Time, workspaceID
 const brokerRunNew = `-- name: BrokerRunNew :one
 WITH b AS (UPDATE brokers SET runs = runs + 1 WHERE workspace_id = $1 AND id = $2 RETURNING runs)
 INSERT INTO broker_runs (workspace_id, broker_id, run_id, run, seen_at)
-SELECT $1, $2, $3, b.runs, $4::timestamptz FROM b
+SELECT $1, $2, $3, b.runs, clock_timestamp() FROM b
 RETURNING run
 `
 
 // Gives a run the next number. Runs after BrokerHello and BrokerRunKnown, under their lock on the broker's row.
-func (q *Queries) BrokerRunNew(ctx context.Context, workspaceID string, brokerID string, runID string, now time.Time) (int64, error) {
-	row := q.db.QueryRow(ctx, brokerRunNew,
-		workspaceID,
-		brokerID,
-		runID,
-		now,
-	)
+func (q *Queries) BrokerRunNew(ctx context.Context, workspaceID string, brokerID string, runID string) (int64, error) {
+	row := q.db.QueryRow(ctx, brokerRunNew, workspaceID, brokerID, runID)
 	var run int64
 	err := row.Scan(&run)
 	return run, err
 }
 
 const brokerRunSeen = `-- name: BrokerRunSeen :exec
-UPDATE broker_runs SET seen_at = $1::timestamptz WHERE workspace_id = $2 AND broker_id = $3 AND run = $4
+UPDATE broker_runs SET seen_at = clock_timestamp() WHERE workspace_id = $1 AND broker_id = $2 AND run = $3
 `
 
 // A tunnel of the run was heard of, so it isn't pruned.
-func (q *Queries) BrokerRunSeen(ctx context.Context, now time.Time, workspaceID string, brokerID string, run int64) error {
-	_, err := q.db.Exec(ctx, brokerRunSeen,
-		now,
-		workspaceID,
-		brokerID,
-		run,
-	)
+func (q *Queries) BrokerRunSeen(ctx context.Context, workspaceID string, brokerID string, run int64) error {
+	_, err := q.db.Exec(ctx, brokerRunSeen, workspaceID, brokerID, run)
 	return err
 }
 
 const brokerRunsPrune = `-- name: BrokerRunsPrune :exec
 DELETE FROM broker_runs r USING brokers b
 WHERE b.workspace_id = $1 AND b.id = $2 AND r.workspace_id = b.workspace_id AND r.broker_id = b.id
-  AND r.run <= b.runs - $3::bigint AND r.seen_at < $4::timestamptz
+  AND r.run <= b.runs - $3::bigint AND r.seen_at < clock_timestamp() - make_interval(secs => $4::float8)
 `
 
-// Keeps the newest runs of a broker (keep), and an older one while its tunnel is heard of. One that was dropped counts as
-// a new run if it ever connects again.
-func (q *Queries) BrokerRunsPrune(ctx context.Context, workspaceID string, brokerID string, keep int64, silentSince time.Time) error {
+// Keeps the newest runs of a broker (keep), and an older one until its tunnel has been silent for silent_secs. One that
+// was dropped counts as a new run if it ever connects again.
+func (q *Queries) BrokerRunsPrune(ctx context.Context, workspaceID string, brokerID string, keep int64, silentSecs float64) error {
 	_, err := q.db.Exec(ctx, brokerRunsPrune,
 		workspaceID,
 		brokerID,
 		keep,
-		silentSince,
+		silentSecs,
 	)
 	return err
 }

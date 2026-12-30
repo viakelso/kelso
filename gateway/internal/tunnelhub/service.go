@@ -305,22 +305,22 @@ const (
 
 // brokerRun is the number of the run that names itself id (Hello.run): the one it got at its first tunnel, else the next.
 // 0 for a broker that names none. The transaction holds the lock on the broker's row (BrokerHello).
-func brokerRun(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, id string, now time.Time) (int64, error) {
+func brokerRun(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, id string) (int64, error) {
 	if id == "" {
 		return 0, nil
 	}
-	known, err := q.BrokerRunKnown(ctx, now, string(wsp), string(brk), id)
+	known, err := q.BrokerRunKnown(ctx, string(wsp), string(brk), id)
 	if err != nil {
 		return 0, err
 	}
 	if len(known) > 0 {
 		return known[0], nil
 	}
-	run, err := q.BrokerRunNew(ctx, string(wsp), string(brk), id, now)
+	run, err := q.BrokerRunNew(ctx, string(wsp), string(brk), id)
 	if err != nil {
 		return 0, err
 	}
-	return run, q.BrokerRunsPrune(ctx, string(wsp), string(brk), keepRuns, now.Add(-runSilence))
+	return run, q.BrokerRunsPrune(ctx, string(wsp), string(brk), keepRuns, runSilence.Seconds())
 }
 
 // Connect runs one tunnel session.
@@ -366,7 +366,7 @@ func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
 			StoreMode: mode, Now: now}); err != nil {
 			return err
 		}
-		run, err = brokerRun(ctx, q, wsp, brk, trim(hello.GetRun(), 64), now)
+		run, err = brokerRun(ctx, q, wsp, brk, trim(hello.GetRun(), 64))
 		return err
 	}); err != nil {
 		return connect.NewError(connect.CodeUnavailable, errors.New("store unavailable"))
@@ -529,7 +529,7 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 				if err := q.BrokerStateDigest(ctx, fr.State.GetStateDigest(), now, string(ss.wsp), string(ss.brk)); err != nil {
 					return err
 				}
-				return q.BrokerRunSeen(ctx, now, string(ss.wsp), string(ss.brk), ss.run)
+				return q.BrokerRunSeen(ctx, string(ss.wsp), string(ss.brk), ss.run)
 			})
 			if h.cfg.State != nil {
 				todo, err := h.cfg.State.BrokerState(ctx, ss.wsp, ss.brk, ss.run, fr.State)
@@ -548,7 +548,7 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 				if err := q.BrokerSeen(ctx, now, string(ss.wsp), string(ss.brk)); err != nil {
 					return err
 				}
-				return q.BrokerRunSeen(ctx, now, string(ss.wsp), string(ss.brk), ss.run)
+				return q.BrokerRunSeen(ctx, string(ss.wsp), string(ss.brk), ss.run)
 			})
 			if a := fr.Health.GetAlerts(); len(a) > 0 {
 				h.cfg.Log.WarnContext(ctx, "broker alerts", "workspace", string(ss.wsp), "broker", string(ss.brk), "alerts", trimAll(a))

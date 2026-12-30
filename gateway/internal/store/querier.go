@@ -197,15 +197,16 @@ type Querier interface {
 	BrokerMove(ctx context.Context, groupID string, workspaceID string, iD string) error
 	BrokerRename(ctx context.Context, name string, workspaceID string, iD string) error
 	BrokerRevoke(ctx context.Context, workspaceID string, iD string) error
-	// The number of a run that connected before (zero or one row). Runs after BrokerHello.
-	BrokerRunKnown(ctx context.Context, now time.Time, workspaceID string, brokerID string, runID string) ([]int64, error)
+	// The number of a run that connected before (zero or one row). Runs after BrokerHello. seen_at is always the database's
+	// time, here and in the queries below: gateways whose clocks differ would drop each other's connected runs.
+	BrokerRunKnown(ctx context.Context, workspaceID string, brokerID string, runID string) ([]int64, error)
 	// Gives a run the next number. Runs after BrokerHello and BrokerRunKnown, under their lock on the broker's row.
-	BrokerRunNew(ctx context.Context, workspaceID string, brokerID string, runID string, now time.Time) (int64, error)
+	BrokerRunNew(ctx context.Context, workspaceID string, brokerID string, runID string) (int64, error)
 	// A tunnel of the run was heard of, so it isn't pruned.
-	BrokerRunSeen(ctx context.Context, now time.Time, workspaceID string, brokerID string, run int64) error
-	// Keeps the newest runs of a broker (keep), and an older one while its tunnel is heard of. One that was dropped counts as
-	// a new run if it ever connects again.
-	BrokerRunsPrune(ctx context.Context, workspaceID string, brokerID string, keep int64, silentSince time.Time) error
+	BrokerRunSeen(ctx context.Context, workspaceID string, brokerID string, run int64) error
+	// Keeps the newest runs of a broker (keep), and an older one until its tunnel has been silent for silent_secs. One that
+	// was dropped counts as a new run if it ever connects again.
+	BrokerRunsPrune(ctx context.Context, workspaceID string, brokerID string, keep int64, silentSecs float64) error
 	BrokerSeen(ctx context.Context, now time.Time, workspaceID string, iD string) error
 	BrokerStateDigest(ctx context.Context, stateDigest []byte, now time.Time, workspaceID string, iD string) error
 	// Proposals past their expiry become expired.

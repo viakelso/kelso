@@ -14,6 +14,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
 	"viakelso.com/kelso/pkg/brokerlocal"
 
@@ -171,20 +172,22 @@ func (r reports) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core
 }
 
 // twoGateways is a world with a second gateway on the same database. Each report either of them has stored is told on the
-// channel, by the run it came from.
-func twoGateways(t *testing.T, clk core.Clock) (first, second *world, stored chan int64) {
+// channel, by the run it came from. clocks: one for each gateway, or none for the system's.
+func twoGateways(t *testing.T, clocks ...core.Clock) (first, second *world, stored chan int64) {
 	t.Helper()
 	first, stored = newWorld(t), make(chan int64, 16)
-	sink := func(c *tunnelhub.Config) {
-		c.State = reports{routing.NewState(first.st.WithWorkspace, nil), stored}
-		if clk != nil {
-			c.Clock = clk
+	sink := func(gateway int) func(c *tunnelhub.Config) {
+		return func(c *tunnelhub.Config) {
+			c.State = reports{routing.NewState(first.st.WithWorkspace, nil), stored}
+			if len(clocks) > 0 {
+				c.Clock = clocks[gateway]
+			}
 		}
 	}
-	first.start(sink)
+	first.start(sink(0))
 	w := *first
 	w.srv = nil
-	w.start(sink)
+	w.start(sink(1))
 	return first, &w, stored
 }
 
@@ -202,7 +205,7 @@ func wait(t *testing.T, stored chan int64) int64 {
 // Two processes with one broker's identity, the second one with a copy of an older store, connect in turn. Connecting
 // again makes neither the newer one, so the scopes are those of the process that started last, in reports and answers.
 func TestACopyOfABrokerStaysOlder(t *testing.T) {
-	w, second, stored := twoGateways(t, nil)
+	w, second, stored := twoGateways(t)
 	b := newBroker(t)
 	b.run = "a"
 	w.join(b)
@@ -278,7 +281,7 @@ func TestACopyOfABrokerStaysOlder(t *testing.T) {
 
 // A broker that starts opens its tunnels at once, one to each gateway. They are one run.
 func TestARunIsNumberedOnce(t *testing.T) {
-	w, second, stored := twoGateways(t, nil)
+	w, second, stored := twoGateways(t)
 	b := newBroker(t)
 	w.join(b)
 	for i := range int64(10) {
@@ -296,42 +299,72 @@ func TestARunIsNumberedOnce(t *testing.T) {
 	}
 }
 
-// The gateway remembers the newest hundred runs, and an older one while it is connected.
+// The gateways remember the newest hundred runs, and an older one while it is connected. How long a run has been silent is
+// the database's to say: a gateway whose clock is ahead would drop a run that reports to the other one, and one whose clock
+// is behind would keep them all.
 func TestOldRunsAreForgotten(t *testing.T) {
-	clk := fakes.NewClock(time.Now())
-	w, second, stored := twoGateways(t, clk)
-	b := newBroker(t)
-	w.join(b)
 	report := &brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{}}}
-	run := func(g *world, id string) (*connect.BidiStreamForClient[brokerv1.BrokerFrame, brokerv1.GatewayFrame], int64) {
-		t.Helper()
-		as := *b
-		as.run = id
-		s := g.session(&as)
-		if err := s.Send(report); err != nil {
-			t.Fatal(err)
-		}
-		return s, wait(t, stored)
-	}
-	run(w, "gone")
-	connected, _ := run(second, "connected")
-	clk.Advance(2 * time.Hour)
-	if err := connected.Send(report); err != nil {
-		t.Fatal(err)
-	}
-	wait(t, stored)
-	for i := range int64(100) {
-		if _, n := run(w, "start-"+strconv.FormatInt(i, 10)); n != i+3 {
-			t.Fatalf("start %d: run %d", i, n)
-		}
-	}
-	if _, n := run(w, "start-0"); n != 3 {
-		t.Errorf("one of the newest hundred came back as run %d", n)
-	}
-	if _, n := run(w, "connected"); n != 2 {
-		t.Errorf("the connected run came back as run %d", n)
-	}
-	if _, n := run(w, "gone"); n != 103 {
-		t.Errorf("a forgotten run came back as run %d", n)
+	heartbeat := &brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Health{Health: &brokerv1.Health{}}}
+	for _, tc := range []struct {
+		name          string
+		prunes, other time.Duration // how far each gateway's clock is ahead
+		sign          *brokerv1.BrokerFrame
+	}{
+		{"clocks agree, a report", 0, 0, report},
+		{"clocks agree, a heartbeat", 0, 0, heartbeat},
+		{"the pruning gateway ahead, a report", 2 * time.Hour, 0, report},
+		{"the pruning gateway ahead, a heartbeat", 2 * time.Hour, 0, heartbeat},
+		{"the pruning gateway behind, a report", 0, 2 * time.Hour, report},
+		{"the pruning gateway behind, a heartbeat", 0, 2 * time.Hour, heartbeat},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			one, two := fakes.NewClock(now), fakes.NewClock(now)
+			w, second, stored := twoGateways(t, one, two)
+			b := newBroker(t)
+			w.join(b) // while the clocks agree: the certificate is valid at both
+			one.Advance(tc.prunes)
+			two.Advance(tc.other)
+			run := func(g *world, id string) (*connect.BidiStreamForClient[brokerv1.BrokerFrame, brokerv1.GatewayFrame], int64) {
+				t.Helper()
+				as := *b
+				as.run = id
+				s := g.session(&as)
+				if err := s.Send(report); err != nil {
+					t.Fatal(err)
+				}
+				return s, wait(t, stored)
+			}
+			run(second, "gone")
+			connected, _ := run(second, "connected")
+			// Two hours pass, then the connected run is heard of.
+			storetest.AgeBrokerRuns(t, w.db, 2*time.Hour)
+			before := storetest.BrokerRunSeenAt(t, w.db, "connected")
+			if err := connected.Send(tc.sign); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(10 * time.Second); storetest.BrokerRunSeenAt(t, w.db, "connected").Equal(before); time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("the run was not marked as seen")
+				}
+			}
+			if tc.sign == report {
+				wait(t, stored)
+			}
+			for i := range int64(100) {
+				if _, n := run(w, "start-"+strconv.FormatInt(i, 10)); n != i+3 {
+					t.Fatalf("start %d: run %d", i, n)
+				}
+			}
+			if _, n := run(w, "start-0"); n != 3 {
+				t.Errorf("one of the newest hundred came back as run %d", n)
+			}
+			if _, n := run(w, "connected"); n != 2 {
+				t.Errorf("the connected run came back as run %d", n)
+			}
+			if _, n := run(w, "gone"); n != 103 {
+				t.Errorf("a forgotten run came back as run %d", n)
+			}
+		})
 	}
 }

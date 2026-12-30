@@ -79,8 +79,9 @@ UPDATE brokers SET version = @version, state_digest = @state_digest::bytea, mani
 WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: BrokerRunKnown :many
--- The number of a run that connected before (zero or one row). Runs after BrokerHello.
-UPDATE broker_runs SET seen_at = @now::timestamptz
+-- The number of a run that connected before (zero or one row). Runs after BrokerHello. seen_at is always the database's
+-- time, here and in the queries below: gateways whose clocks differ would drop each other's connected runs.
+UPDATE broker_runs SET seen_at = clock_timestamp()
 WHERE workspace_id = @workspace_id AND broker_id = @broker_id AND run_id = @run_id
 RETURNING run;
 
@@ -88,19 +89,19 @@ RETURNING run;
 -- Gives a run the next number. Runs after BrokerHello and BrokerRunKnown, under their lock on the broker's row.
 WITH b AS (UPDATE brokers SET runs = runs + 1 WHERE workspace_id = @workspace_id AND id = @broker_id RETURNING runs)
 INSERT INTO broker_runs (workspace_id, broker_id, run_id, run, seen_at)
-SELECT @workspace_id, @broker_id, @run_id, b.runs, @now::timestamptz FROM b
+SELECT @workspace_id, @broker_id, @run_id, b.runs, clock_timestamp() FROM b
 RETURNING run;
 
 -- name: BrokerRunsPrune :exec
--- Keeps the newest runs of a broker (keep), and an older one while its tunnel is heard of. One that was dropped counts as
--- a new run if it ever connects again.
+-- Keeps the newest runs of a broker (keep), and an older one until its tunnel has been silent for silent_secs. One that
+-- was dropped counts as a new run if it ever connects again.
 DELETE FROM broker_runs r USING brokers b
 WHERE b.workspace_id = @workspace_id AND b.id = @broker_id AND r.workspace_id = b.workspace_id AND r.broker_id = b.id
-  AND r.run <= b.runs - @keep::bigint AND r.seen_at < @silent_since::timestamptz;
+  AND r.run <= b.runs - @keep::bigint AND r.seen_at < clock_timestamp() - make_interval(secs => @silent_secs::float8);
 
 -- name: BrokerRunSeen :exec
 -- A tunnel of the run was heard of, so it isn't pruned.
-UPDATE broker_runs SET seen_at = @now::timestamptz WHERE workspace_id = @workspace_id AND broker_id = @broker_id AND run = @run;
+UPDATE broker_runs SET seen_at = clock_timestamp() WHERE workspace_id = @workspace_id AND broker_id = @broker_id AND run = @run;
 
 -- name: BrokerStateDigest :exec
 UPDATE brokers SET state_digest = @state_digest::bytea, last_seen = @now::timestamptz WHERE workspace_id = @workspace_id AND id = @id;
