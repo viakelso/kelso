@@ -192,7 +192,7 @@ write whose first one is done. So does a wait for an approved call that failed, 
 | `cursor_invalid` | 410 | restart the listing |
 | `masking_required` | 412 | prod connection without a masking profile |
 | `too_many_pending` | 429 | approvals cap |
-| `rate_limited` | 429 | `retry_after`; `RateLimit` headers |
+| `rate_limited` | 429 | `retry_after`, but not for a write whose earlier request the service had answered: check there first; `RateLimit` headers |
 | `broker_unavailable`, `broker_store_unavailable` | 503 | `retry_after`, group last seen |
 | `broker_refused` | 502 | broker refusal code in `detail` ([06](06-broker-protocol-and-grants.md#verification-order-at-the-broker)) |
 | `unknown_outcome` | 502 | an `at_most_once` write timed out, or the service answered it with a 5xx or without confirming it, or a write of any kind was answered and kelso then failed to finish the call, a further request of it included; check at the service before retrying |

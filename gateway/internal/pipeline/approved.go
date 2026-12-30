@@ -37,7 +37,7 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 	var resp CallResponse
 	finish := func(res core.ExecutionResult, err error) {
 		if p.cfg.Results != nil {
-			p.cfg.Results.put(wsp, id, resp, err)
+			p.cfg.Results.put(wsp, id, resp, err, r.isRead())
 		}
 		if ferr := p.cfg.Approvals.Finish(ctx, wsp, id, res); ferr != nil && p.cfg.OnAuditError != nil {
 			p.cfg.OnAuditError(ferr)
@@ -178,8 +178,9 @@ func (p *Pipeline) executeInternal(ctx context.Context, wsp core.WorkspaceID, cl
 	out, err := core.ExecuteInternal(ctx, p.cfg.Tx, wsp, op, a)
 	if err != nil {
 		ke := asKelso(refuse(err))
-		// The op ran, and kelso doesn't follow what it did. Set before finish wakes a waiter that reads this error.
-		ke.Reached = kelso.ReachedUnknown
+		// The op ran, and kelso doesn't follow what it did: it may have committed one of its transactions, so nothing may
+		// say when to try again (Sent: core.AnswerOf). Set before finish wakes a waiter that reads this error.
+		ke.Sent, ke.Reached, ke.RetryAfter = true, kelso.ReachedUnknown, 0
 		finish(core.ExecutionResult{Status: core.ApprovalFailed, Code: string(ke.Code), Summary: FailureReason(ke)}, ke)
 		return CallResponse{}, ke
 	}
@@ -239,6 +240,7 @@ type resultKey struct {
 type resultEntry struct {
 	resp CallResponse
 	err  error
+	read bool // the call was a read (For)
 	at   time.Time
 }
 
@@ -259,7 +261,7 @@ func NewResults(clock core.Clock, ttl time.Duration, maxEntries int) *Results {
 	return &Results{ttl: ttl, max: maxEntries, clock: clock, entries: map[resultKey]resultEntry{}}
 }
 
-func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, resp CallResponse, err error) {
+func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, resp CallResponse, err error, read bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.clock.Now()
@@ -278,7 +280,7 @@ func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, resp CallRespons
 		}
 		delete(s.entries, oldest)
 	}
-	s.entries[resultKey{wsp, id}] = resultEntry{resp: resp, err: err, at: now}
+	s.entries[resultKey{wsp, id}] = resultEntry{resp: resp, err: err, read: read, at: now}
 }
 
 // Take returns and removes the result of an approved call. ok is false when there is none (not executed yet,
@@ -334,7 +336,7 @@ func sameStage(now, approved *core.StageFacts) bool {
 // never an app acting for the user), read it without using it up, as often as they ask while it is kept; nobody else
 // does (another agent of the same user, an app, a decider's web session, another user). A reader in another work
 // session than the call's has that session's taint raised to the result's first, as any content read does; if that
-// fails, the result is not handed out. An internal op's value (a released value) is still taken once, by the session
+// fails, the result is not handed out: a read's reader gets internal, a write's unknown_outcome, since the write ran. An internal op's value (a released value) is still taken once, by the session
 // the release raised.
 func (s *Results) For(ctx context.Context, wsp core.WorkspaceID, p core.Principal, a core.Approval) (CallResponse, error, bool) {
 	if s == nil {
@@ -361,7 +363,11 @@ func (s *Results) For(ctx context.Context, wsp core.WorkspaceID, p core.Principa
 	if s.taints != nil && p.Session != a.Session && e.resp.Screening != nil {
 		sc := *e.resp.Screening // Observe records on the screening it is given; the kept result stays as it was
 		if _, err := s.taints.Observe(ctx, p, p.Session, &sc); err != nil {
-			return CallResponse{}, &kelso.Error{Code: problem.Internal, Detail: "taint", Err: err, Reached: kelso.ReachedUnknown}, true
+			ke := &kelso.Error{Code: problem.Internal, Detail: "taint", Err: err, Reached: kelso.ReachedUnknown}
+			if !e.read {
+				ke.Code, ke.Detail = problem.UnknownOutcome, "the call ran, but this session can't take its result; check at the service before trying again"
+			}
+			return CallResponse{}, ke, true
 		}
 	}
 	return e.resp, e.err, true

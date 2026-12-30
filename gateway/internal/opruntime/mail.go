@@ -136,6 +136,9 @@ func (c *runCtx) sendMail(p *kit.PreparedMail, id string) (*kit.MailResult, bool
 		c.receipt(r.GetReceipt(), gid, p.RH)
 	}
 	c.lastVerb(r.GetStatus(), r.GetMail().GetSmtpCode())
+	c.mu.Lock()
+	c.earlier = c.wrote
+	c.mu.Unlock()
 	c.mailAnswered(p.Verb, r)
 	out, err := mailResult(res)
 	return out, false, err
