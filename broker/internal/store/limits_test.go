@@ -293,6 +293,14 @@ func TestDamagedLimitAllowsNothing(t *testing.T) {
 	if _, err := limit(s, k); !errors.Is(err, store.ErrCorrupt) {
 		t.Fatalf("damaged row: %v", err)
 	}
+	if err := s.Update(func(tx *store.Tx) error {
+		return tx.PutLimitNamed(k.Workspace[0], store.AccountLimit{Ceiling: narrow(), Locks: map[string]brokerlocal.Lock{"con_a": {Full: true}}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := limit(s, k); !errors.Is(err, store.ErrCorrupt) {
+		t.Fatalf("a lock without a ceiling: %v", err)
+	}
 }
 
 // A setup that ended while the file was written leaves one that is no database. Opening it must say what to do: neither a

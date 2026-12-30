@@ -751,12 +751,16 @@ lock is all of them together:
 | `lock clear` on a connection without a lock | stays as it is |
 | `lock clear` on a connection with a lock | loses only what that connection added. What the other connections of the account added stays, with or without a credential. A connection that signed in under the lock has a copy of it, and that counts too |
 | delete a locked connection, or give it another account | keeps what it added |
-| `lock clear <connection> --account` | ends, for all connections of the account. `<connection>` is any of them, or a deleted one that added to the lock |
+| `lock clear <connection> --account` | ends, for all connections of the account that the connection has now, and for no other one. A connection without an account, such as a deleted one, stands for the account it locked. If it locked several, the command refuses and lists them |
+| `lock clear <account> --account` | ends, for all connections of the account. `<account>` is an id from `manage show` |
 
-`lock clear` says when the account stays locked, by which connections, and what ends it. `manage show` lists every
-locked account with the connections that locked it, the deleted ones too, and `connection list` shows the account's lock
-on each connection. An account whose connections are all deleted is known there only by their ids, because
-the store doesn't name it.
+`lock clear` says when the account stays locked, by which connections, and what ends it. It also names the accounts that
+the connection locked before the host gave it another one: their locks stay. `manage show` lists every locked account
+with the connections that locked it, the deleted ones too, and `connection list` shows the account's lock on each
+connection. One account that can't be read doesn't hide the others.
+
+The account's id there (`lim_…`) comes from its keyed hash in the store, because the store doesn't know the account's
+name at the service. It changes when the limit is stored under a new key, so take it from `manage show`.
 
 ## Broker pool
 

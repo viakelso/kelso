@@ -24,6 +24,21 @@ type poolKeys struct {
 	*localfile.Keyring
 	mu          sync.Mutex
 	fail, noMAC bool
+	before      func() // of the next Wrap
+}
+
+// beforeWrap runs f once, while a credential is sealed.
+func (k *poolKeys) beforeWrap(f func()) { k.mu.Lock(); k.before = f; k.mu.Unlock() }
+
+func (k *poolKeys) Wrap(ctx context.Context, ref keywrap.KeyRef, dek, aad []byte) (keywrap.WrappedKey, error) {
+	k.mu.Lock()
+	f := k.before
+	k.before = nil
+	k.mu.Unlock()
+	if f != nil {
+		f()
+	}
+	return k.Keyring.Wrap(ctx, ref, dek, aad)
 }
 
 func (k *poolKeys) withoutMAC(v bool) { k.mu.Lock(); k.noMAC = v; k.mu.Unlock() }

@@ -2,7 +2,10 @@ package state_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"viakelso.com/kelso/api/manifests"
@@ -38,6 +41,41 @@ func (p *poolEnv) share(con string) {
 func (p *poolEnv) deleteConnection(con string) {
 	p.t.Helper()
 	if err := p.st.LocalDeleteConnection(context.Background(), con); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// pin gives a connection an account on the host.
+func (p *poolEnv) pin(con, account string) {
+	p.t.Helper()
+	if _, err := p.st.LocalEditConnection(context.Background(), con, state.LocalEdit{Account: &account}); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func (p *poolEnv) clearAccount(of string, want bool) {
+	p.t.Helper()
+	if ok, err := p.st.ClearAccountLock(of); err != nil || ok != want {
+		p.t.Fatalf("clear the lock of the account of %s: %t, %v, want %t", of, ok, err, want)
+	}
+}
+
+// left returns the ids of the accounts a connection locked and left.
+func (p *poolEnv) left(con string, want int) []string {
+	p.t.Helper()
+	ids, err := p.st.LocksLeftBy(con)
+	if err != nil || len(ids) != want {
+		p.t.Fatalf("locks left behind: %v, %v, want %d", ids, err, want)
+	}
+	return ids
+}
+
+// damage makes the limit of theAccount unreadable.
+func (p *poolEnv) damage() {
+	p.t.Helper()
+	if err := p.store.Update(func(tx *store.Tx) error {
+		return tx.PutLimitNamed(p.names().Workspace[0], store.AccountLimit{Ceiling: wide(), Locks: map[string]brokerlocal.Lock{"con_x": {}}})
+	}); err != nil {
 		p.t.Fatal(err)
 	}
 }
@@ -220,15 +258,9 @@ func TestLockFollowsTheHostsPin(t *testing.T) {
 	p := newPool(t)
 	a := p.add(nil)
 	p.lock(a, state.LockOptions{Full: true})
-	pin := func(account string) {
-		t.Helper()
-		if _, err := p.st.LocalEditConnection(context.Background(), a, state.LocalEdit{Account: &account}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	pin(theAccount)
+	p.pin(a, theAccount)
 	p.fullyLocked("pinned by the host")
-	pin("480938")
+	p.pin(a, "480938")
 	p.fullyLocked("moved away")
 	if l, ok, err := p.st.AccountLockOf(a); err != nil || !ok || !l.Lock.Full {
 		t.Fatalf("the new account: %+v, %t, %v", l, ok, err)
@@ -263,39 +295,42 @@ func TestLockBeforeAnyLimitLeavesTheOwnerOut(t *testing.T) {
 	p.mustSignIn(p.personal(usrB))
 }
 
+// notionPool is a pool whose connections have a slot that names no account.
+func notionPool(t *testing.T) (p *poolEnv, add func() string, signIn func(con, slot string) (uint64, error)) {
+	t.Helper()
+	p = newPool(t)
+	notion, err := manifests.Get("notion", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := state.NewManifests([]state.ManifestSource{{JSON: notion.JSON}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.reopen(false, func(c *state.Config) { c.Manifests = ms })
+	add = func() string {
+		c := wide()
+		rec, err := p.st.LocalAddConnection(context.Background(), state.LocalConnection{Connector: "notion", Major: 1, Ceiling: &c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec.ID
+	}
+	signIn = func(con, slot string) (uint64, error) {
+		n, err := p.st.NewGeneration()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = p.st.CommitCredential(context.Background(), state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
+			Secret: []byte(theToken), Source: state.SourceTunnel, Generation: n})
+		return n, err
+	}
+	return p, add, signIn
+}
+
 // A slot that names no account, such as the MCP server's own, must not pass by what holds for the connection's account:
 // its full lock, the connection that has it now, and the wait for the old credential's destruction.
 func TestSlotWithoutAnAccountFollowsTheConnections(t *testing.T) {
-	setup := func(t *testing.T) (p *poolEnv, add func() string, signIn func(con, slot string) (uint64, error)) {
-		p = newPool(t)
-		notion, err := manifests.Get("notion", 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ms, err := state.NewManifests([]state.ManifestSource{{JSON: notion.JSON}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		p.reopen(false, func(c *state.Config) { c.Manifests = ms })
-		add = func() string {
-			c := wide()
-			rec, err := p.st.LocalAddConnection(context.Background(), state.LocalConnection{Connector: "notion", Major: 1, Ceiling: &c})
-			if err != nil {
-				t.Fatal(err)
-			}
-			return rec.ID
-		}
-		signIn = func(con, slot string) (uint64, error) {
-			n, err := p.st.NewGeneration()
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, err = p.st.CommitCredential(context.Background(), state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
-				Secret: []byte(theToken), Source: state.SourceTunnel, Generation: n})
-			return n, err
-		}
-		return p, add, signIn
-	}
 	must := func(t *testing.T, n uint64, err error) uint64 {
 		t.Helper()
 		if err != nil {
@@ -304,7 +339,7 @@ func TestSlotWithoutAnAccountFollowsTheConnections(t *testing.T) {
 		return n
 	}
 	t.Run("another connection has the account", func(t *testing.T) {
-		p, add, signIn := setup(t)
+		p, add, signIn := notionPool(t)
 		a, b := add(), add()
 		n, err := signIn(a, brokerlocal.SlotDefault)
 		p.mustDestroy(a, must(t, n, err))
@@ -318,7 +353,7 @@ func TestSlotWithoutAnAccountFollowsTheConnections(t *testing.T) {
 		must(t, n, err)
 	})
 	t.Run("the account is fully locked", func(t *testing.T) {
-		p, add, signIn := setup(t)
+		p, add, signIn := notionPool(t)
 		a, b := add(), add()
 		p.share(a)
 		n, err := signIn(a, brokerlocal.SlotDefault)
@@ -331,7 +366,7 @@ func TestSlotWithoutAnAccountFollowsTheConnections(t *testing.T) {
 		}
 	})
 	t.Run("the old credential isn't destroyed yet", func(t *testing.T) {
-		p, add, signIn := setup(t)
+		p, add, signIn := notionPool(t)
 		a := add()
 		n, err := signIn(a, brokerlocal.SlotDefault)
 		n = must(t, n, err)
@@ -346,4 +381,166 @@ func TestSlotWithoutAnAccountFollowsTheConnections(t *testing.T) {
 		n, err = signIn(a, "mcp")
 		must(t, n, err)
 	})
+}
+
+// The host moves a locked connection to another account, locks it there and ends that lock: the account it left stays
+// locked. Otherwise the gateway could sign in to it again, though nobody ordered that.
+func TestClearingAMovedConnectionEndsOneLock(t *testing.T) {
+	setup := func(t *testing.T) (p *poolEnv, a string) {
+		p = newPool(t)
+		a = p.add(nil)
+		n := p.mustSignIn(a)
+		p.lock(a, state.LockOptions{Full: true})
+		p.mustDestroy(a, n)
+		p.left(a, 0)
+		p.pin(a, "480938")
+		p.lock(a, state.LockOptions{Access: "read"})
+		return p, a
+	}
+	t.Run("the account it has now", func(t *testing.T) {
+		p, a := setup(t)
+		p.clearAccount(a, true)
+		p.fullyLocked("the other account was unlocked")
+		if _, ok, err := p.st.AccountLockOf(a); err != nil || ok {
+			t.Fatalf("the connection's account is locked: %t, %v", ok, err)
+		}
+		p.clearAccount(a, false) // again: still not the one it left
+		p.fullyLocked("after a second order")
+		p.clearAccount(p.left(a, 1)[0], true)
+		p.left(a, 0)
+		p.mustSignIn(p.add(nil))
+	})
+	t.Run("the account it left", func(t *testing.T) {
+		p, a := setup(t)
+		p.clearAccount(p.left(a, 1)[0], true)
+		if m, err := p.st.Management(); err != nil || !m.Locks[a].Full {
+			t.Fatalf("the connection's own lock: %+v, %v", m.Locks, err)
+		}
+		if l, ok, err := p.st.AccountLockOf(a); err != nil || !ok || !l.Lock.Full || l.Lock.Max.Access != brokerlocal.AccessRead {
+			t.Fatalf("the lock of the account it has now: %+v, %t, %v", l, ok, err)
+		}
+		p.mustSignIn(p.add(nil))
+	})
+	t.Run("deleted", func(t *testing.T) { // its id alone doesn't say which
+		p, a := setup(t)
+		p.deleteConnection(a)
+		ids := p.left(a, 2)
+		_, err := p.st.ClearAccountLock(a)
+		if state.Code(err) != brokerlocal.CodeInvalidObject || !strings.Contains(err.Error(), ids[0]) || !strings.Contains(err.Error(), ids[1]) {
+			t.Fatalf("which of the two: %v, want one that names %v", err, ids)
+		}
+		p.fullyLocked("after the refusal")
+		p.clearAccount(ids[0], true)
+		p.clearAccount(a, true) // only one is left
+		p.left(a, 0)
+	})
+}
+
+// An account that isn't there is a mistake of the caller, not an account without a lock.
+func TestClearUnknownAccount(t *testing.T) {
+	p := newPool(t)
+	if _, err := p.st.ClearAccountLock("lim_00000000000000000000"); state.Code(err) != brokerlocal.CodeInvalidObject {
+		t.Fatalf("unknown account: %v", err)
+	}
+}
+
+// One damaged limit must not hide the other accounts' locks or keep the host from ending them.
+func TestDamagedLimitLeavesOthersToTheHost(t *testing.T) {
+	p := newPool(t)
+	a, b, c := p.add(nil), p.add(nil), p.add(nil)
+	p.pin(a, theAccount)
+	p.pin(b, "480938")
+	p.pin(c, "480939")
+	p.lock(b, state.LockOptions{Full: true})
+	p.lock(c, state.LockOptions{Full: true})
+	p.deleteConnection(c)
+	p.damage()
+
+	locks, err := p.st.AccountLocks()
+	if err != nil || len(locks) != 3 {
+		t.Fatalf("listed: %+v, %v", locks, err)
+	}
+	for _, l := range locks {
+		if (l.Err != nil) == l.Lock.Full || !state.IsAccountID(l.ID) {
+			t.Fatalf("listed: %+v", l)
+		}
+		if l.Err != nil {
+			if _, err := p.st.ClearAccountLock(l.ID); !errors.Is(err, store.ErrCorrupt) {
+				t.Fatalf("clearing a limit that can't be read: %v, want that it is damaged", err)
+			}
+		}
+	}
+	if _, err := p.st.ClearAccountLock(a); err == nil {
+		t.Fatal("an account whose limit can't be read counts as one without a lock")
+	}
+	p.clearAccount(b, true)
+	p.clearAccount(c, true)
+}
+
+// Without its names nothing says which connections an account still has. The lock itself is known.
+func TestAccountLocksWithoutTheKeyBackend(t *testing.T) {
+	p := newPool(t)
+	a := p.add(nil)
+	p.pin(a, theAccount)
+	p.lock(a, state.LockOptions{Full: true})
+	p.reopen(false)
+	p.keys.withoutMAC(true)
+	locks, err := p.st.AccountLocks()
+	if err != nil || len(locks) != 1 || locks[0].Err == nil || !locks[0].Lock.Full || !slices.Equal(locks[0].Unknown, []string{a}) {
+		t.Fatalf("listed: %+v, %v", locks, err)
+	}
+}
+
+// The number of locks an account can have is bounded; one that is there already can still get stricter.
+func TestLocksOfAnAccountAreBounded(t *testing.T) {
+	p := newPool(t)
+	a, b := p.add(nil), p.add(nil)
+	p.pin(a, theAccount)
+	p.share(b)
+	p.pin(b, theAccount)
+	p.lock(a, state.LockOptions{Access: "read"})
+	if err := p.store.Update(func(tx *store.Tx) error {
+		lim, _, err := tx.Limit(p.names())
+		if err != nil {
+			return err
+		}
+		for i := len(lim.Locks); i < brokerlocal.MaxLocks; i++ {
+			lim.Locks[fmt.Sprintf("con_%d", i)] = lim.Locks[a]
+		}
+		return tx.PutLimit(p.names(), lim)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := p.st.SetLock(b, state.LockOptions{Full: true}); state.Code(err) != brokerlocal.CodeInvalidObject {
+		t.Fatalf("one lock too many: %v", err)
+	}
+	p.lock(a, state.LockOptions{Full: true})
+	p.clearAccount(a, true)
+	p.lock(b, state.LockOptions{Full: true})
+}
+
+// The OAuth app's secret is no sign-in to the account, so another connection that has the account doesn't keep the host
+// from setting it.
+func TestAppSecretIsNoSignIn(t *testing.T) {
+	p := newPool(t)
+	a, b := p.add(nil), p.add(nil)
+	p.mustDestroy(a, p.mustSignIn(a))
+	p.mustSignIn(b)
+	if _, err := p.st.LocalSetCredential(context.Background(), state.Commit{Connection: a, Slot: brokerlocal.SlotApp,
+		Kind: store.KindApp, ClientID: "client", Secret: []byte("app-secret-of-a-test")}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A sign-in that names no account began before the host named one. Its limits weren't looked at, so it must start again.
+func TestAccountNamedDuringASignIn(t *testing.T) {
+	p, add, signIn := notionPool(t)
+	a, locked := add(), add()
+	p.pin(locked, theAccount)
+	p.lock(locked, state.LockOptions{Full: true})
+	p.share(a)
+	p.keys.beforeWrap(func() { p.pin(a, theAccount) })
+	if _, err := signIn(a, "mcp"); !errors.Is(err, store.ErrVersionConflict) {
+		t.Fatalf("a sign-in that didn't see the account's lock: %v", err)
+	}
 }

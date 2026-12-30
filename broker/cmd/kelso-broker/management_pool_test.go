@@ -10,14 +10,15 @@ import (
 
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant/cose"
 	"viakelso.com/kelso/pkg/hpke"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
 )
 
 // In a pool a lock stays with the account when its connection is deleted. The host has to see it, and to be told what
-// ends it: nothing else in the lists names it any more.
-func TestLockOfADeletedConnectionIsShown(t *testing.T) {
+// ends it: nothing else in the lists names it any more. The same for one that moved to another account.
+func TestAccountLocksOnTheHost(t *testing.T) {
 	ctx, dir := context.Background(), t.TempDir()
 	if err := localfile.Create(filepath.Join(dir, "keyring")); err != nil {
 		t.Fatal(err)
@@ -53,6 +54,12 @@ func TestLockOfADeletedConnectionIsShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &app{state: s}
+	edit := func(con string, e state.LocalEdit) {
+		t.Helper()
+		if _, err := s.LocalEditConnection(ctx, con, e); err != nil {
+			t.Fatal(err)
+		}
+	}
 	add := func() string {
 		t.Helper()
 		rec, err := s.LocalAddConnection(ctx, state.LocalConnection{Connector: "github", Major: 1})
@@ -60,9 +67,7 @@ func TestLockOfADeletedConnectionIsShown(t *testing.T) {
 			t.Fatal(err)
 		}
 		account, yes := "583231", true
-		if _, err := s.LocalEditConnection(ctx, rec.ID, state.LocalEdit{Account: &account, AllowSharedAccount: &yes}); err != nil {
-			t.Fatal(err)
-		}
+		edit(rec.ID, state.LocalEdit{Account: &account, AllowSharedAccount: &yes})
 		return rec.ID
 	}
 	run := func(f func(context.Context, *app, json.RawMessage) (any, error), args any) any {
@@ -85,7 +90,7 @@ func TestLockOfADeletedConnectionIsShown(t *testing.T) {
 
 	m := run(manageShow, struct{}{}).(manageJSON)
 	if len(m.Locks) != 0 || len(m.AccountLocks) != 1 || len(m.AccountLocks[0].Gone) != 1 || m.AccountLocks[0].Gone[0] != con ||
-		!m.AccountLocks[0].Full || m.AccountLocks[0].Clear != "kelso-broker lock clear "+con+" --account" {
+		!*m.AccountLocks[0].Full || m.AccountLocks[0].Clear != "kelso-broker lock clear "+m.AccountLocks[0].ID+" --account" {
 		t.Fatalf("manage show: %+v", m)
 	}
 	if l := run(connectionList, struct{}{}).([]recordJSON); len(l) != 1 || l[0].Lock != "" || l[0].AccountLock != "full" {
@@ -103,6 +108,63 @@ func TestLockOfADeletedConnectionIsShown(t *testing.T) {
 	}
 	if m := run(manageShow, struct{}{}).(manageJSON); len(m.AccountLocks) != 0 {
 		t.Fatalf("after the clear: %+v", m)
+	}
+
+	// A connection moved away: its id ends the lock of the account it has now, and the host is told what ends the other.
+	run(lockSet, lockArgs{Connection: other, Full: true})
+	left := run(manageShow, struct{}{}).(manageJSON).AccountLocks[0].ID
+	second := "480938"
+	edit(other, state.LocalEdit{Account: &second})
+	for _, args := range []lockClearArgs{{Connection: other}, {Connection: other, Account: true}, {Connection: other}} {
+		if out := run(lockClear, args).(string); !strings.Contains(out, "kelso-broker lock clear "+left+" --account ends") {
+			t.Fatalf("lock clear %+v: %s", args, out)
+		}
+	}
+	if _, err := lockClear(ctx, a, json.RawMessage(`{"connection":"`+left+`"}`)); err == nil {
+		t.Fatal("an account's lock ended without --account")
+	}
+
+	// One account can't be read: the other one is still shown, and the list goes on.
+	run(lockSet, lockArgs{Connection: other, Full: true})
+	third, broken := add(), "480939"
+	edit(third, state.LocalEdit{Account: &broken})
+	run(lockSet, lockArgs{Connection: third, Full: true})
+	var damaged string
+	for _, l := range run(manageShow, struct{}{}).(manageJSON).AccountLocks {
+		if len(l.Connections) == 1 && l.Connections[0] == third {
+			damaged = l.ID
+		}
+	}
+	if err := st.Update(func(tx *store.Tx) error {
+		var name []byte
+		if err := tx.EachLimit(func(n []byte, lim store.AccountLimit, _ error) error {
+			if _, ok := lim.Locks[third]; ok {
+				name = n
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		return tx.PutLimitNamed(name, store.AccountLimit{Ceiling: brokerlocal.DefaultCreationCap(), Locks: map[string]brokerlocal.Lock{third: {}}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m = run(manageShow, struct{}{}).(manageJSON)
+	if len(m.AccountLocks) != 3 || len(m.Locks) != 2 {
+		t.Fatalf("manage show: %+v", m)
+	}
+	for _, l := range m.AccountLocks {
+		if (l.ID == damaged) != (l.Error != "") || (l.Error == "") != (l.Clear != "" && l.Full != nil && l.Max != nil) {
+			t.Fatalf("manage show: %+v, %s can't be read", l, damaged)
+		}
+	}
+	for _, r := range run(connectionList, struct{}{}).([]recordJSON) {
+		if want := map[string]string{other: "full", third: "unreadable"}[r.ID]; r.AccountLock != want {
+			t.Fatalf("connection list: %s has %q, want %q", r.ID, r.AccountLock, want)
+		}
+	}
+	if out := run(lockClear, lockClearArgs{Connection: left, Account: true}).(string); !strings.Contains(out, left+" is unlocked") {
+		t.Fatalf("lock clear by the account: %s", out)
 	}
 }
 

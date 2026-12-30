@@ -87,6 +87,17 @@ func TestNarrowAboveLock(t *testing.T) {
 	expectOutcome(t, e.narrow(stale), brokerlocal.OutcomeRefused, brokerlocal.CodeWideningRequiresLocal)
 }
 
+// Outside a pool the host's latest lock is the one that holds, also when it promises less than the one before.
+func TestLesserLockReplacesTheOldOne(t *testing.T) {
+	e := newEnv(t)
+	expectOutcome(t, e.create(e.githubRecord(conA, brokerlocal.DefaultCreationCap())), brokerlocal.OutcomeApplied, "")
+	for _, full := range []bool{true, false} {
+		if l, _, err := e.st.SetLock(conA, state.LockOptions{Access: "read", Full: full}); err != nil || l.Full != full {
+			t.Fatalf("lock %+v, %v, want full: %t", l, err, full)
+		}
+	}
+}
+
 // A full lock refuses credential changes over the tunnel, held or granted, but still narrows and disables; clearing
 // it restores them. Locks are dropped with the connection.
 func TestFullLock(t *testing.T) {

@@ -3,8 +3,10 @@ package state
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"maps"
 	"slices"
+	"strings"
 
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -281,13 +283,27 @@ func (s *State) unlockAccount(tx *store.Tx, rec brokerlocal.ConnectionRecord) (b
 
 // AccountLock is what the host locked an account to.
 type AccountLock struct {
+	ID          string           // names the account for ClearAccountLock. It changes when the limit gets a new key
 	Lock        brokerlocal.Lock // all locks together
 	Connections []string         // those of the account that it was set on
 	Gone        []string         // those it was set on that were deleted, or moved to another account
+	Unknown     []string         // those it was set on that are one or the other: Err says why
+	Err         error            // Lock is empty too when the limit itself can't be read
 }
 
-// AccountLocks lists the locked accounts of a pool's store. An account is told by its connections alone: the store
-// doesn't name one whose connections are deleted.
+// accountIDPrefix marks the id of an account among connection ids.
+const accountIDPrefix = "lim_"
+
+// IsAccountID reports whether id has the form of AccountLock's ID.
+func IsAccountID(id string) bool { return strings.HasPrefix(id, accountIDPrefix) }
+
+// accountID shortens an account's name in the store, which is a keyed hash and doesn't tell the account.
+func accountID(name []byte) string {
+	return accountIDPrefix + hex.EncodeToString(name[:min(len(name), 10)])
+}
+
+// AccountLocks lists the locked accounts of a pool's store, and those whose limit can't be read. The store doesn't know
+// an account's name at the service, only that of its connections.
 func (s *State) AccountLocks() ([]AccountLock, error) {
 	if !s.st.Managed() {
 		return nil, nil
@@ -295,18 +311,41 @@ func (s *State) AccountLocks() ([]AccountLock, error) {
 	var out []AccountLock
 	err := s.st.View(func(tx *store.Tx) error {
 		return tx.EachLimit(func(name []byte, lim store.AccountLimit, err error) error {
-			if err != nil || len(lim.Locks) == 0 {
-				return err
+			switch {
+			case err != nil:
+				out = append(out, AccountLock{ID: accountID(name), Err: err})
+			case len(lim.Locks) > 0:
+				out = append(out, s.describeLock(tx, name, lim))
 			}
-			l, err := s.describeLock(tx, name, lim)
-			out = append(out, l)
-			return err
+			return nil
 		})
 	})
 	return out, err
 }
 
-// AccountLockOf returns the lock of a connection's account, wherever it was set.
+// LocksLeftBy returns the ids of the accounts that a connection locked and that aren't its account now. A limit that
+// can't be read isn't among them: it doesn't tell who locked it.
+func (s *State) LocksLeftBy(con string) (ids []string, err error) {
+	if !s.st.Managed() {
+		return nil, nil
+	}
+	err = s.st.View(func(tx *store.Tx) error {
+		return tx.EachLimit(func(name []byte, lim store.AccountLimit, err error) error {
+			if _, set := lim.Locks[con]; err != nil || !set {
+				return nil //nolint:nilerr // as said above
+			}
+			here, err := s.pinnedTo(tx, con, name)
+			if err == nil && !here {
+				ids = append(ids, accountID(name))
+			}
+			return err
+		})
+	})
+	return ids, err
+}
+
+// AccountLockOf returns the lock of a connection's account, wherever it was set. It has no ID: the limit can still be
+// stored under an older key's name.
 func (s *State) AccountLockOf(con string) (l AccountLock, ok bool, err error) {
 	if !s.st.Managed() {
 		return l, false, nil
@@ -325,30 +364,32 @@ func (s *State) AccountLockOf(con string) (l AccountLock, ok bool, err error) {
 			return err
 		}
 		ok = true
-		l, err = s.describeLock(tx, k.Workspace[0], lim)
-		return err
+		l = s.describeLock(tx, k.Workspace[0], lim)
+		l.ID = ""
+		return l.Err
 	})
 	return l, ok, err
 }
 
-func (s *State) describeLock(tx *store.Tx, name []byte, lim store.AccountLimit) (AccountLock, error) {
+func (s *State) describeLock(tx *store.Tx, name []byte, lim store.AccountLimit) AccountLock {
+	out := AccountLock{ID: accountID(name)}
 	all, err := accountLock(lim)
 	if err != nil {
-		return AccountLock{}, err
+		out.Err = err
+	} else {
+		out.Lock = *all
 	}
-	out := AccountLock{Lock: *all}
 	for _, id := range slices.Sorted(maps.Keys(lim.Locks)) {
-		here, err := s.pinnedTo(tx, id, name)
-		if err != nil {
-			return AccountLock{}, err
-		}
-		if here {
+		switch here, err := s.pinnedTo(tx, id, name); {
+		case err != nil:
+			out.Err, out.Unknown = err, append(out.Unknown, id)
+		case here:
 			out.Connections = append(out.Connections, id)
-		} else {
+		default:
 			out.Gone = append(out.Gone, id)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // pinnedTo reports whether connection con exists and is pinned to the account with this name in the store.
@@ -364,55 +405,87 @@ func (s *State) pinnedTo(tx *store.Tx, con string, name []byte) (bool, error) {
 	return slices.ContainsFunc(k.Workspace, func(n []byte) bool { return bytes.Equal(n, name) }), nil
 }
 
-// ClearAccountLock ends the whole lock of an account as the local operator: what every connection added to it, deleted
-// ones included. con is any connection it was set on, or one of the account. It reports whether there was a lock.
-func (s *State) ClearAccountLock(con string) (bool, error) {
+// ClearAccountLock ends the whole lock of one account as the local operator: what every connection added to it, deleted
+// ones included. of is an AccountLock's ID or a connection. A connection stands for the account it has now, whatever it
+// locked before; without one, because it was deleted for example, for the account it locked, if that is only one. It
+// reports whether there was a lock.
+func (s *State) ClearAccountLock(of string) (bool, error) {
 	if !s.st.Managed() {
 		return false, refuse(brokerlocal.CodeInvalidObject, "accounts have locks of their own only in a broker pool")
 	}
 	cleared := false
 	_, err := s.changeManagement(func(tx *store.Tx, m *brokerlocal.Management) error {
-		named := map[string]store.AccountLimit{}
-		if err := tx.EachLimit(func(name []byte, lim store.AccountLimit, err error) error {
-			if err != nil || len(lim.Locks) == 0 {
-				return nil //nolint:nilerr // a damaged limit allows nothing, and mustn't keep another account locked
-			}
-			_, set := lim.Locks[con]
-			if !set {
-				if set, err = s.pinnedTo(tx, con, name); err != nil {
-					return err
-				}
-			}
-			if set {
-				named[string(name)] = lim
-			}
-			return nil
-		}); err != nil {
+		name, lim, err := s.lockedAccount(tx, of)
+		if err != nil || name == nil {
 			return err
 		}
-		for name, lim := range named {
-			for id := range lim.Locks {
-				here, err := s.pinnedTo(tx, id, []byte(name))
-				if err != nil {
-					return err
-				}
-				if here {
-					delete(m.Locks, id)
-				}
-			}
-			lim.Locks = nil
-			if err := tx.PutLimitNamed([]byte(name), lim); err != nil {
+		set := slices.Sorted(maps.Keys(lim.Locks))
+		for _, id := range set {
+			here, err := s.pinnedTo(tx, id, name)
+			if err != nil {
 				return err
 			}
-			cleared = true
+			if here {
+				delete(m.Locks, id)
+			}
 		}
-		if !cleared {
-			return nil
+		lim.Locks = nil
+		if err := tx.PutLimitNamed(name, lim); err != nil {
+			return err
+		}
+		cleared = true
+		con := of
+		if IsAccountID(of) {
+			con = set[0]
 		}
 		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindConnection, ID: con,
 			Outcome: brokerlocal.OutcomeAppliedLocally})
 	})
 	return cleared && err == nil, err
+}
+
+// lockedAccount finds the one account ClearAccountLock is asked for. name is nil when that isn't locked.
+func (s *State) lockedAccount(tx *store.Tx, of string) (name []byte, lim store.AccountLimit, err error) {
+	is := func(_ []byte, l store.AccountLimit) bool { _, set := l.Locks[of]; return set }
+	if IsAccountID(of) {
+		is = func(n []byte, _ store.AccountLimit) bool { return accountID(n) == of }
+	} else if rec, ok, err := tx.Record(of); err != nil {
+		return nil, lim, err
+	} else if ok && rec.Account != "" {
+		k, err := s.accountKeys(context.Background(), rec)
+		if err != nil {
+			return nil, lim, err
+		}
+		if _, _, err := tx.Limit(k); err != nil { // or a damaged one would pass for one without a lock
+			return nil, lim, err
+		}
+		is = func(n []byte, _ store.AccountLimit) bool {
+			return slices.ContainsFunc(k.Workspace, func(own []byte) bool { return bytes.Equal(own, n) })
+		}
+	}
+	var ids []string
+	err = tx.EachLimit(func(n []byte, l store.AccountLimit, err error) error {
+		if err != nil { // it allows nothing, and mustn't keep another account locked
+			if IsAccountID(of) && is(n, l) {
+				return err
+			}
+			return nil
+		}
+		if len(l.Locks) > 0 && is(n, l) {
+			name, lim, ids = n, l, append(ids, accountID(n))
+		}
+		return nil
+	})
+	switch {
+	case err != nil:
+		return nil, lim, err
+	case len(ids) > 1:
+		return nil, lim, refuse(brokerlocal.CodeInvalidObject, of+" locked more than one account: "+
+			"choose one with kelso-broker lock clear <id> --account: "+strings.Join(ids, ", "))
+	case len(ids) == 0 && IsAccountID(of):
+		return nil, lim, refuse(brokerlocal.CodeInvalidObject, "no locked account "+of+": kelso-broker manage show lists them")
+	}
+	return name, lim, nil
 }
 
 // lockOutlives refuses to clear the lock of a deleted connection by its id alone: it belongs to the account.
