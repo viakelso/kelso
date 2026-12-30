@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -504,6 +505,8 @@ func (a *Admin) recordAppClient(ctx context.Context, con, clientID string) {
 	if clientID == "" {
 		return
 	}
+	ctx, cancel := audit.Outlive(ctx) // the broker has it
+	defer cancel()
 	if err := a.tx(ctx, func(q *store.Queries) error {
 		return q.ConnectionSetAppClient(ctx, clientID, a.now(), string(a.cfg.Workspace), con)
 	}); err != nil {
@@ -513,8 +516,10 @@ func (a *Admin) recordAppClient(ctx context.Context, con, clientID string) {
 
 // recordHealth stores a probe outcome that returned no account. A failure here is logged, not returned.
 func (a *Admin) recordHealth(ctx context.Context, con, health, code string) {
-	if err := a.tx(ctx, func(q *store.Queries) error {
-		return q.ConnectionSetHealth(ctx, store.ConnectionSetHealthParams{Health: health, Now: a.now(), Code: code,
+	wctx, cancel := audit.Outlive(ctx) // the probe ran
+	defer cancel()
+	if err := a.tx(wctx, func(q *store.Queries) error {
+		return q.ConnectionSetHealth(wctx, store.ConnectionSetHealthParams{Health: health, Now: a.now(), Code: code,
 			WorkspaceID: string(a.cfg.Workspace), ID: con})
 	}); err != nil {
 		a.cfg.Log.Error("record the connection's health", "connection", con, "code", string(kelso.CodeOf(err)))
@@ -603,10 +608,10 @@ func (a *Admin) recordAccount(ctx context.Context, by core.PrincipalID, con stri
 	}
 	// The service's text, relayed by the broker: cleaned and bounded as an identity before it is stored; the kind
 	// is one of two words or nothing; the admin mark is a warning only.
-	label, context := view.OptionalIdentity(r.GetAccountLabel()), view.OptionalIdentity(r.GetAccountContext())
-	if err := a.tx(ctx, func(q *store.Queries) error {
+	label, place := view.OptionalIdentity(r.GetAccountLabel()), view.OptionalIdentity(r.GetAccountContext())
+	if err := a.recordRan(ctx, func(ctx context.Context, q *store.Queries) error {
 		if err := q.ConnectionSetAccount(ctx, store.ConnectionSetAccountParams{AccountID: acct, AccountLabel: label,
-			AccountKind: view.AccountKind(r.GetAccountKind()), AccountContext: context, AccountAdmin: r.GetAccountAdmin(),
+			AccountKind: view.AccountKind(r.GetAccountKind()), AccountContext: place, AccountAdmin: r.GetAccountAdmin(),
 			Now: a.now(), WorkspaceID: string(a.cfg.Workspace), ID: con}); err != nil {
 			return err
 		}
@@ -1057,6 +1062,8 @@ func (a *Admin) finishFlow(ctx context.Context, sh []byte, con, result, reason s
 	if reason != "" {
 		r = &reason
 	}
+	ctx, cancel := audit.Outlive(ctx) // the CLI may wait for it when the browser has gone
+	defer cancel()
 	if err := a.tx(ctx, func(q *store.Queries) error {
 		_, err := q.OAuthFlowFinish(ctx, store.OAuthFlowFinishParams{WorkspaceID: string(a.cfg.Workspace), StateHash: sh, ConnectionID: con,
 			Result: result, Reason: r, Now: a.cfg.Clock.Now(), Provisional: provisional})

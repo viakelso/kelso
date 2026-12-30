@@ -1,0 +1,253 @@
+package admin_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"testing"
+	"time"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/admin"
+	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/keys"
+	"viakelso.com/kelso/gateway/internal/routing"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
+)
+
+// brokerChange is a change the broker makes first and the gateway stores after.
+type brokerChange struct {
+	event string
+	run   func(w *confirmWorld, con gen.Connection) error
+}
+
+var connectionChanges = []brokerChange{
+	{"connection.refreshed", func(w *confirmWorld, con gen.Connection) error {
+		plan := w.refreshPlan(con.Id).Plan
+		_, err := w.admin.RefreshConnection(w.as(), gen.RefreshConnectionRequestObject{Connection: con.Id, Body: &gen.ConnectionRefresh{Plan: &plan}})
+		return err
+	}},
+	{"connection.created", func(w *confirmWorld, _ gen.Connection) error {
+		_, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: jiraBody("second", "other.atlassian.net")})
+		return err
+	}},
+	{"connection.ceiling_narrowed", func(w *confirmWorld, con gen.Connection) error {
+		next := *con.StoredCeiling
+		next.Ops = []string{"jira.issue.get"}
+		_, err := w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: con.Id, Body: &next})
+		return err
+	}},
+}
+
+// change runs c on a connection an older connector version created, with answered as the broker answers, and returns
+// the id of the connection it changed and the entries it left.
+func (w *confirmWorld) change(c brokerChange, answered func(id string)) (string, []core.AuditEntry, error) {
+	w.t.Helper()
+	con, err := w.createJira(jiraBody("jira", cloudHost))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.aged(con.Id)
+	con = w.get(con.Id)
+	before := len(w.audit.Entries())
+	id := con.Id
+	w.broker.answered = func() {
+		w.broker.answered = nil
+		if c.event == "connection.created" {
+			id = w.broker.creates[len(w.broker.creates)-1].GetConnectionId()
+		}
+		answered(id)
+	}
+	err = c.run(w, con)
+	return id, w.audit.Entries()[before:], err
+}
+
+func (w *confirmWorld) row(id string) (c store.Connection) {
+	w.t.Helper()
+	w.q(func(q *store.Queries) error {
+		rows, err := q.ConnectionGet(w.ctx, string(w.wsp), id)
+		if err == nil && len(rows) != 1 {
+			err = errors.New("no such connection")
+		}
+		if err == nil {
+			c = rows[0]
+		}
+		return err
+	})
+	return c
+}
+
+// reported has the broker report rec as a change made on its host, and returns it encoded.
+func (w *confirmWorld) reported(id string, rec brokerlocal.ConnectionRecord) []byte {
+	w.t.Helper()
+	obj, err := brokerlocal.Marshal(rec)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	d, err := brokerlocal.RecordDigest(rec)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.clock.Advance(time.Second)
+	if err := routing.NewState(w.st.WithWorkspace, w.clock).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: id, Sha256: d.SHA256[:]}},
+		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Id: id, Object: obj}}}); err != nil {
+		w.t.Fatal(err)
+	}
+	return obj
+}
+
+// Between the broker's answer and the gateway's write another change of the connection is reported. The late write
+// keeps the newer record, and its entry says so.
+func TestALateFinishKeepsTheNewerRecord(t *testing.T) {
+	for _, c := range connectionChanges {
+		t.Run(c.event, func(t *testing.T) {
+			w := newConfirmWorld(t)
+			var newer []byte
+			id, got, err := w.change(c, func(id string) {
+				rec := w.broker.records[id]
+				rec.Ceiling.Ops = []string{"jira.issue.search"}
+				newer = w.reported(id, rec)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			row := w.row(id)
+			if !bytes.Equal(row.Record, newer) {
+				t.Error("the late write replaced the newer record")
+			}
+			if c.event == "connection.created" && row.Status != "active" {
+				t.Errorf("status %s", row.Status)
+			}
+			last := got[len(got)-1]
+			if last.Event != c.event || last.Fields["superseded"] != true {
+				t.Errorf("logged %+v", got)
+			}
+		})
+	}
+}
+
+// If the gateway can't store what the broker changed, the entry still says that the broker did, and the state stays as it
+// was: never one without the other as if all were well. The caller learns that the change may have been made, whatever
+// step failed.
+func TestAnUnfinishedBrokerChangeIsAudited(t *testing.T) {
+	for _, c := range connectionChanges {
+		t.Run(c.event, func(t *testing.T) {
+			w := newConfirmWorld(t)
+			other := string(w.addBroker("active"))
+			var before store.Connection
+			id, got, err := w.change(c, func(id string) {
+				// Another broker claims the connection: storing the record is refused.
+				row := w.row(id)
+				if row.RecordDigest == nil {
+					row.RecordDigest = make([]byte, 32)
+				}
+				w.q(func(q *store.Queries) error {
+					return q.ConnectionRecordDigest(w.ctx, store.ConnectionRecordDigestParams{BrokerID: other,
+						RecordDigest: row.RecordDigest, Now: row.UpdatedAt, WorkspaceID: string(w.wsp), ID: id})
+				})
+				before = w.row(id)
+			})
+			if kelso.CodeOf(err) != problem.UnknownOutcome {
+				t.Errorf("the caller got %v", err)
+			}
+			if after := w.row(id); !bytes.Equal(after.Record, before.Record) || after.ConnectorVersion != before.ConnectorVersion || after.Status != before.Status {
+				t.Errorf("the state changed: %+v", after)
+			}
+			if len(got) != 1 || got[0].Event != c.event || got[0].Fields["outcome"] != "unfinished" {
+				t.Errorf("logged %+v", got)
+			}
+		})
+	}
+}
+
+// failingLog refuses the entries of one event.
+type failingLog struct {
+	core.AuditLog
+	event string
+}
+
+func (l failingLog) Append(ctx context.Context, q *store.Queries, e core.AuditEntry) error {
+	if e.Event == l.event {
+		return errors.New("the log is down")
+	}
+	return l.AuditLog.Append(ctx, q, e)
+}
+
+// If the log takes no entry, the state isn't stored either, and the entry is counted as lost.
+func TestABrokerChangeWithoutAnEntryIsCounted(t *testing.T) {
+	for _, c := range connectionChanges {
+		t.Run(c.event, func(t *testing.T) {
+			// Each world has a workspace of its own, so the losses are this test's.
+			var log *failingLog
+			w := newConfirmWorldWith(t, func(cfg *admin.Config) {
+				log = &failingLog{AuditLog: cfg.Audit}
+				cfg.Audit, cfg.Log = log, slog.New(slog.DiscardHandler)
+			})
+			var before store.Connection
+			id, got, err := w.change(c, func(id string) { log.event, before = c.event, w.row(id) })
+			if kelso.CodeOf(err) != problem.UnknownOutcome || len(got) != 0 {
+				t.Errorf("%v, logged %+v", err, got)
+			}
+			if after := w.row(id); !bytes.Equal(after.Record, before.Record) || after.ConnectorVersion != before.ConnectorVersion || after.Status != before.Status {
+				t.Error("the state was stored without its entry")
+			}
+			real, err := audit.New(w.st, keys.New(w.st, fakes.NewKeyWrapper()), audit.Config{Host: "gw.test", Pins: audit.NewMemoryPins()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if real.LossHealth(w.wsp)(w.ctx) == nil {
+				t.Error("the lost entry isn't counted")
+			}
+		})
+	}
+}
+
+// The gateway keeps no copy of the broker's settings: without the entry nothing here tells of the change, so the caller
+// must learn that it may have been made.
+func TestBrokerSettingsWithoutAnEntry(t *testing.T) {
+	w := newConfirmWorldWith(t, func(cfg *admin.Config) {
+		cfg.Audit, cfg.Log = failingLog{AuditLog: cfg.Audit, event: "broker.settings_narrowed"}, slog.New(slog.DiscardHandler)
+	})
+	_, err := w.admin.NarrowBrokerSettings(w.as(), gen.NarrowBrokerSettingsRequestObject{Broker: string(w.broker.brk),
+		Body: &gen.BrokerSettings{MaxInflight: 4, CreationCap: gen.Ceiling{Access: gen.CeilingAccessRead, Ops: []string{"*"},
+			Raw: gen.CeilingRawDeny, Mcp: gen.CeilingMcpDeny}}})
+	if w.broker.settings != 1 || kelso.CodeOf(err) != problem.UnknownOutcome {
+		t.Errorf("%d changes at the broker, error %v", w.broker.settings, err)
+	}
+}
+
+// A connection that is disabled on the broker's host, or removed here, while its creation finishes stays that way.
+func TestALateCreationReactivatesNothing(t *testing.T) {
+	created := connectionChanges[1]
+	t.Run("disabled", func(t *testing.T) {
+		w := newConfirmWorld(t)
+		id, _, err := w.change(created, func(id string) {
+			rec := w.broker.records[id]
+			rec.Status = brokerlocal.StatusDisabled
+			w.reported(id, rec)
+		})
+		if row := w.row(id); err != nil || row.Status != "disabled" {
+			t.Errorf("%v, status %s", err, row.Status)
+		}
+	})
+	t.Run("removed", func(t *testing.T) {
+		w := newConfirmWorld(t)
+		id, got, err := w.change(created, func(id string) {
+			w.q(func(q *store.Queries) error { return q.ConnectionRemove(w.ctx, w.clock.Now(), string(w.wsp), id) })
+		})
+		if row := w.row(id); kelso.CodeOf(err) != problem.UnknownOutcome || row.Status != "removed" { // never the gateway's own not_found
+			t.Errorf("%v, status %s", err, row.Status)
+		}
+		if len(got) != 1 || got[0].Fields["outcome"] != "unfinished" {
+			t.Errorf("logged %+v", got)
+		}
+	})
+}

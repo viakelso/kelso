@@ -339,6 +339,10 @@ func (a *Admin) RefreshConnection(ctx context.Context, req gen.RefreshConnection
 		}
 	}
 	brk := core.BrokerID(*c.BrokerID)
+	entry := map[string]any{"connection": c.ID, "label": c.Label,
+		"connector": c.Connector, "from_version": c.ConnectorVersion, "to_version": pl.m.Version, "broker": *c.BrokerID,
+		"fence_added": pl.added, "fence_removed": pl.removed, "slots_added": pl.slotsNew, "slots_removed": pl.slotsGone,
+		"confirmed_with": cf.credential, "outcome": "ok"}
 	if !pl.upToDate {
 		out, err := a.cfg.Hub.Propose(ctx, a.cfg.Workspace, brk, &brokerv1.ChangeProposal{ChangeId: ids.New(ids.PrefixChange),
 			Kind: brokerv1.ChangeProposal_REFRESH, ConnectionId: c.ID, Object: pl.obj, Statement: cf.statement,
@@ -347,26 +351,27 @@ func (a *Admin) RefreshConnection(ctx context.Context, req gen.RefreshConnection
 			err = outcomeErr(out)
 		}
 		if err != nil {
+			a.recordUnknown(ctx, "connection.refreshed", p.ID, entry, err)
 			return nil, err
 		}
 	}
 	var row store.Connection
-	err = a.tx(ctx, func(q *store.Queries) error {
-		if !bytes.Equal(pl.obj, c.Record) {
-			if err := routing.Reported(ctx, q, a.cfg.Workspace, brk, pl.next, pl.obj, a.now()); err != nil {
+	err = a.finish(ctx, "connection.refreshed", p.ID, entry, func(ctx context.Context) error {
+		return a.tx(ctx, func(q *store.Queries) (err error) {
+			stored, err := routing.Applied(ctx, q, a.cfg.Workspace, brk, c, pl.next, pl.obj, a.now())
+			if err != nil {
 				return internal(err)
 			}
-		}
-		if err := q.ConnectionSetConnectorVersion(ctx, pl.m.Version, a.now(), string(a.cfg.Workspace), c.ID); err != nil {
-			return internal(err)
-		}
-		if row, err = a.connection(ctx, q, c.ID, false); err != nil {
-			return err
-		}
-		return a.audit(ctx, q, "connection.refreshed", p.ID, map[string]any{"connection": c.ID, "label": c.Label,
-			"connector": c.Connector, "from_version": c.ConnectorVersion, "to_version": pl.m.Version, "broker": *c.BrokerID,
-			"fence_added": pl.added, "fence_removed": pl.removed, "slots_added": pl.slotsNew, "slots_removed": pl.slotsGone,
-			"confirmed_with": cf.credential})
+			if stored {
+				if err := q.ConnectionSetConnectorVersion(ctx, pl.m.Version, a.now(), string(a.cfg.Workspace), c.ID); err != nil {
+					return internal(err)
+				}
+			}
+			if row, err = a.connection(ctx, q, c.ID, false); err != nil {
+				return err
+			}
+			return a.audit(ctx, q, "connection.refreshed", p.ID, superseded(entry, !stored))
+		})
 	})
 	if err != nil {
 		return nil, err

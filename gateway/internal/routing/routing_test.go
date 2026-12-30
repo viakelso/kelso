@@ -1,7 +1,9 @@
 package routing_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -388,4 +390,87 @@ func TestReportedRecordCarriesConfig(t *testing.T) {
 			t.Errorf("reported %v: config %v %v", c.config, got.Config, err)
 		}
 	}
+}
+
+// Two proposals for one connection, applied by the broker one after the other: whichever the gateway stores last, it
+// ends with the record the broker holds, by the digests of the broker's reports.
+func TestAppliedKeepsWhatTheBrokerHolds(t *testing.T) {
+	old, a, b := []byte{1}, []byte{2}, []byte{3}
+	digest := func(obj []byte) []byte { d := sha256.Sum256(obj); return d[:] }
+	for name, c := range map[string]struct {
+		reported [][]byte // the records whose digests the broker reported since, in order
+		store    [][]byte // the order the proposals' records are stored in
+		touched  bool     // the connection changed otherwise
+		want     []byte
+	}{
+		"in order":                                     {[][]byte{a, b}, [][]byte{a, b}, false, b},
+		"the first one late":                           {[][]byte{a, b}, [][]byte{b, a}, false, b},
+		"stored between the reports":                   {[][]byte{b}, [][]byte{b}, false, b},
+		"its report wasn't stored":                     {nil, [][]byte{a}, false, a},
+		"its report wasn't stored, and it was touched": {nil, [][]byte{a}, true, old},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			brk, con := w.broker(), ids.New(ids.PrefixConnection)
+			rec := brokerlocal.ConnectionRecord{V: brokerlocal.Version, ID: con, Connector: "google", Major: 1, Status: brokerlocal.StatusActive}
+			now := time.Now()
+			get := func() (row store.Connection) {
+				w.q(func(q *store.Queries) error {
+					rows, err := q.ConnectionGet(w.ctx, string(w.wsp), con)
+					row = rows[0]
+					return err
+				})
+				return row
+			}
+			w.q(func(q *store.Queries) error {
+				if _, err := q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: con, Label: "mail",
+					Connector: "google", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: w.group, Config: json.RawMessage(`{}`),
+					Status: "active", Health: "ok", Origin: "tunnel", Now: now}); err != nil {
+					return err
+				}
+				return routing.Reported(w.ctx, q, w.wsp, brk, rec, old, now)
+			})
+			base := get()
+			state := routing.NewState(w.st.WithWorkspace, nil)
+			for _, obj := range c.reported {
+				if err := state.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Objects: []*brokerv1.ObjectDigest{
+					{Kind: "connection", Id: con, Sha256: digest(obj)}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.touched {
+				w.q(func(q *store.Queries) error {
+					return q.ConnectionSetStatus(w.ctx, "active", now.Add(time.Second), string(w.wsp), con)
+				})
+			}
+			for _, obj := range c.store {
+				w.q(func(q *store.Queries) error {
+					_, err := routing.Applied(w.ctx, q, w.wsp, brk, base, rec, obj, now)
+					return err
+				})
+			}
+			if got := get(); !bytes.Equal(got.Record, c.want) || !bytes.Equal(got.RecordDigest, digest(c.want)) {
+				t.Errorf("record %v, digest matches %v", got.Record, bytes.Equal(got.RecordDigest, digest(c.want)))
+			}
+		})
+	}
+}
+
+// A report can carry an older record of a connection than its digest says: the digest is what the broker holds now.
+func TestAReportsDigestIsItsLastWord(t *testing.T) {
+	w := newWorld(t)
+	brk, con := w.broker(), ids.New(ids.PrefixConnection)
+	now := sha256.Sum256([]byte("the record a later change left"))
+	if err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{
+		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: con, Sha256: now[:]}},
+		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Id: con, Object: record(t, con), Label: "mail"}}}); err != nil {
+		t.Fatal(err)
+	}
+	w.q(func(q *store.Queries) error {
+		rows, err := q.ConnectionGet(w.ctx, string(w.wsp), con)
+		if err == nil && (len(rows) != 1 || !bytes.Equal(rows[0].RecordDigest, now[:])) {
+			t.Error("the older record's digest was kept")
+		}
+		return err
+	})
 }

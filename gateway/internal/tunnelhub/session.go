@@ -200,8 +200,8 @@ func (s *session) propose(ctx context.Context, p *brokerv1.ChangeProposal) (*bro
 		return o, nil
 	case <-s.done:
 		return nil, kelso.New(problem.UnknownOutcome, "the broker disconnected before answering the change")
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	case <-ctx.Done(): // the broker has the change and may still make it
+		return nil, kelso.Wrap(problem.UnknownOutcome, ctx.Err(), "the broker's answer to the change was not awaited")
 	}
 }
 

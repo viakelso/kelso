@@ -1,8 +1,10 @@
 package admin_test
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -391,5 +393,56 @@ func TestRefreshBindsPlan(t *testing.T) {
 	}
 	if n := len(w.broker.refreshes); n != 1 {
 		t.Fatalf("%d refreshes reached the broker", n)
+	}
+}
+
+// A change the broker made is recorded also when the admin's browser went away as the broker answered, and one whose
+// answer never came is audited with an unknown outcome: the broker may have made it.
+func TestBrokerChangesAreAuditedWhateverTheCallerSees(t *testing.T) {
+	ceiling := gen.Ceiling{Access: gen.CeilingAccessRead, Ops: []string{"*"}, Raw: gen.CeilingRawDeny, Mcp: gen.CeilingMcpDeny}
+	for _, c := range []struct {
+		event string
+		run   func(w *confirmWorld, ctx context.Context, con gen.Connection)
+	}{
+		{"connection.refreshed", func(w *confirmWorld, ctx context.Context, con gen.Connection) {
+			plan := w.refreshPlan(con.Id).Plan
+			_, _ = w.admin.RefreshConnection(ctx, gen.RefreshConnectionRequestObject{Connection: con.Id, Body: &gen.ConnectionRefresh{Plan: &plan}})
+		}},
+		{"connection.created", func(w *confirmWorld, ctx context.Context, _ gen.Connection) {
+			_, _ = w.admin.CreateConnection(ctx, gen.CreateConnectionRequestObject{Body: jiraBody("second", "other.atlassian.net")})
+		}},
+		{"connection.ceiling_narrowed", func(w *confirmWorld, ctx context.Context, con gen.Connection) {
+			next := *con.StoredCeiling
+			next.Ops = []string{"jira.issue.get"}
+			_, _ = w.admin.NarrowConnectionCeiling(ctx, gen.NarrowConnectionCeilingRequestObject{Connection: con.Id, Body: &next})
+		}},
+		{"broker.settings_narrowed", func(w *confirmWorld, ctx context.Context, _ gen.Connection) {
+			_, _ = w.admin.NarrowBrokerSettings(ctx, gen.NarrowBrokerSettingsRequestObject{Broker: string(w.broker.brk),
+				Body: &gen.BrokerSettings{CreationCap: ceiling, MaxInflight: 4}})
+		}},
+	} {
+		for _, lost := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s lost=%v", c.event, lost), func(t *testing.T) {
+				w := newConfirmWorld(t)
+				con, err := w.createJira(jiraBody("jira", cloudHost))
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.aged(con.Id)
+				before := len(w.audit.Entries())
+				ctx, leave := context.WithCancel(w.as())
+				defer leave()
+				w.broker.answered, w.broker.lost = leave, lost
+				c.run(w, ctx, con)
+				w.broker.answered, w.broker.lost = nil, false
+				got := w.audit.Entries()[before:]
+				if ctx.Err() == nil || len(got) != 1 || got[0].Event != c.event || (got[0].Fields["outcome"] == "unknown") != lost {
+					t.Fatalf("logged %+v", got)
+				}
+				if c.event == "connection.refreshed" && w.refreshPlan(con.Id).UpToDate == lost {
+					t.Fatal("what the gateway holds of the connection doesn't match")
+				}
+			})
+		}
 	}
 }

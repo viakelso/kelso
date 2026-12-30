@@ -63,6 +63,7 @@ func (s signer) GrantSigner(context.Context, core.WorkspaceID) (grant.Signer, er
 // default creation cap, narrowing only), holds credential proposals, and verifies every grant it receives.
 type fakeBroker struct {
 	answered func() // runs as the broker answers
+	lost     bool   // the broker makes a change, and its answer never comes
 	t        *testing.T
 	wsp      core.WorkspaceID
 	brk      core.BrokerID
@@ -136,7 +137,13 @@ func (f *fakeBroker) Disconnect(core.WorkspaceID, core.BrokerID) {
 	f.mu.Unlock()
 }
 
-func (f *fakeBroker) Propose(_ context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error) {
+func (f *fakeBroker) Propose(_ context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (_ *brokerv1.ChangeOutcome, err error) {
+	if f.answered != nil {
+		defer f.answered()
+	}
+	if f.lost {
+		defer func() { err = kelso.New(problem.UnknownOutcome, "no answer") }()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.online || wsp != f.wsp || brk != f.brk {
@@ -979,20 +986,23 @@ func TestCredentialActionsAreAuditedWhenTheCallerIsGone(t *testing.T) {
 	state := strings.TrimPrefix(begun.(gen.BeginConnectionOAuth200JSONResponse).AuthorizeUrl, "https://auth.fakes.test/authorize?state=")
 	sealed := base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))
 	for _, c := range []struct {
-		event string
-		run   func(ctx context.Context)
+		event, account string
+		run            func(ctx context.Context)
 	}{
-		{"connection.credential_put", func(ctx context.Context) {
+		{"connection.credential_put", "1234", func(ctx context.Context) {
 			_, _ = w.admin.PutConnectionCredential(ctx, gen.PutConnectionCredentialRequestObject{Connection: "work",
 				Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: string(w.broker.brk), Op: gen.Put, Slot: "default", Sealed: sealed}})
 		}},
-		{"connection.checked", func(ctx context.Context) {
+		{"connection.checked", "1234", func(ctx context.Context) {
 			_, _ = w.admin.CheckConnection(ctx, gen.CheckConnectionRequestObject{Connection: "work"})
 		}},
-		{"connection.oauth_completed", func(ctx context.Context) {
+		{"connection.oauth_completed", "5678", func(ctx context.Context) {
 			_, _ = w.admin.OauthCallback(ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{State: state, Code: ptr("code")}})
 		}},
 	} {
+		if c.event == "connection.checked" {
+			w.clock.Advance(admin.CheckInterval) // the credential just stored counts as a check: one right after asks nobody
+		}
 		before := len(w.events())
 		ctx, leave := context.WithCancel(w.as())
 		w.broker.answered = leave
@@ -1000,6 +1010,16 @@ func TestCredentialActionsAreAuditedWhenTheCallerIsGone(t *testing.T) {
 		w.broker.answered = nil
 		if got := w.events()[before:]; ctx.Err() == nil || len(got) != 1 || got[0] != c.event {
 			t.Errorf("%s: logged %v", c.event, got)
+		}
+		var row store.Connection
+		w.q(func(q *store.Queries) (err error) {
+			rows, err := q.ConnectionGet(w.ctx, string(w.wsp), "work")
+			row = rows[0]
+			return err
+		})
+		if row.AccountID == nil || *row.AccountID != c.account || row.HealthCheckedAt == nil ||
+			!row.HealthCheckedAt.Equal(w.clock.Now().Truncate(time.Microsecond)) {
+			t.Errorf("%s: the account isn't stored: %v, checked %v, now %v", c.event, row.AccountID, row.HealthCheckedAt, w.clock.Now())
 		}
 		leave()
 	}

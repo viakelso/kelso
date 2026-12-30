@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -133,12 +134,6 @@ func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 			return errors.New("routing: state report from an unknown broker")
 		}
 		var errs []error
-		for _, o := range r.GetObjects() {
-			if o.GetKind() != "connection" || ids.Check(ids.PrefixConnection, o.GetId()) != nil || len(o.GetSha256()) != sha256.Size {
-				continue
-			}
-			errs = append(errs, s.digest(ctx, q, wsp, brk, o.GetId(), o.GetSha256(), now))
-		}
 		for _, c := range r.GetChanges() {
 			if c.GetKind() == brokerv1.ChangeProposal_SETTINGS || len(c.GetObject()) == 0 {
 				continue
@@ -164,6 +159,13 @@ func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 			errs = append(errs, s.auditCeiling(ctx, q, wsp, brk, rec, prev, label, c.GetStatus()))
 			errs = append(errs, accountLabel(ctx, q, wsp, rec, c, now))
 		}
+		// After the changes: the digests are of what the broker holds now, a change may carry an older record.
+		for _, o := range r.GetObjects() {
+			if o.GetKind() != "connection" || ids.Check(ids.PrefixConnection, o.GetId()) != nil || len(o.GetSha256()) != sha256.Size {
+				continue
+			}
+			errs = append(errs, s.digest(ctx, q, wsp, brk, o.GetId(), o.GetSha256(), now))
+		}
 		return errors.Join(errs...)
 	})
 }
@@ -175,10 +177,35 @@ func (s *State) digest(ctx context.Context, q *store.Queries, wsp core.Workspace
 	}
 	if rows[0].BrokerID != nil && *rows[0].BrokerID != string(brk) {
 		// The record is claimed by another broker: never move a connection silently (one record, one broker).
-		return errors.New("routing: two brokers report the same connection")
+		return errTwoBrokers
 	}
 	return q.ConnectionRecordDigest(ctx, store.ConnectionRecordDigestParams{BrokerID: string(brk), RecordDigest: d,
 		Now: now, WorkspaceID: string(wsp), ID: con})
+}
+
+var errTwoBrokers = errors.New("routing: two brokers report the same connection")
+
+// Applied stores a record the broker applied as the gateway proposed it, unless the connection has a newer one by now:
+// between the broker's answer and this write, another change may have been reported or stored. base is the connection as
+// it was read before the proposal. It reports whether rec was stored.
+//
+// The broker's reports order the changes: the one that carries the proposal's outcome has stored the digest of what the
+// broker held by then. If that report could not be stored, nothing may have touched the connection since base.
+func Applied(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, base store.Connection,
+	rec brokerlocal.ConnectionRecord, obj []byte, now time.Time) (bool, error) {
+	rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), base.ID)
+	if err != nil || len(rows) != 1 {
+		return false, err
+	}
+	if rows[0].BrokerID != nil && *rows[0].BrokerID != string(brk) {
+		return false, errTwoBrokers
+	}
+	d := sha256.Sum256(obj)
+	untouched := bytes.Equal(rows[0].RecordDigest, base.RecordDigest) && rows[0].UpdatedAt.Equal(base.UpdatedAt)
+	if !untouched && !bytes.Equal(rows[0].RecordDigest, d[:]) {
+		return false, nil
+	}
+	return true, Reported(ctx, q, wsp, brk, rec, obj, now)
 }
 
 // Reported stores a record the broker holds (reported in a change outcome, or applied as the gateway proposed it):
@@ -194,7 +221,7 @@ func Reported(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk c
 		return nil
 	}
 	if rows[0].BrokerID != nil && *rows[0].BrokerID != string(brk) {
-		return errors.New("routing: two brokers report the same connection")
+		return errTwoBrokers
 	}
 	d := sha256.Sum256(obj)
 	// The record's config is what the broker holds: a setting the local operator changed (`kelso-broker connection

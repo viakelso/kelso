@@ -140,6 +140,20 @@ up. Two writes run at a time for what ran, and one at a time for refusals, of wh
 anyone can cause, never take the turns of what ran, and together the writes leave a connection of the smallest default
 pool to everyone else.
 
+Some changes are made by the broker first and stored by the gateway after: a connection that is created, refreshed or
+narrowed, and narrowed broker settings. The gateway stores them and their entry in one transaction, also when the caller
+has gone. The entry then says more than that the change was made:
+
+- `outcome: unknown`: the broker's answer never came, so it may or may not have made the change;
+- `outcome: unfinished`: the broker made the change, and the gateway could not store it;
+- `superseded: true`: by then the broker had reported a newer change of the connection, which the gateway kept. The
+  digests in the broker's reports decide which one is newer.
+
+If the log takes no entry at all, nothing is stored either. Whenever the gateway could not store or log what the broker
+did, the caller gets `unknown_outcome`, whichever step failed, and should look at the connection or the broker before
+trying again. A call that fails after the service answered follows the same rule
+([02](02-architecture.md#the-call-path)).
+
 If the database doesn't answer in that time, such an entry is lost. The chain is valid without it, so verification can't
 show it; reconciliation finds a call that has a broker receipt and no entry, but not a refusal. So the gateway says it:
 

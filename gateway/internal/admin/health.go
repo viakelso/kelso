@@ -10,6 +10,7 @@ import (
 
 	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
@@ -47,6 +48,8 @@ func (a *Admin) recordCredential(ctx context.Context, con, slot, source string, 
 		t := time.Unix(e, 0).UTC()
 		exp = &t
 	}
+	ctx, cancel := audit.Outlive(ctx) // the broker has it
+	defer cancel()
 	if err := a.tx(ctx, func(q *store.Queries) error {
 		return q.ConnectionActivityCredential(ctx, string(a.cfg.Workspace), con, source, exp)
 	}); err != nil {

@@ -1250,7 +1250,8 @@ by an owner: the web admin's connection page (Connector updates), `kelso connect
   <its major>`, which re-derives the same way.
 - **Kept:** the connection's id, label, account pin, credentials, ceiling, policy entry, watches and tokens, so
   `connector@label` and `connection.id` conditions keep working. The gateway records the version and audits
-  `connection.refreshed` with the fence entries and slots added and dropped.
+  `connection.refreshed` with the fence entries and slots added and dropped, and the `outcome`
+  ([12](12-audit-log.md#entries-that-could-not-be-written)).
 - **OAuth scopes** need nothing at the broker: a sign-in asks for the connector's current scopes. The plan says
   `sign_in_again` when the connector signs in with OAuth and the connection's version changed; the page and the CLI
   offer the sign-in after the refresh.

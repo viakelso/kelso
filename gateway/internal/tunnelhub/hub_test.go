@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -504,6 +505,59 @@ func TestProposeWaitsForTheOutcome(t *testing.T) {
 	out, err := w.hub.Propose(w.ctx, w.wsp, b.id, &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_CREATE})
 	if err != nil || out.GetStatus() != "refused" || out.GetCode() != "connection_exists" {
 		t.Fatalf("%v %v", out, err)
+	}
+}
+
+// stateSink runs f for each state report.
+type stateSink func()
+
+func (f stateSink) BrokerState(context.Context, core.WorkspaceID, core.BrokerID, *brokerv1.StateReport) error {
+	f()
+	return nil
+}
+
+// What a report says of the broker's records is stored before a caller learns the outcome the report carries: it
+// compares its record with them.
+func TestAReportIsStoredBeforeItsOutcomeIsKnown(t *testing.T) {
+	var stored atomic.Bool
+	w := newWorld(t, func(c *tunnelhub.Config) {
+		c.State = stateSink(func() {
+			time.Sleep(200 * time.Millisecond)
+			stored.Store(true)
+		})
+	})
+	b := newBroker(t)
+	w.join(b)
+	s := w.session(b)
+	go func() {
+		if f, err := s.Receive(); err == nil && f.GetChange() != nil {
+			_ = s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+				Changes: []*brokerv1.ChangeOutcome{{ChangeId: f.GetChange().GetChangeId(), Status: "applied"}}}}})
+		}
+	}()
+	if _, err := w.hub.Propose(w.ctx, w.wsp, b.id, &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_NARROW}); err != nil {
+		t.Fatal(err)
+	}
+	if !stored.Load() {
+		t.Fatal("the caller got the outcome before the report was stored")
+	}
+}
+
+// A caller that stops waiting for a change it sent doesn't know whether the broker made it.
+func TestProposeAbandonedIsUnknownOutcome(t *testing.T) {
+	w := newWorld(t)
+	b := newBroker(t)
+	w.join(b)
+	s := w.session(b)
+	ctx, leave := context.WithCancel(w.ctx)
+	defer leave()
+	go func() {
+		if f, err := s.Receive(); err == nil && f.GetChange() != nil {
+			leave()
+		}
+	}()
+	if _, err := w.hub.Propose(ctx, w.wsp, b.id, &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_REFRESH}); kelso.CodeOf(err) != problem.UnknownOutcome {
+		t.Fatalf("%v", err)
 	}
 }
 
