@@ -300,9 +300,7 @@ func hostRestarts(w *world) {
 	a := w.open("p")
 	b := w.gw.Open("p")
 	tok := w.token(a)
-	w.link.drop()
-	w.host.Restart()
-	w.link.restore()
+	w.host.Restart() // nothing else ends the connection
 	w.state(a, Ended)
 	w.state(b, Agent)
 	if got := w.host.Running("p"); got != b || w.host.Accepts("p", tok) {

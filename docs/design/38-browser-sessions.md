@@ -253,6 +253,8 @@ The host brings the profile there and answers with the number it has reached.
 - Every answer names the request it belongs to. The gateway refuses an answer or event it didn't ask for or that names a
   profile, session or viewer of another host.
 - A new connection of a host replaces the older one, and answers from the older one no longer count.
+- A connection belongs to one run of `kelso-browserd`. Its `Hello` says what that run has, so the connection never outlives
+  it, and whatever loses the host's state ends the connection.
 - An event is on the host's disk before the host reports success to the agent. It is sent until the gateway confirms
   it. The gateway stores it together with its audit entry and drops duplicates.
 - The host has limits of its own that the gateway can't raise: private addresses, sessions at once, memory, file size.

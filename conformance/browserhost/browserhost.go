@@ -69,7 +69,8 @@ type Host interface {
 	Watching(viewer string) bool
 	// MoveFile makes an event.
 	MoveFile(profile string)
-	// Restart is a crash: everything that isn't on disk is lost, browsers too.
+	// Restart is a crash: everything that isn't on disk is lost, browsers and the connection to the gateway too, also a
+	// connection that is still being made. Then it connects again.
 	Restart()
 	Tick()
 }

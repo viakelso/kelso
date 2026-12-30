@@ -24,6 +24,7 @@ type FakeHost struct {
 	mu   sync.Mutex
 	send func(*v1.HostFrame) error // nil: not connected
 	seen uint64                    // the highest request on this connection
+	cut  context.CancelFunc        // ends the connection, also one that is still being made
 
 	// On disk.
 	profiles map[string]*hostProfile
@@ -88,6 +89,7 @@ func (h *FakeHost) connect(ctx context.Context, c browserhostv1connect.LinkClien
 	defer cancel()
 	s := dial(ctx, c)
 	h.mu.Lock()
+	h.cut = cancel
 	hello := &v1.Hello{Version: "0.0.0", FreeSlots: 2}
 	for id, p := range h.profiles {
 		st := &v1.ProfileState{ProfileId: id, Number: p.want.GetNumber()}
@@ -116,7 +118,9 @@ func (h *FakeHost) connect(ctx context.Context, c browserhostv1connect.LinkClien
 		var f *v1.GatewayFrame
 		if f, err = s.Receive(); err == nil {
 			h.mu.Lock()
-			h.handle(f)
+			if ctx.Err() == nil { // not for a process that has crashed since
+				h.handle(f)
+			}
 			h.mu.Unlock()
 		}
 	}
@@ -356,10 +360,14 @@ func (h *FakeHost) MoveFile(profile string) {
 	h.say(&v1.HostFrame{Frame: &v1.HostFrame_Events{Events: &v1.Events{Events: []*v1.Event{e}}}})
 }
 
-// Restart implements Host. The link sees a crash as a connection that breaks; the caller cuts it.
+// Restart implements Host. The connection ends with the process. If it went on, the gateway would believe its Hello from
+// before the crash, and wait for answers of a host that doesn't know what it was asked.
 func (h *FakeHost) Restart() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.forget()
 	h.send = nil
+	if h.cut != nil {
+		h.cut()
+	}
 }
