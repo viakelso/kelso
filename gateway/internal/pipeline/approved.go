@@ -250,7 +250,7 @@ func (r *run) dhFor(def core.OpDef, input json.RawMessage) []byte {
 // that has more than its part, whose requester then learns the outcome only. That can be a workspace's only result just when
 // there are more workspaces with results than places.
 type Results struct {
-	// taints raises a reader's session when the result reaches another work session than the call's (For); the
+	// taints raises a reader's session when the result reaches another work session than the call's (Look); the
 	// pipeline sets it from Config.Taints.
 	taints  core.TaintTracker
 	mu      sync.Mutex
@@ -273,9 +273,11 @@ type resultKey struct {
 type resultEntry struct {
 	resp CallResponse
 	err  error
-	read bool // the call was a read (For)
+	read bool // the call was a read (Look)
 	at   time.Time
 	size int64
+	// refused: not the result, but why it can't be read now.
+	refused bool
 }
 
 // ResultBytes is the memory for the results kept, in bytes, and again that for the copies made while they are read.
@@ -324,12 +326,6 @@ func (s *Results) Recording(wsp core.WorkspaceID, id core.ApprovalID) bool {
 	defer s.mu.Unlock()
 	_, ok := s.recording[resultKey{wsp, id}]
 	return ok
-}
-
-func (s *Results) has(k resultKey) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.entries[k] != nil
 }
 
 func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, resp CallResponse, err error, read bool) {
@@ -405,7 +401,7 @@ func (s *Results) read(ctx context.Context, k resultKey, once bool) (resultEntry
 	}
 	n := core.AnswerCopies(ctx) * e.size
 	if !s.reading.Take(k.wsp, n, s.size) {
-		return resultEntry{err: errReading()}, true
+		return resultEntry{err: errReading(), refused: true}, true
 	}
 	core.UntilAnswered(ctx, func() { s.reading.Give(k.wsp, n) })
 	if once {
@@ -470,54 +466,48 @@ func sameStage(now, approved *core.StageFacts) bool {
 	return now.ID == approved.ID && now.SHA256 == approved.SHA256 && now.Size == approved.Size
 }
 
-// For returns the result of approved call a for p, when p may have it. The principal that made the call, and the call's
-// chain root itself or one of the root's own devices (the user it acts for: `kelso approvals wait` from their profile;
-// never an app acting for the user), read it without using it up, as often as they ask while it is kept; nobody else
-// does (another agent of the same user, an app, a decider's web session, another user). A reader in another work
-// session than the call's has that session's taint raised to the result's first, as any content read does; if that
-// fails, the result is not handed out: a read's reader gets internal, a write's unknown_outcome, since the write ran. An internal op's value (a released value) is still taken once, by the session
-// the release raised.
-//
-// check, unless nil, is asked last, before a result is handed out or used up: when it refuses, its error is the answer and
-// the result stays for somebody who may have it.
-func (s *Results) For(ctx context.Context, wsp core.WorkspaceID, p core.Principal, a core.Approval, check func(context.Context) error) (CallResponse, error, bool) {
+// Look returns the result of approved call a for p, when p may have it, and uses nothing up. The principal that made the
+// call, and the call's chain root itself or one of the root's own devices (the user it acts for: `kelso approvals wait` from
+// their profile; never an app acting for the user), read it as often as they ask while it is kept; nobody else does (another
+// agent of the same user, an app, a decider's web session, another user). A reader in another work session than the call's
+// has that session's taint raised to the result's first, as any content read does; if that fails, the result is not handed
+// out: a read's reader gets internal, a write's unknown_outcome, since the write ran. An internal op's value (a released
+// value) is only for the session the release raised, and once: before it is handed out it must be used up (Use).
+func (s *Results) Look(ctx context.Context, wsp core.WorkspaceID, p core.Principal, a core.Approval) (Result, bool) {
 	if s == nil {
-		return CallResponse{}, nil, false
+		return Result{}, false
 	}
-	if strings.HasPrefix(a.Op, core.InternalOpPrefix) {
-		if a.MadeBy(p) && a.Session == p.Session && s.has(resultKey{wsp, a.ID}) {
-			if check != nil {
-				if err := check(ctx); err != nil {
-					return CallResponse{}, err, true
-				}
-			}
-			return s.take(ctx, wsp, a.ID)
-		}
-		return CallResponse{}, nil, false
-	}
-	if !a.MadeBy(p) && !rootOwn(p, a.Requester.Root()) {
-		return CallResponse{}, nil, false
+	internal := strings.HasPrefix(a.Op, core.InternalOpPrefix)
+	if internal && (!a.MadeBy(p) || a.Session != p.Session) || !a.MadeBy(p) && !rootOwn(p, a.Requester.Root()) {
+		return Result{}, false
 	}
 	e, ok := s.read(ctx, resultKey{wsp, a.ID}, false)
 	if !ok {
-		return CallResponse{}, nil, false
+		return Result{}, false
 	}
-	if s.taints != nil && p.Session != a.Session && e.resp.Screening != nil {
+	if !internal && s.taints != nil && p.Session != a.Session && e.resp.Screening != nil {
 		sc := *e.resp.Screening // Observe records on the screening it is given; the kept result stays as it was
 		if _, err := s.taints.Observe(ctx, p, p.Session, &sc); err != nil {
 			ke := &kelso.Error{Code: problem.Internal, Detail: "taint", Err: err, Reached: kelso.ReachedUnknown}
 			if !e.read {
 				ke.Code, ke.Detail = problem.UnknownOutcome, "the call ran, but this session can't take its result; check at the service before trying again"
 			}
-			return CallResponse{}, ke, true
+			return Result{Err: ke}, true
 		}
 	}
-	if check != nil {
-		if err := check(ctx); err != nil {
-			return CallResponse{}, err, true
-		}
+	return Result{Response: e.resp, Err: e.err, Once: internal && !e.refused}, true
+}
+
+// Use uses up the result of approval id, and reports whether it was still there: of two who looked at it, one may hand it out.
+func (s *Results) Use(wsp core.WorkspaceID, id core.ApprovalID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := resultKey{wsp, id}
+	if s.entries[k] == nil {
+		return false
 	}
-	return e.resp, e.err, true
+	s.drop(k)
+	return true
 }
 
 // rootOwn reports whether p is root itself, with a token, or one of root's own devices: not a web session, not an

@@ -201,7 +201,7 @@ func New(cfg Config) (*Pipeline, error) {
 		cfg.Clock = core.SystemClock{}
 	}
 	if cfg.Results != nil && cfg.Taints != nil {
-		cfg.Results.taints = cfg.Taints // a result read in another work session taints it (Results.For)
+		cfg.Results.taints = cfg.Taints // a result read in another work session taints it (Results.Look)
 	}
 	return &Pipeline{cfg: cfg}, nil
 }

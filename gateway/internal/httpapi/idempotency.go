@@ -288,7 +288,7 @@ func (s *Server) lookupOutcome(ctx context.Context, p core.Principal, o idempote
 			// The approval doesn't keep it; the call's error does, for as long as the approval wait can have it.
 			var ke *kelso.Error
 			r := kelso.ReachedUnknown
-			if _, rerr, ok := s.cfg.Results.For(ctx, p.Workspace, p, a, nil); ok && errors.As(rerr, &ke) {
+			if res, ok := s.cfg.Results.Look(ctx, p.Workspace, p, a); ok && errors.As(res.Err, &ke) {
 				r = ke.ReachedService()
 			}
 			failed(code, r)
@@ -393,11 +393,11 @@ func (s *Server) replayHeld(ctx context.Context, p core.Principal, a core.Approv
 	case core.ApprovalExpired:
 		return nil, ended(problem.ApprovalExpired, "", kelso.ReachedNo)
 	}
-	if resp, rerr, ok := s.cfg.Results.For(ctx, p.Workspace, p, a, nil); ok {
-		if rerr != nil {
-			return nil, rerr
+	if held, ok := s.cfg.Results.Look(ctx, p.Workspace, p, a); ok && (!held.Once || s.cfg.Results.Use(p.Workspace, a.ID)) {
+		if held.Err != nil {
+			return nil, held.Err
 		}
-		res, err := callResult(resp)
+		res, err := callResult(held.Response)
 		if err != nil {
 			return nil, err
 		}

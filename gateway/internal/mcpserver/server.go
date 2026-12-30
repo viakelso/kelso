@@ -68,12 +68,6 @@ type Caller interface {
 	CallRaw(ctx context.Context, req pipeline.RawCallRequest) (pipeline.CallResponse, error) // raw.go
 }
 
-// ResultStore hands the result of an approved call to the principals it belongs to. *pipeline.Results implements it.
-type ResultStore interface {
-	// For is an approved call's result for p, when p may have it and check, asked last, allows it (pipeline Results.For).
-	For(ctx context.Context, wsp core.WorkspaceID, p core.Principal, a core.Approval, check func(context.Context) error) (pipeline.CallResponse, error, bool)
-}
-
 // NonceSource issues the current DPoP server nonce. core.AuthorizationServer implements it.
 type NonceSource interface {
 	DPoPNonce(ctx context.Context, wsp core.WorkspaceID) (string, error)
@@ -117,8 +111,8 @@ type Config struct {
 	Accounts AccountChooser
 	// Identities reads the account at the service of each connection, shown next to account references; optional.
 	Identities routing.Identities
-	Results    ResultStore     // optional: kelso_approval_wait returns no op result without it
-	Sessions   core.TokenAdmin // optional: kelso_session_info reports no session without it
+	Results    pipeline.ResultStore // optional: kelso_approval_wait returns no op result without it
+	Sessions   core.TokenAdmin      // optional: kelso_session_info reports no session without it
 	// ContentRelease is optional: without it kelso_content_release answers that release isn't available.
 	ContentRelease ContentReleaser
 	// Files is optional: with it download results carry a kelso-file: resource_link (or an inline image) and

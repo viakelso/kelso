@@ -188,6 +188,77 @@ func TestWaitedImageNeedsTheAccessToTheEnd(t *testing.T) {
 	}
 }
 
+// Rights that are lost while the answer to a wait is prepared count for all of it: the result, its account and its image
+// come from a second preparation with what is left.
+func TestWaitedAnswerFollowsTheAccessItLeavesWith(t *testing.T) {
+	for name, narrow := range map[string]func(*core.Principal){
+		"ops:read lost": func(p *core.Principal) { p.Scopes = []string{core.ScopeApprovalsWait} },
+		"narrower":      func(p *core.Principal) { p.Constraints.Ops = []string{"slack.*"} },
+		"a role lost":   func(p *core.Principal) { p.Roles = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var w *world
+			seen := map[string][]core.Principal{}
+			see := func(what string) func(core.Principal) {
+				return func(p core.Principal) { seen[what] = append(seen[what], p) }
+			}
+			waits := 0
+			w = newWorld(t, func(c *mcpserver.Config) {
+				c.Approvals = waitedDownload{c.Approvals, func(p *core.Principal) {
+					if waits++; waits > 1 {
+						narrow(p)
+					}
+				}}
+				c.Results, c.Files = imageResult(see("the result")), imageSpy(see("the image"))
+				c.Catalog = connectionSpy{c.Catalog, see("the account")}
+			})
+			p := w.principal()
+			p.Roles = []string{"owner"}
+			after := p
+			narrow(&after)
+			cs := w.client(p, mcpserver.Revision, nil)
+			clear(seen)
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: mcpserver.ToolApprovalWait,
+				Arguments: map[string]any{"approval_id": "apr_x", "timeout_s": 5}})
+			if err != nil || res.IsError {
+				t.Fatalf("%v %+v", err, res)
+			}
+			for _, what := range []string{"the result", "the account", "the image"} {
+				if by := seen[what]; len(by) < 2 || !core.SameAccess(by[len(by)-1], after) {
+					t.Errorf("%s: asked as %+v", what, by)
+				}
+			}
+			for _, c := range res.Content {
+				if _, ok := c.(*mcp.ImageContent); ok {
+					t.Error("the image that was fetched with the access from before")
+				}
+			}
+		})
+	}
+}
+
+// connectionSpy says who asks for a connection.
+type connectionSpy struct {
+	core.Catalog
+	see func(core.Principal)
+}
+
+func (c connectionSpy) Connection(ctx context.Context, p core.Principal, x string) (core.ConnectionRef, error) {
+	c.see(p)
+	return c.Catalog.Connection(ctx, p, x)
+}
+
+// imageSpy says who fetches an image, and serves it once.
+type imageSpy func(core.Principal)
+
+func (f imageSpy) Blob(_ context.Context, p core.Principal, _ core.FileHandleID, _ int64) (files.Blob, error) {
+	f(p)
+	if !p.HasScope(core.ScopeOpsRead) || len(p.Constraints.Ops) > 0 || len(p.Roles) == 0 {
+		return files.Blob{}, kelso.New(problem.PolicyDenied, "")
+	}
+	return files.Blob{Data: []byte("\x89PNG"), Type: "image/png", Name: "a.png"}, nil
+}
+
 // waitedDownload is an approval service whose wait ends with an executed download and a caller with less access.
 type waitedDownload struct {
 	core.ApprovalService
@@ -196,18 +267,20 @@ type waitedDownload struct {
 
 func (a waitedDownload) Wait(_ context.Context, p core.Principal, id core.ApprovalID, _ time.Duration) (core.Approval, core.Principal, error) {
 	a.narrow(&p)
-	return core.Approval{ID: id, Status: core.ApprovalExecuted, File: &core.ApprovalFile{Deliver: "inline"}}, p, nil
+	return core.Approval{ID: id, Connection: "work-github", Status: core.ApprovalExecuted, File: &core.ApprovalFile{Deliver: "inline"}}, p, nil
 }
 
 // imageResult keeps the result of a download of an image, and says who asked for it.
 type imageResult func(core.Principal)
 
-func (f imageResult) For(_ context.Context, _ core.WorkspaceID, p core.Principal, _ core.Approval, _ func(context.Context) error) (pipeline.CallResponse, error, bool) {
+func (f imageResult) Use(core.WorkspaceID, core.ApprovalID) bool { return true }
+
+func (f imageResult) Look(_ context.Context, _ core.WorkspaceID, p core.Principal, _ core.Approval) (pipeline.Result, bool) {
 	f(p)
 	size := int64(4)
 	out, _ := json.Marshal(kit.FileResult{File: kit.FileInfo{Name: "a.png", Type: "image/png", Size: &size},
 		Content: kit.FileContent{Deliver: kit.DeliverHandle, Fallback: kit.FallbackBinary, Handle: ids.New(ids.PrefixFileHandle)}})
-	return pipeline.CallResponse{Status: pipeline.StatusOK, Call: "call_x", Output: out}, nil, true
+	return pipeline.Result{Response: pipeline.CallResponse{Status: pipeline.StatusOK, Call: "call_x", Output: out}}, true
 }
 
 // fetchSpy refuses every fetch and says who asked.

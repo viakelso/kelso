@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -544,6 +545,15 @@ func (d OpDef) Label(locale string) manifest.OpMessage {
 type ctxKey int
 
 const principalKey ctxKey = 1
+
+// SameAccess reports whether a and b, the same caller at two times, may see and do the same. What changes with every check,
+// such as the time left, isn't compared.
+func SameAccess(a, b Principal) bool {
+	return a.Level == b.Level && a.App == b.App && a.Family == b.Family && a.Session == b.Session &&
+		slices.Equal(a.Chain.IDs, b.Chain.IDs) && slices.Equal(a.Roles, b.Roles) && slices.Equal(a.Scopes, b.Scopes) &&
+		slices.Equal(a.Constraints.Connections, b.Constraints.Connections) && slices.Equal(a.Constraints.Ops, b.Constraints.Ops) &&
+		slices.Equal(a.Constraints.IPAllow, b.Constraints.IPAllow)
+}
 
 // WithPrincipal returns ctx carrying the authenticated principal.
 func WithPrincipal(ctx context.Context, p Principal) context.Context {

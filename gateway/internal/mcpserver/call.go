@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
@@ -265,7 +266,7 @@ func dryRun(req *mcp.CallToolRequest) bool {
 // much again, instead.
 const dyingToken = time.Second
 
-// as is the session for rendering one answer to p. It has no tool set: that was built for the caller as admitted.
+// as is the session for preparing one answer to p. It has no tool set: that was built for the caller as admitted.
 func (sess *session) as(p core.Principal) *session {
 	return &session{s: sess.s, p: p, srv: sess.srv, req: sess.req, view: sess.view}
 }
@@ -307,25 +308,38 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 		}
 		defer release()
 	}
-	ap, p, err := sess.s.cfg.Approvals.Wait(ctx, sess.p, id, timeout)
+	open := false
+	res, err := pipeline.AnswerWait(ctx, sess.s.cfg.Approvals, sess.s.cfg.Results, sess.p, id, timeout,
+		func(ctx context.Context, w pipeline.Waited) (*mcp.CallToolResult, error) {
+			open = !approvals.Terminal(w.Approval.Status)
+			return sess.as(w.Principal).waited(ctx, w), nil
+		})
 	if err != nil {
 		return sess.errorResult(ctx, err)
 	}
-	sess = sess.as(p) // the access may have changed during the wait: nothing below may use the one from before
+	if open && hold > 0 {
+		// Answered at once, a client that repeats the call would spin until the token is over. By the time it gets this
+		// answer its access has ended, so it holds nothing but what the client sent.
+		select {
+		case <-time.After(hold):
+		case <-ctx.Done():
+			return sess.errorResult(ctx, ctx.Err())
+		}
+		return structured(map[string]any{"status": "approval_pending", "approval_id": a.ID},
+			"The access token of this call has expired, so it can't say what became of approval "+a.ID+". Get a new "+
+				"token, then call "+ToolApprovalWait+" again with the same approval_id; do not call the op again.")
+	}
+	return res
+}
+
+// waited prepares the answer to a wait (pipeline.AnswerWait) for the session's principal, which is the one of w. The op
+// output belongs to the principal that made the call and the user it acts for (pipeline Results.Look); anyone else waiting on
+// the same approval sees its status only. An internal op's result (a released value) goes only to the session the release
+// raised, once.
+func (sess *session) waited(ctx context.Context, w pipeline.Waited) *mcp.CallToolResult {
+	ap := w.Approval
 	switch ap.Status {
 	case core.ApprovalPending, core.ApprovalApproved, core.ApprovalExecuting:
-		if hold > 0 {
-			// Answered at once, a client that repeats the call would spin until the token is over. By the time it gets this
-			// answer its access has ended, so it holds nothing but what the client sent.
-			select {
-			case <-time.After(hold):
-			case <-ctx.Done():
-				return sess.errorResult(ctx, ctx.Err())
-			}
-			return structured(map[string]any{"status": "approval_pending", "approval_id": string(ap.ID)},
-				"The access token of this call has expired, so it can't say what became of approval "+string(ap.ID)+". Get a new "+
-					"token, then call "+ToolApprovalWait+" again with the same approval_id; do not call the op again.")
-		}
 		out := map[string]any{"status": "approval_pending", "approval_id": string(ap.ID),
 			"approval_status": string(ap.Status), "summary": ap.Summary,
 			"expires_at": ap.ExpiresAt.UTC().Format(time.RFC3339)}
@@ -338,28 +352,12 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 		return sess.errorResult(ctx, &kelso.Error{Code: problem.ApprovalExpired, Approval: string(ap.ID),
 			Call: string(ap.Call), Reached: kelso.ReachedNo})
 	}
-	// executed, failed or unknown. The op output belongs to the principal that made the call and the user it acts
-	// for (pipeline Results.For); anyone else waiting on the same approval sees its status only. An internal op's
-	// result (a released value) goes only to the session the release raised, once.
-	if sess.s.cfg.Results != nil {
-		account := sess.approvalAccount(ctx, ap)
-		check := func(ctx context.Context) error { // the access once more, as the last step
-			_, _, err := sess.s.cfg.Approvals.Wait(ctx, sess.p, id, 0)
-			return err
+	if w.HasResult {
+		if w.Err != nil {
+			return sess.errorResult(ctx, w.Err)
 		}
-		if resp, rerr, ok := sess.s.cfg.Results.For(ctx, sess.p.Workspace, sess.p, ap, check); ok {
-			if rerr != nil {
-				return sess.errorResult(ctx, rerr)
-			}
-			// a held download's approval has its file block
-			res := sess.callResult(ctx, resp, ap.File != nil, account)
-			if ap.File != nil { // an image was fetched meanwhile, which can take long
-				if err := check(ctx); err != nil {
-					return sess.errorResult(ctx, err)
-				}
-			}
-			return res
-		}
+		// a held download's approval has its file block
+		return sess.callResult(ctx, w.Response, ap.File != nil, sess.approvalAccount(ctx, ap))
 	}
 	if ap.Status == core.ApprovalUnknown {
 		return sess.errorResult(ctx, &kelso.Error{Code: problem.UnknownOutcome, Approval: string(ap.ID), Call: string(ap.Call)})

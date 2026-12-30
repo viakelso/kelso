@@ -248,7 +248,8 @@ func TestResultAnotherSessionCannotTake(t *testing.T) {
 			reader := w.principal()
 			reader.Session = "ses_ended"
 			taints.ended = true
-			_, err, ok := w.results.For(ctx, w.wsp, reader, a, nil)
+			res, ok := w.results.Look(ctx, w.wsp, reader, a)
+			err = res.Err
 			var ke *kelso.Error
 			if !ok || !errors.As(err, &ke) || ke.Code != tc.want || ke.ReachedService() != kelso.ReachedUnknown {
 				t.Fatalf("%v %+v, want %s", ok, err, tc.want)

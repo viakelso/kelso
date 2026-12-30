@@ -59,32 +59,42 @@ func (m mayDecide) MayDecide(context.Context, core.Principal, core.ApprovalID) (
 	return m.ok, m.err
 }
 
-// The answer to a wait shows the hash by the access the wait ended with, not by the one the request came with.
+// The answer to a wait shows the hash by the access it leaves with: not by the one the request came with, and not by one
+// that ended while the answer was prepared.
 func TestWaitedApprovalFollowsTheAccessByThen(t *testing.T) {
 	came := core.Principal{Kind: ids.KindUser, App: "app_x", Roles: []string{"approver"}}
 	now := came
 	now.Roles = nil
-	s := &Server{cfg: Config{Approvals: waited{now: now}}}
-	res, err := s.WaitApproval(core.WithPrincipal(t.Context(), came), gen.WaitApprovalRequestObject{Approval: "apr_x"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out := res.(gen.WaitApproval200JSONResponse); out.Approval.Bind == nil || (*out.Approval.Bind)["sha"] != "" {
-		t.Fatalf("bind %v", out.Approval.Bind)
+	for lostAt := range 3 { // the Wait that finds the role gone; the second is the check after the preparation
+		s := &Server{cfg: Config{Approvals: &waited{came: came, now: now, lostAt: lostAt + 1}}}
+		res, err := s.WaitApproval(core.WithPrincipal(t.Context(), came), gen.WaitApprovalRequestObject{Approval: "apr_x"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := res.(gen.WaitApproval200JSONResponse)
+		if out.Approval.Bind == nil || ((*out.Approval.Bind)["sha"] != "") != (lostAt == 2) {
+			t.Errorf("lost at wait %d: bind %v", lostAt+1, out.Approval.Bind)
+		}
 	}
 }
 
-// waited is an approval service whose wait ends with the principal now, and where approvers decide.
+// waited is an approval service whose Wait number lostAt and those after it end with the principal now, those before it with
+// came, and where approvers decide.
 type waited struct {
 	core.ApprovalService
-	now core.Principal
+	came, now     core.Principal
+	waits, lostAt int
 }
 
-func (w waited) Wait(context.Context, core.Principal, core.ApprovalID, time.Duration) (core.Approval, core.Principal, error) {
+func (w *waited) Wait(context.Context, core.Principal, core.ApprovalID, time.Duration) (core.Approval, core.Principal, error) {
+	p := w.came
+	if w.waits++; w.waits >= w.lostAt {
+		p = w.now
+	}
 	return core.Approval{Op: "github.file.download@1", Status: core.ApprovalPending,
-		Bind: map[string]string{"owner": "acme", "sha": "2fd4e1c67a2d28fced849ee1bb76e7391b93eb12"}}, w.now, nil
+		Bind: map[string]string{"owner": "acme", "sha": "2fd4e1c67a2d28fced849ee1bb76e7391b93eb12"}}, p, nil
 }
 
-func (w waited) MayDecide(_ context.Context, p core.Principal, _ core.ApprovalID) (bool, error) {
+func (w *waited) MayDecide(_ context.Context, p core.Principal, _ core.ApprovalID) (bool, error) {
 	return len(p.Roles) > 0, nil
 }
