@@ -196,8 +196,9 @@ and no view carries the `evidence` of a decision confirmed at the identity provi
 token. The evidence is one signed encoding, so it is left out whole; an export and the approval's evidence
 (`GET /v1/audit/approvals/{approval}`) carry it, the latter for a person with `audit:read` only: an agent, or
 an app even when it acts as a person, gets that decision without it. Evidence made of passkeys alone is shown.
-An agent or app, even one acting as a person, is not shown a file's `sha256_source` where it differs from `sha256`
-([25](25-files.md#audit-and-receipts)): it is a digest of content they weren't given.
+A file's digests ([25](25-files.md#audit-and-receipts)) are shown whole to a person who reads the audit log. An agent or
+app, even one acting as a person, sees neither `sha256` nor `sha256_source` of an inline download, whatever the entry's
+age, and of another download `sha256_source` only where it equals `sha256`.
 The personal-connection rule holds for the approval's evidence too: for anyone but the connection's owner a decision
 about it has a metadata-only entry, no statement, evidence or credential, and no passkey or app-key entries.
 `verify-approval` then reports `audit_withheld` (exit 4), not `audit_invalid`, and points to an export. When the

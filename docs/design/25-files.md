@@ -760,8 +760,8 @@ No content, no clear file names, no file secrets. The `call` entry of a download
   The extension is kept when it is 1–8 ASCII alphanumerics.
 - `sha256` is the hash of the bytes delivered; `sha256_source` is the hash of the bytes the broker streamed, which
   equals the receipt's `respd`. They differ for text the screen changed and for `json_base64`, where `respd` covers
-  the JSON. Where they differ, or nothing was delivered, only a person who reads the audit log is shown
-  `sha256_source` ([12](12-audit-log.md#verification)).
+  the JSON. Only a person who reads the audit log is always shown both
+  ([12](12-audit-log.md#verification)).
 - New kinds: `file.handle` (created, with the call id and expiry), `file.fetched` (completed, failed or cut, with
   bytes, `sha256`, the taint raised and the outcome; an inline download's is written before its text is screened, so
   it has no `sha256`, and the call's entry has it), `file.refused` (type, size, `file_changed`,

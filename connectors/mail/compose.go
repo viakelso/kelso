@@ -177,8 +177,8 @@ func newMessageID(from string) string {
 
 // draftSendID is the Message-ID mail.draft.send gives the message it sends from a draft, at the sender's domain:
 // derived from the draft's content tag (the checked sha256 of the input), so the sent message is a fixed function of
-// the approved draft (a second send of the same draft is the same message to a recipient that dedupes by Message-ID),
-// and never the draft's own id. It isn't derived from the draft's bytes: a recipient holds nearly all of them, and
+// the approved draft, and never the draft's own id. Two sends with the same sha256 have the same id. After a rotation
+// of the workspace's MAC key a new reading of the draft gives another sha256, and a send approved with that another id. It isn't derived from the draft's bytes: a recipient holds nearly all of them, and
 // whoever ran the send may have been shown fewer.
 func draftSendID(tag, from string) string {
 	h := sha256.New()

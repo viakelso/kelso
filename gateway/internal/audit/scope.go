@@ -25,9 +25,10 @@ import (
 //     view: only exports and the approval evidence a person reads carry it, for offline verification
 //     (WithoutIDTokens is the approval evidence for agents and apps). It is signed bytes, so it is left out whole;
 //     evidence of passkeys alone is shown;
-//   - the digest of a file as the broker streamed it (file.sha256_source) is shown to a person who reads the audit log.
-//     An agent or app sees it only where it is the digest of what was delivered (file.sha256): otherwise it is a digest
-//     of content the filter kept from them;
+//   - the digests of a file (file.sha256, file.sha256_source) are shown to a person who reads the audit log. An agent or
+//     app sees neither for an inline download, whatever the entry's age: which bytes sha256 is of isn't the same in all
+//     entries, and nothing in an entry says it. For another download they see sha256, and sha256_source only where the
+//     two are equal;
 //   - a record whose body one of these rules changed says so (core.AuditRecord.Redacted) and its salt is withheld: the shown
 //     body no longer matches the commitment, and the salt would let a reader test guesses of what is hidden. The
 //     commitment, leaf and chain value stay, so the reader still verifies the log's consistency and that the entry is
@@ -140,7 +141,7 @@ func (s scoped) view(ctx context.Context, wsp core.WorkspaceID, p core.Principal
 		return r, nil
 	}
 	changed := dropUpstreamEvidence(e)
-	if !readsLog(p) && dropSourceDigest(e) {
+	if !readsLog(p) && dropFileDigests(e) {
 		changed = true
 	}
 	other, err := s.othersPersonal(ctx, wsp, p, e, cache)
@@ -234,15 +235,24 @@ func readsLog(p core.Principal) bool {
 		(p.HasScope(core.ScopeAuditRead) || p.HasScope(core.ScopeAdminAudit))
 }
 
-// dropSourceDigest removes the digest of a file as the broker streamed it unless it is the digest of what was
-// delivered too, and reports whether it did.
-func dropSourceDigest(e map[string]any) bool {
+// deliverInline is the deliver of an inline download's file (kit.DeliverInline).
+const deliverInline = "inline"
+
+// dropFileDigests removes an entry's file digests that only a reader of the whole log sees: both of an inline
+// download, and of any other the source's where it isn't the delivered file's too. It reports whether it removed one.
+func dropFileDigests(e map[string]any) bool {
 	f, ok := e["file"].(map[string]any)
 	if !ok {
 		return false
 	}
-	src, ok := f["sha256_source"]
-	if !ok || src == f["sha256"] {
+	sum, hasSum := f["sha256"]
+	src, hasSrc := f["sha256_source"]
+	if f["deliver"] == deliverInline {
+		delete(f, "sha256")
+		delete(f, "sha256_source")
+		return hasSum || hasSrc
+	}
+	if !hasSrc || src == sum {
 		return false
 	}
 	delete(f, "sha256_source")

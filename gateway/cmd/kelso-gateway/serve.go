@@ -312,9 +312,9 @@ type gateway struct {
 	tokens   *tokens.Service
 	mcp      *mcpserver.Server
 	cursors  opruntime.CursorKeys
-	tags     opruntime.CursorKeys // content tags (kit.ContentTagger)
-	taint    *taint.Tracker       // taint by provenance
-	apps     *apps.Registry       // app clients and consent
+	tags     opruntime.ContentTagKeys
+	taint    *taint.Tracker // taint by provenance
+	apps     *apps.Registry // app clients and consent
 	children *tokens.ChildSessions
 	content  *content.Service // withheld values and their release
 	files    *files.Wired     // handles, the fleet row, the memory budget
@@ -632,7 +632,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	wakeNotify = g.notify.Wake
-	g.cursors, g.tags = cursorKeys{km, cursorKeyLabel}, cursorKeys{km, contentTagKeyLabel}
+	g.cursors, g.tags = cursorKeys{km}, contentTagKeys{km}
 	if g.files, err = files.Wire(files.WireConfig{Tx: st.WithWorkspace, Workspace: cfg.Workspace, Instance: files.InstanceName(), Release: version, Keys: km, Wrapper: kr, Hub: hub, Namer: alog, Sniffer: files.Sniffer{}, Clock: clock, Rules: engine, Sessions: an,
 		// file.staged and file.stage_deleted (25 Audit); the name only as its length and keyed hash.
 		OnStaged: func(ctx context.Context, p core.Principal, f core.StageFacts) {
@@ -1411,16 +1411,10 @@ func (s versionSigner) Sign(ctx context.Context, m []byte) ([]byte, error) {
 	return sig, err
 }
 
-// brokerKeys reads a broker's identity key for receipt verification.
 // cursorKeys derives the cursor sealing keys from the workspace MAC key (11 Key hierarchy), one per MAC key version.
 // A cursor sealed before a MAC key rotation opens while the previous version is inside its overlap (ADR-0053); after
-// it, or after --revoke-previous, it fails with cursor_invalid and the caller starts the listing again. The keys of
-// content tags are derived the same way under their own label; a tag that no longer checks is a conflict, and the caller
-// reads the content again.
-type cursorKeys struct {
-	km    *keys.Manager
-	label string
-}
+// it, or after --revoke-previous, it fails with cursor_invalid and the caller starts the listing again.
+type cursorKeys struct{ km *keys.Manager }
 
 const (
 	cursorKeyLabel     = "kelso-cursor-key-v1"
@@ -1428,15 +1422,44 @@ const (
 )
 
 func (c cursorKeys) CursorKey(ctx context.Context, wsp core.WorkspaceID) ([]byte, uint32, error) {
-	k, key, err := c.km.MAC(ctx, ids.WorkspaceID(wsp), c.label, nil)
+	k, key, err := c.km.MAC(ctx, ids.WorkspaceID(wsp), cursorKeyLabel, nil)
 	return k, key.Version, err
 }
 
 func (c cursorKeys) CursorKeyVersion(ctx context.Context, wsp core.WorkspaceID, version uint32) ([]byte, error) {
-	k, _, err := c.km.MACWith(ctx, ids.WorkspaceID(wsp), version, c.label, nil)
+	k, _, err := c.km.MACWith(ctx, ids.WorkspaceID(wsp), version, cursorKeyLabel, nil)
 	return k, err
 }
 
+// contentTagKeys derives the keys of content tags from the workspace MAC key as cursorKeys does, under their own label.
+// A tag that no longer checks is a conflict, and the caller reads the content again.
+type contentTagKeys struct{ km *keys.Manager }
+
+func (c contentTagKeys) ContentTagKey(ctx context.Context, wsp core.WorkspaceID) ([]byte, error) {
+	k, _, err := c.km.MAC(ctx, ids.WorkspaceID(wsp), contentTagKeyLabel, nil)
+	return k, err
+}
+
+func (c contentTagKeys) ContentTagKeys(ctx context.Context, wsp core.WorkspaceID) ([][]byte, error) {
+	versions, err := c.km.MACKeys(ctx, ids.WorkspaceID(wsp))
+	if err != nil {
+		return nil, err
+	}
+	out := make([][]byte, 0, len(versions))
+	for _, v := range versions {
+		k, _, err := c.km.MACWith(ctx, ids.WorkspaceID(wsp), v.Version, contentTagKeyLabel, nil)
+		if errors.Is(err, keys.ErrKeyUnusable) {
+			continue // it ended after the versions were listed
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, nil
+}
+
+// brokerKeys reads a broker's identity key for receipt verification.
 type brokerKeys struct {
 	tx func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error
 }

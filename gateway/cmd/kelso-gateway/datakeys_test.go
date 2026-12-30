@@ -68,6 +68,32 @@ func TestKeysRotateMAC(t *testing.T) {
 	if n := unsequencedAudit(t, h) - before; n != 3 {
 		t.Errorf("%d audit entries; want 3 (one per rotation)", n)
 	}
+	// A content tag's key checks for its own overlap, also when a later version was disabled before it.
+	tags := contentTagKeys{h.km}
+	third, err := tags.ContentTagKey(ctx, h.cfg.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := h.km.RotateMAC(ctx, h.cfg.Workspace, keywrap.PurposeMAC, keys.RotateSigningOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.km.DisableVersion(ctx, h.cfg.Workspace, keywrap.PurposeMAC, 4); err != nil {
+		t.Fatal(err)
+	}
+	fifth, err := tags.ContentTagKey(ctx, h.cfg.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := tags.ContentTagKeys(ctx, h.cfg.Workspace); err != nil || !slices.EqualFunc(got, [][]byte{fifth, third}, bytes.Equal) {
+		t.Fatalf("%d content tag keys, %v; want versions 5 and 3", len(got), err)
+	}
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if got, err := tags.ContentTagKeys(gone, h.cfg.Workspace); err == nil {
+		t.Fatalf("%d content tag keys from a store that doesn't answer", len(got))
+	}
 }
 
 // TestKeysRotateWorkspaceAndRewrap (ADR-0053): keys rotate-workspace rotates the data KEK and records its job; keys

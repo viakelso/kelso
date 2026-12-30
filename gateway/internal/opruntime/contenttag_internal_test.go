@@ -11,25 +11,30 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 )
 
-// tagKeys are the tag keys of a workspace whose current version is cur and whose versions from oldest on still check.
-type tagKeys struct{ cur, oldest uint32 }
+// tagKeys are the versions of a workspace's tag key that still check, the current one first.
+type tagKeys []byte
 
-func (k tagKeys) CursorKey(context.Context, core.WorkspaceID) ([]byte, uint32, error) {
-	return []byte{byte(k.cur)}, k.cur, nil
+func (k tagKeys) ContentTagKey(context.Context, core.WorkspaceID) ([]byte, error) { return k[:1], nil }
+func (k tagKeys) ContentTagKeys(context.Context, core.WorkspaceID) ([][]byte, error) {
+	var out [][]byte
+	for i := range k {
+		out = append(out, k[i:i+1])
+	}
+	return out, nil
 }
 
-func (k tagKeys) CursorKeyVersion(_ context.Context, _ core.WorkspaceID, v uint32) ([]byte, error) {
-	if v < k.oldest {
-		return nil, errors.New("retired")
-	}
-	return []byte{byte(v)}, nil
+// noTagKeys can make a tag, but the versions that check can't be read.
+type noTagKeys struct{ tagKeys }
+
+func (noTagKeys) ContentTagKeys(context.Context, core.WorkspaceID) ([][]byte, error) {
+	return nil, errors.New("database unavailable")
 }
 
 // A content tag is of one content, label and connection, under a key: it isn't the content's plain digest. It still
 // checks after a rotation of the key, until the version it was made under is retired.
 func TestContentTag(t *testing.T) {
 	ctx := context.Background()
-	on := func(con string, k CursorKeys) *reader {
+	on := func(con string, k ContentTagKeys) *reader {
 		return &reader{rt: &Runtime{cfg: Config{ContentTags: k}}, conn: catalog.Connection{Ref: core.ConnectionRef{ID: core.ConnectionID(con)}}}
 	}
 	content := []byte("Your verification code is 482913")
@@ -46,7 +51,8 @@ func TestContentTag(t *testing.T) {
 		want    bool
 	}{
 		"its own":            {on("con_a", tagKeys{2, 1}), "draft", content, tag, true},
-		"after a rotation":   {on("con_a", tagKeys{4, 2}), "draft", content, tag, true},
+		"after a rotation":   {on("con_a", tagKeys{4, 3, 2}), "draft", content, tag, true},
+		"after a gap":        {on("con_a", tagKeys{4, 2}), "draft", content, tag, true},
 		"version retired":    {on("con_a", tagKeys{4, 3}), "draft", content, tag, false},
 		"other content":      {on("con_a", tagKeys{2, 1}), "draft", []byte("Your verification code is 482914"), tag, false},
 		"other label":        {on("con_a", tagKeys{2, 1}), "other", content, tag, false},
@@ -57,6 +63,9 @@ func TestContentTag(t *testing.T) {
 		if ok, err := c.rd.checkContentTag(ctx, c.label, c.content, c.tag); err != nil || ok != c.want {
 			t.Errorf("%s: %v %v", name, ok, err)
 		}
+	}
+	if ok, err := on("con_a", noTagKeys{tagKeys{2, 1}}).checkContentTag(ctx, "draft", content, tag); err == nil || ok {
+		t.Errorf("keys that can't be read: %v %v", ok, err)
 	}
 	if _, err := on("con_a", nil).contentTag(ctx, "draft", content); err == nil {
 		t.Error("a tag without a key")

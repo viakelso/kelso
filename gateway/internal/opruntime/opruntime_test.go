@@ -71,6 +71,11 @@ func (k keyOf) CursorKeyVersion(_ context.Context, _ core.WorkspaceID, v uint32)
 	return k, nil
 }
 
+func (k keyOf) ContentTagKey(context.Context, core.WorkspaceID) ([]byte, error) { return k, nil }
+func (k keyOf) ContentTagKeys(context.Context, core.WorkspaceID) ([][]byte, error) {
+	return [][]byte{k}, nil
+}
+
 type env struct {
 	rt     *opruntime.Runtime
 	cat    *catalog.Catalog

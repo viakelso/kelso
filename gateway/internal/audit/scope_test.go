@@ -221,32 +221,38 @@ func TestAuditViewOfAFileDigest(t *testing.T) {
 		{"an agent", principal(ids.KindAgent, "", core.ScopeAuditRead, core.ScopeAdminAudit), false},
 	}
 	for _, file := range []struct {
-		name, delivered string
-		differs         bool
-	}{{"changed", "bb", true}, {"nothing delivered", "", true}, {"unchanged", "aa", false}} {
-		entry, err := json.Marshal(map[string]any{"call": "call_1", "file": audit.File{Deliver: "inline", SHA256: file.delivered, SHA256Source: "aa"}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		view := audit.Scoped(oneEntry{r: core.AuditRecord{Seq: 1, Entry: entry, Salt: []byte{1}}}, &fakes.Membership{})
-		for _, r := range readers {
-			pg, err := view.List(core.WithPrincipal(context.Background(), r.p), "wsp_x", core.AuditQuery{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := pg.Items[0]
-			if r.all || !file.differs {
-				if got.Redacted || !bytes.Equal(got.Entry, entry) || len(got.Salt) == 0 {
+		name, entry, shown string // shown: the file an agent or app sees; "" when the entry is shown whole
+	}{
+		{"inline, changed", `{"deliver":"inline","sha256":"bb","sha256_source":"aa","size":9}`, `{"deliver":"inline","size":9}`},
+		{"inline, nothing delivered", `{"deliver":"inline","sha256_source":"aa"}`, `{"deliver":"inline"}`},
+		{"inline, in the old form", `{"deliver":"inline","sha256":"aa","sha256_source":"aa"}`, `{"deliver":"inline"}`},
+		{"inline from JSON, in the old form", `{"deliver":"inline","sha256":"aa","sha256_source":"cc"}`, `{"deliver":"inline"}`},
+		{"inline, no digest", `{"deliver":"inline","size":9}`, ""},
+		{"handle, changed", `{"deliver":"handle","sha256":"bb","sha256_source":"aa"}`, `{"deliver":"handle","sha256":"bb"}`},
+		{"handle, unchanged", `{"deliver":"handle","sha256":"aa","sha256_source":"aa"}`, ""},
+	} {
+		for _, event := range []string{"", audit.EventFileFetched} {
+			entry := []byte(`{"call":"call_1","event":"` + event + `","file":` + file.entry + `}`)
+			view := audit.Scoped(oneEntry{r: core.AuditRecord{Seq: 1, Entry: entry, Salt: []byte{1}}}, &fakes.Membership{})
+			for _, r := range readers {
+				pg, err := view.List(core.WithPrincipal(context.Background(), r.p), "wsp_x", core.AuditQuery{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := pg.Items[0]
+				if r.all || file.shown == "" {
+					if got.Redacted || !bytes.Equal(got.Entry, entry) || len(got.Salt) == 0 {
+						t.Errorf("%s, %s: %+v %s", r.name, file.name, got, got.Entry)
+					}
+					continue
+				}
+				var e struct{ File json.RawMessage }
+				if err := json.Unmarshal(got.Entry, &e); err != nil {
+					t.Fatal(err)
+				}
+				if !got.Redacted || got.Salt != nil || string(e.File) != file.shown {
 					t.Errorf("%s, %s: %+v %s", r.name, file.name, got, got.Entry)
 				}
-				continue
-			}
-			var e struct{ File audit.File }
-			if err := json.Unmarshal(got.Entry, &e); err != nil {
-				t.Fatal(err)
-			}
-			if !got.Redacted || got.Salt != nil || e.File.SHA256Source != "" || e.File.SHA256 != file.delivered || e.File.Deliver != "inline" {
-				t.Errorf("%s, %s: %+v %s", r.name, file.name, got, got.Entry)
 			}
 		}
 	}

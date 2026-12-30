@@ -332,8 +332,9 @@ simpler, because an IMAP message never changes under its ref:
    into `RCPT TO`) and the `Message-ID` replaced by a new one at the sender's domain, derived from the approved
    `sha256` (in the old field's place, or added at the end of the header when the draft has none; an id derived from
    the bytes themselves would let a recipient, who holds every byte but the `Bcc:` field, confirm a guess of who else
-   got it), nothing else touched; the copy saved to Sent is the draft's bytes with the same new `Message-ID`
-   (its `Bcc:` kept). The new id keeps the sent message apart from the draft on a server that keeps one message per
+   got it), nothing else touched. A send repeated with the same approved `sha256` has the same `Message-ID`; a draft
+   read again after a rotation of the MAC key has another `sha256`, so a send approved then has another `Message-ID`.
+   The copy saved to Sent is the draft's bytes with the same new `Message-ID` (its `Bcc:` kept). The new id keeps the sent message apart from the draft on a server that keeps one message per
    `Message-ID` ([Gmail](#draft-send-on-gmail)); most mail clients give a message a new id on sending too. The
    statement binds both hashes, and the card's note says "The Bcc field is removed before sending and the message
    gets a new Message-ID"; the result's `message_id` is the new one. The recipients in `RCPT TO` are the parsed

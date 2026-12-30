@@ -44,15 +44,15 @@ func (rd *reader) contentTag(ctx context.Context, label string, content []byte) 
 	if keys == nil {
 		return "", kelso.New(problem.Internal, "no content tag key")
 	}
-	key, _, err := keys.CursorKey(ctx, rd.p.Workspace)
+	key, err := keys.ContentTagKey(ctx, rd.p.Workspace)
 	if err != nil {
 		return "", kelso.Wrap(problem.Internal, err, "content tag key")
 	}
 	return hex.EncodeToString(rd.tagMAC(key, label, content)), nil
 }
 
-// checkContentTag checks tag under the current key, then under each earlier one that still checks (ADR-0053): a tag
-// is 64 hex digits, as the op's schema has them, and has no room for the key's version.
+// checkContentTag checks tag under every key that still checks (ADR-0053): a tag is 64 hex digits, as the op's schema
+// has them, and has no room for the key's version. Keys that can't be read are an error, never a tag that doesn't match.
 func (rd *reader) checkContentTag(ctx context.Context, label string, content []byte, tag string) (bool, error) {
 	keys := rd.rt.cfg.ContentTags
 	if keys == nil {
@@ -62,22 +62,16 @@ func (rd *reader) checkContentTag(ctx context.Context, label string, content []b
 	if err != nil {
 		return false, nil //nolint:nilerr // not a tag, so not this content's
 	}
-	key, v, err := keys.CursorKey(ctx, rd.p.Workspace)
+	all, err := keys.ContentTagKeys(ctx, rd.p.Workspace)
 	if err != nil {
-		return false, kelso.Wrap(problem.Internal, err, "content tag key")
+		return false, kelso.Wrap(problem.Internal, err, "content tag keys")
 	}
-	for {
+	for _, key := range all {
 		if hmac.Equal(got, rd.tagMAC(key, label, content)) {
 			return true, nil
 		}
-		if v <= 1 {
-			return false, nil
-		}
-		v--
-		if key, err = keys.CursorKeyVersion(ctx, rd.p.Workspace, v); err != nil {
-			return false, nil //nolint:nilerr // a retired version checks nothing: the caller reads the content again
-		}
 	}
+	return false, nil
 }
 
 // tagMAC is HMAC-SHA-256 over the connection, the label and the content's SHA-256, the first two prefixed with their
