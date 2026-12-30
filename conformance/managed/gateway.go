@@ -306,11 +306,13 @@ func caseSuspending(r *run) {
 
 func caseDeleting(r *run) {
 	ws := r.workspace()
+	external := r.is(r.manage(get, "/"+ws, nil), http.StatusOK).text("external_id")
 	act := r.acting(ws, "u1")
 	con := r.connected(ws, "u1", octocat)
 	a := r.is(r.manage(del, "/"+ws, nil), http.StatusAccepted)
 	until := a.text("restorable_until")
 	r.check(a.text("state") == "deleting" && a.text("deleted_by") == "by_app" && until != "", "after deleting: %v", a.body)
+	r.check(a.text("external_id") == external, "a workspace that can be restored has no external_id")
 	refusal := r.refused(r.exchange(r.App, ws, "u1", "ops:read"), "workspace_deleting", "by_app")
 	r.check(refusal.body["can_pass"] == true, "can_pass is false while the workspace can be restored")
 	r.refused(r.api(act, get, "/v1/connections", nil), "workspace_deleting", "by_app")
@@ -327,7 +329,7 @@ func caseDeleting(r *run) {
 	r.order(Order{Do: Delete, Workspace: ws})
 	r.refused(r.manage(post, "/"+ws+"/restore", nil), "workspace_deleting", "by_operator")
 	r.order(Order{Do: Advance, Seconds: 8 * day})
-	r.gone(ws)
+	r.gone(ws, external)
 	proof := r.is(r.manage(get, "/"+ws, nil), http.StatusOK).body["backup_days"]
 	r.check(proof == kept, "the destroyed connection says backups are kept %v days, its workspace %v", kept, proof)
 }
@@ -340,27 +342,39 @@ func (r *run) connection(ws, id string) map[string]any {
 	return list[i]
 }
 
-// gone checks a deleted workspace: its proof, and what it answers.
-func (r *run) gone(ws string) {
+// gone checks a deleted workspace: its proof, and what it answers. Its external_id is only in an answer to a request that
+// names it.
+func (r *run) gone(ws, external string) {
 	a := r.is(r.manage(get, "/"+ws, nil), http.StatusOK)
 	r.check(a.text("state") == "deleted" && a.text("credentials_destroyed_at") != "" && a.text("rows_removed_at") != "",
 		"a deleted workspace has no proof: %v", a.body)
 	r.refused(r.exchange(r.App, ws, "u1", "ops:read"), "workspace_deleted", "")
 	r.refused(r.manage(get, "/"+ws+"/connections", nil), "workspace_deleted", "")
 	r.refused(r.manage(post, "/"+ws+"/restore", nil), "workspace_deleted", "")
-	r.is(r.manage(del, "/"+ws, nil), http.StatusOK)
-	again := r.is(r.manage(post, "", object{"external_id": a.text("external_id")}), http.StatusAccepted)
+	listed := func(query string) map[string]any {
+		list := r.is(r.manage(get, query, nil), http.StatusOK).items()
+		i := slices.IndexFunc(list, func(w map[string]any) bool { return w["id"] == ws })
+		r.check(i >= 0, "the deleted workspace isn't in the list %q", query)
+		return list[i]
+	}
+	for _, m := range []map[string]any{a.body, r.is(r.manage(del, "/"+ws, nil), http.StatusOK).body, listed("?state=deleted")} {
+		_, named := m["external_id"]
+		r.check(!named, "a deleted workspace still has its external_id: %v", m)
+	}
+	r.check(listed("?external_id=" + external)["external_id"] == external, "a deleted workspace isn't found by its external_id")
+	again := r.is(r.manage(post, "", object{"external_id": external}), http.StatusAccepted)
 	r.check(again.text("id") != ws, "a new workspace has the id of a deleted one")
 }
 
 func caseWithoutGrace(r *run) {
 	ws := r.workspace()
+	external := r.is(r.manage(get, "/"+ws, nil), http.StatusOK).text("external_id")
 	r.refused(r.manage(del, "/"+ws+"?grace=none", nil), "ceiling_denied", "grace")
 	c := ceiling()
 	c.WithoutGrace = true
 	r.order(Order{Do: SetCeiling, Ceiling: c})
 	r.is(r.manage(del, "/"+ws+"?grace=none", nil), http.StatusAccepted)
-	r.gone(ws)
+	r.gone(ws, external)
 }
 
 func caseUsers(r *run) {

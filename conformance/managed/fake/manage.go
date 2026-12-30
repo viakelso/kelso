@@ -89,7 +89,10 @@ func (g *Gateway) manageRoutes() map[string]manageRoute {
 const backupDays = 30
 
 func (g *Gateway) view(w *workspace) map[string]any {
-	m := map[string]any{"id": w.ID, "external_id": w.ExternalID, "state": w.State, "policy": w.Policy, "created_at": stamp(w.Created)}
+	m := map[string]any{"id": w.ID, "state": w.State, "policy": w.Policy, "created_at": stamp(w.Created)}
+	if w.State != "deleted" || !g.has("external id forgotten") {
+		m["external_id"] = w.ExternalID
+	}
 	if w.State == "creating" && g.now().After(w.Created.Add(10*time.Minute)) {
 		m["creation_delayed"] = true
 	}
@@ -202,7 +205,11 @@ func (g *Gateway) list(c *call) (int, any, *refusal) {
 	for _, w := range g.s.Workspaces {
 		if (w.App == c.a.ClientID || !g.has("ownership")) && (!q.Has("external_id") || q.Get("external_id") == w.ExternalID) &&
 			(!q.Has("state") || q.Get("state") == w.State) {
-			items = append(items, g.view(w))
+			m := g.view(w)
+			if q.Has("external_id") {
+				m["external_id"] = w.ExternalID // the request named it
+			}
+			items = append(items, m)
 		}
 	}
 	return http.StatusOK, map[string]any{"items": items, "complete": true, "history": g.s.History}, nil
