@@ -14,7 +14,7 @@ import (
 // An audit entry changes only by sequencing once and by dropping its whole body once, with erased_at or
 // pruned_at; checkpoints and tree hashes never change. Checked as kelso_app and as the owner.
 func TestAuditEntryTransitions(t *testing.T) {
-	db := testkit.NewDB(t, migrations.FS)
+	db := testkit.NewMigratedDB(t, migrations.FS)
 	ctx := context.Background()
 	const wsp = "wsp_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	if _, err := db.Admin.Exec(ctx, `INSERT INTO workspaces (workspace_id, name, slug) VALUES ($1, $1, replace($1, '_', '-'))`, wsp); err != nil {

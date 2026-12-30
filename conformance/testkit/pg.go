@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -48,7 +50,8 @@ func IdentitySchemaOf(schema string) string { return schema + "_identity" }
 // NewDB creates it with a login before migrating, as the installer does, and drops it with the schema.
 func IdentityRoleOf(schema string) string { return schema + "_identity" }
 
-// DB is a fresh schema with the migrations applied, private to one test.
+// DB is a fresh schema with the migrations applied, private to one test: in a database of its own (NewDB) or in the
+// one of the admin DSN (NewMigratedDB).
 type DB struct {
 	Schema   string        // the test's schema; search_path of both pools
 	Admin    *pgxpool.Pool // a superuser: for setup and inspection, bypasses RLS (the migrations ran as OwnerRole)
@@ -77,12 +80,47 @@ func (d *DB) Columns(ctx context.Context, re string) ([]string, error) {
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// NewDB creates a schema named after the test, applies the goose "Up" sections of every *.sql file in migrations in
-// name order (pass gateway/internal/store/migrations.FS), and drops the schema when the test ends.
+// NewDB returns a schema named after the test with the goose "Up" sections of every *.sql file in migrations applied in
+// name order (pass gateway/internal/store/migrations.FS), and drops it when the test ends.
+//
+// It is a copy: the first test to need a set of migrations applies them to a template database, and each test gets a
+// database cloned from it, with a schema and an identity role of its own (cloneDB). A test of the migrations
+// themselves, or of what keeps two installs on one database apart, needs NewMigratedDB.
 //
 // Without KELSO_TEST_PG the test is skipped under -short and fails otherwise, so `go test -short` works without
 // Docker but `make check` can't silently skip database tests.
 func NewDB(t testing.TB, migrations fs.FS) *DB {
+	t.Helper()
+	return newTestDB(t, migrations, cloneDB)
+}
+
+// NewMigratedDB is NewDB without the copy: it applies the migrations to a new schema in the database of the admin DSN,
+// as an install does, next to the schemas of every other test that uses it.
+func NewMigratedDB(t testing.TB, migrations fs.FS) *DB {
+	t.Helper()
+	return newTestDB(t, migrations, migrateDB)
+}
+
+func newTestDB(t testing.TB, migrations fs.FS,
+	create func(ctx context.Context, dsn, schema string, migrations fs.FS) (*DB, func() error, error)) *DB {
+	t.Helper()
+	dsn := adminDSN(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	db, drop, err := create(ctx, dsn, schemaName(t.Name()), migrations)
+	if err != nil {
+		t.Fatalf("testkit: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := drop(); err != nil {
+			t.Logf("testkit: drop the test database: %v", err)
+		}
+	})
+	return db
+}
+
+// adminDSN is the DSN in KELSO_TEST_PG; without one it skips the test under -short and fails it otherwise.
+func adminDSN(t testing.TB) string {
 	t.Helper()
 	dsn := os.Getenv(EnvPG)
 	if dsn == "" {
@@ -91,46 +129,59 @@ func NewDB(t testing.TB, migrations fs.FS) *DB {
 		}
 		t.Fatalf("%s not set: run `make pg-up` and export %s=$(scripts/pg.sh url), or use -short to skip database tests", EnvPG, EnvPG)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
+	return dsn
+}
 
-	schema := schemaName(t.Name())
+// migrateDB creates a schema in the database of dsn and applies migrations to it, and returns the function that
+// removes it.
+func migrateDB(ctx context.Context, dsn, schema string, migrations fs.FS) (*DB, func() error, error) {
 	admin, err := pool(ctx, dsn, schema)
 	if err != nil {
-		t.Fatalf("testkit: connect admin: %v", err)
+		return nil, nil, fmt.Errorf("connect admin: %w", err)
 	}
-	t.Cleanup(admin.Close)
-	if err := createSchema(ctx, admin, schema); err != nil {
-		t.Fatalf("testkit: create schema: %v", err)
-	}
-	t.Cleanup(func() {
+	drop := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		dropSchemas(ctx, admin, schema)
-	})
-	if err := Migrate(ctx, admin, migrations); err != nil {
-		t.Fatalf("testkit: migrate: %v", err)
+		defer admin.Close()
+		return dropSchemas(ctx, admin, schema)
 	}
+	if err := createSchema(ctx, admin, schema); err != nil {
+		_ = drop()
+		return nil, nil, fmt.Errorf("create schema: %w", err)
+	}
+	if err := Migrate(ctx, admin, migrations); err != nil {
+		_ = drop()
+		return nil, nil, fmt.Errorf("migrate: %w", err)
+	}
+	db, err := connectApp(ctx, dsn, schema, admin)
+	if err != nil {
+		_ = drop()
+		return nil, nil, err
+	}
+	return db, func() error { db.App.Close(); return drop() }, nil
+}
 
+// connectApp opens the pool of kelso_app on schema, in the database of dsn, and returns the DB.
+func connectApp(ctx context.Context, dsn, schema string, admin *pgxpool.Pool) (*DB, error) {
 	appDSN, err := withUser(dsn, AppRole, appPassword)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	app, err := pool(ctx, appDSN, schema)
 	if err != nil {
-		t.Fatalf("testkit: connect as %s: %v", AppRole, err)
+		return nil, fmt.Errorf("connect as %s: %w", AppRole, err)
 	}
-	t.Cleanup(app.Close)
-	return newDB(dsn, schema, admin, app, appDSN)
-}
-
-func newDB(dsn, schema string, admin, app *pgxpool.Pool, appDSN string) *DB {
 	ownerDSN, _ := withUser(dsn, OwnerRole, ownerPassword)                    // dsn parsed already for appDSN
 	identityDSN, _ := withUser(dsn, IdentityRoleOf(schema), identityPassword) // likewise
 	sp := "&search_path=" + url.QueryEscape(schema)
 	ids := IdentitySchemaOf(schema)
 	return &DB{Schema: schema, Admin: admin, App: app, AppDSN: appDSN + sp, OwnerDSN: ownerDSN + sp,
-		IdentitySchema: ids, IdentityRole: IdentityRoleOf(schema), IdentityDSN: identityDSN + "&search_path=" + url.QueryEscape(ids)}
+		IdentitySchema: ids, IdentityRole: IdentityRoleOf(schema), IdentityDSN: identityDSN + "&search_path=" + url.QueryEscape(ids)}, nil
+}
+
+// execer is what the pool, a connection and a transaction have in common.
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
 // createSchema creates a test schema and its install's identity role, with a login, as the installer does.
@@ -138,17 +189,24 @@ func createSchema(ctx context.Context, admin *pgxpool.Pool, schema string) error
 	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
 		return err
 	}
+	return createIdentityRole(ctx, admin, schema)
+}
+
+func createIdentityRole(ctx context.Context, admin execer, schema string) error {
 	_, err := admin.Exec(ctx, fmt.Sprintf("CREATE ROLE %s LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '%s'",
 		pgx.Identifier{IdentityRoleOf(schema)}.Sanitize(), identityPassword))
 	return err
 }
 
 // dropSchemas drops a test schema, the identity schema next to it, and the install's identity role.
-func dropSchemas(ctx context.Context, admin *pgxpool.Pool, schema string) {
+func dropSchemas(ctx context.Context, admin *pgxpool.Pool, schema string) error {
+	var errs []error
 	for _, s := range []string{schema, IdentitySchemaOf(schema)} {
-		_, _ = admin.Exec(ctx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{s}.Sanitize()+" CASCADE")
+		_, err := admin.Exec(ctx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{s}.Sanitize()+" CASCADE")
+		errs = append(errs, err)
 	}
-	_, _ = admin.Exec(ctx, "DROP ROLE IF EXISTS "+pgx.Identifier{IdentityRoleOf(schema)}.Sanitize())
+	_, err := admin.Exec(ctx, "DROP ROLE IF EXISTS "+pgx.Identifier{IdentityRoleOf(schema)}.Sanitize())
+	return errors.Join(append(errs, err)...)
 }
 
 // Migrate applies the Up sections of migrations to the pool's current schema in one transaction, as OwnerRole the way
@@ -173,8 +231,7 @@ func Seed(ctx context.Context, admin *pgxpool.Pool, files fs.FS) error {
 }
 
 // rolesSQL creates the cluster roles the installer creates, when missing, and refuses ones that would bypass
-// row-level security (a test would then pass where a real install fails). The owner may create schemas in the test
-// database, as it may in a real install, where it owns the database: the migrations create the identity schema.
+// row-level security (a test would then pass where a real install fails).
 var rolesSQL = `DO $$
 DECLARE r text;
 BEGIN
@@ -186,8 +243,47 @@ BEGIN
       RAISE EXCEPTION 'testkit: role % is a superuser or bypasses row-level security', r;
     END IF;
   END LOOP;
-  EXECUTE format('GRANT CREATE ON DATABASE %I TO ` + OwnerRole + `', current_database());
 END $$`
+
+// grantCreate lets the owner create schemas in the database of admin, as it may in a real install, where it owns the
+// database: the migrations create the identity schema. CREATE DATABASE doesn't copy this grant, so each clone needs
+// its own.
+func grantCreate(ctx context.Context, admin execer) error {
+	_, err := admin.Exec(ctx, `DO $$ BEGIN EXECUTE format('GRANT CREATE ON DATABASE %I TO `+OwnerRole+`', current_database()); END $$`)
+	return err
+}
+
+// prepareRoles creates the cluster roles in tx, under the lock Migrate describes, and lets kelso_app and the owner log
+// in. tx must be in the database of the admin DSN: advisory locks are per database, so elsewhere it excludes nobody.
+func prepareRoles(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(7243911)"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, rolesSQL); err != nil {
+		return err
+	}
+	if err := grantCreate(ctx, tx); err != nil {
+		return err
+	}
+	for role, pw := range map[string]string{AppRole: appPassword, OwnerRole: ownerPassword} {
+		if _, err := tx.Exec(ctx, fmt.Sprintf("ALTER ROLE %s LOGIN PASSWORD '%s'", role, pw)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ensureRoles is prepareRoles once per process, in a transaction of its own.
+func ensureRoles(ctx context.Context, base *pgx.Conn) error {
+	if rolesReady.Load() {
+		return nil
+	}
+	if err := pgx.BeginFunc(ctx, base, func(tx pgx.Tx) error { return prepareRoles(ctx, tx) }); err != nil {
+		return err
+	}
+	rolesReady.Store(true)
+	return nil
+}
 
 func apply(ctx context.Context, admin *pgxpool.Pool, migrations fs.FS, asOwner bool) error {
 	names, err := fs.Glob(migrations, "*.sql")
@@ -202,10 +298,7 @@ func apply(ctx context.Context, admin *pgxpool.Pool, migrations fs.FS, asOwner b
 	defer func() { _ = tx.Rollback(ctx) }()
 	locked := !rolesReady.Load()
 	if locked {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(7243911)"); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, rolesSQL); err != nil {
+		if err := prepareRoles(ctx, tx); err != nil {
 			return err
 		}
 	}
@@ -231,22 +324,16 @@ func apply(ctx context.Context, admin *pgxpool.Pool, migrations fs.FS, asOwner b
 			return err
 		}
 	}
-	if !locked {
-		return tx.Commit(ctx)
-	}
-	for role, pw := range map[string]string{AppRole: appPassword, OwnerRole: ownerPassword} {
-		if _, err := tx.Exec(ctx, fmt.Sprintf("ALTER ROLE %s LOGIN PASSWORD '%s'", role, pw)); err != nil {
-			return err
-		}
-	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	rolesReady.Store(true)
+	if locked {
+		rolesReady.Store(true)
+	}
 	return nil
 }
 
-// rolesReady is set once a migration of this process committed with the cluster roles in place and the test
+// rolesReady is set once a transaction of this process committed with the cluster roles in place and the test
 // passwords set.
 var rolesReady atomic.Bool
 

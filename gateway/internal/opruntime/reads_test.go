@@ -166,7 +166,16 @@ func (e *readEnv) authorizedReads() []string {
 	return slices.Clone(e.authorized)
 }
 
+// readRegistry is the part of a readEnv that takes nearly all the time to build and that nothing changes afterwards:
+// the connector checked against its manifest.
+type readRegistry struct {
+	connector string
+	manifest  manifest.Manifest
+	reg       *catalog.Registry
+}
+
 type readOpts struct {
+	registry  *readRegistry  // nil: built from connector, probe, alter and the opRead fields
 	connector *kit.Connector // nil: github
 	probe     *probe         // nil: the real github.pull.merge
 	alter     func(*manifest.Manifest)
@@ -209,7 +218,7 @@ func (c *countingApprovals) used() int {
 	return c.n
 }
 
-func newReadEnv(t *testing.T, o readOpts) *readEnv {
+func newReadRegistry(t *testing.T, o readOpts) *readRegistry {
 	t.Helper()
 	c := github.Connector()
 	if o.connector != nil {
@@ -244,7 +253,16 @@ func newReadEnv(t *testing.T, o readOpts) *readEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn := catalog.Connection{Ref: core.ConnectionRef{ID: "con_gh", Label: "gh", Connector: c.ID, Scope: "shared"},
+	return &readRegistry{connector: c.ID, manifest: m, reg: reg}
+}
+
+func newReadEnv(t *testing.T, o readOpts) *readEnv {
+	t.Helper()
+	if o.registry == nil {
+		o.registry = newReadRegistry(t, o)
+	}
+	m, reg := o.registry.manifest, o.registry.reg
+	conn := catalog.Connection{Ref: core.ConnectionRef{ID: "con_gh", Label: "gh", Connector: o.registry.connector, Scope: "shared"},
 		Major: 1, Status: catalog.StatusActive}
 	if o.conn != nil {
 		o.conn(&conn)
@@ -332,6 +350,7 @@ func newReadEnv(t *testing.T, o readOpts) *readEnv {
 			return nil
 		})
 	}
+	var err error
 	e.rt, err = opruntime.New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -443,10 +462,12 @@ func TestDeclaredReadsNeverSendAWriteRoute(t *testing.T) {
 	opIDs = append(opIDs, "", "github.pull.get@1", "GITHUB.PULL.GET", "slack.channel.list", "github.pull.get ")
 	routes = append(routes, route{"GET", "/repos/{owner}/{name}/pulls/{number}/../merge"}, route{"DELETE", "/repos/{owner}/{name}/pulls/{number}"},
 		route{"PUT", "/repos/{owner}/{name}/pulls/{number}"}, route{"GET", "/user/../repos/{owner}/{name}"}, route{"TRACE", "/"})
+	pr := &probe{}
+	registry := newReadRegistry(t, readOpts{probe: pr})
 	for _, readOp := range opIDs {
 		for _, rt := range routes {
-			pr := &probe{readOp: readOp, method: rt.method, path: rt.path}
-			e := newReadEnv(t, readOpts{probe: pr})
+			pr.readOp, pr.method, pr.path = readOp, rt.method, rt.path
+			e := newReadEnv(t, readOpts{registry: registry}) // the runtime, its broker and its log are new for each pair
 			errs := e.all(t, reader)
 			// The merge declares two read ops: github.pull.get and github.repo.get, each through its one route.
 			wantGrant, wantURL := "", ""

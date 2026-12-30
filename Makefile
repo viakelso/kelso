@@ -7,6 +7,7 @@
 #   make check-part PART=lint  one part of check, as a CI job runs it (.github/workflows/check.yml)
 #   make check-changed  the checks for what the branch changes against main (BASE=<ref>), to iterate with; PLAN=1
 #                   prints them (scripts/check-changed.sh)
+#   make test-timing  the screening tests that measure CPU time, which need a build without -race (part of check)
 #   make notices    the third-party notices of a release, into .bin (part of check: fails when a dependency has no licence)
 #   make check-names    fail on a private name in a tracked file; the list is outside the repository, in the file
 #                   KELSO_BANNED_NAMES_FILE names (part of check: skipped with a notice without a list)
@@ -25,7 +26,8 @@
 #
 # Database tests read KELSO_TEST_PG. When it isn't set, `make test` and `make check` start this checkout's test
 # Postgres and remove it when they exit, pass or fail; a container started with `make pg-up` is left running. One
-# server serves every package and lane of a run: each test gets its own schema (conformance/testkit.NewDB).
+# server serves every package and lane of a run: each test gets a database or a schema of its own
+# (conformance/testkit.NewDB and NewMigratedDB).
 
 SHELL := /usr/bin/env bash
 .SHELLFLAGS := -euo pipefail -c
@@ -52,7 +54,7 @@ export PATH := $(GOROOT_SELECTED)/bin:$(PATH)
 
 .PHONY: tools generate gen-proto gen-sqlc gen-manifests gen-openapi gen-sdk gen-ts gen-writeonly gen-webadmin tidy \
         check check-part check-prelude check-lane-leaks check-lane-go check-lane-test check-lane-web check-lane-stack \
-        fmt vet lint test test-packages test-hooks vuln brokerdeps buf-lint gencheck gencheck-always nobinaries notenant ci-guard check-names check-secrets web web-static web-e2e web-install webadmin webadmin-always \
+        fmt vet lint test test-packages test-hooks test-timing vuln brokerdeps buf-lint gencheck gencheck-always nobinaries notenant ci-guard check-names check-secrets web web-static web-e2e web-install webadmin webadmin-always \
         e2e-real sdk-ts-dev check-changed links \
         pg-up pg-down pg-clean clean build dist mcp-conformance release-dry verify-release e2e-install \
         actionlint notices release-tool e2e-latency milestone-gate release-gate
@@ -187,7 +189,7 @@ check-lane-go:
 	@nice -n $(CHECK_NICE) bash -c '$(call STEPS,go,$(PART_lint) $(PART_analysis))' $(call LANE,go)
 
 check-lane-test:
-	@{ $(call STEPS,test,test); } $(call LANE,test)
+	@{ $(call STEPS,test,test test-timing); } $(call LANE,test)
 
 # The admin's mock Playwright suite runs with CHECK_E2E_WORKERS browsers, not half the cores: next to the tests, six
 # browsers sharing what CPU is left took the phone tests past their 30 s timeout (web/apps/admin/playwright.config.ts).
@@ -270,19 +272,26 @@ test:
 
 # SHARD=<name> tests one shard of scripts/test-shards.txt, as a CI job does. The end-to-end packages build their race
 # binaries in TestMain, inside go test's -timeout; on a machine with few cores and no build cache that alone takes
-# minutes, so their shards first run no test, which fills the cache.
+# minutes, so their shards first run no test, which fills the cache. The shard with screen ends with test-timing, when
+# nothing else takes the CPU it measures.
 SHARD ?=
 test-packages:
 	@$(WITH_PG); pkgs="$(TEST_PKGS)"; \
 	if [ -n "$(SHARD)" ]; then pkgs=$$(node scripts/ci-guard.mjs packages "$(SHARD)" | tr '\n' ' '); fi; \
 	case "$(SHARD)" in e2e-*) echo "build the binaries of $(SHARD)"; go test -race -run '^$$' $$pkgs ;; esac; \
-	echo "test $(or $(SHARD),$(MODULES))"; go test -race -count=1 -timeout 20m $$pkgs
+	echo "test $(or $(SHARD),$(MODULES))"; go test -race -count=1 -timeout 20m $$pkgs; \
+	case "$(SHARD)" in rest) $(MAKE) --no-print-directory test-timing ;; esac
 
 # The tests of the hooks that only the kelso_e2e builds of the broker and the gateway have.
 test-hooks:
 	@$(WITH_PG); \
 	echo "test broker (kelso_e2e)"; (cd broker && go test -race -count=1 -tags kelso_e2e -run '^TestE2E' ./cmd/kelso-broker/); \
 	echo "test gateway (kelso_e2e)"; cd gateway && go test -race -count=1 -tags kelso_e2e -run '^TestE2E' ./cmd/kelso-gateway/
+
+# The tests of the screening's CPU time (screen/*/linear_test.go), which -race would make ten times as long. They are
+# built only without it, so `make test` doesn't have them. The whole module runs: no list of names to forget one in.
+test-timing:
+	@echo "test screen (without -race)"; go test -count=1 -timeout 5m ./screen/...
 
 vuln: tools
 	@for m in $(MODULES); do echo "govulncheck $$m"; (cd $$m && $(BIN)/govulncheck ./...); done

@@ -16,7 +16,7 @@ import (
 // The migrations apply to an empty schema, and as kelso_app without kelso.workspace every table reads zero rows.
 // Every table must have RLS enabled and forced, the workspace policy, and workspace_id first in its primary key.
 func TestWorkspaceIsolation(t *testing.T) {
-	db := testkit.NewDB(t, migrations.FS)
+	db := testkit.NewMigratedDB(t, migrations.FS)
 	ctx := context.Background()
 
 	// Two workspaces with a user each, inserted by the owner.
@@ -97,7 +97,7 @@ func TestWorkspaceIsolation(t *testing.T) {
 // Every table with workspace_id has exactly one policy, workspace_isolation, reading kelso.workspace in both its USING
 // and its WITH CHECK, with RLS forced: a second, permissive policy would widen it.
 func TestOneWorkspacePolicy(t *testing.T) {
-	db := testkit.NewDB(t, migrations.FS)
+	db := testkit.NewMigratedDB(t, migrations.FS)
 	rows, err := db.Admin.Query(context.Background(), `
 		SELECT 'policy ' || p.polname || ' on ' || c.relname FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
 		 WHERE c.relnamespace = $1::regnamespace
@@ -124,7 +124,7 @@ func TestOneWorkspacePolicy(t *testing.T) {
 
 // A workspace id has the wsp_ prefix, and a role binding covers the whole workspace unless its scope names a connection.
 func TestWorkspaceIDsAndRoleScope(t *testing.T) {
-	db := testkit.NewDB(t, migrations.FS)
+	db := testkit.NewMigratedDB(t, migrations.FS)
 	ctx := context.Background()
 	if _, err := db.Admin.Exec(ctx, `
 		INSERT INTO workspaces (workspace_id, name, slug) VALUES ('wsp_a', 'a', 'a');
@@ -149,7 +149,7 @@ func TestWorkspaceIDsAndRoleScope(t *testing.T) {
 
 // kelso_app can't delete audit rows or rewrite an entry's commitment.
 func TestAuditAppendOnly(t *testing.T) {
-	db := testkit.NewDB(t, migrations.FS)
+	db := testkit.NewMigratedDB(t, migrations.FS)
 	ctx := context.Background()
 	for _, q := range []string{
 		"DELETE FROM audit_entries",

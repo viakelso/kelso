@@ -1030,7 +1030,7 @@ func TestInstallBinaryMode(t *testing.T) {
 	w := newWorld(t)
 	r := newRelease(t)
 	// An empty schema: the installer's init runs every migration as the owner (newWorld created the roles).
-	empty := testkit.NewDB(t, fstest.MapFS{})
+	empty := testkit.NewMigratedDB(t, fstest.MapFS{})
 	sep := "?"
 	if strings.Contains(os.Getenv(testkit.EnvPG), "?") {
 		sep = "&"
