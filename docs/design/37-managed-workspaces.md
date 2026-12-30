@@ -10,7 +10,8 @@
 > [vectors](../../api/testvectors/user-assertion.json). The refusals have a
 > [schema](../../api/schemas/managed-answers.v1.json) too. A gateway has none of these routes yet and answers each with
 > `501 not_implemented`. A [small product](../../web/packages/sdk-ts/examples/managed-product.ts) shows how they fit
-> together.
+> together, and there is a [fake gateway](../../conformance/managed/README.md) to build and test a product against, with
+> a suite for the product and one for the gateway.
 
 A product built on kelso gives each of its customers, a person or a team, a workspace. Their people connect accounts on
 a short page in the product's style and never sign up for kelso. The product then calls operations for them, through the

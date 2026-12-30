@@ -58,7 +58,8 @@ This will be the first public release. **There is no upgrade path from an instal
   profiles.
 - A public REST API and a Go SDK.
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
-  document. No gateway serves it yet: these operations answer 501 `not_implemented`.
+  document. No gateway serves it yet: these operations answer 501 `not_implemented`. A fake gateway and a suite
+  (`conformance/managed`) let a product be built and tested against it already.
 
 ### Operating it
 

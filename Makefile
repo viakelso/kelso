@@ -373,10 +373,11 @@ e2e-real: web-install
 
 # The TypeScript SDK's app pieces (web/packages/sdk-ts/src/app) against the dev stack: conformance/cmd/kelso-dev's
 # TestSDKTSAgainstDevStack starts the gateway, a broker and the fakes, registers a test app and runs
-# web/packages/sdk-ts/test/app/devstack.test.ts against them.
+# web/packages/sdk-ts/test/app/devstack.test.ts against them. And its sample of a product with managed workspaces
+# against the fake gateway: conformance/cmd/kelso-fake-managed's TestSampleProduct.
 sdk-ts-dev: web-install
 	@$(WITH_PG); \
-	cd conformance && go test -tags kelso_e2e -count=1 -timeout 20m ./cmd/kelso-dev/
+	cd conformance && go test -tags kelso_e2e -count=1 -timeout 20m ./cmd/kelso-dev/ ./cmd/kelso-fake-managed/
 
 # ---------------------------------------------------------------------------------------------------------------
 # Build from source (no release is published yet)

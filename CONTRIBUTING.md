@@ -160,7 +160,8 @@ request. Never weaken, skip or delete a check to get a pass.
 - **No real services, no network** in tests except loopback. Use `conformance/fakes`: `env := fakes.Start(t)` gives
   in-process HTTPS fakes of GitHub, Slack, Gmail and an OAuth authorization server, the test CA (`env.CA.Pool`), a
   resolver map (`env.Resolve`, e.g. `api.github.com → 127.0.0.1:port`) and a dialer (`env.DialContext`) for the
-  broker. Test manifests for the fakes are `fakes.Manifest(id)`.
+  broker. Test manifests for the fakes are `fakes.Manifest(id)`. `conformance/managed` has a fake of the gateway itself,
+  for products with managed workspaces.
 - **No secrets.** The only credential values allowed in tests are canaries from `conformance/testkit/canary`. Each
   contains `KELSOCANARY`; assert that logs, audit entries, rows and responses don't contain it with
   `canary.AssertAbsent`.
