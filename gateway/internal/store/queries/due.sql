@@ -60,6 +60,7 @@ SELECT t.name::text AS name, t.at::timestamptz AS at FROM (
     JOIN brokers b ON b.workspace_id = x.workspace_id AND b.id = x.broker_id AND b.status <> 'revoked'
     WHERE 'connections.updated_at' = ANY (@columns::text[]) AND x.workspace_id = @workspace_id
       AND x.status IN ('disabled', 'removed') AND x.stops_confirmed < x.stops
+      AND NOT kelso_deleted_at_broker(x.absent_run, x.absent_revision, x.record_run, x.record_revision)
       AND NOT (x.end_stop IS NOT NULL AND x.end_stop = x.stops AND x.stops_confirmed = x.stops - 1
                AND EXISTS (SELECT 1 FROM kept_items k
                            WHERE k.workspace_id = x.workspace_id AND k.connection_id = x.id AND k.left_code IS NULL))

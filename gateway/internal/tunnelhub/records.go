@@ -199,6 +199,15 @@ func (r *records) sent(con string, made bool) bool {
 	return made && !st.byCaller && !st.due
 }
 
+// gone ends what nextDisable began for a connection the broker doesn't have: there is no disabling to audit.
+func (r *records) gone(con string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.cons[con]
+	st.sending, st.due, st.sent = false, false, sentDisabling{}
+	r.release(con)
+}
+
 // wait puts con's disabling off, whose record isn't known yet, and reports whether to look at it again (wake). After some
 // times it is left to the next report.
 func (r *records) wait(con string) bool {
@@ -328,11 +337,17 @@ func (s *session) onRecord(ctx context.Context, a *brokerv1.RecordAnswer) {
 	if s.h.cfg.State == nil || !s.records.answered(con) {
 		return
 	}
-	if len(a.GetObject()) == 0 { // the broker has none, or can't send it
+	var todo core.RecordFollowUp
+	var err error
+	switch at := core.PlaceOf(s.run, a.GetRecordRevision()); {
+	case len(a.GetObject()) != 0:
+		todo, err = s.h.cfg.State.BrokerRecord(ctx, s.wsp, s.brk, con, a.GetObject(), at)
+	case a.GetNoConnection():
+		err = s.h.cfg.State.BrokerDisabled(ctx, s.wsp, s.brk, con, core.Disabled{Place: at, Deleted: true})
+	default: // it can't send it, or it is from before no_connection
 		s.records.stored(con)
 		return
 	}
-	todo, err := s.h.cfg.State.BrokerRecord(ctx, s.wsp, s.brk, con, a.GetObject(), core.PlaceOf(s.run, a.GetRecordRevision()))
 	if err != nil {
 		s.h.cfg.Log.WarnContext(ctx, "broker record", "workspace", string(s.wsp), "broker", string(s.brk), "err", err)
 		if s.records.mayAskAgain(con) {
@@ -397,6 +412,11 @@ func (s *session) disableConnections(ctx context.Context) {
 		pctx, cancel := context.WithTimeout(ctx, disableTimeout)
 		out, err := s.propose(pctx, p)
 		cancel()
+		if err == nil && out.NoConnection(con) {
+			s.records.gone(con)
+			s.brokerDisabled(ctx, con, core.Disabled{Place: out.Place(), Deleted: true})
+			continue
+		}
 		made := err == nil && out.GetStatus() == brokerlocal.OutcomeApplied
 		if !made {
 			s.h.cfg.Log.WarnContext(ctx, "disable at the broker", "workspace", string(s.wsp), "broker", string(s.brk),

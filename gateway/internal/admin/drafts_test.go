@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/keeper"
+	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
 )
@@ -360,5 +361,84 @@ func TestDisablingARemovedConnection(t *testing.T) {
 	}
 	if _, err := disable(c.Id); kelso.CodeOf(err) != problem.NotFound {
 		t.Errorf("once the broker has confirmed: %v", err)
+	}
+}
+
+// The broker's host deleted the connection before it is disabled or removed: once the broker says that it has none,
+// the answer says so and names no command that would fail, and nothing is owed. From a broker that only refuses, the stop
+// stays owed.
+func TestEndingAConnectionDeletedOnTheHost(t *testing.T) {
+	for _, old := range []bool{false, true} {
+		w := newWorld(t)
+		one, two := w.create("one", gen.ShortcutReadOnly, nil), w.create("two", gen.ShortcutReadOnly, nil)
+		delete(w.broker.records, one.Id)
+		delete(w.broker.records, two.Id)
+		w.broker.old = old
+		before := len(w.audit.Entries())
+		res, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: "two"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range []gen.Connection{w.remove("one"), gen.Connection(res.(gen.DisableConnection200JSONResponse))} {
+			if v.DisabledAtBroker == nil || *v.DisabledAtBroker == old || (v.DeletedAtBroker != nil) == old ||
+				(v.LocalDeleteCommand == nil) == old || (v.LocalEnableCommand == nil) == old {
+				t.Errorf("old broker %v: %s, disabled at the broker %v, deleted %v, commands %v %v", old, v.Status, *v.DisabledAtBroker,
+					v.DeletedAtBroker, v.LocalDeleteCommand, v.LocalEnableCommand)
+			}
+			if c := w.connection(v.Id); routing.StopOwed(c) != old || c.StopsConfirmed == c.Stops || w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(v.Id)) == old {
+				t.Errorf("old broker %v: deleted %v, %d of %d stops confirmed", old, c.DeletedAtBroker(), c.StopsConfirmed, c.Stops)
+			}
+		}
+		n := map[string]int{}
+		for _, e := range w.audit.Entries()[before:] {
+			n[e.Event]++
+		}
+		want := 2
+		if old {
+			want = 0
+		}
+		if n["connection.deleted_at_broker"] != want || n["connection.disabled_at_broker"] != 0 {
+			t.Errorf("old broker %v: entries %v", old, n)
+		}
+	}
+}
+
+// The broker's host deleted an active connection: narrowing its ceiling is refused, and from then on the connection says why
+// and names no command that would fail there. It stays active, and disabling it then owes the broker nothing.
+func TestNarrowingAConnectionDeletedOnTheHost(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	delete(w.broker.records, c.Id)
+	narrower := *c.StoredCeiling
+	narrower.Rate.Rps--
+	for range 2 {
+		_, err := w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work", Body: &narrower})
+		var refused *kelso.Error
+		if !errors.As(err, &refused) || refused.Refusal != brokerlocal.CodeConnectionUnknown {
+			t.Fatal(err)
+		}
+	}
+	res, err := w.admin.GetConnection(w.as(), gen.GetConnectionRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := res.(gen.GetConnection200JSONResponse).Body
+	if v.Status != gen.ConnectionStatusActive || v.DeletedAtBroker == nil || !*v.DeletedAtBroker || v.LocalCeilingCommand != nil || v.LocalCredentialCommand != nil {
+		t.Errorf("status %s, deleted %v, commands %v %v", v.Status, v.DeletedAtBroker, v.LocalCeilingCommand, v.LocalCredentialCommand)
+	}
+	n := 0
+	for _, e := range w.audit.Entries() {
+		if e.Event == routing.EventDeletedAtBroker {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("audited %d times", n)
+	}
+	if _, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	if c := w.connection(c.Id); c.Status != "disabled" || routing.StopOwed(c) {
+		t.Errorf("status %s, owed %v", c.Status, routing.StopOwed(c))
 	}
 }

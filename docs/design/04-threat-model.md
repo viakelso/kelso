@@ -429,7 +429,9 @@ an agent; the policy isn't asked, since a denial would let the draft post. The a
 say while the broker hasn't disabled it (`disabled_at_broker`). Whoever suspects the gateway or the credential
 disables the connection instead, before removing it or after: a disabling is never held back, so the broker is told at
 once, and the drafts are named instead of deleted. A broker that is away when a connection is disabled or removed is told
-when it is back, and again until it has confirmed.
+when it is back, and again until it has confirmed. A broker that has no such connection says so
+(`connection_unknown`, [06](06-broker-protocol-and-grants.md#change-proposals)), and is told again only if it reports the
+connection later. A broker that lies about that gains nothing: it could as well claim to have disabled the connection.
 
 ### Hosting operator
 

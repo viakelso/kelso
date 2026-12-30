@@ -277,7 +277,7 @@ func TestSessionChangeProposals(t *testing.T) {
 }
 
 // The gateway asks for a record whose change's outcome it lost: the broker answers with what it holds now, the digest of
-// which it reported, and with nothing for a connection it doesn't have.
+// which it reported, and that there is none for a connection it doesn't have.
 func TestRecordRequest(t *testing.T) {
 	gw := tunneltest.Start(t)
 	b := newBroker(t, gw)
@@ -287,7 +287,7 @@ func TestRecordRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ask := func(id string) []byte {
+	ask := func(id string) (obj []byte, none bool) {
 		t.Helper()
 		if err := s.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_RecordRequest{RecordRequest: &brokerv1.RecordRequest{ConnectionId: id}}}); err != nil {
 			t.Fatal(err)
@@ -296,20 +296,20 @@ func TestRecordRequest(t *testing.T) {
 		if a.GetConnectionId() != id {
 			t.Errorf("answered for %q", a.GetConnectionId())
 		}
-		if (a.GetRecordRevision() > 0) != (len(a.GetObject()) > 0) {
-			t.Errorf("a record of %d bytes, up to write %d", len(a.GetObject()), a.GetRecordRevision())
+		if a.GetRecordRevision() == 0 {
+			t.Error("the answer has no place")
 		}
-		return a.GetObject()
+		return a.GetObject(), a.GetNoConnection()
 	}
 	want, err := brokerlocal.RecordDigest(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := sha256.Sum256(ask(rec.ID)); got != want.SHA256 {
+	if obj, none := ask(rec.ID); sha256.Sum256(obj) != want.SHA256 || none {
 		t.Error("the record isn't the one whose digest the broker reports")
 	}
-	if obj := ask("con_unknown"); len(obj) != 0 {
-		t.Errorf("a record for an unknown connection: %x", obj)
+	if obj, none := ask("con_unknown"); len(obj) != 0 || !none {
+		t.Errorf("for an unknown connection: record %x, none %v", obj, none)
 	}
 }
 

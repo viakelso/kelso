@@ -90,12 +90,14 @@ describe("ceiling changes", () => {
       entry(8, "admin", { event: "connection.enabled_at_broker", connection: "con_x", broker: "brk_1" }),
       entry(7, "admin", { event: "connection.kept_disabled", connection: "con_x", broker: "brk_1" }),
       entry(6, "admin", { event: "connection.disabled_at_broker", connection: "con_x", broker: "brk_1" }),
-      entry(5, "admin", { event: "connection.record_changed", connection: "con_x", broker: "brk_1", status: "answered" }),
+      entry(5, "admin", { event: "connection.deleted_at_broker", connection: "con_x", broker: "brk_1" }),
+      entry(4, "admin", { event: "connection.record_changed", connection: "con_x", broker: "brk_1", status: "answered" }),
     ]);
     expect(es.map((e) => e.title)).toEqual([
       "Connection enabled on its broker's host",
       "Connection stays disabled after a change on its broker's host",
       "Connection disabled at its broker",
+      "Connection was deleted on its broker's host",
       "Connection record changed at its broker",
     ]);
   });

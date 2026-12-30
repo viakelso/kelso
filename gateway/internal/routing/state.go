@@ -165,12 +165,20 @@ func order(p core.RecordPlace, c store.Connection) int {
 	return cmp.Or(cmp.Compare(p.Run, c.RecordRun), cmp.Compare(p.Revision, c.RecordRevision))
 }
 
-// stopPending reports whether the gateway disabled c and the broker hasn't confirmed the last time it did.
+// stopPending reports whether the gateway disabled c and the broker hasn't confirmed the last time it did. What the broker
+// sends of c's record is judged by this alone, also when it had said before that it has no such connection.
 func stopPending(c store.Connection) bool { return c.Stops > c.StopsConfirmed }
 
-// DisabledAtBroker reports whether c's broker has it disabled, as far as the gateway knows: it confirmed the gateway's last
-// stop, and its record says so.
+// StopOwed reports whether c's broker is still to be told of the gateway's last stop: it hasn't confirmed it, and has the
+// connection as far as the gateway knows. ConnectionsOwed is the same for many.
+func StopOwed(c store.Connection) bool { return stopPending(c) && !c.DeletedAtBroker() }
+
+// DisabledAtBroker reports whether nothing can use c at its broker, as far as the gateway knows: it confirmed the gateway's
+// last stop, and its record says so, or it has no such connection any more.
 func DisabledAtBroker(c store.Connection) bool {
+	if c.DeletedAtBroker() {
+		return true
+	}
 	rec, err := brokerlocal.DecodeRecord(c.Record)
 	return err == nil && rec.Status == brokerlocal.StatusDisabled && !stopPending(c)
 }
@@ -336,7 +344,7 @@ func disabling(c store.Connection, record []byte) (brokerlocal.ConnectionRecord,
 }
 
 // Disabling returns the proposal that disables con at brk, or nil when there is nothing to send by now: con isn't disabled
-// here any more, the broker has confirmed it, or its kept items are still being ended (KeptHoldsStop). stop is the disabling it is for, which its outcome confirms
+// here any more, the broker has confirmed it or has no such connection, or its kept items are still being ended (KeptHoldsStop). stop is the disabling it is for, which its outcome confirms
 // (BrokerDisabled). later: it can't be made yet, because the broker's record isn't known; a caller whose change the broker
 // just made may be about to store it.
 func (s *State) Disabling(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) (p *brokerv1.ChangeProposal, stop int64, later bool, err error) {
@@ -347,6 +355,9 @@ func (s *State) Disabling(ctx context.Context, wsp core.WorkspaceID, brk core.Br
 			return err
 		}
 		c := rows[0]
+		if c.DeletedAtBroker() {
+			return nil
+		}
 		if d := sha256.Sum256(c.Record); !bytes.Equal(d[:], c.RecordDigest) {
 			later = c.Status == brokerlocal.StatusDisabled || removedUntold(c)
 			return nil
@@ -370,6 +381,8 @@ const (
 	EventRecordChanged = "connection.record_changed"
 	// EventDisabledAtBroker is a disabling the broker made later than the gateway (BrokerDisabled).
 	EventDisabledAtBroker = "connection.disabled_at_broker"
+	// EventDeletedAtBroker is a broker's word that it has no such connection: it was deleted on its host.
+	EventDeletedAtBroker = "connection.deleted_at_broker"
 	// EventEnabledAtBroker is an enabling on the broker's host, which enabled the connection here.
 	EventEnabledAtBroker = "connection.enabled_at_broker"
 	// EventKeptDisabled is a change on the broker's host that has the connection active there and enabled nothing here,
@@ -493,9 +506,13 @@ func sorted(s []string) []string {
 // BrokerDisabled records that a broker has made a disabling (Disabling), so that an enabling on its host counts again,
 // unless the gateway has disabled the connection once more since, and the record it has now: without that, a report from
 // before the disabling could still enable the connection. With d.Entry it is audited: the entry of the disabling itself
-// said that the broker wasn't told.
+// said that the broker wasn't told. With d.Deleted it records that the broker has no such connection (DeletedAtBroker).
 func (s *State) BrokerDisabled(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, d core.Disabled) error {
 	return s.tx(ctx, wsp, func(q *store.Queries) error {
+		if d.Deleted {
+			_, err := DeletedAtBroker(ctx, q, s.audit, wsp, brk, con, d.Place, s.now())
+			return err
+		}
 		if len(d.Object) != 0 {
 			rec, err := brokerlocal.DecodeRecord(d.Object)
 			if err != nil {
@@ -515,6 +532,31 @@ func (s *State) BrokerDisabled(ctx context.Context, wsp core.WorkspaceID, brk co
 		return s.audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditAdmin, Event: EventDisabledAtBroker, Time: s.now(),
 			Fields: map[string]any{"connection": rows[0].ID, "label": rows[0].Label, "broker": string(brk), "actor": "gateway"}})
 	})
+}
+
+// DeletedAtBroker records that con's broker has no such connection, as it said at that place in its order
+// (core.ChangeOutcome.NoConnection, RecordAnswer.no_connection), and audits it the first time. The broker is owed no
+// stop while that holds (store.Connection.DeletedAtBroker), but it confirms none. It reports whether it counts: not from
+// another broker than the connection's, and not from before what the gateway knows. log may be nil.
+func DeletedAtBroker(ctx context.Context, q *store.Queries, log core.AuditLog, wsp core.WorkspaceID, brk core.BrokerID,
+	con string, at core.RecordPlace, now time.Time) (bool, error) {
+	rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), con)
+	if err != nil || len(rows) != 1 {
+		return false, err
+	}
+	c := rows[0]
+	if c.BrokerID == nil || *c.BrokerID != string(brk) || at == (core.RecordPlace{}) || order(at, c) < 0 {
+		return false, nil
+	}
+	if err := q.ConnectionDeletedAtBroker(ctx, store.ConnectionDeletedAtBrokerParams{Run: at.Run, Revision: at.Revision, Now: now,
+		WorkspaceID: string(wsp), ID: c.ID, BrokerID: string(brk)}); err != nil {
+		return false, err
+	}
+	if c.DeletedAtBroker() || log == nil {
+		return true, nil
+	}
+	return true, log.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditAdmin, Event: EventDeletedAtBroker, Time: now,
+		Fields: map[string]any{"connection": c.ID, "label": c.Label, "broker": string(brk), "actor": "broker:" + string(brk)}})
 }
 
 // digest stores the digest o of the record brk holds, and adds to todo what follows: a record to ask for, or a disabling

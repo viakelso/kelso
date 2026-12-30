@@ -73,11 +73,13 @@ FOR SHARE;
 
 -- name: ConnectionsOwed :many
 -- The connections whose brokers are still to be told of the gateway's last stop, one by @before at the latest (whoever made
--- a newer one is telling the broker): disabled or removed, not confirmed, and not held back (KeptHoldsStop). In pages by id
+-- a newer one is telling the broker): disabled or removed, not confirmed, not deleted at the broker, and not held back
+-- (KeptHoldsStop). In pages by id
 -- (@after), and only of @brokers, those that can be told: however many wait for another broker, they hide none of these.
 SELECT c.id, b.id AS broker_id FROM connections c
 JOIN brokers b ON b.workspace_id = c.workspace_id AND b.id = c.broker_id AND b.status <> 'revoked'
 WHERE c.workspace_id = @workspace_id AND c.status IN ('disabled', 'removed') AND c.stops_confirmed < c.stops
+  AND NOT kelso_deleted_at_broker(c.absent_run, c.absent_revision, c.record_run, c.record_revision)
   AND c.updated_at <= @before AND b.id = ANY(@brokers::text[]) AND c.id > @after::text
   AND NOT (c.end_stop IS NOT NULL AND c.end_stop = c.stops AND c.stops_confirmed = c.stops - 1
            AND EXISTS (SELECT 1 FROM kept_items k
@@ -89,6 +91,13 @@ ORDER BY c.id LIMIT @lim;
 -- unless the gateway has disabled the connection again since. No row when that was confirmed before.
 UPDATE connections SET stops_confirmed = least(@stop::bigint, stops)
 WHERE workspace_id = @workspace_id AND id = @id AND broker_id = @broker_id::text AND stops_confirmed < least(@stop::bigint, stops);
+
+-- name: ConnectionDeletedAtBroker :exec
+-- The connection's broker has no such connection, as of that place in its order. That confirms no stop: a restored store or
+-- a creation still on its way can bring the record, and the broker is then owed the stop as before.
+UPDATE connections SET absent_run = @run::bigint, absent_revision = @revision::bigint, record_run = @run::bigint,
+                       record_revision = @revision::bigint, updated_at = @now
+WHERE workspace_id = @workspace_id AND id = @id AND broker_id = @broker_id::text;
 
 -- name: ConnectionStopNoted :exec
 UPDATE connections SET stops_noted = stops WHERE workspace_id = @workspace_id AND id = @id;

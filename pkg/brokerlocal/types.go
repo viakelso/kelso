@@ -164,6 +164,7 @@ const (
 	CodeAppSecretLocalOnly     = "app_secret_local_only"
 	CodeInvalidObject          = "invalid_object"
 	CodeSealMismatch           = "seal_mismatch"
+	CodeConnectionUnknown      = "connection_unknown" // the broker has no such connection; for NARROW nothing else
 )
 
 // ChangeLogEntry is one entry of the broker's hash-chained change log.

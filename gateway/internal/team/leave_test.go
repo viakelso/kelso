@@ -22,6 +22,7 @@ import (
 // fakeHub is a broker that applies every proposal and records it.
 type fakeHub struct {
 	silent    string // a broker that is connected and never answers
+	deleted   bool   // the host has deleted every connection
 	mu        sync.Mutex
 	proposals []*brokerv1.ChangeProposal
 }
@@ -34,6 +35,10 @@ func (h *fakeHub) Propose(ctx context.Context, _ core.WorkspaceID, brk core.Brok
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.proposals = append(h.proposals, p)
+	if h.deleted {
+		return core.ChangeOutcome{ChangeOutcome: &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Kind: p.GetKind(), Id: p.GetConnectionId(),
+			Status: brokerlocal.OutcomeRefused, Code: brokerlocal.CodeConnectionUnknown, RecordRevision: 1}, Run: 1}, nil
+	}
 	return core.ChangeOutcome{ChangeOutcome: &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: brokerlocal.OutcomeApplied, RecordRevision: 1}, Run: 1}, nil
 }
 
@@ -355,3 +360,24 @@ func TestLeaveReachesApprovalsWatchesAndSubscriptions(t *testing.T) {
 // stepped is the context of a request that carries a verified step-up, as the API's member routes pass it (any change
 // to an owner's role asks for one).
 func stepped() context.Context { return core.WithStepUp(context.Background()) }
+
+// The member's connection was deleted on the broker's host before they leave: its broker has nothing to disable, which
+// counts as told and is audited as what it is.
+func TestLeavingWithAConnectionDeletedOnTheHost(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.member("ada", "admin")
+	bob, _ := e.member("bob", "member")
+	group, brk := e.broker()
+	personal := e.connection(group, brk, "personal", bob)
+	e.hub.deleted = true
+	left, err := e.svc.RemoveUser(stepped(), e.as(admin), bob)
+	if err != nil || !slices.Equal(left.Told, []core.ConnectionID{personal}) {
+		t.Fatalf("told %v, %v", left.Told, err)
+	}
+	if !e.scalar(`SELECT kelso_deleted_at_broker(absent_run, absent_revision, record_run, record_revision) AND stops > stops_confirmed FROM connections WHERE id = $1`, string(personal)).(bool) {
+		t.Error("the deletion isn't noted, or it confirmed the stop")
+	}
+	if ev := e.events(routing.EventDeletedAtBroker); len(ev) != 1 || ev[0].Fields["connection"] != string(personal) {
+		t.Errorf("entries %+v", ev)
+	}
+}

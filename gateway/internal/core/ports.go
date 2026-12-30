@@ -1082,6 +1082,13 @@ type ChangeOutcome struct {
 // Place is where the change stands in the order of the broker's records.
 func (o ChangeOutcome) Place() RecordPlace { return PlaceOf(o.Run, o.GetRecordRevision()) }
 
+// NoConnection reports whether o is the broker's word that it has no connection con, in answer to a change that narrows it
+// (06 Change proposals, Deleted on the host). No other refusal says that, whatever its reason.
+func (o ChangeOutcome) NoConnection(con string) bool {
+	return o.GetStatus() == brokerlocal.OutcomeRefused && o.GetCode() == brokerlocal.CodeConnectionUnknown &&
+		o.GetKind() == brokerv1.ChangeProposal_NARROW && o.GetId() == con && o.Place() != RecordPlace{}
+}
+
 // RecordPlace is a place in the order of a broker's connection records: the broker's run and the revision of its record
 // store (StateReport.record_revision). The zero place is that of a broker that reports none.
 type RecordPlace struct{ Run, Revision int64 }
@@ -1109,6 +1116,8 @@ type Disabled struct {
 	Object []byte      // the record the broker has since, as it was proposed; nil if a caller stores it
 	Place  RecordPlace // of that change
 	Entry  bool        // no caller's own entry says so
+	// Deleted: the broker made nothing, because it has no such connection, as of Place. Nothing else but Place is set then.
+	Deleted bool
 }
 
 // ExecRequest is one tunnel execution.

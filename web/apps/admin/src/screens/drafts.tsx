@@ -9,12 +9,13 @@ import { when } from "../lib/ui";
 
 type Drafts = Schemas["ConnectionDrafts"];
 
-/** DraftsWaiting: disabling deletes nothing, so it says how many drafts wait and when the first one posts. */
-export function DraftsWaiting({ d, t }: { d: Drafts | undefined; t: ConnPageText["drafts"] }) {
+/** DraftsWaiting: disabling deletes nothing, so it says how many drafts wait and when the first one posts. gone: the
+ * connection was deleted on its broker's host, so it can't be enabled again to keep them. */
+export function DraftsWaiting({ d, gone, t }: { d: Drafts | undefined; gone: boolean; t: ConnPageText["drafts"] }) {
   if (!d?.waiting) return null;
   return (
     <Alert variant="warning" data-testid="drafts-waiting">
-      {t.waiting(d.waiting, d.first_posts_at && when(d.first_posts_at))}
+      {(gone ? t.waitingGone : t.waiting)(d.waiting, d.first_posts_at && when(d.first_posts_at))}
     </Alert>
   );
 }

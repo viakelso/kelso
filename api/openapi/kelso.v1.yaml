@@ -7260,7 +7260,15 @@ components:
           description: >-
             Whether the broker has the connection disabled too, so that nothing can use its credential there. Only when
             status is disabled or removed. While false, the gateway refuses every call and goes on telling the broker:
-            once it is connected, and for a removed connection once the drafts made with it are deleted.
+            once it is connected, and for a removed connection once the drafts made with it are deleted. Also true when
+            the broker has no such connection any more (deleted_at_broker).
+        deleted_at_broker:
+          type: boolean
+          description: >-
+            True while the broker has no such connection by its own word, because it was deleted on the broker's host.
+            The gateway asks only when it changes the connection, so its absence doesn't say that the broker has it.
+            A record the broker reports later, as from a restored store, ends it.
+            The local_ commands are left out then: the broker has nothing they could change.
         health:
           type: string
           enum: [ok, failing, offline, unknown]

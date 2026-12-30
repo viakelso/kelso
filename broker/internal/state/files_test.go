@@ -268,8 +268,8 @@ func TestReportHoldsFileFieldsForAPreFilesGateway(t *testing.T) {
 	if got := ids(); len(got) != 0 {
 		t.Fatalf("the held outcome was sent to a pre-files gateway: %v", got)
 	}
-	if obj, _, err := e.st.RecordObject(withFiles.ID); err != nil || obj != nil { // nor in answer to a RecordRequest
-		t.Fatalf("a record with file fields for a pre-files gateway: %x, %v", obj, err)
+	if obj, _, none, err := e.st.RecordObject(withFiles.ID); err != nil || obj != nil || none { // nor in answer to a RecordRequest, which isn't that there is none
+		t.Fatalf("a record with file fields for a pre-files gateway: %x, none %v, %v", obj, none, err)
 	}
 	e.st.SetGatewayFileProtocol(grant.FileProtocol)
 	if got := ids(); len(got) != 1 || got[0] != withFiles.ID {

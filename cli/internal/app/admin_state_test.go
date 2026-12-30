@@ -129,6 +129,14 @@ func TestConnectionsDisableAndRemove(t *testing.T) {
 		!strings.Contains(r.err, "the first posts by itself at 2031-03-04T05:06:07Z") {
 		t.Fatalf("disable with drafts: %d %s", r.code, r.err)
 	}
+	// Deleted on its broker's host, it can't be enabled again: the drafts can only be deleted at the service.
+	yes := true
+	h.g.Connections[0].DeletedAtBroker = &yes
+	if r := h.run("connections", "disable", "github-org"); r.code != 0 || !strings.Contains(r.err, "it can't be enabled again") ||
+		!strings.Contains(r.err, "kelso can't delete any more") || !strings.Contains(r.err, "Delete them there.") || strings.Contains(r.err, "Enable the connection") {
+		t.Fatalf("disable with drafts, deleted on the host: %d %s", r.code, r.err)
+	}
+	h.g.Connections[0].DeletedAtBroker = nil
 	h.g.Connections[0].Drafts = draftsLeft(first)
 	if r := h.run("connections", "disable", "nope"); r.code != 3 {
 		t.Fatalf("unknown: exit %d", r.code)
@@ -154,6 +162,13 @@ func TestConnectionsDisableAndRemove(t *testing.T) {
 	if r := h.run("connections", "remove", conID); r.code != 0 || !strings.Contains(r.err, "its broker hasn't disabled it yet") ||
 		!strings.Contains(r.err, "kelso connections disable "+conID) {
 		t.Fatalf("remove, the broker not told: %d %s", r.code, r.err)
+	}
+	// Its broker's host deleted it before: nothing is left to run there.
+	withConnection(h.g)
+	h.g.Connections[0].DisabledAtBroker, h.g.Connections[0].DeletedAtBroker = &yes, &yes
+	if r := h.run("connections", "remove", conID); r.code != 0 || !strings.Contains(r.err, "deleted on the broker's host") ||
+		strings.Contains(r.err, "kelso-broker connection delete") {
+		t.Fatalf("remove, deleted on the host: %d %s", r.code, r.err)
 	}
 	// Denied in the browser: nothing removed, exit 4.
 	withConnection(h.g)

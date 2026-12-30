@@ -633,7 +633,8 @@ func checkRevisions(f *brokerv1.BrokerFrame) error {
 			}
 		}
 	case *brokerv1.BrokerFrame_RecordAnswer:
-		return check("record answer", fr.RecordAnswer.GetRecordRevision(), len(fr.RecordAnswer.GetObject()) != 0)
+		return check("record answer", fr.RecordAnswer.GetRecordRevision(),
+			len(fr.RecordAnswer.GetObject()) != 0 || fr.RecordAnswer.GetNoConnection())
 	}
 	return nil
 }

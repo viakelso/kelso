@@ -266,12 +266,15 @@ message RecordRequest {
 // RecordAnswer answers a RecordRequest with the record as it is now. Never secrets: records hold no secret fields.
 message RecordAnswer {
   string connection_id = 1;
-  // The stored dCBOR record. Empty: the broker has none, or it has file fields and the gateway of the session
-  // announced none (Welcome.file_protocol).
+  // The stored dCBOR record. Empty: the broker has none (no_connection), or it has file fields and the gateway of the
+  // session announced none (Welcome.file_protocol).
   bytes object = 2;
-  // Up to which write of a connection record this is the record: as StateReport.record_revision, as of object. The
-  // gateway refuses an object without it.
+  // Up to which write of a connection record this is the record, or there is none: as StateReport.record_revision, as of
+  // object. The gateway refuses an object or no_connection without it.
   int64 record_revision = 3;
+  // The broker has no such connection as of record_revision. A later record can still come: from a restored store, or by a
+  // creation on its way. An empty object without it, from a broker before this field too, says nothing.
+  bool no_connection = 4;
 }
 
 message Health {
@@ -573,7 +576,9 @@ message ChangeOutcome {
   // Refusal code when status is "refused" (pkg/brokerlocal Code* constants): widening_requires_local,
   // connection_exists, manifest_unknown, fence_requires_local, approvers_unpinned, confirmation_invalid,
   // account_mismatch, account_renamed, account_pinned_elsewhere, account_probe_failed, app_secret_local_only, invalid_object,
-  // seal_mismatch, mode_local, ceiling_locked, confirmation_required.
+  // seal_mismatch, mode_local, ceiling_locked, confirmation_required, connection_unknown.
+  // connection_unknown for a NARROW: the broker has no such connection (06 Change proposals, Deleted on the host). It comes
+  // with record_revision and never for another reason, so the gateway stops asking for the disabling until a later record.
   string code = 3;
   ChangeProposal.Kind kind = 4;
   string id = 5; // connection id, or "settings"
@@ -594,7 +599,8 @@ message ChangeOutcome {
   // As CredentialResult.account_admin: the probe found the account to be the service's administrator (a warning).
   bool account_admin = 13;
   // The write that made this change of a connection record: as StateReport.record_revision, right after it. 0: the change
-  // wrote no record. The gateway refuses the outcome of one that did without it.
+  // wrote no record. The gateway refuses the outcome of one that did without it. With connection_unknown, up to which write
+  // the broker has no such connection.
   int64 record_revision = 14;
   // As CredentialResult.account_acts_as; kept only for the pinned account, like account_kind.
   string account_acts_as = 15;

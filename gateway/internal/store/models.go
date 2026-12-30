@@ -527,6 +527,8 @@ type Connection struct {
 	EndStop          *int64
 	AccountIDSteady  *bool
 	SteadyAccountID  *string
+	AbsentRun        int64
+	AbsentRevision   int64
 }
 
 type ConnectionActivity struct {

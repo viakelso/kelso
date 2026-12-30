@@ -626,9 +626,9 @@ export function ConnectionDetail({ id }: { id: string }) {
       </Card>
       {c.status === "pending" ? <Adopt c={c} onDone={conn.reload} /> : null}
       {c.stored_ceiling && (c.status === "active" || c.status === "disabled") ? <AgentsMayDo c={c} /> : null}
-      {c.status === "active" && hostKeepsCredential(c) ? <Locked c={c} /> : null}
-      {c.status === "active" && !hostKeepsCredential(c) ? <Credential c={c} onDone={conn.reload} signIn={signIn} reconnect={connState(c) === "reconnect"} /> : null}
-      {c.status === "active" && !hostKeepsCredential(c) ? <MCPSignIn c={c} signIn={signIn} /> : null}
+      {c.status === "active" && !c.deleted_at_broker && hostKeepsCredential(c) ? <Locked c={c} /> : null}
+      {c.status === "active" && !c.deleted_at_broker && !hostKeepsCredential(c) ? <Credential c={c} onDone={conn.reload} signIn={signIn} reconnect={connState(c) === "reconnect"} /> : null}
+      {c.status === "active" && !c.deleted_at_broker && !hostKeepsCredential(c) ? <MCPSignIn c={c} signIn={signIn} /> : null}
       {c.status === "active" && c.stored_ceiling && c.stored_ceiling.mcp !== "deny" ? <VendorTools c={c} lang={lang} /> : null}
       {c.status !== "removed" ? <ConnectionWatches c={c} /> : null}
       {c.status === "active" && holdsMail(c) ? <HeldMail c={c} /> : null}
@@ -1849,7 +1849,13 @@ function CeilingCard({ c, etag, onDone }: { c: Connection; etag: string | undefi
   const changed = !sameCeiling(stored, draft);
   const t = useText().t.ceiling;
   const apply = useAction(async () => {
-    await api.narrowConnectionCeiling(c.id, draft, etag);
+    try {
+      await api.narrowConnectionCeiling(c.id, draft, etag);
+    } catch (e) {
+      // The broker has no such connection: the page then says so (deleted_at_broker).
+      if (e instanceof ApiError && e.problem?.refusal === "connection_unknown") onDone();
+      throw e;
+    }
     onDone();
   });
   return (
@@ -1906,7 +1912,7 @@ function CeilingCard({ c, etag, onDone }: { c: Connection; etag: string | undefi
         </div>
         {changed ? <JsonDiff before={stored} after={draft} /> : null}
         {changed && !narrowing ? <Alert variant="warning">{t.widens}</Alert> : null}
-        <Command label={t.widenCommand} command={c.local_ceiling_command} />
+        {c.deleted_at_broker ? null : <Command label={t.widenCommand} command={c.local_ceiling_command} />}
         <ErrorAlert error={apply.error} />
       </CardContent>
       <CardFooter>
@@ -2150,8 +2156,9 @@ function Lifecycle({ c, onDone, offboarding }: { c: Connection; onDone: () => vo
   });
   const status = result?.status ?? c.status;
   const untold = (result ?? c).disabled_at_broker === false;
-  const enable = result?.local_enable_command ?? c.local_enable_command;
-  const del = result?.local_delete_command ?? c.local_delete_command;
+  const gone = (result ?? c).deleted_at_broker === true;
+  const enable = (result ?? c).local_enable_command;
+  const del = (result ?? c).local_delete_command;
   return (
     <Card>
       <CardHeader>
@@ -2164,20 +2171,26 @@ function Lifecycle({ c, onDone, offboarding }: { c: Connection; onDone: () => vo
             {t.offboarding(offboarding)}
           </Alert>
         ) : null}
-        {status !== "disabled" && status !== "removed" ? <p className="text-sm">{t.suspected}</p> : null}
+        {status !== "disabled" && status !== "removed" ? gone ? <Alert variant="warning">{t.activeDeleted}</Alert> : <p className="text-sm">{t.suspected}</p> : null}
         {status === "disabled" ? (
           <>
             {untold ? <Alert variant="warning">{t.untold}</Alert> : null}
-            <DraftsWaiting d={(result ?? c).drafts} t={all.drafts} />
-            <Command label={t.enable} command={enable} />
-            <p className="text-sm text-muted-foreground">{t.enableAgain}</p>
+            <DraftsWaiting d={(result ?? c).drafts} gone={gone} t={all.drafts} />
+            {gone ? (
+              <Alert variant="warning">{t.deletedAtBroker}</Alert>
+            ) : (
+              <>
+                <Command label={t.enable} command={enable} />
+                <p className="text-sm text-muted-foreground">{t.enableAgain}</p>
+              </>
+            )}
           </>
         ) : null}
         {status === "removed" ? (
           <>
-            <Alert variant={untold ? "warning" : undefined}>{untold ? t.removedUntold : t.removed}</Alert>
+            <Alert variant={untold ? "warning" : undefined}>{gone ? t.removedDeleted : untold ? t.removedUntold : t.removed}</Alert>
             <DraftsEnded d={result?.drafts} t={all.drafts} />
-            <Command label={t.delete} command={del} />
+            {gone ? null : <Command label={t.delete} command={del} />}
           </>
         ) : null}
         <ErrorAlert error={disable.error ?? remove.error} />
@@ -2199,7 +2212,7 @@ function Lifecycle({ c, onDone, offboarding }: { c: Connection; onDone: () => vo
         )}
       </CardFooter>
       <Dialog open={confirm} onClose={() => setConfirm(false)} title={t.confirmTitle(c.label)} description={status === "removed" ? t.confirmUntoldBody : t.confirmBody}>
-        <DraftsWaiting d={c.drafts} t={all.drafts} />
+        <DraftsWaiting d={c.drafts} gone={gone} t={all.drafts} />
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={() => setConfirm(false)}>
             {t.cancel}

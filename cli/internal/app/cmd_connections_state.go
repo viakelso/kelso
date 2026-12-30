@@ -83,13 +83,15 @@ func runConnectionDisable(ctx context.Context, inv *invocation) error {
 	}
 	switch c := r.JSON200.LocalEnableCommand; {
 	case r.JSON200.Status == api.ConnectionStatusRemoved: // removed before; this only told its broker
+	case deletedAtBroker(r.JSON200):
+		inv.note("Disabled. Its broker has no such connection any more: it was deleted on the broker's host, so it can't be enabled again.")
 	case c != nil && *c != "":
 		inv.note("Disabled. Re-enabling is local; on the broker host run: %s", *c)
 	}
 	if untold(r.JSON200) {
 		inv.note("warning: the broker hasn't disabled it yet: kelso goes on telling it, as soon as it is connected.")
 	}
-	if d := r.JSON200.Drafts; d != nil && d.Waiting > 0 && r.JSON200.Status == api.ConnectionStatusRemoved {
+	if d := r.JSON200.Drafts; d != nil && d.Waiting > 0 && (r.JSON200.Status == api.ConnectionStatusRemoved || deletedAtBroker(r.JSON200)) {
 		inv.note("%s kelso made with it %s at the service, which kelso can't delete any more%s. Delete them there.",
 			draftCount(d.Waiting), waits(d.Waiting), firstPosts(d))
 	} else if d != nil && d.Waiting > 0 {
@@ -101,6 +103,9 @@ func runConnectionDisable(ctx context.Context, inv *invocation) error {
 
 // untold reports whether the connection's broker, by the gateway's answer, has yet to disable it.
 func untold(c *api.Connection) bool { return c.DisabledAtBroker != nil && !*c.DisabledAtBroker }
+
+// deletedAtBroker reports whether the connection's broker said that it has no such connection any more.
+func deletedAtBroker(c *api.Connection) bool { return c.DeletedAtBroker != nil && *c.DeletedAtBroker }
 
 // noteDrafts says what became of the drafts kelso made with a connection that ended: a draft that is left posts by
 // itself, so each is named with its time.
@@ -192,7 +197,9 @@ func runConnectionRemove(ctx context.Context, inv *invocation) error {
 			"once the drafts it made with the connection are deleted and the broker is connected. If you suspect the "+
 			"credential, don't wait for that: kelso connections disable %s", id)
 	}
-	if c := r.JSON200.LocalDeleteCommand; c != nil && *c != "" {
+	if deletedAtBroker(r.JSON200) {
+		inv.note("Removed. Its broker has no such connection any more: it was deleted on the broker's host, with its secret.")
+	} else if c := r.JSON200.LocalDeleteCommand; c != nil && *c != "" {
 		inv.note("Removed. The broker keeps the record and its secret until its host runs: %s", *c)
 	}
 	inv.noteDrafts(r.JSON200.Drafts)

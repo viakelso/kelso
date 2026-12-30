@@ -86,7 +86,7 @@ func TestOutcomesAreOrdered(t *testing.T) {
 	if refused.GetRecordRevision() != 0 {
 		t.Errorf("a refused change is said to be write %d", refused.GetRecordRevision())
 	}
-	if obj, revision, err := e.st.RecordObject(rec.ID); err != nil || len(obj) == 0 || revision != last {
+	if obj, revision, none, err := e.st.RecordObject(rec.ID); err != nil || len(obj) == 0 || none || revision != last {
 		t.Errorf("the answer is up to %d, want %d, %v", revision, last, err)
 	}
 }
@@ -123,5 +123,68 @@ func TestAPinsOutcomeIsOrdered(t *testing.T) {
 	o = rep.GetChanges()[len(rep.GetChanges())-1]
 	if len(o.GetObject()) == 0 || o.GetRecordRevision() <= pinned || o.GetRecordRevision() != rep.GetRecordRevision() {
 		t.Errorf("the move is write %d after %d, the report %d", o.GetRecordRevision(), pinned, rep.GetRecordRevision())
+	}
+}
+
+// A connection deleted on the host is refused with a code of its own, and with its place: the gateway then stops asking for
+// the disabling. A malformed or widening change isn't refused with it, whether or not there is a connection.
+func TestADeletedConnectionIsNamed(t *testing.T) {
+	e := newEnv(t)
+	var recs []brokerlocal.ConnectionRecord
+	for range 2 {
+		rec, err := e.st.LocalAddConnection(context.Background(), state.LocalConnection{Connector: "github", Major: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.Status = brokerlocal.StatusDisabled
+		recs = append(recs, rec)
+	}
+	gone, kept := recs[0], recs[1]
+	if err := e.st.LocalDeleteConnection(context.Background(), gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := e.st.Report()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := e.narrow(gone)
+	expectOutcome(t, out, brokerlocal.OutcomeRefused, brokerlocal.CodeConnectionUnknown)
+	if out.GetId() != gone.ID || out.GetKind() != state.KindNarrow || out.GetRecordRevision() != rep.GetRecordRevision() {
+		t.Errorf("outcome %v, want the connection and revision %d", out, rep.GetRecordRevision())
+	}
+	if _, revision, none, err := e.st.RecordObject(gone.ID); err != nil || !none || revision != rep.GetRecordRevision() {
+		t.Errorf("the record's answer: none %v, revision %d, %v", none, revision, err)
+	}
+	for name, p := range map[string]*brokerv1.ChangeProposal{
+		"garbage":      {ConnectionId: gone.ID, Object: []byte{0xa1, 0x01}},
+		"id mismatch":  {ConnectionId: kept.ID, Object: marshal(t, gone)},
+		"with a slot":  {ConnectionId: gone.ID, Object: marshal(t, gone), Slot: "default"},
+		"no change id": {ConnectionId: gone.ID, Object: marshal(t, gone)},
+	} {
+		if p.Kind = state.KindNarrow; name != "no change id" {
+			p.ChangeId = changeID()
+		}
+		out := e.st.Apply(context.Background(), p)
+		expectOutcome(t, out, brokerlocal.OutcomeRefused, brokerlocal.CodeInvalidObject)
+		if out.GetRecordRevision() != 0 {
+			t.Errorf("%s: revision %d", name, out.GetRecordRevision())
+		}
+	}
+	expectOutcome(t, e.narrow(kept), brokerlocal.OutcomeApplied, "")
+}
+
+// The broker says the same of an id it never had, whose creation may still be on its way: the record that is created then
+// has a later place, which tells the gateway that its word doesn't hold any more.
+func TestACreationAfterTheAbsenceHasALaterPlace(t *testing.T) {
+	e := newEnv(t)
+	rec := e.githubRecord(conA, brokerlocal.DefaultCreationCap())
+	off := rec
+	off.Status = brokerlocal.StatusDisabled
+	out := e.narrow(off)
+	expectOutcome(t, out, brokerlocal.OutcomeRefused, brokerlocal.CodeConnectionUnknown)
+	created := e.create(rec)
+	expectOutcome(t, created, brokerlocal.OutcomeApplied, "")
+	if out.GetRecordRevision() == 0 || created.GetRecordRevision() <= out.GetRecordRevision() {
+		t.Errorf("absent up to %d, created at %d", out.GetRecordRevision(), created.GetRecordRevision())
 	}
 }

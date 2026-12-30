@@ -229,7 +229,11 @@ func TestAnUnconfirmedStopIsDue(t *testing.T) {
 	due("held back for a draft that is tried later", `INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, acts_at, call_id, chain,
 		created_at, ending_since) VALUES ($1, 'con_a', 'o', 'Q1', '{}', now(), now() + interval '30 minutes', now() + interval '30 days', 'call_a', '{usr_a}', now(), now())`,
 		func(next time.Duration) bool { return next > 20*time.Minute })
-	due("confirmed", `WITH d AS (DELETE FROM kept_items WHERE workspace_id = $1) UPDATE connections SET stops_confirmed = stops WHERE workspace_id = $1`,
+	due("deleted at the broker", `WITH d AS (DELETE FROM kept_items WHERE workspace_id = $1) UPDATE connections SET record_run = 1, record_revision = 5,
+		absent_run = 1, absent_revision = 5 WHERE workspace_id = $1`, func(next time.Duration) bool { return next == 0 })
+	due("there again", `UPDATE connections SET record_run = 2, record_revision = 1 WHERE workspace_id = $1`,
+		func(next time.Duration) bool { return next < 0 })
+	due("confirmed", `UPDATE connections SET stops_confirmed = stops WHERE workspace_id = $1`,
 		func(next time.Duration) bool { return next == 0 })
 }
 

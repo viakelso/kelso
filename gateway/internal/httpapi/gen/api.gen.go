@@ -5920,7 +5920,10 @@ type Connection struct {
 	// Credentials What fills each of the connection's credential slots, as its broker last reported (metadata only, never a secret): a slot not listed is empty. Absent while the broker isn't connected or reports none.
 	Credentials *[]CredentialSlotState `json:"credentials,omitempty"`
 
-	// DisabledAtBroker Whether the broker has the connection disabled too, so that nothing can use its credential there. Only when status is disabled or removed. While false, the gateway refuses every call and goes on telling the broker: once it is connected, and for a removed connection once the drafts made with it are deleted.
+	// DeletedAtBroker True while the broker has no such connection by its own word, because it was deleted on the broker's host. The gateway asks only when it changes the connection, so its absence doesn't say that the broker has it. A record the broker reports later, as from a restored store, ends it. The local_ commands are left out then: the broker has nothing they could change.
+	DeletedAtBroker *bool `json:"deleted_at_broker,omitempty"`
+
+	// DisabledAtBroker Whether the broker has the connection disabled too, so that nothing can use its credential there. Only when status is disabled or removed. While false, the gateway refuses every call and goes on telling the broker: once it is connected, and for a removed connection once the drafts made with it are deleted. Also true when the broker has no such connection any more (deleted_at_broker).
 	DisabledAtBroker *bool `json:"disabled_at_broker,omitempty"`
 
 	// Drafts The drafts kelso made with the connection that the service holds and would post by itself (09 Items kelso keeps alive). On GET /v1/connections/{connection}, and in the answers to disabling and removing it; absent when there are none.

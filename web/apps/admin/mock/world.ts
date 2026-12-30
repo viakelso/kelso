@@ -1605,7 +1605,7 @@ export function handlers(w: World) {
     }),
     // Sets a connection's last check (health and its code), as a broker's probe would.
     http.post("*/__mock/connection", async ({ request }) => {
-      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts">> & { access?: S["Ceiling"]["access"]; owner?: string; drafts_tried?: boolean };
+      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts" | "deleted_at_broker">> & { access?: S["Ceiling"]["access"]; owner?: string; drafts_tried?: boolean };
       const x = w.connections.get(b.id);
       if (!x) return json({ error: "no such connection" }, 404);
       Object.assign(x, { health: b.health, health_checked_at: iso(Date.now()) });
@@ -1625,6 +1625,14 @@ export function handlers(w: World) {
       if (b.owner_name) x.owner_name = b.owner_name;
       if (b.drafts) x.drafts = b.drafts;
       if (b.drafts_tried) w.draftsTried = true;
+      // Deleted on the broker's host: the gateway names no command for it.
+      if (b.deleted_at_broker) {
+        x.deleted_at_broker = true;
+        delete x.local_ceiling_command;
+        delete x.local_credential_command;
+        delete x.local_enable_command;
+        delete x.local_delete_command;
+      }
       return json({});
     }),
     // More signed-in devices and agents for the Devices page's tests: a CLI without a name, an agent under it.

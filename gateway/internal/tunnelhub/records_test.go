@@ -24,6 +24,7 @@ type recordSink struct {
 	answered  chan string
 	disabled  chan string   // the disablings to audit
 	confirmed chan string   // the others
+	deleted   chan string   // the connections the broker said it doesn't have
 	unknown   atomic.Int32  // how many times more the record behind a disabling isn't known
 	reported  chan struct{} // if set, takes one for each report
 	todo      core.RecordFollowUp
@@ -38,7 +39,8 @@ type recordSink struct {
 }
 
 func newRecordSink() *recordSink {
-	return &recordSink{answered: make(chan string, 16), disabled: make(chan string, 16), confirmed: make(chan string, 16)}
+	return &recordSink{answered: make(chan string, 16), disabled: make(chan string, 16), confirmed: make(chan string, 16),
+		deleted: make(chan string, 16)}
 }
 
 func (n *recordSink) BrokerState(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, _ int64, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
@@ -76,7 +78,9 @@ func (n *recordSink) Disabling(_ context.Context, _ core.WorkspaceID, _ core.Bro
 func (n *recordSink) BrokerDisabled(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con string, d core.Disabled) error {
 	n.confirms.Store(d.Stop)
 	n.made.Store(&d)
-	if d.Entry {
+	if d.Deleted {
+		n.deleted <- con
+	} else if d.Entry {
 		n.disabled <- con
 	} else {
 		n.confirmed <- con
@@ -640,6 +644,8 @@ func TestABrokerWithoutPlacesIsRefused(t *testing.T) {
 		"pinned account":      {state(5, &brokerv1.ChangeOutcome{Kind: credential, Status: "applied", Object: []byte("on")}), "change outcome"},
 		"answer": {&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_RecordAnswer{RecordAnswer: &brokerv1.RecordAnswer{
 			ConnectionId: "con_a", Object: []byte("on")}}}, "record answer"},
+		"answer that there is none": {&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_RecordAnswer{RecordAnswer: &brokerv1.RecordAnswer{
+			ConnectionId: "con_a", NoConnection: true}}}, "record answer"},
 		"no record written": {state(5, &brokerv1.ChangeOutcome{Kind: narrow, Status: "refused"}, &brokerv1.ChangeOutcome{Kind: narrow, Status: "applied_locally"},
 			&brokerv1.ChangeOutcome{Kind: credential, Status: "applied"}, &brokerv1.ChangeOutcome{Kind: brokerv1.ChangeProposal_SETTINGS, Status: "applied"},
 			&brokerv1.ChangeOutcome{Kind: brokerv1.ChangeProposal_SOURCE, Status: "clipped", Object: []byte("source")}), ""},
@@ -688,4 +694,67 @@ func (w *disablingWorld) proposedAt(revision int64) int64 {
 		w.t.Fatalf("the change is from %+v, %v", a.out.Place(), a.err)
 	}
 	return a.out.Place().Run
+}
+
+// A broker that says it has no such connection has nothing to disable: the gateway is told that, with its place, and not of
+// a disabling. Any other refusal, one without its place or of another connection, says nothing of the kind.
+func TestADisablingOfADeletedConnection(t *testing.T) {
+	refused := func(p *brokerv1.ChangeProposal, edit func(o *brokerv1.ChangeOutcome)) *brokerv1.BrokerFrame {
+		o := &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Id: p.GetConnectionId(), Kind: p.GetKind(), Status: "refused",
+			Code: "connection_unknown", RecordRevision: 7}
+		edit(o)
+		return &brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 7,
+			Changes: []*brokerv1.ChangeOutcome{o}}}}
+	}
+	for name, c := range map[string]struct {
+		edit    func(o *brokerv1.ChangeOutcome)
+		deleted bool
+	}{
+		"deleted":            {func(*brokerv1.ChangeOutcome) {}, true},
+		"an older broker":    {func(o *brokerv1.ChangeOutcome) { o.Code, o.RecordRevision = "invalid_object", 0 }, false},
+		"another refusal":    {func(o *brokerv1.ChangeOutcome) { o.Code = "invalid_object" }, false},
+		"no place":           {func(o *brokerv1.ChangeOutcome) { o.RecordRevision = 0 }, false},
+		"another connection": {func(o *brokerv1.ChangeOutcome) { o.Id = "con_b" }, false},
+		"another change":     {func(o *brokerv1.ChangeOutcome) { o.Kind = brokerv1.ChangeProposal_REFRESH }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newDisablingWorld(t, "con_a")
+			w.learn("one")
+			if err := w.s.Send(refused(w.proposedDisabling(), c.edit)); err != nil {
+				t.Fatal(err)
+			}
+			if c.deleted {
+				take(t, w.sink.deleted, "con_a")
+				if d := w.sink.made.Load(); d.Place.Revision != 7 || d.Place.Run == 0 || d.Entry || d.Stop != 0 {
+					t.Errorf("told %+v", d)
+				}
+			}
+			w.report("con_c", "one") // whatever the refusal does comes before the next request's answer
+			w.asked("con_c")
+			w.answer("con_c", "on")
+			take(t, w.sink.answered, string(w.wsp)+" con_c on")
+			if len(w.sink.deleted)+len(w.sink.disabled)+len(w.sink.confirmed) != 0 {
+				t.Error("the refusal counts as a confirmation")
+			}
+		})
+	}
+}
+
+// The broker's answer to a request for a record says that there is no such connection, or only that it sends none.
+func TestAnAnswerThatThereIsNoConnection(t *testing.T) {
+	sink := newRecordSink()
+	r := newWorld(t, func(c *tunnelhub.Config) { c.State = sink }).recordBroker()
+	r.report("con_a", "one")
+	r.asked("con_a")
+	r.answer("con_a", "")
+	r.report("con_b", "one")
+	r.asked("con_b")
+	if err := r.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_RecordAnswer{RecordAnswer: &brokerv1.RecordAnswer{
+		ConnectionId: "con_b", RecordRevision: 7, NoConnection: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	take(t, sink.deleted, "con_b")
+	if d := sink.made.Load(); d.Place.Revision != 7 || d.Place.Run == 0 {
+		t.Errorf("told %+v", d)
+	}
 }

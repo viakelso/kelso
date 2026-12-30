@@ -12,6 +12,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"viakelso.com/kelso/conformance/testkit"
@@ -431,12 +432,9 @@ func TestMigrateListsTheWorkspacesThereAre(t *testing.T) {
 	}
 }
 
-// 0008 has the connections that are disabled wait for their broker's confirmation, as the owner under forced row-level
-// security, whatever their records say.
-func TestMigrateMarksUnconfirmedDisablings(t *testing.T) {
-	ctx := context.Background()
-	db := emptyDB(t)
-	owner := ownerPool(t, db)
+// migrationsBefore are the migrations with a number below n.
+func migrationsBefore(t *testing.T, n string) fstest.MapFS {
+	t.Helper()
 	before := fstest.MapFS{}
 	files, err := migrations.FS.ReadDir(".")
 	if err != nil {
@@ -445,10 +443,20 @@ func TestMigrateMarksUnconfirmedDisablings(t *testing.T) {
 	for _, f := range files {
 		if b, err := migrations.FS.ReadFile(f.Name()); err != nil {
 			t.Fatal(err)
-		} else if f.Name() < "0008" && strings.HasSuffix(f.Name(), ".sql") {
+		} else if f.Name() < n && strings.HasSuffix(f.Name(), ".sql") {
 			before[f.Name()] = &fstest.MapFile{Data: b}
 		}
 	}
+	return before
+}
+
+// 0008 has the connections that are disabled wait for their broker's confirmation, as the owner under forced row-level
+// security, whatever their records say.
+func TestMigrateMarksUnconfirmedDisablings(t *testing.T) {
+	ctx := context.Background()
+	db := emptyDB(t)
+	owner := ownerPool(t, db)
+	before := migrationsBefore(t, "0008")
 	if _, err := store.Migrate(ctx, owner, before); err != nil {
 		t.Fatal(err)
 	}
@@ -503,6 +511,145 @@ func TestMigrateMarksUnconfirmedDisablings(t *testing.T) {
 		if err := db.Admin.QueryRow(ctx, `SELECT stops > stops_confirmed, (SELECT relforcerowsecurity FROM pg_class WHERE oid = 'connections'::regclass)
 			FROM connections WHERE id = $1`, id).Scan(&got, &forced); err != nil || got != pending || !forced {
 			t.Errorf("%s: pending %v, want %v (row-level security forced: %v, %v)", id, got, pending, forced, err)
+		}
+	}
+}
+
+// 0024 gives what a gateway before 0016 removed one stop, which no kept item holds back: not what was removed since, or a
+// creation the broker refused. A revoked broker's connection gets one too, which is never owed (ConnectionsOwed).
+func TestMigrateStopsWhatWasRemovedUntold(t *testing.T) {
+	ctx := context.Background()
+	db := emptyDB(t)
+	owner := ownerPool(t, db)
+	if _, err := store.Migrate(ctx, owner, migrationsBefore(t, "0024")); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`SET LOCAL session_replication_role = replica`) // without the rows it refers to
+	for id, status := range map[string]string{"brk_a": "active", "brk_r": "revoked"} {
+		exec(`INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
+			VALUES ('wsp_a', $1, 'bgr_a', '\x01', '\x02', '\x03', $2, 'sas', 'join_' || $1)`, id, status)
+	}
+	type row struct{ stops, confirmed, end int64 }
+	want := map[string]row{}
+	for _, c := range []struct {
+		id, status, broker string
+		digest             []byte
+		end                any
+		row, want          row
+	}{
+		{"con_old", "removed", "brk_a", []byte{1}, 0, row{0, 0, 0}, row{1, 0, 0}},
+		{"con_old_confirmed", "removed", "brk_a", []byte{1}, 0, row{2, 2, 0}, row{3, 2, 0}},
+		{"con_old_waiting", "removed", "brk_a", []byte{1}, 0, row{2, 1, 0}, row{2, 1, 0}},
+		{"con_new", "removed", "brk_a", []byte{1}, 1, row{1, 1, 1}, row{1, 1, 1}},
+		{"con_never_made", "removed", "brk_a", nil, 0, row{0, 0, 0}, row{0, 0, 0}},
+		{"con_revoked", "removed", "brk_r", []byte{1}, 0, row{0, 0, 0}, row{1, 0, 0}},
+		{"con_disabled", "disabled", "brk_a", []byte{1}, 0, row{1, 1, 0}, row{1, 1, 0}},
+		{"con_active", "active", "brk_a", []byte{1}, nil, row{0, 0, -1}, row{0, 0, -1}},
+	} {
+		want[c.id] = c.want
+		exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, broker_id, status, origin,
+			record_digest, stops, stops_confirmed, end_stop) VALUES ('wsp_a', $1, $1, 'github', 1, 'bgr_a', $2, $3, 'tunnel', $4, $5, $6, $7)`,
+			c.id, c.broker, c.status, c.digest, c.row.stops, c.row.confirmed, c.end)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Migrate(ctx, owner, migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	for id, w := range want {
+		var got row
+		var deleted, forced bool
+		if err := db.Admin.QueryRow(ctx, `SELECT stops, stops_confirmed, coalesce(end_stop, -1), kelso_deleted_at_broker(absent_run, absent_revision, record_run, record_revision),
+			(SELECT bool_and(relforcerowsecurity) FROM pg_class WHERE oid IN ('connections'::regclass, 'brokers'::regclass))
+			FROM connections WHERE id = $1`, id).Scan(&got.stops, &got.confirmed, &got.end, &deleted, &forced); err != nil || got != w || deleted || !forced {
+			t.Errorf("%s: %+v, want %+v (deleted %v, row-level security forced %v, %v)", id, got, w, deleted, forced, err)
+		}
+	}
+}
+
+// 0024 runs while a gateway still does, which stores a broker's report: that locks the broker and then its connections.
+// Neither the migration nor the report may fail over the other.
+func TestMigrateBesideABrokersReport(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	db := emptyDB(t)
+	owner := ownerPool(t, db)
+	if _, err := store.Migrate(ctx, owner, migrationsBefore(t, "0024")); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(tx pgx.Tx, q string) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := db.Admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(rows, `SET LOCAL session_replication_role = replica`) // without the rows it refers to
+	exec(rows, `INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
+		VALUES ('wsp_a', 'brk_a', 'bgr_a', '\x01', '\x02', '\x03', 'active', 'sas', 'join_a')`)
+	exec(rows, `INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, broker_id, status, origin,
+		record_digest, end_stop) VALUES ('wsp_a', 'con_a', 'a', 'github', 1, 'bgr_a', 'brk_a', 'removed', 'tunnel', '\x01', 0)`)
+	if err := rows.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	report, err := db.Admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = report.Rollback(context.Background()) }()
+	exec(report, `SELECT * FROM brokers WHERE id = 'brk_a' FOR NO KEY UPDATE`) // as BrokerLockReport
+	migrated := make(chan error, 1)
+	go func() { _, err := store.Migrate(ctx, owner, migrations.FS); migrated <- err }()
+	for waiting := false; !waiting && len(migrated) == 0; time.Sleep(10 * time.Millisecond) { // until it is through, or waits for the report
+		if err := db.Admin.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE $1::int = ANY (pg_blocking_pids(pid)))`, int32(report.Conn().PgConn().PID())).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(report, `SELECT id FROM connections WHERE id = 'con_a' FOR UPDATE`) // as ConnectionLockAll
+	if err := report.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-migrated; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What the queries take for deleted at the broker (kelso_deleted_at_broker) is what the gateway's code does.
+func TestDeletedAtBrokerInGoAndSQL(t *testing.T) {
+	db := testkit.NewMigratedDB(t, migrations.FS)
+	for _, c := range []struct {
+		absent, record [2]int64
+		want           bool
+	}{
+		{[2]int64{0, 0}, [2]int64{0, 0}, false}, // neither the broker's word nor a place
+		{[2]int64{0, 0}, [2]int64{1, 5}, false},
+		{[2]int64{1, 5}, [2]int64{1, 5}, true},
+		{[2]int64{1, 0}, [2]int64{1, 0}, true},
+		{[2]int64{1, 5}, [2]int64{1, 6}, false},
+		{[2]int64{1, 5}, [2]int64{2, 1}, false},
+		{[2]int64{1, 5}, [2]int64{2, 5}, false},
+	} {
+		var sql bool
+		if err := db.Admin.QueryRow(t.Context(), `SELECT kelso_deleted_at_broker($1, $2, $3, $4)`, c.absent[0], c.absent[1], c.record[0], c.record[1]).Scan(&sql); err != nil {
+			t.Fatal(err)
+		}
+		if got := (store.Connection{AbsentRun: c.absent[0], AbsentRevision: c.absent[1], RecordRun: c.record[0], RecordRevision: c.record[1]}).DeletedAtBroker(); got != c.want || sql != c.want {
+			t.Errorf("said at %v, known from %v: %v in Go, %v in SQL, want %v", c.absent, c.record, got, sql, c.want)
 		}
 	}
 }

@@ -116,6 +116,7 @@ const en = {
       "connection.ceiling_changed": "Connection ceiling changed",
       "connection.record_changed": "Connection record changed at its broker",
       "connection.disabled_at_broker": "Connection disabled at its broker",
+      "connection.deleted_at_broker": "Connection was deleted on its broker's host",
       "connection.enabled_at_broker": "Connection enabled on its broker's host",
       "connection.kept_disabled": "Connection stays disabled after a change on its broker's host",
       "broker.approved": "Broker approved",

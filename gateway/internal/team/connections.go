@@ -206,7 +206,8 @@ func (s *Service) setMembers(ctx context.Context, p core.Principal, con core.Con
 
 // disableAtBroker narrows a connection's record at its broker to disabled (14 Members leaving: a narrowing change
 // brokers apply at once) and records what the broker applied. It reports whether the broker applied it. A record that is
-// disabled already is sent too: only the broker's outcome confirms the stop, which is c.Stops.
+// disabled already is sent too: only the broker's outcome confirms the stop, which is c.Stops. A broker that has no such
+// connection has nothing left to disable: that counts as well, and is recorded as such.
 func (s *Service) disableAtBroker(ctx context.Context, wsp core.WorkspaceID, c store.Connection) bool {
 	d := sha256.Sum256(c.Record)
 	if s.cfg.Hub == nil || len(c.Record) == 0 || c.BrokerID == nil || !bytes.Equal(d[:], c.RecordDigest) {
@@ -225,6 +226,17 @@ func (s *Service) disableAtBroker(ctx context.Context, wsp core.WorkspaceID, c s
 	brk := core.BrokerID(*c.BrokerID)
 	out, err := s.cfg.Hub.Propose(ctx, wsp, brk, &brokerv1.ChangeProposal{ChangeId: ids.New(ids.PrefixChange),
 		Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: c.ID, Object: obj})
+	if err == nil && out.NoConnection(c.ID) {
+		told := false
+		if err := s.tx(ctx, wsp, func(q *store.Queries) (err error) {
+			told, err = routing.DeletedAtBroker(ctx, q, s.cfg.Audit, wsp, brk, c.ID, out.Place(), s.now())
+			return err
+		}); err != nil {
+			s.cfg.Log.Warn("disable at the broker: record", "connection", c.ID, "err", err.Error())
+			return false
+		}
+		return told
+	}
 	if err != nil || (out.GetStatus() != brokerlocal.OutcomeApplied && out.GetStatus() != brokerlocal.OutcomeClipped) {
 		s.cfg.Log.Warn("disable at the broker", "connection", c.ID, "code", string(kelso.CodeOf(err)), "status", out.GetStatus())
 		return false
