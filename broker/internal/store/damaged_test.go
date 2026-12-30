@@ -229,12 +229,20 @@ func TestCatchingUpKeepsAKeyThatACredentialNeeds(t *testing.T) {
 	_ = s.Close()
 	before := versions(kw, e)
 	s = mustHeld(t, dir, kw, e)
-	if err := s.CatchUp(context.Background(), store.Standing{Highest: 2}, false); !errors.Is(err, store.ErrCorrupt) {
-		t.Fatalf("%v, want ErrCorrupt", err)
+	if err := s.CatchUp(context.Background(), store.Standing{Highest: 2}, false); !errors.Is(err, store.ErrKeyUnknown) {
+		t.Fatalf("%v, want ErrKeyUnknown", err)
 	}
 	if got := versions(kw, e); len(before) != 2 || !slices.Equal(got, before) {
 		t.Fatalf("keys %v, before %v", got, before)
 	}
+	// Nothing is damaged, so the host can decide to go on. The credential comes along, because its key is there.
+	if err := s.CatchUp(context.Background(), store.Standing{Highest: 2}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := versions(kw, e); len(got) != 1 {
+		t.Fatalf("keys %v, want one", got)
+	}
+	opens(t, s, con2, "secret of "+con2)
 }
 
 // A file from before the first key, or one that was made in the place of a lost one, isn't a new store when the backend has
@@ -665,6 +673,7 @@ func TestDamageInUseStopsKeyChanges(t *testing.T) {
 	for name, use := range map[string]func(*store.Store) error{
 		"a pending destruction": func(s *store.Store) error { return s.DestroyRetired(ctx) },
 		"a new destruction":     func(s *store.Store) error { return destroy(s, con2, 2) },
+		"an order again":        func(s *store.Store) error { return s.ReplaceKey(ctx, 0) }, // was carried out before
 		"a new number":          func(s *store.Store) error { _, err := s.NewGeneration(); return err },
 		"catching up":           func(s *store.Store) error { return s.CatchUp(ctx, store.Standing{Highest: 2}, false) },
 	} {
@@ -756,31 +765,225 @@ func TestInterruptedChangeAfterALostKey(t *testing.T) {
 	})
 }
 
-// Damage outside the checksum, in a credential's row, is noticed before a new key is made.
+// damagedRows are the ways con2's row can be damaged alone. They are outside the checksum.
+var damagedRows = map[string]change{
+	"short row":           shorten("credentials", row2),
+	"an earlier sign-in":  field("credentials", row2, "gen", 1),
+	"another store's key": field("credentials", row2, "kref", `{"backend":"localfile","workspace":"store_00000000000000000000000000000000","purpose":"credential","key_id":"k","version":1}`),
+}
+
+// Damage in a credential's row is noticed before a new key is made. The store stays in use, so that its host can remove it.
 func TestDamagedCredentialInUseStopsKeyChanges(t *testing.T) {
+	for name, damage := range damagedRows {
+		t.Run(name, func(t *testing.T) {
+			s, kw, _, e := enrolled(t)
+			kw.destroy = true
+			if err := destroy(s, con1, 1); !errors.Is(err, errKeys) {
+				t.Fatal(err)
+			}
+			if err := signIn(s, con1, generation(t, s), "secret of "+con1); err != nil {
+				t.Fatal(err)
+			}
+			kw.destroy = false
+			if err := s.Update(func(tx *store.Tx) error { _, err := tx.RetireUpTo(con1, "default", 3); return err }); err != nil {
+				t.Fatal(err)
+			}
+			before := versions(kw, e)
+			if err := s.Damage(false, damage); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.DestroyRetired(context.Background()); !errors.Is(err, store.ErrCorrupt) {
+				t.Errorf("%v, want ErrCorrupt", err)
+			}
+			if got := versions(kw, e); !slices.Equal(got, before) {
+				t.Fatalf("keys %v, before %v", got, before)
+			}
+			hostRemovesTheRow(t, s, kw, e)
+		})
+	}
+}
+
+// A damaged row stops the confirmation of the gateway's other orders, but not the orders: what they name can't be used or
+// signed in again meanwhile.
+func TestCatchingUpInUseGoesOnBesideADamagedRow(t *testing.T) {
+	for name, damage := range damagedRows {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, kw, _, e := enrolled(t)
+			before := versions(kw, e)
+			if err := s.Damage(false, damage); err != nil {
+				t.Fatal(err)
+			}
+			late := generation(t, s)
+			word := store.Standing{Highest: 5, Retired: []store.Order{upTo(con2, 1), upTo(con1, 5)}} // con2's own sign-in is 2
+			if err := s.CatchUp(ctx, word, false); !errors.Is(err, store.ErrCorrupt) {
+				t.Fatalf("%v, want ErrCorrupt: no order may be confirmed", err)
+			}
+			if !s.Available() {
+				t.Fatal("the store is out of use")
+			}
+			gone(t, s, con1)
+			if err := signIn(s, con1, late, "late"); !errors.Is(err, store.ErrRetired) {
+				t.Errorf("a late sign-in: %v, want ErrRetired", err)
+			}
+			if err := s.View(func(tx *store.Tx) error {
+				if len(tx.RawCredential(con2, "default")) == 0 {
+					t.Error("the damaged row went without an order for it")
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got := versions(kw, e); !slices.Equal(got, before) {
+				t.Fatalf("keys %v, before %v", got, before)
+			}
+
+			word.Retired[0] = upTo(con2, 2) // the damaged one itself
+			catchUp(t, s, word.Highest, word.Retired...)
+			gone(t, s, con2)
+			if got := versions(kw, e); len(got) != 1 || got[0] == before[0] {
+				t.Fatalf("keys %v, before %v, want a new one", got, before)
+			}
+		})
+	}
+}
+
+// The slot's row says which sign-in it is, so an order for a credential that can't be read is carried out.
+func TestOrderForADamagedRowIsCarriedOut(t *testing.T) {
+	for name, damage := range damagedRows {
+		t.Run(name, func(t *testing.T) {
+			s, kw, _, e := enrolled(t)
+			before := versions(kw, e)
+			if err := s.Damage(false, damage); err != nil {
+				t.Fatal(err)
+			}
+			if err := destroy(s, con2, 2); err != nil {
+				t.Fatal(err)
+			}
+			gone(t, s, con2)
+			opens(t, s, con1, "secret of "+con1)
+			if got := versions(kw, e); len(got) != 1 || got[0] == before[0] {
+				t.Fatalf("keys %v, before %v, want a new one", got, before)
+			}
+		})
+	}
+}
+
+// A slot's row that doesn't agree with its credential any more is damage under the checksum, not a credential's row.
+func TestDamagedSlotTakesTheStoreOutOfUse(t *testing.T) {
 	s, kw, _, e := enrolled(t)
-	kw.destroy = true
-	if err := destroy(s, con1, 1); !errors.Is(err, errKeys) {
-		t.Fatal(err)
-	}
-	if err := signIn(s, con1, generation(t, s), "secret of "+con1); err != nil {
-		t.Fatal(err)
-	}
-	kw.destroy = false
-	if err := s.Update(func(tx *store.Tx) error { _, err := tx.RetireUpTo(con1, "default", 3); return err }); err != nil {
+	if err := s.Update(func(tx *store.Tx) error { _, err := tx.RetireUpTo(con1, "default", 1); return err }); err != nil {
 		t.Fatal(err)
 	}
 	before := versions(kw, e)
-	if err := s.Damage(false, field("credentials", row2, "gen", 1)); err != nil {
+	if err := s.Damage(false, field("generations", row2, "newest", 1)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DestroyRetired(context.Background()); !errors.Is(err, store.ErrCorrupt) {
-		t.Errorf("%v, want ErrCorrupt", err)
+		t.Fatalf("%v, want ErrCorrupt", err)
+	}
+	if s.Available() {
+		t.Error("the store stays in use")
 	}
 	if got := versions(kw, e); !slices.Equal(got, before) {
 		t.Fatalf("keys %v, before %v", got, before)
 	}
-	hostRemovesTheRow(t, s, kw, e)
+}
+
+// An old row that came back isn't served while its key is still there.
+func TestCredentialThatItsSlotRetiredDoesntOpen(t *testing.T) {
+	for name, retire := range map[string]func(*store.Store) error{
+		"destroyed": func(s *store.Store) error {
+			return s.Update(func(tx *store.Tx) error { _, err := tx.RetireUpTo(con2, "default", 2); return err })
+		},
+		"replaced": func(s *store.Store) error { return signIn(s, con2, 3, "new") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _, _, _ := enrolled(t)
+			generation(t, s)
+			raw := rawRow(t, s, con2)
+			if err := retire(s); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Damage(false, put("credentials", row2, raw)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Credential(context.Background(), con2, "default"); !errors.Is(err, store.ErrCorrupt) {
+				t.Fatalf("%v, want ErrCorrupt", err)
+			}
+		})
+	}
+}
+
+// After a restart the store is held and can't catch up beside the damaged row. The host removes that row and nothing else.
+func TestHostRemovesADamagedRowFromAHeldStore(t *testing.T) {
+	for name, damage := range damagedRows {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, kw, dir, e := enrolled(t)
+			if err := s.Damage(false, damage); err != nil {
+				t.Fatal(err)
+			}
+			_ = s.Close()
+			before := versions(kw, e)
+			s = mustHeld(t, dir, kw, e)
+			if err := s.CatchUp(ctx, store.Standing{Highest: 2, Retired: []store.Order{upTo(con1, 1)}}, true); !errors.Is(err, store.ErrCorrupt) {
+				t.Fatalf("%v, want ErrCorrupt", err)
+			}
+			for name, want := range map[string]error{con1: store.ErrInvalid, con3: store.ErrNotFound} { // healthy, and none
+				if err := s.RemoveDamaged(name, "default"); !errors.Is(err, want) {
+					t.Errorf("%s: %v, want %v", name, err, want)
+				}
+			}
+			var told []string
+			s.OnGone(func(con string) { told = append(told, con) })
+			if err := s.RemoveDamaged(con2, "default"); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(told, []string{con2}) {
+				t.Errorf("told of %v", told)
+			}
+			if s.Available() {
+				t.Error("the store is in use before it caught up")
+			}
+			if got := versions(kw, e); !slices.Equal(got, before) {
+				t.Fatalf("keys %v, before %v", got, before)
+			}
+			if st, err := s.Standing(); err != nil || !slices.Contains(st.Retired, upTo(con2, 2)) {
+				t.Errorf("standing %+v, %v, want con2 retired", st, err)
+			} else if slices.Contains(st.Retired, upTo(con1, 1)) {
+				t.Errorf("standing %+v: a held store took a part of the word", st)
+			}
+			catchUp(t, s, 2)
+			gone(t, s, con2)
+			opens(t, s, con1, "secret of "+con1)
+			if got := versions(kw, e); len(got) != 1 || got[0] == before[0] {
+				t.Fatalf("keys %v, before %v, want a new one: the row's key may open a copy of it", got, before)
+			}
+		})
+	}
+}
+
+func TestRemovingARowMakesNoOtherDamageRight(t *testing.T) {
+	for _, agree := range []bool{false, true} { // whether the checksum fits the other damage
+		s, _, _, _ := enrolled(t)
+		if err := s.Damage(agree, func(tx *bolt.Tx) error {
+			return errors.Join(shorten("credentials", row2)(tx), number("generation", 0)(tx))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RemoveDamaged(con2, "default"); !errors.Is(err, store.ErrCorrupt) {
+			t.Fatalf("fitting checksum %t: %v, want ErrCorrupt", agree, err)
+		}
+		if err := s.Damage(false, func(tx *bolt.Tx) error {
+			if tx.Bucket([]byte("credentials")).Get([]byte(row2)) == nil {
+				t.Error("the row went")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // The older file never had the credential, but the newer one has it under the same key, and so does every copy of that.

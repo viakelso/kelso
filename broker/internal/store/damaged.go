@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -141,35 +142,60 @@ func (t *Tx) check() error {
 	}); err != nil {
 		return err
 	}
-	if err := t.eachCredential(func(c credRow) error {
-		r, err := t.slotRow(c.Con, c.Slot)
-		if err != nil {
-			return err
-		}
-		if c.Gen == 0 || c.Gen != r.Newest || c.Gen <= r.Retired {
-			return fmt.Errorf("%w and its slot's sign-ins", errRow)
-		}
-		if _, err := t.s.ownKey(c.KRef); err != nil {
-			return fmt.Errorf("%w: its key isn't this store's own", errRow)
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
+	// Before the credentials: one that doesn't agree with a damaged slot would look like a damaged row alone (errRow).
 	if !bytes.Equal(m.Get(keySum), t.sum()) {
 		return errChecksum
 	}
-	return nil
+	return t.eachCredential(func(_ credRow, err error) error { return err })
 }
 
-func (t *Tx) eachCredential(fn func(credRow) error) error {
+// eachCredential calls fn with every credential and what checkRow says about it.
+func (t *Tx) eachCredential(fn func(credRow, error) error) error {
 	return t.tx.Bucket(bucketCreds).ForEach(func(k, _ []byte) error {
 		con, slot, _ := strings.Cut(string(k), "\x00")
 		r, _, err := t.credRow(con, slot)
 		if err != nil {
-			return errRow
+			return fn(r, errRow)
 		}
-		return fn(r)
+		return fn(r, t.checkRow(r))
+	})
+}
+
+// checkRow returns errRow unless a credential of a pool's store is its slot's newest sign-in, isn't retired and names a key
+// of this store.
+func (t *Tx) checkRow(c credRow) error {
+	r, err := t.slotRow(c.Con, c.Slot)
+	if err != nil {
+		return err
+	}
+	if c.Gen == 0 || c.Gen != r.Newest || c.Gen <= r.Retired {
+		return fmt.Errorf("%w and its slot's sign-ins", errRow)
+	}
+	if _, err := t.s.ownKey(c.KRef); err != nil {
+		return fmt.Errorf("%w: its key isn't this store's own", errRow)
+	}
+	return nil
+}
+
+// RemoveDamaged removes one damaged credential, also from a held store, where nothing else can: CatchUp changes no key beside
+// it. The change is left to CatchUp. ErrInvalid if the credential isn't damaged, ErrNotFound if there is none.
+func (s *Store) RemoveDamaged(con, slot string) error {
+	if !s.managed {
+		return ErrNotManaged
+	}
+	return s.update(func(t *Tx) error {
+		if err := t.check(); err != nil && !errors.Is(err, errRow) {
+			return err
+		}
+		r, ok, err := t.credRow(con, slot)
+		if err == nil && !ok {
+			return ErrNotFound
+		}
+		if err == nil && t.checkRow(r) == nil {
+			return fmt.Errorf("%w: the credential isn't damaged", ErrInvalid)
+		}
+		_, err = t.DeleteCredential(con, slot)
+		return err
 	})
 }
 

@@ -154,7 +154,7 @@ func (s *Store) Standing() (Standing, error) {
 // gateway's highest is given again, every order is carried out, and the backend keeps no key of the store but its present
 // one, also when no order was new: a keyring that came back can hold older ones. The word counts as a whole or not at all.
 // After a failure a held store stays held, and CatchUp can be repeated. A store in use takes it too, when the pool connects
-// again.
+// again: then a damaged credential doesn't stop the orders, only the key change and with it their confirmation.
 //
 // It destroys no key that the file doesn't explain (checkKeys) and changes nothing in a damaged file (ErrCorrupt). newKey is
 // the host's decision to go on after ErrKeyUnknown with a new key, without what the others open.
@@ -162,12 +162,14 @@ func (s *Store) CatchUp(ctx context.Context, word Standing, newKey bool) error {
 	if !s.managed {
 		return ErrNotManaged
 	}
-	if err := s.view((*Tx).check); err != nil {
+	inUse := !s.held.Load()
+	goesOn := func(err error) bool { return err == nil || inUse && errors.Is(err, errRow) } // replaceKey looks again
+	if err := s.view((*Tx).check); !goesOn(err) {
 		return s.holdIf(err)
 	}
 	err := s.checkKeys(ctx, word.Highest)
 	lost := newKey && errors.Is(err, ErrKeyUnknown)
-	if err != nil && !lost {
+	if !lost && !goesOn(err) {
 		return s.holdIf(err)
 	}
 	var order uint64
@@ -279,7 +281,8 @@ func (t *Tx) putStoreKey(ctx context.Context, ref keywrap.KeyRef) error {
 
 // checkKeys returns ErrKeyUnknown unless the backend has the store's key and the file explains every other one there: an
 // older version, or the one its own open key change was about to make. Any other belongs to a newer file. highest is what
-// the gateway knows, 0 if it wasn't asked. It is ErrCorrupt when a credential needs one of the other keys.
+// the gateway knows, 0 if it wasn't asked. It is ErrKeyUnknown too when a credential needs one of the other keys: the file
+// and the backend are each whole, but from different times.
 func (s *Store) checkKeys(ctx context.Context, highest uint64) error {
 	s.keyChange.Lock() // or a key that is just being made looks like another file's
 	defer s.keyChange.Unlock()
@@ -289,6 +292,7 @@ func (s *Store) checkKeys(ctx context.Context, highest uint64) error {
 	var given uint64
 	var isNew bool
 	var others []credRow
+	var damaged error
 	if err := s.view(func(t *Tx) error {
 		plan, _ = t.plan()
 		given = t.number(keyGiven)
@@ -301,8 +305,13 @@ func (s *Store) checkKeys(ctx context.Context, highest uint64) error {
 		if present, err = t.s.ownKey(string(m.Get(keyStoreKey))); err != nil {
 			return err
 		}
-		return t.eachCredential(func(r credRow) error {
-			if r.KRef != string(m.Get(keyStoreKey)) {
+		return t.eachCredential(func(r credRow, err error) error {
+			switch {
+			case errors.Is(err, errRow):
+				damaged = err // after the keys, which say more
+			case err != nil:
+				return err
+			case r.KRef != string(m.Get(keyStoreKey)):
 				others = append(others, r)
 			}
 			return nil
@@ -337,15 +346,15 @@ func (s *Store) checkKeys(ctx context.Context, highest uint64) error {
 	for _, r := range others { // one that no key opens any more is lost, and stops nothing
 		ref, err := s.ownKey(r.KRef)
 		if err != nil {
-			return errRow
+			return err
 		}
 		if opened, err := s.unwraps(ctx, keywrap.WrappedKey{Ref: ref, Ciphertext: r.WDEK}, s.aad(r.Con, r.Slot, r.Kind, r.Version)); err != nil {
 			return err
 		} else if opened {
-			return fmt.Errorf("%w: a credential needs another key than the store's", ErrCorrupt)
+			return fmt.Errorf("%w: a credential needs another key than the store's", ErrKeyUnknown)
 		}
 	}
-	return nil
+	return damaged
 }
 
 // unwraps reports whether the backend has the key that wrapped w. A backend that is away is an error.

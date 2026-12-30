@@ -903,9 +903,10 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   store key, wraps the remaining data keys with it, and destroys the old store key. Only then it confirms. After a
   crash it starts again with another new key, never with one that was left over: a newer copy of the store may know
   that one. One such change can serve several orders. A credential whose key is lost already, after a restore, doesn't
-  hold a destruction up, and the next sign-in gets a new store key. A row that is damaged in the file does hold it up:
-  the order stays unconfirmed until the host has removed the row (`kelso-broker credential delete`), and a store in use
-  stays in use meanwhile. Files with older keys that an interrupted change left beside a key file go before anything is
+  hold a destruction up, and the next sign-in gets a new store key. A row that no longer has its form, or doesn't agree with
+  its slot, does hold it up: other orders are carried out but stay unconfirmed until an order covers that row or the host has
+  removed it by its name (`kelso-broker credential delete`). A store in use stays in use meanwhile. After a restart the store
+  stays held until the host has removed the row, which works in a held store too. Files with older keys that an interrupted change left beside a key file go before anything is
   confirmed. A pool needs a key backend that can destroy one key at once
   ([11](11-data-model-and-keys.md#keywrapper-interface)), and its store doesn't open with another.
 - **An order is a grant** for one connection, slot and generation. It works on a disabled connection, because the
@@ -1169,12 +1170,14 @@ credentials that were destroyed since.
   carried out, and only the store's present key stays in the key backend, also when no order was new. An order that the
   file didn't have yet changes the key, and so does any order when the gateway knows a newer sign-in than the file. Orders
   for names that the store doesn't know count as had when all of them are the same as the last time. After a failure the
-  store stays held, and the pool tries again.
+  store stays held, and the pool tries again. A store that is in use already carries the orders out even if a damaged row
+  stops the key change, and confirms none of them.
 - **A key is destroyed only when the file explains it.** The store stays held if the key backend doesn't have its key, or
   has one that the file can't account for: then the store or the backend is older than the other, and going on would make
   the newer file unreadable for good. The file accounts for its own key, older versions of it, and the one it wrote down
   before it asked for it. Only the host can decide to go on. What the other keys opened is lost then, and those accounts
-  must be connected again. Another key with the same name is noticed too. A store in use that finds this out is held again.
+  must be connected again. Another key with the same name is noticed too, and so is a credential that needs another key
+  than the store's. A store in use that finds this out is held again.
 - **A missing or empty file isn't made anew.** Creating a store is a step of its own, at its enrolment. A new file whose
   key space already has a key waits for the host.
 - **A damaged file stays held.** A new file writes down that it has no key and that its numbers are zero, so nothing counts
@@ -1182,7 +1185,7 @@ credentials that were destroyed since.
   key reference, open key change, slots and credentials must be there, have their form and agree. The host reads the reason.
   A store in use looks at the same things before every key change, and at the checksum over its numbers, keys and slots
   before every write, so that no write makes damage look right. If something doesn't fit, it is held, unless that is only a
-  credential's row: then no key changes until the host has removed it.
+  credential's row: then no key changes until an order covers it or the host has removed it.
 - **After an older file went on, the newer one is lost at the next key change.** An older file whose key the newer one still
   has is explained, so it goes on by itself, and every destruction, replaced sign-in or deletion there ends the newer file.
   So a newer file that was set aside is never put back once the older one was in use.
