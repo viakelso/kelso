@@ -247,8 +247,10 @@ func (s *Server) register(set *routes.Set, classes map[string]openapi.WorkspaceC
 				s.writeError(w, r, err)
 			},
 		})
-	gen.HandlerWithOptions(strict, gen.StdHTTPServerOptions{BaseRouter: documented{set, classes},
+	router := documented{set, classes}
+	gen.HandlerWithOptions(strict, gen.StdHTTPServerOptions{BaseRouter: router,
 		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) { s.requestError(w, r, err) }})
+	s.refuseNotBuilt(router)
 }
 
 // Handler returns the API as an http.Handler: the generated routes with authentication, the CSRF check for browser
@@ -449,7 +451,7 @@ var authOf = map[string]opAuth{
 var scopeOf = sync.OnceValues(func() (map[string][]string, error) { return scopesOf(openapi.Spec) })
 
 // scopesOf reads the x-kelso-scopes of spec, by handler name, the non-empty lists only. Every operation that needs
-// a principal (not in authOf) must have one, and no other may.
+// a principal (not in authOf) must have one, and no other may. An operation that isn't built has no handler to guard.
 func scopesOf(spec []byte) (map[string][]string, error) {
 	ops, err := openapi.Operations(spec)
 	if err != nil {
@@ -457,6 +459,9 @@ func scopesOf(spec []byte) (map[string][]string, error) {
 	}
 	out := map[string][]string{}
 	for _, o := range ops {
+		if o.NotBuilt {
+			continue
+		}
 		_, open := authOf[handlerName(o.ID)]
 		switch {
 		case !open && !o.HasScopes:

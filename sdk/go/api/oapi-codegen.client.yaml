@@ -6,6 +6,8 @@ generate:
 output: client.gen.go
 output-options:
   skip-prune: true
+  # Contract only (x-kelso-not-built): no server or client code until it is built.
+  exclude-tags: [managed]
 compatibility:
   # A required readOnly property (a response's) stays a plain field: readOnly only says requests omit it.
   disable-required-readonly-as-pointer: true

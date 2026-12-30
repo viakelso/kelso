@@ -209,6 +209,14 @@ type ClientInterface interface {
 	//
 	// DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 	//
+	// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
+	// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+	// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
+	// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+	// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
+	// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
+	// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /oauth2/token (the `OauthToken` operationId).
@@ -217,6 +225,14 @@ type ClientInterface interface {
 	// OauthTokenWithFormdataBody Token endpoint (device_code, token-exchange, refresh_token, authorization_code, client_credentials).
 	//
 	// DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
+	//
+	// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
+	// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+	// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
+	// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+	// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
+	// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
+	// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
 	//
 	// Takes a body of the `application/x-www-form-urlencoded` content type.
 	//
@@ -3134,6 +3150,14 @@ func (c *Client) OauthRevokeWithFormdataBody(ctx context.Context, body OauthRevo
 //
 // DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 //
+// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
+// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
+// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
+// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
+// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /oauth2/token (the `OauthToken` operationId).
@@ -3152,6 +3176,14 @@ func (c *Client) OauthTokenWithBody(ctx context.Context, params *OauthTokenParam
 // OauthTokenWithFormdataBody Token endpoint (device_code, token-exchange, refresh_token, authorization_code, client_credentials).
 //
 // DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
+//
+// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
+// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
+// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
+// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
+// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
 //
 // Takes a body of the `application/x-www-form-urlencoded` content type.
 //
@@ -18986,6 +19018,14 @@ type ClientWithResponsesInterface interface {
 	//
 	// DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 	//
+	// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
+	// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+	// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
+	// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+	// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
+	// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
+	// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /oauth2/token (the `OauthToken` operationId).
@@ -18994,6 +19034,14 @@ type ClientWithResponsesInterface interface {
 	// OauthTokenWithFormdataBodyWithResponse Token endpoint (device_code, token-exchange, refresh_token, authorization_code, client_credentials).
 	//
 	// DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
+	//
+	// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
+	// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+	// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
+	// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+	// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
+	// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
+	// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
 	//
 	// Takes a body of the `application/x-www-form-urlencoded` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -22375,8 +22423,12 @@ type OauthTokenResponse struct {
 	JSON400 *OAuthError
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *OAuthError
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *OAuthError
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *OAuthError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *OAuthError
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -22394,9 +22446,19 @@ func (r OauthTokenResponse) GetJSON401() *OAuthError {
 	return r.JSON401
 }
 
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r OauthTokenResponse) GetJSON429() *OAuthError {
+	return r.JSON429
+}
+
 // GetJSON500 returns the response for an HTTP 500 `application/json` response
 func (r OauthTokenResponse) GetJSON500() *OAuthError {
 	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r OauthTokenResponse) GetJSON503() *OAuthError {
+	return r.JSON503
 }
 
 // GetBody returns the raw response body bytes
@@ -32095,6 +32157,14 @@ func (c *ClientWithResponses) OauthRevokeWithFormdataBodyWithResponse(ctx contex
 //
 // DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 //
+// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
+// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
+// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
+// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
+// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /oauth2/token (the `OauthToken` operationId).
@@ -32109,6 +32179,14 @@ func (c *ClientWithResponses) OauthTokenWithBodyWithResponse(ctx context.Context
 // OauthTokenWithFormdataBodyWithResponse Token endpoint (device_code, token-exchange, refresh_token, authorization_code, client_credentials).
 //
 // DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
+//
+// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
+// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
+// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
+// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
+// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
 //
 // Takes a body of the `application/x-www-form-urlencoded` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -37081,12 +37159,26 @@ func ParseOauthTokenResponse(rsp *http.Response) (*OauthTokenResponse, error) {
 		}
 		response.JSON401 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest OAuthError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest OAuthError
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest OAuthError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

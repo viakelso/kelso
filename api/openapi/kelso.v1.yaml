@@ -57,6 +57,21 @@ info:
     for the generated server, the SDKs, the CLI and MCP. Not in this file: the MCP endpoint `/mcp` and the broker
     tunnel (api/proto). Design routes written `/{id}:verb` are `/{id}/verb` here, because Go's ServeMux matches
     whole path segments.
+
+    Not built yet: an operation with `x-kelso-not-built: true` is contract only. This gateway answers it with 501
+    `not_implemented` without signing anybody in, looking anything up or interpreting the body, and leaves its part out of
+    `features` in `/.well-known/kelso`. What it checks on every request comes first: a malformed `Kelso-View` header or a
+    body that is too large, for example, gets 400. The form of such an operation may still change.
+
+    Managed workspaces (37, ADR-0061; not built yet): a product that the operator made a managing app runs a workspace for
+    each of its customers. Its management routes (tag `managed`) take a DPoP-bound client_credentials token with the scope
+    `workspaces:manage`, authenticated with a key of the app's manage set. Everything else, such as calls, watches, events
+    and approvals, is the existing API with a user's token, which the app gets for a signed assertion (grant
+    `urn:ietf:params:oauth:grant-type:jwt-bearer` at `/oauth2/token`, api/schemas/user-assertion.v1.json). Every refusal
+    has the same `code` at the token endpoint and on every request, with `can_pass` beside each but `unauthenticated`,
+    which names no cause; only `workspace_deleted` and `user_unknown` can end an access, by the rule of 37 When the history
+    changes. api/schemas/managed-answers.v1.json has the exact form of each refusal, and where `can_pass` and `history`
+    must be, which the general schemas here can't say.
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -89,6 +104,8 @@ tags:
     description: Upstream sign-in, identity providers, confirmations and accounts.
   - name: team
     description: Users, invites, roles, connection members and personal connections.
+  - name: managed
+    description: Workspaces a managing app runs for its customers (docs/design/37-managed-workspaces.md). Not built yet.
 security:
   - dpop: []
   - bearer: []
@@ -184,7 +201,16 @@ paths:
       x-kelso-workspace: credential
       security: []
       summary: Token endpoint (device_code, token-exchange, refresh_token, authorization_code, client_credentials).
-      description: DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
+      description: |
+        DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
+
+        Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
+        grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+        managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
+        need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+        assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
+        `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
+        such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
       x-kelso-stability: beta
       parameters:
         - $ref: "#/components/parameters/DPoPHeader"
@@ -201,7 +227,9 @@ paths:
               schema: { $ref: "#/components/schemas/TokenResponse" }
         "400": { $ref: "#/components/responses/OAuthError" }
         "401": { $ref: "#/components/responses/OAuthError" }
+        "429": { $ref: "#/components/responses/OAuthError" }
         "500": { $ref: "#/components/responses/OAuthError" }
+        "503": { $ref: "#/components/responses/OAuthError" }
   /oauth2/authorize:
     get:
       tags: [oauth]
@@ -5367,6 +5395,558 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PersonalPolicy" }
         default: { $ref: "#/components/responses/Problem" }
+  # -------------------------------------------------------------------------------------------------------------
+  # Managed workspaces (37, ADR-0061). Not built yet: every operation with x-kelso-not-built answers 501
+  # not_implemented without signing anybody in, looking anything up or interpreting the body.
+  # -------------------------------------------------------------------------------------------------------------
+  /v1/managed-workspaces:
+    post:
+      tags: [managed]
+      operationId: createManagedWorkspace
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: Create a workspace for one customer of the app.
+      description: |
+        `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+        with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+        included. Once it is deleted, the id is free and a new workspace gets a new kelso id.
+
+        The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+        A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ManagedWorkspaceCreate" }
+      responses:
+        "200":
+          description: The app has this workspace already; unchanged.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
+        "202":
+          description: Being created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
+        default: { $ref: "#/components/responses/Problem" }
+    get:
+      tags: [managed]
+      operationId: listManagedWorkspaces
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: The app's workspaces, or the one of a customer.
+      description: |
+        Oldest first, in every state, deleted ones included. With external_id at most one of the answers isn't deleted.
+        An empty list is no refusal and ends no access.
+      parameters:
+        - { name: external_id, in: query, required: false, schema: { $ref: "#/components/schemas/ManagedExternalId" } }
+        - { name: state, in: query, required: false, schema: { $ref: "#/components/schemas/ManagedWorkspaceState" } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Workspaces.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedWorkspacePage" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/managed-workspaces/connectors:
+    get:
+      tags: [managed]
+      operationId: listManagedConnectors
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+      responses:
+        "200":
+          description: Connectors.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/ManagedConnector" } }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/managed-workspaces/{ws}:
+    parameters:
+      - $ref: "#/components/parameters/ManagedWorkspacePath"
+    get:
+      tags: [managed]
+      operationId: getManagedWorkspace
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: One workspace, in every state; after its deletion, the proof of it.
+      responses:
+        "200":
+          description: The workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      tags: [managed]
+      operationId: updateManagedWorkspace
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: Change a workspace's policy.
+      description: |
+        In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+        last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [policy]
+              additionalProperties: false
+              properties:
+                policy: { $ref: "#/components/schemas/ManagedPolicy" }
+      responses:
+        "200":
+          description: The workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [managed]
+      operationId: deleteManagedWorkspace
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: Delete a workspace and destroy its credentials.
+      description: |
+        In every state. All credentials are ordered destroyed at once; the rows follow after the grace period of 7 days,
+        in which the workspace can be restored without its credentials. A repeat carries the order out again, also after
+        it was confirmed, and never starts a new grace period; with grace none it ends a running one. Take the outcomes of
+        what was sent before (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
+      parameters:
+        - name: grace
+          in: query
+          required: false
+          description: >-
+            none: no grace period, so nothing can be restored. Refused with ceiling_denied, detail grace, unless the
+            operator allows it for the app. Absent: the grace period.
+          schema: { type: string, enum: [none] }
+      responses:
+        "200":
+          description: Deleted already.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
+        "202":
+          description: In deletion.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/managed-workspaces/{ws}/suspend:
+    parameters:
+      - $ref: "#/components/parameters/ManagedWorkspacePath"
+    post:
+      tags: [managed]
+      operationId: suspendManagedWorkspace
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: Suspend an active workspace; its credentials stay.
+      description: |
+        Ends the use of the workspace at once, and cancels its open approvals and connect sessions. A repeat changes
+        nothing. Never counted against an hourly limit.
+      responses:
+        "200":
+          description: The workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/managed-workspaces/{ws}/resume:
+    parameters:
+      - $ref: "#/components/parameters/ManagedWorkspacePath"
+    post:
+      tags: [managed]
+      operationId: resumeManagedWorkspace
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: Resume a workspace the app suspended.
+      description: |
+        While the operator's own suspension stands, the answer is workspace_suspended with detail by_operator. On an active
+        workspace it changes nothing.
+      responses:
+        "200":
+          description: The workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/managed-workspaces/{ws}/restore:
+    parameters:
+      - $ref: "#/components/parameters/ManagedWorkspacePath"
+    post:
+      tags: [managed]
+      operationId: restoreManagedWorkspace
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: Take back the app's own deletion within its grace period.
+      description: |
+        The workspace returns to the state it had before, without its credentials: every account has to be connected again.
+        A deletion by the operator is refused with workspace_deleting, detail by_operator. On a workspace that isn't in
+        deletion it changes nothing.
+      responses:
+        "200":
+          description: The workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/managed-workspaces/{ws}/users/{external_id}:
+    parameters:
+      - $ref: "#/components/parameters/ManagedWorkspacePath"
+      - $ref: "#/components/parameters/ManagedUserPath"
+    put:
+      tags: [managed]
+      operationId: putManagedUser
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: Add a user, or read the one with this id. No body.
+      description: In creating, active and suspended. An id that belonged to a removed user makes a new one with a new kelso id.
+      responses:
+        "200":
+          description: The workspace has this user already.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedUser" }
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedUser" }
+        default: { $ref: "#/components/responses/Problem" }
+    get:
+      tags: [managed]
+      operationId: getManagedUser
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: A user of the workspace, a disabled one too; user_unknown when there is none under this id.
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedUser" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [managed]
+      operationId: deleteManagedUser
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: Remove a user and destroy the credentials of their connections.
+      description: |
+        Their access ends at once; the connections go through the states of ManagedConnection.state. When there is no user
+        under this id any more, but one was removed, the answer is the one removed last, and the destruction is carried out again.
+        user_unknown when there never was one. Counts for the hourly limit of destructions.
+      responses:
+        "200":
+          description: The removed user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedUser" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/managed-workspaces/{ws}/outcome:
+    parameters:
+      - $ref: "#/components/parameters/ManagedWorkspacePath"
+    get:
+      tags: [managed]
+      operationId: getManagedOutcome
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: What became of a request the app sent for a user, by its Idempotency-Key.
+      description: |
+        As getIdempotencyKey, for the keys of requests with the user's own token (not an agent's), and with the token of
+        the manage key. It works in active, suspended and deleting, until the rows are removed, and for a user removed
+        since. Never content.
+
+        not_found: never used, freed because nothing was sent, or past the retention; also for a `user` the workspace never
+        had. It carries `history` too. It is no proof that nothing was sent when a stop or a restore lies between.
+      parameters:
+        - { name: user, in: query, required: true, description: "The user's kelso id.", schema: { type: string, pattern: "^usr_[a-z2-7]{26}$" } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+      responses:
+        "200":
+          description: The request's state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedOutcome" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/managed-workspaces/{ws}/connect-sessions:
+    parameters:
+      - $ref: "#/components/parameters/ManagedWorkspacePath"
+    post:
+      tags: [managed]
+      operationId: createConnectSession
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: Start connecting, or reconnecting, one account of a user.
+      description: |
+        In creating and active. Create it only for the user signed in to the product, and send that user's browser to `url`
+        at once (37 What each side must do).
+
+        A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
+        registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
+        is given once, so a lost answer means a new session.
+
+        What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
+        given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
+        why it ended, nor the account, the service or the user: those are read from the session, with the app's token. A
+        browser without the session's cookie isn't sent back at all: a used or expired link, and a callback in another
+        browser, end on a page of kelso's own and change nothing. The three prove nothing about who is there: compare
+        `state` with the one kept in this browser's own session before anything else, and complete for the user signed in.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConnectSessionCreate" }
+      responses:
+        "201":
+          description: The session, with its url.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectSessionNew" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/managed-workspaces/{ws}/connect-sessions/{session}:
+    parameters:
+      - $ref: "#/components/parameters/ManagedWorkspacePath"
+      - $ref: "#/components/parameters/ConnectSessionPath"
+    get:
+      tags: [managed]
+      operationId: getConnectSession
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: A connect session; it never gives the code.
+      description: A final state is readable for 7 days, or until the workspace's rows are removed; then not_found.
+      responses:
+        "200":
+          description: The session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectSession" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [managed]
+      operationId: cancelConnectSession
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: Cancel a connect session.
+      description: |
+        A final state stays as it is. A session that is completing may still end completed: the broker decides which came
+        first, and the answer is 202 until it has.
+      responses:
+        "200":
+          description: The session in its final state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectSessionFinal" }
+        "202":
+          description: Still completing.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectSessionCompleting" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete:
+    parameters:
+      - $ref: "#/components/parameters/ManagedWorkspacePath"
+      - $ref: "#/components/parameters/ConnectSessionPath"
+    post:
+      tags: [managed]
+      operationId: completeConnectSession
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: Finish a connect session for the user signed in to the product.
+      description: |
+        Call it from the handler of return_url. `user` comes from the product's own signed-in session, never from the URL,
+        a form or this session: this check is what stops an account from being connected for a stranger.
+
+        The first call with the right code in awaiting_completion is accepted and fixes the code and the user. For another
+        user than the session's it ends the session failed with other_person (200). A repeat of the accepted call, and the
+        right code with the session's user after the session expired or was cancelled, answer with the session as it is now
+        and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, user]
+              additionalProperties: false
+              properties:
+                code: { type: string, minLength: 1, maxLength: 128, writeOnly: true, description: The code the browser brought back. }
+                user: { $ref: "#/components/schemas/ManagedExternalId" }
+      responses:
+        "200":
+          description: The session in its final state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectSessionFinal" }
+        "202":
+          description: Completing; read the session until it is final.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectSessionCompleting" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/managed-workspaces/{ws}/connections:
+    parameters:
+      - $ref: "#/components/parameters/ManagedWorkspacePath"
+    get:
+      tags: [managed]
+      operationId: listManagedConnections
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: The workspace's connections, the ones being destroyed and destroyed included.
+      description: Until the workspace's rows are removed. An account of a session that isn't completed is never listed.
+      parameters:
+        - { name: user, in: query, required: false, schema: { $ref: "#/components/schemas/ManagedExternalId" } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Connections.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PageInfo"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/ManagedConnection" } }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/managed-workspaces/{ws}/connections/{connection}:
+    parameters:
+      - $ref: "#/components/parameters/ManagedWorkspacePath"
+      - { name: connection, in: path, required: true, schema: { type: string, pattern: "^con_[a-z2-7]{26}$" } }
+    delete:
+      tags: [managed]
+      operationId: deleteManagedConnection
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: Disconnect an account and destroy its credential.
+      description: |
+        Every use is refused at once. A repeat carries the order out again, also after it was confirmed. kelso doesn't revoke
+        the token at the service (provider_revocation). Counts for the hourly limit of destructions.
+      responses:
+        "200":
+          description: Destroyed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedConnection" }
+        "202":
+          description: Ordered; the broker hasn't confirmed yet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedConnection" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/managing-app/keys:
+    get:
+      tags: [managed]
+      operationId: listManagingAppKeys
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: The app's own keys, both sets.
+      responses:
+        "200":
+          description: Keys.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/ManagingAppKey" } }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/managing-app/keys/{kid}:
+    parameters:
+      - { name: kid, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 256 } }
+    delete:
+      tags: [managed]
+      operationId: retireManagingAppKey
+      x-kelso-not-built: true
+      x-kelso-stability: alpha
+      x-kelso-workspace: home
+      x-kelso-scopes: [workspaces:manage]
+      security: [{ dpop: [] }]
+      summary: Retire one of the app's keys for good; only the operator adds keys.
+      description: |
+        Ends every token issued with the key and every token derived from those, the calling one included if it is the key's.
+        Also the last key of a set can be retired. A repeat changes nothing; an unknown kid is not_found.
+      responses:
+        "200":
+          description: The retired key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagingAppKey" }
+        default: { $ref: "#/components/responses/Problem" }
+
 components:
   securitySchemes:
     dpop:
@@ -5474,6 +6054,23 @@ components:
       in: path
       required: true
       schema: { type: string, pattern: "^usr_[a-z2-7]{26}$" }
+    ManagedWorkspacePath:
+      name: ws
+      in: path
+      required: true
+      description: The workspace's kelso id. Another app's is workspace_unknown.
+      schema: { type: string, pattern: "^wsp_[a-z2-7]{26}$" }
+    ManagedUserPath:
+      name: external_id
+      in: path
+      required: true
+      description: The product's own id for the user, percent-encoded.
+      schema: { $ref: "#/components/schemas/ManagedExternalId" }
+    ConnectSessionPath:
+      name: session
+      in: path
+      required: true
+      schema: { type: string, pattern: "^cse_[a-z2-7]{26}$" }
     KelsoRequest:
       name: Kelso-Request
       in: header
@@ -5613,10 +6210,22 @@ components:
         - workspace_mismatch
         - workspace_unknown
         - membership_inconsistent
+        - user_disabled
         - not_implemented
         - client_approval_disabled
         - client_decision_invalid
         - client_approval_refused
+        - assertion_invalid
+        - app_stopped
+        - workspace_creating
+        - workspace_suspended
+        - workspace_deleting
+        - workspace_deleted
+        - user_unknown
+        - ceiling_denied
+        - app_limit_reached
+        - check_unavailable
+        - connect_code_invalid
     Problem:
       type: object
       required: [type, title, status, code]
@@ -5630,6 +6239,16 @@ components:
         approval: { type: string }
         refusal: { type: string, description: The broker refusal code, for broker_refused. }
         retry_after: { type: [integer, "null"], description: Seconds. }
+        can_pass:
+          type: boolean
+          description: >-
+            user_disabled, and the refusals of a managed workspace (37 Refusals): whether the same request may succeed later
+            as it is. Absent where the problem doesn't say.
+        history:
+          $ref: "#/components/schemas/HistoryId"
+          description: >-
+            workspace_deleted, workspace_unknown and user_unknown for a managing app, and not_found of getManagedOutcome: the
+            history the answer was read from. Conclude nothing when it is missing there.
         fit_cap_s:
           type: integer
           description: >-
@@ -5716,6 +6335,18 @@ components:
       properties:
         error: { type: string }
         error_description: { type: string }
+        code:
+          allOf: [{ $ref: "#/components/schemas/ErrorCode" }]
+          description: >-
+            The cause, when it has a stable code of its own beside the standard error (user_disabled, and for a managing
+            app every cause of 37 Refusals). Only a client that has proven who it is gets it.
+        detail: { type: string, description: "With code, as in Problem.detail: for assertion_invalid the claim, for ceiling_denied the scope." }
+        can_pass:
+          type: boolean
+          description: >-
+            With code: whether the same request may succeed later as it is. Keep the refresh token while it is true.
+        history: { $ref: "#/components/schemas/HistoryId", description: "With workspace_deleted, workspace_unknown and user_unknown: the history the answer was read from." }
+        retry_after: { type: integer, description: "Seconds, as in Retry-After." }
 
     Discovery:
       type: object
@@ -5727,6 +6358,16 @@ components:
         mcp_revision: { type: string }
         audit_origin: { type: string }
         issuer: { type: string }
+        features:
+          type: array
+          items: { type: string }
+          description: >-
+            The optional parts this gateway serves in full; read a missing one, and a missing list, as not served.
+            managed_workspaces: the managed operations but those of connect sessions and connectors. connect_sessions:
+            those. user_assertion_v1: the assertion grant. Ignore others.
+        history:
+          $ref: "#/components/schemas/HistoryId"
+          description: Only from a gateway that serves managed_workspaces.
         # Public keys by use. audit_log is the workspace's pinned audit log keys (schema PublicKeys, AuditLogKey).
         # Clients pin them at login and verify checkpoints only against them.
         public_keys: { $ref: "#/components/schemas/PublicKeys" }
@@ -5829,6 +6470,7 @@ components:
         scope: { type: string }
         client_assertion: { type: string }
         client_assertion_type: { type: string }
+        assertion: { type: string, maxLength: 8192, description: "The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json). Not built yet." }
         kelso_constraints: { type: string, description: JSON constraints (connections, ops, ttl). }
         kelso_session:
           type: string
@@ -5853,6 +6495,7 @@ components:
         scope: { type: string }
         issued_token_type: { type: string }
         kelso_session: { type: string }
+        history: { $ref: "#/components/schemas/HistoryId", description: "Only to a managing app: the history the answer was read from." }
     DeviceAuthorization:
       type: object
       required: [user_code, client_id, scopes, status, expires_at]
@@ -7182,6 +7825,7 @@ components:
         screening: { $ref: "#/components/schemas/Screening" }
         decision: { $ref: "#/components/schemas/CallDecision" }
         account: { $ref: "#/components/schemas/CallAccount" }
+        acting_user: { $ref: "#/components/schemas/ActingUser" }
     IdempotencyOutcome:
       type: object
       required: [state]
@@ -7336,6 +7980,7 @@ components:
             leaf: { type: string }
             chain: { type: array, items: { type: string } }
             app: { type: string, description: "The registered app the request came through (its id), if any (ADR-0031)." }
+            acting_user: { $ref: "#/components/schemas/ActingUser" }
         session: { type: string }
         connection: { type: string, description: "The connection the call is on; empty for a change held for the workspace itself (the two-person rule)." }
         target:
@@ -7386,6 +8031,7 @@ components:
               via_app:
                 type: string
                 description: The client app that decided for the person with a signed decision (35 Client approvals).
+              acting_user: { $ref: "#/components/schemas/ActingUser" }
         can_decide: { type: boolean }
         can_decide_with_passkey:
           type: boolean
@@ -8545,7 +9191,10 @@ components:
         seq: { type: integer }
         kind: { $ref: "#/components/schemas/AuditKind" }
         time: { $ref: "#/components/schemas/Time" }
-        entry: { $ref: "#/components/schemas/JSONObject" }
+        entry:
+          $ref: "#/components/schemas/JSONObject"
+          description: >-
+            The logged body. Of what an app did for a user of a managed workspace it holds `acting_user` (ActingUser).
         salt: { $ref: "#/components/schemas/Bytes" }
         commit: { $ref: "#/components/schemas/Hash" }
         leaf: { $ref: "#/components/schemas/Hash" }
@@ -9534,3 +10183,381 @@ components:
           items: { $ref: "#/components/schemas/JSONObject" }
           description: The owner's entries, in the permission settings' shape, for this connection only.
         etag: { type: string, readOnly: true }
+
+    # Managed workspaces (37). Not built yet.
+    ManagedExternalId:
+      type: string
+      description: >-
+        The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail
+        address. kelso takes it as the product's statement, never as proof of who someone is.
+      pattern: "^[A-Za-z0-9_-][A-Za-z0-9._~:|-]{0,127}$"
+    HistoryId:
+      type: string
+      pattern: "^hst_[a-z2-7]{26}$"
+      description: >-
+        The database's past this answer was read from. It changes when a backup is restored; two of them can only be equal
+        or different. It decides whether a refusal may end an access (37 When the history changes).
+    ActingUser:
+      type: object
+      required: [id, external_id, stated_by]
+      description: >-
+        The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso,
+        and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not
+        built yet.
+      properties:
+        id: { type: string, description: The user's kelso id (usr_…). }
+        external_id: { $ref: "#/components/schemas/ManagedExternalId" }
+        stated_by: { type: string, description: The app that stated it (app_…). }
+    ManagedWorkspaceState:
+      type: string
+      enum: [creating, active, suspended, deleting, deleted]
+      description: |
+        creating: users and connect sessions can be made, nothing can be used. active: in use. suspended: nothing can be used,
+        the credentials stay. deleting: the credentials are destroyed or about to be; can be restored within the grace
+        period. deleted: final; only the proof is left. Take an unknown state as not usable. x-kelso-transitions lists the
+        states that may follow each.
+      x-kelso-transitions:
+        creating: [active, deleting]
+        active: [suspended, deleting]
+        suspended: [active, deleting]
+        deleting: [creating, active, suspended, deleted]
+        deleted: []
+    ManagedPolicy:
+      type: object
+      additionalProperties: false
+      description: >-
+        The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left
+        out, and nothing but these four. outward and high_risk count for the app's direct calls; a call with a derived token,
+        an agent's included, never gets more than ask for them.
+      properties:
+        shortcut: { $ref: "#/components/schemas/Shortcut" }
+        read: { $ref: "#/components/schemas/Permission" }
+        write: { $ref: "#/components/schemas/Permission" }
+        outward: { $ref: "#/components/schemas/Permission" }
+        high_risk: { $ref: "#/components/schemas/Permission" }
+    ManagedPolicyView:
+      type: object
+      required: [read, write, outward, high_risk]
+      description: The permissions as set. The ceiling as it is now still counts at every decision, when it is stricter.
+      properties:
+        read: { $ref: "#/components/schemas/Permission" }
+        write: { $ref: "#/components/schemas/Permission" }
+        outward: { $ref: "#/components/schemas/Permission" }
+        high_risk: { $ref: "#/components/schemas/Permission" }
+    ManagedWorkspaceCreate:
+      type: object
+      required: [external_id]
+      additionalProperties: false
+      properties:
+        external_id: { $ref: "#/components/schemas/ManagedExternalId" }
+        policy:
+          allOf: [{ $ref: "#/components/schemas/ManagedPolicy" }]
+          description: What it leaves out, and all of it when absent, is the trusted-writes shortcut's, or the ceiling's where that is stricter.
+    ManagedWorkspace:
+      type: object
+      required: [id, external_id, state, policy, created_at]
+      properties:
+        id: { type: string, pattern: "^wsp_[a-z2-7]{26}$" }
+        external_id: { $ref: "#/components/schemas/ManagedExternalId" }
+        state: { $ref: "#/components/schemas/ManagedWorkspaceState" }
+        policy: { $ref: "#/components/schemas/ManagedPolicyView" }
+        created_at: { $ref: "#/components/schemas/Time" }
+        creation_delayed: { type: boolean, description: "In creating: not ready after 10 minutes; kelso goes on trying. Absent when false." }
+        suspended_by: { type: string, enum: [by_app, by_operator], description: "In suspended. by_operator also when both did." }
+        deleted_by: { type: string, enum: [by_app, by_operator], description: In deleting and deleted. }
+        restorable_until: { $ref: "#/components/schemas/Time", description: "In deleting: the end of the grace period. Absent without one, and once the rows are being removed." }
+        credentials_destroyed_at: { $ref: "#/components/schemas/Time", description: "In deleting and deleted: when the broker had confirmed all destructions. Absent until then." }
+        backup_days: { $ref: "#/components/schemas/BackupDays", description: "With credentials_destroyed_at: copies of the credentials, still encrypted, may be in the operator's backups for this many days after it. Absent when the operator states nothing." }
+        rows_removed_at: { $ref: "#/components/schemas/Time", description: In deleted. }
+        backups_until: { $ref: "#/components/schemas/Time", description: "In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing." }
+    ManagedWorkspaceAnswer:
+      allOf:
+        - $ref: "#/components/schemas/ManagedWorkspace"
+        - type: object
+          required: [history]
+          properties:
+            history: { $ref: "#/components/schemas/HistoryId" }
+    ManagedWorkspacePage:
+      allOf:
+        - $ref: "#/components/schemas/PageInfo"
+        - type: object
+          required: [items, history]
+          properties:
+            items: { type: array, items: { $ref: "#/components/schemas/ManagedWorkspace" } }
+            history: { $ref: "#/components/schemas/HistoryId" }
+    ManagedUser:
+      type: object
+      required: [id, external_id, created_at]
+      properties:
+        id: { type: string, pattern: "^usr_[a-z2-7]{26}$", description: "The user's kelso id; keep it, getManagedOutcome takes it also after the user is removed." }
+        external_id: { $ref: "#/components/schemas/ManagedExternalId" }
+        created_at: { $ref: "#/components/schemas/Time" }
+        disabled: { type: boolean, description: "Nothing can be used in their name until they are enabled again (user_disabled). Absent when false." }
+        removed_at: { $ref: "#/components/schemas/Time", description: Only for a removed user. }
+    ManagedOutcome:
+      allOf:
+        - $ref: "#/components/schemas/IdempotencyOutcome"
+        - type: object
+          required: [history]
+          properties:
+            history: { $ref: "#/components/schemas/HistoryId" }
+    ManagedConnector:
+      type: object
+      required: [connector, name, offered]
+      properties:
+        connector: { type: string }
+        name: { type: string, description: The service's name for people. }
+        offered: { type: boolean }
+        not_offered:
+          type: string
+          enum: [outside_ceiling, turned_off, no_oauth_app, unsupported]
+          description: >-
+            Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on.
+            no_oauth_app, neither the app nor the host has one. unsupported, a broker pool can't serve it yet.
+        oauth_app: { type: string, enum: [own, host], description: "When offered: whose OAuth app the service's page will name." }
+        asks_for: { type: array, items: { type: string }, description: "When offered: what the service will ask the person for, in English words for people." }
+        asks_to_write: { type: boolean, description: "When offered: whether that includes writing." }
+    ConnectSessionCreate:
+      type: object
+      required: [user, connector, return_url, state]
+      additionalProperties: false
+      properties:
+        user: { $ref: "#/components/schemas/ManagedExternalId" }
+        connector: { type: string }
+        return_url: { type: string, format: uri, maxLength: 2048, description: One of the app's registered return addresses, compared exactly; https only. }
+        state: { type: string, minLength: 16, maxLength: 512, pattern: "^[A-Za-z0-9._~-]+$", description: "The product's own random value for this browser, given back in the return address and nowhere else. Not the session's state." }
+        connection:
+          type: string
+          pattern: "^con_[a-z2-7]{26}$"
+          description: >-
+            The connection to sign in to again. Another account then ends the session with other_account. Absent: any
+            account; one this user has connected already is reconnected.
+    ConnectSessionState:
+      type: string
+      enum: [created, started, awaiting_completion, completing, completed, failed, expired, cancelled]
+      description: |
+        created: the link works for 10 minutes. started: the person clicked; the provider's answer is awaited for 10 minutes.
+        awaiting_completion: the code is valid for 5 minutes. completing: accepted; the broker's answer decides. The other four
+        are final and never change. x-kelso-transitions lists the states that may follow each.
+      x-kelso-transitions:
+        created: [started, expired, cancelled]
+        started: [awaiting_completion, failed, expired, cancelled]
+        awaiting_completion: [completing, failed, expired, cancelled]
+        completing: [completed, expired, failed, cancelled]
+        completed: []
+        failed: []
+        expired: []
+        cancelled: []
+    ConnectSession:
+      description: >-
+        A connect session. Each state has a form of its own, and no form but completed names the account, which may be a
+        stranger's until then. Only ConnectSessionNew has the link, and none has the code.
+      oneOf:
+        - $ref: "#/components/schemas/ConnectSessionOpen"
+        - $ref: "#/components/schemas/ConnectSessionCompleting"
+        - $ref: "#/components/schemas/ConnectSessionCompleted"
+        - $ref: "#/components/schemas/ConnectSessionFailed"
+        - $ref: "#/components/schemas/ConnectSessionExpired"
+        - $ref: "#/components/schemas/ConnectSessionCancelled"
+    ConnectSessionFinal:
+      description: A connect session in a final state, which never changes.
+      oneOf:
+        - $ref: "#/components/schemas/ConnectSessionCompleted"
+        - $ref: "#/components/schemas/ConnectSessionFailed"
+        - $ref: "#/components/schemas/ConnectSessionExpired"
+        - $ref: "#/components/schemas/ConnectSessionCancelled"
+    ConnectSessionNew:
+      type: object
+      required: [id, state, user, connector, deadline, url]
+      description: >-
+        The answer that creates a session, and the only one with its link.
+      not:
+        anyOf:
+          - required: [reason]
+          - required: [code]
+          - required: [connection]
+          - required: [reconnected]
+          - required: [account_id]
+          - required: [account_label]
+      properties:
+        id: { type: string, pattern: "^cse_[a-z2-7]{26}$", description: "No secret, and proves nothing." }
+        state: { type: string, enum: [created] }
+        user: { $ref: "#/components/schemas/ManagedExternalId" }
+        connector: { type: string }
+        deadline: { $ref: "#/components/schemas/Time", description: When this state expires. }
+        url: { type: string, format: uri, readOnly: true, description: "The link for the browser. A secret until it is used." }
+    ConnectSessionOpen:
+      type: object
+      required: [id, state, user, connector, deadline]
+      description: >-
+        The person, or the product's completion, is awaited until the deadline.
+      not:
+        anyOf:
+          - required: [url]
+          - required: [reason]
+          - required: [code]
+          - required: [connection]
+          - required: [reconnected]
+          - required: [account_id]
+          - required: [account_label]
+      properties:
+        id: { type: string, pattern: "^cse_[a-z2-7]{26}$", description: "No secret, and proves nothing." }
+        state: { type: string, enum: [created, started, awaiting_completion] }
+        user: { $ref: "#/components/schemas/ManagedExternalId" }
+        connector: { type: string }
+        deadline: { $ref: "#/components/schemas/Time", description: When this state expires. }
+    ConnectSessionCompleting:
+      type: object
+      required: [id, state, user, connector]
+      description: >-
+        Accepted; the broker's answer decides. Read the session until it is final.
+      not:
+        anyOf:
+          - required: [deadline]
+          - required: [url]
+          - required: [reason]
+          - required: [code]
+          - required: [connection]
+          - required: [reconnected]
+          - required: [account_id]
+          - required: [account_label]
+      properties:
+        id: { type: string, pattern: "^cse_[a-z2-7]{26}$", description: "No secret, and proves nothing." }
+        state: { type: string, enum: [completing] }
+        user: { $ref: "#/components/schemas/ManagedExternalId" }
+        connector: { type: string }
+    ConnectSessionCompleted:
+      type: object
+      required: [id, state, user, connector, connection, reconnected]
+      description: >-
+        The account is connected.
+      not:
+        anyOf:
+          - required: [deadline]
+          - required: [url]
+          - required: [reason]
+          - required: [code]
+      properties:
+        id: { type: string, pattern: "^cse_[a-z2-7]{26}$", description: "No secret, and proves nothing." }
+        state: { type: string, enum: [completed] }
+        user: { $ref: "#/components/schemas/ManagedExternalId" }
+        connector: { type: string }
+        connection: { $ref: "#/components/schemas/ConnectedAccount" }
+        reconnected: { type: boolean, description: "The account already belonged to a connection of this user, which kept its id." }
+    ConnectSessionFailed:
+      type: object
+      required: [id, state, user, connector, reason]
+      description: >-
+        Nothing was connected.
+      not:
+        anyOf:
+          - required: [deadline]
+          - required: [url]
+          - required: [code]
+          - required: [connection]
+          - required: [reconnected]
+          - required: [account_id]
+          - required: [account_label]
+      properties:
+        id: { type: string, pattern: "^cse_[a-z2-7]{26}$", description: "No secret, and proves nothing." }
+        state: { type: string, enum: [failed] }
+        user: { $ref: "#/components/schemas/ManagedExternalId" }
+        connector: { type: string }
+        reason:
+          type: string
+          enum: [declined, other_account, already_connected, account_busy, other_person, service_refused, service_unavailable, setup_error, kelso_error]
+          description: |
+            declined, the person said no at the service. other_account, reconnecting, but another account was chosen.
+            already_connected, the account belongs to another user's connection in this workspace; neither is named.
+            account_busy, the account's old credential couldn't be destroyed yet; trying again later can work. other_person,
+            the product completed the session for another user than the one it was made for. service_refused, an administrator
+            must approve first, or the service blocks the app. service_unavailable, the service failed or gave another error.
+            setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of kelso.
+    ConnectSessionExpired:
+      type: object
+      required: [id, state, user, connector]
+      description: >-
+        A deadline passed. Nothing was connected.
+      not:
+        anyOf:
+          - required: [deadline]
+          - required: [url]
+          - required: [reason]
+          - required: [code]
+          - required: [connection]
+          - required: [reconnected]
+          - required: [account_id]
+          - required: [account_label]
+      properties:
+        id: { type: string, pattern: "^cse_[a-z2-7]{26}$", description: "No secret, and proves nothing." }
+        state: { type: string, enum: [expired] }
+        user: { $ref: "#/components/schemas/ManagedExternalId" }
+        connector: { type: string }
+    ConnectSessionCancelled:
+      type: object
+      required: [id, state, user, connector, reason]
+      description: >-
+        Nothing was connected.
+      not:
+        anyOf:
+          - required: [deadline]
+          - required: [url]
+          - required: [code]
+          - required: [connection]
+          - required: [reconnected]
+          - required: [account_id]
+          - required: [account_label]
+      properties:
+        id: { type: string, pattern: "^cse_[a-z2-7]{26}$", description: "No secret, and proves nothing." }
+        state: { type: string, enum: [cancelled] }
+        user: { $ref: "#/components/schemas/ManagedExternalId" }
+        connector: { type: string }
+        reason:
+          type: string
+          enum: [by_person, by_app, superseded, access_ended]
+          description: |
+            by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a later reconnect of the same
+            connection took its place. access_ended, the workspace, the user or the app no longer allows it.
+    ConnectedAccount:
+      type: object
+      required: [id, account_id, account_label, limited]
+      description: Only in completed. Before that nothing names the account, because it may be a stranger's.
+      properties:
+        id: { type: string, pattern: "^con_[a-z2-7]{26}$" }
+        account_id: { type: string, description: "The service's own, stable id of the account." }
+        account_label: { type: string, description: Text from the service; escape it. }
+        limited: { type: boolean, description: "The connection may do less than the ceiling allows, because of a limit that belongs to the account." }
+    BackupDays:
+      type: integer
+      minimum: 0
+      description: How many days the operator keeps a backup, as the operator states it; kelso can't check it. 0, none is kept.
+    ManagedConnection:
+      type: object
+      required: [id, user, connector, state, account_id, account_label, limited, created_at]
+      properties:
+        id: { type: string, pattern: "^con_[a-z2-7]{26}$" }
+        user: { $ref: "#/components/schemas/ManagedExternalId" }
+        connector: { type: string }
+        state:
+          type: string
+          enum: [active, disabled, destruction_pending, destroyed]
+          description: |
+            active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+            destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
+            repeated. destroyed: no key that is still kept opens the credential.
+        health: { $ref: "#/components/schemas/ConnectionState", description: "In active: as on GET /v1/connections. Connect the account again on no_access, sign_in_expired and disconnected." }
+        account_id: { type: string }
+        account_label: { type: string, description: Text from the service; escape it. }
+        limited: { type: boolean }
+        created_at: { $ref: "#/components/schemas/Time" }
+        destroyed_at: { $ref: "#/components/schemas/Time", description: In destroyed. }
+        backup_days: { $ref: "#/components/schemas/BackupDays", description: "In destroyed: a copy of the credential, still encrypted, may be in the operator's backups for this many days after destroyed_at. Absent when the operator states nothing." }
+        provider_revocation: { type: string, enum: [not_attempted], description: "Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does." }
+    ManagingAppKey:
+      type: object
+      required: [kid, set, added_at]
+      properties:
+        kid: { type: string }
+        set: { type: string, enum: [manage, act] }
+        added_at: { $ref: "#/components/schemas/Time" }
+        retired_at: { $ref: "#/components/schemas/Time", description: Absent while the key works. }

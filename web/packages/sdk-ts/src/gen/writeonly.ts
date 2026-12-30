@@ -9,6 +9,7 @@ export const writeOnlyPaths: ReadonlyMap<string, readonly (readonly string[])[]>
   ["POST /v1/invites/lookup", [["token"]]],
   ["POST /v1/invites/register", [["token"]]],
   ["POST /v1/invites/register/options", [["token"]]],
+  ["POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete", [["code"]]],
   ["POST /v1/me/notifications/destinations", [["ntfy","token"],["ntfy","topic"],["telegram","bot_token"],["webhook","secret"],["webhook","url"]]],
   ["PUT /v1/admin/identity-providers/{idp}", [["client_key"],["client_secret"],["events_secret"]]],
   ["PUT /v1/admin/settings/confirmations", [["acknowledged"]]],

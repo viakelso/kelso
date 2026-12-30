@@ -1166,6 +1166,216 @@ func (e ConfirmationHandOffStatusStatus) Valid() bool {
 	}
 }
 
+// Defines values for ConnectSessionCancelledReason.
+const (
+	ConnectSessionCancelledReasonAccessEnded ConnectSessionCancelledReason = "access_ended"
+	ConnectSessionCancelledReasonByApp       ConnectSessionCancelledReason = "by_app"
+	ConnectSessionCancelledReasonByPerson    ConnectSessionCancelledReason = "by_person"
+	ConnectSessionCancelledReasonSuperseded  ConnectSessionCancelledReason = "superseded"
+)
+
+// Valid indicates whether the value is a known member of the ConnectSessionCancelledReason enum.
+func (e ConnectSessionCancelledReason) Valid() bool {
+	switch e {
+	case ConnectSessionCancelledReasonAccessEnded:
+		return true
+	case ConnectSessionCancelledReasonByApp:
+		return true
+	case ConnectSessionCancelledReasonByPerson:
+		return true
+	case ConnectSessionCancelledReasonSuperseded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConnectSessionCancelledState.
+const (
+	ConnectSessionCancelledStateCancelled ConnectSessionCancelledState = "cancelled"
+)
+
+// Valid indicates whether the value is a known member of the ConnectSessionCancelledState enum.
+func (e ConnectSessionCancelledState) Valid() bool {
+	switch e {
+	case ConnectSessionCancelledStateCancelled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConnectSessionCompletedState.
+const (
+	ConnectSessionCompletedStateCompleted ConnectSessionCompletedState = "completed"
+)
+
+// Valid indicates whether the value is a known member of the ConnectSessionCompletedState enum.
+func (e ConnectSessionCompletedState) Valid() bool {
+	switch e {
+	case ConnectSessionCompletedStateCompleted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConnectSessionCompletingState.
+const (
+	ConnectSessionCompletingStateCompleting ConnectSessionCompletingState = "completing"
+)
+
+// Valid indicates whether the value is a known member of the ConnectSessionCompletingState enum.
+func (e ConnectSessionCompletingState) Valid() bool {
+	switch e {
+	case ConnectSessionCompletingStateCompleting:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConnectSessionExpiredState.
+const (
+	ConnectSessionExpiredStateExpired ConnectSessionExpiredState = "expired"
+)
+
+// Valid indicates whether the value is a known member of the ConnectSessionExpiredState enum.
+func (e ConnectSessionExpiredState) Valid() bool {
+	switch e {
+	case ConnectSessionExpiredStateExpired:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConnectSessionFailedReason.
+const (
+	AccountBusy        ConnectSessionFailedReason = "account_busy"
+	AlreadyConnected   ConnectSessionFailedReason = "already_connected"
+	Declined           ConnectSessionFailedReason = "declined"
+	KelsoError         ConnectSessionFailedReason = "kelso_error"
+	OtherAccount       ConnectSessionFailedReason = "other_account"
+	OtherPerson        ConnectSessionFailedReason = "other_person"
+	ServiceRefused     ConnectSessionFailedReason = "service_refused"
+	ServiceUnavailable ConnectSessionFailedReason = "service_unavailable"
+	SetupError         ConnectSessionFailedReason = "setup_error"
+)
+
+// Valid indicates whether the value is a known member of the ConnectSessionFailedReason enum.
+func (e ConnectSessionFailedReason) Valid() bool {
+	switch e {
+	case AccountBusy:
+		return true
+	case AlreadyConnected:
+		return true
+	case Declined:
+		return true
+	case KelsoError:
+		return true
+	case OtherAccount:
+		return true
+	case OtherPerson:
+		return true
+	case ServiceRefused:
+		return true
+	case ServiceUnavailable:
+		return true
+	case SetupError:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConnectSessionFailedState.
+const (
+	ConnectSessionFailedStateFailed ConnectSessionFailedState = "failed"
+)
+
+// Valid indicates whether the value is a known member of the ConnectSessionFailedState enum.
+func (e ConnectSessionFailedState) Valid() bool {
+	switch e {
+	case ConnectSessionFailedStateFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConnectSessionNewState.
+const (
+	ConnectSessionNewStateCreated ConnectSessionNewState = "created"
+)
+
+// Valid indicates whether the value is a known member of the ConnectSessionNewState enum.
+func (e ConnectSessionNewState) Valid() bool {
+	switch e {
+	case ConnectSessionNewStateCreated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConnectSessionOpenState.
+const (
+	ConnectSessionOpenStateAwaitingCompletion ConnectSessionOpenState = "awaiting_completion"
+	ConnectSessionOpenStateCreated            ConnectSessionOpenState = "created"
+	ConnectSessionOpenStateStarted            ConnectSessionOpenState = "started"
+)
+
+// Valid indicates whether the value is a known member of the ConnectSessionOpenState enum.
+func (e ConnectSessionOpenState) Valid() bool {
+	switch e {
+	case ConnectSessionOpenStateAwaitingCompletion:
+		return true
+	case ConnectSessionOpenStateCreated:
+		return true
+	case ConnectSessionOpenStateStarted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConnectSessionState.
+const (
+	ConnectSessionStateAwaitingCompletion ConnectSessionState = "awaiting_completion"
+	ConnectSessionStateCancelled          ConnectSessionState = "cancelled"
+	ConnectSessionStateCompleted          ConnectSessionState = "completed"
+	ConnectSessionStateCompleting         ConnectSessionState = "completing"
+	ConnectSessionStateCreated            ConnectSessionState = "created"
+	ConnectSessionStateExpired            ConnectSessionState = "expired"
+	ConnectSessionStateFailed             ConnectSessionState = "failed"
+	ConnectSessionStateStarted            ConnectSessionState = "started"
+)
+
+// Valid indicates whether the value is a known member of the ConnectSessionState enum.
+func (e ConnectSessionState) Valid() bool {
+	switch e {
+	case ConnectSessionStateAwaitingCompletion:
+		return true
+	case ConnectSessionStateCancelled:
+		return true
+	case ConnectSessionStateCompleted:
+		return true
+	case ConnectSessionStateCompleting:
+		return true
+	case ConnectSessionStateCreated:
+		return true
+	case ConnectSessionStateExpired:
+		return true
+	case ConnectSessionStateFailed:
+		return true
+	case ConnectSessionStateStarted:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConnectionAccountKind.
 const (
 	ConnectionAccountKindBot    ConnectionAccountKind = "bot"
@@ -1819,20 +2029,26 @@ const (
 	ErrorCodeAccountAmbiguous           ErrorCode = "account_ambiguous"
 	ErrorCodeAccountUnknown             ErrorCode = "account_unknown"
 	ErrorCodeActorMismatch              ErrorCode = "actor_mismatch"
+	ErrorCodeAppLimitReached            ErrorCode = "app_limit_reached"
+	ErrorCodeAppStopped                 ErrorCode = "app_stopped"
 	ErrorCodeApprovalClosed             ErrorCode = "approval_closed"
 	ErrorCodeApprovalExpired            ErrorCode = "approval_expired"
+	ErrorCodeAssertionInvalid           ErrorCode = "assertion_invalid"
 	ErrorCodeBrokerRefused              ErrorCode = "broker_refused"
 	ErrorCodeBrokerStoreUnavailable     ErrorCode = "broker_store_unavailable"
 	ErrorCodeBrokerUnavailable          ErrorCode = "broker_unavailable"
 	ErrorCodeBrokerUpgradeNeeded        ErrorCode = "broker_upgrade_needed"
+	ErrorCodeCeilingDenied              ErrorCode = "ceiling_denied"
 	ErrorCodeChangeSetNotAllowed        ErrorCode = "change_set_not_allowed"
 	ErrorCodeChangeSetStale             ErrorCode = "change_set_stale"
+	ErrorCodeCheckUnavailable           ErrorCode = "check_unavailable"
 	ErrorCodeClientApprovalDisabled     ErrorCode = "client_approval_disabled"
 	ErrorCodeClientApprovalRefused      ErrorCode = "client_approval_refused"
 	ErrorCodeClientDecisionInvalid      ErrorCode = "client_decision_invalid"
 	ErrorCodeConfirmationMethodMismatch ErrorCode = "confirmation_method_mismatch"
 	ErrorCodeConfirmationStale          ErrorCode = "confirmation_stale"
 	ErrorCodeConflict                   ErrorCode = "conflict"
+	ErrorCodeConnectCodeInvalid         ErrorCode = "connect_code_invalid"
 	ErrorCodeConnectionPending          ErrorCode = "connection_pending"
 	ErrorCodeConsentRequired            ErrorCode = "consent_required"
 	ErrorCodeCursorInvalid              ErrorCode = "cursor_invalid"
@@ -1900,11 +2116,17 @@ const (
 	ErrorCodeUpstreamError              ErrorCode = "upstream_error"
 	ErrorCodeUpstreamHostsChanged       ErrorCode = "upstream_hosts_changed"
 	ErrorCodeUpstreamUnavailable        ErrorCode = "upstream_unavailable"
+	ErrorCodeUserDisabled               ErrorCode = "user_disabled"
+	ErrorCodeUserUnknown                ErrorCode = "user_unknown"
 	ErrorCodeWatchKindUnknown           ErrorCode = "watch_kind_unknown"
 	ErrorCodeWatchNotAllowed            ErrorCode = "watch_not_allowed"
 	ErrorCodeWithheldByFilter           ErrorCode = "withheld_by_filter"
 	ErrorCodeWithheldExpired            ErrorCode = "withheld_expired"
+	ErrorCodeWorkspaceCreating          ErrorCode = "workspace_creating"
+	ErrorCodeWorkspaceDeleted           ErrorCode = "workspace_deleted"
+	ErrorCodeWorkspaceDeleting          ErrorCode = "workspace_deleting"
 	ErrorCodeWorkspaceMismatch          ErrorCode = "workspace_mismatch"
+	ErrorCodeWorkspaceSuspended         ErrorCode = "workspace_suspended"
 	ErrorCodeWorkspaceUnknown           ErrorCode = "workspace_unknown"
 )
 
@@ -1917,9 +2139,15 @@ func (e ErrorCode) Valid() bool {
 		return true
 	case ErrorCodeActorMismatch:
 		return true
+	case ErrorCodeAppLimitReached:
+		return true
+	case ErrorCodeAppStopped:
+		return true
 	case ErrorCodeApprovalClosed:
 		return true
 	case ErrorCodeApprovalExpired:
+		return true
+	case ErrorCodeAssertionInvalid:
 		return true
 	case ErrorCodeBrokerRefused:
 		return true
@@ -1929,9 +2157,13 @@ func (e ErrorCode) Valid() bool {
 		return true
 	case ErrorCodeBrokerUpgradeNeeded:
 		return true
+	case ErrorCodeCeilingDenied:
+		return true
 	case ErrorCodeChangeSetNotAllowed:
 		return true
 	case ErrorCodeChangeSetStale:
+		return true
+	case ErrorCodeCheckUnavailable:
 		return true
 	case ErrorCodeClientApprovalDisabled:
 		return true
@@ -1944,6 +2176,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeConfirmationStale:
 		return true
 	case ErrorCodeConflict:
+		return true
+	case ErrorCodeConnectCodeInvalid:
 		return true
 	case ErrorCodeConnectionPending:
 		return true
@@ -2079,6 +2313,10 @@ func (e ErrorCode) Valid() bool {
 		return true
 	case ErrorCodeUpstreamUnavailable:
 		return true
+	case ErrorCodeUserDisabled:
+		return true
+	case ErrorCodeUserUnknown:
+		return true
 	case ErrorCodeWatchKindUnknown:
 		return true
 	case ErrorCodeWatchNotAllowed:
@@ -2087,7 +2325,15 @@ func (e ErrorCode) Valid() bool {
 		return true
 	case ErrorCodeWithheldExpired:
 		return true
+	case ErrorCodeWorkspaceCreating:
+		return true
+	case ErrorCodeWorkspaceDeleted:
+		return true
+	case ErrorCodeWorkspaceDeleting:
+		return true
 	case ErrorCodeWorkspaceMismatch:
+		return true
+	case ErrorCodeWorkspaceSuspended:
 		return true
 	case ErrorCodeWorkspaceUnknown:
 		return true
@@ -2477,6 +2723,258 @@ func (e MCPToolPin) Valid() bool {
 	case Pinned:
 		return true
 	case Unpinned:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedConnectionProviderRevocation.
+const (
+	NotAttempted ManagedConnectionProviderRevocation = "not_attempted"
+)
+
+// Valid indicates whether the value is a known member of the ManagedConnectionProviderRevocation enum.
+func (e ManagedConnectionProviderRevocation) Valid() bool {
+	switch e {
+	case NotAttempted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedConnectionState.
+const (
+	ManagedConnectionStateActive             ManagedConnectionState = "active"
+	ManagedConnectionStateDestroyed          ManagedConnectionState = "destroyed"
+	ManagedConnectionStateDestructionPending ManagedConnectionState = "destruction_pending"
+	ManagedConnectionStateDisabled           ManagedConnectionState = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the ManagedConnectionState enum.
+func (e ManagedConnectionState) Valid() bool {
+	switch e {
+	case ManagedConnectionStateActive:
+		return true
+	case ManagedConnectionStateDestroyed:
+		return true
+	case ManagedConnectionStateDestructionPending:
+		return true
+	case ManagedConnectionStateDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedConnectorNotOffered.
+const (
+	NoOauthApp     ManagedConnectorNotOffered = "no_oauth_app"
+	OutsideCeiling ManagedConnectorNotOffered = "outside_ceiling"
+	TurnedOff      ManagedConnectorNotOffered = "turned_off"
+	Unsupported    ManagedConnectorNotOffered = "unsupported"
+)
+
+// Valid indicates whether the value is a known member of the ManagedConnectorNotOffered enum.
+func (e ManagedConnectorNotOffered) Valid() bool {
+	switch e {
+	case NoOauthApp:
+		return true
+	case OutsideCeiling:
+		return true
+	case TurnedOff:
+		return true
+	case Unsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedConnectorOauthApp.
+const (
+	Host ManagedConnectorOauthApp = "host"
+	Own  ManagedConnectorOauthApp = "own"
+)
+
+// Valid indicates whether the value is a known member of the ManagedConnectorOauthApp enum.
+func (e ManagedConnectorOauthApp) Valid() bool {
+	switch e {
+	case Host:
+		return true
+	case Own:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedOutcomeState.
+const (
+	ManagedOutcomeStateDone           ManagedOutcomeState = "done"
+	ManagedOutcomeStateHeld           ManagedOutcomeState = "held"
+	ManagedOutcomeStateInProgress     ManagedOutcomeState = "in_progress"
+	ManagedOutcomeStateUnknownOutcome ManagedOutcomeState = "unknown_outcome"
+)
+
+// Valid indicates whether the value is a known member of the ManagedOutcomeState enum.
+func (e ManagedOutcomeState) Valid() bool {
+	switch e {
+	case ManagedOutcomeStateDone:
+		return true
+	case ManagedOutcomeStateHeld:
+		return true
+	case ManagedOutcomeStateInProgress:
+		return true
+	case ManagedOutcomeStateUnknownOutcome:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedOutcomeStatus.
+const (
+	ManagedOutcomeStatusCancelled ManagedOutcomeStatus = "cancelled"
+	ManagedOutcomeStatusDenied    ManagedOutcomeStatus = "denied"
+	ManagedOutcomeStatusExpired   ManagedOutcomeStatus = "expired"
+	ManagedOutcomeStatusFailed    ManagedOutcomeStatus = "failed"
+	ManagedOutcomeStatusOk        ManagedOutcomeStatus = "ok"
+	ManagedOutcomeStatusToolError ManagedOutcomeStatus = "tool_error"
+)
+
+// Valid indicates whether the value is a known member of the ManagedOutcomeStatus enum.
+func (e ManagedOutcomeStatus) Valid() bool {
+	switch e {
+	case ManagedOutcomeStatusCancelled:
+		return true
+	case ManagedOutcomeStatusDenied:
+		return true
+	case ManagedOutcomeStatusExpired:
+		return true
+	case ManagedOutcomeStatusFailed:
+		return true
+	case ManagedOutcomeStatusOk:
+		return true
+	case ManagedOutcomeStatusToolError:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedWorkspaceDeletedBy.
+const (
+	ManagedWorkspaceDeletedByByApp      ManagedWorkspaceDeletedBy = "by_app"
+	ManagedWorkspaceDeletedByByOperator ManagedWorkspaceDeletedBy = "by_operator"
+)
+
+// Valid indicates whether the value is a known member of the ManagedWorkspaceDeletedBy enum.
+func (e ManagedWorkspaceDeletedBy) Valid() bool {
+	switch e {
+	case ManagedWorkspaceDeletedByByApp:
+		return true
+	case ManagedWorkspaceDeletedByByOperator:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedWorkspaceSuspendedBy.
+const (
+	ManagedWorkspaceSuspendedByByApp      ManagedWorkspaceSuspendedBy = "by_app"
+	ManagedWorkspaceSuspendedByByOperator ManagedWorkspaceSuspendedBy = "by_operator"
+)
+
+// Valid indicates whether the value is a known member of the ManagedWorkspaceSuspendedBy enum.
+func (e ManagedWorkspaceSuspendedBy) Valid() bool {
+	switch e {
+	case ManagedWorkspaceSuspendedByByApp:
+		return true
+	case ManagedWorkspaceSuspendedByByOperator:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedWorkspaceAnswerDeletedBy.
+const (
+	ManagedWorkspaceAnswerDeletedByByApp      ManagedWorkspaceAnswerDeletedBy = "by_app"
+	ManagedWorkspaceAnswerDeletedByByOperator ManagedWorkspaceAnswerDeletedBy = "by_operator"
+)
+
+// Valid indicates whether the value is a known member of the ManagedWorkspaceAnswerDeletedBy enum.
+func (e ManagedWorkspaceAnswerDeletedBy) Valid() bool {
+	switch e {
+	case ManagedWorkspaceAnswerDeletedByByApp:
+		return true
+	case ManagedWorkspaceAnswerDeletedByByOperator:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedWorkspaceAnswerSuspendedBy.
+const (
+	ManagedWorkspaceAnswerSuspendedByByApp      ManagedWorkspaceAnswerSuspendedBy = "by_app"
+	ManagedWorkspaceAnswerSuspendedByByOperator ManagedWorkspaceAnswerSuspendedBy = "by_operator"
+)
+
+// Valid indicates whether the value is a known member of the ManagedWorkspaceAnswerSuspendedBy enum.
+func (e ManagedWorkspaceAnswerSuspendedBy) Valid() bool {
+	switch e {
+	case ManagedWorkspaceAnswerSuspendedByByApp:
+		return true
+	case ManagedWorkspaceAnswerSuspendedByByOperator:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedWorkspaceState.
+const (
+	ManagedWorkspaceStateActive    ManagedWorkspaceState = "active"
+	ManagedWorkspaceStateCreating  ManagedWorkspaceState = "creating"
+	ManagedWorkspaceStateDeleted   ManagedWorkspaceState = "deleted"
+	ManagedWorkspaceStateDeleting  ManagedWorkspaceState = "deleting"
+	ManagedWorkspaceStateSuspended ManagedWorkspaceState = "suspended"
+)
+
+// Valid indicates whether the value is a known member of the ManagedWorkspaceState enum.
+func (e ManagedWorkspaceState) Valid() bool {
+	switch e {
+	case ManagedWorkspaceStateActive:
+		return true
+	case ManagedWorkspaceStateCreating:
+		return true
+	case ManagedWorkspaceStateDeleted:
+		return true
+	case ManagedWorkspaceStateDeleting:
+		return true
+	case ManagedWorkspaceStateSuspended:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagingAppKeySet.
+const (
+	Act    ManagingAppKeySet = "act"
+	Manage ManagingAppKeySet = "manage"
+)
+
+// Valid indicates whether the value is a known member of the ManagingAppKeySet enum.
+func (e ManagingAppKeySet) Valid() bool {
+	switch e {
+	case Act:
+		return true
+	case Manage:
 		return true
 	default:
 		return false
@@ -3841,6 +4339,18 @@ type AckRequest struct {
 	Cursor string `json:"cursor"`
 }
 
+// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
+type ActingUser struct {
+	// ExternalId The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	ExternalId ManagedExternalId `json:"external_id"`
+
+	// Id The user's kelso id (usr_…).
+	Id string `json:"id"`
+
+	// StatedBy The app that stated it (app_…).
+	StatedBy string `json:"stated_by"`
+}
+
 // Agent defines model for Agent.
 type Agent struct {
 	CreatedAt Time   `json:"created_at"`
@@ -4009,11 +4519,13 @@ type Approval struct {
 	CreatedAt Time `json:"created_at"`
 	Critical  bool `json:"critical"`
 	Decisions *[]struct {
-		At      Time                     `json:"at"`
-		By      string                   `json:"by"`
-		Comment *string                  `json:"comment,omitempty"`
-		Level   *Level                   `json:"level,omitempty"`
-		Verdict ApprovalDecisionsVerdict `json:"verdict"`
+		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
+		ActingUser *ActingUser              `json:"acting_user,omitempty"`
+		At         Time                     `json:"at"`
+		By         string                   `json:"by"`
+		Comment    *string                  `json:"comment,omitempty"`
+		Level      *Level                   `json:"level,omitempty"`
+		Verdict    ApprovalDecisionsVerdict `json:"verdict"`
 
 		// ViaApp The client app that decided for the person with a signed decision (35 Client approvals).
 		ViaApp *string `json:"via_app,omitempty"`
@@ -4042,6 +4554,9 @@ type Approval struct {
 	} `json:"preview,omitempty"`
 	Quorum    *int `json:"quorum,omitempty"`
 	Requester struct {
+		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
+		ActingUser *ActingUser `json:"acting_user,omitempty"`
+
 		// App The registered app the request came through (its id), if any (ADR-0031).
 		App   *string  `json:"app,omitempty"`
 		Chain []string `json:"chain"`
@@ -4265,7 +4780,9 @@ type ApprovalWait struct {
 // AuditEntry defines model for AuditEntry.
 type AuditEntry struct {
 	// Commit SHA-256, base64url without padding (43 characters).
-	Commit    Hash        `json:"commit"`
+	Commit Hash `json:"commit"`
+
+	// Entry The logged body. Of what an app did for a user of a managed workspace it holds `acting_user` (ActingUser).
 	Entry     *JSONObject `json:"entry,omitempty"`
 	Inclusion *Proof      `json:"inclusion,omitempty"`
 	Kind      AuditKind   `json:"kind"`
@@ -4374,6 +4891,9 @@ type AuthorizeParams struct {
 	Scope        *string `json:"scope,omitempty"`
 	State        *string `json:"state,omitempty"`
 }
+
+// BackupDays How many days the operator keeps a backup, as the operator states it; kelso can't check it. 0, none is kept.
+type BackupDays = int
 
 // Broker defines model for Broker.
 type Broker struct {
@@ -4586,7 +5106,10 @@ type CallDecisionOutcome string
 type CallResult struct {
 	// Account The account (connection) a call ran on and the rule that chose it.
 	Account *CallAccount `json:"account,omitempty"`
-	Call    string       `json:"call"`
+
+	// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
+	ActingUser *ActingUser `json:"acting_user,omitempty"`
+	Call       string      `json:"call"`
 
 	// Data Projected
 	Data     any          `json:"data,omitempty"`
@@ -5033,6 +5556,193 @@ type ConfirmationSettings struct {
 
 	// MethodChangedAt When the method last changed (absent while it never did); ignored in a PUT.
 	MethodChangedAt *Time `json:"method_changed_at,omitempty"`
+}
+
+// ConnectSession A connect session. Each state has a form of its own, and no form but completed names the account, which may be a stranger's until then. Only ConnectSessionNew has the link, and none has the code.
+type ConnectSession struct {
+	union json.RawMessage
+}
+
+// ConnectSessionCancelled Nothing was connected.
+type ConnectSessionCancelled struct {
+	Connector string `json:"connector"`
+
+	// Id No secret, and proves nothing.
+	Id string `json:"id"`
+
+	// Reason by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a later reconnect of the same
+	// connection took its place. access_ended, the workspace, the user or the app no longer allows it.
+	Reason ConnectSessionCancelledReason `json:"reason"`
+	State  ConnectSessionCancelledState  `json:"state"`
+
+	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	User ManagedExternalId `json:"user"`
+}
+
+// ConnectSessionCancelledReason by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a later reconnect of the same
+// connection took its place. access_ended, the workspace, the user or the app no longer allows it.
+type ConnectSessionCancelledReason string
+
+// ConnectSessionCancelledState defines model for ConnectSessionCancelled.State.
+type ConnectSessionCancelledState string
+
+// ConnectSessionCompleted The account is connected.
+type ConnectSessionCompleted struct {
+	// Connection Only in completed. Before that nothing names the account, because it may be a stranger's.
+	Connection ConnectedAccount `json:"connection"`
+	Connector  string           `json:"connector"`
+
+	// Id No secret, and proves nothing.
+	Id string `json:"id"`
+
+	// Reconnected The account already belonged to a connection of this user, which kept its id.
+	Reconnected bool                         `json:"reconnected"`
+	State       ConnectSessionCompletedState `json:"state"`
+
+	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	User ManagedExternalId `json:"user"`
+}
+
+// ConnectSessionCompletedState defines model for ConnectSessionCompleted.State.
+type ConnectSessionCompletedState string
+
+// ConnectSessionCompleting Accepted; the broker's answer decides. Read the session until it is final.
+type ConnectSessionCompleting struct {
+	Connector string `json:"connector"`
+
+	// Id No secret, and proves nothing.
+	Id    string                        `json:"id"`
+	State ConnectSessionCompletingState `json:"state"`
+
+	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	User ManagedExternalId `json:"user"`
+}
+
+// ConnectSessionCompletingState defines model for ConnectSessionCompleting.State.
+type ConnectSessionCompletingState string
+
+// ConnectSessionCreate defines model for ConnectSessionCreate.
+type ConnectSessionCreate struct {
+	// Connection The connection to sign in to again. Another account then ends the session with other_account. Absent: any account; one this user has connected already is reconnected.
+	Connection *string `json:"connection,omitempty"`
+	Connector  string  `json:"connector"`
+
+	// ReturnUrl One of the app's registered return addresses
+	ReturnUrl string `json:"return_url"`
+
+	// State The product's own random value for this browser, given back in the return address and nowhere else. Not the session's state.
+	State string `json:"state"`
+
+	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	User ManagedExternalId `json:"user"`
+}
+
+// ConnectSessionExpired A deadline passed. Nothing was connected.
+type ConnectSessionExpired struct {
+	Connector string `json:"connector"`
+
+	// Id No secret, and proves nothing.
+	Id    string                     `json:"id"`
+	State ConnectSessionExpiredState `json:"state"`
+
+	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	User ManagedExternalId `json:"user"`
+}
+
+// ConnectSessionExpiredState defines model for ConnectSessionExpired.State.
+type ConnectSessionExpiredState string
+
+// ConnectSessionFailed Nothing was connected.
+type ConnectSessionFailed struct {
+	Connector string `json:"connector"`
+
+	// Id No secret, and proves nothing.
+	Id string `json:"id"`
+
+	// Reason declined, the person said no at the service. other_account, reconnecting, but another account was chosen.
+	// already_connected, the account belongs to another user's connection in this workspace; neither is named.
+	// account_busy, the account's old credential couldn't be destroyed yet; trying again later can work. other_person,
+	// the product completed the session for another user than the one it was made for. service_refused, an administrator
+	// must approve first, or the service blocks the app. service_unavailable, the service failed or gave another error.
+	// setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of kelso.
+	Reason ConnectSessionFailedReason `json:"reason"`
+	State  ConnectSessionFailedState  `json:"state"`
+
+	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	User ManagedExternalId `json:"user"`
+}
+
+// ConnectSessionFailedReason declined, the person said no at the service. other_account, reconnecting, but another account was chosen.
+// already_connected, the account belongs to another user's connection in this workspace; neither is named.
+// account_busy, the account's old credential couldn't be destroyed yet; trying again later can work. other_person,
+// the product completed the session for another user than the one it was made for. service_refused, an administrator
+// must approve first, or the service blocks the app. service_unavailable, the service failed or gave another error.
+// setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of kelso.
+type ConnectSessionFailedReason string
+
+// ConnectSessionFailedState defines model for ConnectSessionFailed.State.
+type ConnectSessionFailedState string
+
+// ConnectSessionFinal A connect session in a final state, which never changes.
+type ConnectSessionFinal struct {
+	union json.RawMessage
+}
+
+// ConnectSessionNew The answer that creates a session, and the only one with its link.
+type ConnectSessionNew struct {
+	Connector string `json:"connector"`
+
+	// Deadline When this state expires.
+	Deadline Time `json:"deadline"`
+
+	// Id No secret, and proves nothing.
+	Id    string                 `json:"id"`
+	State ConnectSessionNewState `json:"state"`
+
+	// Url The link for the browser. A secret until it is used.
+	Url string `json:"url"`
+
+	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	User ManagedExternalId `json:"user"`
+}
+
+// ConnectSessionNewState defines model for ConnectSessionNew.State.
+type ConnectSessionNewState string
+
+// ConnectSessionOpen The person, or the product's completion, is awaited until the deadline.
+type ConnectSessionOpen struct {
+	Connector string `json:"connector"`
+
+	// Deadline When this state expires.
+	Deadline Time `json:"deadline"`
+
+	// Id No secret, and proves nothing.
+	Id    string                  `json:"id"`
+	State ConnectSessionOpenState `json:"state"`
+
+	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	User ManagedExternalId `json:"user"`
+}
+
+// ConnectSessionOpenState defines model for ConnectSessionOpen.State.
+type ConnectSessionOpenState string
+
+// ConnectSessionState created: the link works for 10 minutes. started: the person clicked; the provider's answer is awaited for 10 minutes.
+// awaiting_completion: the code is valid for 5 minutes. completing: accepted; the broker's answer decides. The other four
+// are final and never change. x-kelso-transitions lists the states that may follow each.
+type ConnectSessionState string
+
+// ConnectedAccount Only in completed. Before that nothing names the account, because it may be a stranger's.
+type ConnectedAccount struct {
+	// AccountId The service's own, stable id of the account.
+	AccountId string `json:"account_id"`
+
+	// AccountLabel Text from the service; escape it.
+	AccountLabel string `json:"account_label"`
+	Id           string `json:"id"`
+
+	// Limited The connection may do less than the ceiling allows, because of a limit that belongs to the account.
+	Limited bool `json:"limited"`
 }
 
 // ConnectedApp defines model for ConnectedApp.
@@ -5756,8 +6466,14 @@ type Discovery struct {
 	AuditOrigin        string  `json:"audit_origin"`
 	BuildDigest        *string `json:"build_digest,omitempty"`
 
+	// Features The optional parts this gateway serves in full; read a missing one, and a missing list, as not served. managed_workspaces: the managed operations but those of connect sessions and connectors. connect_sessions: those. user_assertion_v1: the assertion grant. Ignore others.
+	Features *[]string `json:"features,omitempty"`
+
 	// GatewayIdentityPub See WellKnown.
 	GatewayIdentityPub *Bytes `json:"gateway_identity_pub,omitempty"`
+
+	// History Only from a gateway that serves managed_workspaces.
+	History *HistoryId `json:"history,omitempty"`
 
 	// IdentityChain See WellKnown.
 	IdentityChain *[]Bytes `json:"identity_chain,omitempty"`
@@ -5991,6 +6707,9 @@ type HeldMailSelection struct {
 	Uids        []int64 `json:"uids"`
 	Uidvalidity int64   `json:"uidvalidity"`
 }
+
+// HistoryId The database's past this answer was read from. It changes when a backup is restored; two of them can only be equal or different. It decides whether a refusal may end an access (37 When the history changes).
+type HistoryId = string
 
 // IdempotencyOutcome defines model for IdempotencyOutcome.
 type IdempotencyOutcome struct {
@@ -6349,6 +7068,297 @@ type MCPToolList struct {
 	Tools  []MCPTool `json:"tools"`
 }
 
+// ManagedConnection defines model for ManagedConnection.
+type ManagedConnection struct {
+	AccountId string `json:"account_id"`
+
+	// AccountLabel Text from the service; escape it.
+	AccountLabel string `json:"account_label"`
+
+	// BackupDays In destroyed: a copy of the credential, still encrypted, may be in the operator's backups for this many days after destroyed_at. Absent when the operator states nothing.
+	BackupDays *BackupDays `json:"backup_days,omitempty"`
+	Connector  string      `json:"connector"`
+	CreatedAt  Time        `json:"created_at"`
+
+	// DestroyedAt In destroyed.
+	DestroyedAt *Time `json:"destroyed_at,omitempty"`
+
+	// Health In active: as on GET /v1/connections. Connect the account again on no_access, sign_in_expired and disconnected.
+	Health  *ConnectionState `json:"health,omitempty"`
+	Id      string           `json:"id"`
+	Limited bool             `json:"limited"`
+
+	// ProviderRevocation Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
+	ProviderRevocation *ManagedConnectionProviderRevocation `json:"provider_revocation,omitempty"`
+
+	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+	// destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
+	// repeated. destroyed: no key that is still kept opens the credential.
+	State ManagedConnectionState `json:"state"`
+
+	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	User ManagedExternalId `json:"user"`
+}
+
+// ManagedConnectionProviderRevocation Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
+type ManagedConnectionProviderRevocation string
+
+// ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+// destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
+// repeated. destroyed: no key that is still kept opens the credential.
+type ManagedConnectionState string
+
+// ManagedConnector defines model for ManagedConnector.
+type ManagedConnector struct {
+	// AsksFor When offered: what the service will ask the person for, in English words for people.
+	AsksFor *[]string `json:"asks_for,omitempty"`
+
+	// AsksToWrite When offered: whether that includes writing.
+	AsksToWrite *bool  `json:"asks_to_write,omitempty"`
+	Connector   string `json:"connector"`
+
+	// Name The service's name for people.
+	Name string `json:"name"`
+
+	// NotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. unsupported, a broker pool can't serve it yet.
+	NotOffered *ManagedConnectorNotOffered `json:"not_offered,omitempty"`
+
+	// OauthApp When offered: whose OAuth app the service's page will name.
+	OauthApp *ManagedConnectorOauthApp `json:"oauth_app,omitempty"`
+	Offered  bool                      `json:"offered"`
+}
+
+// ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. unsupported, a broker pool can't serve it yet.
+type ManagedConnectorNotOffered string
+
+// ManagedConnectorOauthApp When offered: whose OAuth app the service's page will name.
+type ManagedConnectorOauthApp string
+
+// ManagedExternalId The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+type ManagedExternalId = string
+
+// ManagedOutcome defines model for ManagedOutcome.
+type ManagedOutcome struct {
+	// Approval The approval's id, when the call was held.
+	Approval *string `json:"approval,omitempty"`
+
+	// Call The call's id, when it is known.
+	Call *string `json:"call,omitempty"`
+
+	// Code With status failed: the problem's code.
+	Code *string `json:"code,omitempty"`
+
+	// History The database's past this answer was read from. It changes when a backup is restored; two of them can only be equal or different. It decides whether a refusal may end an access (37 When the history changes).
+	History HistoryId           `json:"history"`
+	State   ManagedOutcomeState `json:"state"`
+
+	// Status With state done. ok and tool_error: the call ran (CallResult.status). failed: it ended with the problem
+	// `code`; a request may have been sent. denied, expired, cancelled: its approval ended so, and nothing
+	// was sent.
+	Status *ManagedOutcomeStatus `json:"status,omitempty"`
+
+	// Subscription The id of the subscription the request created.
+	Subscription *string `json:"subscription,omitempty"`
+
+	// Watch The id of the watch the request created.
+	Watch *string `json:"watch,omitempty"`
+}
+
+// ManagedOutcomeState defines model for ManagedOutcome.State.
+type ManagedOutcomeState string
+
+// ManagedOutcomeStatus With state done. ok and tool_error: the call ran (CallResult.status). failed: it ended with the problem
+// `code`; a request may have been sent. denied, expired, cancelled: its approval ended so, and nothing
+// was sent.
+type ManagedOutcomeStatus string
+
+// ManagedPolicy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. outward and high_risk count for the app's direct calls; a call with a derived token, an agent's included, never gets more than ask for them.
+type ManagedPolicy struct {
+	// HighRisk allow (Allowed), ask (Ask me) or deny (Forbidden).
+	HighRisk *Permission `json:"high_risk,omitempty"`
+
+	// Outward allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Outward *Permission `json:"outward,omitempty"`
+
+	// Read allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Read *Permission `json:"read,omitempty"`
+
+	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+	Shortcut *Shortcut `json:"shortcut,omitempty"`
+
+	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Write *Permission `json:"write,omitempty"`
+}
+
+// ManagedPolicyView The permissions as set. The ceiling as it is now still counts at every decision, when it is stricter.
+type ManagedPolicyView struct {
+	// HighRisk allow (Allowed), ask (Ask me) or deny (Forbidden).
+	HighRisk Permission `json:"high_risk"`
+
+	// Outward allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Outward Permission `json:"outward"`
+
+	// Read allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Read Permission `json:"read"`
+
+	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Write Permission `json:"write"`
+}
+
+// ManagedUser defines model for ManagedUser.
+type ManagedUser struct {
+	CreatedAt Time `json:"created_at"`
+
+	// Disabled Nothing can be used in their name until they are enabled again (user_disabled). Absent when false.
+	Disabled *bool `json:"disabled,omitempty"`
+
+	// ExternalId The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	ExternalId ManagedExternalId `json:"external_id"`
+
+	// Id The user's kelso id; keep it, getManagedOutcome takes it also after the user is removed.
+	Id string `json:"id"`
+
+	// RemovedAt Only for a removed user.
+	RemovedAt *Time `json:"removed_at,omitempty"`
+}
+
+// ManagedWorkspace defines model for ManagedWorkspace.
+type ManagedWorkspace struct {
+	// BackupDays With credentials_destroyed_at: copies of the credentials, still encrypted, may be in the operator's backups for this many days after it. Absent when the operator states nothing.
+	BackupDays *BackupDays `json:"backup_days,omitempty"`
+
+	// BackupsUntil In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing.
+	BackupsUntil *Time `json:"backups_until,omitempty"`
+	CreatedAt    Time  `json:"created_at"`
+
+	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
+	CreationDelayed *bool `json:"creation_delayed,omitempty"`
+
+	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then.
+	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
+
+	// DeletedBy In deleting and deleted.
+	DeletedBy *ManagedWorkspaceDeletedBy `json:"deleted_by,omitempty"`
+
+	// ExternalId The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	ExternalId ManagedExternalId `json:"external_id"`
+	Id         string            `json:"id"`
+
+	// Policy The permissions as set. The ceiling as it is now still counts at every decision, when it is stricter.
+	Policy ManagedPolicyView `json:"policy"`
+
+	// RestorableUntil In deleting: the end of the grace period. Absent without one, and once the rows are being removed.
+	RestorableUntil *Time `json:"restorable_until,omitempty"`
+
+	// RowsRemovedAt In deleted.
+	RowsRemovedAt *Time `json:"rows_removed_at,omitempty"`
+
+	// State creating: users and connect sessions can be made, nothing can be used. active: in use. suspended: nothing can be used,
+	// the credentials stay. deleting: the credentials are destroyed or about to be; can be restored within the grace
+	// period. deleted: final; only the proof is left. Take an unknown state as not usable. x-kelso-transitions lists the
+	// states that may follow each.
+	State ManagedWorkspaceState `json:"state"`
+
+	// SuspendedBy In suspended. by_operator also when both did.
+	SuspendedBy *ManagedWorkspaceSuspendedBy `json:"suspended_by,omitempty"`
+}
+
+// ManagedWorkspaceDeletedBy In deleting and deleted.
+type ManagedWorkspaceDeletedBy string
+
+// ManagedWorkspaceSuspendedBy In suspended. by_operator also when both did.
+type ManagedWorkspaceSuspendedBy string
+
+// ManagedWorkspaceAnswer defines model for ManagedWorkspaceAnswer.
+type ManagedWorkspaceAnswer struct {
+	// BackupDays With credentials_destroyed_at: copies of the credentials, still encrypted, may be in the operator's backups for this many days after it. Absent when the operator states nothing.
+	BackupDays *BackupDays `json:"backup_days,omitempty"`
+
+	// BackupsUntil In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing.
+	BackupsUntil *Time `json:"backups_until,omitempty"`
+	CreatedAt    Time  `json:"created_at"`
+
+	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
+	CreationDelayed *bool `json:"creation_delayed,omitempty"`
+
+	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then.
+	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
+
+	// DeletedBy In deleting and deleted.
+	DeletedBy *ManagedWorkspaceAnswerDeletedBy `json:"deleted_by,omitempty"`
+
+	// ExternalId The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	ExternalId ManagedExternalId `json:"external_id"`
+
+	// History The database's past this answer was read from. It changes when a backup is restored; two of them can only be equal or different. It decides whether a refusal may end an access (37 When the history changes).
+	History HistoryId `json:"history"`
+	Id      string    `json:"id"`
+
+	// Policy The permissions as set. The ceiling as it is now still counts at every decision, when it is stricter.
+	Policy ManagedPolicyView `json:"policy"`
+
+	// RestorableUntil In deleting: the end of the grace period. Absent without one, and once the rows are being removed.
+	RestorableUntil *Time `json:"restorable_until,omitempty"`
+
+	// RowsRemovedAt In deleted.
+	RowsRemovedAt *Time `json:"rows_removed_at,omitempty"`
+
+	// State creating: users and connect sessions can be made, nothing can be used. active: in use. suspended: nothing can be used,
+	// the credentials stay. deleting: the credentials are destroyed or about to be; can be restored within the grace
+	// period. deleted: final; only the proof is left. Take an unknown state as not usable. x-kelso-transitions lists the
+	// states that may follow each.
+	State ManagedWorkspaceState `json:"state"`
+
+	// SuspendedBy In suspended. by_operator also when both did.
+	SuspendedBy *ManagedWorkspaceAnswerSuspendedBy `json:"suspended_by,omitempty"`
+}
+
+// ManagedWorkspaceAnswerDeletedBy In deleting and deleted.
+type ManagedWorkspaceAnswerDeletedBy string
+
+// ManagedWorkspaceAnswerSuspendedBy In suspended. by_operator also when both did.
+type ManagedWorkspaceAnswerSuspendedBy string
+
+// ManagedWorkspaceCreate defines model for ManagedWorkspaceCreate.
+type ManagedWorkspaceCreate struct {
+	// ExternalId The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	ExternalId ManagedExternalId `json:"external_id"`
+
+	// Policy What it leaves out, and all of it when absent, is the trusted-writes shortcut's, or the ceiling's where that is stricter.
+	Policy *ManagedPolicy `json:"policy,omitempty"`
+}
+
+// ManagedWorkspacePage defines model for ManagedWorkspacePage.
+type ManagedWorkspacePage struct {
+	Complete bool `json:"complete"`
+
+	// History The database's past this answer was read from. It changes when a backup is restored; two of them can only be equal or different. It decides whether a refusal may end an access (37 When the history changes).
+	History HistoryId          `json:"history"`
+	Items   []ManagedWorkspace `json:"items"`
+
+	// Next Opaque cursor; absent when complete.
+	Next *string `json:"next,omitempty"`
+}
+
+// ManagedWorkspaceState creating: users and connect sessions can be made, nothing can be used. active: in use. suspended: nothing can be used,
+// the credentials stay. deleting: the credentials are destroyed or about to be; can be restored within the grace
+// period. deleted: final; only the proof is left. Take an unknown state as not usable. x-kelso-transitions lists the
+// states that may follow each.
+type ManagedWorkspaceState string
+
+// ManagingAppKey defines model for ManagingAppKey.
+type ManagingAppKey struct {
+	AddedAt Time   `json:"added_at"`
+	Kid     string `json:"kid"`
+
+	// RetiredAt Absent while the key works.
+	RetiredAt *Time             `json:"retired_at,omitempty"`
+	Set       ManagingAppKeySet `json:"set"`
+}
+
+// ManagingAppKeySet defines model for ManagingAppKey.Set.
+type ManagingAppKeySet string
+
 // Me defines model for Me.
 type Me struct {
 	// Account The person's account (29 Account). It carries no verified address yet.
@@ -6482,8 +7492,22 @@ type NotificationSettingsUpdateDetail string
 
 // OAuthError defines model for OAuthError.
 type OAuthError struct {
+	// CanPass With code: whether the same request may succeed later as it is. Keep the refresh token while it is true.
+	CanPass *bool `json:"can_pass,omitempty"`
+
+	// Code The cause, when it has a stable code of its own beside the standard error (user_disabled, and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it.
+	Code *ErrorCode `json:"code,omitempty"`
+
+	// Detail With code, as in Problem.detail: for assertion_invalid the claim, for ceiling_denied the scope.
+	Detail           *string `json:"detail,omitempty"`
 	Error            string  `json:"error"`
 	ErrorDescription *string `json:"error_description,omitempty"`
+
+	// History With workspace_deleted, workspace_unknown and user_unknown: the history the answer was read from.
+	History *HistoryId `json:"history,omitempty"`
+
+	// RetryAfter Seconds, as in Retry-After.
+	RetryAfter *int `json:"retry_after,omitempty"`
 }
 
 // OAuthFlowStatus defines model for OAuthFlowStatus.
@@ -6978,6 +8002,9 @@ type Problem struct {
 	Approval *string `json:"approval,omitempty"`
 	Call     *string `json:"call,omitempty"`
 
+	// CanPass user_disabled, and the refusals of a managed workspace (37 Refusals): whether the same request may succeed later as it is. Absent where the problem doesn't say.
+	CanPass *bool `json:"can_pass,omitempty"`
+
 	// Choices The candidates of an ambiguity or the allowed alternatives of a refusal. From the gateway, for account_ambiguous, account_unknown, outside_focus and actor_mismatch: the connections of the op's service the token can see that could run the op (visible connections only, so nothing a catalog read wouldn't show). From the CLI, also for its local references, and profile names in ref for profile_ambiguous and profile_not_allowed.
 	Choices *[]Choice `json:"choices,omitempty"`
 
@@ -6995,6 +8022,9 @@ type Problem struct {
 
 	// FitCapS limit_exceeded with poll_budget or poll_budget_shared: the tightest latency cap, in seconds, at which the watch's source would fit the poll budget (create or update the watch with max_latency_s at least this); absent when no cap up to 900 s fits.
 	FitCapS *int `json:"fit_cap_s,omitempty"`
+
+	// History workspace_deleted, workspace_unknown and user_unknown for a managing app, and not_found of getManagedOutcome: the history the answer was read from. Conclude nothing when it is missing there.
+	History *HistoryId `json:"history,omitempty"`
 
 	// Limit limit_exceeded or too_many_pending with setting, the setting's value in force.
 	Limit *int `json:"limit,omitempty"`
@@ -7698,8 +8728,11 @@ type TokenFamilyPage struct {
 
 // TokenForm defines model for TokenForm.
 type TokenForm struct {
-	ActorToken          *string `json:"actor_token,omitempty"`
-	ActorTokenType      *string `json:"actor_token_type,omitempty"`
+	ActorToken     *string `json:"actor_token,omitempty"`
+	ActorTokenType *string `json:"actor_token_type,omitempty"`
+
+	// Assertion The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json). Not built yet.
+	Assertion           *string `json:"assertion,omitempty"`
 	ClientAssertion     *string `json:"client_assertion,omitempty"`
 	ClientAssertionType *string `json:"client_assertion_type,omitempty"`
 	ClientId            *string `json:"client_id,omitempty"`
@@ -7727,8 +8760,11 @@ type TokenForm struct {
 
 // TokenResponse defines model for TokenResponse.
 type TokenResponse struct {
-	AccessToken     string                 `json:"access_token"`
-	ExpiresIn       int                    `json:"expires_in"`
+	AccessToken string `json:"access_token"`
+	ExpiresIn   int    `json:"expires_in"`
+
+	// History Only to a managing app: the history the answer was read from.
+	History         *HistoryId             `json:"history,omitempty"`
 	IssuedTokenType *string                `json:"issued_token_type,omitempty"`
 	KelsoSession    *string                `json:"kelso_session,omitempty"`
 	RefreshToken    *string                `json:"refresh_token,omitempty"`
@@ -8042,6 +9078,9 @@ type AppPath = string
 // ApprovalPath defines model for ApprovalPath.
 type ApprovalPath = string
 
+// ConnectSessionPath defines model for ConnectSessionPath.
+type ConnectSessionPath = string
+
 // ConnectionPath defines model for ConnectionPath.
 type ConnectionPath = string
 
@@ -8077,6 +9116,12 @@ type Limit = int
 
 // LocaleQuery defines model for LocaleQuery.
 type LocaleQuery = string
+
+// ManagedUserPath The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+type ManagedUserPath = ManagedExternalId
+
+// ManagedWorkspacePath defines model for ManagedWorkspacePath.
+type ManagedWorkspacePath = string
 
 // StepUpHeader defines model for StepUpHeader.
 type StepUpHeader = string
@@ -9569,4 +10614,284 @@ func (a PublicKeys) MarshalJSON() ([]byte, error) {
 		}
 	}
 	return runtime.JSONMarshal(object)
+}
+
+// AsConnectSessionOpen returns the union data inside the ConnectSession as a ConnectSessionOpen
+func (t ConnectSession) AsConnectSessionOpen() (ConnectSessionOpen, error) {
+	var body ConnectSessionOpen
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromConnectSessionOpen overwrites any union data inside the ConnectSession as the provided ConnectSessionOpen
+func (t *ConnectSession) FromConnectSessionOpen(v ConnectSessionOpen) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeConnectSessionOpen performs a merge with any union data inside the ConnectSession, using the provided ConnectSessionOpen
+func (t *ConnectSession) MergeConnectSessionOpen(v ConnectSessionOpen) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsConnectSessionCompleting returns the union data inside the ConnectSession as a ConnectSessionCompleting
+func (t ConnectSession) AsConnectSessionCompleting() (ConnectSessionCompleting, error) {
+	var body ConnectSessionCompleting
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromConnectSessionCompleting overwrites any union data inside the ConnectSession as the provided ConnectSessionCompleting
+func (t *ConnectSession) FromConnectSessionCompleting(v ConnectSessionCompleting) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeConnectSessionCompleting performs a merge with any union data inside the ConnectSession, using the provided ConnectSessionCompleting
+func (t *ConnectSession) MergeConnectSessionCompleting(v ConnectSessionCompleting) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsConnectSessionCompleted returns the union data inside the ConnectSession as a ConnectSessionCompleted
+func (t ConnectSession) AsConnectSessionCompleted() (ConnectSessionCompleted, error) {
+	var body ConnectSessionCompleted
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromConnectSessionCompleted overwrites any union data inside the ConnectSession as the provided ConnectSessionCompleted
+func (t *ConnectSession) FromConnectSessionCompleted(v ConnectSessionCompleted) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeConnectSessionCompleted performs a merge with any union data inside the ConnectSession, using the provided ConnectSessionCompleted
+func (t *ConnectSession) MergeConnectSessionCompleted(v ConnectSessionCompleted) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsConnectSessionFailed returns the union data inside the ConnectSession as a ConnectSessionFailed
+func (t ConnectSession) AsConnectSessionFailed() (ConnectSessionFailed, error) {
+	var body ConnectSessionFailed
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromConnectSessionFailed overwrites any union data inside the ConnectSession as the provided ConnectSessionFailed
+func (t *ConnectSession) FromConnectSessionFailed(v ConnectSessionFailed) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeConnectSessionFailed performs a merge with any union data inside the ConnectSession, using the provided ConnectSessionFailed
+func (t *ConnectSession) MergeConnectSessionFailed(v ConnectSessionFailed) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsConnectSessionExpired returns the union data inside the ConnectSession as a ConnectSessionExpired
+func (t ConnectSession) AsConnectSessionExpired() (ConnectSessionExpired, error) {
+	var body ConnectSessionExpired
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromConnectSessionExpired overwrites any union data inside the ConnectSession as the provided ConnectSessionExpired
+func (t *ConnectSession) FromConnectSessionExpired(v ConnectSessionExpired) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeConnectSessionExpired performs a merge with any union data inside the ConnectSession, using the provided ConnectSessionExpired
+func (t *ConnectSession) MergeConnectSessionExpired(v ConnectSessionExpired) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsConnectSessionCancelled returns the union data inside the ConnectSession as a ConnectSessionCancelled
+func (t ConnectSession) AsConnectSessionCancelled() (ConnectSessionCancelled, error) {
+	var body ConnectSessionCancelled
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromConnectSessionCancelled overwrites any union data inside the ConnectSession as the provided ConnectSessionCancelled
+func (t *ConnectSession) FromConnectSessionCancelled(v ConnectSessionCancelled) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeConnectSessionCancelled performs a merge with any union data inside the ConnectSession, using the provided ConnectSessionCancelled
+func (t *ConnectSession) MergeConnectSessionCancelled(v ConnectSessionCancelled) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t ConnectSession) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *ConnectSession) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
+// AsConnectSessionCompleted returns the union data inside the ConnectSessionFinal as a ConnectSessionCompleted
+func (t ConnectSessionFinal) AsConnectSessionCompleted() (ConnectSessionCompleted, error) {
+	var body ConnectSessionCompleted
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromConnectSessionCompleted overwrites any union data inside the ConnectSessionFinal as the provided ConnectSessionCompleted
+func (t *ConnectSessionFinal) FromConnectSessionCompleted(v ConnectSessionCompleted) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeConnectSessionCompleted performs a merge with any union data inside the ConnectSessionFinal, using the provided ConnectSessionCompleted
+func (t *ConnectSessionFinal) MergeConnectSessionCompleted(v ConnectSessionCompleted) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsConnectSessionFailed returns the union data inside the ConnectSessionFinal as a ConnectSessionFailed
+func (t ConnectSessionFinal) AsConnectSessionFailed() (ConnectSessionFailed, error) {
+	var body ConnectSessionFailed
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromConnectSessionFailed overwrites any union data inside the ConnectSessionFinal as the provided ConnectSessionFailed
+func (t *ConnectSessionFinal) FromConnectSessionFailed(v ConnectSessionFailed) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeConnectSessionFailed performs a merge with any union data inside the ConnectSessionFinal, using the provided ConnectSessionFailed
+func (t *ConnectSessionFinal) MergeConnectSessionFailed(v ConnectSessionFailed) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsConnectSessionExpired returns the union data inside the ConnectSessionFinal as a ConnectSessionExpired
+func (t ConnectSessionFinal) AsConnectSessionExpired() (ConnectSessionExpired, error) {
+	var body ConnectSessionExpired
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromConnectSessionExpired overwrites any union data inside the ConnectSessionFinal as the provided ConnectSessionExpired
+func (t *ConnectSessionFinal) FromConnectSessionExpired(v ConnectSessionExpired) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeConnectSessionExpired performs a merge with any union data inside the ConnectSessionFinal, using the provided ConnectSessionExpired
+func (t *ConnectSessionFinal) MergeConnectSessionExpired(v ConnectSessionExpired) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsConnectSessionCancelled returns the union data inside the ConnectSessionFinal as a ConnectSessionCancelled
+func (t ConnectSessionFinal) AsConnectSessionCancelled() (ConnectSessionCancelled, error) {
+	var body ConnectSessionCancelled
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromConnectSessionCancelled overwrites any union data inside the ConnectSessionFinal as the provided ConnectSessionCancelled
+func (t *ConnectSessionFinal) FromConnectSessionCancelled(v ConnectSessionCancelled) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeConnectSessionCancelled performs a merge with any union data inside the ConnectSessionFinal, using the provided ConnectSessionCancelled
+func (t *ConnectSessionFinal) MergeConnectSessionCancelled(v ConnectSessionCancelled) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t ConnectSessionFinal) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *ConnectSessionFinal) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
 }

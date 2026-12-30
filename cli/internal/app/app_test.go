@@ -467,10 +467,11 @@ func approval(id, summary string) *gen.Approval {
 		Tier: gen.ApprovalTierOp, Effects: []string{"write"}, Summary: summary, Status: gen.ApprovalStatusPending,
 		CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour), CanDecide: &yes, CanDecideWithPasskey: &yes,
 		Requester: struct {
-			App   *string  `json:"app,omitempty"`
-			Chain []string `json:"chain"`
-			Leaf  string   `json:"leaf"`
-			Root  string   `json:"root"`
+			ActingUser *gen.ActingUser `json:"acting_user,omitempty"`
+			App        *string         `json:"app,omitempty"`
+			Chain      []string        `json:"chain"`
+			Leaf       string          `json:"leaf"`
+			Root       string          `json:"root"`
 		}{Chain: []string{"usr_a", "agt_b"}, Leaf: "agt_b", Root: "usr_a"},
 	}
 }

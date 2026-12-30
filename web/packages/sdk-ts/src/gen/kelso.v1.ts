@@ -91,6 +91,14 @@ export interface paths {
         /**
          * Token endpoint (device_code, token-exchange, refresh_token, authorization_code, client_credentials).
          * @description DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
+         *
+         *     Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
+         *     grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+         *     managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
+         *     need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+         *     assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
+         *     `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
+         *     such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
          */
         post: operations["oauthToken"];
         delete?: never;
@@ -3620,6 +3628,400 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/managed-workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The app's workspaces, or the one of a customer.
+         * @description Oldest first, in every state, deleted ones included. With external_id at most one of the answers isn't deleted.
+         *     An empty list is no refusal and ends no access.
+         */
+        get: operations["listManagedWorkspaces"];
+        put?: never;
+        /**
+         * Create a workspace for one customer of the app.
+         * @description `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+         *     with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+         *     included. Once it is deleted, the id is free and a new workspace gets a new kelso id.
+         *
+         *     The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+         *     A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+         */
+        post: operations["createManagedWorkspace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/managed-workspaces/connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The connectors the app can offer, with whose OAuth app, and what each service will ask the person for. */
+        get: operations["listManagedConnectors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/managed-workspaces/{ws}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        /** One workspace, in every state; after its deletion, the proof of it. */
+        get: operations["getManagedWorkspace"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a workspace and destroy its credentials.
+         * @description In every state. All credentials are ordered destroyed at once; the rows follow after the grace period of 7 days,
+         *     in which the workspace can be restored without its credentials. A repeat carries the order out again, also after
+         *     it was confirmed, and never starts a new grace period; with grace none it ends a running one. Take the outcomes of
+         *     what was sent before (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
+         */
+        delete: operations["deleteManagedWorkspace"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a workspace's policy.
+         * @description In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+         *     last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+         */
+        patch: operations["updateManagedWorkspace"];
+        trace?: never;
+    };
+    "/v1/managed-workspaces/{ws}/suspend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suspend an active workspace; its credentials stay.
+         * @description Ends the use of the workspace at once, and cancels its open approvals and connect sessions. A repeat changes
+         *     nothing. Never counted against an hourly limit.
+         */
+        post: operations["suspendManagedWorkspace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/managed-workspaces/{ws}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a workspace the app suspended.
+         * @description While the operator's own suspension stands, the answer is workspace_suspended with detail by_operator. On an active
+         *     workspace it changes nothing.
+         */
+        post: operations["resumeManagedWorkspace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/managed-workspaces/{ws}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take back the app's own deletion within its grace period.
+         * @description The workspace returns to the state it had before, without its credentials: every account has to be connected again.
+         *     A deletion by the operator is refused with workspace_deleting, detail by_operator. On a workspace that isn't in
+         *     deletion it changes nothing.
+         */
+        post: operations["restoreManagedWorkspace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/managed-workspaces/{ws}/users/{external_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+                /** @description The product's own id for the user, percent-encoded. */
+                external_id: components["parameters"]["ManagedUserPath"];
+            };
+            cookie?: never;
+        };
+        /** A user of the workspace, a disabled one too; user_unknown when there is none under this id. */
+        get: operations["getManagedUser"];
+        /**
+         * Add a user, or read the one with this id. No body.
+         * @description In creating, active and suspended. An id that belonged to a removed user makes a new one with a new kelso id.
+         */
+        put: operations["putManagedUser"];
+        post?: never;
+        /**
+         * Remove a user and destroy the credentials of their connections.
+         * @description Their access ends at once; the connections go through the states of ManagedConnection.state. When there is no user
+         *     under this id any more, but one was removed, the answer is the one removed last, and the destruction is carried out again.
+         *     user_unknown when there never was one. Counts for the hourly limit of destructions.
+         */
+        delete: operations["deleteManagedUser"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/managed-workspaces/{ws}/outcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What became of a request the app sent for a user, by its Idempotency-Key.
+         * @description As getIdempotencyKey, for the keys of requests with the user's own token (not an agent's), and with the token of
+         *     the manage key. It works in active, suspended and deleting, until the rows are removed, and for a user removed
+         *     since. Never content.
+         *
+         *     not_found: never used, freed because nothing was sent, or past the retention; also for a `user` the workspace never
+         *     had. It carries `history` too. It is no proof that nothing was sent when a stop or a restore lies between.
+         */
+        get: operations["getManagedOutcome"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/managed-workspaces/{ws}/connect-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start connecting, or reconnecting, one account of a user.
+         * @description In creating and active. Create it only for the user signed in to the product, and send that user's browser to `url`
+         *     at once (37 What each side must do).
+         *
+         *     A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
+         *     registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
+         *     is given once, so a lost answer means a new session.
+         *
+         *     What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
+         *     given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
+         *     why it ended, nor the account, the service or the user: those are read from the session, with the app's token. A
+         *     browser without the session's cookie isn't sent back at all: a used or expired link, and a callback in another
+         *     browser, end on a page of kelso's own and change nothing. The three prove nothing about who is there: compare
+         *     `state` with the one kept in this browser's own session before anything else, and complete for the user signed in.
+         */
+        post: operations["createConnectSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/managed-workspaces/{ws}/connect-sessions/{session}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+                session: components["parameters"]["ConnectSessionPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A connect session; it never gives the code.
+         * @description A final state is readable for 7 days, or until the workspace's rows are removed; then not_found.
+         */
+        get: operations["getConnectSession"];
+        put?: never;
+        post?: never;
+        /**
+         * Cancel a connect session.
+         * @description A final state stays as it is. A session that is completing may still end completed: the broker decides which came
+         *     first, and the answer is 202 until it has.
+         */
+        delete: operations["cancelConnectSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/managed-workspaces/{ws}/connect-sessions/{session}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+                session: components["parameters"]["ConnectSessionPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish a connect session for the user signed in to the product.
+         * @description Call it from the handler of return_url. `user` comes from the product's own signed-in session, never from the URL,
+         *     a form or this session: this check is what stops an account from being connected for a stranger.
+         *
+         *     The first call with the right code in awaiting_completion is accepted and fixes the code and the user. For another
+         *     user than the session's it ends the session failed with other_person (200). A repeat of the accepted call, and the
+         *     right code with the session's user after the session expired or was cancelled, answer with the session as it is now
+         *     and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
+         */
+        post: operations["completeConnectSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/managed-workspaces/{ws}/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The workspace's connections, the ones being destroyed and destroyed included.
+         * @description Until the workspace's rows are removed. An account of a session that isn't completed is never listed.
+         */
+        get: operations["listManagedConnections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/managed-workspaces/{ws}/connections/{connection}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+                connection: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect an account and destroy its credential.
+         * @description Every use is refused at once. A repeat carries the order out again, also after it was confirmed. kelso doesn't revoke
+         *     the token at the service (provider_revocation). Counts for the hourly limit of destructions.
+         */
+        delete: operations["deleteManagedConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/managing-app/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The app's own keys, both sets. */
+        get: operations["listManagingAppKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/managing-app/keys/{kid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kid: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Retire one of the app's keys for good; only the operator adds keys.
+         * @description Ends every token issued with the key and every token derived from those, the calling one included if it is the key's.
+         *     Also the last key of a set can be retired. A repeat changes nothing; an unknown kid is not_found.
+         */
+        delete: operations["retireManagingAppKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3642,7 +4044,7 @@ export interface components {
          * @description Stable error code; the registry is api/problem.
          * @enum {string}
          */
-        ErrorCode: "invalid_input" | "unauthenticated" | "invalid_dpop" | "insufficient_scope" | "level_required" | "policy_denied" | "floor_denied" | "taint_denied" | "source_forbidden" | "not_found" | "definition_changed" | "unclassified" | "conflict" | "cursor_invalid" | "masking_required" | "too_many_pending" | "rate_limited" | "broker_unavailable" | "broker_store_unavailable" | "broker_refused" | "unknown_outcome" | "upstream_error" | "transient" | "step_up_required" | "connection_pending" | "broker_upgrade_needed" | "oauth_state_unknown" | "target_unresolved" | "withheld_by_filter" | "unknown_pseudonym" | "no_eligible_approver" | "approval_expired" | "approval_closed" | "session_inherit_required" | "tls_binding_missing" | "internal" | "watch_not_allowed" | "watch_kind_unknown" | "limit_exceeded" | "subscription_gone" | "invalid_client" | "consent_required" | "withheld_expired" | "taint_source_unknown" | "file_type_refused" | "file_too_large" | "file_handle_gone" | "file_external" | "file_too_large_for_mcp" | "file_policy_changed" | "file_changed" | "file_not_in_target" | "upload_unsupported" | "digest_missing" | "file_refused" | "profile_ambiguous" | "profile_not_allowed" | "folder_ambiguous" | "account_ambiguous" | "account_unknown" | "outside_focus" | "reauth_required" | "session_required" | "session_ended" | "not_groupable" | "actor_mismatch" | "person_token_shared" | "confirmation_method_mismatch" | "upstream_unavailable" | "upstream_auth_failed" | "confirmation_stale" | "step_up_denied" | "change_set_stale" | "change_set_not_allowed" | "invite_invalid" | "last_owner" | "floor_passkey_required" | "password_only_provider" | "not_a_member" | "personal_connection" | "upstream_hosts_changed" | "host_only" | "provider_secret_missing" | "workspace_mismatch" | "workspace_unknown" | "membership_inconsistent" | "not_implemented" | "client_approval_disabled" | "client_decision_invalid" | "client_approval_refused";
+        ErrorCode: "invalid_input" | "unauthenticated" | "invalid_dpop" | "insufficient_scope" | "level_required" | "policy_denied" | "floor_denied" | "taint_denied" | "source_forbidden" | "not_found" | "definition_changed" | "unclassified" | "conflict" | "cursor_invalid" | "masking_required" | "too_many_pending" | "rate_limited" | "broker_unavailable" | "broker_store_unavailable" | "broker_refused" | "unknown_outcome" | "upstream_error" | "transient" | "step_up_required" | "connection_pending" | "broker_upgrade_needed" | "oauth_state_unknown" | "target_unresolved" | "withheld_by_filter" | "unknown_pseudonym" | "no_eligible_approver" | "approval_expired" | "approval_closed" | "session_inherit_required" | "tls_binding_missing" | "internal" | "watch_not_allowed" | "watch_kind_unknown" | "limit_exceeded" | "subscription_gone" | "invalid_client" | "consent_required" | "withheld_expired" | "taint_source_unknown" | "file_type_refused" | "file_too_large" | "file_handle_gone" | "file_external" | "file_too_large_for_mcp" | "file_policy_changed" | "file_changed" | "file_not_in_target" | "upload_unsupported" | "digest_missing" | "file_refused" | "profile_ambiguous" | "profile_not_allowed" | "folder_ambiguous" | "account_ambiguous" | "account_unknown" | "outside_focus" | "reauth_required" | "session_required" | "session_ended" | "not_groupable" | "actor_mismatch" | "person_token_shared" | "confirmation_method_mismatch" | "upstream_unavailable" | "upstream_auth_failed" | "confirmation_stale" | "step_up_denied" | "change_set_stale" | "change_set_not_allowed" | "invite_invalid" | "last_owner" | "floor_passkey_required" | "password_only_provider" | "not_a_member" | "personal_connection" | "upstream_hosts_changed" | "host_only" | "provider_secret_missing" | "workspace_mismatch" | "workspace_unknown" | "membership_inconsistent" | "user_disabled" | "not_implemented" | "client_approval_disabled" | "client_decision_invalid" | "client_approval_refused" | "assertion_invalid" | "app_stopped" | "workspace_creating" | "workspace_suspended" | "workspace_deleting" | "workspace_deleted" | "user_unknown" | "ceiling_denied" | "app_limit_reached" | "check_unavailable" | "connect_code_invalid";
         Problem: {
             /** @description https://viakelso.com/errors/<code> */
             type: string;
@@ -3657,6 +4059,10 @@ export interface components {
             refusal?: string;
             /** @description Seconds. */
             retry_after?: number | null;
+            /** @description user_disabled, and the refusals of a managed workspace (37 Refusals): whether the same request may succeed later as it is. Absent where the problem doesn't say. */
+            can_pass?: boolean;
+            /** @description workspace_deleted, workspace_unknown and user_unknown for a managing app, and not_found of getManagedOutcome: the history the answer was read from. Conclude nothing when it is missing there. */
+            history?: components["schemas"]["HistoryId"];
             /** @description limit_exceeded with poll_budget or poll_budget_shared: the tightest latency cap, in seconds, at which the watch's source would fit the poll budget (create or update the watch with max_latency_s at least this); absent when no cap up to 900 s fits. */
             fit_cap_s?: number;
             /** @description limit_exceeded or too_many_pending at a limit a workspace setting holds: the setting (watches_per_principal, watches_per_workspace, subscriptions_per_principal, subscriptions_per_workspace or pending_approvals_per_principal), which an admin may raise (WorkspaceSettings.limits). Absent for a limit of the gateway's own. */
@@ -3717,6 +4123,16 @@ export interface components {
         OAuthError: {
             error: string;
             error_description?: string;
+            /** @description The cause, when it has a stable code of its own beside the standard error (user_disabled, and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it. */
+            code?: components["schemas"]["ErrorCode"];
+            /** @description With code, as in Problem.detail: for assertion_invalid the claim, for ceiling_denied the scope. */
+            detail?: string;
+            /** @description With code: whether the same request may succeed later as it is. Keep the refresh token while it is true. */
+            can_pass?: boolean;
+            /** @description With workspace_deleted, workspace_unknown and user_unknown: the history the answer was read from. */
+            history?: components["schemas"]["HistoryId"];
+            /** @description Seconds, as in Retry-After. */
+            retry_after?: number;
         };
         Discovery: {
             version: string;
@@ -3725,6 +4141,10 @@ export interface components {
             mcp_revision: string;
             audit_origin: string;
             issuer?: string;
+            /** @description The optional parts this gateway serves in full; read a missing one, and a missing list, as not served. managed_workspaces: the managed operations but those of connect sessions and connectors. connect_sessions: those. user_assertion_v1: the assertion grant. Ignore others. */
+            features?: string[];
+            /** @description Only from a gateway that serves managed_workspaces. */
+            history?: components["schemas"]["HistoryId"];
             public_keys?: components["schemas"]["PublicKeys"];
             /** @description See WellKnown. */
             gateway_identity_pub?: components["schemas"]["Bytes"];
@@ -3808,6 +4228,8 @@ export interface components {
             scope?: string;
             client_assertion?: string;
             client_assertion_type?: string;
+            /** @description The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json). Not built yet. */
+            assertion?: string;
             /** @description JSON constraints (connections */
             kelso_constraints?: string;
             /** @description "new", a ws_ id to join within the lineage, or (scope agents:mint) "child": a child of the actor's family session, tainted by kelso_taint_from and the app's mint_taint_floor. */
@@ -3825,6 +4247,8 @@ export interface components {
             scope?: string;
             issued_token_type?: string;
             kelso_session?: string;
+            /** @description Only to a managing app: the history the answer was read from. */
+            history?: components["schemas"]["HistoryId"];
         };
         DeviceAuthorization: {
             user_code: string;
@@ -4852,6 +5276,7 @@ export interface components {
             screening?: components["schemas"]["Screening"];
             decision: components["schemas"]["CallDecision"];
             account?: components["schemas"]["CallAccount"];
+            acting_user?: components["schemas"]["ActingUser"];
         };
         IdempotencyOutcome: {
             /** @enum {string} */
@@ -5003,6 +5428,7 @@ export interface components {
                 chain: string[];
                 /** @description The registered app the request came through (its id), if any (ADR-0031). */
                 app?: string;
+                acting_user?: components["schemas"]["ActingUser"];
             };
             session?: string;
             /** @description The connection the call is on; empty for a change held for the workspace itself (the two-person rule). */
@@ -5049,6 +5475,7 @@ export interface components {
                 at: components["schemas"]["Time"];
                 /** @description The client app that decided for the person with a signed decision (35 Client approvals). */
                 via_app?: string;
+                acting_user?: components["schemas"]["ActingUser"];
             }[];
             can_decide?: boolean;
             /** @description The caller's user may decide this approval now on kelso's approval page with a passkey. It is can_decide for a caller that decides itself, and also true for the user's own client whose token can't decide (the CLI's device login): `kelso approvals approve` opens the page for it. */
@@ -5934,6 +6361,7 @@ export interface components {
             seq: number;
             kind: components["schemas"]["AuditKind"];
             time: components["schemas"]["Time"];
+            /** @description The logged body. Of what an app did for a user of a managed workspace it holds `acting_user` (ActingUser). */
             entry?: components["schemas"]["JSONObject"];
             salt?: components["schemas"]["Bytes"];
             commit: components["schemas"]["Hash"];
@@ -6702,6 +7130,278 @@ export interface components {
             rules?: components["schemas"]["JSONObject"][];
             readonly etag?: string;
         };
+        /** @description The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is. */
+        ManagedExternalId: string;
+        /** @description The database's past this answer was read from. It changes when a backup is restored; two of them can only be equal or different. It decides whether a refusal may end an access (37 When the history changes). */
+        HistoryId: string;
+        /** @description The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet. */
+        ActingUser: {
+            /** @description The user's kelso id (usr_…). */
+            id: string;
+            external_id: components["schemas"]["ManagedExternalId"];
+            /** @description The app that stated it (app_…). */
+            stated_by: string;
+        };
+        /**
+         * @description creating: users and connect sessions can be made, nothing can be used. active: in use. suspended: nothing can be used,
+         *     the credentials stay. deleting: the credentials are destroyed or about to be; can be restored within the grace
+         *     period. deleted: final; only the proof is left. Take an unknown state as not usable. x-kelso-transitions lists the
+         *     states that may follow each.
+         * @enum {string}
+         */
+        ManagedWorkspaceState: "creating" | "active" | "suspended" | "deleting" | "deleted";
+        /** @description The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. outward and high_risk count for the app's direct calls; a call with a derived token, an agent's included, never gets more than ask for them. */
+        ManagedPolicy: {
+            shortcut?: components["schemas"]["Shortcut"];
+            read?: components["schemas"]["Permission"];
+            write?: components["schemas"]["Permission"];
+            outward?: components["schemas"]["Permission"];
+            high_risk?: components["schemas"]["Permission"];
+        };
+        /** @description The permissions as set. The ceiling as it is now still counts at every decision, when it is stricter. */
+        ManagedPolicyView: {
+            read: components["schemas"]["Permission"];
+            write: components["schemas"]["Permission"];
+            outward: components["schemas"]["Permission"];
+            high_risk: components["schemas"]["Permission"];
+        };
+        ManagedWorkspaceCreate: {
+            external_id: components["schemas"]["ManagedExternalId"];
+            /** @description What it leaves out, and all of it when absent, is the trusted-writes shortcut's, or the ceiling's where that is stricter. */
+            policy?: components["schemas"]["ManagedPolicy"];
+        };
+        ManagedWorkspace: {
+            id: string;
+            external_id: components["schemas"]["ManagedExternalId"];
+            state: components["schemas"]["ManagedWorkspaceState"];
+            policy: components["schemas"]["ManagedPolicyView"];
+            created_at: components["schemas"]["Time"];
+            /** @description In creating: not ready after 10 minutes; kelso goes on trying. Absent when false. */
+            creation_delayed?: boolean;
+            /**
+             * @description In suspended. by_operator also when both did.
+             * @enum {string}
+             */
+            suspended_by?: "by_app" | "by_operator";
+            /**
+             * @description In deleting and deleted.
+             * @enum {string}
+             */
+            deleted_by?: "by_app" | "by_operator";
+            /** @description In deleting: the end of the grace period. Absent without one, and once the rows are being removed. */
+            restorable_until?: components["schemas"]["Time"];
+            /** @description In deleting and deleted: when the broker had confirmed all destructions. Absent until then. */
+            credentials_destroyed_at?: components["schemas"]["Time"];
+            /** @description With credentials_destroyed_at: copies of the credentials, still encrypted, may be in the operator's backups for this many days after it. Absent when the operator states nothing. */
+            backup_days?: components["schemas"]["BackupDays"];
+            /** @description In deleted. */
+            rows_removed_at?: components["schemas"]["Time"];
+            /** @description In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing. */
+            backups_until?: components["schemas"]["Time"];
+        };
+        ManagedWorkspaceAnswer: components["schemas"]["ManagedWorkspace"] & {
+            history: components["schemas"]["HistoryId"];
+        };
+        ManagedWorkspacePage: components["schemas"]["PageInfo"] & {
+            items: components["schemas"]["ManagedWorkspace"][];
+            history: components["schemas"]["HistoryId"];
+        };
+        ManagedUser: {
+            /** @description The user's kelso id; keep it, getManagedOutcome takes it also after the user is removed. */
+            id: string;
+            external_id: components["schemas"]["ManagedExternalId"];
+            created_at: components["schemas"]["Time"];
+            /** @description Nothing can be used in their name until they are enabled again (user_disabled). Absent when false. */
+            disabled?: boolean;
+            /** @description Only for a removed user. */
+            removed_at?: components["schemas"]["Time"];
+        };
+        ManagedOutcome: components["schemas"]["IdempotencyOutcome"] & {
+            history: components["schemas"]["HistoryId"];
+        };
+        ManagedConnector: {
+            connector: string;
+            /** @description The service's name for people. */
+            name: string;
+            offered: boolean;
+            /**
+             * @description Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. unsupported, a broker pool can't serve it yet.
+             * @enum {string}
+             */
+            not_offered?: "outside_ceiling" | "turned_off" | "no_oauth_app" | "unsupported";
+            /**
+             * @description When offered: whose OAuth app the service's page will name.
+             * @enum {string}
+             */
+            oauth_app?: "own" | "host";
+            /** @description When offered: what the service will ask the person for, in English words for people. */
+            asks_for?: string[];
+            /** @description When offered: whether that includes writing. */
+            asks_to_write?: boolean;
+        };
+        ConnectSessionCreate: {
+            user: components["schemas"]["ManagedExternalId"];
+            connector: string;
+            /**
+             * Format: uri
+             * @description One of the app's registered return addresses
+             */
+            return_url: string;
+            /** @description The product's own random value for this browser, given back in the return address and nowhere else. Not the session's state. */
+            state: string;
+            /** @description The connection to sign in to again. Another account then ends the session with other_account. Absent: any account; one this user has connected already is reconnected. */
+            connection?: string;
+        };
+        /**
+         * @description created: the link works for 10 minutes. started: the person clicked; the provider's answer is awaited for 10 minutes.
+         *     awaiting_completion: the code is valid for 5 minutes. completing: accepted; the broker's answer decides. The other four
+         *     are final and never change. x-kelso-transitions lists the states that may follow each.
+         * @enum {string}
+         */
+        ConnectSessionState: "created" | "started" | "awaiting_completion" | "completing" | "completed" | "failed" | "expired" | "cancelled";
+        /** @description A connect session. Each state has a form of its own, and no form but completed names the account, which may be a stranger's until then. Only ConnectSessionNew has the link, and none has the code. */
+        ConnectSession: components["schemas"]["ConnectSessionOpen"] | components["schemas"]["ConnectSessionCompleting"] | components["schemas"]["ConnectSessionCompleted"] | components["schemas"]["ConnectSessionFailed"] | components["schemas"]["ConnectSessionExpired"] | components["schemas"]["ConnectSessionCancelled"];
+        /** @description A connect session in a final state, which never changes. */
+        ConnectSessionFinal: components["schemas"]["ConnectSessionCompleted"] | components["schemas"]["ConnectSessionFailed"] | components["schemas"]["ConnectSessionExpired"] | components["schemas"]["ConnectSessionCancelled"];
+        /** @description The answer that creates a session, and the only one with its link. */
+        ConnectSessionNew: {
+            /** @description No secret, and proves nothing. */
+            id: string;
+            /** @enum {string} */
+            state: "created";
+            user: components["schemas"]["ManagedExternalId"];
+            connector: string;
+            /** @description When this state expires. */
+            deadline: components["schemas"]["Time"];
+            /**
+             * Format: uri
+             * @description The link for the browser. A secret until it is used.
+             */
+            readonly url: string;
+        };
+        /** @description The person, or the product's completion, is awaited until the deadline. */
+        ConnectSessionOpen: {
+            /** @description No secret, and proves nothing. */
+            id: string;
+            /** @enum {string} */
+            state: "created" | "started" | "awaiting_completion";
+            user: components["schemas"]["ManagedExternalId"];
+            connector: string;
+            /** @description When this state expires. */
+            deadline: components["schemas"]["Time"];
+        };
+        /** @description Accepted; the broker's answer decides. Read the session until it is final. */
+        ConnectSessionCompleting: {
+            /** @description No secret, and proves nothing. */
+            id: string;
+            /** @enum {string} */
+            state: "completing";
+            user: components["schemas"]["ManagedExternalId"];
+            connector: string;
+        };
+        /** @description The account is connected. */
+        ConnectSessionCompleted: {
+            /** @description No secret, and proves nothing. */
+            id: string;
+            /** @enum {string} */
+            state: "completed";
+            user: components["schemas"]["ManagedExternalId"];
+            connector: string;
+            connection: components["schemas"]["ConnectedAccount"];
+            /** @description The account already belonged to a connection of this user, which kept its id. */
+            reconnected: boolean;
+        };
+        /** @description Nothing was connected. */
+        ConnectSessionFailed: {
+            /** @description No secret, and proves nothing. */
+            id: string;
+            /** @enum {string} */
+            state: "failed";
+            user: components["schemas"]["ManagedExternalId"];
+            connector: string;
+            /**
+             * @description declined, the person said no at the service. other_account, reconnecting, but another account was chosen.
+             *     already_connected, the account belongs to another user's connection in this workspace; neither is named.
+             *     account_busy, the account's old credential couldn't be destroyed yet; trying again later can work. other_person,
+             *     the product completed the session for another user than the one it was made for. service_refused, an administrator
+             *     must approve first, or the service blocks the app. service_unavailable, the service failed or gave another error.
+             *     setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of kelso.
+             * @enum {string}
+             */
+            reason: "declined" | "other_account" | "already_connected" | "account_busy" | "other_person" | "service_refused" | "service_unavailable" | "setup_error" | "kelso_error";
+        };
+        /** @description A deadline passed. Nothing was connected. */
+        ConnectSessionExpired: {
+            /** @description No secret, and proves nothing. */
+            id: string;
+            /** @enum {string} */
+            state: "expired";
+            user: components["schemas"]["ManagedExternalId"];
+            connector: string;
+        };
+        /** @description Nothing was connected. */
+        ConnectSessionCancelled: {
+            /** @description No secret, and proves nothing. */
+            id: string;
+            /** @enum {string} */
+            state: "cancelled";
+            user: components["schemas"]["ManagedExternalId"];
+            connector: string;
+            /**
+             * @description by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a later reconnect of the same
+             *     connection took its place. access_ended, the workspace, the user or the app no longer allows it.
+             * @enum {string}
+             */
+            reason: "by_person" | "by_app" | "superseded" | "access_ended";
+        };
+        /** @description Only in completed. Before that nothing names the account, because it may be a stranger's. */
+        ConnectedAccount: {
+            id: string;
+            /** @description The service's own, stable id of the account. */
+            account_id: string;
+            /** @description Text from the service; escape it. */
+            account_label: string;
+            /** @description The connection may do less than the ceiling allows, because of a limit that belongs to the account. */
+            limited: boolean;
+        };
+        /** @description How many days the operator keeps a backup, as the operator states it; kelso can't check it. 0, none is kept. */
+        BackupDays: number;
+        ManagedConnection: {
+            id: string;
+            user: components["schemas"]["ManagedExternalId"];
+            connector: string;
+            /**
+             * @description active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+             *     destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
+             *     repeated. destroyed: no key that is still kept opens the credential.
+             * @enum {string}
+             */
+            state: "active" | "disabled" | "destruction_pending" | "destroyed";
+            /** @description In active: as on GET /v1/connections. Connect the account again on no_access, sign_in_expired and disconnected. */
+            health?: components["schemas"]["ConnectionState"];
+            account_id: string;
+            /** @description Text from the service; escape it. */
+            account_label: string;
+            limited: boolean;
+            created_at: components["schemas"]["Time"];
+            /** @description In destroyed. */
+            destroyed_at?: components["schemas"]["Time"];
+            /** @description In destroyed: a copy of the credential, still encrypted, may be in the operator's backups for this many days after destroyed_at. Absent when the operator states nothing. */
+            backup_days?: components["schemas"]["BackupDays"];
+            /**
+             * @description Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
+             * @enum {string}
+             */
+            provider_revocation?: "not_attempted";
+        };
+        ManagingAppKey: {
+            kid: string;
+            /** @enum {string} */
+            set: "manage" | "act";
+            added_at: components["schemas"]["Time"];
+            /** @description Absent while the key works. */
+            retired_at?: components["schemas"]["Time"];
+        };
     };
     responses: {
         /** @description RFC 9457 problem details. */
@@ -6744,6 +7444,11 @@ export interface components {
         AppPath: string;
         IdentityProviderPath: string;
         UserPath: string;
+        /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+        ManagedWorkspacePath: string;
+        /** @description The product's own id for the user, percent-encoded. */
+        ManagedUserPath: components["schemas"]["ManagedExternalId"];
+        ConnectSessionPath: string;
         /** @description 1. Required on a web-session request with a body that isn't DPoP-bound. */
         KelsoRequest: "1";
         /** @description A workspace id or slug that must name the request's workspace; workspace_mismatch against the token's or session's workspace, workspace_unknown for a name no workspace has. */
@@ -6870,7 +7575,9 @@ export interface operations {
             };
             400: components["responses"]["OAuthError"];
             401: components["responses"]["OAuthError"];
+            429: components["responses"]["OAuthError"];
             500: components["responses"]["OAuthError"];
+            503: components["responses"]["OAuthError"];
         };
     };
     oauthAuthorize: {
@@ -12335,6 +13042,606 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PersonalPolicy"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listManagedWorkspaces: {
+        parameters: {
+            query?: {
+                external_id?: components["schemas"]["ManagedExternalId"];
+                state?: components["schemas"]["ManagedWorkspaceState"];
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Workspaces. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedWorkspacePage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createManagedWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManagedWorkspaceCreate"];
+            };
+        };
+        responses: {
+            /** @description The app has this workspace already; unchanged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedWorkspaceAnswer"];
+                };
+            };
+            /** @description Being created. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedWorkspaceAnswer"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listManagedConnectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connectors. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ManagedConnector"][];
+                    };
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getManagedWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The workspace. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedWorkspaceAnswer"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteManagedWorkspace: {
+        parameters: {
+            query?: {
+                /** @description none: no grace period, so nothing can be restored. Refused with ceiling_denied, detail grace, unless the operator allows it for the app. Absent: the grace period. */
+                grace?: "none";
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted already. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedWorkspaceAnswer"];
+                };
+            };
+            /** @description In deletion. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedWorkspaceAnswer"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateManagedWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    policy: components["schemas"]["ManagedPolicy"];
+                };
+            };
+        };
+        responses: {
+            /** @description The workspace. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedWorkspaceAnswer"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    suspendManagedWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The workspace. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedWorkspaceAnswer"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    resumeManagedWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The workspace. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedWorkspaceAnswer"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    restoreManagedWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The workspace. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedWorkspaceAnswer"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getManagedUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+                /** @description The product's own id for the user, percent-encoded. */
+                external_id: components["parameters"]["ManagedUserPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The user. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedUser"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    putManagedUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+                /** @description The product's own id for the user, percent-encoded. */
+                external_id: components["parameters"]["ManagedUserPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The workspace has this user already. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedUser"];
+                };
+            };
+            /** @description Added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedUser"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteManagedUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+                /** @description The product's own id for the user, percent-encoded. */
+                external_id: components["parameters"]["ManagedUserPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The removed user. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedUser"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getManagedOutcome: {
+        parameters: {
+            query: {
+                /** @description The user's kelso id. */
+                user: string;
+            };
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request's state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedOutcome"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createConnectSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectSessionCreate"];
+            };
+        };
+        responses: {
+            /** @description The session, with its url. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectSessionNew"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getConnectSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+                session: components["parameters"]["ConnectSessionPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectSession"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    cancelConnectSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+                session: components["parameters"]["ConnectSessionPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session in its final state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectSessionFinal"];
+                };
+            };
+            /** @description Still completing. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectSessionCompleting"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    completeConnectSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+                session: components["parameters"]["ConnectSessionPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The code the browser brought back. */
+                    code: string;
+                    user: components["schemas"]["ManagedExternalId"];
+                };
+            };
+        };
+        responses: {
+            /** @description The session in its final state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectSessionFinal"];
+                };
+            };
+            /** @description Completing; read the session until it is final. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectSessionCompleting"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listManagedConnections: {
+        parameters: {
+            query?: {
+                user?: components["schemas"]["ManagedExternalId"];
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connections. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageInfo"] & {
+                        items: components["schemas"]["ManagedConnection"][];
+                    };
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteManagedConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's kelso id. Another app's is workspace_unknown. */
+                ws: components["parameters"]["ManagedWorkspacePath"];
+                connection: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Destroyed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedConnection"];
+                };
+            };
+            /** @description Ordered; the broker hasn't confirmed yet. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedConnection"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listManagingAppKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ManagingAppKey"][];
+                    };
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    retireManagingAppKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The retired key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagingAppKey"];
                 };
             };
             default: components["responses"]["Problem"];

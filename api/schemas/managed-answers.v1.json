@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://viakelso.com/schemas/managed-answers-v1.json",
+  "title": "kelso answers to a managing app, v1",
+  "description": "What the general schemas of the OpenAPI document can't say about the answers a managing app gets (docs/design/37-managed-workspaces.md, Refusals): which form each refusal code has, and where can_pass and history must be. Validate against the $defs entry for the kind of answer. Not built yet. Public contract (docs/design/36-contracts.md): it changes by addition. A code it doesn't name is allowed, and means \"not now\". A schema can't state the HTTP status of a token refusal, which is in design 37, nor whether a history is the current one.",
+  "$defs": {
+    "history": {"type": "string", "pattern": "^hst_[a-z2-7]{26}$"},
+    "cause": {
+      "description": "The members both forms of a refusal share, by code.",
+      "type": "object",
+      "properties": {
+        "code": {"type": "string"},
+        "detail": {"type": "string"},
+        "can_pass": {"type": "boolean"},
+        "history": {"$ref": "#/$defs/history"},
+        "retry_after": {"type": "integer", "minimum": 0}
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["code"],
+            "properties": {
+              "code": {
+                "enum": [
+                  "app_stopped",
+                  "workspace_creating",
+                  "workspace_suspended",
+                  "user_disabled",
+                  "ceiling_denied",
+                  "app_limit_reached",
+                  "check_unavailable",
+                  "internal"
+                ]
+              }
+            }
+          },
+          "then": {"required": ["can_pass"], "properties": {"can_pass": {"const": true}}}
+        },
+        {
+          "if": {
+            "required": ["code"],
+            "properties": {
+              "code": {
+                "enum": [
+                  "invalid_client",
+                  "assertion_invalid",
+                  "workspace_unknown",
+                  "workspace_deleted",
+                  "user_unknown",
+                  "connect_code_invalid"
+                ]
+              }
+            }
+          },
+          "then": {"required": ["can_pass"], "properties": {"can_pass": {"const": false}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "workspace_deleting"}}},
+          "then": {"required": ["can_pass"]}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "unauthenticated"}}},
+          "then": {"not": {"required": ["can_pass"]}}
+        },
+        {
+          "if": {
+            "required": ["code"],
+            "properties": {"code": {"enum": ["workspace_deleted", "workspace_unknown", "user_unknown"]}}
+          },
+          "then": {"required": ["history"]}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"enum": ["workspace_suspended", "workspace_deleting"]}}},
+          "then": {"required": ["detail"], "properties": {"detail": {"enum": ["by_app", "by_operator"]}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "app_limit_reached"}}},
+          "then": {"required": ["detail"], "properties": {"detail": {"enum": ["users", "destructions"]}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "ceiling_denied"}}},
+          "then": {"required": ["detail"]}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "assertion_invalid"}}},
+          "then": {
+            "required": ["detail"],
+            "properties": {
+              "detail": {
+                "enum": ["typ", "alg", "kid", "signature", "claims", "iss", "sub", "aud", "wsp", "scope", "iat", "exp", "jti"]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "token_refusal": {
+      "description": "A refusal at the token endpoint. A protocol error without a cause of design 37, such as use_dpop_nonce, has no code.",
+      "type": "object",
+      "required": ["error"],
+      "properties": {"error": {"type": "string"}},
+      "allOf": [
+        {"$ref": "#/$defs/cause"},
+        {
+          "if": {"not": {"required": ["code"]}},
+          "then": {"not": {"anyOf": [{"required": ["can_pass"]}, {"required": ["history"]}]}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "invalid_client"}}},
+          "then": {"properties": {"error": {"const": "invalid_client"}}}
+        },
+        {
+          "if": {
+            "required": ["code"],
+            "properties": {"code": {"enum": ["assertion_invalid", "workspace_unknown", "workspace_deleted", "user_unknown"]}}
+          },
+          "then": {"properties": {"error": {"const": "invalid_grant"}}}
+        },
+        {
+          "if": {
+            "required": ["code"],
+            "properties": {
+              "code": {
+                "enum": ["app_stopped", "workspace_creating", "workspace_suspended", "workspace_deleting", "user_disabled"]
+              }
+            }
+          },
+          "then": {"properties": {"error": {"const": "unauthorized_client"}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "ceiling_denied"}}},
+          "then": {"properties": {"error": {"const": "invalid_scope"}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"enum": ["app_limit_reached", "check_unavailable"]}}},
+          "then": {"properties": {"error": {"const": "temporarily_unavailable"}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "internal"}}},
+          "then": {"properties": {"error": {"const": "server_error"}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"enum": ["unauthenticated", "connect_code_invalid"]}}},
+          "then": false
+        }
+      ]
+    },
+    "refusal": {
+      "description": "A refusal of a request, as a problem document.",
+      "type": "object",
+      "required": ["type", "title", "status", "code"],
+      "properties": {"type": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "integer"}},
+      "allOf": [
+        {"$ref": "#/$defs/cause"},
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "unauthenticated"}}},
+          "then": {"properties": {"status": {"const": 401}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "workspace_unknown"}}},
+          "then": {"properties": {"status": {"const": 404}}}
+        },
+        {
+          "if": {
+            "required": ["code"],
+            "properties": {
+              "code": {
+                "enum": [
+                  "app_stopped",
+                  "workspace_creating",
+                  "workspace_suspended",
+                  "workspace_deleting",
+                  "workspace_deleted",
+                  "user_unknown",
+                  "user_disabled",
+                  "ceiling_denied",
+                  "connect_code_invalid"
+                ]
+              }
+            }
+          },
+          "then": {"properties": {"status": {"const": 403}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "app_limit_reached"}}},
+          "then": {"properties": {"status": {"const": 429}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "check_unavailable"}}},
+          "then": {"properties": {"status": {"const": 503}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "internal"}}},
+          "then": {"properties": {"status": {"const": 500}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"enum": ["invalid_client", "assertion_invalid"]}}},
+          "then": false
+        }
+      ]
+    },
+    "outcome_not_found": {
+      "description": "getManagedOutcome found nothing: only the history says whether that is a statement about now.",
+      "allOf": [{"$ref": "#/$defs/refusal"}],
+      "required": ["history"],
+      "properties": {"code": {"const": "not_found"}, "status": {"const": 404}}
+    },
+    "token_answer": {
+      "description": "A token for a managing app, of either kind.",
+      "type": "object",
+      "required": ["access_token", "token_type", "expires_in", "history"],
+      "properties": {
+        "access_token": {"type": "string"},
+        "token_type": {"const": "DPoP"},
+        "expires_in": {"type": "integer", "minimum": 1},
+        "history": {"$ref": "#/$defs/history"},
+        "refresh_token": false
+      }
+    },
+    "discovery": {
+      "description": "/.well-known/kelso.",
+      "type": "object",
+      "properties": {"features": {"type": "array", "items": {"type": "string"}}, "history": {"$ref": "#/$defs/history"}},
+      "if": {"required": ["features"], "properties": {"features": {"contains": {"const": "managed_workspaces"}}}},
+      "then": {"required": ["history"]}
+    }
+  }
+}
