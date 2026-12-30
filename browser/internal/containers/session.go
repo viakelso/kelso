@@ -174,12 +174,10 @@ func (s *session) startBrowser(ctx context.Context, spec backend.Spec, inside, p
 	if s.b.sandbox {
 		sandbox = "yes"
 	}
-	args := append(s.b.limits(s.b.cfg.Memory, browserProcesses), label...)
+	args := append(s.b.browserLimits(s.b.sandbox), label...)
 	args = append(args, "--name", s.name+"-browser", "--network", inside,
 		"--cap-add", "SETUID", "--cap-add", "SETGID", // for the first process, which gives them up for the browser
 		"--group-add", fmt.Sprint(os.Getegid()),
-		"--shm-size", "1g", "--tmpfs", "/tmp:mode=1777,nosuid,nodev", // both count as memory of the container
-		"--tmpfs", "/home/browser:uid="+browserUser+",gid="+browserUser+",mode=0700,nosuid,nodev",
 		"--mount", "type=volume,src="+s.b.volume(spec.Profile)+",dst=/profile",
 		"--mount", "type=bind,src="+s.dir+",dst=/run/kelso",
 		"-e", "PROXY="+proxy, "-e", "SANDBOX="+sandbox, "-e", "VIEW_ADDRESS="+view.Addr().String(), "-e", fmt.Sprintf("VIEW_PORT=%d", view.Port()),

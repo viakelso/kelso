@@ -14,6 +14,8 @@ var (
 	ErrBusy = errors.New("backend: the profile is in use")
 	// ErrEnded says that the browser's lease is over or that it was stopped.
 	ErrEnded = errors.New("backend: the browser has ended")
+	// ErrNoSandbox says that a sandbox was required and doesn't work here.
+	ErrNoSandbox = errors.New("backend: Chromium's own sandbox doesn't work on this host")
 )
 
 // Backend runs browsers, at most one for each profile. Opening one ends every browser that it started before and that is
@@ -24,6 +26,9 @@ type Backend interface {
 	Start(ctx context.Context, spec Spec) (Browser, error)
 	// DeleteProfile deletes everything that is stored for a profile. One that has nothing is no error.
 	DeleteProfile(ctx context.Context, profile string) error
+	// Sandbox reports whether browsers run with Chromium's own sandbox. Without it, a page that breaks into Chromium has
+	// only the walls around the whole browser before it.
+	Sandbox() bool
 }
 
 // Spec is one session.

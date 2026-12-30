@@ -37,6 +37,35 @@ func TestRefusesOldDocker(t *testing.T) {
 	}
 }
 
+// Whether Chromium's sandbox is on is never a guess, and without it the browser gets no wider seccomp profile.
+func TestSandboxIsSaid(t *testing.T) {
+	for _, c := range []struct {
+		says            string
+		required        bool
+		on, fails, lack bool // lack: it fails with ErrNoSandbox
+	}{
+		{says: "yes", on: true},
+		{says: "yes", required: true, on: true},
+		{says: "no"},
+		{says: "no", required: true, fails: true, lack: true},
+		{says: "", fails: true},
+		{says: "", required: true, fails: true},
+	} {
+		fakeDocker(t, `case "$1" in version) echo 29.0.0;; run) echo "`+c.says+`";; esac`)
+		cfg := Config{Name: "h", Image: "i", Dir: t.TempDir(), Memory: 1, View: netip.MustParseAddrPort("192.0.2.1:8443"), RequireSandbox: c.required}
+		b, err := Open(t.Context(), cfg)
+		if (err != nil) != c.fails || errors.Is(err, backend.ErrNoSandbox) != c.lack {
+			t.Errorf("%+v: %v", c, err)
+		}
+		if err != nil {
+			continue
+		}
+		if wider := strings.Contains(strings.Join(b.browserLimits(b.sandbox), " "), "seccomp="); b.Sandbox() != c.on || wider != c.on {
+			t.Errorf("%+v: says %v, wider profile %v", c, b.Sandbox(), wider)
+		}
+	}
+}
+
 // The gateway starts the next session once this one is reported as gone, so silence from Docker must not count as that.
 func TestNotGoneUntilDockerSaysSo(t *testing.T) {
 	dir := fakeDocker(t, `[ -e up ] || { echo "no answer" >&2; exit 1; }`)

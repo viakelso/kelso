@@ -234,6 +234,8 @@ if [ ${#shfiles[@]} -gt 0 ]; then other_steps+=("shellcheck|$BIN/shellcheck -x -
 if [ "$workflows" = 1 ]; then other_steps+=("actionlint|make --no-print-directory actionlint"); fi
 if [ "$workflows" = 1 ] || [ ${#gofiles[@]} -gt 0 ]; then other_steps+=("ci-guard|make --no-print-directory ci-guard"); fi
 
+case " ${files[*]} " in *docker-seccomp.sh* | */containers/seccomp/*) other_steps+=("docker-seccomp|make --no-print-directory docker-seccomp") ;; esac
+
 leak_steps=("check-names|make --no-print-directory check-names" "check-secrets|make --no-print-directory check-secrets")
 
 echo "check-changed: ${#files[@]} file(s) changed against $base"

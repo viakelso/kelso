@@ -66,6 +66,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Docker's default seccomp profile
+
+- Source: <https://github.com/moby/profiles>, `seccomp/default.json` of `seccomp/v0.2.4`
+- Used in: `browser/internal/containers/seccomp/docker-default.json`, unchanged
+
+Copyright The Moby Authors. Licensed under the Apache License 2.0, whose full text is in [LICENSE](LICENSE).
+
 ## RFC 9180 test vectors
 
 - Source: [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180) and the test vectors of its draft
