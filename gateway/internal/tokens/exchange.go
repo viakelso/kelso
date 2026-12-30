@@ -144,6 +144,9 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		return core.TokenResult{}, oauthErr("invalid_request", "kelso_constraints")
 	}
 	subj, err := s.parseAccess(ctx, req.SubjectToken)
+	if err != nil && !errors.Is(err, errAccess) {
+		return core.TokenResult{}, asOAuth(err)
+	}
 	if err != nil {
 		return core.TokenResult{}, oauthErr("invalid_grant", "subject_token")
 	}
@@ -338,6 +341,9 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		return core.TokenResult{}, oauthErr("invalid_request", "kelso_constraints")
 	}
 	subj, err := s.parseAccess(ctx, req.SubjectToken)
+	if err != nil && !errors.Is(err, errAccess) {
+		return core.TokenResult{}, asOAuth(err)
+	}
 	if err != nil {
 		return core.TokenResult{}, oauthErr("invalid_grant", "subject_token")
 	}

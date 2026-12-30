@@ -217,3 +217,32 @@ func TestStandingWaitsInItsWorkspacesLine(t *testing.T) {
 		}
 	}
 }
+
+// The home workspace is never managed, and a fault of the identity side never touches it: it isn't asked.
+func TestHomeAsksNothing(t *testing.T) {
+	w := newStandings(t)
+	s, err := w.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.idn.Close()
+	if st := s.Standing(t.Context(), w.home); st.Refusal != nil || st.App != "" {
+		t.Errorf("home: %+v", st)
+	}
+	if st := s.Standing(t.Context(), w.run); st.Refusal == nil || st.Refusal.Code != problem.CheckUnavailable {
+		t.Errorf("a managed workspace: %+v", st)
+	}
+}
+
+// An app in a state this gateway doesn't know, such as one a newer gateway wrote, is as good as stopped.
+func TestUnknownAppStatusIsAStop(t *testing.T) {
+	w := newStandings(t)
+	s, err := w.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.SetAppStatus(t, w.db, "resting")
+	if st := s.Standing(t.Context(), w.run); st.Refusal == nil || st.Refusal.Code != problem.AppStopped {
+		t.Errorf("%+v", st)
+	}
+}

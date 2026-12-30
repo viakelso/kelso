@@ -254,8 +254,17 @@ func (s *Service) Token(ctx context.Context, home core.WorkspaceID, req core.Tok
 	}
 	wsp, err := s.grantWorkspace(ctx, home, req)
 	if err != nil {
-		return core.TokenResult{}, oauthInternal(err)
+		return core.TokenResult{}, asOAuth(err)
 	}
+	r, err := s.grant(ctx, wsp, req)
+	if oauthFault(err) { // what the grant's own transactions answered already is none: this is a key, a nonce or a client
+		return core.TokenResult{}, faultOAuth(s.standing(ctx, wsp), err, false)
+	}
+	return r, err
+}
+
+// grant is Token in the workspace the request is for.
+func (s *Service) grant(ctx context.Context, wsp core.WorkspaceID, req core.TokenRequest) (core.TokenResult, error) {
 	if req.ClientAssertion != "" || req.ClientAssertionType != "" {
 		if s.apps == nil {
 			// private_key_jwt belongs to registered apps (AppRegistry); refuse rather than ignore it.
@@ -306,7 +315,11 @@ func (s *Service) grantWorkspace(ctx context.Context, home core.WorkspaceID, req
 		if err != nil {
 			return home, nil //nolint:nilerr // the grant refuses it
 		}
-		return s.refreshWorkspace(ctx, home, id)
+		wsp, err := s.refreshWorkspace(ctx, home, id)
+		if err != nil { // nobody can say whose it is, so it may be a managed workspace's
+			return "", core.CheckUnavailable(err)
+		}
+		return wsp, nil
 	case GrantTokenExchange:
 		c, err := s.parseAccess(ctx, req.SubjectToken)
 		if errors.Is(err, errAccess) {

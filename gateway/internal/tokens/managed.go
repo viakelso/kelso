@@ -45,12 +45,25 @@ func (s *Service) standing(ctx context.Context, wsp ids.WorkspaceID) core.Standi
 	return s.managed.Standing(ctx, wsp)
 }
 
+// fault is the answer to a database fault met before anything was proven, such as reading the workspace's keys. A managed
+// workspace says check_unavailable, whatever else holds: a stop is told only to whoever proved the token is theirs.
+func (s *Service) fault(ctx context.Context, wsp ids.WorkspaceID, err error) error {
+	if err == nil || kelso.CodeOf(err) != problem.Internal {
+		return err
+	}
+	return s.standing(ctx, wsp).Fault(err, false)
+}
+
 // faultOAuth is asOAuth for the end of a workspace transaction: a managed workspace that can't be read is check_unavailable.
 func faultOAuth(st core.Standing, err error, proven bool) error {
 	err = asOAuth(err)
-	var oe *core.OAuthError
-	if !errors.As(err, &oe) || oe.Code != "server_error" {
+	if !oauthFault(err) {
 		return err
 	}
-	return asOAuth(st.Fault(kelso.Wrap(problem.Internal, oe.Err, ""), proven))
+	return asOAuth(st.Fault(kelso.Wrap(problem.Internal, errors.Unwrap(err), ""), proven))
+}
+
+func oauthFault(err error) bool {
+	var oe *core.OAuthError
+	return errors.As(err, &oe) && oe.Code == "server_error"
 }

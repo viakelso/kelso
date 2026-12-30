@@ -29,6 +29,26 @@ type caller struct {
 	family []string // token callers: the ids of their family and its descendants
 }
 
+// asCaller runs fn in the caller's workspace, once the caller was checked again there. It ends as VerifyAccess and Current do:
+// what was stopped since the caller was admitted is over, and only a proven caller is told a cause.
+func (s *Service) asCaller(ctx context.Context, p core.Principal, fn func(q *store.Queries, c *caller) error) error {
+	st := s.standing(ctx, p.Workspace)
+	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		c, err := s.resolveCaller(ctx, q, p, st)
+		if refused := late(err); refused != nil && !p.DPoP {
+			return refused.unproven()
+		}
+		if err != nil {
+			return err
+		}
+		if st.Epoch != p.ManagedEpoch {
+			return errRevoked
+		}
+		return fn(q, c)
+	})
+	return st.Fault(asKelso(err), p.DPoP)
+}
+
 // resolveCaller checks the caller again in the transaction; st is what standing said before it.
 func (s *Service) resolveCaller(ctx context.Context, q *store.Queries, p core.Principal, st core.Standing) (*caller, error) {
 	if ids.Check(ids.PrefixWorkspace, string(p.Workspace)) != nil {
@@ -107,12 +127,7 @@ func (s *Service) ListFamilies(ctx context.Context, p core.Principal, pg core.To
 		return nil, "", err
 	}
 	var out []core.TokenFamily
-	st := s.standing(ctx, p.Workspace)
-	err = s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		c, err := s.resolveCaller(ctx, q, p, st)
-		if err != nil {
-			return err
-		}
+	err = s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
 		var rows []store.TokenFamily
 		if c.web {
 			root := string(c.root)
@@ -129,7 +144,7 @@ func (s *Service) ListFamilies(ctx context.Context, p core.Principal, pg core.To
 		return nil
 	})
 	if err != nil {
-		return nil, "", asKelso(err)
+		return nil, "", err
 	}
 	next := ""
 	if len(out) > int(lim) {
@@ -144,12 +159,7 @@ func (s *Service) RevokeFamilyAs(ctx context.Context, p core.Principal, fam core
 	if ids.Check(ids.PrefixFamily, string(fam)) != nil {
 		return errNotFound("family")
 	}
-	st := s.standing(ctx, p.Workspace)
-	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		c, err := s.resolveCaller(ctx, q, p, st)
-		if err != nil {
-			return err
-		}
+	return s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
 		f, err := q.GetTokenFamily(ctx, string(p.Workspace), string(fam))
 		if err != nil {
 			if store.IsNotFound(err) {
@@ -163,7 +173,6 @@ func (s *Service) RevokeFamilyAs(ctx context.Context, p core.Principal, fam core
 		_, err = s.revokeTree(ctx, q, p.Workspace, f.ID, "revoked by "+string(p.ID))
 		return err
 	})
-	return asKelso(err)
 }
 
 // ListAgents implements core.TokenAdmin.
@@ -173,12 +182,7 @@ func (s *Service) ListAgents(ctx context.Context, p core.Principal, pg core.Toke
 		return nil, "", err
 	}
 	var out []core.AgentRecord
-	st := s.standing(ctx, p.Workspace)
-	err = s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		c, err := s.resolveCaller(ctx, q, p, st)
-		if err != nil {
-			return err
-		}
+	err = s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
 		var rows []store.Agent
 		if c.web {
 			rows, err = q.ListAgentsByOwner(ctx, string(p.Workspace), string(c.root), after, lim+1)
@@ -194,7 +198,7 @@ func (s *Service) ListAgents(ctx context.Context, p core.Principal, pg core.Toke
 		return nil
 	})
 	if err != nil {
-		return nil, "", asKelso(err)
+		return nil, "", err
 	}
 	next := ""
 	if len(out) > int(lim) {
@@ -240,12 +244,7 @@ func (s *Service) CreateAgent(ctx context.Context, p core.Principal, name, jkt s
 		return core.AgentRecord{}, kelso.New(problem.InvalidInput, "delegation too deep")
 	}
 	var out core.AgentRecord
-	st := s.standing(ctx, p.Workspace)
-	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		c, err := s.resolveCaller(ctx, q, p, st)
-		if err != nil {
-			return err
-		}
+	err := s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
 		a, err := q.InsertAgent(ctx, store.InsertAgentParams{
 			WorkspaceID: string(p.Workspace), ID: ids.New(ids.PrefixAgent), ParentID: string(p.ID), OwnerUserID: string(c.root),
 			Name: name, Jkt: jkt,
@@ -259,7 +258,7 @@ func (s *Service) CreateAgent(ctx context.Context, p core.Principal, name, jkt s
 		out = agentView(a)
 		return s.appendAudit(ctx, q, p.Workspace, "agent.created", map[string]any{"agent": a.ID, "parent": a.ParentID, "jkt": jkt})
 	})
-	return out, asKelso(err)
+	return out, err
 }
 
 // DeleteAgent implements core.TokenAdmin: the agent is revoked and every family it holds, with their subtrees.
@@ -267,12 +266,7 @@ func (s *Service) DeleteAgent(ctx context.Context, p core.Principal, agent core.
 	if ids.Check(ids.PrefixAgent, string(agent)) != nil {
 		return errNotFound("agent")
 	}
-	st := s.standing(ctx, p.Workspace)
-	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		c, err := s.resolveCaller(ctx, q, p, st)
-		if err != nil {
-			return err
-		}
+	return s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
 		a, err := q.GetAgent(ctx, string(p.Workspace), string(agent))
 		if err != nil {
 			if store.IsNotFound(err) {
@@ -297,7 +291,6 @@ func (s *Service) DeleteAgent(ctx context.Context, p core.Principal, agent core.
 		}
 		return s.appendAudit(ctx, q, p.Workspace, "agent.deleted", map[string]any{"agent": a.ID, "by": string(p.ID)})
 	})
-	return asKelso(err)
 }
 
 func sessionView(ws store.WorkSession) core.WorkSession {
@@ -336,12 +329,7 @@ func (s *Service) CreateSession(ctx context.Context, p core.Principal, req core.
 		return core.WorkSession{}, kelso.New(problem.InvalidInput, "ttl")
 	}
 	var out core.WorkSession
-	st := s.standing(ctx, p.Workspace)
-	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		c, err := s.resolveCaller(ctx, q, p, st)
-		if err != nil {
-			return err
-		}
+	err := s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
 		now := s.now()
 		params := store.InsertWorkSessionParams{
 			WorkspaceID: string(p.Workspace), ID: ids.New(ids.PrefixSession), RootPrincipalID: string(c.root),
@@ -359,25 +347,21 @@ func (s *Service) CreateSession(ctx context.Context, p core.Principal, req core.
 		out = sessionView(ws)
 		return s.appendAudit(ctx, q, p.Workspace, "session.created", map[string]any{"session": ws.ID, "by": string(p.ID), "taint": ws.Taint})
 	})
-	return out, asKelso(err)
+	return out, err
 }
 
-func (s *Service) visibleSession(ctx context.Context, q *store.Queries, p core.Principal, id core.SessionID, st core.Standing) (store.WorkSession, error) {
+func (s *Service) visibleSession(ctx context.Context, q *store.Queries, c *caller, id core.SessionID) (store.WorkSession, error) {
 	if ids.Check(ids.PrefixSession, string(id)) != nil {
 		return store.WorkSession{}, errNotFound("session")
 	}
-	c, err := s.resolveCaller(ctx, q, p, st)
-	if err != nil {
-		return store.WorkSession{}, err
-	}
-	ws, err := q.GetWorkSession(ctx, string(p.Workspace), string(id))
+	ws, err := q.GetWorkSession(ctx, string(c.p.Workspace), string(id))
 	if err != nil {
 		if store.IsNotFound(err) {
 			return store.WorkSession{}, errNotFound("session")
 		}
 		return store.WorkSession{}, kelso.Wrap(problem.Internal, err, "")
 	}
-	if !c.seesSession(ws) && ws.ID != string(p.Session) {
+	if !c.seesSession(ws) && ws.ID != string(c.p.Session) {
 		return store.WorkSession{}, errNotFound("session")
 	}
 	return ws, nil
@@ -386,24 +370,22 @@ func (s *Service) visibleSession(ctx context.Context, q *store.Queries, p core.P
 // GetSession implements core.TokenAdmin.
 func (s *Service) GetSession(ctx context.Context, p core.Principal, id core.SessionID) (core.WorkSession, error) {
 	var out core.WorkSession
-	st := s.standing(ctx, p.Workspace)
-	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		ws, err := s.visibleSession(ctx, q, p, id, st)
+	err := s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
+		ws, err := s.visibleSession(ctx, q, c, id)
 		if err != nil {
 			return err
 		}
 		out = sessionView(ws)
 		return nil
 	})
-	return out, asKelso(err)
+	return out, err
 }
 
 // CloseSession implements core.TokenAdmin. Closing narrows, so a session (or token) in the lineage suffices. It closes the
 // sessions this one went on in too: whoever names an app's earlier session means to end its access, not a part of it.
 func (s *Service) CloseSession(ctx context.Context, p core.Principal, id core.SessionID) error {
-	st := s.standing(ctx, p.Workspace)
-	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		ws, err := s.visibleSession(ctx, q, p, id, st)
+	return s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
+		ws, err := s.visibleSession(ctx, q, c, id)
 		if err != nil {
 			return err
 		}
@@ -427,5 +409,4 @@ func (s *Service) CloseSession(ctx context.Context, p core.Principal, id core.Se
 		}
 		return nil
 	})
-	return asKelso(err)
 }

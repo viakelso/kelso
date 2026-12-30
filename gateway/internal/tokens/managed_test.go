@@ -7,12 +7,11 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/identitydb"
@@ -26,6 +25,7 @@ import (
 type managedEnv struct {
 	*env
 	reg     *managed.Registry
+	live    *managed.Standings
 	gap     *between // runs something while a grant has no transaction open
 	app     core.AppID
 	history string
@@ -49,7 +49,7 @@ func setupManaged(t *testing.T, mod ...func(*tokens.Config)) *managedEnv {
 			t.Fatal(err)
 		}
 		m.gap.Identity = d.Locators.(*store.Identity)
-		d.Managed, d.Locators = s, m.gap
+		m.live, d.Managed, d.Locators = s, s, m.gap
 	}, mod...)
 	var err error
 	if m.reg, err = managed.New(managed.Config{Identity: m.idn, Home: core.WorkspaceID(ids.New(ids.PrefixWorkspace)),
@@ -59,14 +59,14 @@ func setupManaged(t *testing.T, mod ...func(*tokens.Config)) *managedEnv {
 	j := tokenstest.NewES256().JWK()
 	j["kid"] = "act-1"
 	raw, _ := json.Marshal(map[string]any{"keys": []any{j}})
-	keys, err := tokens.ParseClientJWKS(raw)
+	act, err := tokens.ParseClientJWKS(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
 	app, err := m.reg.Add(t.Context(), "Board", managed.Ceiling{Automation: core.AutomationInteractive, MintTaintFloor: core.TaintNone,
 		Steering: "off", Scopes: []string{core.ScopeOpsRead}, Connectors: []string{"github"}, Operations: []string{"github.issue.*"},
 		Loosest:      managed.Loosest{Read: core.OutcomeAllow, Write: core.OutcomeAllow, Outward: core.OutcomeAsk, HighRisk: core.OutcomeAsk},
-		UsersPerHour: managed.Unlimited, DestructionsPerHour: managed.Unlimited}, map[managed.Set]tokens.ClientKeys{managed.SetAct: keys})
+		UsersPerHour: managed.Unlimited, DestructionsPerHour: managed.Unlimited}, map[managed.Set]tokens.ClientKeys{managed.SetAct: act})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,11 +94,16 @@ func (m *managedEnv) refresh() (core.TokenResult, error) {
 		RefreshToken: m.dev.RefreshToken, ClientID: "kelso-cli"}))
 }
 
+// resource exchanges the user's token for one of another resource.
+func (m *managedEnv) resource() (core.TokenResult, error) {
+	r := m.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantTokenExchange, SubjectToken: m.dev.AccessToken,
+		SubjectTokenType: tokens.TokenTypeAccess, Resource: issuer + "/mcp", ClientID: "kelso-cli"})
+	r.DPoP = m.proof(m.dk, r.Method, r.URL, tokenstest.ProofOpts{AccessToken: m.dev.AccessToken})
+	return m.svc.Token(m.ctx, m.wsp, r)
+}
+
 // uses are the ways to use a token of the workspace: with the token itself, and at the token endpoint.
 func (m *managedEnv) uses() (requests, grants map[string]error) {
-	resource := m.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantTokenExchange, SubjectToken: m.dev.AccessToken,
-		SubjectTokenType: tokens.TokenTypeAccess, Resource: issuer + "/mcp", ClientID: "kelso-cli"})
-	resource.DPoP = m.proof(m.dk, resource.Method, resource.URL, tokenstest.ProofOpts{AccessToken: m.dev.AccessToken})
 	last := func(_ any, err error) error { return err }
 	_, _, list := m.svc.ListFamilies(m.ctx, m.p, core.TokenPage{Limit: 10})
 	requests = map[string]error{
@@ -110,7 +115,7 @@ func (m *managedEnv) uses() (requests, grants map[string]error) {
 	}
 	grants = map[string]error{
 		"agent":    last(m.exchange(m.dev.AccessToken, m.a, m.ak, exch{})),
-		"resource": last(m.svc.Token(m.ctx, m.wsp, resource)),
+		"resource": last(m.resource()),
 		"refresh":  last(m.refresh()),
 	}
 	return requests, grants
@@ -360,20 +365,29 @@ func TestRetiredActKeyEndsItsTokens(t *testing.T) {
 
 // A side that can't be read is check_unavailable, with no cause named; so is a workspace whose own side fails.
 func TestUnreadableSides(t *testing.T) {
-	check := func(t *testing.T, m *managedEnv, want problem.Code) {
+	check := func(t *testing.T, m *managedEnv, want, refresh problem.Code) {
 		t.Helper()
-		if _, err := m.verify(m.dev.AccessToken, m.dk, "/v1"); code(err) != want {
-			t.Errorf("request: %v, want %s", err, want)
+		requests, grants := m.uses()
+		for use, err := range requests {
+			if code(err) != want {
+				t.Errorf("%s: %v, want %s", use, err, want)
+			}
 		}
-		var oe *core.OAuthError
-		if _, err := m.exchange(m.dev.AccessToken, m.a, m.ak, exch{}); !errors.As(err, &oe) || oe.Problem != want {
-			t.Errorf("exchange: %+v, want %s", err, want)
+		for use, err := range grants {
+			var oe *core.OAuthError
+			code := want
+			if use == "refresh" {
+				code = refresh
+			}
+			if !errors.As(err, &oe) || oe.Problem != code {
+				t.Errorf("%s: %+v, want %s", use, err, code)
+			}
 		}
 	}
 	t.Run("identity", func(t *testing.T) {
 		m := setupManaged(t)
 		m.idn.Close()
-		check(t, m, problem.CheckUnavailable)
+		check(t, m, problem.CheckUnavailable, problem.CheckUnavailable)
 	})
 	breakSide := func(t *testing.T, m *managedEnv) {
 		if err := storetest.TryAdmin(t, m.db, `REVOKE SELECT ON users FROM kelso_app`); err != nil {
@@ -386,7 +400,7 @@ func TestUnreadableSides(t *testing.T) {
 	t.Run("workspace", func(t *testing.T) {
 		m := setupManaged(t)
 		breakSide(t, m)
-		check(t, m, problem.CheckUnavailable)
+		check(t, m, problem.CheckUnavailable, problem.CheckUnavailable)
 	})
 	t.Run("workspace, stopped", func(t *testing.T) {
 		m := setupManaged(t)
@@ -394,22 +408,142 @@ func TestUnreadableSides(t *testing.T) {
 			t.Fatal(err)
 		}
 		breakSide(t, m)
-		check(t, m, problem.AppStopped)
+		check(t, m, problem.AppStopped, problem.CheckUnavailable) // a refresh fails before its token is proven
 	})
+}
+
+// What fails before the token or its proof is verified, because this gateway doesn't hold the workspace's keys yet, is
+// check_unavailable too. It isn't told a stop: nothing was proven.
+func TestUnreadableKeys(t *testing.T) {
+	gone := func(t *testing.T, m *managedEnv) {
+		t.Helper()
+		if err := storetest.TryAdmin(t, m.db, `ALTER TABLE workspace_keys RENAME COLUMN status TO status_gone`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(t *testing.T, m *managedEnv, requests, grants map[string]error) {
+		t.Helper()
+		for use, err := range requests {
+			var ke *kelso.Error
+			if !errors.As(err, &ke) || ke.Code != problem.CheckUnavailable || ke.RetryAfter == 0 {
+				t.Errorf("%s: %v", use, err)
+			}
+		}
+		for use, err := range grants {
+			var oe *core.OAuthError
+			if !errors.As(err, &oe) || oe.Code != "temporarily_unavailable" || oe.Status != 503 || oe.Problem != problem.CheckUnavailable {
+				t.Errorf("%s: %+v", use, err)
+			}
+		}
+	}
+	last := func(_ any, err error) error { return err }
+	for _, stopped := range []bool{false, true} {
+		t.Run(fmt.Sprintf("signing, stopped %v", stopped), func(t *testing.T) {
+			m := setupManaged(t)
+			if stopped {
+				if _, err := m.reg.Stop(m.ctx, m.app); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m.restart()
+			gone(t, m)
+			check(t, m, map[string]error{"request": last(m.verify(m.dev.AccessToken, m.dk, "/v1"))}, map[string]error{
+				"agent":    last(m.exchange(m.dev.AccessToken, m.a, m.ak, exch{})),
+				"resource": last(m.resource()),
+			})
+		})
+	}
+	t.Run("nonce", func(t *testing.T) {
+		m := setupManaged(t)
+		start := func() {
+			t.Helper()
+			var err error
+			if m.svc, err = tokens.New(tokens.Config{Issuer: issuer}, tokens.Deps{Store: m.st, Keys: keys.New(m.st, m.kw, keys.WithClock(m.clock.Now)),
+				Clock: m.clock, Audit: m.audit, StepUp: m.stepUp, Locators: m.idn, Managed: m.live}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		start()
+		nonce, err := m.svc.DPoPNonce(m.ctx, m.wsp)
+		if err != nil || nonce == "" {
+			t.Fatalf("%q %v", nonce, err)
+		}
+		start() // the client still has the nonce of the process before
+		// After a proof that is none the signing keys are held, and the nonce's key isn't.
+		if _, err := m.svc.VerifyAccess(m.ctx, core.AccessRequest{Token: m.dev.AccessToken, Scheme: "DPoP", DPoP: "no proof", Method: "GET",
+			URL: issuer + "/v1/catalog", Resource: "/v1"}); code(err) != problem.InvalidDPoP {
+			t.Fatal(err)
+		}
+		gone(t, m)
+		url := issuer + "/v1/catalog"
+		check(t, m, map[string]error{
+			"request without a nonce": last(m.verify(m.dev.AccessToken, m.dk, "/v1")),
+			"request": last(m.svc.VerifyAccess(m.ctx, core.AccessRequest{Token: m.dev.AccessToken, Scheme: "DPoP", Method: "GET", URL: url, Resource: "/v1",
+				DPoP: m.proof(m.dk, "GET", url, tokenstest.ProofOpts{AccessToken: m.dev.AccessToken, Nonce: nonce})})),
+			"nonce": last(m.svc.DPoPNonce(m.ctx, m.wsp)),
+		}, map[string]error{
+			"agent":    last(m.exchange(m.dev.AccessToken, m.a, m.ak, exch{})),
+			"resource": last(m.resource()),
+			"refresh":  last(m.refresh()),
+		})
+	})
+}
+
+// The token routes check their caller again: they tell a cause and a fault as the request's own check does, and what was
+// admitted before a stop is over after the start.
+func TestTokenRoutesCheckTheCallerAgain(t *testing.T) {
+	routes := func(m *managedEnv, p core.Principal) map[string]error {
+		_, _, families := m.svc.ListFamilies(m.ctx, p, core.TokenPage{})
+		_, _, agents := m.svc.ListAgents(m.ctx, p, core.TokenPage{})
+		_, agent := m.svc.CreateAgent(m.ctx, p, "late", tokenstest.NewES256().JKT())
+		_, begun := m.svc.CreateSession(m.ctx, p, core.SessionRequest{})
+		_, session := m.svc.GetSession(m.ctx, p, core.SessionID(ids.New(ids.PrefixSession)))
+		return map[string]error{
+			"list families": families, "list agents": agents, "create agent": agent, "create session": begun, "get session": session,
+			"revoke family": m.svc.RevokeFamilyAs(m.ctx, p, m.ap.Family),
+			"delete agent":  m.svc.DeleteAgent(m.ctx, p, m.a.ID),
+			"close session": m.svc.CloseSession(m.ctx, p, core.SessionID(ids.New(ids.PrefixSession))),
+		}
+	}
+	m := setupManaged(t)
+	all := func(when string, p core.Principal, want problem.Code) {
+		t.Helper()
+		for route, err := range routes(m, p) {
+			if code(err) != want {
+				t.Errorf("%s, %s: %v, want %s", when, route, err, want)
+			}
+		}
+	}
+	bearer := m.p
+	bearer.DPoP = false
+	all("a web session, which none can have here", m.web(m.user), problem.CheckUnavailable)
+	if _, err := m.reg.Stop(m.ctx, m.app); err != nil {
+		t.Fatal(err)
+	}
+	all("stopped", m.p, problem.AppStopped)
+	all("stopped, a bearer", bearer, problem.Unauthenticated)
+	if _, err := m.reg.Start(m.ctx, m.app); err != nil {
+		t.Fatal(err)
+	}
+	all("admitted before the stop, asked after the start", m.p, problem.Unauthenticated)
+	now := m.mustVerify(m.dev.AccessToken, m.dk) // and nothing above revoked it or its agent
+	m.mustVerify(m.agt.AccessToken, m.ak)
+	storetest.SetManaged(t, m.db, string(m.wsp), `suspended_by_app = true`)
+	if err := m.svc.NarrowFamily(m.ctx, m.wsp, now.Family, tokens.ConstraintRequest{Connections: []string{"work"}}, nil); code(err) != problem.WorkspaceSuspended {
+		t.Errorf("narrowing a family of a suspended workspace: %v", err)
+	}
+	storetest.SetManaged(t, m.db, string(m.wsp), `suspended_by_app = false`)
+	now = m.mustVerify(m.dev.AccessToken, m.dk)
+	if err := storetest.TryAdmin(t, m.db, `ALTER TABLE users RENAME COLUMN status TO status_gone`); err != nil {
+		t.Fatal(err)
+	}
+	all("the workspace's side unreadable", now, problem.CheckUnavailable)
 }
 
 // unreadable takes the managed workspaces from the gateway's identity role; everything else there can still be read.
 func (m *managedEnv) unreadable() (undo func()) {
 	m.t.Helper()
-	grant := func(how string) {
-		m.t.Helper()
-		sch := pgx.Identifier{m.db.IdentitySchema}.Sanitize()
-		if err := storetest.TryAdmin(m.t, m.db, fmt.Sprintf(how, sch+".managed_workspaces", sch)); err != nil {
-			m.t.Fatal(err)
-		}
-	}
-	grant(`REVOKE SELECT ON %s FROM %s`)
-	return func() { m.t.Helper(); grant(`GRANT SELECT ON %s TO %s`) }
+	return storetest.HideManaged(m.t, m.db)
 }
 
 // refusals are the ways an access can end for a while, or for good, with how each is told.
@@ -511,14 +645,9 @@ func TestRefreshRetryDuringARefusal(t *testing.T) {
 // no token comes of it, and a refresh token isn't spent.
 func TestGrantsAskAgainAfterTheLocator(t *testing.T) {
 	grants := map[string]func(m *managedEnv) (core.TokenResult, error){
-		"refresh": (*managedEnv).refresh,
-		"agent":   func(m *managedEnv) (core.TokenResult, error) { return m.exchange(m.dev.AccessToken, m.a, m.ak, exch{}) },
-		"resource": func(m *managedEnv) (core.TokenResult, error) {
-			r := m.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantTokenExchange, SubjectToken: m.dev.AccessToken,
-				SubjectTokenType: tokens.TokenTypeAccess, Resource: issuer + "/mcp", ClientID: "kelso-cli"})
-			r.DPoP = m.proof(m.dk, r.Method, r.URL, tokenstest.ProofOpts{AccessToken: m.dev.AccessToken})
-			return m.svc.Token(m.ctx, m.wsp, r)
-		},
+		"refresh":  (*managedEnv).refresh,
+		"agent":    func(m *managedEnv) (core.TokenResult, error) { return m.exchange(m.dev.AccessToken, m.a, m.ak, exch{}) },
+		"resource": (*managedEnv).resource,
 	}
 	names := setupManaged(t).refusals()
 	for grant, ask := range grants {

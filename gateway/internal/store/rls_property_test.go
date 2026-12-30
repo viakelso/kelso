@@ -26,6 +26,7 @@ import (
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
 // The RLS isolation property (11 Workspace isolation, 17 Testing): random calls of every method of store.Queries,
@@ -50,6 +51,12 @@ func TestRLSIsolationProperty(t *testing.T) {
 	seeded := seedAll(t, db, []workspaceSeed{{a, "zzrlsazz"}, {b, "zzrlsbzz"}})
 	twinDB, twin := openMigrated(t, 4)
 	copyWorkspace(t, db, twinDB, a)
+	// Each migrated schema makes up a history (kelso_history), which queries may answer: the twin is the same database's.
+	var history string
+	if err := db.Admin.QueryRow(ctx, `SELECT `+pgx.Identifier{db.Schema, "kelso_history"}.Sanitize()+`()`).Scan(&history); err != nil {
+		t.Fatal(err)
+	}
+	storetest.SetHistory(t, twinDB, false, history)
 
 	methods := queryMethods(t)
 	pool := argPool(t, db, a, b)

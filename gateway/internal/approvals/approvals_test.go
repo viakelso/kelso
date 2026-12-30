@@ -1300,9 +1300,8 @@ func TestApprovalFromBeforeAStop(t *testing.T) {
 	w.tokens.Epoch, w.agent.ManagedEpoch, w.agent.ManagedNarrowings = 3, 3, 2
 	before := w.hold(w.comment("before"))
 	waiting := w.hold(w.comment("waiting"))
-	var narrowings int64
-	if err := w.db.Admin.QueryRow(w.ctx, `SELECT managed_narrowings FROM approvals WHERE id = $1`, string(waiting.ID)).Scan(&narrowings); err != nil || narrowings != 2 {
-		t.Fatalf("asked for after %d narrowings, want 2: %v", narrowings, err)
+	if n := w.row(waiting.ID).Narrowings; n != 2 {
+		t.Fatalf("asked for after %d narrowings, want 2", n)
 	}
 	if _, err := w.approve(w.owner, w.ownerKey, before.ID); err != nil {
 		t.Fatal(err)

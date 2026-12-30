@@ -91,12 +91,10 @@ func (s *Standings) Standing(ctx context.Context, wsp core.WorkspaceID) core.Sta
 	switch {
 	case r.AppID == "":
 		return core.Standing{}
-	case r.AppStatus == "stopped":
+	case r.AppStatus != "active":
 		out.Refusal = kelso.New(problem.AppStopped, "")
 	case r.History != s.history:
 		out.Refusal = core.CheckUnavailable(ErrHistory)
-	case r.AppStatus != "active":
-		out.Refusal = core.CheckUnavailable(nil)
 	default:
 		out.Refusal = s.stateRefusal(r)
 	}

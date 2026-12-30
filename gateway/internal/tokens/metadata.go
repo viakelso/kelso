@@ -90,7 +90,7 @@ func (s *Service) DPoPNonce(ctx context.Context, wsp core.WorkspaceID) (string, 
 	}
 	n, err := s.nonces.current(ctx, wsp, s.now())
 	if err != nil {
-		return "", kelso.Wrap(problem.Internal, err, "")
+		return "", s.fault(ctx, wsp, kelso.Wrap(problem.Internal, err, ""))
 	}
 	return n, nil
 }

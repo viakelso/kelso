@@ -324,6 +324,7 @@ type row struct {
 	BrokerID    *string
 	DecisionCnt int
 	Context     []byte
+	Narrowings  int64
 }
 
 func (w *world) row(id core.ApprovalID) row {
@@ -338,7 +339,7 @@ func (w *world) row(id core.ApprovalID) row {
 		decs, err := q.ApprovalDecisions(w.ctx, string(w.wsp), string(id))
 		r = row{Status: a.Status, InputEnc: a.InputEnc, InputWdek: a.InputWdek, InputKref: a.InputKref, Summary: a.Summary,
 			ResultCode: a.ResultCode, ResultSum: a.ResultSummary, BrokerID: a.BrokerID, DecisionCnt: len(decs),
-			Context: a.Context}
+			Context: a.Context, Narrowings: a.ManagedNarrowings}
 		return err
 	})
 	if err != nil {

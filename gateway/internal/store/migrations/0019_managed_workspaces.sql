@@ -2,6 +2,10 @@
 -- Managed workspaces (37 The ceiling and the stop, Lifecycle): which app runs which workspace, in what state, and the
 -- history of the database (37 When the history changes).
 
+-- Both at once, in the order in which a running gateway uses them (NextDue, an approval and its family): locked one after the
+-- other with a table scan between, they could deadlock with it.
+LOCK TABLE approvals, token_families IN ACCESS EXCLUSIVE MODE;
+
 -- A token of a managed app is good while the key it was issued with is: the kid stands on the first family of its chain,
 -- so retiring a key needs no sweep, and what is derived from the token ends with it.
 ALTER TABLE token_families ADD COLUMN managed_kid text CHECK (managed_kid IS NULL OR parent_family_id IS NULL);

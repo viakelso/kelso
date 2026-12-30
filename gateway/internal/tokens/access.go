@@ -140,7 +140,7 @@ func (s *Service) parseAccess(ctx context.Context, token string) (accessClaims, 
 		if errors.Is(err, errJWSSig) {
 			return accessClaims{}, errAccess
 		}
-		return accessClaims{}, kelso.Wrap(problem.Internal, err, "")
+		return accessClaims{}, s.fault(ctx, wsp, kelso.Wrap(problem.Internal, err, ""))
 	}
 	if err := j.verify(key); err != nil {
 		return accessClaims{}, errAccess
@@ -445,10 +445,13 @@ func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (cor
 		pr, err := s.verifyProof(ctx, proofInput{wsp: wsp, proof: req.DPoP, method: req.Method, url: req.URL, accessToken: req.Token})
 		if err != nil {
 			if errors.Is(err, errUseNonce) {
+				if _, err := s.DPoPNonce(ctx, wsp); err != nil { // there is none to tell the client to use
+					return core.Principal{}, err
+				}
 				return core.Principal{}, &kelso.Error{Code: problem.InvalidDPoP, Detail: "use_dpop_nonce",
 					Err: &core.NonceWanted{Workspace: wsp}}
 			}
-			return core.Principal{}, dpopKelsoErr(err)
+			return core.Principal{}, s.fault(ctx, wsp, dpopKelsoErr(err))
 		}
 		if pr.jkt != c.Cnf.JKT {
 			return core.Principal{}, kelso.New(problem.InvalidDPoP, "key mismatch")

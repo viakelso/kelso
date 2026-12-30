@@ -368,6 +368,14 @@ func (s *Service) userRequester(ctx context.Context, rec record, now time.Time) 
 		if len(st) == 0 || st[0].Status != userActive {
 			return kelso.New(problem.Unauthenticated, "requester")
 		}
+		// Nobody signs in to a managed workspace on the web, and without a token nothing here asks the live check.
+		side, err := q.GetManagedSide(ctx, rec.row.WorkspaceID)
+		if err != nil {
+			return internal("requester's workspace", err)
+		}
+		if side.Manager != "" {
+			return kelso.New(problem.Unauthenticated, "requester")
+		}
 		roles = st[0].Roles
 		return nil
 	})

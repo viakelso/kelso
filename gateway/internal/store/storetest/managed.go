@@ -38,6 +38,23 @@ func LoseManager(t testing.TB, db *testkit.DB, wsp string, identity bool) (undo 
 	}
 }
 
+// HideManaged takes the managed workspaces from the gateway's identity role; everything else there can still be read.
+func HideManaged(t testing.TB, db *testkit.DB) (undo func()) {
+	t.Helper()
+	of := identityTable(db, "managed_workspaces")
+	role := pgx.Identifier{db.IdentitySchema}.Sanitize()
+	execAdmin(t, db, `REVOKE SELECT ON `+of+` FROM `+role)
+	return func() { t.Helper(); execAdmin(t, db, `GRANT SELECT ON `+of+` TO `+role) }
+}
+
+// SetAppStatus puts every managing app in a state that this version of the schema may not know.
+func SetAppStatus(t testing.TB, db *testkit.DB, status string) {
+	t.Helper()
+	apps := identityTable(db, "managing_apps")
+	execAdmin(t, db, `ALTER TABLE `+apps+` DROP CONSTRAINT managing_apps_status_check`)
+	execAdmin(t, db, `UPDATE `+apps+` SET status = $1`, status)
+}
+
 // SetFamilyKey says which act key the workspace's first families were issued with.
 func SetFamilyKey(t testing.TB, db *testkit.DB, wsp, kid string) {
 	t.Helper()
