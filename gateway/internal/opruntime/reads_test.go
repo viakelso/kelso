@@ -204,8 +204,16 @@ type readOpts struct {
 // countingApprovals counts UseGrant: grants signed against an approval.
 type countingApprovals struct {
 	fakes.ApprovalService
-	mu sync.Mutex
-	n  int
+	mu       sync.Mutex
+	n        int
+	returned int
+}
+
+func (c *countingApprovals) ReturnGrant(context.Context, core.WorkspaceID, core.ApprovalID) error {
+	c.mu.Lock()
+	c.returned++
+	c.mu.Unlock()
+	return nil
 }
 
 func (c *countingApprovals) UseGrant(context.Context, core.WorkspaceID, core.ApprovalID) error {

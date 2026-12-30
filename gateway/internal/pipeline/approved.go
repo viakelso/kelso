@@ -177,7 +177,11 @@ func (p *Pipeline) executeInternal(ctx context.Context, wsp core.WorkspaceID, cl
 	}
 	out, err := core.ExecuteInternal(ctx, p.cfg.Tx, wsp, op, a)
 	if err != nil {
-		return fail(err)
+		ke := asKelso(refuse(err))
+		// The op ran, and kelso doesn't follow what it did. Set before finish wakes a waiter that reads this error.
+		ke.Reached = kelso.ReachedUnknown
+		finish(core.ExecutionResult{Status: core.ApprovalFailed, Code: string(ke.Code), Summary: FailureReason(ke)}, ke)
+		return CallResponse{}, ke
 	}
 	if len(out) == 0 || !json.Valid(out) {
 		out = []byte("null")
@@ -357,7 +361,7 @@ func (s *Results) For(ctx context.Context, wsp core.WorkspaceID, p core.Principa
 	if s.taints != nil && p.Session != a.Session && e.resp.Screening != nil {
 		sc := *e.resp.Screening // Observe records on the screening it is given; the kept result stays as it was
 		if _, err := s.taints.Observe(ctx, p, p.Session, &sc); err != nil {
-			return CallResponse{}, kelso.Wrap(problem.Internal, err, "taint"), true
+			return CallResponse{}, &kelso.Error{Code: problem.Internal, Detail: "taint", Err: err, Reached: kelso.ReachedUnknown}, true
 		}
 	}
 	return e.resp, e.err, true

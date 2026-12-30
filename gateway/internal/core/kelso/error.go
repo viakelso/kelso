@@ -31,8 +31,33 @@ type Error struct {
 	Call       string        // call id, when one exists
 	Approval   string        // approval id, when one exists
 	Sent       bool          // a request may have reached the broker (the call failed during or after execution)
+	Reached    Reached       // whether a request of the call may have reached the service; read it with ReachedService
 	Choices    []Choice      // account_ambiguous, account_unknown, outside_focus: accounts the caller can see that could run the op
 	Err        error         // internal cause; logged, never sent
+}
+
+// Reached says whether a request of a refused call may have reached the service (13 Errors, reached_service).
+type Reached string
+
+const (
+	// ReachedNo is certain: no request of the call was sent to the service, kelso's own declared reads aside.
+	ReachedNo Reached = "no"
+	// ReachedUnknown: a request may have reached the service, or this gateway can't tell.
+	ReachedUnknown Reached = "unknown"
+)
+
+// ReachedService is what e may claim, "" when it says nothing (an error of no call): never ReachedNo for an
+// unknown_outcome, and never silent about a request that may have been sent.
+func (e *Error) ReachedService() Reached {
+	switch {
+	case e.Code == problem.UnknownOutcome:
+		return ReachedUnknown
+	case e.Reached == ReachedNo:
+		return ReachedNo
+	case e.Reached != "" || e.Sent:
+		return ReachedUnknown
+	}
+	return ""
 }
 
 // Choice is one candidate of an ambiguity (24 Choosing the account for a call): a connection the caller can see, named

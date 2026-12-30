@@ -151,11 +151,15 @@ type uploadRouter struct {
 	reqs     []core.ExecRequest
 	bodies   [][]byte
 	// status and answer, when set, are the service's answer to the upload step (default 201 {"id":"F9"}).
-	status int
-	answer string
+	status  int
+	answer  string
+	notSent error // when set, the router refuses the upload step before sending it
 }
 
 func (u *uploadRouter) ExecuteUpload(_ context.Context, req core.ExecRequest, body io.Reader) (core.ExecResult, error) {
+	if u.notSent != nil {
+		return core.ExecResult{}, u.notSent
+	}
 	b, err := io.ReadAll(body)
 	u.mu.Lock()
 	u.reqs = append(u.reqs, req)
@@ -397,6 +401,33 @@ func TestUploadApprovedCountsGrants(t *testing.T) {
 	}
 	if e.appr.used() != 2 {
 		t.Fatalf("grants used %d", e.appr.used())
+	}
+}
+
+// TestUploadRouterRefusal: an upload step the router refuses before sending reached no broker: nothing was sent, and
+// the approved run's grant goes back to its statement.
+func TestUploadRouterRefusal(t *testing.T) {
+	e := newUpEnv(t)
+	def, op, d, in, err := e.describe(t, upInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.up.notSent = kelso.New(problem.BrokerUnavailable, "")
+	res, err := e.run(t, in, def, op, d, "apr_1")
+	if kelso.CodeOf(err) != problem.BrokerUnavailable || !res.NothingSent || len(res.Grants) != 0 {
+		t.Fatalf("%v, nothing sent %v, %d grants", err, res.NothingSent, len(res.Grants))
+	}
+	if e.appr.returned != 1 {
+		t.Fatalf("grants returned %d, want 1", e.appr.returned)
+	}
+
+	// The same refusal of the step after the upload: the service has the file.
+	e.up.notSent = nil
+	e.router.Func = func(core.ExecRequest) (core.ExecResult, error) {
+		return core.ExecResult{}, kelso.New(problem.BrokerUnavailable, "")
+	}
+	if res, err := e.run(t, in, def, op, d, "apr_1"); err == nil || res.NothingSent {
+		t.Fatalf("after the upload: %v, nothing sent %v", err, res.NothingSent)
 	}
 }
 

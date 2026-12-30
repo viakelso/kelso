@@ -1134,11 +1134,15 @@ type RunRequest struct {
 
 // RunResult is the projected output and what the audit entry needs.
 type RunResult struct {
-	Output   json.RawMessage
-	Grants   [][]byte // gids, one per request
-	Receipts [][]byte // receipt hashes, one per grant in Grants' order: nil for a request whose receipt never came
-	Broker   BrokerID
-	Status   int // last upstream status
+	Output json.RawMessage
+	// NothingSent says for certain that no request of the run reached the service: each grant signed was refused by
+	// the router before sending, or by the broker with a proved refusal that sends nothing. False when that isn't
+	// certain. The op's declared reads don't count.
+	NothingSent bool
+	Grants      [][]byte // gids, one per request
+	Receipts    [][]byte // receipt hashes, one per grant in Grants' order: nil for a request whose receipt never came
+	Broker      BrokerID
+	Status      int // last upstream status
 	// Answered says the server answered the last mail verb sent (the broker executed it; Status is its SMTP code,
 	// 0 for IMAP): a call that fails after it is logged as answered, so reconciliation compares it with the verb's
 	// receipt as an executed request (tlog CallEntry.Calls). HTTP answers say so by their Status.

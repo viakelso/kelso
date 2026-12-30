@@ -3389,6 +3389,24 @@ func (e PolicyRuleDraftKind) Valid() bool {
 	}
 }
 
+// Defines values for ProblemReachedService.
+const (
+	ProblemReachedServiceNo      ProblemReachedService = "no"
+	ProblemReachedServiceUnknown ProblemReachedService = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the ProblemReachedService enum.
+func (e ProblemReachedService) Valid() bool {
+	switch e {
+	case ProblemReachedServiceNo:
+		return true
+	case ProblemReachedServiceUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RawHTTPRequestMethod.
 const (
 	RawHTTPRequestMethodDELETE RawHTTPRequestMethod = "DELETE"
@@ -8049,6 +8067,9 @@ type Problem struct {
 	// Next CLI-side: the exact commands that would fix or continue the call, each an argv array. Built only from the caller's own arguments and kelso-generated references, never from service text, and never naming a wider profile than the one in use. The gateway never sends it.
 	Next *[][]string `json:"next,omitempty"`
 
+	// ReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
+	ReachedService *ProblemReachedService `json:"reached_service,omitempty"`
+
 	// Refusal The broker refusal code
 	Refusal *string `json:"refusal,omitempty"`
 
@@ -8063,6 +8084,9 @@ type Problem struct {
 	// Type https://viakelso.com/errors/<code>
 	Type string `json:"type"`
 }
+
+// ProblemReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
+type ProblemReachedService string
 
 // Proof defines model for Proof.
 type Proof struct {

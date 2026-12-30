@@ -17,19 +17,22 @@ const maxErrorBody = 64 << 10
 // Problem is an RFC 9457 problem detail returned by the gateway, with kelso's stable code (13 Errors). Its fields
 // never carry request values: the gateway puts rule ids, paths or refusal codes in Detail, nothing more.
 type Problem struct {
-	Type       string         `json:"type"`
-	Title      string         `json:"title"`
-	Status     int            `json:"status"`
-	Code       string         `json:"code"`
-	Detail     string         `json:"detail,omitempty"`
-	Call       string         `json:"call,omitempty"`
-	Approval   string         `json:"approval,omitempty"`
-	Refusal    string         `json:"refusal,omitempty"`
-	RetryAfter *int           `json:"retry_after,omitempty"`
-	FitCapS    *int           `json:"fit_cap_s,omitempty"` // limit_exceeded poll_budget(_shared): the tightest cap that fits
-	Setting    string         `json:"setting,omitempty"`   // limit_exceeded: the workspace setting that holds the limit
-	Limit      *int           `json:"limit,omitempty"`     // limit_exceeded with Setting: its value in force
-	Errors     []ProblemError `json:"errors,omitempty"`
+	Type     string `json:"type"`
+	Title    string `json:"title"`
+	Status   int    `json:"status"`
+	Code     string `json:"code"`
+	Detail   string `json:"detail,omitempty"`
+	Call     string `json:"call,omitempty"`
+	Approval string `json:"approval,omitempty"`
+	Refusal  string `json:"refusal,omitempty"`
+	// ReachedService says whether a request of the refused call may have reached the service: "no" (certainly not)
+	// or "unknown". Read "", and any other value, as "unknown". Neither says that a retry is safe.
+	ReachedService string         `json:"reached_service,omitempty"`
+	RetryAfter     *int           `json:"retry_after,omitempty"`
+	FitCapS        *int           `json:"fit_cap_s,omitempty"` // limit_exceeded poll_budget(_shared): the tightest cap that fits
+	Setting        string         `json:"setting,omitempty"`   // limit_exceeded: the workspace setting that holds the limit
+	Limit          *int           `json:"limit,omitempty"`     // limit_exceeded with Setting: its value in force
+	Errors         []ProblemError `json:"errors,omitempty"`
 	// Choices are the candidates of an ambiguity (account_ambiguous lists the visible connections that could
 	// run the op).
 	Choices []Choice `json:"choices,omitempty"`

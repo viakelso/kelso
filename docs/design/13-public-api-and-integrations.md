@@ -159,9 +159,25 @@ RFC 9457 problem details, with a stable `code`:
   "code": "policy_denied",
   "detail": "rule bots-never-write",
   "call": "call_4d…",
+  "reached_service": "no",
   "retry_after": null
 }
 ```
+
+`reached_service` says whether a request of the refused call may have reached the service:
+
+- `no`: certainly not. The call was refused before kelso sent anything, or every request it signed was refused by the
+  gateway's router before sending or by the broker with a proved refusal that sends nothing
+  ([06](06-broker-protocol-and-grants.md)). kelso's own declared reads, made to check or preview a call, don't count.
+- `unknown`: one may have. Every other failure of a call is `unknown`, the service's own refusals included, and
+  `unknown_outcome` always is.
+
+A problem that doesn't say (one of no call, or from an older gateway) means `unknown`, and so does any other value. It
+is about this call, not about an earlier one, and `no` is no advice to retry: a denied call stays denied. A replay
+under an `Idempotency-Key` repeats what the first answer said; a key that is in use by another request, or whose request
+is still running, answers `unknown`. When it is `unknown`, the MCP text and the CLI's hint say to check a write at the
+service before sending it again, whatever the code: a service's `invalid_input` can be about the second request of a
+write whose first one is done. So does a wait for an approved call that failed, once kelso no longer keeps its error.
 
 | Code | HTTP | Meaning |
 |---|---|---|

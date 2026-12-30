@@ -62,3 +62,25 @@ func TestIdempotencyOutcome(t *testing.T) {
 		}
 	}
 }
+
+// A replayed problem says of the service what the first answer said, and unknown when its record doesn't: a "no" made
+// up for an old record would invite a second write.
+func TestReplayKeepsReachedService(t *testing.T) {
+	for _, c := range []struct {
+		first kelso.Error
+		want  string
+	}{
+		{kelso.Error{Code: problem.BrokerUnavailable, Approval: "apr_1", Reached: kelso.ReachedNo}, "no"},
+		{kelso.Error{Code: problem.Transient, Sent: true, Reached: kelso.ReachedUnknown}, "unknown"},
+		{kelso.Error{Code: problem.ApprovalClosed, Approval: "apr_1"}, "unknown"},
+	} {
+		o, _ := outcomeOf(nil, &c.first)
+		_, err := (&Server{}).replay(context.Background(), core.Principal{}, o)
+		if p := problemOf(err); p.ReachedService == nil || string(*p.ReachedService) != c.want {
+			t.Errorf("%+v: replayed %v, want %s", c.first, p.ReachedService, c.want)
+		}
+	}
+	if p := problemOf(kelso.New(problem.InvalidInput, "")); p.ReachedService != nil {
+		t.Errorf("a problem of no call claims %s", *p.ReachedService)
+	}
+}
