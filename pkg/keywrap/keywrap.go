@@ -2,8 +2,8 @@
 // (11 KeyWrapper interface, ADR-0012). Backends live in subpackages: localfile, later pkcs11,
 // transit and cloud KMS adapters.
 //
-// This file is a public contract (docs/design/36-contracts.md): additive changes only. ADR-0047 split its signing half
-// out as Signer, with the same methods, so every existing KeyWrapper is a Signer.
+// This file is a public contract (docs/design/36-contracts.md, How a contract may change). ADR-0047 split
+// its signing half out as Signer, with the same methods, so every existing KeyWrapper is a Signer.
 package keywrap
 
 import (

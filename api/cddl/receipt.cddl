@@ -1,5 +1,5 @@
 ; Broker receipt, versions 1, 2 and 3. Spec: docs/design/06-broker-protocol-and-grants.md#receipts.
-; Public contract (docs/design/36-contracts.md): additive changes only. Go types:
+; Public contract (docs/design/36-contracts.md, How a contract may change). Go types:
 ; pkg/grant/types.go (Receipt). COSE_Sign1 signed with the broker's Ed25519 identity key; payload deterministic CBOR.
 ; Verifiers accept every version (grant.ValidateReceipt); brokers emit v: 2, and v: 3 for file
 ; steps only.

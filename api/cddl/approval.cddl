@@ -1,5 +1,6 @@
 ; Approval statement, version 2. Spec: docs/design/06-broker-protocol-and-grants.md#approval-statement.
-; Public contract (docs/design/36-contracts.md): additive changes only. Go types: pkg/evidence/types.go.
+; Public contract (docs/design/36-contracts.md, How a contract may change).
+; Go types: pkg/evidence/types.go.
 ;
 ; Challenge: SHA-256("kelso-approval-v2" || st), where st is the dCBOR statement (or batch).
 ; For a batch, each item's evidence carries its index i.

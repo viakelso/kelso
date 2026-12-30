@@ -1,5 +1,6 @@
 ; Grant format, version 1. Spec: docs/design/06-broker-protocol-and-grants.md#grant-format.
-; Public contract (docs/design/36-contracts.md): additive changes only. Go types: pkg/grant/types.go.
+; Public contract (docs/design/36-contracts.md, How a contract may change).
+; Go types: pkg/grant/types.go.
 ;
 ; A grant is COSE_Sign1 (RFC 9052) signed with Ed25519. Gateways emit alg Ed25519 (-19, RFC 9864); brokers also
 ; accept EdDSA (-8). The payload is deterministically encoded CBOR (RFC 8949 §4.2.1).

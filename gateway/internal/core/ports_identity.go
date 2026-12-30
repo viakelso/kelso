@@ -12,7 +12,7 @@ import (
 // This file holds the identity and team ports: upstream identity (ADR-0026), confirmations by either method (ADR-0027),
 // the account's passkeys (29 Passkey provenance), teams and memberships, the activation gate and the approver resolver.
 // Each port has an in-memory fake in core/fakes; a hook that calls one keeps its default behaviour while the port is
-// nil. Contracts like ports.go: add fields and methods only, never rename.
+// nil. Contracts like ports.go (docs/design/36-contracts.md, How a contract may change).
 
 // Typed ids (re-exported from ids).
 type (

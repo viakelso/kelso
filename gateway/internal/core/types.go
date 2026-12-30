@@ -1,5 +1,5 @@
 // Package core holds the gateway's shared domain types and the ports the other packages implement (ports.go). It is a
-// contract (docs/design/36-contracts.md): add fields only, never rename.
+// contract (docs/design/36-contracts.md, How a contract may change).
 //
 // Dependency rule: core imports only the standard library, its leaf packages (ids, kelso), api, pkg, screen and
 // connectors/kit types, and the generated store package. Nothing in core imports a block's implementation.

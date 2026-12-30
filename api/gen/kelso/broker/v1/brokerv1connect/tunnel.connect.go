@@ -1,9 +1,8 @@
 // Broker tunnel protocol, major version 1.
 //
 // Spec: docs/design/06-broker-protocol-and-grants.md (Transport, Registration, Messages, Change proposals,
-// Verification order, Receipts, Failure behaviour). This file is a public contract (docs/design/36-contracts.md):
-// additive changes only. Within major 1, changes are additive only: new fields and new messages, never a renumbered or
-// retyped field.
+// Verification order, Receipts, Failure behaviour). This file is a public contract
+// (docs/design/36-contracts.md, How a contract may change).
 //
 // Invariant: no message in this file carries a credential, a key or a store export from the broker to the gateway.
 // A canary test serialises every message with canary secrets in the broker store and asserts that no frame contains

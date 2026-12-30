@@ -18,7 +18,7 @@ import (
 // This file holds the event, app, taint and content release ports (docs/design/36-contracts.md): events from services
 // (23), registered app clients (ADR-0031), taint by provenance and content release. Each port has an in-memory fake in
 // core/fakes, and every hook that calls one has a default behaviour while the port is nil. Like ports.go, these are
-// contracts: add fields and methods only, never rename.
+// contracts (docs/design/36-contracts.md, How a contract may change).
 
 // Typed ids (re-exported from ids).
 type (

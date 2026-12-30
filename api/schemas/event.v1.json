@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://viakelso.com/schemas/event-v1.json",
   "title": "kelso event, version 1",
-  "description": "An event as a subscription delivers it (docs/design/23-events-and-watches.md, Normalisation; 13 Events). Public contract (docs/design/36-contracts.md): additive changes only. A service event carries the item as the subscriber's own read op would return it, after the content pipeline; in a subscription with content: none it is thin: id, type, source, subject (type, id and version only), time, seen and taint, nothing else. A system event is one of kelso's own (13 Events): ids, a summary already masked for the subscriber, never service content. Event types and latency classes: api/schemas/latency-classes.json.",
+  "description": "An event as a subscription delivers it (docs/design/23-events-and-watches.md, Normalisation; 13 Events). Public contract (docs/design/36-contracts.md, How a contract may change). A service event carries the item as the subscriber's own read op would return it, after the content pipeline; in a subscription with content: none it is thin: id, type, source, subject (type, id and version only), time, seen and taint, nothing else. A system event is one of kelso's own (13 Events): ids, a summary already masked for the subscriber, never service content. Event types and latency classes: api/schemas/latency-classes.json.",
   "oneOf": [
     {
       "$ref": "#/$defs/service_event"

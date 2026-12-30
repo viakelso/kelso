@@ -154,11 +154,14 @@ flowchart LR
 
 ## Versioning
 
+These promises start with the first release. Until then contracts may change without a compatibility period
+([36](36-contracts.md#before-the-first-release)).
+
 | Thing | Scheme | Stability promise |
 |---|---|---|
 | Binaries | SemVer, one release train | N-1 ↔ N compatibility between gateway, broker and screening (one minor in each direction) |
 | REST API | `/v1` path version; additive changes only within v1 | breaking changes only in `/v2`, which then runs next to `/v1` for ≥ 12 months |
-| Stability levels per endpoint and field | `stable`, `beta`, `alpha` in OpenAPI (`x-kelso-stability`) | stable: as above; beta: ≥ 1 minor release notice before change; alpha: may change any release |
+| Stability levels per endpoint and field | `stable`, `beta`, `alpha` in OpenAPI (`x-kelso-stability`) | stable: as above; beta: changes by addition too, and a [reviewed break](36-contracts.md#a-reviewed-break) needs ≥ 1 minor release notice unless security demands it sooner; alpha: not a contract yet, may change any release |
 | Broker tunnel protocol | major in `Hello`/`Welcome`; additive within a major | gateway supports current and previous major |
 | Grant, receipt, evidence, config bundle formats | `v` field; CDDL versioned | verifiers accept current and previous version |
 | Plugin protocols | protobuf packages `kelso.plugin.<name>.v1` | same as tunnel |

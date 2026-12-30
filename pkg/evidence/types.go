@@ -1,8 +1,9 @@
 // Package evidence builds approval statements and verifies the WebAuthn assertions over them
 // (06 Approval statement). The v1 broker must not import this package (17 Module boundaries, ADR-0022).
 //
-// This file is a public contract (docs/design/36-contracts.md): additive changes only. The CBOR shape of
-// api/cddl/approval.cddl. Types only; encoding, the challenge and verification are in the package's other files.
+// This file is a public contract (docs/design/36-contracts.md, How a contract may change). The CBOR
+// shape of api/cddl/approval.cddl. Types only; encoding, the challenge and verification are in the package's
+// other files.
 //
 // Encoding: required maps and arrays (Statement.Bind, Statement.Eff, …) must encode as empty
 // containers when nil, never CBOR null: dCBOR EncOptions with NilContainers: cbor.NilContainerAsEmpty, so Go and

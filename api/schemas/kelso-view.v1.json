@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://viakelso.com/schemas/kelso-view-v1.json",
   "title": "kelso view, version 1",
-  "description": "The Kelso-View request header's document (docs/design/24-agent-interface.md, The view): the CLI's and kelso mcp's local choices, which only narrow what the token allows. On the wire: base64url without padding of its RFC 8785 (JCS) form, at most 4096 bytes; a decoder refuses any other encoding. Lists are sets, sorted and without duplicates; an absent list leaves that dimension unrestricted and an empty one allows nothing. Reference implementation sdk/go/view, vectors api/testvectors/kelso-view.json. Frozen R2b contract (docs/design/36-contracts.md).",
+  "description": "The Kelso-View request header's document (docs/design/24-agent-interface.md, The view): the CLI's and kelso mcp's local choices, which only narrow what the token allows. On the wire: base64url without padding of its RFC 8785 (JCS) form, at most 4096 bytes; a decoder refuses any other encoding. Lists are sets, sorted and without duplicates; an absent list leaves that dimension unrestricted and an empty one allows nothing. Reference implementation sdk/go/view, vectors api/testvectors/kelso-view.json. Public contract (docs/design/36-contracts.md, How a contract may change).",
   "type": "object",
   "required": ["v"],
   "additionalProperties": false,

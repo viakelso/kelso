@@ -3,7 +3,7 @@
 // canonicalisation, a preview, and Run, which builds requests and sends them with Ctx.Do. Op code never sees a
 // credential and has no HTTP client of its own.
 //
-// types.go is a public contract (docs/design/36-contracts.md): additive changes only.
+// types.go is a public contract (docs/design/36-contracts.md, How a contract may change).
 package kit
 
 import (

@@ -1,5 +1,6 @@
 ; Broker-local objects, version 1. Spec: docs/design/06-broker-protocol-and-grants.md#object-formats.
-; Public contract (docs/design/36-contracts.md): additive changes only. Go types: pkg/brokerlocal/types.go.
+; Public contract (docs/design/36-contracts.md, How a contract may change).
+; Go types: pkg/brokerlocal/types.go.
 ; Deterministic CBOR (RFC 8949 §4.2.1). ChangeProposal.object carries one of them.
 
 connection-record = {

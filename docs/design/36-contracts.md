@@ -7,8 +7,10 @@ disagree, the topic document wins and the difference is a bug to report.
 
 ## How a contract may change
 
-A contract changes **by addition only**: new fields, messages, routes, codes, ops, or columns in new migrations.
-Nothing in it is renamed, renumbered or removed, and no meaning changes. In particular:
+**From the first release on**, a contract changes **by addition only**: new fields, messages, routes, codes, ops, or
+columns in new migrations. Nothing in it is renamed, renumbered or removed, and no meaning changes. This holds for every
+contract at [stability level](17-engineering-standards.md#versioning) `stable` or `beta`. The one way out is a [reviewed
+break](#a-reviewed-break). In particular:
 
 - **Generated files** (`api/gen/**`, `api/manifests/**/*.json`, `gateway/internal/httpapi/gen`, the TypeScript types)
   are frozen through their source. Change the source, run `make generate`, commit both.
@@ -22,6 +24,51 @@ Nothing in it is renamed, renumbered or removed, and no meaning changes. In part
 
 Two forms keep an old word because it is bound into signatures and hashes: the CBOR key `ten` of the signed broker
 structures, and the member `tenant` of an audit entry. Both hold the workspace id.
+
+### Before the first release
+
+Nothing is released yet, so a contract may still change where that makes it better. Such a change:
+
+- is made everywhere at once: the source, the generated code, the test vectors, the documents and all first-party
+  clients. No compatibility layer, no old form next to the new one, no code for data of an earlier build;
+- still gives a signed or hashed format, or a token profile, a new version or tag when its bytes or its meaning change,
+  so that an old value is refused and never read as something else. The old version isn't accepted any more;
+- never lets an incompatible gateway and broker misread each other: they must still refuse each other. A change of the
+  wire format that one side can't read, or would read differently, raises the protocol major in `Hello` and `Welcome`
+  ([06](06-broker-protocol-and-grants.md#failure-behaviour-and-versioning)). Those two messages, and the fields in them
+  that carry the major, keep their numbers and types, so that builds of any two majors can read it and refuse;
+- never edits an existing migration, because its checksum is verified. It adds one;
+- is deliberate. The pull request names each break in a note: what changes, and why it is worth it.
+
+### The contracts check
+
+Built only for the ops of the connectors: their tests compare each op with its committed snapshot
+([09](09-connectors.md#operation-definition)). That test is strict already and takes no note, so until it does, a
+breaking change to an op needs a new version of the op, before the first release too.
+
+Planned for the other contracts. `api/buf.yaml` holds rules for breaking changes of the proto, but `make check` doesn't
+run them, and it doesn't compare the OpenAPI document with an earlier one. Until it does, the author and the reviewer
+look for breaks themselves. The finished check must compare the contracts with `main`, and after a release with that
+release, and report **every** breaking change, before the first release too:
+
+| When | A breaking change |
+|---|---|
+| Before the first release | is reported, and passes only with a deliberate note that names it |
+| From the first release on | fails the check. Only a [reviewed break](#a-reviewed-break) passes, with its ADR |
+
+### A reviewed break
+
+After the first release, an addition sometimes can't fix a contract, most likely when it has a security flaw. A
+deliberate break then needs all of:
+
+1. an ADR that names the exact fields, routes or formats, says why an addition doesn't do, and who is affected;
+2. a review of its effect on security and on existing clients, and a maintainer's approval recorded in the ADR;
+3. an entry in the changelog under "Breaking", with what a client has to change;
+4. where it is safe, the old form next to the new one for the period
+   [17](17-engineering-standards.md#versioning) gives its level.
+
+A form that isn't safe can be switched off at once. It is then **refused with an error of its own**, never accepted
+with another meaning.
 
 ## Where the contracts are
 

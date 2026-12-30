@@ -1,8 +1,8 @@
 // Package kelso holds the typed error every gateway boundary returns (17 Coding rules, 13 Errors). It is a leaf
 // package so every block can use it without import cycles.
 //
-// Public contract (docs/design/36-contracts.md): additive changes only. Codes, HTTP statuses and CLI exit codes are the
-// registry in api/problem.
+// Public contract (docs/design/36-contracts.md, How a contract may change). Codes, HTTP statuses and
+// CLI exit codes are the registry in api/problem.
 //
 // Error strings never contain secrets or content: Detail may name a rule id, a field path or a refusal code, never a
 // value. A canary test injects secrets everywhere and checks every rendered error.

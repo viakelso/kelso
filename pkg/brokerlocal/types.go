@@ -1,8 +1,8 @@
 // Package brokerlocal holds broker-local objects and their narrowing rules (06 Broker-local state and the trust
 // boundary, 06 Object formats).
 //
-// This file is a public contract (docs/design/36-contracts.md): additive changes only. The CBOR shape of
-// api/cddl/broker-local.cddl. Types only; IsNarrowing, Clip and the digests are in the package's other files.
+// This file is a public contract (docs/design/36-contracts.md, How a contract may change). The CBOR
+// shape of api/cddl/broker-local.cddl. Types only; IsNarrowing, Clip and the digests are in the package's other files.
 //
 // Narrowing, decided per field (06 Object formats). A proposal is narrowing only if every field is narrower or
 // equal:

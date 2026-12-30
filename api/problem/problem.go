@@ -2,8 +2,8 @@
 // title and CLI exit code. Responses are RFC 9457 problem details with a "code" member. The OpenAPI enum of
 // api/openapi/kelso.v1.yaml must list exactly these codes (a test checks it).
 //
-// Public contract (docs/design/36-contracts.md): additive changes only. Adding a code is additive; changing a status or
-// removing a code is a breaking API change.
+// Public contract (docs/design/36-contracts.md, How a contract may change). Adding a code is additive;
+// changing a status or removing a code is a breaking API change.
 package problem
 
 import "net/http"

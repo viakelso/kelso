@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://viakelso.com/schemas/manifest-v1.json",
   "title": "kelso connector manifest, contract 1",
-  "description": "Public contract (docs/design/36-contracts.md): additive changes only. Mirrors pkg/manifest. Spec: docs/design/09-connectors.md#manifest, 06 Identity probe. Watches, streams and rate groups: pkg/manifest/watch.go. Files, download and upload ops: pkg/manifest/files.go and upload.go.",
+  "description": "Public contract (docs/design/36-contracts.md, How a contract may change). Mirrors pkg/manifest. Spec: docs/design/09-connectors.md#manifest, 06 Identity probe. Watches, streams and rate groups: pkg/manifest/watch.go. Files, download and upload ops: pkg/manifest/files.go and upload.go.",
   "type": "object",
   "properties": {
     "id": {

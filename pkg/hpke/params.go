@@ -1,8 +1,8 @@
 // Package hpke seals credentials to a broker's X25519 sealing key (06 Putting a credential in).
 //
-// params.go is a public contract (docs/design/36-contracts.md): additive changes only. The suite and the info binding.
-// Seal and Open are in hpke.go; TypeScript (the web apps) and Go (the CLI, the broker) must produce identical info
-// bytes, checked by vectors in api/testvectors/.
+// params.go is a public contract (docs/design/36-contracts.md, How a contract may change). The suite and
+// the info binding. Seal and Open are in hpke.go; TypeScript (the web apps) and Go (the CLI, the broker) must
+// produce identical info bytes, checked by vectors in api/testvectors/.
 package hpke
 
 import "encoding/binary"
