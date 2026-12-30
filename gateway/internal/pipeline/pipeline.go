@@ -440,7 +440,7 @@ func (r *run) call1to6(ctx context.Context, req CallRequest) (*CallResponse, err
 		// ask_judge is ask (07): there is no judge.
 		r.decision.Outcome = core.OutcomeAsk
 	default:
-		return nil, denial(r.decision)
+		return nil, core.Denial(r.decision)
 	}
 	if err := r.checkLocks(ctx, desc); err != nil {
 		return nil, err
@@ -526,20 +526,6 @@ func unplannedText(err error) string {
 
 // errNothingToSend is hold's answer for a write whose plan sends nothing: the call runs without an approval.
 var errNothingToSend = errors.New("nothing to send")
-
-// denial is the error of a deny outcome.
-func denial(d core.Decision) *kelso.Error {
-	code := problem.Code(d.DenyCode)
-	if _, ok := problem.Lookup(code); !ok || code == "" {
-		code = problem.PolicyDenied
-	}
-	e := &kelso.Error{Code: code}
-	if len(d.Rules) > 0 {
-		e.Rule = d.Rules[0]
-		e.Detail = d.Rules[0]
-	}
-	return e
-}
 
 func (r *run) hold(ctx context.Context) (_ core.Approval, err error) {
 	p := r.p

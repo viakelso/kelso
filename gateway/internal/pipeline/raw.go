@@ -131,7 +131,7 @@ func (r *run) raw1to6(ctx context.Context, req RawCallRequest) (*CallResponse, e
 	case core.OutcomeAsk, core.OutcomeAskJudge:
 		r.decision.Outcome = core.OutcomeAsk
 	default:
-		return nil, denial(r.decision)
+		return nil, core.Denial(r.decision)
 	}
 	r.enter(StepApprove)
 	h := core.HoldRequest{Call: r.call, Descriptor: r.desc, Decision: r.decision, DH: r.dh, Summary: r.summary,
@@ -268,7 +268,7 @@ func (r *run) approvedRaw(ctx context.Context, cl core.Claimed) (core.RunRequest
 	}
 	r.desc, r.summary = cl.Descriptor, cl.Approval.Summary
 	if cl.Decision.Outcome != core.OutcomeAllow {
-		return core.RunRequest{}, denial(cl.Decision)
+		return core.RunRequest{}, core.Denial(cl.Decision)
 	}
 	return core.RunRequest{Call: r.call, Descriptor: cl.Descriptor, Decision: cl.Decision, Def: r.def,
 		Input: cl.Input, DH: r.dh, Approval: r.approval, Raw: r.raw}, nil

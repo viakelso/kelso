@@ -1,12 +1,11 @@
 package mcpserver
 
 import (
-	"errors"
 	"strconv"
 	"strings"
 
 	"viakelso.com/kelso/api/problem"
-	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/core"
 )
 
 // ProblemType is the type URI prefix of every problem (the REST API's).
@@ -38,10 +37,7 @@ type Choice struct {
 // problemOf renders err. Only the code, its registered title and the safe fields of a *kelso.Error are rendered; an
 // internal error carries no detail, and an error that isn't a *kelso.Error is internal.
 func problemOf(err error) Problem {
-	var ke *kelso.Error
-	if !errors.As(err, &ke) {
-		ke = kelso.New(problem.Internal, "")
-	}
+	ke := core.AnswerOf(err)
 	code := ke.Code
 	inf, ok := problem.Lookup(code)
 	if !ok {

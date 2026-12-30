@@ -1,0 +1,221 @@
+package store_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/migrations"
+)
+
+func createWorkspace(ctx context.Context, q *store.Queries, wsp string) error {
+	_, err := q.CreateWorkspace(ctx, wsp, "t", strings.ReplaceAll(wsp, "_", "-"))
+	return err
+}
+
+// A joined WithWorkspace needs no second connection, sees what the open transaction wrote, and undoes only its own
+// work when it fails.
+func TestJoinRunsInsideTheOpenTransaction(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, s := open(t, 1)
+	wsp, boom := newWorkspace(), errors.New("boom")
+	ttl := func(ctx context.Context) (ttl int32) {
+		if err := s.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+			w, err := q.GetWorkspace(ctx, string(wsp))
+			if w.InviteTtlS != nil {
+				ttl = *w.InviteTtlS
+			}
+			return err
+		}); err != nil && !store.IsNotFound(err) {
+			t.Fatal(err)
+		}
+		return ttl
+	}
+	set := func(ctx context.Context, to int32, then error) error {
+		return s.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+			if _, err := q.TeamInviteTTLSet(ctx, to, string(wsp)); err != nil {
+				return err
+			}
+			return then
+		})
+	}
+	err := s.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		if err := createWorkspace(ctx, q, string(wsp)); err != nil {
+			return err
+		}
+		in := store.Join(ctx, q)
+		if err := set(in, 7200, nil); err != nil {
+			return err
+		}
+		if err := set(in, 10800, boom); !errors.Is(err, boom) {
+			t.Fatalf("a failed joined call: %v", err)
+		}
+		if got := ttl(in); got != 7200 {
+			t.Fatalf("after a failed joined call the value is %d", got)
+		}
+		if err := s.WithWorkspace(in, newWorkspace(), func(*store.Queries) error { return nil }); !errors.Is(err, store.ErrJoinedWorkspace) {
+			t.Fatalf("joining another workspace's transaction: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ttl(ctx); got != 7200 {
+		t.Fatalf("committed value %d", got)
+	}
+	// What a joined call wrote goes with the transaction it joined.
+	if err := s.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		if err := set(store.Join(ctx, q), 14400, nil); err != nil {
+			return err
+		}
+		return boom
+	}); !errors.Is(err, boom) {
+		t.Fatal(err)
+	}
+	if got := ttl(ctx); got != 7200 {
+		t.Fatalf("a joined write outlived its transaction: %d", got)
+	}
+}
+
+// A joined context that outlives its transaction fails: it never runs on whatever the connection does next.
+func TestJoinedContextEndsWithItsTransaction(t *testing.T) {
+	ctx := context.Background()
+	_, s := open(t, 1)
+	wsp := newWorkspace()
+	var stale context.Context
+	if err := s.WithWorkspace(ctx, wsp, func(q *store.Queries) error { stale = store.Join(ctx, q); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WithWorkspace(stale, wsp, func(*store.Queries) error { t.Fatal("ran"); return nil }); err == nil {
+		t.Fatal("a stale joined context was accepted")
+	}
+}
+
+// A wait for a connection ends in ErrBusy, on the workspace and the identity side, and the log names the code that
+// waited and nothing a request carried. The pool works again once a connection is back.
+func TestWaitForAConnectionIsBounded(t *testing.T) {
+	ctx := context.Background()
+	db := testkit.NewDB(t, migrations.FS)
+	var logs bytes.Buffer
+	opts := store.Options{MaxConns: 1, AcquireTimeout: 200 * time.Millisecond, Log: slog.New(slog.NewTextHandler(&logs, nil))}
+	s, err := store.Open(ctx, db.AppDSN, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	wsp := newWorkspace()
+	held, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- s.WithWorkspace(ctx, wsp, func(*store.Queries) error { close(held); <-release; return nil })
+	}()
+	<-held
+	ran := false
+	err = s.WithWorkspace(ctx, wsp, func(*store.Queries) error { ran = true; return nil })
+	if !errors.Is(err, store.ErrBusy) || errors.Is(err, context.DeadlineExceeded) || ran {
+		t.Fatalf("err = %v, ran = %v", err, ran)
+	}
+	if err := s.Ping(ctx); !errors.Is(err, store.ErrBusy) {
+		t.Fatalf("ping: %v", err)
+	}
+	// A caller that gives up first gets its own context's error.
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if err := s.WithWorkspace(cctx, wsp, func(*store.Queries) error { return nil }); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, store.ErrBusy) {
+		t.Fatalf("caller's deadline: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WithWorkspace(ctx, wsp, func(*store.Queries) error { return nil }); err != nil {
+		t.Fatalf("after the release: %v", err)
+	}
+	if out := logs.String(); strings.Count(out, "no database connection came free") != 2 ||
+		!strings.Contains(out, "TestWaitForAConnectionIsBounded") || strings.Contains(out, string(wsp)) {
+		t.Fatalf("log: %s", out)
+	}
+}
+
+// A burst far larger than the pool that only waits its turn never meets the default limit.
+func TestABurstWaitsItsTurn(t *testing.T) {
+	ctx := context.Background()
+	_, s := open(t, 2)
+	wsp := newWorkspace()
+	var wg sync.WaitGroup
+	errs := make(chan error, 300)
+	for range 300 {
+		wg.Go(func() {
+			errs <- s.WithWorkspace(ctx, wsp, func(*store.Queries) error { time.Sleep(5 * time.Millisecond); return nil })
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// AfterCommit runs once the outermost transaction has committed, with a context that opens a transaction of its own, and
+// never for work that was rolled back: a wake-up sent inside the transaction would find nothing changed.
+func TestAfterCommitWaitsForTheOuterTransaction(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, s := open(t, 1)
+	wsp, boom := newWorkspace(), errors.New("boom")
+	var ran []string
+	after := func(ctx context.Context, name string) {
+		store.AfterCommit(ctx, func(ctx context.Context) {
+			if err := s.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+				_, err := q.GetWorkspace(ctx, string(wsp))
+				return err
+			}); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			ran = append(ran, name)
+		})
+	}
+	outer := func(then error) error {
+		return s.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+			if then == nil {
+				if err := createWorkspace(ctx, q, string(wsp)); err != nil {
+					return err
+				}
+			}
+			in := store.Join(ctx, q)
+			for name, err := range map[string]error{"kept": nil, "undone": boom} {
+				if got := s.WithWorkspace(in, wsp, func(q *store.Queries) error {
+					after(store.Join(ctx, q), name)
+					return err
+				}); !errors.Is(got, err) {
+					return got
+				}
+			}
+			if len(ran) != 0 {
+				t.Errorf("ran before the commit: %v", ran)
+			}
+			return then
+		})
+	}
+	if err := outer(boom); !errors.Is(err, boom) || len(ran) != 0 {
+		t.Fatalf("rolled back: %v, ran %v", err, ran)
+	}
+	if err := outer(nil); err != nil {
+		t.Fatal(err)
+	}
+	after(ctx, "alone")
+	if len(ran) != 2 || ran[0] != "kept" || ran[1] != "alone" {
+		t.Fatalf("ran %v, want kept, alone", ran)
+	}
+}

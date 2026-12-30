@@ -448,6 +448,10 @@ const ownerWideningKey = "owner_widening"
 // it replaced, as its requester (the approval stands for the step-up the activation needs).
 type activateOp struct{ s *Service }
 
+// OwnTransactions implements core.OwnTxOp: Activate records a refusal after its transaction rolled back, and brackets
+// its commit for the policy cache.
+func (activateOp) OwnTransactions() {}
+
 func (o activateOp) Execute(ctx context.Context, _ *store.Queries, a core.Approval) ([]byte, error) {
 	if o.s.cfg.Policies == nil {
 		return nil, kelso.New(problem.Internal, "twoperson: policies are not wired")
@@ -581,6 +585,10 @@ func (s *Service) HoldMember(ctx context.Context, p core.Principal, c team.Membe
 // memberOp runs an approved kelso.team.member@1 through the team service, as its requester: the service checks
 // the requester's standing and the member's again, as for the requester's own request.
 type memberOp struct{ s *Service }
+
+// OwnTransactions implements core.OwnTxOp: a member change ends sessions on the identity side and reassigns approvals
+// once it committed.
+func (memberOp) OwnTransactions() {}
 
 func (o memberOp) Execute(ctx context.Context, _ *store.Queries, a core.Approval) ([]byte, error) {
 	t := o.s.cfg.Team

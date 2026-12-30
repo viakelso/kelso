@@ -111,6 +111,11 @@ func (s *Service) floorStepUp(ctx context.Context, p core.Principal, st Settings
 	if !floorOn(st) {
 		return false, nil
 	}
+	return s.floorRequest(ctx, p, req)
+}
+
+// floorRequest reports whether a step-up request is a floor action while the floor passkey is on.
+func (s *Service) floorRequest(ctx context.Context, p core.Principal, req core.StepUpRequest) (bool, error) {
 	if req.Method+" "+req.Route == routeAddPasskey {
 		// Adding a passkey is a floor action for a user who has one (ADR-0027 §7). A first passkey can't be: there is
 		// no passkey to give. It needs the approved allowance instead (Allow, Consume) with this upstream step-up.
@@ -357,6 +362,10 @@ func (s *Service) floorPasskey(ctx context.Context, p core.Principal, ch store.C
 	if err != nil {
 		return "", s.floorRefused(ctx, ch, err)
 	}
+	pk, err := apr.EvidenceKey(ctx, p.Workspace, a.Cred)
+	if err != nil {
+		return "", s.floorRefused(ctx, ch, err)
+	}
 	var decided []core.ApprovalID
 	err = s.tx(ctx, func(q *store.Queries) error {
 		if err := s.floorStill(ctx, q); err != nil {
@@ -369,7 +378,7 @@ func (s *Service) floorPasskey(ctx context.Context, p core.Principal, ch store.C
 		}
 		decided, err = apr.DecideUpstream(ctx, q, dp, approvals.UpstreamDecision{Challenge: core.ConfirmChallengeID(ch.ID),
 			ChallengeCreatedAt: ch.CreatedAt, Bound: ch.BoundHash, Reference: ch.Reference, Issuer: *ch.UpstreamIss,
-			Subject: *ch.UpstreamSub, IDToken: *ch.UpstreamIdt, Key: key, ClientID: *ch.UpstreamClient, FloorPasskey: true, Passkey: &a})
+			Subject: *ch.UpstreamSub, IDToken: *ch.UpstreamIdt, Key: key, ClientID: *ch.UpstreamClient, FloorPasskey: true, Passkey: &a, PasskeyKey: pk})
 		return err
 	})
 	if err != nil {

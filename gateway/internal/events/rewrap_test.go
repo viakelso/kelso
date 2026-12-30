@@ -265,7 +265,7 @@ func TestRewrapCountsAgainBeforeRetiring(t *testing.T) {
 		t.Fatalf("before the grace ended: %+v", j)
 	}
 	// A late write: put one subscription's key back under v1.
-	late := subs[0]
+	late, k1 := subs[0], w.keyRef(p, 1)
 	w.tx(func(q *store.Queries) error {
 		items, err := events.SubscriptionKeys{}.Scan(w.ctx, q, w.wsp, "", "", 100, w.clock.Now())
 		if err != nil {
@@ -281,7 +281,7 @@ func TestRewrapCountsAgainBeforeRetiring(t *testing.T) {
 				return err
 			}
 			v1 := v2
-			v1.Version, v1.KeyID = 1, w.keyRef(p, 1).KeyID
+			v1.Version, v1.KeyID = 1, k1.KeyID
 			wk, err := w.kw.Wrap(w.ctx, v1, dek, it.AAD)
 			if err != nil {
 				return err
@@ -377,7 +377,9 @@ func TestRewrapStopsOnRowsThatDontOpen(t *testing.T) {
 }
 
 // staleLocal is a local copy (the audit pin) under an older version until it is resealed.
+// Resealing reads the active key, as the audit pin's does.
 type staleLocal struct {
+	keys    *keys.Manager
 	mu      sync.Mutex
 	current bool
 }
@@ -389,7 +391,10 @@ func (l *staleLocal) Current(context.Context, core.WorkspaceID, string) (bool, e
 	defer l.mu.Unlock()
 	return l.current, nil
 }
-func (l *staleLocal) Reseal(context.Context, core.WorkspaceID) error {
+func (l *staleLocal) Reseal(ctx context.Context, wsp core.WorkspaceID) error {
+	if _, err := l.keys.Current(ctx, ids.WorkspaceID(wsp), l.Purpose()); err != nil {
+		return err
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.current = true
@@ -406,7 +411,7 @@ func TestRewrapWaitsForTheLocalCopy(t *testing.T) {
 	if _, err := rewrap.Start(w.ctx, w.store, w.keys, w.wsp, p, w.clock.Now()); err != nil {
 		t.Fatal(err)
 	}
-	pin := &staleLocal{}
+	pin := &staleLocal{keys: w.keys}
 	mk := func(owns bool) *rewrap.Runner {
 		r, err := rewrap.New(rewrap.Config{Store: w.store, Keys: w.keys, Sources: []rewrap.Source{events.SubscriptionKeys{}},
 			Local: []rewrap.Local{pin}, OwnsLocal: owns, Clock: w.clock, Grace: -1})
@@ -438,7 +443,7 @@ func TestRewrapEveryOwnerReseals(t *testing.T) {
 	if _, err := rewrap.Start(w.ctx, w.store, w.keys, w.wsp, p, w.clock.Now()); err != nil {
 		t.Fatal(err)
 	}
-	a, b := &staleLocal{}, &staleLocal{}
+	a, b := &staleLocal{keys: w.keys}, &staleLocal{keys: w.keys}
 	mk := func(pin *staleLocal) *rewrap.Runner {
 		r, err := rewrap.New(rewrap.Config{Store: w.store, Keys: w.keys, Sources: []rewrap.Source{events.SubscriptionKeys{}},
 			Local: []rewrap.Local{pin}, OwnsLocal: true, Clock: w.clock, Grace: time.Hour})

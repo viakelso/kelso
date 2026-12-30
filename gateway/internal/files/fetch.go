@@ -135,6 +135,14 @@ func policyChanged(outcome string) error {
 	return kelso.New(problem.FilePolicyChanged, outcome)
 }
 
+// notAllowed is the refusal of a fetch that policy no longer allows, or can't be asked about while the database is busy.
+func notAllowed(d core.Decision) error {
+	if d.DenyCode == string(problem.Transient) {
+		return core.Denial(d)
+	}
+	return policyChanged(string(d.Outcome))
+}
+
 // fetch is the state of one fetch for its audit entries.
 type fetch struct {
 	f     *Fetcher
@@ -253,11 +261,11 @@ func (ft *fetch) run(ctx context.Context, w http.ResponseWriter) error {
 			return ft.refuse(ctx, policyChanged(string(core.OutcomeAsk)), nil)
 		}
 		if again := cfg.Policy.Decide(ctx, desc, core.DecisionContext{Approved: true}); again.Outcome != core.OutcomeAllow {
-			return ft.refuse(ctx, policyChanged(string(again.Outcome)), nil)
+			return ft.refuse(ctx, notAllowed(again), nil)
 		}
 		rr.Approval, rr.Broker, bind = ft.claim.Approval, a.Broker, a.Bind
 	default:
-		return ft.refuse(ctx, policyChanged(string(dec.Outcome)), nil)
+		return ft.refuse(ctx, notAllowed(dec), nil)
 	}
 	fs := &opruntime.FetchState{Handle: ft.id, Attempt: ft.claim.Attempt, Fingerprint: ft.claim.Fingerprint,
 		Bind: maps.Clone(bind)}

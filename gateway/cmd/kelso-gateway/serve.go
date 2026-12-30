@@ -1275,6 +1275,13 @@ func (r *confirmerRef) Create(ctx context.Context, p core.Principal, purpose cor
 	return r.c.Create(ctx, p, purpose, ref, bound, exp)
 }
 
+func (r *confirmerRef) Prepare(ctx context.Context, p core.Principal, id core.ConfirmChallengeID, purpose core.ConfirmPurpose) context.Context {
+	if r.c == nil {
+		return ctx // Spend refuses
+	}
+	return r.c.Prepare(ctx, p, id, purpose)
+}
+
 func (r *confirmerRef) Spend(ctx context.Context, q *store.Queries, p core.Principal, id core.ConfirmChallengeID, purpose core.ConfirmPurpose, bound []byte) ([]core.ConfirmEvidence, error) {
 	if r.c == nil {
 		return nil, errConfirmerNotReady

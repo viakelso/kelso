@@ -31,8 +31,8 @@ make check        # the merge gate
 
 ## The gate: `make check`
 
-`make check` must be green before anything merges. CI (`.github/workflows/check.yml`) runs the same target, but
-the local run is the gate. It fails on any of:
+`make check` must be green before anything merges. CI (`.github/workflows/check.yml`) runs the same steps in parallel
+jobs ([below](#ci)), but the local run is the gate. It fails on any of:
 
 - `gofmt -l` and `go mod tidy -diff` in every module;
 - `scripts/no-tenant.sh`: the word "tenant" only where `scripts/no-tenant.allow` keeps it (the name is workspace,
@@ -40,7 +40,7 @@ the local run is the gate. It fails on any of:
 - `go vet ./...` in every module;
 - `buf lint` and `buf format` for the proto;
 - `golangci-lint` with `gosec`, `errorlint`, `staticcheck` and the `depguard` module boundaries (`.golangci.yml`);
-- `scripts/nobinaries.sh`: no build output is tracked, and no file that `.gitignore` ignores;
+- `make nobinaries`: no build output is tracked, and no file that `.gitignore` ignores;
 - the broker dependency allow-list: `scripts/brokerdeps.sh` runs `go list -deps` on the broker's non-test packages
   and fails on a module not in `broker/ALLOWED_DEPS` or on `pkg/evidence`;
 - `go test -race -count=1` over every module's packages, including the database tests;
@@ -66,6 +66,25 @@ toolchain versions and, for the admin, the build in `gateway/internal/webadmin/s
 passed in this checkout (`scripts/stamp.sh`; the stamps are in `.bin/stamps`). `make check FORCE=1` runs them anyway;
 CI always does (it starts from a clean checkout and sets `CI`), and so does `make release-gate`.
 
+### CI
+
+Every pull request and every push to `main` runs all of `make check`, split into jobs that fit GitHub's free runners
+(4 CPUs). Each job calls a make target you can run yourself:
+
+| Job                    | Runs                                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------- |
+| `generate`             | `make check-part PART=prelude`                                                        |
+| `lint`, `analysis`, `stack` | `make check-part PART=<job>`                                                     |
+| `go (<shard>)`         | `make test-packages SHARD=<shard>`, and `make test-hooks` in `gateway-2`              |
+| `web-static`           | `make web-static`                                                                     |
+| `web-e2e (<n>)`        | `make web-e2e WEB_SHARD=<n>/2`; a failed run keeps its Playwright traces as artifacts |
+| `leaks`                | `make check-secrets`, `make check-names`                                              |
+| `gate`                 | nothing; it passes only when every job above succeeded, and is the one to require     |
+
+`scripts/test-shards.txt` says which Go packages each `go` job tests. `make ci-guard`, part of `make check`, fails when a
+package is in no shard or in two, or when a step or job is missing from the workflow; a new gateway package needs a line
+there. The jobs read the caches `main` saved (`.github/actions/setup`), and only runs on `main` save them.
+
 ### Iterating: `make check-changed`
 
 While you work, run `make check-changed` instead: it runs the checks for the files your branch changes against `main`
@@ -83,6 +102,7 @@ a change takes seconds to minutes rather than a full gate. `make check-changed P
 | Markdown only                          | nothing more: the prelude's Markdown check (`scripts/linkcheck.mjs`: relative links and their `#anchors`, invisible characters) |
 | Go files, a `go.mod`, `web/`, `scripts/notices.sh` | also `make notices`                                                          |
 | shell scripts, workflows               | shellcheck, actionlint                                                                   |
+| workflows, Go files                    | also `make ci-guard`                                                                     |
 | proto, OpenAPI, SQL, manifests         | covered by the prelude's generated-code check, which runs when they change               |
 | anything else (Makefile, `tools/`, …)  | `make check` in full                                                                     |
 

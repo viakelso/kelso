@@ -421,7 +421,7 @@ func (r *Runner) Step(ctx context.Context, job Job) (worked bool, err error) {
 				j.State, j.RewrappedAt, j.RetireAfter = StateRewrapping, nil, nil
 				return r.save(ctx, q, j)
 			}
-			if name, ok, err := r.localsCurrent(ctx, wsp, p, keep); err != nil {
+			if name, ok, err := r.localsCurrent(store.Join(ctx, q), wsp, p, keep); err != nil {
 				return err
 			} else if !ok {
 				j.LastError = "waiting for the serving gateway to reseal " + name
@@ -524,7 +524,7 @@ func (r *Runner) batch(ctx context.Context, q *store.Queries, j *Job, keep strin
 				if l.Purpose() != p {
 					continue
 				}
-				if err := l.Reseal(ctx, wsp); err != nil {
+				if err := l.Reseal(store.Join(ctx, q), wsp); err != nil {
 					return fmt.Errorf("reseal %s: %w", l.Name(), err)
 				}
 			}

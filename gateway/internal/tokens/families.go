@@ -480,7 +480,7 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 			return oauthErr("invalid_client", "client mismatch")
 		}
 		if req.ClientID != "" {
-			if _, err := s.clientAuth(ctx, wsp, req.ClientID, GrantRefreshToken, l.app() == "" || appOwn(l)); err != nil {
+			if _, err := s.clientAuth(store.Join(ctx, q), wsp, req.ClientID, GrantRefreshToken, l.app() == "" || appOwn(l)); err != nil {
 				return err
 			}
 		}

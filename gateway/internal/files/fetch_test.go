@@ -613,6 +613,26 @@ func TestFetchUnderApproval(t *testing.T) {
 	}
 }
 
+// A policy that can't be read because the database is busy refuses the fetch as something to try again, not as a changed
+// policy, and the handle delivers once the policy is readable.
+func TestFetchWithABusyPolicy(t *testing.T) {
+	e := newFetchEnv(t)
+	h := e.handle(t, "")
+	was := e.policy.Func
+	e.policy.Func = func(core.Descriptor, core.DecisionContext) core.Decision {
+		return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"policy.unavailable"}, DenyCode: "transient"}
+	}
+	_, err := e.fetch(e.p, h)
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Code != problem.Transient || ke.RetryAfter != core.BusyRetryAfter {
+		t.Fatalf("busy: %+v", err)
+	}
+	e.policy.Func = was
+	if _, err := e.fetch(e.p, h); err != nil {
+		t.Fatalf("the next attempt: %v", err)
+	}
+}
+
 // No file bytes reach Postgres: after a delivered fetch, no row of any table holds the file's content.
 func TestFetchStoresNoBytes(t *testing.T) {
 	e := newFetchEnv(t)

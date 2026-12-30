@@ -1569,9 +1569,9 @@ func TestOAuthFlowOutcomeAcrossInstances(t *testing.T) {
 	} {
 		state, flow := begin()
 		// The row has the state's SHA-256, never the state (oauth_flows has no column for it).
-		sh := sha256.Sum256([]byte(state))
+		sh, con := sha256.Sum256([]byte(state)), w.get("work").Id
 		w.q(func(q *store.Queries) error {
-			f, err := q.OAuthFlowByState(w.ctx, string(w.wsp), sh[:], w.get("work").Id)
+			f, err := q.OAuthFlowByState(w.ctx, string(w.wsp), sh[:], con)
 			if err != nil || f.FlowID != flow || string(f.PrincipalID) != string(w.owner) {
 				t.Errorf("the flow's row: %+v %v", f, err)
 			}
