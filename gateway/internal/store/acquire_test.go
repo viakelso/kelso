@@ -219,3 +219,45 @@ func TestAfterCommitWaitsForTheOuterTransaction(t *testing.T) {
 		t.Fatalf("ran %v, want kept, alone", ran)
 	}
 }
+
+// One workspace whose transactions fill the pool and a long line behind it doesn't make another wait for that line.
+func TestABusyWorkspaceDoesntHoldUpAnother(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, s := open(t, 2)
+	busy, other := newWorkspace(), newWorkspace()
+	step := make(chan struct{})
+	var started, wg sync.WaitGroup
+	started.Add(2)
+	for i := range 30 {
+		if i == 2 {
+			started.Wait() // the first two hold the pool, the others wait
+		}
+		wg.Go(func() {
+			if err := s.WithWorkspace(ctx, busy, func(*store.Queries) error {
+				if i < 2 {
+					started.Done()
+				}
+				<-step
+				return nil
+			}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	time.Sleep(200 * time.Millisecond) // until the line stands
+	served := make(chan error, 1)
+	go func() { served <- s.WithWorkspace(ctx, other, func(*store.Queries) error { return nil }) }()
+	time.Sleep(200 * time.Millisecond)
+	step <- struct{}{} // one transaction of the busy workspace ends, 29 are left
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the other workspace waits for the busy one's line")
+	}
+	close(step)
+	wg.Wait()
+}

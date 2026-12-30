@@ -74,7 +74,8 @@ The field `ten` below names the workspace ([29](29-workspaces-and-teams.md)): th
   and not finished within twice the response size; a result past that waits (with its execution's in-flight slot)
   until enough of the others finished, and waiting results start in queue order, so a stream of smaller answers
   can't keep a large one waiting. A gateway's memory for bodies being assembled stays within that window per
-  session: it fails alone, with `response_too_large`, a result that would exceed it. A `Cancel` of a dispatched
+  session: it fails alone, with `response_too_large`, a result that would exceed it. All sessions together have a
+  limit too ([16](16-operations.md#fair-parts-of-several-workspaces)). A `Cancel` of a dispatched
   execution drops its result, waiting or part sent, so it frees its room in the window and its in-flight slot at
   once (the call itself runs to its end).
 - **Liveness:** HTTP/2 PING every 15 s. A `Health` frame every 30 s. Reconnect with exponential backoff

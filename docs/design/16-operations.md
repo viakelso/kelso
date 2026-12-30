@@ -416,6 +416,25 @@ limits are fixed; together they stay below the smallest default connection pool 
   ([03](03-deployment-and-topology.md)), or behind one NAT, all clients are one network, and one machine is enough for
   such a flood.
 
+### Fair parts of several workspaces
+
+Workspaces on one gateway share its database connections, its broker sessions and the memory for responses. A workspace
+alone may use all of them, so nothing changes for a gateway with one. Only when something is used up does each workspace
+get a part. None of this is a setting: the sizes follow from the database's connection pool and `--max-response-mib`.
+
+| Shared | Size | When it is used up |
+|---|---|---|
+| connections of the database pool | the pool's | the next free one goes to the waiting workspace that holds the fewest, and among equals they take turns; this covers every transaction, those for broker frames as well |
+| broker sessions of a gateway process | 2048 | a new session takes the place of one of the workspace with the most, the one with the least in flight; a workspace that has as many as any other is refused, and its broker tries again |
+| responses on their way through the gateway | 16 times the response size (320 MiB by default); a streamed file counts 1.25 MiB | a workspace that has its equal part gets no new call through: `rate_limited`, before anything is sent |
+
+- The size of an answer is known only after the call ran. So calls that were already sent may take the memory to twice
+  that size. Beyond it, an answer over its workspace's part fails alone, with `response_too_large`, and the outcome of a
+  write is then unknown until its receipt is reconciled.
+- A session that gives up its place ends as one does in a restart: its broker connects again, and is refused while its
+  workspace has its part.
+- Not shared out: processor time, connections of clients, and request bodies (a limit of their own, above).
+
 ## Refresh retries
 
 The refresh grace ([05](05-identity-and-tokens.md); `tokens.Config.RefreshGrace`, 30 s) lets a client that lost a

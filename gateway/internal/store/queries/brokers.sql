@@ -25,7 +25,7 @@ SELECT * FROM broker_join_tokens WHERE workspace_id = @workspace_id AND id = @id
 -- name: JoinTokensInUse :many
 -- The tokens a broker can still join with: unused ones until they expire, and one that is bound to a broker waiting for
 -- its approval for as long as that takes.
-SELECT id FROM broker_join_tokens WHERE workspace_id = @workspace_id AND used_at IS NULL
+SELECT id, used_by_broker_id, expires_at FROM broker_join_tokens WHERE workspace_id = @workspace_id AND used_at IS NULL
   AND (used_by_broker_id IS NOT NULL OR expires_at > @now::timestamptz)
 ORDER BY id;
 

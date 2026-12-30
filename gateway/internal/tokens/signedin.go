@@ -478,6 +478,9 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 		if len(scopes) == 0 {
 			return kelso.New(problem.InsufficientScope, "your roles allow an agent no scope")
 		}
+		if resources["mcp"] && len(intersectScopes(scopes, core.MCPScopes)) == 0 {
+			return kelso.New(problem.InvalidInput, "no scope the MCP endpoint serves")
+		}
 		cons := constraintSet{Connections: req.Connections}
 		notAfter := s.now().Add(req.TTL)
 		root := core.UserID(p.ID)
@@ -493,9 +496,6 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			if res == "mcp" {
 				aud = s.issuer + "/mcp"
 				famScopes = intersectScopes(scopes, core.MCPScopes)
-				if len(famScopes) == 0 {
-					return kelso.New(problem.InvalidInput, "no scope the MCP endpoint serves")
-				}
 			}
 			famID := ids.New(ids.PrefixFamily)
 			wsid := ""

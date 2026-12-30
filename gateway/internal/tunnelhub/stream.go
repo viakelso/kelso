@@ -60,6 +60,7 @@ func (t *streamTable) remove(st *Stream) {
 	defer t.mu.Unlock()
 	if t.m[st.id] == st {
 		delete(t.m, st.id)
+		st.s.h.responses.give(st.s.wsp, streamMemory)
 	}
 }
 
@@ -114,7 +115,11 @@ func (s *session) executeStream(ctx context.Context, req core.ExecRequest) (*Str
 	if busy {
 		return nil, inflightLimited()
 	}
+	if err := s.h.responses.admit(s.wsp, streamMemory); err != nil {
+		return nil, err
+	}
 	if !s.streams.add(st) {
+		s.h.responses.give(s.wsp, streamMemory)
 		return nil, kelso.New(problem.Internal, "")
 	}
 	if err := s.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Exec{Exec: req.Exec}}); err != nil {

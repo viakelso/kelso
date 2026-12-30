@@ -173,7 +173,8 @@ func (r *refreshIDs) take(expires time.Time) (string, error) {
 // commit: after it, a failure would leave the old token spent and the new one unusable, and the client's retry would end
 // the family as a reuse. One whose grant then fails names a token that doesn't exist, and is swept when it expires.
 //
-// fn runs more than once: what it does outside the transaction must stand a repetition.
+// fn runs more than once: what it does outside the transaction must stand a repetition, and what can refuse the grant
+// comes before the id.
 func (s *Service) withRefreshIDs(ctx context.Context, wsp ids.WorkspaceID, fn func(q *store.Queries, r *refreshIDs) error) error {
 	r := &refreshIDs{}
 	for {
@@ -495,7 +496,7 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 	if err != nil {
 		return core.TokenResult{}, err
 	}
-	scopes, ok := parseScope(req.Scope)
+	asked, ok := parseScope(req.Scope)
 	if !ok {
 		return core.TokenResult{}, oauthErr("invalid_scope", "")
 	}
@@ -590,6 +591,7 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		if leaf.DpopJkt != nil && s.cfg.RefreshGrace > 0 && len(fresh.located) > 0 {
 			rotate = s.grace.begin(wsp, id, now, s.cfg.RefreshGrace)
 		}
+		scopes := asked
 		if scopes == nil {
 			scopes = l.scopes
 		} else if !subsetScopes(scopes, l.scopes) {
@@ -607,6 +609,15 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 				return oauthErr("invalid_grant", "scope above the app's grant")
 			}
 		}
+		// The audience stays the family's (RFC 8707 §2.2): a resource may be named, but only the one minted for.
+		aud := deref(leaf.Resource)
+		if aud == "" || req.Resource != "" {
+			named, ok := s.resourceAudience(req.Resource)
+			if !ok || (aud != "" && named != aud) {
+				return oauthErr("invalid_target", "")
+			}
+			aud = named
+		}
 		if disabled { // the transaction rolls back: the refresh token stays unused, for when the user is enabled
 			return asOAuth(errUserDisabled)
 		}
@@ -620,15 +631,6 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		}
 		if err := s.touch(ctx, q, wsp, leaf.PrincipalID, req.ClientAddr); err != nil {
 			return err
-		}
-		// The audience stays the family's (RFC 8707 §2.2): a resource may be named, but only the one minted for.
-		aud := deref(leaf.Resource)
-		if aud == "" || req.Resource != "" {
-			named, ok := s.resourceAudience(req.Resource)
-			if !ok || (aud != "" && named != aud) {
-				return oauthErr("invalid_target", "")
-			}
-			aud = named
 		}
 		m = minted{
 			issue: issue{

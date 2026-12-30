@@ -155,6 +155,10 @@ func TestRefusedGrantWritesNoLocator(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.then = func(context.Context) { t.Error("a refused refresh wrote a locator") }
+	if _, err := e.svc.Token(e.ctx, e.wsp, e.tokenReq(k, core.TokenRequest{GrantType: tokens.GrantRefreshToken, ClientID: "kelso-cli",
+		RefreshToken: tok.RefreshToken, Resource: issuer + "/mcp"})); oauthCode(err) != "invalid_target" {
+		t.Errorf("another resource: %v", err)
+	}
 	for name, c := range map[string]struct {
 		k   *tokenstest.Key
 		tok string
@@ -166,5 +170,58 @@ func TestRefusedGrantWritesNoLocator(t *testing.T) {
 		if _, err := e.refreshAs(c.k, c.tok); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// A refresh that fails after its locator leaves the answer of the one that won in the grace window: a client that lost
+// that answer still gets it.
+func TestFailedRefreshKeepsTheWinnersAnswer(t *testing.T) {
+	e, b, k, tok := setupBetween(t)
+	ctx, cancel := context.WithCancel(e.ctx)
+	var won core.TokenResult
+	b.then = func(context.Context) {
+		b.then = nil
+		var err error
+		if won, err = e.refreshAs(k, tok.RefreshToken); err != nil {
+			t.Error(err)
+		}
+		cancel()
+	}
+	if _, err := e.svc.Token(ctx, e.wsp, e.tokenReq(k, core.TokenRequest{GrantType: tokens.GrantRefreshToken, ClientID: "kelso-cli",
+		RefreshToken: tok.RefreshToken})); err == nil {
+		t.Fatal("the refresh went on")
+	}
+	if r, err := e.refreshAs(k, tok.RefreshToken); err != nil || r.RefreshToken != won.RefreshToken {
+		t.Fatalf("the winner's answer is gone: %v", err)
+	}
+}
+
+// Roles narrowed between the two runs narrow the token: the scopes the first run found aren't a request of the client.
+func TestRolesNarrowedDuringARefresh(t *testing.T) {
+	e, b, _, _ := setupBetween(t)
+	user, k := e.addUser("carol", store.RoleAuditor, store.RoleMember), tokenstest.NewES256()
+	tok := e.login(user, k, "ops:read audit:read")
+	if tok.Scope != "ops:read audit:read" && tok.Scope != "audit:read ops:read" {
+		t.Fatalf("scope %q", tok.Scope)
+	}
+	b.then = func(context.Context) {
+		if err := e.st.WithWorkspace(e.ctx, e.wsp, func(q *store.Queries) error {
+			if _, err := q.DeleteUserRoleBindings(e.ctx, string(e.wsp), string(user)); err != nil {
+				return err
+			}
+			r, err := q.GetRoleByName(e.ctx, string(e.wsp), store.RoleMember)
+			if err != nil {
+				return err
+			}
+			_, err = q.CreateRoleBinding(e.ctx, store.CreateRoleBindingParams{WorkspaceID: string(e.wsp),
+				ID: ids.New(ids.PrefixRoleBinding), UserID: string(user), RoleID: r.ID, Scope: "workspace"})
+			return err
+		}); err != nil {
+			t.Error(err)
+		}
+	}
+	r, err := e.refreshAs(k, tok.RefreshToken)
+	if err != nil || r.Scope != "ops:read" {
+		t.Fatalf("scope %q, %v", r.Scope, err)
 	}
 }

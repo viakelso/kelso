@@ -82,6 +82,7 @@ type Querier interface {
 	InsertInstance(ctx context.Context, rpID string, origin string, operatorWorkspace string) (Instance, error)
 	InsertMembership(ctx context.Context, accountID string, workspaceID string, userID string) (Membership, error)
 	InsertSessionGrant(ctx context.Context, arg InsertSessionGrantParams) error
+	KeepCredentialLocator(ctx context.Context, kind string, publicID string) error
 	// Every active passkey of the account, whatever it reaches: a registration excludes them all (credential ids are
 	// unique per instance).
 	ListAccountPasskeys(ctx context.Context, accountID string) ([]AccountPasskey, error)

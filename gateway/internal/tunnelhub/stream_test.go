@@ -27,8 +27,14 @@ type streamPeer struct {
 
 func newStreamPeer(t *testing.T, hello *brokerv1.Hello) *streamPeer {
 	t.Helper()
-	s := newSession(nil, peer{wsp: "wsp_01", brk: "brk_aaaa"}, "grp", hello)
-	t.Cleanup(s.close)
+	h := &Hub{responses: newMemory(1 << 30)}
+	s := newSession(h, peer{wsp: "wsp_01", brk: "brk_aaaa"}, "grp", hello)
+	t.Cleanup(func() {
+		s.close()
+		if open := s.streams.len(); h.responses.all != uint64(open)*streamMemory {
+			t.Errorf("%d bytes counted for %d open streams", h.responses.all, open)
+		}
+	})
 	return &streamPeer{t: t, s: s}
 }
 
@@ -333,7 +339,7 @@ func TestStreamHeadTimeout(t *testing.T) {
 }
 
 func TestExecuteStreamRefusesOldBroker(t *testing.T) {
-	h := &Hub{sessions: map[sessionKey]*session{}}
+	h := &Hub{responses: newMemory(1 << 30), sessions: map[sessionKey]*session{}}
 	s := newSession(h, peer{wsp: "wsp_01", brk: "brk_aaaa"}, "grp", &brokerv1.Hello{FileProtocol: 0})
 	h.sessions[s.key()] = s
 	_, err := h.ExecuteStream(context.Background(), core.ExecRequest{Workspace: "wsp_01", Broker: "brk_aaaa",

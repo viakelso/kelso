@@ -347,7 +347,9 @@ func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
 		return err
 	}
 	ss := newSession(h, p, row.GroupID, hello)
-	h.add(ss)
+	if !h.add(ss) {
+		return connect.NewError(connect.CodeResourceExhausted, errors.New("the gateway has as many broker sessions as it can hold"))
+	}
 	go ss.askRecords(ctx)
 	go ss.disableConnections(ctx)
 	defer func() {
@@ -751,6 +753,11 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 		return nil, revoked
 	}
 	if row.Status != "active" {
+		// The broker asks with its token until somebody approves it, also past the token's expiry. Each time, so that a
+		// failure is made good by the next; the sweep leaves a day for that.
+		if err := h.cfg.Locators.KeepLocator(ctx, store.LocatorJoinToken, tok.ID); err != nil {
+			h.cfg.Log.WarnContext(ctx, "the locator of a waiting broker's join token still expires", "workspace", string(wsp), "err", err)
+		}
 		return connect.NewResponse(res), nil
 	}
 	der, err := h.issue(ctx, wsp, ca, brk, row.IdentityPub, m.GetCsr())
@@ -764,6 +771,10 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 		return q.JoinTokenConsume(ctx, now, string(wsp), tok.ID)
 	}); err != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("registration failed"))
+	}
+	// Nothing joins with the token any more. A locator that stays only takes a row.
+	if err := h.cfg.Locators.DropLocator(ctx, store.LocatorJoinToken, tok.ID); err != nil {
+		h.cfg.Log.WarnContext(ctx, "the locator of a used join token stays", "workspace", string(wsp), "err", err)
 	}
 	gc, err := dcbor.Marshal(map[string]any{"v": 1, "group": group})
 	if err != nil {
@@ -860,23 +871,17 @@ func (h *Hub) NewJoinToken(ctx context.Context, wsp core.WorkspaceID, group stri
 	if err != nil {
 		return IssuedJoinToken{}, err
 	}
-	if err := h.locateJoinToken(ctx, id, wsp); err != nil {
+	if err := h.cfg.Locators.AddLocator(ctx, store.LocatorJoinToken, id, wsp, &out.ExpiresAt); err != nil {
 		return IssuedJoinToken{}, kelso.Wrap(problem.Internal, err, "")
 	}
 	return out, nil
-}
-
-// locateJoinToken records the workspace of a join token. The locator has no expiry: a broker that waits for its approval
-// polls with its token past the token's own.
-func (h *Hub) locateJoinToken(ctx context.Context, id string, wsp core.WorkspaceID) error {
-	return h.cfg.Locators.AddLocator(ctx, store.LocatorJoinToken, id, wsp, nil)
 }
 
 // locateJoinTokens adds the locators of wsp's join tokens from before tokens had them. Without one, a broker that waited
 // for its approval while the gateway was updated would be refused for good: its record is bound to its token, so a new
 // token doesn't help it.
 func (h *Hub) locateJoinTokens(ctx context.Context, wsp core.WorkspaceID) error {
-	var toks []string
+	var toks []store.JoinTokensInUseRow
 	if err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		var err error
 		toks, err = q.JoinTokensInUse(ctx, string(wsp), h.cfg.Clock.Now())
@@ -884,10 +889,14 @@ func (h *Hub) locateJoinTokens(ctx context.Context, wsp core.WorkspaceID) error 
 	}); err != nil {
 		return kelso.Wrap(problem.Internal, err, "")
 	}
-	for _, id := range toks {
-		_, err := h.cfg.Locators.Locate(ctx, store.LocatorJoinToken, id)
+	for _, t := range toks {
+		_, err := h.cfg.Locators.Locate(ctx, store.LocatorJoinToken, t.ID)
 		if errors.Is(err, store.ErrNoLocator) {
-			err = locate(ctx, h.cfg.Locators, store.LocatorJoinToken, id, wsp)
+			expires := &t.ExpiresAt
+			if t.UsedByBrokerID != nil {
+				expires = nil // its broker waits for the approval, however long that takes
+			}
+			err = locate(ctx, h.cfg.Locators, store.LocatorJoinToken, t.ID, wsp, expires)
 		}
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")

@@ -21,7 +21,7 @@ type RootKeyUse struct {
 // transaction briefly locks workspace_key_material: run it with the gateway stopped (offline host commands).
 func (s *Store) RootKeyUsage(ctx context.Context) ([]RootKeyUse, error) {
 	var out []RootKeyUse
-	tx, done, err := s.pool.begin(ctx)
+	tx, done, err := s.pool.begin(ctx, "")
 	if err != nil {
 		return nil, fmt.Errorf("store: root key usage: %w", err)
 	}

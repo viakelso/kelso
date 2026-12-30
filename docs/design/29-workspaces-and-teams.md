@@ -462,7 +462,10 @@ An instance with one workspace and one provider shows "Sign in with <provider>" 
   started without a workspace (`kelso login` with no `--workspace`) is held on the identity side until the approval page
   names the workspace, and its family is created there. Enrol codes, invites, join tokens and refresh tokens have
   locators today; the others follow with several workspaces. A broker CA has one too, by its key id: it is how the
-  tunnel finds the CA of a client certificate. A locator whose credential expired a day ago is deleted.
+  tunnel finds the CA of a client certificate. A locator whose credential expired a day ago is deleted,
+  and a join token's when its broker has joined; while a broker waits for its approval, its token's doesn't expire. A
+  used refresh token of a workspace other than the gateway's own is unknown after that day, so its reuse is refused as
+  ever but no longer ends the family.
 - The **API paths don't change.** Putting the workspace in every path (`/v1/w/{ws}/…`) would double the OpenAPI
   document and the generated CLI and SDKs, and gain nothing for token callers, whose workspace is in the token.
 - **New routes** are listed under [API changes](#api-changes).

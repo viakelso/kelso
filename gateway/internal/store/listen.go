@@ -60,12 +60,13 @@ func (s *Store) Listen(ctx context.Context, channel string, fn func(payload stri
 
 // listenOnce holds one connection until it fails or ctx ends. connected reports whether LISTEN succeeded.
 func (s *Store) listenOnce(ctx context.Context, channel string, fn func(string)) (connected bool, err error) {
-	pc, err := s.pool.acquire(ctx)
+	pc, done, err := s.pool.acquire(ctx, "")
 	if err != nil {
 		return false, err
 	}
 	// Hijack takes the connection out of the pool for good: a LISTENing session never goes back to other users.
 	conn := pc.Hijack()
+	done()
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 	if _, err := conn.Exec(ctx, "LISTEN "+pgx.Identifier{channel}.Sanitize()); err != nil {
 		return false, redact(err)

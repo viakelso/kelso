@@ -523,6 +523,8 @@ func callIssue(c store.Connection, e gen.ConnectionCallError, limited bool, t *h
 		return issue(gen.ConnectionHealthIssueCodeRateLimited, gen.Warning,
 			t.inflight,
 			gen.ConnectionHealthFixActionWait, t.waitInflight, ""), true
+	case e.Code == gen.ErrorCode(problem.RateLimited) && e.Detail != nil && *e.Detail == tunnelhub.ResponseMemoryDetail:
+		return gen.ConnectionHealthIssue{}, false // the gateway's, not the connection's
 	case e.Code == gen.ErrorCode(problem.RateLimited) || refusal == grant.RefusalRateLimited:
 		if !limited {
 			return gen.ConnectionHealthIssue{}, false // the limit has passed

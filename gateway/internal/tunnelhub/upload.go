@@ -63,6 +63,9 @@ func (h *Hub) ExecuteUpload(ctx context.Context, req core.ExecRequest, body io.R
 }
 
 func (s *session) executeUpload(ctx context.Context, req core.ExecRequest, body io.Reader) (core.ExecResult, error) {
+	if err := s.h.responses.admit(s.wsp, 0); err != nil {
+		return core.ExecResult{}, err
+	}
 	id := req.Exec.GetExecId()
 	size := req.Exec.GetHttp().GetBodySize()
 	if m := req.Exec.GetMail(); m != nil { // a mail upload (32 Attachments): the message streams as the body

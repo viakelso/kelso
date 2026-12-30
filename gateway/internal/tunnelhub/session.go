@@ -118,6 +118,9 @@ func unknownOutcome(id string) core.ExecResult {
 }
 
 func (s *session) execute(ctx context.Context, req core.ExecRequest) (core.ExecResult, error) {
+	if err := s.h.responses.admit(s.wsp, 0); err != nil {
+		return core.ExecResult{}, err
+	}
 	id := req.Exec.GetExecId()
 	p := &pending{out: make(chan core.ExecResult, 1)}
 	s.mu.Lock()
@@ -221,16 +224,18 @@ func (s *session) onResult(r *brokerv1.ExecResult) error {
 	p.result = r
 	maxr := s.h.cfg.MaxResponse
 	size := bodySize(r, maxr)
-	if size > maxr || s.assembling+tunnelwire.Counted(size) > tunnelwire.Window(maxr) {
-		// Too large to assemble, or beyond the session's window of bodies in transit (a broker that keeps to
-		// Welcome.max_response_body never sends one past it): this execution alone fails, with response_too_large;
-		// its chunks are dropped as they come (p.failed) and the session, with every other execution on it, goes on.
+	if size > maxr || s.assembling+tunnelwire.Counted(size) > tunnelwire.Window(maxr) ||
+		!s.h.responses.take(s.wsp, tunnelwire.Counted(size)) {
+		// Too large to assemble, beyond the session's window of bodies in transit (a broker that keeps to
+		// Welcome.max_response_body never sends one past it), or more than its workspace's part of the gateway's used-up
+		// response memory (shares.go): this execution alone fails, with response_too_large; its chunks are dropped as
+		// they come (p.failed) and the session, with every other execution on it, goes on.
 		// The broker ran the call (its receipt says so), so an OK answer lost here is UNKNOWN_OUTCOME: a write may
 		// have changed something, and the audit's reconciliation settles it from the receipt instead of reading
 		// REFUSED beside an ok receipt.
 		if size <= maxr {
-			s.h.cfg.Log.Warn("tunnel: a response body beyond the session's window of bodies in transit",
-				"broker", s.brk, "size", size, "assembling", s.assembling)
+			s.h.cfg.Log.Warn("tunnel: a response body beyond the session's window or the gateway's response memory",
+				"workspace", s.wsp, "broker", s.brk, "size", size, "assembling", s.assembling)
 		}
 		p.failed = true
 		st, code := r.GetStatus(), r.GetRefusal()
@@ -254,6 +259,7 @@ func (s *session) onResult(r *brokerv1.ExecResult) error {
 // longer awaited.
 func (s *session) release(p *pending) {
 	s.assembling -= p.held
+	s.h.responses.give(s.wsp, p.held)
 	p.held = 0
 }
 

@@ -185,13 +185,13 @@ func (t *trust) joinWorkspace(ctx context.Context, id string, from netip.Addr) (
 
 // register records which workspace the CA belongs to. A CA registered for another workspace stays there.
 func (t *trust) register(ctx context.Context, wsp core.WorkspaceID, cert *x509.Certificate) error {
-	return locate(ctx, t.locators, store.LocatorBrokerCA, caID(cert.SubjectKeyId), wsp)
+	return locate(ctx, t.locators, store.LocatorBrokerCA, caID(cert.SubjectKeyId), wsp, nil)
 }
 
 // locate records the workspace of a credential that may have a locator already, also one that another process adds at the
 // same moment. It must name the same workspace.
-func locate(ctx context.Context, l Locators, kind store.LocatorKind, id string, wsp core.WorkspaceID) error {
-	err := l.AddLocator(ctx, kind, id, wsp, nil)
+func locate(ctx context.Context, l Locators, kind store.LocatorKind, id string, wsp core.WorkspaceID, expires *time.Time) error {
+	err := l.AddLocator(ctx, kind, id, wsp, expires)
 	if err == nil || !store.IsUniqueViolation(err) {
 		return err
 	}
