@@ -34,13 +34,14 @@ const IdentityPath = StorePath + "/identitydb"
 
 // IdentityCallers are the packages, besides the store, that may use the identity queries (through WithIdentity): the
 // authenticator, the confirmation passkey verifier, the token endpoints with their credential locators, the account
-// routes and the team service (29 The identity schema).
+// routes, the team service and the records of managing apps, which belong to no workspace (29 The identity schema).
 var IdentityCallers = []string{
 	"viakelso.com/kelso/gateway/internal/authn",
 	"viakelso.com/kelso/gateway/internal/confirm",
 	"viakelso.com/kelso/gateway/internal/tokens",
 	"viakelso.com/kelso/gateway/internal/httpapi",
 	"viakelso.com/kelso/gateway/internal/team",
+	"viakelso.com/kelso/gateway/internal/managed",
 }
 
 // allowed lists package path prefixes exempt from the rule: the store (with its subpackages and tests) and the

@@ -254,7 +254,7 @@ workspaces for customers who have no kelso account.
 | Whoever restores an old backup, or profits from one | bring back what was destroyed since, if database, stores and store keys are all restored to the same old state | do it with a store alone: a pool opens none before it has [learned what was destroyed](37-managed-workspaces.md#after-a-restore); resume a stopped app |
 | A compromised gateway | what [it can today](#compromised-gateway), in every managed workspace; enrol workspaces for a known app; destroy credentials; connect an account that is limited in one workspace again in another, up to the app's cap | widen an account by destroying and reconnecting it in its workspace; exceed a limit set on the pool host; move a workspace to another app; read a credential |
 
-The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin apps stop`.
+The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin managing-apps stop`.
 
 Two parts of this exist at the broker. An account keeps its limit when its connection is destroyed, so reconnecting it
 in the same workspace widens nothing. One thing isn't proved: a sign-in in a slot without an identity probe, such as a

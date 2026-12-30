@@ -69,6 +69,9 @@ type Querier interface {
 	// membership index. Run only through Identity.WithIdentity, as the install's identity role, with the identity schema as
 	// the search path.
 	GetInstance(ctx context.Context) (Instance, error)
+	GetManagingApp(ctx context.Context, id string) (ManagingApp, error)
+	// Every change of an app or its keys holds this row, so two at once can't add a third key or both see the old ceiling.
+	GetManagingAppForUpdate(ctx context.Context, id string) (ManagingApp, error)
 	// A session by id with its grant for the workspace, whatever their state (callers check revoked_at, ended_at and the
 	// expiries), the provenance of the passkey that admitted it (NULL without one) and the account's status.
 	GetSessionByID(ctx context.Context, workspaceID string, iD string) (GetSessionByIDRow, error)
@@ -84,6 +87,9 @@ type Querier interface {
 	// before the secret is checked, inside the located workspace only.
 	InsertCredentialLocator(ctx context.Context, kind string, publicID string, workspaceID string, expiresAt *time.Time) error
 	InsertInstance(ctx context.Context, rpID string, origin string, operatorWorkspace string) (Instance, error)
+	// Managing apps and their keys (37 The ceiling and the stop, Keys).
+	InsertManagingApp(ctx context.Context, arg InsertManagingAppParams) error
+	InsertManagingAppKey(ctx context.Context, arg InsertManagingAppKeyParams) error
 	InsertMembership(ctx context.Context, accountID string, workspaceID string, userID string) (Membership, error)
 	InsertSessionGrant(ctx context.Context, arg InsertSessionGrantParams) error
 	KeepCredentialLocator(ctx context.Context, kind string, publicID string) error
@@ -98,6 +104,8 @@ type Querier interface {
 	ListAuditOutboxStatus(ctx context.Context, pageSize int32) ([]ListAuditOutboxStatusRow, error)
 	ListCredentialLocatorIDs(ctx context.Context, kind string) ([]string, error)
 	ListDirectoryWorkspaces(ctx context.Context) ([]string, error)
+	ListManagingAppKeys(ctx context.Context, appID string) ([]ManagingAppKey, error)
+	ListManagingApps(ctx context.Context) ([]ManagingApp, error)
 	// The account's active passkeys that reach the workspace: not one whose passkey.registered for it is still in the
 	// audit outbox (PasskeyRegistrationPending).
 	ListReachingPasskeys(ctx context.Context, accountID string, workspaceID string) ([]AccountPasskey, error)
@@ -122,6 +130,7 @@ type Querier interface {
 	RemoveAccountPasskey(ctx context.Context, now time.Time, iD string, accountID string) (int64, error)
 	// Recovery: every passkey of the account stops working.
 	RemoveAccountPasskeys(ctx context.Context, now time.Time, accountID string) (int64, error)
+	RetireManagingAppKey(ctx context.Context, now time.Time, appID string, kid string) (int64, error)
 	// Ends one session and its grants; returns how many sessions ended (0 or 1).
 	RevokeAccountSession(ctx context.Context, now time.Time, iD string, reason string) (int64, error)
 	// Ends every session of the account and their grants (sign out everywhere, recovery); returns how many of them were
@@ -129,10 +138,14 @@ type Querier interface {
 	RevokeAccountSessions(ctx context.Context, now time.Time, accountID string, reason string) (int64, error)
 	// Ends the sessions a removed passkey admitted and their grants; returns how many of them were live.
 	RevokePasskeySessions(ctx context.Context, now time.Time, passkeyID string, reason string) (int64, error)
+	StartManagingApp(ctx context.Context, now time.Time, iD string) (int64, error)
+	// The number grows with the stop, in one statement. No row: the app is stopped already.
+	StopManagingApp(ctx context.Context, now time.Time, iD string) (int64, error)
 	SweepCeremonies(ctx context.Context, before time.Time) (int64, error)
 	SweepCredentialLocators(ctx context.Context, before time.Time) (int64, error)
 	TouchAccountSession(ctx context.Context, now time.Time, idleExpiresAt time.Time, iD string) error
 	TouchAccountSignIn(ctx context.Context, now time.Time, iD string) error
+	UpdateManagingAppCeiling(ctx context.Context, arg UpdateManagingAppCeilingParams) error
 }
 
 var _ Querier = (*Queries)(nil)
