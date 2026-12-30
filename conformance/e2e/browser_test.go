@@ -172,8 +172,12 @@ func (b *browser) raw(method, path string, body []byte, hdr map[string]string) r
 		if err != nil {
 			b.t.Fatalf("%s %s: %v", method, path, err)
 		}
-		rb, _ := io.ReadAll(io.LimitReader(res.Body, 16<<20))
+		rb, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
 		_ = res.Body.Close()
+		if err != nil {
+			// The client's timeout covers the body too. Without this a body it cuts reads as a truncated answer.
+			b.t.Fatalf("%s %s: %d, the body broke off after %d bytes: %v", method, path, res.StatusCode, len(rb), err)
+		}
 		if os.Getenv("E2E_TRACE") != "" {
 			b.t.Logf("%s %s -> %d %s", method, path, res.StatusCode, tail(string(rb), 300))
 		}
