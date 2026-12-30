@@ -762,7 +762,7 @@ server. kelso neither refuses nor loosens anything because of it, and a missing 
 | slack | `POST https://slack.com/api/auth.test`, success only when `/ok` is `true` (Slack answers HTTP 200 on errors) | `/team_id` + `/user_id` (for a bot token, `user_id` is the bot user, so bot and user tokens differ); label `/user`, context `/team`, a bot when `/bot_id` is set |
 | mattermost | `GET <server>/api/v4/users/me` | `/id`; label `/username`, a bot when `/is_bot` is true |
 | notion | `GET https://api.notion.com/v1/users/me`, success only when `/type` is `bot` | `/bot/workspace_id` + `/bot/owner/user/id` (`stable_id`); `/id`, the bot, for an internal integration, which has no person |
-| google (Gmail) | `GET https://gmail.googleapis.com/gmail/v1/users/me/profile`; for credentials without a read scope (send-only), the OIDC userinfo endpoint instead, which needs the `openid email` scopes | `/emailAddress`, lower-cased; or userinfo `/email`, lower-cased |
+| google | the OIDC userinfo endpoint, which needs the `openid email` scopes; success only when `/email_verified` is `true` | `/sub` (`stable_id`); `/email`, lower-cased, is the address that rules and `primary` name (`acts_as`) |
 
 - **When.** The broker runs the probe with the new secret before it commits a put, rotate or `oauth.complete`, and on
   `check`. Nothing is stored until the probe answers.
@@ -792,6 +792,8 @@ server. kelso neither refuses nor loosens anything because of it, and a missing 
     new record, and its audit entry has the id before and after (`account_id`). A pin that has moved never goes back: an
     answer without the better id is another account. Nor does it move again: the broker keeps beside the pin that it is
     the better id, so another account whose `account.id` is the same text can't take it.
+  - An id has one meaning: an answer is refused (`account_mismatch`) if its earlier id is known as an account's better one,
+    or its better one as an earlier id. Otherwise two accounts would become one and share a limit.
   - While some connections haven't moved, both ids count when the broker looks for other connections of the account. If
     another one has taken the better id by then (the same person through another OAuth app), the move is refused with
     `account_pinned_elsewhere` until the operator allows sharing or removes one. Until then the connection's checks fail
@@ -803,6 +805,23 @@ server. kelso neither refuses nor loosens anything because of it, and a missing 
   answer or a report that comes late doesn't replace a newer one. The broker's report of a change isn't kept across its
   restart: if one is lost right after a move, the gateway gets the new record without this id, and takes kelso's own
   writes for somebody else's until the next check.
+- **Where rules name that id too** (`account.acts_as_fixed`: Google's address), the broker keeps it in the record as
+  `account_acts_as`, and policy and ops get it as the connection's account, never the stable id. The same account can get
+  another address, and the old one can later be somebody else's. So a check that finds another one is refused with
+  `account_renamed`: the connection counts as disconnected until somebody signs in again. The sign-in keeps the pin,
+  stores the new address and has both in its audit entry (`account_acts_as`). Rules that name the old address then have
+  to be changed. An address Google hasn't verified identifies nobody, and an answer without the `sub` doesn't name the
+  account: the probe fails. It fails too if the better id has the form of an address, or the earlier one hasn't.
+  - **A new sign-in with the same address proves nothing** about a connection that is still pinned to the address: it can
+    be the address's next owner. So only a check with the credential the connection has moves such a pin, and a sign-in
+    or a new token is refused with `account_mismatch`. If the old credential is dead, the person connects again as a
+    new account once the old connection is out of the way, or the operator names the account on the broker's host (next
+    point).
+  - A new connection with that address is refused (`account_pinned_elsewhere`) while another one is pinned to the address,
+    as for one account: it can be. In a broker pool that ends once the old credential is destroyed.
+- **An account given by hand** (`kelso-broker connection set --account`) may be the stable id or the earlier one. For
+  Google an address is enough, in any case. It is the operator's order, also when it repeats the address that is pinned
+  already: the next check, sign-in or token whose verified address it is moves the pin to that account's stable id.
 - **App-level tokens.** A socket-mode stream's own slot (Slack's `stream` slot) holds a token of the service app,
   which names no account: the identity probe can't run with it. The broker checks it with the stream's connect call
   instead (Slack's `apps.connections.open`: a 2xx answer with a `wss://` URL at `connect.url_pointer`, whose
@@ -847,6 +866,7 @@ connection-record = {
   scope: "shared" / "personal",
   ? owner: tstr,                             ; "usr_…" for personal connections
   ? account: tstr,                           ; set by the broker, never by a proposal
+  ? account_acts_as: tstr,                   ; as account: its id in the service's answers, where rules name it (account.acts_as_fixed)
   ? allow_shared_account: bool,              ; set only by the local operator
   ceiling: ceiling,
   status: "active" / "disabled",
@@ -876,7 +896,7 @@ broker-settings = { v: 1, creation_cap: ceiling, max_inflight: uint }
 | `fence` | each new entry equals an old entry, or has the same scheme, host and port and a `path_prefix` that extends the old one at a `/` boundary (old `/repos/` → new `/repos/acme/`; old `/repos` → new `/repos/acme`, never `/reposX`) |
 | `config` | changes are allowed only if the resulting fence narrows |
 | `status` | `disabled` ≤ `active` |
-| `slots`, `connector`, `major`, `scope`, `owner`, `account`, `allow_shared_account` | must not change over the tunnel |
+| `slots`, `connector`, `major`, `scope`, `owner`, `account`, `account_acts_as`, `allow_shared_account` | must not change over the tunnel |
 
 `ops` patterns are matched by whole dot-separated segments (`github.issue.*` doesn't cover `github.issues.list`).
 Because an op added in a manifest minor version is automatically inside any `prefix.*` pattern, operators should

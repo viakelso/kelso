@@ -475,3 +475,34 @@ func TestJoinedLocksStayWhatTheyWere(t *testing.T) {
 		t.Fatalf("locked accounts %+v, %v; want one, by %v alone", locks, err, want)
 	}
 }
+
+// Google's earlier id is an address, which rules go on naming. The record keeps it beside the new id, and the limits it
+// had stay, also when the account gets another address later.
+func TestLimitsStayWithAnAccountThatIsRenamed(t *testing.T) {
+	p := newPool(t)
+	con := p.add(readOnly)
+	p.mustSignIn(con)
+	p.steady()
+	address := func(want string) {
+		t.Helper()
+		p.wantPin(con, steadyAccount)
+		p.want(con, brokerlocal.AccessRead, "with the address "+want)
+		if rec, _, err := p.st.StoredRecord(con); err != nil || rec.AccountActsAs != want {
+			t.Fatalf("the record names %q, %v; want %q", rec.AccountActsAs, err, want)
+		}
+	}
+	p.prober.actsAs = map[string]string{steadyAccount: theAccount}
+	if err := p.check(con); err != nil {
+		t.Fatal(err)
+	}
+	address(theAccount)
+
+	const renamed = "ann.new@example.com"
+	p.prober.earlier[steadyAccount], p.prober.actsAs[steadyAccount] = renamed, renamed
+	p.mustSignIn(con)
+	address(renamed)
+	p.deleteConnection(con)
+	next := p.add(nil)
+	p.mustSignIn(next)
+	p.want(next, brokerlocal.AccessRead, "for the next connection")
+}

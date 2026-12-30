@@ -1,29 +1,21 @@
 {
   "account": {
-    "alt": {
-      "id": "/email",
-      "label": "/email",
-      "ok": {
-        "equals": true,
-        "pointer": "/email_verified"
-      },
-      "probe": {
-        "method": "GET",
-        "url": "https://openidconnect.googleapis.com/v1/userinfo"
-      },
-      "when_scopes_lack": [
-        "https://www.googleapis.com/auth/gmail.readonly",
-        "https://www.googleapis.com/auth/gmail.modify",
-        "https://mail.google.com/"
-      ]
-    },
-    "id": "/emailAddress",
-    "label": "/emailAddress",
+    "acts_as": "/email",
+    "acts_as_fixed": true,
+    "id": "/email",
+    "label": "/email",
     "lower": true,
+    "ok": {
+      "equals": true,
+      "pointer": "/email_verified"
+    },
     "probe": {
       "method": "GET",
-      "path": "/users/me/profile"
-    }
+      "url": "https://openidconnect.googleapis.com/v1/userinfo"
+    },
+    "stable_id": [
+      "/sub"
+    ]
   },
   "auth": {
     "variants": [
@@ -1773,7 +1765,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

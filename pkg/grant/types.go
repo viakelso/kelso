@@ -233,6 +233,9 @@ const (
 	RefusalUpstreamError       = "upstream_error"
 	RefusalResponseTooLarge    = "response_too_large"
 	RefusalAccountMismatch     = "account_mismatch"
+	// RefusalAccountRenamed: the credential is the pinned account's, but the id the service's answers use for it, which
+	// rules may name (Google's address), is another one now. A new sign-in takes it.
+	RefusalAccountRenamed = "account_renamed"
 	// Not in the verification table, used by OAuth and credential actions (06 OAuth apps, 06 Who can change it).
 	RefusalOAuthStateUnknown      = "oauth_state_unknown"
 	RefusalAccountPinnedElsewhere = "account_pinned_elsewhere"

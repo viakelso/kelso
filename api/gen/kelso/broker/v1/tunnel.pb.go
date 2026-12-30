@@ -2759,9 +2759,12 @@ type CredentialResult struct {
 	// to the account: another integration of the same person has another one, so the gateway orders it by revision.
 	AccountActsAs string `protobuf:"bytes,14,opt,name=account_acts_as,json=accountActsAs,proto3" json:"account_acts_as,omitempty"`
 	// The account id until now, when this action moved the pin to the manifest's account.stable_id: the same account.
-	AccountWas    string `protobuf:"bytes,15,opt,name=account_was,json=accountWas,proto3" json:"account_was,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	AccountWas string `protobuf:"bytes,15,opt,name=account_was,json=accountWas,proto3" json:"account_was,omitempty"`
+	// The account_acts_as until now, when a sign-in gave the pinned account another one that rules may name (manifest
+	// account.acts_as_fixed).
+	AccountActsAsWas string `protobuf:"bytes,16,opt,name=account_acts_as_was,json=accountActsAsWas,proto3" json:"account_acts_as_was,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *CredentialResult) Reset() {
@@ -2895,6 +2898,13 @@ func (x *CredentialResult) GetAccountActsAs() string {
 func (x *CredentialResult) GetAccountWas() string {
 	if x != nil {
 		return x.AccountWas
+	}
+	return ""
+}
+
+func (x *CredentialResult) GetAccountActsAsWas() string {
+	if x != nil {
+		return x.AccountActsAsWas
 	}
 	return ""
 }
@@ -3485,7 +3495,7 @@ type ChangeOutcome struct {
 	Status   string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`                     // "applied" | "clipped" | "refused" | "applied_locally"
 	// Refusal code when status is "refused" (pkg/brokerlocal Code* constants): widening_requires_local,
 	// connection_exists, manifest_unknown, fence_requires_local, approvers_unpinned, confirmation_invalid,
-	// account_mismatch, account_pinned_elsewhere, account_probe_failed, app_secret_local_only, invalid_object,
+	// account_mismatch, account_renamed, account_pinned_elsewhere, account_probe_failed, app_secret_local_only, invalid_object,
 	// seal_mismatch, mode_local, ceiling_locked, confirmation_required.
 	Code string              `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
 	Kind ChangeProposal_Kind `protobuf:"varint,4,opt,name=kind,proto3,enum=kelso.broker.v1.ChangeProposal_Kind" json:"kind,omitempty"`
@@ -4865,7 +4875,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\toauth_iss\x18\b \x01(\tR\boauthIss\x12\x1e\n" +
 	"\n" +
 	"generation\x18\t \x01(\x04R\n" +
-	"generation\"\x81\x04\n" +
+	"generation\"\xb0\x04\n" +
 	"\x10CredentialResult\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12#\n" +
@@ -4886,7 +4896,8 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\brevision\x18\r \x01(\x03R\brevision\x12&\n" +
 	"\x0faccount_acts_as\x18\x0e \x01(\tR\raccountActsAs\x12\x1f\n" +
 	"\vaccount_was\x18\x0f \x01(\tR\n" +
-	"accountWas\"\x91\x04\n" +
+	"accountWas\x12-\n" +
+	"\x13account_acts_as_was\x18\x10 \x01(\tR\x10accountActsAsWas\"\x91\x04\n" +
 	"\n" +
 	"ExecResult\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12:\n" +

@@ -792,7 +792,7 @@ It compares ids for equality only, and names a connection it uses by the connect
 |---|---|---|---|
 | github | the numeric user id | the connector | the same |
 | gitlab | the numeric user id | also `account_host` | the same |
-| google | the account's `sub`; not built, see below | the connector | the same |
+| google | the account's `sub` | the connector | the same |
 | slack | team and user id | the connector | the same for a person; a bot is the app's own user, so another one |
 | linear | organization and user id | the connector | the same for a person |
 | notion | the workspace id and the person's id, joined with `:`; for an internal integration the bot's id | the connector | the same; internal integrations are tokens only |
@@ -804,9 +804,11 @@ It compares ids for equality only, and names a connection it uses by the connect
 - **What changes an id anyway:** a Slack workspace that joins an Enterprise organization can give its people new ids; an
   Atlassian site or a user name on Data Center can be renamed. The account then counts as another one: connecting it
   again makes a second connection, and a session that names the old one ends with `other_account`.
-- **Google** has another id today: the mail address, which can change and can later belong to somebody else. Its `sub`
-  comes from the userinfo endpoint and needs the `openid` scope. Google isn't offered through a connect session before
-  the broker takes the id in the table; until then `GET …/connectors` says `unsupported`.
+- **Google's** id was the mail address before connector version 1.17.0. A connection from then moves to the `sub` once, at
+  its next check, if the address is still the same. A sign-in doesn't move it, since the address can be somebody else's
+  by then; what to do when the old credential is dead is in [06](06-broker-protocol-and-grants.md#identity-probe). The
+  address stays in `account_label`. It can change while the `sub` stays: the connection then asks for a new sign-in and
+  keeps its `account_id`.
 - **Notion's** id was the integration's bot before connector version 1.13.0. A connection from then moves to the id in the
   table once, at its next check. A sign-in moves it only if Notion answers with the same bot as before; how, and what to
   do otherwise, is in [06](06-broker-protocol-and-grants.md#identity-probe). A product then reads
@@ -923,7 +925,13 @@ So the limit belongs to the account, not to the credential:
    - **A limit or lock under an id that no answer names any more is lost for the account.** An example is a connection
      through an OAuth app that was replaced: once its credential is dead, nothing tells the broker whose bot it was. The
      person can then connect the account again with more access than before. The host has to set the restriction again.
-     Checking each connection while its credential works avoids this.
+     Checking each connection while its credential works avoids this. An address that changed before the connection moved
+     is another example.
+   - **An address can become somebody else's** ([06](06-broker-protocol-and-grants.md#identity-probe), Google), so a new
+     sign-in that shows it doesn't make two ids one account; only a check with a connection's own credential does. The
+     new account still takes over the limits and locks of the address, once, when its connection is first pinned: it can
+     be the same person, who mustn't get more access by connecting again. While a connection is pinned to the address,
+     the address keeps its own limit too, and from then on each changes alone: clearing one leaves the other.
 10. **A sign-in must name its account.** A slot without an identity probe, such as the one for a service's own MCP
    server, takes a sign-in through the gateway only once the connection has an account. Then everything that holds for a
    sign-in to that account holds for it: the limits, a full lock, one connection per account, and the wait for the old

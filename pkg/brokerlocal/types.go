@@ -77,19 +77,22 @@ const (
 
 // ConnectionRecord is a connection as the broker stores and enforces it.
 type ConnectionRecord struct {
-	V                  uint                    `cbor:"v"`
-	ID                 string                  `cbor:"id"` // "con_…"
-	Connector          string                  `cbor:"connector"`
-	Major              uint                    `cbor:"major"`
-	Config             map[string]string       `cbor:"config"` // fence-shaping values only; never secrets
-	Fence              map[string][]FenceEntry `cbor:"fence"`  // resolved, per slot
-	Slots              []string                `cbor:"slots"`
-	Scope              string                  `cbor:"scope"`
-	Owner              string                  `cbor:"owner,omitempty"`
-	Account            string                  `cbor:"account,omitempty"`              // set by the broker only
-	AllowSharedAccount *bool                   `cbor:"allow_shared_account,omitempty"` // local operator only
-	Ceiling            Ceiling                 `cbor:"ceiling"`
-	Status             string                  `cbor:"status"`
+	V         uint                    `cbor:"v"`
+	ID        string                  `cbor:"id"` // "con_…"
+	Connector string                  `cbor:"connector"`
+	Major     uint                    `cbor:"major"`
+	Config    map[string]string       `cbor:"config"` // fence-shaping values only; never secrets
+	Fence     map[string][]FenceEntry `cbor:"fence"`  // resolved, per slot
+	Slots     []string                `cbor:"slots"`
+	Scope     string                  `cbor:"scope"`
+	Owner     string                  `cbor:"owner,omitempty"`
+	Account   string                  `cbor:"account,omitempty"` // set by the broker only
+	// AccountActsAs is the pinned account's id in the service's own answers where rules name it too (manifest
+	// Account.ActsAsFixed): only a new sign-in changes it. Set by the broker only.
+	AccountActsAs      string  `cbor:"account_acts_as,omitempty"`
+	AllowSharedAccount *bool   `cbor:"allow_shared_account,omitempty"` // local operator only
+	Ceiling            Ceiling `cbor:"ceiling"`
+	Status             string  `cbor:"status"`
 }
 
 // FenceEntry is one resolved fence entry. Host is exact and lower case.
@@ -154,6 +157,7 @@ const (
 	CodeManifestUnknown        = "manifest_unknown"
 	CodeFenceRequiresLocal     = "fence_requires_local"
 	CodeAccountMismatch        = "account_mismatch"
+	CodeAccountRenamed         = "account_renamed" // the pinned account, under another name than a rule may name it by
 	CodeAccountPinnedElsewhere = "account_pinned_elsewhere"
 	CodeAccountProbeFailed     = "account_probe_failed"
 	CodeEndpointUnreachable    = "endpoint_unreachable" // the probe couldn't reach the server; the reason names it

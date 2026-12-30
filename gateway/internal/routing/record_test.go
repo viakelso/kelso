@@ -616,6 +616,7 @@ func TestAnAnswerIsAudited(t *testing.T) {
 		"slots":          {func(r *brokerlocal.ConnectionRecord) { r.Slots = append(r.Slots, "extra") }, "slots"},
 		"status":         {disabled, "status"},
 		"account":        {func(r *brokerlocal.ConnectionRecord) { r.Account = "5678" }, "account"},
+		"address":        {func(r *brokerlocal.ConnectionRecord) { r.AccountActsAs = "ann@example.com" }, "account_acts_as"},
 		"config":         {func(r *brokerlocal.ConnectionRecord) { r.Config = map[string]string{"org": "acme"} }, "config"},
 		"major":          {func(r *brokerlocal.ConnectionRecord) { r.Major = 2 }, "major"},
 		"shared account": {func(r *brokerlocal.ConnectionRecord) { yes := true; r.AllowSharedAccount = &yes }, "allow_shared_account"},
@@ -642,6 +643,33 @@ func TestAnAnswerIsAudited(t *testing.T) {
 				t.Errorf("asked again: %v", todo.Unknown)
 			}
 		})
+	}
+}
+
+// Rules and ops name a Google account by its address, not by the stable id it is pinned by. The record carries both, so
+// no rule sees the stable id in between.
+func TestARecordCarriesTheAddress(t *testing.T) {
+	w := newRecordWorld(t)
+	for _, tc := range []struct{ account, address, want string }{
+		{"ann@example.com", "", "ann@example.com"}, // not moved yet
+		{"1100", "ann@example.com", "ann@example.com"},
+		{"1100", "ann.new@example.com", "ann.new@example.com"},
+		{"2200", "", "2200"}, // another account doesn't keep the address
+	} {
+		next := w.edited(func(r *brokerlocal.ConnectionRecord) { r.Account, r.AccountActsAs = tc.account, tc.address })
+		w.report(holds(w.con, next))
+		w.answer(next)
+		var c store.Connection
+		w.q(func(q *store.Queries) error {
+			rows, err := q.ConnectionGet(w.ctx, string(w.wsp), w.con)
+			if err == nil && len(rows) == 1 {
+				c = rows[0]
+			}
+			return err
+		})
+		if got := routing.ConnectionOf(c, nil).AccountID; got != tc.want {
+			t.Errorf("%+v: rules see %q", tc, got)
+		}
 	}
 }
 

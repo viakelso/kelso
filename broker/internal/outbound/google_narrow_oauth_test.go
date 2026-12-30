@@ -88,7 +88,7 @@ func TestGoogleNarrowSignIns(t *testing.T) {
 			}
 			code, st := w.consent(b.AuthorizeURL)
 			c, err := w.oauth.Complete(w.ctx, con, "", st, code, "")
-			if err != nil || c.Account.ID != strings.ToLower(fakes.GmailAddress) || !sameSet(c.Scopes, tc.scopes) {
+			if err != nil || c.Account.ID != fakes.GoogleSub(fakes.GmailAddress) || c.Account.ActsAs != strings.ToLower(fakes.GmailAddress) || !sameSet(c.Scopes, tc.scopes) {
 				t.Fatalf("complete: %+v %v", c, err)
 			}
 			w.env.OAuth.AccessTTL = time.Hour
@@ -113,7 +113,7 @@ func TestGoogleNarrowSignIns(t *testing.T) {
 			if after.Version != before.Version+1 || !sameSet(after.Scopes, tc.scopes) {
 				t.Errorf("the renewal: version %d after %d, scopes %v", after.Version, before.Version, after.Scopes)
 			}
-			if c, err := w.state.Check(w.ctx, con, brokerlocal.SlotDefault); err != nil || c.Account.ID != strings.ToLower(fakes.GmailAddress) {
+			if c, err := w.state.Check(w.ctx, con, brokerlocal.SlotDefault); err != nil || c.Account.ID != fakes.GoogleSub(fakes.GmailAddress) {
 				t.Errorf("check: %+v %v", c, err)
 			}
 
@@ -126,6 +126,50 @@ func TestGoogleNarrowSignIns(t *testing.T) {
 				t.Errorf("a scope beyond the sign-in: %v", err)
 			}
 		})
+	}
+}
+
+// An answer without the sub names the account by its address only. It is refused: a new connection would get an address
+// as its id, and one from before the sub would pass its check and keep the address.
+func TestGoogleAccountNeedsItsSub(t *testing.T) {
+	w := newWorldManifests(t, googleManifest(t))
+	address := strings.ToLower(fakes.GmailAddress)
+	con := w.connection("google", false)
+	noSub := func() {
+		w.env.Inject(fakes.HostUserinfo, fakes.Fault{Status: http.StatusOK, Body: `{"email":"` + address + `","email_verified":true}`})
+	}
+	noSub()
+	if c, err := w.token(con, fakes.GmailToken); state.Code(err) != brokerlocal.CodeAccountProbeFailed {
+		t.Fatalf("a credential: %+v %v", c.Account, err)
+	}
+	if _, err := w.token(con, fakes.GmailToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.state.LocalEditConnection(w.ctx, con, state.LocalEdit{Account: &address}); err != nil {
+		t.Fatal(err)
+	}
+	noSub()
+	if c, err := w.state.Check(w.ctx, con, brokerlocal.SlotDefault); state.Code(err) != brokerlocal.CodeAccountProbeFailed {
+		t.Errorf("a check of a connection from before: %+v %v", c.Account, err)
+	}
+	if c, err := w.state.Check(w.ctx, con, brokerlocal.SlotDefault); err != nil || c.Account.ID != fakes.GoogleSub(fakes.GmailAddress) || c.AccountWas != address {
+		t.Errorf("the next check: %+v %v", c, err)
+	}
+}
+
+// The pin is a sub and the earlier pin an address. An answer in which one has the form of the other is refused, or an
+// account could take the place of another one.
+func TestGoogleIDsKeepTheirForm(t *testing.T) {
+	w := newWorldManifests(t, googleManifest(t))
+	con := w.connection("google", false)
+	for name, body := range map[string]string{
+		"an address as the sub": `{"sub":"ann@example.com","email":"bob@example.com","email_verified":true}`,
+		"a sub as the address":  `{"sub":"1100","email":"2200","email_verified":true}`,
+	} {
+		w.env.Inject(fakes.HostUserinfo, fakes.Fault{Status: http.StatusOK, Body: body})
+		if c, err := w.token(con, fakes.GmailToken); state.Code(err) != brokerlocal.CodeAccountProbeFailed {
+			t.Errorf("%s: %+v %v", name, c.Account, err)
+		}
 	}
 }
 

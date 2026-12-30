@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/store"
@@ -170,7 +171,7 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 			next.AllowSharedAccount = &v
 		}
 		if e.Account != nil {
-			next.Account = *e.Account
+			next.Account, next.AccountActsAs = s.givenAccount(next, *e.Account), ""
 		}
 		if err := s.fileFieldsAllowed(prev.Ceiling, next.Ceiling); err != nil && (!brokerlocal.HasFileFields(prev.Ceiling) || !onlyNarrows(prev, next)) {
 			return err
@@ -193,6 +194,11 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 		if err := tx.PutRecord(next); err != nil {
 			return refuse(brokerlocal.CodeInvalidObject, "record")
 		}
+		if e.Account != nil {
+			if err := tx.SetPinGiven(id); err != nil {
+				return err
+			}
+		}
 		if e.Ceiling != nil || e.FileHosts != nil {
 			if err := s.hostChangedCeiling(tx, next, e.Ceiling == nil); err != nil {
 				return err
@@ -206,6 +212,14 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 	}
 	s.queueLocal(KindNarrow, next, revision, "", "")
 	return next, nil
+}
+
+// givenAccount is an account id the operator gave, in the form the identity probe gives it.
+func (s *State) givenAccount(rec brokerlocal.ConnectionRecord, id string) string {
+	if m, ok := s.ms.Get(rec.Connector, rec.Major); ok && m.Manifest.Account != nil && m.Manifest.Account.Lower {
+		return strings.ToLower(id)
+	}
+	return id
 }
 
 // signInMoved returns a slot whose stored OAuth sign-in the config change from prev to next would send to another server
@@ -247,7 +261,7 @@ func (s *State) LocalUpgradeConnection(ctx context.Context, id string, major uin
 		next = prev
 		next.Major, next.Fence, next.Slots = major, fence, manifest.Slots(m.Manifest)
 		if account != nil {
-			next.Account = *account
+			next.Account, next.AccountActsAs = s.givenAccount(next, *account), ""
 		} else if err := s.accountStays(prev, next); err != nil {
 			return err
 		}
@@ -256,6 +270,11 @@ func (s *State) LocalUpgradeConnection(ctx context.Context, id string, major uin
 		}
 		if err := tx.PutRecord(next); err != nil {
 			return refuse(brokerlocal.CodeInvalidObject, "record")
+		}
+		if account != nil {
+			if err := tx.SetPinGiven(id); err != nil {
+				return err
+			}
 		}
 		for _, c := range tx.Credentials(id) {
 			if !slices.Contains(next.Slots, c.Slot) {

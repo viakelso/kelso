@@ -74,6 +74,8 @@ type execution struct {
 	run     int64  // core.ExecResult.Run of the answer
 	// The account's id before and after, when the action moved the pin to the connector's stable id: the same account.
 	accountWas, accountNow string
+	// As accountWas and accountNow, for the id that rules name the account by, which a sign-in changed.
+	actsAsWas, actsAsNow string
 }
 
 // fields adds the execution to an audit entry, as the call pipeline records one.
@@ -92,6 +94,9 @@ func (e execution) fields(f map[string]any) {
 	}
 	if e.accountWas != "" {
 		f["account_id"] = map[string]any{"from": e.accountWas, "to": e.accountNow}
+	}
+	if e.actsAsWas != "" {
+		f["account_acts_as"] = map[string]any{"from": e.actsAsWas, "to": e.actsAsNow}
 	}
 }
 
@@ -138,6 +143,7 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 	case brokerv1.ExecResult_OK:
 		ex.status = "ok"
 		ex.accountWas, ex.accountNow = r.GetCredential().GetAccountWas(), r.GetCredential().GetAccountId()
+		ex.actsAsWas, ex.actsAsNow = r.GetCredential().GetAccountActsAsWas(), r.GetCredential().GetAccountActsAs()
 		return r.GetCredential(), ex, nil
 	case brokerv1.ExecResult_REFUSED:
 		code := r.GetRefusal()
@@ -744,6 +750,14 @@ func (a *Admin) recordAccount(ctx context.Context, by core.PrincipalID, con stri
 		actsAs = &as
 	}
 	if err := a.recordRan(ctx, func(ctx context.Context, q *store.Queries) error {
+		// Where the record names this id (manifest account.acts_as_fixed), one that was reported since is the newer word.
+		if now, err := a.connection(ctx, q, con, true); err != nil {
+			return err
+		} else if !bytes.Equal(now.RecordDigest, seen) && len(now.Record) > 0 {
+			if rec, err := brokerlocal.DecodeRecord(now.Record); err == nil && rec.AccountActsAs != "" && rec.Account == acct {
+				actsAs = nil
+			}
+		}
 		n, err := q.ConnectionSetAccount(ctx, store.ConnectionSetAccountParams{AccountID: acct, AccountLabel: label,
 			AccountKind: view.AccountKind(r.GetAccountKind()), AccountContext: place, AccountAdmin: r.GetAccountAdmin(),
 			AccountActsAs: actsAs, Run: run, Revision: r.GetRevision(),

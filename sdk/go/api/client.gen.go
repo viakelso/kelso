@@ -706,7 +706,7 @@ type ClientInterface interface {
 	// CheckConnectionWithBody Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 	//
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
-	// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
+	// change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
@@ -729,7 +729,7 @@ type ClientInterface interface {
 	// CheckConnection Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 	//
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
-	// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
+	// change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
@@ -4174,7 +4174,7 @@ func (c *Client) NarrowConnectionCeiling(ctx context.Context, connection Connect
 // CheckConnectionWithBody Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 //
 // health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
-// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
+// change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 // A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 // last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
@@ -4207,7 +4207,7 @@ func (c *Client) CheckConnectionWithBody(ctx context.Context, connection Connect
 // CheckConnection Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 //
 // health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
-// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
+// change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 // A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 // last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
@@ -19575,7 +19575,7 @@ type ClientWithResponsesInterface interface {
 	// CheckConnectionWithBodyWithResponse Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 	//
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
-	// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
+	// change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
@@ -19598,7 +19598,7 @@ type ClientWithResponsesInterface interface {
 	// CheckConnectionWithResponse Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 	//
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
-	// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
+	// change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
@@ -33037,7 +33037,7 @@ func (c *ClientWithResponses) NarrowConnectionCeilingWithResponse(ctx context.Co
 // CheckConnectionWithBodyWithResponse Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 //
 // health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
-// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
+// change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 // A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 // last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
@@ -33066,7 +33066,7 @@ func (c *ClientWithResponses) CheckConnectionWithBodyWithResponse(ctx context.Co
 // CheckConnectionWithResponse Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 //
 // health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
-// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
+// change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 // A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 // last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server

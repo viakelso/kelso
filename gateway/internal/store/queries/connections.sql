@@ -98,8 +98,8 @@ UPDATE connections SET broker_id = @broker_id::text, record = @record::bytea, re
                          THEN connections.account_kind END,
                        account_context = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id)
                          THEN connections.account_context END,
-                       account_acts_as = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id)
-                         THEN connections.account_acts_as END,
+                       account_acts_as = CASE WHEN sqlc.narg(account_acts_as)::text IS NOT NULL THEN sqlc.narg(account_acts_as)::text
+                         WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id) THEN connections.account_acts_as END,
                        account_admin = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id)
                          THEN connections.account_admin ELSE false END,
                        broker_group_id = CASE WHEN connections.broker_id = @broker_id::text

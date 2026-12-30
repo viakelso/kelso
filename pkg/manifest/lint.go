@@ -408,6 +408,9 @@ func (l *linter) stableID(a *Account) {
 	if a.ActsAs != "" && !validPointer(a.ActsAs) {
 		l.add("account.acts_as", "account_acts_as", "a JSON pointer")
 	}
+	if a.ActsAsFixed && (a.ActsAs == "" || len(a.StableID) == 0) {
+		l.add("account.acts_as_fixed", "account_acts_as", "only with acts_as and stable_id: without them it is the pin itself")
+	}
 	if len(a.StableID) == 0 {
 		return
 	}

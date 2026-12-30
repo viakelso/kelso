@@ -437,6 +437,9 @@ message CredentialResult {
   string account_acts_as = 14;
   // The account id until now, when this action moved the pin to the manifest's account.stable_id: the same account.
   string account_was = 15;
+  // The account_acts_as until now, when a sign-in gave the pinned account another one that rules may name (manifest
+  // account.acts_as_fixed).
+  string account_acts_as_was = 16;
 }
 
 message ExecResult {
@@ -567,7 +570,7 @@ message ChangeOutcome {
   string status = 2; // "applied" | "clipped" | "refused" | "applied_locally"
   // Refusal code when status is "refused" (pkg/brokerlocal Code* constants): widening_requires_local,
   // connection_exists, manifest_unknown, fence_requires_local, approvers_unpinned, confirmation_invalid,
-  // account_mismatch, account_pinned_elsewhere, account_probe_failed, app_secret_local_only, invalid_object,
+  // account_mismatch, account_renamed, account_pinned_elsewhere, account_probe_failed, app_secret_local_only, invalid_object,
   // seal_mismatch, mode_local, ceiling_locked, confirmation_required.
   string code = 3;
   ChangeProposal.Kind kind = 4;

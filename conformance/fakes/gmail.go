@@ -3,6 +3,8 @@ package fakes
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"hash/fnv"
 	"net/http"
 	"slices"
 	"strconv"
@@ -97,6 +99,13 @@ func (g *Gmail) scriptAuth(r *http.Request) bool {
 	return ok
 }
 
+// GoogleSub is Google's stable id of the account with this address.
+func GoogleSub(address string) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strings.ToLower(address)))
+	return fmt.Sprintf("1100000000%011d", h.Sum32())
+}
+
 func (g *Gmail) userinfoHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/userinfo", func(w http.ResponseWriter, r *http.Request) {
@@ -105,7 +114,7 @@ func (g *Gmail) userinfoHandler() http.Handler {
 			googleErr(w, http.StatusUnauthorized, "authError", "Invalid Credentials")
 			return
 		}
-		out := map[string]any{"sub": "110000000000000000001"}
+		out := map[string]any{"sub": GoogleSub(grant.Account)}
 		if hasAll(grant.Scopes, ScopeEmail) {
 			out["email"], out["email_verified"] = grant.Account, true
 		}

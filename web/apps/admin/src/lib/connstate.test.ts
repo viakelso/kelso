@@ -24,7 +24,7 @@ describe("connState", () => {
   });
 
   it("asks for a reconnect only when a new credential fixes the failure", () => {
-    for (const code of ["account_probe_failed", "upstream_error", "change_required", "account_mismatch", "credential_moved"]) expect(connState({ ...base, health: "failing", health_code: code })).toBe("reconnect");
+    for (const code of ["account_probe_failed", "upstream_error", "change_required", "account_mismatch", "account_renamed", "credential_moved"]) expect(connState({ ...base, health: "failing", health_code: code })).toBe("reconnect");
     for (const code of ["fence_violation", "store_unavailable", undefined]) expect(connState({ ...base, health: "failing", health_code: code })).toBe("attention");
   });
 });

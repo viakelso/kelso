@@ -99,6 +99,12 @@ func (o *Outbound) Probe(ctx context.Context, req state.ProbeRequest) (state.Acc
 			out.ActsAs = as
 		}
 	}
+	if out.ActsAsFixed = acct.ActsAsFixed; out.ActsAsFixed && (out.ActsAs == "" || out.Earlier == "") {
+		return state.Account{}, ErrProbe // what rules name must be known, and must not become the pin for want of a stable id
+	}
+	if out.ActsAsFixed && (strings.Contains(out.ID, "@") || !strings.Contains(out.Earlier, "@")) {
+		return state.Account{}, ErrProbe // or an address could be taken for another account's stable id
+	}
 	if label != "" {
 		if l := labelAt(body, label); !leaks(l, injected) {
 			out.Label = l

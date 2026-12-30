@@ -316,6 +316,10 @@
           "type": "string",
           "pattern": "^/"
         },
+        "acts_as_fixed": {
+          "description": "Rules and op input name the account by acts_as too: a check that finds another one is refused until somebody signs in again.",
+          "type": "boolean"
+        },
         "label": {
           "type": "string",
           "pattern": "^/"
