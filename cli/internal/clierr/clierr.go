@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -73,6 +74,11 @@ func Usage(msg string) *Error {
 
 // From maps any error to an *Error.
 func From(err error) *Error {
+	return from(err, "")
+}
+
+// from is From for an error of a request with this HTTP method ("" when it isn't known).
+func from(err error, method string) *Error {
 	var e *Error
 	var p *kelso.Problem
 	var oe *kelso.OAuthError
@@ -115,21 +121,51 @@ func From(err error) *Error {
 		return e
 	case errors.Is(err, context.Canceled):
 		return New("cancelled", ExitOther, "cancelled", "")
-	case errors.Is(err, context.DeadlineExceeded):
-		return New("timeout", ExitRetry, "timed out", "retry later")
 	case untrustedCert(err):
 		why, hint := certProblem(err)
 		return New("tls_untrusted", ExitOther, "the gateway's TLS certificate is not trusted on this machine: "+why+" ("+err.Error()+")", hint)
-	case errors.As(err, &urlErr) && urlErr.Err != nil:
+	case errors.As(err, &urlErr) && urlErr.Err != nil && method == "":
 		// The HTTP client wraps everything the transport returns (token refresh, key store, TLS); classify the cause.
-		if inner := From(urlErr.Err); inner.Code != "internal" {
+		if inner := from(urlErr.Err, strings.ToUpper(urlErr.Op)); inner.Code != "internal" {
 			return inner
 		}
-		return New("unavailable", ExitRetry, "cannot reach the gateway", "check the gateway URL (`kelso config show`) and the network")
+		return unanswered(err, strings.ToUpper(urlErr.Op))
+	case errors.Is(err, context.DeadlineExceeded):
+		if mayRepeat(err, method) {
+			return New("timeout", ExitRetry, "timed out", "retry later")
+		}
+		return New("timeout", ExitRetry, "timed out", CheckChange)
 	case errors.As(err, &ne):
-		return New("unavailable", ExitRetry, "cannot reach the gateway", "check the gateway URL (`kelso config show`) and the network")
+		return unanswered(err, method)
 	}
 	return New("internal", ExitOther, err.Error(), "")
+}
+
+// CheckChange is the hint for a request whose answer never came.
+const CheckChange = "the gateway may have received the request; if it was a write, check whether it took effect before retrying"
+
+// MaybeSent reports whether a request that ended with err may have reached the gateway. Only a connection that was
+// never made proves that it did not.
+func MaybeSent(err error) bool {
+	var op *net.OpError
+	return !errors.As(err, &op) || op.Op != "dial" && op.Op != "proxyconnect"
+}
+
+// mayRepeat reports whether repeating the request can't make a change twice.
+func mayRepeat(err error, method string) bool {
+	return method == http.MethodGet || method == http.MethodHead || !MaybeSent(err)
+}
+
+// unanswered is the error of a request the network failed.
+func unanswered(err error, method string) *Error {
+	const network = "check the gateway URL (`kelso config show`) and the network"
+	switch {
+	case !MaybeSent(err):
+		return New("unavailable", ExitRetry, "cannot reach the gateway", network)
+	case mayRepeat(err, method):
+		return New("unavailable", ExitRetry, "no answer from the gateway", network)
+	}
+	return New("unavailable", ExitRetry, "no answer from the gateway", CheckChange)
 }
 
 // CheckFirst is the hint for a refused call that may have reached the service.

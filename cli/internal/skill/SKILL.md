@@ -76,8 +76,8 @@ exact commands that fix or continue the call, as argv arrays; run them as they a
 | 3 | not found, `account_unknown` | check ids and accounts (`choices`); `kelso catalog` for what exists |
 | 4 | denied (`policy_denied`, `unauthenticated`, `session_ended`) | don't retry; tell your user. A login is theirs to do |
 | 5 | held for approval | **don't retry**: wait with `kelso approvals wait <id>`, or tell your user |
-| 6 | unknown outcome | the write may have happened; check before trying again |
-| 7 | retry later | wait, then retry once |
+| 6 | unknown outcome | a write may have happened: check first |
+| 7 | retry later | wait, retry once; a write: see `hint` first |
 | 1 | other | report it |
 
 ## Approvals and screening

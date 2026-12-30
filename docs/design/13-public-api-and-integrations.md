@@ -205,7 +205,9 @@ write whose first one is done. So does a wait for an approved call that failed, 
 | `upstream_error`, `transient` | 502/503 | service errors after mapping; `transient` with `retry_after` also when the gateway's database was too busy: check whether a change was made before repeating it |
 
 MCP renders errors as `isError: true` with a one-line actionable text and the problem JSON. CLI exit codes: 2
-invalid input, 3 not found, 4 denied, 5 approval pending, 6 unknown outcome, 7 retry later, 1 other. The agent
+invalid input, 3 not found, 4 denied, 5 approval pending, 6 unknown outcome, 7 retry later, 1 other. When the answer
+of a request that isn't a plain read never came (`timeout`, `unavailable`), the CLI and `kelso mcp` say to check
+whether a write took effect before retrying; only a connection that was never made proves nothing was sent. The agent
 interface adds the codes `profile_ambiguous`, `profile_not_allowed`, `folder_ambiguous`, `account_ambiguous`,
 `account_unknown`, `actor_mismatch` (403: the account's kind, person or bot, can't run the op; `choices` lists the
 accounts that can), `person_token_shared` (403, exit 4: a shared connection holds a person's token and the
