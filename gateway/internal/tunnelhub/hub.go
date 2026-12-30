@@ -143,6 +143,9 @@ type Config struct {
 	// proposals to it are refused here with "unsupported".
 	Intake  core.WatchIntake
 	Sources core.SourceManager
+
+	// expiryTimer makes the timer that fires when a session's certificate expires. Only tests set it. nil: time.NewTimer.
+	expiryTimer func(time.Duration) *time.Timer
 }
 
 // Hub is the tunnel hub. It is safe for concurrent use.
@@ -283,6 +286,9 @@ func New(cfg Config) (*Hub, error) {
 	}
 	if cfg.AskAgain <= 0 {
 		cfg.AskAgain = DefaultAskAgain
+	}
+	if cfg.expiryTimer == nil {
+		cfg.expiryTimer = time.NewTimer
 	}
 	if cfg.MaxResponse == 0 {
 		cfg.MaxResponse = tunnelwire.DefaultMaxResponse
