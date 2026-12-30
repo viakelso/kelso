@@ -68,9 +68,10 @@ title: GitHub
 
 auth:
   variants:
-    # OAuth app, authorised at the broker. Its tokens don't expire unless the app has "Expire user access tokens" on;
-    # then they last 8 hours and come with a refresh token, which the broker uses (it refreshes whenever the token
-    # answer carries one, so `refresh` stays unset: GitHub doesn't always issue them). Only `repo` is requested: no
+    # OAuth app, authorised at the broker. The tokens of an app registered from 5 January 2027 on always expire, an
+    # older app's only with "Expire user access tokens" on. They last 8 hours and come with a refresh token, which the
+    # broker uses (it refreshes whenever the token answer carries one, so `refresh` stays unset: GitHub doesn't always
+    # issue them). Only `repo` is requested: no
     # op reads org data, and delete_repo is left out on purpose (github.repo.delete needs a personal access token
     # that has it).
     - id: oauth_app

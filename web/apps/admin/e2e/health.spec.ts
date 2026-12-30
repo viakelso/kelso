@@ -81,7 +81,7 @@ test("a sign-in the service no longer renews says why, from the setup guide, and
   await expect(card).toHaveAttribute("data-state", "failing");
   const expired = card.locator('[data-code="sign_in_expired"]');
   await expect(expired).toContainText("no longer renews this connection's sign-in");
-  await expect(expired.getByTestId("health-issue-help")).toContainText("the refresh token lasts 6 months");
+  await expect(expired.getByTestId("health-issue-help")).toContainText("lapses after 6 months without use");
   await expect(expired.locator("[data-command]")).toHaveText("kelso connections oauth work-github");
   await expect(card.locator('[data-code="calls_failing"]')).toHaveCount(0);
   await axe(page, "health, sign-in expired");
@@ -128,7 +128,7 @@ test("codes read as words with the code kept, and the setup guide's help comes w
   await expect(card.getByTestId("health-watch-reason")).toHaveText("— the service refused the credential (unauthorized)");
   const expired = card.locator('[data-code="sign_in_expired"]');
   await expect(expired).toContainText("The service no longer renews this connection's sign-in");
-  await expect(expired.getByTestId("health-issue-help")).toContainText("the refresh token lasts 6 months");
+  await expect(expired.getByTestId("health-issue-help")).toContainText("lapses after 6 months without use");
   await expect(expired.locator("[data-command]")).toHaveText("kelso connections oauth work-github");
   await axe(page, "health, codes and help");
   // The longest lines (the watches summary, an issue's command and help) wrap inside the card on a phone.
