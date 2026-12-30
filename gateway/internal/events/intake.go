@@ -339,6 +339,9 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 		in.cfg.Log.WarnContext(ctx, "watch batch not normalised", "broker", string(brk), "source", h.src.ID, "err", err.Error())
 		return in.reject(ctx, wsp, brk, b, RejectMalformed)
 	}
+	// An event the checks refused is lost to every subscriber as a change the broker missed is: they are told with a gap,
+	// and the batch is still accepted, since sending it again would end the same way.
+	gap := b.GetGap() || dropped > 0
 	now := in.cfg.Clock.Now()
 	att, err := in.attribute(ctx, wsp, h, k, args, account, evs, subs, now)
 	if err != nil {
@@ -353,7 +356,7 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 	// Enqueue locks each subscription's row: in id order, as every path that locks several subscriptions does.
 	slices.SortFunc(subs, func(a, b *subscriber) int { return strings.Compare(string(a.sub), string(b.sub)) })
 	err = in.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-		if b.GetGap() {
+		if gap {
 			last, err := q.WatchBatchLastAccepted(ctx, string(wsp), h.src.ID, now)
 			if err != nil {
 				return err
@@ -370,7 +373,7 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 		live := map[core.SubscriptionID]bool{}
 		for _, s := range cur {
 			live[s.sub] = true
-			if b.GetGap() {
+			if gap {
 				gapTo[ownerOf(s.owner)] = true
 			}
 		}
@@ -392,10 +395,10 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 			}
 		}
 		if err := q.WatchBatchInsert(ctx, store.WatchBatchInsertParams{WorkspaceID: string(wsp), SourceID: h.src.ID,
-			Epoch: epoch, Seq: seq, BatchHash: hash[:], Items: int32(len(evs)), Gap: b.GetGap(), Now: now}); err != nil { //nolint:gosec // <= MaxEventsPerBatch
+			Epoch: epoch, Seq: seq, BatchHash: hash[:], Items: int32(len(evs)), Gap: gap, Now: now}); err != nil { //nolint:gosec // <= MaxEventsPerBatch
 			return err
 		}
-		if err := q.SourceSetEpoch(ctx, store.SourceSetEpochParams{Epoch: epoch, Now: now, Gap: b.GetGap(),
+		if err := q.SourceSetEpoch(ctx, store.SourceSetEpochParams{Epoch: epoch, Now: now, Gap: gap,
 			WorkspaceID: string(wsp), ID: h.src.ID}); err != nil {
 			return err
 		}
@@ -403,7 +406,7 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 		f := map[string]any{"source": h.src.ID, "connection": h.src.ConnectionID, "watch_kind": h.src.Kind,
 			"broker": string(brk), "epoch": b.GetEpoch(), "batch_seq": b.GetSeq(), "items": len(evs), "dropped": dropped,
 			"subscriptions": len(live), "receipt": hex.EncodeToString(rh[:]), "batch_hash": hex.EncodeToString(hash[:]),
-			"gap": b.GetGap()}
+			"gap": gap}
 		if err := in.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditCall,
 			Event: core.EventWatchBatch, Time: now, Fields: f}); err != nil {
 			return err

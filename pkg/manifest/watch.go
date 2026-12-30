@@ -81,6 +81,12 @@ func (w WatchSpec) IDVariantShown(variant, typ string, changes []string) bool {
 	return ok && (where == typ || where == IDVariantChanges && slices.Contains(changes, variant))
 }
 
+// VersionShown reports whether an event of w about the item id shows its version: as the item's version (ShownVersion),
+// or because the version is the item's id (mail), which every event names.
+func (w WatchSpec) VersionShown(version, id string) bool {
+	return version == id || ShownVersion(w.Item.VersionOrder, version) != ""
+}
+
 // WatchStreamMatch is how a stream's message is matched to a source of one watch kind (WatchSpec.StreamMatch).
 type WatchStreamMatch struct {
 	// Targets replace the stream's targets for this kind's sources: JSON pointers into a message by target name,

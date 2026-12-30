@@ -3,6 +3,7 @@ package events
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,24 +15,26 @@ import (
 )
 
 // A service event names its item's version, full and thin, a time in RFC 3339 form; its id hashes the connector's spelling.
-// A declared variant changes the id and shows in changes, thin events included; a version that isn't one is left out.
+// A declared variant changes the id and shows in changes, thin events included. Mail's version is the item's id: where it
+// doesn't read as a version it is left out, since subject.id shows it.
 func TestSubjectVersion(t *testing.T) {
 	const item, con = "gitlab.issue", "con_a"
-	for _, tc := range []struct{ order, version, variant, hashed, shown string }{
-		{manifest.VersionTime, "2026-12-06T09:12:03Z", "", "2026-12-06T09:12:03Z", "2026-12-06T09:12:03Z"},
-		{manifest.VersionTime, "2026-12-06T09:12:03Z", "left", "2026-12-06T09:12:03Z#left", "2026-12-06T09:12:03Z"},
-		{manifest.VersionTime, "2026-12-06T09:12:03.000+0200", "left", "2026-12-06T09:12:03.000+0200#left", "2026-12-06T09:12:03.000+02:00"},
-		{manifest.VersionEquality, `"3181161784712000"`, "", `"3181161784712000"`, `"3181161784712000"`},
-		{manifest.VersionFixed, "Sent Items/7/42", "", "Sent Items/7/42", ""},
+	for _, tc := range []struct{ order, id, version, variant, hashed, shown string }{
+		{manifest.VersionTime, "7", "2026-12-06T09:12:03Z", "", "2026-12-06T09:12:03Z", "2026-12-06T09:12:03Z"},
+		{manifest.VersionTime, "7", "2026-12-06T09:12:03Z", "left", "2026-12-06T09:12:03Z#left", "2026-12-06T09:12:03Z"},
+		{manifest.VersionTime, "7", "2026-12-06T09:12:03.000+0200", "left", "2026-12-06T09:12:03.000+0200#left", "2026-12-06T09:12:03.000+02:00"},
+		{manifest.VersionEquality, "7", `"3181161784712000"`, "", `"3181161784712000"`, `"3181161784712000"`},
+		{manifest.VersionFixed, "Sent Items/7/42", "Sent Items/7/42", "", "Sent Items/7/42", ""},
+		{manifest.VersionFixed, "INBOX/7/42", "INBOX/7/42", "", "INBOX/7/42", "INBOX/7/42"},
 	} {
 		k := &Kind{Item: item, Spec: manifest.WatchSpec{Item: manifest.PollItem{VersionOrder: tc.order},
 			Events: map[string]manifest.EventClass{"issue.updated": {Class: "activity"}}, IDVariants: map[string]string{"left": manifest.IDVariantChanges}}}
-		n, ok := checkEvent(k, con, kit.Event{Type: "issue.updated", Subject: kit.Subject{Type: item, ID: "7"},
+		n, ok := checkEvent(k, con, kit.Event{Type: "issue.updated", Subject: kit.Subject{Type: item, ID: tc.id},
 			Version: tc.version, Variant: tc.variant, Changes: changesWith(tc.variant), Item: json.RawMessage(`{}`)})
 		if !ok {
 			t.Fatalf("%+v: refused", tc)
 		}
-		if want, err := eventref.EventID(eventref.Item{Connection: con, Type: item, ID: "7", Version: tc.hashed}); err != nil || n.id != want {
+		if want, err := eventref.EventID(eventref.Item{Connection: con, Type: item, ID: tc.id, Version: tc.hashed}); err != nil || n.id != want {
 			t.Errorf("%+v: id %s, want %s (%v)", tc, n.id, want, err)
 		}
 		for _, thin := range []bool{false, true} {
@@ -41,7 +44,7 @@ func TestSubjectVersion(t *testing.T) {
 				b, err = thinEvent(b, n.mark)
 			}
 			var got Body
-			if err != nil || json.Unmarshal(b, &got) != nil || got.Subject.Version != tc.shown {
+			if err != nil || json.Unmarshal(b, &got) != nil || got.Subject.Version != tc.shown || got.Subject.ID != tc.id {
 				t.Errorf("%+v, thin %v: %s, %v", tc, thin, b, err)
 			}
 			want := changesWith(tc.variant)
@@ -63,6 +66,33 @@ func changesWith(variant string) []string {
 		return []string{"status"}
 	}
 	return []string{variant, "status"}
+}
+
+// An event whose version it wouldn't show is dropped: its id hashes the version, and says nothing its event doesn't.
+func TestVersionIsShown(t *testing.T) {
+	const item = "gitlab.issue"
+	for _, tc := range []struct {
+		order, version string
+		want           bool
+	}{
+		{manifest.VersionTime, "2026-12-06T09:12:03Z", true},
+		{manifest.VersionTime, "2026-12-06", false},
+		{manifest.VersionTime, "2026-13-06T09:12:03Z", false},
+		{manifest.VersionFixed, "Sent Items/7/42", false},
+		{manifest.VersionEquality, "a\tb", false},
+		{manifest.VersionEquality, "é1", false},
+		{manifest.VersionEquality, strings.Repeat("a", manifest.MaxItemVersionLen), true},
+		{manifest.VersionEquality, strings.Repeat("a", manifest.MaxItemVersionLen+1), false},
+		{manifest.VersionEquality, strings.Repeat("a", eventref.MaxFieldLen), false},
+		{manifest.VersionEquality, "", false},
+	} {
+		k := &Kind{Item: item, Spec: manifest.WatchSpec{Item: manifest.PollItem{VersionOrder: tc.order},
+			Events: map[string]manifest.EventClass{"issue.updated": {Class: "activity"}}}}
+		if _, ok := checkEvent(k, "con_a", kit.Event{Type: "issue.updated", Subject: kit.Subject{Type: item, ID: "7"},
+			Version: tc.version, Item: json.RawMessage(`{}`)}); ok != tc.want {
+			t.Errorf("%s %.40q: kept %v", tc.order, tc.version, ok)
+		}
+	}
 }
 
 // The id of an event says nothing its event doesn't: an event whose variant its kind doesn't declare, or that doesn't

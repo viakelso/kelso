@@ -52,7 +52,8 @@ type normalized struct {
 	ev  kit.Event
 	id  string // evt_…
 	ref string // itm_…
-	// version is the item version as events show it (manifest.ShownVersion); the id hashes ev's own.
+	// version is the item version as events show it (manifest.ShownVersion); the id hashes ev's own. It is "" only for a
+	// version that is the item's id (manifest.WatchSpec.VersionShown).
 	version string
 	// mark is the id's variant when the event shows it in its changes ("" when its type does, or without one): a thin
 	// event keeps it there, so the id tells nothing its event doesn't.
@@ -60,8 +61,9 @@ type normalized struct {
 }
 
 // normalizePages runs the kind's normaliser over every page, in order, and keeps the events that pass the shape
-// checks: a type the kind declares, the kind's item type, an item id and version that make a stable id, an item
-// that is JSON. Events that fail are dropped and counted, never guessed at; repeated ids (one version of one item
+// checks: a type the kind declares, the kind's item type, an item id and version that make a stable id, a version and
+// a variant the event shows, an item that is JSON. Events that fail are dropped and counted, never guessed at (the
+// intake reports a gap for them); repeated ids (one version of one item
 // seen twice in a batch, the overlap of a since cursor) are kept once. A normaliser that fails or panics, or more
 // than MaxEventsPerBatch events, make the batch malformed. args are the source's canonical arguments, passed on
 // every page (kit.RawPage.Args). streamed are the indices of the pages pushed over a stream (WatchBatch.
@@ -149,7 +151,7 @@ func checkEvent(k *Kind, con string, ev kit.Event) (normalized, bool) {
 		}
 	}
 	ev.Changes = ch
-	if !k.Spec.IDVariantShown(ev.Variant, ev.Type, ch) {
+	if !k.Spec.VersionShown(ev.Version, ev.Subject.ID) || !k.Spec.IDVariantShown(ev.Variant, ev.Type, ch) {
 		return normalized{}, false
 	}
 	n := normalized{ev: ev, id: id, ref: ref, version: manifest.ShownVersion(k.Spec.Item.VersionOrder, ev.Version)}
@@ -412,7 +414,7 @@ type BodySubject struct {
 	ID   string `json:"id"`
 	Ref  string `json:"ref,omitempty"`
 	// Version is the item version the event is about, as the service gives it, a time in RFC 3339 form; metadata like
-	// the event's time, so thin events carry it too. Absent when it doesn't read as a version (manifest.ShownVersion).
+	// the event's time, so thin events carry it too. Absent when it is the item's id and doesn't read as a version (manifest.WatchSpec.VersionShown).
 	Version string `json:"version,omitempty"`
 	URL     string `json:"url,omitempty"`
 	Title   string `json:"title,omitempty"`

@@ -44,7 +44,7 @@ This will be the first public release. **There is no upgrade path from an instal
 - An event's id is made only of what the event always shows. The ids of Mattermost's reaction events therefore change
   with this version: one that was read before the update can arrive once more under its new id. Two reactions to one post
   within the same millisecond are now one event. A subscription without content names `left_involvement` in `changes` for
-  a Jira issue that left the account's involvement.
+  a Jira issue that left the account's involvement. A service event the gateway can't check is reported as a gap.
 
 ### Control
 

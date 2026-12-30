@@ -158,14 +158,18 @@ func TestIntakeRejects(t *testing.T) {
 	}
 }
 
-// Only the event types a watch asked for reach its subscription; types outside the kind are dropped.
+// Only the event types a watch asked for reach its subscription; types outside the kind are dropped,
+// with a gap (TestIntakeRefusedEventIsAGap).
 func TestIntakeEventTypes(t *testing.T) {
 	f := newFed(t, "issue.closed")
 	f.send(batch(f.wt.Source, 1, 1, false, page(issue(1, "2026-12-01T10:00:00Z", "", nil),
 		issue(2, "2026-12-01T10:00:00Z", "close", nil), issue(3, "2026-12-01T10:00:00Z", "bogus", nil))))
-	evs := f.read(f.p, f.sub)
-	if len(evs) != 1 || evs[0].Type != "issue.closed" || evs[0].Source.Watch != string(f.wt.ID) ||
-		evs[0].Source.Connection != string(f.con) || evs[0].Source.Kind != testKind {
+	evs := f.readRaw(f.p, f.sub)
+	if len(evs) != 2 || evs[0]["type"] != "issue.closed" || evs[1]["type"] != "subscription.gap" {
+		t.Fatalf("queued = %+v", evs)
+	}
+	if src, _ := evs[0]["source"].(map[string]any); src["watch"] != string(f.wt.ID) ||
+		src["connection"] != string(f.con) || src["kind"] != testKind {
 		t.Fatalf("queued = %+v", evs)
 	}
 	if e := f.audited(core.EventWatchBatch); len(e) != 1 || e[0].Fields["dropped"] != 1 || e[0].Fields["items"] != 2 {
@@ -343,6 +347,63 @@ func TestIntakeGap(t *testing.T) {
 	if g["source"] != string(f.wt.Source) || g["kind"] != testKind || g["from"] != rfc3339(first) ||
 		g["to"] != rfc3339(f.clock.Now()) {
 		t.Fatalf("gap = %+v", g)
+	}
+}
+
+// An event the checks refuse is no silent loss: the batch's other events are queued, the subscription gets a gap that
+// doesn't say what was refused, the source shows it, and the batch is accepted, so the broker doesn't send it again.
+func TestIntakeRefusedEventIsAGap(t *testing.T) {
+	const secret = "canary-refused-word"
+	for name, bad := range map[string]json.RawMessage{
+		"variant not declared": issue(2, "2026-12-01T10:01:00Z", "", map[string]any{"variant": secret}),
+		"variant not shown":    issue(2, "2026-12-01T10:01:00Z", "", map[string]any{"variant": "left_involvement"}),
+		"version not shown":    issue(2, "2026-12-01 "+secret, "", nil),
+		"type not declared":    issue(2, "2026-12-01T10:01:00Z", "bogus", nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFed(t)
+			f.send(batch(f.wt.Source, 1, 1, false, page(issue(1, "2026-12-01T10:00:00Z", "", nil))))
+			f.ackAll(f.p, f.sub)
+			first := f.clock.Now()
+			f.clock.Advance(time.Hour)
+			b := batch(f.wt.Source, 1, 2, false, page(bad, issue(3, "2026-12-01T10:02:00Z", "", nil)))
+			for range 2 { // sent again after a lost ack: accepted, nothing new
+				if ack := f.send(b); ack.GetRejected() || ack.GetSeq() != 2 {
+					t.Fatalf("ack = %+v", ack)
+				}
+			}
+			evs := f.readRaw(f.p, f.sub)
+			raw, _ := json.Marshal(evs)
+			if bytes.Contains(raw, []byte(secret)) {
+				t.Fatalf("the refused word is delivered: %s", raw)
+			}
+			gaps, items := 0, 0
+			for _, e := range evs {
+				if e["type"] != "subscription.gap" {
+					items++
+					continue
+				}
+				gaps++
+				data, _ := e["data"].(map[string]any)
+				srcs, _ := data["sources"].([]any)
+				if len(srcs) != 1 {
+					t.Fatalf("data = %+v", data)
+				}
+				if g, _ := srcs[0].(map[string]any); g["source"] != string(f.wt.Source) || g["from"] != rfc3339(first) ||
+					g["to"] != rfc3339(f.clock.Now()) {
+					t.Fatalf("gap = %+v", g)
+				}
+			}
+			if gaps != 1 || items != 1 {
+				t.Fatalf("%d gaps and %d items: %s", gaps, items, raw)
+			}
+			if s := f.source(f.wt.Source); s.LastGapAt == nil || !s.LastGapAt.Equal(f.clock.Now()) {
+				t.Fatalf("source's last gap %v", s.LastGapAt)
+			}
+			if e := f.audited(core.EventWatchBatch); len(e) != 2 || e[1].Fields["dropped"] != 1 || e[1].Fields["gap"] != true {
+				t.Fatalf("watch.batch = %+v", e)
+			}
+		})
 	}
 }
 
