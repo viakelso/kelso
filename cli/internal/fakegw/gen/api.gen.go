@@ -7439,9 +7439,9 @@ type ManagedWorkspace struct {
 	// DeletedBy In deleting and deleted.
 	DeletedBy *ManagedWorkspaceDeletedBy `json:"deleted_by,omitempty"`
 
-	// ExternalId The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
-	ExternalId ManagedExternalId `json:"external_id"`
-	Id         string            `json:"id"`
+	// ExternalId In every state but deleted. kelso doesn't keep it readable after that, so a deleted workspace has it only in an answer to a request that names it, the list with external_id.
+	ExternalId *ManagedExternalId `json:"external_id,omitempty"`
+	Id         string             `json:"id"`
 
 	// Policy The permissions as set. The ceiling as it is now still counts at every decision, when it is stricter.
 	Policy ManagedPolicyView `json:"policy"`
@@ -7486,8 +7486,8 @@ type ManagedWorkspaceAnswer struct {
 	// DeletedBy In deleting and deleted.
 	DeletedBy *ManagedWorkspaceAnswerDeletedBy `json:"deleted_by,omitempty"`
 
-	// ExternalId The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
-	ExternalId ManagedExternalId `json:"external_id"`
+	// ExternalId In every state but deleted. kelso doesn't keep it readable after that, so a deleted workspace has it only in an answer to a request that names it, the list with external_id.
+	ExternalId *ManagedExternalId `json:"external_id,omitempty"`
 
 	// History The database's past this answer was read from. It changes when a backup is restored; two of them can only be equal or different. It decides whether a refusal may end an access (37 When the history changes).
 	History HistoryId `json:"history"`

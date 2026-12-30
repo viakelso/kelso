@@ -5483,6 +5483,7 @@ paths:
       summary: The app's workspaces, or the one of a customer.
       description: |
         Oldest first, in every state, deleted ones included. With external_id at most one of the answers isn't deleted.
+        Without it, deleted ones come without their external_id: know them by their id.
         An empty list is no refusal and ends no access.
       parameters:
         - { name: external_id, in: query, required: false, schema: { $ref: "#/components/schemas/ManagedExternalId" } }
@@ -10431,10 +10432,14 @@ components:
           description: What it leaves out, and all of it when absent, is the trusted-writes shortcut's, or the ceiling's where that is stricter.
     ManagedWorkspace:
       type: object
-      required: [id, external_id, state, policy, created_at]
+      required: [id, state, policy, created_at]
       properties:
         id: { type: string, pattern: "^wsp_[a-z2-7]{26}$" }
-        external_id: { $ref: "#/components/schemas/ManagedExternalId" }
+        external_id:
+          allOf: [{ $ref: "#/components/schemas/ManagedExternalId" }]
+          description: >-
+            In every state but deleted. kelso doesn't keep it readable after that, so a deleted workspace has it only in an
+            answer to a request that names it, the list with external_id.
         state: { $ref: "#/components/schemas/ManagedWorkspaceState" }
         policy: { $ref: "#/components/schemas/ManagedPolicyView" }
         created_at: { $ref: "#/components/schemas/Time" }

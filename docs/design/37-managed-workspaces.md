@@ -1242,7 +1242,10 @@ allow is refused with that state's code:
   destruction out again and never starts a new grace period; with `grace=none` it ends a running one.
 - **The proof.** A record remains, together with limits set on the pool host, and the app can read it: `deleted`, when
   the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data.
-  Deletions are also logged for the operator outside the workspace, because its own log goes with it.
+  Deletions are also logged for the operator outside the workspace, because its own log goes with it. The product's
+  `external_id` may say something about a person, so kelso keeps only a keyed digest of it then. It is absent in every
+  answer about a deleted workspace, also in the list, except where the request itself names it. The product knows a
+  deleted workspace by kelso's id.
 - **The log's retention** is the operator's setting per managing app. The product can't shorten it, because a thief with
   its key could then remove the traces.
 - **What the operator suspended or deleted, only the operator brings back.** The app resumes and restores only what it

@@ -3657,6 +3657,7 @@ export interface paths {
         /**
          * The app's workspaces, or the one of a customer.
          * @description Oldest first, in every state, deleted ones included. With external_id at most one of the answers isn't deleted.
+         *     Without it, deleted ones come without their external_id: know them by their id.
          *     An empty list is no refusal and ends no access.
          */
         get: operations["listManagedWorkspaces"];
@@ -7269,7 +7270,8 @@ export interface components {
         };
         ManagedWorkspace: {
             id: string;
-            external_id: components["schemas"]["ManagedExternalId"];
+            /** @description In every state but deleted. kelso doesn't keep it readable after that, so a deleted workspace has it only in an answer to a request that names it, the list with external_id. */
+            external_id?: components["schemas"]["ManagedExternalId"];
             state: components["schemas"]["ManagedWorkspaceState"];
             policy: components["schemas"]["ManagedPolicyView"];
             created_at: components["schemas"]["Time"];
