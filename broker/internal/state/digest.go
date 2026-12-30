@@ -114,9 +114,17 @@ func objects(tx *store.Tx) ([]brokerlocal.ObjectDigest, error) {
 // Digest returns the state digest over all broker-local state (06 Change proposals): the object digests, the
 // manifest digests and the trust-bundle hash (all zero before join), plus the object digests themselves.
 func (s *State) Digest() ([32]byte, []brokerlocal.ObjectDigest, error) {
+	d, objs, _, err := s.digest()
+	return d, objs, err
+}
+
+// digest is Digest with the revision of the records it covers (store.Tx.RecordRevision).
+func (s *State) digest() ([32]byte, []brokerlocal.ObjectDigest, int64, error) {
 	var objs []brokerlocal.ObjectDigest
 	var tb []byte
+	var revision int64
 	err := s.st.View(func(tx *store.Tx) error {
+		revision = tx.RecordRevision()
 		var err error
 		objs, err = objects(tx)
 		if err != nil {
@@ -131,14 +139,14 @@ func (s *State) Digest() ([32]byte, []brokerlocal.ObjectDigest, error) {
 		return nil
 	})
 	if err != nil {
-		return [32]byte{}, nil, err
+		return [32]byte{}, nil, 0, err
 	}
 	var tbHash [32]byte
 	if tb != nil {
 		copy(tbHash[:], grant.TrustBundleHash(tb))
 	}
 	d, err := brokerlocal.StateDigest(objs, s.ms.Digests(), tbHash)
-	return d, objs, err
+	return d, objs, revision, err
 }
 
 // ManifestRefs returns the manifests the broker enforces, for Hello.manifests.
@@ -172,14 +180,14 @@ func (s *State) Report() (*brokerv1.StateReport, error) {
 	}
 	s.outcomes = held
 	s.mu.Unlock()
-	d, objs, err := s.Digest()
+	d, objs, revision, err := s.digest()
 	if err != nil {
 		s.Requeue(changes)
 		return nil, err
 	}
 	mode, mg := s.managementReport()
 	rep := &brokerv1.StateReport{StateDigest: slices.Clone(d[:]), Changes: changes, ApproverCreds: s.approverCreds(),
-		ManagementMode: mode}
+		ManagementMode: mode, RecordRevision: revision}
 	for _, id := range mg.LockedIDs() {
 		l := mg.Locks[id]
 		max, err := brokerlocal.Marshal(l.Max)

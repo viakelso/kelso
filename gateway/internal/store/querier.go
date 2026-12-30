@@ -394,6 +394,8 @@ type Querier interface {
 	// scopes now), the stored ceiling and the pinned account (a changed account drops the stored account label). The connection is bound to its broker's group (03 Broker groups and
 	// binding), so the group follows the broker's, which also repairs a creation that raced a move. Only a broker that
 	// already held the connection moves it: a broker claiming an unheld (legacy) row takes the broker_id, never the group.
+	// run and revision are the report's place in the broker's order, and ahead says whether the record is from after that place;
+	// NULL keeps what the connection has.
 	ConnectionReported(ctx context.Context, arg ConnectionReportedParams) error
 	// The account a credential action pinned (put, rotate, oauth.complete, check), as the broker returned it, until its
 	// next report carries the record. A label the broker didn't return keeps the stored one. The broker probed the
@@ -429,6 +431,13 @@ type Querier interface {
 	// be ordered and changes nothing.
 	ConnectionSetScopes(ctx context.Context, arg ConnectionSetScopesParams) error
 	ConnectionSetStatus(ctx context.Context, status string, now time.Time, workspaceID string, iD string) error
+	// The gateway disables a connection, which stays disabled until its broker has confirmed that (ConnectionStopConfirmed).
+	// Returns the number of this disabling.
+	ConnectionStop(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
+	// The broker made the gateway's disabling stop, read before it was proposed: from here on an enabling on its host counts,
+	// unless the gateway has disabled the connection again since.
+	ConnectionStopConfirmed(ctx context.Context, stop int64, workspaceID string, iD string, brokerID string) error
+	ConnectionStopNoted(ctx context.Context, workspaceID string, iD string) error
 	// Per connection (every one, or @connection_id's alone): its sources by state, the latest batch any of them
 	// delivered, since when one has failed and why, and its watches, active and paused (paused by policy counted apart:
 	// the fix is a rule), and how many connections share its poll budget (0: a budget of its own) with how many of its
@@ -771,7 +780,8 @@ type Querier interface {
 	MemberClearConnectionMembers(ctx context.Context, workspaceID string, connectionID string) (int64, error)
 	// A connection's scope, owner and status, locked against a concurrent change of its members.
 	MemberConnection(ctx context.Context, workspaceID string, iD string) ([]MemberConnectionRow, error)
-	MemberDisableConnection(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
+	// As ConnectionStop; no row for a connection that is disabled already.
+	MemberDisableConnection(ctx context.Context, now time.Time, workspaceID string, iD string) ([]int64, error)
 	MemberDropOwnerOffers(ctx context.Context, workspaceID string, userID string) (int64, error)
 	// An invite's provider link (29 Invitations, step 3): the round trip that creates the account is begun by someone
 	// who showed the invite's token; the challenge names the invite (reference) and the new account's display name

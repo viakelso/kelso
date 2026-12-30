@@ -100,17 +100,31 @@ func (q *Queries) MemberConnection(ctx context.Context, workspaceID string, iD s
 	return items, nil
 }
 
-const memberDisableConnection = `-- name: MemberDisableConnection :execrows
-UPDATE connections SET status = 'disabled', updated_at = $1
+const memberDisableConnection = `-- name: MemberDisableConnection :many
+UPDATE connections SET status = 'disabled', stops = stops + 1, updated_at = $1
 WHERE workspace_id = $2 AND id = $3 AND status IN ('active', 'pending')
+RETURNING stops
 `
 
-func (q *Queries) MemberDisableConnection(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error) {
-	result, err := q.db.Exec(ctx, memberDisableConnection, now, workspaceID, iD)
+// As ConnectionStop; no row for a connection that is disabled already.
+func (q *Queries) MemberDisableConnection(ctx context.Context, now time.Time, workspaceID string, iD string) ([]int64, error) {
+	rows, err := q.db.Query(ctx, memberDisableConnection, now, workspaceID, iD)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var stops int64
+		if err := rows.Scan(&stops); err != nil {
+			return nil, err
+		}
+		items = append(items, stops)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const memberDropOwnerOffers = `-- name: MemberDropOwnerOffers :execrows
@@ -205,7 +219,7 @@ func (q *Queries) MemberListConnectionMembers(ctx context.Context, workspaceID s
 }
 
 const memberPersonalConnections = `-- name: MemberPersonalConnections :many
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision FROM connections
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, record_ahead, stops, stops_confirmed, stops_noted FROM connections
 WHERE workspace_id = $1 AND scope = 'personal' AND owner_user_id = $2::text AND status <> 'removed'
 ORDER BY id
 `
@@ -260,6 +274,12 @@ func (q *Queries) MemberPersonalConnections(ctx context.Context, workspaceID str
 			&i.CredentialScopes,
 			&i.ScopesRun,
 			&i.ScopesRevision,
+			&i.RecordRun,
+			&i.RecordRevision,
+			&i.RecordAhead,
+			&i.Stops,
+			&i.StopsConfirmed,
+			&i.StopsNoted,
 		); err != nil {
 			return nil, err
 		}

@@ -86,10 +86,11 @@ type StateSink interface {
 	// BrokerRecord records the encoded record a broker answered with when it was asked for connection con's.
 	BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, object []byte) (core.RecordFollowUp, error)
 	// Disabling returns the proposal that disables con at the broker, one of RecordFollowUp.Disable, or nil when nothing is
-	// to be sent any more.
-	Disabling(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) (*brokerv1.ChangeProposal, error)
-	// BrokerDisabled is told that the broker made it.
-	BrokerDisabled(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) error
+	// to be sent any more. stop names the disabling it is for. later: the broker's record isn't known at the moment.
+	Disabling(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) (p *brokerv1.ChangeProposal, stop int64, later bool, err error)
+	// BrokerDisabled is told that the broker made the disabling stop, 0 if it was told already. entry: no caller's own entry
+	// says so.
+	BrokerDisabled(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, stop int64, entry bool) error
 }
 
 // Config configures a Hub.
@@ -125,8 +126,8 @@ type Config struct {
 	// RecheckLimit ends a session whose admission couldn't be confirmed for that long, whatever the store does. 0:
 	// DefaultRecheckLimit.
 	RecheckLimit time.Duration
-	// AskAgain is how long the hub waits before it asks a broker again for a record it could not store. 0:
-	// DefaultAskAgain.
+	// AskAgain is how long the hub waits before it asks a broker again for a record it could not store, and before it looks
+	// again at a disabling whose record wasn't known. 0: DefaultAskAgain.
 	AskAgain time.Duration
 	// MaxSessions is how many broker sessions the hub holds. 0: DefaultMaxSessions.
 	MaxSessions int
@@ -481,10 +482,16 @@ func (h *Hub) Propose(ctx context.Context, wsp core.WorkspaceID, brk core.Broker
 		return &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: "refused", Code: brokerlocal.CodeUnsupported,
 			Kind: p.GetKind()}, nil
 	}
-	if disables(p) {
-		s.records.callerDisables(p.GetConnectionId())
+	if !disables(p) {
+		return s.propose(ctx, p)
 	}
-	return s.propose(ctx, p)
+	con := p.GetConnectionId()
+	noted := s.records.callerDisables(con)
+	out, err := s.propose(ctx, p)
+	if noted && s.records.callerDone(con, err == nil && out.GetStatus() == brokerlocal.OutcomeApplied) {
+		s.brokerDisabled(ctx, con, 0, true)
+	}
+	return out, err
 }
 
 // AskRecord asks a connected broker for the record it holds for connection con. It waits for nothing: the answer is stored

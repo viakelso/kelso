@@ -17,16 +17,21 @@ import (
 // recordSink is a gateway that has the record of no connection reported to it. It follows up an answer with todo, and
 // fails to store the first failures of them.
 type recordSink struct {
-	answered chan string
-	disabled chan string
-	reported chan struct{} // if set, takes one for each report
-	todo     core.RecordFollowUp
-	disable  atomic.Pointer[[]byte] // the record of the disabling to send, nil for none
-	failures int
+	answered  chan string
+	disabled  chan string   // the disablings to audit
+	confirmed chan string   // the others
+	unknown   atomic.Int32  // how many times more the record behind a disabling isn't known
+	reported  chan struct{} // if set, takes one for each report
+	todo      core.RecordFollowUp
+	disable   atomic.Pointer[[]byte] // the record of the disabling to send, nil for none
+	stop      atomic.Int64           // which of the gateway's disablings that is
+	confirms  atomic.Int64           // the last one the hub said the broker made
+	looked    chan struct{}          // if set, takes one each time the hub has looked for a disabling
+	failures  int
 }
 
 func newRecordSink() *recordSink {
-	return &recordSink{answered: make(chan string, 16), disabled: make(chan string, 16)}
+	return &recordSink{answered: make(chan string, 16), disabled: make(chan string, 16), confirmed: make(chan string, 16)}
 }
 
 func (n *recordSink) BrokerState(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, _ int64, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
@@ -46,16 +51,27 @@ func (n *recordSink) BrokerRecord(_ context.Context, wsp core.WorkspaceID, _ cor
 	return n.todo, nil
 }
 
-func (n *recordSink) Disabling(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con string) (*brokerv1.ChangeProposal, error) {
+func (n *recordSink) Disabling(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con string) (*brokerv1.ChangeProposal, int64, bool, error) {
+	if n.looked != nil {
+		defer func() { n.looked <- struct{}{} }()
+	}
+	if n.unknown.Add(-1) >= 0 {
+		return nil, 0, true, nil
+	}
 	obj := n.disable.Load()
 	if obj == nil {
-		return nil, nil
+		return nil, 0, false, nil
 	}
-	return &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: con, Object: *obj}, nil
+	return &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: con, Object: *obj}, n.stop.Load(), false, nil
 }
 
-func (n *recordSink) BrokerDisabled(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con string) error {
-	n.disabled <- con
+func (n *recordSink) BrokerDisabled(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con string, stop int64, entry bool) error {
+	n.confirms.Store(stop)
+	if entry {
+		n.disabled <- con
+	} else {
+		n.confirmed <- con
+	}
 	return nil
 }
 
@@ -92,10 +108,29 @@ func (r *recordBroker) answer(con, object string) {
 	}
 }
 
+// receive gives up after a while, so that a frame that doesn't come fails the step that waits for it.
+func (r *recordBroker) receive() (*brokerv1.GatewayFrame, error) {
+	type received struct {
+		f   *brokerv1.GatewayFrame
+		err error
+	}
+	came := make(chan received, 1)
+	go func() {
+		f, err := r.s.Receive()
+		came <- received{f, err}
+	}()
+	select {
+	case c := <-came:
+		return c.f, c.err
+	case <-time.After(10 * time.Second):
+		return nil, errors.New("no frame came")
+	}
+}
+
 // asked reads the next frame, which must be a request for con: one request too many fails the step after it.
 func (r *recordBroker) asked(con string) {
 	r.t.Helper()
-	f, err := r.s.Receive()
+	f, err := r.receive()
 	if err != nil || f.GetRecordRequest().GetConnectionId() != con {
 		r.t.Fatalf("got %v, %v; want a request for %s", f, err, con)
 	}
@@ -103,7 +138,7 @@ func (r *recordBroker) asked(con string) {
 
 func (r *recordBroker) proposed() *brokerv1.ChangeProposal {
 	r.t.Helper()
-	f, err := r.s.Receive()
+	f, err := r.receive()
 	if err != nil || f.GetChange() == nil {
 		r.t.Fatalf("got %v, %v; want a proposal", f, err)
 	}
@@ -232,7 +267,7 @@ func newDisablingWorld(t *testing.T, cons ...string) *disablingWorld {
 	sink := newRecordSink()
 	sink.todo.Disable = cons
 	sink.disable.Store(&off)
-	w := newWorld(t, func(c *tunnelhub.Config) { c.State = sink })
+	w := newWorld(t, func(c *tunnelhub.Config) { c.State, c.AskAgain = sink, 10*time.Millisecond })
 	return &disablingWorld{recordBroker: w.recordBroker(), sink: sink, off: off}
 }
 
@@ -292,6 +327,31 @@ func TestALateDisablingIsSent(t *testing.T) {
 	}
 }
 
+// The broker refused a disabling. The gateway disables the connection again, with the same record: that is another
+// disabling, which the broker is sent, and the hub says which one it made.
+func TestALaterDisablingIsSentToo(t *testing.T) {
+	w := newDisablingWorld(t, "con_a")
+	w.sink.looked = make(chan struct{}, 16)
+	w.sink.stop.Store(1)
+	w.learn("one")
+	w.outcome("refused", w.proposedDisabling())
+	w.learn("two")
+	for range 2 { // after "one" and after "two": the next disabling comes later
+		select {
+		case <-w.sink.looked:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the hub didn't look for a disabling")
+		}
+	}
+	w.sink.stop.Store(2)
+	w.learn("three")
+	w.outcome("applied", w.proposedDisabling())
+	take(t, w.sink.disabled, "con_a")
+	if n := w.sink.confirms.Load(); n != 2 {
+		t.Errorf("confirmed the disabling %d, want 2", n)
+	}
+}
+
 // While one disabling is with the broker, the host enables the next connection for good: its disabling isn't sent.
 func TestAQueuedDisablingIsCheckedAgain(t *testing.T) {
 	w := newDisablingWorld(t, "con_a", "con_b")
@@ -301,6 +361,22 @@ func TestAQueuedDisablingIsCheckedAgain(t *testing.T) {
 	w.outcome("applied", first)
 	take(t, w.sink.disabled, first.GetConnectionId())
 	w.learn("two") // a proposal would come before this request
+}
+
+// A caller's change of the connection has just been made, and its record isn't stored yet: the disabling is looked at again
+// instead of being left to the next report, though not for ever.
+func TestADisablingWaitsForTheRecord(t *testing.T) {
+	w := newDisablingWorld(t, "con_a")
+	w.sink.unknown.Store(3)
+	w.learn("one")
+	w.outcome("applied", w.proposedDisabling())
+	take(t, w.sink.disabled, "con_a")
+	w.sink.unknown.Store(4)
+	w.learn("two")
+	time.Sleep(100 * time.Millisecond)
+	w.learn("three") // a proposal would come before this request
+	w.outcome("applied", w.proposedDisabling())
+	take(t, w.sink.disabled, "con_a")
 }
 
 // A caller disables the connection too: its entry says that the broker did, so the hub adds none.
@@ -344,11 +420,24 @@ func TestOneDisablingHasOneEntry(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		select {
-		case con := <-w.sink.disabled:
-			t.Errorf("a second entry for %s", con)
-		case <-time.After(200 * time.Millisecond):
+		take(t, w.sink.confirmed, "con_a")
+		if len(w.sink.disabled) != 0 {
+			t.Error("a second entry")
 		}
+	})
+	t.Run("the hub first, and the caller's fails", func(t *testing.T) {
+		w := newDisablingWorld(t, "con_a")
+		w.learn("one")
+		p := w.proposedDisabling()
+		done := w.disableAs()
+		callers := w.proposed()
+		w.outcome("applied", p)
+		take(t, w.sink.confirmed, "con_a")
+		w.outcome("refused", callers)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		take(t, w.sink.disabled, "con_a")
 	})
 }
 
@@ -378,6 +467,17 @@ func TestPlacesAreFreedByAnswers(t *testing.T) {
 		for range batch {
 			<-sink.answered // so the places are free before the next report
 		}
+	}
+}
+
+// An answer without a record settles the request like any other.
+func TestAnEmptyAnswerFreesThePlace(t *testing.T) {
+	w := newWorld(t, func(c *tunnelhub.Config) { c.State = newRecordSink() })
+	r := w.recordBroker()
+	for range 2 { // with its place, the hub would remember that it asked for this digest
+		r.report("con_a", "one")
+		r.asked("con_a")
+		r.answer("con_a", "")
 	}
 }
 

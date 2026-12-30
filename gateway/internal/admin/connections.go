@@ -1375,13 +1375,15 @@ func (a *Admin) DisableConnection(ctx context.Context, req gen.DisableConnection
 	if err != nil {
 		return nil, err
 	}
-	if err := a.tx(ctx, func(q *store.Queries) error {
-		return internal(q.ConnectionSetStatus(ctx, "disabled", a.now(), string(a.cfg.Workspace), c.ID))
+	var stop int64
+	if err := a.tx(ctx, func(q *store.Queries) (err error) {
+		stop, err = q.ConnectionStop(ctx, a.now(), string(a.cfg.Workspace), c.ID)
+		return internal(err)
 	}); err != nil {
 		return nil, err
 	}
 	a.changed(ctx, connStates(c.ID))
-	fields := offboarded(map[string]any{"broker_told": a.disableAtBroker(ctx, c)}, c, offboarding)
+	fields := offboarded(map[string]any{"broker_told": a.disableAtBroker(ctx, c, stop)}, c, offboarding)
 	v, err := a.after(ctx, p, c.ID, "connection.disabled", fields)
 	if err != nil {
 		return nil, err
@@ -1389,11 +1391,13 @@ func (a *Admin) DisableConnection(ctx context.Context, req gen.DisableConnection
 	return gen.DisableConnection200JSONResponse(v), nil
 }
 
-// disableAtBroker narrows the broker's record to disabled; it reports whether the broker applied it.
-func (a *Admin) disableAtBroker(ctx context.Context, c store.Connection) bool {
+// disableAtBroker narrows the broker's record to disabled, for the gateway's disabling stop (ConnectionStop); it reports
+// whether the broker applied it. A record that is disabled already is sent too: the broker's host may have enabled it since,
+// and only the broker's outcome confirms the stop.
+func (a *Admin) disableAtBroker(ctx context.Context, c store.Connection, stop int64) bool {
 	rec, err := current(a.toChange(c))
-	if err != nil || rec.Status == brokerlocal.StatusDisabled {
-		return err == nil
+	if err != nil {
+		return false
 	}
 	rec.Status = brokerlocal.StatusDisabled
 	obj, err := a.narrow(ctx, c, rec)
@@ -1404,8 +1408,10 @@ func (a *Admin) disableAtBroker(ctx context.Context, c store.Connection) bool {
 	ctx, cancel := audit.Outlive(ctx)
 	defer cancel()
 	if err := a.tx(ctx, func(q *store.Queries) error {
-		_, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(*c.BrokerID), c, rec, obj, a.now())
-		return err
+		if _, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(*c.BrokerID), c, rec, obj, a.now()); err != nil {
+			return err
+		}
+		return q.ConnectionStopConfirmed(ctx, stop, string(a.cfg.Workspace), c.ID, *c.BrokerID)
 	}); err != nil {
 		a.cfg.Log.Error("disable at the broker: record", "connection", c.ID, "code", string(kelso.CodeOf(err)))
 	}
@@ -1425,7 +1431,7 @@ func (a *Admin) RemoveConnection(ctx context.Context, req gen.RemoveConnectionRe
 	if err != nil {
 		return nil, err
 	}
-	told := a.disableAtBroker(ctx, c)
+	told := a.disableAtBroker(ctx, c, c.Stops)
 	err = a.tx(ctx, func(q *store.Queries) error {
 		if err := q.ConnectionRemove(ctx, a.now(), string(a.cfg.Workspace), c.ID); err != nil {
 			return internal(err)

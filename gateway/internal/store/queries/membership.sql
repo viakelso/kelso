@@ -79,9 +79,11 @@ SELECT * FROM connections
 WHERE workspace_id = @workspace_id AND scope = 'personal' AND owner_user_id = @user_id::text AND status <> 'removed'
 ORDER BY id;
 
--- name: MemberDisableConnection :execrows
-UPDATE connections SET status = 'disabled', updated_at = @now
-WHERE workspace_id = @workspace_id AND id = @id AND status IN ('active', 'pending');
+-- name: MemberDisableConnection :many
+-- As ConnectionStop; no row for a connection that is disabled already.
+UPDATE connections SET status = 'disabled', stops = stops + 1, updated_at = @now
+WHERE workspace_id = @workspace_id AND id = @id AND status IN ('active', 'pending')
+RETURNING stops;
 
 -- name: MemberInviteLinkChallenge :exec
 -- An invite's provider link (29 Invitations, step 3): the round trip that creates the account is begun by someone

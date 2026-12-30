@@ -37,15 +37,26 @@ type records struct {
 	stopping chan struct{}   // 1: disable has something
 }
 
+// sentDisabling is a disabling sent to the broker: which one of the gateway's (StateSink.Disabling), and the record.
+type sentDisabling struct {
+	stop   int64
+	record string
+}
+
 type recordState struct {
-	asked  string // the reported digest whose record was asked for last, until it is stored
-	open   bool   // asked for, and not answered
-	again  int    // how often it was asked for again
-	sent   string // the record of the last disabling sent, until the broker made it
-	parked bool   // to disable once a caller's change of the connection is through
-	// While disableConnections has the disabling in hand:
+	asked   string        // the reported digest whose record was asked for last, until it is stored
+	open    bool          // asked for, and not answered
+	again   int           // how often it was asked for again
+	sent    sentDisabling // the last disabling sent, until the broker made it
+	parked  bool          // to disable once a caller's change of the connection is through
+	waiting bool          // to disable once the record is known, looked at again after a while
+	waits   int           // how often that was put off
+	// While disableConnections has the disabling in hand, callers can disable the connection too. If one of theirs is made,
+	// its entry says that the broker did; otherwise the hub's is due once all of them are through.
 	sending  bool
-	byCaller bool // a caller disables the connection too, and its entry says that the broker did
+	callers  int
+	byCaller bool
+	due      bool
 }
 
 func newRecords() *records {
@@ -73,7 +84,7 @@ func signal(ch chan struct{}) {
 // release gives con's place back when nothing is left to do or to remember. Callers hold r.mu.
 func (r *records) release(con string) {
 	st := r.cons[con]
-	if st != nil && st.asked == "" && !st.open && st.sent == "" && !st.parked && !st.sending && !r.ask[con] && !r.disable[con] {
+	if st != nil && st.asked == "" && !st.open && st.sent == (sentDisabling{}) && !st.parked && !st.waiting && !st.sending && st.callers == 0 && !r.ask[con] && !r.disable[con] {
 		delete(r.cons, con)
 	}
 }
@@ -157,17 +168,18 @@ func (r *records) unpark(con string) {
 
 // send reports whether obj, con's disabling, is to be sent: not again if the broker refused or didn't answer it. An empty
 // obj says that there is nothing to disable any more.
-func (r *records) send(con string, obj []byte) bool {
+func (r *records) send(con string, stop int64, obj []byte) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	st := r.cons[con]
-	if len(obj) != 0 && st.sent != string(obj) {
-		st.sent = string(obj)
+	st.waits = 0
+	if d := (sentDisabling{stop, string(obj)}); len(obj) != 0 && st.sent != d {
+		st.sent = d
 		return true
 	}
 	st.sending = false
 	if len(obj) == 0 {
-		st.sent = ""
+		st.sent = sentDisabling{}
 	}
 	r.release(con)
 	return false
@@ -180,19 +192,70 @@ func (r *records) sent(con string, made bool) bool {
 	st := r.cons[con]
 	st.sending = false
 	if made {
-		st.sent = ""
+		st.sent = sentDisabling{}
 	}
+	st.due = made && st.callers > 0
 	r.release(con)
-	return made && !st.byCaller
+	return made && !st.byCaller && !st.due
 }
 
-// callerDisables notes that a caller proposes to disable con.
-func (r *records) callerDisables(con string) {
+// wait puts con's disabling off, whose record isn't known yet, and reports whether to look at it again (wake). After some
+// times it is left to the next report.
+func (r *records) wait(con string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if st := r.cons[con]; st != nil && st.sending {
-		st.byCaller = true
+	st := r.cons[con]
+	st.sending = false
+	if st.waits >= maxAskAgain {
+		st.waits = 0
+		r.release(con)
+		return false
 	}
+	st.waits++
+	st.waiting = true
+	return true
+}
+
+func (r *records) wake(con string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.cons[con]
+	if st == nil { // settled since by a report
+		return
+	}
+	st.waiting = false
+	r.disable[con] = true
+	signal(r.stopping)
+}
+
+// callerDisables notes that a caller proposes to disable con, and reports whether the hub's own disabling is under way too;
+// then callerDone follows.
+func (r *records) callerDisables(con string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.cons[con]
+	if st == nil || !st.sending {
+		return false
+	}
+	st.callers++
+	return true
+}
+
+// callerDone ends what callerDisables began. It reports whether the hub's disabling, which the broker made, is to be audited
+// now: no caller's was made.
+func (r *records) callerDone(con string, made bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.cons[con]
+	st.callers--
+	st.byCaller = st.byCaller || made
+	if st.callers > 0 {
+		return false
+	}
+	due := st.due && !st.byCaller
+	st.due = false
+	r.release(con)
+	return due
 }
 
 // disables reports whether p disables a connection.
@@ -262,7 +325,11 @@ func (s *session) askRecords(ctx context.Context) {
 // onRecord stores the record a broker answered with, if this session asked for it.
 func (s *session) onRecord(ctx context.Context, a *brokerv1.RecordAnswer) {
 	con := a.GetConnectionId()
-	if s.h.cfg.State == nil || !s.records.answered(con) || len(a.GetObject()) == 0 {
+	if s.h.cfg.State == nil || !s.records.answered(con) {
+		return
+	}
+	if len(a.GetObject()) == 0 { // the broker has none, or can't send it
+		s.records.stored(con)
 		return
 	}
 	todo, err := s.h.cfg.State.BrokerRecord(ctx, s.wsp, s.brk, con, a.GetObject())
@@ -310,14 +377,20 @@ func (s *session) disableConnections(ctx context.Context) {
 		if s.parkedBehind(con) {
 			continue
 		}
-		p, err := s.h.cfg.State.Disabling(ctx, s.wsp, s.brk, con)
+		p, stop, later, err := s.h.cfg.State.Disabling(ctx, s.wsp, s.brk, con)
 		if err != nil { // the next report brings it again
 			s.h.cfg.Log.WarnContext(ctx, "disable at the broker: read", "workspace", string(s.wsp), "broker", string(s.brk),
 				"connection", con, "err", err)
 			s.records.sent(con, false)
 			continue
 		}
-		if !s.records.send(con, p.GetObject()) {
+		if later {
+			if s.records.wait(con) {
+				time.AfterFunc(s.h.cfg.AskAgain, func() { s.records.wake(con) })
+			}
+			continue
+		}
+		if !s.records.send(con, stop, p.GetObject()) {
 			continue
 		}
 		p.ChangeId = ids.New(ids.PrefixChange)
@@ -329,14 +402,19 @@ func (s *session) disableConnections(ctx context.Context) {
 			s.h.cfg.Log.WarnContext(ctx, "disable at the broker", "workspace", string(s.wsp), "broker", string(s.brk),
 				"connection", con, "code", string(kelso.CodeOf(err)), "status", out.GetStatus(), "refusal", out.GetCode())
 		}
-		if !s.records.sent(con, made) {
-			continue
+		entry := s.records.sent(con, made)
+		if made {
+			s.brokerDisabled(ctx, con, stop, entry)
 		}
-		wctx, cancel := audit.Outlive(ctx)
-		if err := s.h.cfg.State.BrokerDisabled(wctx, s.wsp, s.brk, con); err != nil {
-			s.h.cfg.Log.ErrorContext(ctx, "audit a disabling at the broker", "workspace", string(s.wsp), "broker", string(s.brk),
-				"connection", con, "err", err)
-		}
-		cancel()
+	}
+}
+
+// brokerDisabled records that the broker made the hub's disabling of con (StateSink.BrokerDisabled).
+func (s *session) brokerDisabled(ctx context.Context, con string, stop int64, entry bool) {
+	ctx, cancel := audit.Outlive(ctx)
+	defer cancel()
+	if err := s.h.cfg.State.BrokerDisabled(ctx, s.wsp, s.brk, con, stop, entry); err != nil {
+		s.h.cfg.Log.ErrorContext(ctx, "record a disabling at the broker", "workspace", string(s.wsp), "broker", string(s.brk),
+			"connection", con, "err", err)
 	}
 }
