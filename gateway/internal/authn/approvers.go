@@ -18,22 +18,22 @@ import (
 // owners that reach the workspace (through the PasskeyDirectory: an owner's account passkeys, and idp passkeys of
 // this workspace), with the instance's RP ID and the web origin their assertions carry. Public keys only. An owner
 // without a passkey contributes nothing; a workspace whose owners have none gets an empty set.
-func (s *Service) Approvers(ctx context.Context) (brokerlocal.ApproverSet, error) {
+func (s *Service) Approvers(ctx context.Context, wsp core.WorkspaceID) (brokerlocal.ApproverSet, error) {
 	rp, err := s.relyingParty(ctx)
 	if err != nil {
 		return brokerlocal.ApproverSet{}, err
 	}
 	var owners []string
-	if err := s.tx(ctx, func(q *store.Queries) error {
+	if err := s.cfg.Store.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		var err error
-		owners, err = q.ListOwnerUsers(ctx, s.wsp())
+		owners, err = q.ListOwnerUsers(ctx, string(wsp))
 		return err
 	}); err != nil {
 		return brokerlocal.ApproverSet{}, internal("list owners", err)
 	}
 	set := brokerlocal.ApproverSet{V: brokerlocal.Version}
 	for _, owner := range owners {
-		pks, err := s.dir.forUser(ctx, s.cfg.Workspace, core.UserID(owner))
+		pks, err := s.dir.forUser(ctx, wsp, core.UserID(owner))
 		if kelso.CodeOf(err) == problem.NotFound {
 			continue // no account, or not a member on both sides
 		}

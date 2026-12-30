@@ -63,7 +63,7 @@ func newWatchIn(ctx context.Context, ss *session) *watchIn {
 }
 
 func (w *watchIn) log(ctx context.Context, msg string, args ...any) {
-	w.ss.h.cfg.Log.WarnContext(ctx, msg, append([]any{"broker", string(w.ss.brk)}, args...)...)
+	w.ss.h.cfg.Log.WarnContext(ctx, msg, append([]any{"workspace", string(w.ss.wsp), "broker", string(w.ss.brk)}, args...)...)
 }
 
 // batch takes a WatchBatch frame. Without an intake, or from a broker that didn't announce the watch protocol, it is

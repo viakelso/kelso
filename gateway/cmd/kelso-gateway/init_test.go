@@ -197,7 +197,7 @@ func TestInitMintsTheFirstJoinTokenAndNoRecoveryKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(g.close)
-	_, hash, err := g.hub.TrustBundle(context.Background())
+	_, hash, err := g.hub.TrustBundle(context.Background(), g.cfg.Workspace)
 	if err != nil || base64.RawURLEncoding.EncodeToString(hash) != m[4] {
 		t.Fatalf("trust bundle hash %v, init printed %s", err, m[4])
 	}

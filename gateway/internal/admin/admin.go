@@ -33,12 +33,12 @@ import (
 
 // Hub is what administration needs from the tunnel hub (tunnelhub.Hub).
 type Hub interface {
-	NewJoinToken(ctx context.Context, group string, by core.PrincipalID, ttl time.Duration) (tunnelhub.IssuedJoinToken, error)
+	NewJoinToken(ctx context.Context, wsp core.WorkspaceID, group string, by core.PrincipalID, ttl time.Duration) (tunnelhub.IssuedJoinToken, error)
 	Propose(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error)
 	Offer(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) error
 	Execute(ctx context.Context, req core.ExecRequest) (core.ExecResult, error)
-	Connected() []core.BrokerID
-	Disconnect(brk core.BrokerID)
+	Connected(wsp core.WorkspaceID) []core.BrokerID
+	Disconnect(wsp core.WorkspaceID, brk core.BrokerID)
 	// ApproverCreds returns the credential ids a connected broker reported pinned (26 Pinned approvers).
 	ApproverCreds(wsp core.WorkspaceID, brk core.BrokerID) ([][]byte, bool)
 	// Management returns what a connected broker reported of its management mode and locks (27).
@@ -196,9 +196,9 @@ func optional(s *string) string {
 	return *s
 }
 
-func connected(h Hub) map[core.BrokerID]bool {
+func connected(h Hub, wsp core.WorkspaceID) map[core.BrokerID]bool {
 	out := map[core.BrokerID]bool{}
-	for _, b := range h.Connected() {
+	for _, b := range h.Connected(wsp) {
 		out[b] = true
 	}
 	return out

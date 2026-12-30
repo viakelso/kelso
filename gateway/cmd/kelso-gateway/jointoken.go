@@ -55,9 +55,9 @@ func (t hostJoinToken) json() map[string]string {
 
 // mintJoinToken creates a join token for the default broker group, creating the group when the workspace has none of
 // that name. gateway is the origin brokers dial (the tunnel origin when the tunnel has its own listener).
-func mintJoinToken(ctx context.Context, db *store.Store, km *keys.Manager, alog *audit.Log, cfg config, gid []byte,
+func mintJoinToken(ctx context.Context, db *store.Store, idn *store.Identity, km *keys.Manager, alog *audit.Log, cfg config, gid []byte,
 	gateway string, ttl time.Duration) (hostJoinToken, error) {
-	hub, err := tunnelhub.New(tunnelhub.Config{Workspace: cfg.Workspace, Tx: db.WithWorkspace, Data: km, Grant: km, GID: gid})
+	hub, err := tunnelhub.New(tunnelhub.Config{Tx: db.WithWorkspace, Locators: idn, Data: km, Grant: km, GID: gid})
 	if err != nil {
 		return hostJoinToken{}, err
 	}
@@ -79,7 +79,7 @@ func mintJoinToken(ctx context.Context, db *store.Store, km *keys.Manager, alog 
 	if err != nil {
 		return hostJoinToken{}, fmt.Errorf("broker group: %w", err)
 	}
-	tok, err := hub.NewJoinToken(ctx, defaultBrokerGroup, by, ttl)
+	tok, err := hub.NewJoinToken(ctx, cfg.Workspace, defaultBrokerGroup, by, ttl)
 	if err != nil {
 		return hostJoinToken{}, err
 	}
@@ -115,7 +115,12 @@ func cmdJoinToken(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	if err != nil {
 		return err
 	}
-	tok, err := mintJoinToken(ctx, h.db, h.km, h.alog, h.cfg, h.gid, gw, *ttl)
+	idn, err := identityFromEnv(ctx, h.db)
+	if err != nil {
+		return err
+	}
+	defer idn.Close()
+	tok, err := mintJoinToken(ctx, h.db, idn, h.km, h.alog, h.cfg, h.gid, gw, *ttl)
 	if err != nil {
 		return err
 	}

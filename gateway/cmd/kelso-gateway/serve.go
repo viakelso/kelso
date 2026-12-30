@@ -512,7 +512,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		ApplyTimeout: f.applyTimeout, DiffTimeout: f.diffTimeout, Sessions: accountsRef, Passkeys: accountsRef})
 	pstore.UseFieldMaps(contentcfg.FieldMaps(reg))
 	engine := policy.NewEngine(pstore, policy.WithTargetCanon(targets))
-	hub, err := tunnelhub.New(tunnelhub.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Data: km, Grant: km,
+	hub, err := tunnelhub.New(tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Data: km, Grant: km,
 		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log,
 		Intake: intake, Sources: g.sources, OAuthCallback: cfg.Origin + httpapi.OAuthCallbackPath,
 		MaxResponse: f.maxResponseMiB << 20, MaxRequest: f.limits.brokerRequestMiB << 20, MaxHeaders: f.limits.headerKiB << 10,
@@ -1216,29 +1216,37 @@ func (g *gateway) loadCert(f serveFlags) error {
 	return nil
 }
 
-// tlsConfig serves h2 (brokers require it) with the gateway certificate, reloaded from its files, and asks for a
-// client certificate of the workspace broker CA (the tunnel's mTLS; the hub checks it again per request).
+// tlsConfig serves h2 (brokers require it) with the gateway certificate, reloaded from its files, and asks for a client
+// certificate (the tunnel's mTLS). The hub verifies it in the handshake, against the one CA it names: with a pool of
+// every workspace's CA, crypto/tls would accept a certificate without saying whose it is, and send the names of the CAs,
+// which hold workspace ids, to whoever connects. ClientCAs is that list of names only, and has the gateway's own
+// workspace's CA, so that a browser with other certificates doesn't ask its user to choose one. A broker sends its
+// certificate whatever the list says.
 func (g *gateway) tlsConfig(ctx context.Context, f serveFlags) (*tls.Config, error) {
 	if err := g.loadCert(f); err != nil {
 		return nil, err
 	}
-	ca, err := g.hub.CA(ctx)
+	if err := g.hub.Prepare(ctx, g.cfg.Workspace); err != nil {
+		return nil, err
+	}
+	ca, err := g.hub.CA(ctx, g.cfg.Workspace)
 	if err != nil {
 		return nil, err
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(ca)
-	return &tls.Config{
+	tc := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"h2", "http/1.1"},
-		ClientAuth: tls.VerifyClientCertIfGiven,
 		ClientCAs:  pool,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 			g.certMu.RLock()
 			defer g.certMu.RUnlock()
 			return g.cert, nil
 		},
-	}, nil
+	}
+	g.hub.VerifyClients(tc)
+	return tc, nil
 }
 
 // intakeRef breaks the cycle between the tunnel hub (which hands broker batches to the intake) and the intake (which

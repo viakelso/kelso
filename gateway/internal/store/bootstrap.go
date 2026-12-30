@@ -59,6 +59,14 @@ var BuiltinRoles = map[string][]Permission{
 // builtinOrder fixes the insertion order, so bootstrap is deterministic.
 var builtinOrder = []string{RoleOwner, RoleAdmin, RoleApprover, RoleMember, RoleAuditor}
 
+// WorkspaceParams describe a workspace without its people.
+type WorkspaceParams struct {
+	Name string
+	// Slug and Provision are as in BootstrapParams.
+	Slug      string
+	Provision func(ctx context.Context, q *Queries, wsp ids.WorkspaceID) error
+}
+
 // BootstrapParams describe the one workspace and its owner that `kelso-gateway init` creates.
 type BootstrapParams struct {
 	WorkspaceName string
@@ -88,10 +96,30 @@ type BootstrapResult struct {
 // DefaultSlug is the slug of the workspace init creates unless it is named (29 The instance record).
 const DefaultSlug = "default"
 
-// ErrBootstrapInvalid wraps validation failures of BootstrapParams.
+// ErrBootstrapInvalid wraps validation failures of WorkspaceParams and BootstrapParams.
 var ErrBootstrapInvalid = errors.New("store: invalid bootstrap parameters")
 
-// Bootstrap creates a workspace with one owner user, the built-in roles and the owner's workspace-wide owner binding
+// CreateWorkspace creates a workspace with the built-in roles and what p.Provision adds, in one transaction as the
+// application role. It has no owner: nobody can act in it until a user holds the owner role. A slug another workspace
+// holds is a unique violation (IsUniqueViolation).
+func (s *Store) CreateWorkspace(ctx context.Context, p WorkspaceParams) (ids.WorkspaceID, error) {
+	if err := p.validate(); err != nil {
+		return "", err
+	}
+	wsp := ids.WorkspaceID(ids.New(ids.PrefixWorkspace))
+	err := s.WithWorkspace(ctx, wsp, func(q *Queries) error {
+		if err := setupWorkspace(ctx, q, wsp, p); err != nil {
+			return err
+		}
+		return p.provision(ctx, q, wsp)
+	})
+	if err != nil {
+		return "", err
+	}
+	return wsp, nil
+}
+
+// Bootstrap creates a workspace as CreateWorkspace does, with one owner user and their workspace-wide owner binding
 // (11 Tables), all in one transaction as the application role. It doesn't check for an existing workspace:
 // kelso_app can't see other workspaces, so "only once" is the job of the configuration that stores the workspace id.
 func (s *Store) Bootstrap(ctx context.Context, p BootstrapParams) (BootstrapResult, error) {
@@ -102,53 +130,15 @@ func (s *Store) Bootstrap(ctx context.Context, p BootstrapParams) (BootstrapResu
 		WorkspaceID: ids.WorkspaceID(ids.New(ids.PrefixWorkspace)),
 		OwnerID:     ids.UserID(ids.New(ids.PrefixUser)),
 	}
-	wsp := string(res.WorkspaceID)
-	slug := cmp.Or(p.Slug, strings.ReplaceAll(strings.ToLower(wsp), "_", "-"))
 	err := s.WithWorkspace(ctx, res.WorkspaceID, func(q *Queries) error {
-		if _, err := q.CreateWorkspace(ctx, wsp, p.WorkspaceName, slug); err != nil {
-			return fmt.Errorf("store: bootstrap workspace: %w", err)
+		w := p.workspace()
+		if err := setupWorkspace(ctx, q, res.WorkspaceID, w); err != nil {
+			return err
 		}
-		var email *string
-		if p.OwnerEmail != "" {
-			email = &p.OwnerEmail
+		if err := createOwner(ctx, q, res, p); err != nil {
+			return err
 		}
-		if _, err := q.CreateUser(ctx, CreateUserParams{
-			WorkspaceID: wsp, ID: string(res.OwnerID), Handle: p.OwnerHandle, DisplayName: p.OwnerName, Email: email,
-		}); err != nil {
-			return fmt.Errorf("store: bootstrap owner: %w", err)
-		}
-		if p.OwnerAccount != "" {
-			if _, err := q.SetUserAccount(ctx, p.OwnerAccount, wsp, string(res.OwnerID)); err != nil {
-				return fmt.Errorf("store: bootstrap owner account: %w", err)
-			}
-		}
-		var ownerRole string
-		for _, name := range builtinOrder {
-			perms := make([]string, len(BuiltinRoles[name]))
-			for i, pm := range BuiltinRoles[name] {
-				perms[i] = string(pm)
-			}
-			r, err := q.CreateRole(ctx, CreateRoleParams{
-				WorkspaceID: wsp, ID: ids.New(ids.PrefixRole), Name: name, Builtin: true, Permissions: perms,
-			})
-			if err != nil {
-				return fmt.Errorf("store: bootstrap role %s: %w", name, err)
-			}
-			if name == RoleOwner {
-				ownerRole = r.ID
-			}
-		}
-		if _, err := q.CreateRoleBinding(ctx, CreateRoleBindingParams{
-			WorkspaceID: wsp, ID: ids.New(ids.PrefixRoleBinding), UserID: string(res.OwnerID), RoleID: ownerRole, Scope: "workspace",
-		}); err != nil {
-			return fmt.Errorf("store: bootstrap owner binding: %w", err)
-		}
-		if p.Provision != nil {
-			if err := p.Provision(Join(ctx, q), q, res.WorkspaceID); err != nil {
-				return fmt.Errorf("store: bootstrap provision: %w", err)
-			}
-		}
-		return nil
+		return w.provision(ctx, q, res.WorkspaceID)
 	})
 	if err != nil {
 		return BootstrapResult{}, err
@@ -156,22 +146,94 @@ func (s *Store) Bootstrap(ctx context.Context, p BootstrapParams) (BootstrapResu
 	return res, nil
 }
 
-func (p BootstrapParams) validate() error {
-	bad := func(what string) error { return fmt.Errorf("%w: %s", ErrBootstrapInvalid, what) }
-	if !text(p.WorkspaceName, 1, 200) {
-		return bad("workspace name must be 1-200 characters of valid UTF-8")
+// setupWorkspace writes the workspace's row and its built-in roles.
+func setupWorkspace(ctx context.Context, q *Queries, id ids.WorkspaceID, p WorkspaceParams) error {
+	wsp := string(id)
+	slug := cmp.Or(p.Slug, strings.ReplaceAll(strings.ToLower(wsp), "_", "-"))
+	if _, err := q.CreateWorkspace(ctx, wsp, p.Name, slug); err != nil {
+		return fmt.Errorf("store: bootstrap workspace: %w", err)
+	}
+	for _, name := range builtinOrder {
+		perms := make([]string, len(BuiltinRoles[name]))
+		for i, pm := range BuiltinRoles[name] {
+			perms[i] = string(pm)
+		}
+		if _, err := q.CreateRole(ctx, CreateRoleParams{
+			WorkspaceID: wsp, ID: ids.New(ids.PrefixRole), Name: name, Builtin: true, Permissions: perms,
+		}); err != nil {
+			return fmt.Errorf("store: bootstrap role %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// createOwner writes the first owner of a workspace that setupWorkspace made.
+func createOwner(ctx context.Context, q *Queries, res BootstrapResult, p BootstrapParams) error {
+	wsp := string(res.WorkspaceID)
+	var email *string
+	if p.OwnerEmail != "" {
+		email = &p.OwnerEmail
+	}
+	if _, err := q.CreateUser(ctx, CreateUserParams{
+		WorkspaceID: wsp, ID: string(res.OwnerID), Handle: p.OwnerHandle, DisplayName: p.OwnerName, Email: email,
+	}); err != nil {
+		return fmt.Errorf("store: bootstrap owner: %w", err)
+	}
+	if p.OwnerAccount != "" {
+		if _, err := q.SetUserAccount(ctx, p.OwnerAccount, wsp, string(res.OwnerID)); err != nil {
+			return fmt.Errorf("store: bootstrap owner account: %w", err)
+		}
+	}
+	role, err := q.GetRoleByName(ctx, wsp, RoleOwner)
+	if err != nil {
+		return fmt.Errorf("store: bootstrap owner role: %w", err)
+	}
+	if _, err := q.CreateRoleBinding(ctx, CreateRoleBindingParams{
+		WorkspaceID: wsp, ID: ids.New(ids.PrefixRoleBinding), UserID: string(res.OwnerID), RoleID: role.ID, Scope: "workspace",
+	}); err != nil {
+		return fmt.Errorf("store: bootstrap owner binding: %w", err)
+	}
+	return nil
+}
+
+func (p WorkspaceParams) provision(ctx context.Context, q *Queries, wsp ids.WorkspaceID) error {
+	if p.Provision == nil {
+		return nil
+	}
+	if err := p.Provision(Join(ctx, q), q, wsp); err != nil {
+		return fmt.Errorf("store: bootstrap provision: %w", err)
+	}
+	return nil
+}
+
+func (p BootstrapParams) workspace() WorkspaceParams {
+	return WorkspaceParams{Name: p.WorkspaceName, Slug: p.Slug, Provision: p.Provision}
+}
+
+func badParams(what string) error { return fmt.Errorf("%w: %s", ErrBootstrapInvalid, what) }
+
+func (p WorkspaceParams) validate() error {
+	if !text(p.Name, 1, 200) {
+		return badParams("workspace name must be 1-200 characters of valid UTF-8")
 	}
 	if p.Slug != "" && !ValidSlug(p.Slug) {
-		return bad("workspace slug must be a DNS label: 1-63 lowercase letters, digits and hyphens, no hyphen at either end")
+		return badParams("workspace slug must be a DNS label: 1-63 lowercase letters, digits and hyphens, no hyphen at either end")
+	}
+	return nil
+}
+
+func (p BootstrapParams) validate() error {
+	if err := p.workspace().validate(); err != nil {
+		return err
 	}
 	if !handle(p.OwnerHandle) {
-		return bad("owner handle must be 1-64 characters of a-z, 0-9, '.', '_' or '-', starting with a letter or digit")
+		return badParams("owner handle must be 1-64 characters of a-z, 0-9, '.', '_' or '-', starting with a letter or digit")
 	}
 	if !text(p.OwnerName, 0, 200) || !text(p.OwnerEmail, 0, 320) {
-		return bad("owner name or email too long or not valid UTF-8")
+		return badParams("owner name or email too long or not valid UTF-8")
 	}
 	if p.OwnerAccount != "" && ids.Check(ids.PrefixAccount, p.OwnerAccount) != nil {
-		return bad("owner account must be an account id (acc_…)")
+		return badParams("owner account must be an account id (acc_…)")
 	}
 	return nil
 }

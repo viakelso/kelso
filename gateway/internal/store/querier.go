@@ -616,6 +616,9 @@ type Querier interface {
 	// Locks the token: registrations with one token are serialised (the first binds it to its identity key).
 	JoinTokenGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]BrokerJoinToken, error)
 	JoinTokenInsert(ctx context.Context, arg JoinTokenInsertParams) error
+	// The tokens a broker can still join with: unused ones until they expire, and one that is bound to a broker waiting for
+	// its approval for as long as that takes.
+	JoinTokensInUse(ctx context.Context, workspaceID string, now time.Time) ([]string, error)
 	// Claims a due item for one run: its next_try moves to the lease's end, only if no one moved it since it was read.
 	KeptClaim(ctx context.Context, arg KeptClaimParams) (int64, error)
 	// Only an item whose recorded input holds @match (an unkeep's bind fields, such as the channel; '{}' for any).

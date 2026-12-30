@@ -175,7 +175,7 @@ func TestPruneRootRetiresOnlyWhatNothingNeeds(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer g.close()
-		if _, _, err := g.hub.TrustBundle(ctx); err != nil {
+		if _, _, err := g.hub.TrustBundle(ctx, g.cfg.Workspace); err != nil {
 			t.Fatal(err)
 		}
 	}

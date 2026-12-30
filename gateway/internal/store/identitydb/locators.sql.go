@@ -58,6 +58,30 @@ func (q *Queries) InsertCredentialLocator(ctx context.Context, kind string, publ
 	return err
 }
 
+const listCredentialLocatorIDs = `-- name: ListCredentialLocatorIDs :many
+SELECT public_id FROM credential_locators WHERE kind = $1 ORDER BY public_id
+`
+
+func (q *Queries) ListCredentialLocatorIDs(ctx context.Context, kind string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listCredentialLocatorIDs, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var public_id string
+		if err := rows.Scan(&public_id); err != nil {
+			return nil, err
+		}
+		items = append(items, public_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sweepCredentialLocators = `-- name: SweepCredentialLocators :execrows
 DELETE FROM credential_locators WHERE expires_at IS NOT NULL AND expires_at < $1::timestamptz
 `

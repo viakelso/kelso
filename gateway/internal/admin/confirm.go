@@ -169,7 +169,7 @@ func (a *Admin) approvers(ctx context.Context, p core.Principal) (brokerlocal.Ap
 	if a.cfg.Owners == nil {
 		return brokerlocal.ApproverSet{}, kelso.New(problem.InvalidInput, "owner confirmations are not available on this gateway")
 	}
-	set, err := a.cfg.Owners.Approvers(ctx)
+	set, err := a.cfg.Owners.Approvers(ctx, a.cfg.Workspace)
 	if err != nil {
 		return brokerlocal.ApproverSet{}, internal(err)
 	}
@@ -248,7 +248,7 @@ func (a *Admin) verifyProof(ctx context.Context, p core.Principal, label string,
 // lockBroker holds the confirmation's broker as pickBroker holds the one it picks: in the group, active and
 // connected.
 func (a *Admin) lockBroker(ctx context.Context, q *store.Queries, group, brk string) (store.Broker, error) {
-	if !connected(a.cfg.Hub)[core.BrokerID(brk)] {
+	if !connected(a.cfg.Hub, a.cfg.Workspace)[core.BrokerID(brk)] {
 		return store.Broker{}, kelso.New(problem.BrokerUnavailable, "the broker the confirmation names isn't connected")
 	}
 	locked, err := q.BrokerLockShare(ctx, string(a.cfg.Workspace), brk)
@@ -304,7 +304,7 @@ func (a *Admin) PrepareConnectionConfirmation(ctx context.Context, req gen.Prepa
 		if err != nil {
 			return internal(err)
 		}
-		conn := connected(a.cfg.Hub)
+		conn := connected(a.cfg.Hub, a.cfg.Workspace)
 		online := false
 		modes := map[string]bool{}
 		for _, b := range bs {

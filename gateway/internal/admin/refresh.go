@@ -395,7 +395,7 @@ func (a *Admin) PrepareConnectionRefreshConfirmation(ctx context.Context, req ge
 		return nil, err
 	}
 	brk := core.BrokerID(*c.BrokerID)
-	if !connected(a.cfg.Hub)[brk] {
+	if !connected(a.cfg.Hub, a.cfg.Workspace)[brk] {
 		return nil, kelso.New(problem.BrokerUnavailable, "the broker holding the connection isn't connected")
 	}
 	pinned, _ := a.cfg.Hub.ApproverCreds(a.cfg.Workspace, brk)

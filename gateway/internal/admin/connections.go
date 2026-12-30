@@ -597,7 +597,7 @@ func (a *Admin) ListConnectors(ctx context.Context, _ gen.ListConnectorsRequestO
 		Id                   string `json:"id"`
 		Name                 string `json:"name"`
 	}{}
-	conn := connected(a.cfg.Hub)
+	conn := connected(a.cfg.Hub, a.cfg.Workspace)
 	err := a.tx(ctx, func(q *store.Queries) error {
 		groups, err := q.BrokerGroupList(ctx, string(a.cfg.Workspace))
 		if err != nil {
@@ -765,7 +765,7 @@ func (a *Admin) pickBroker(ctx context.Context, q *store.Queries, group string) 
 	if err != nil {
 		return store.Broker{}, internal(err)
 	}
-	conn := connected(a.cfg.Hub)
+	conn := connected(a.cfg.Hub, a.cfg.Workspace)
 	modes := a.modes(bs, conn)
 	for _, b := range bs {
 		// 27: only a remote broker takes a create without an owner confirmation; the broker enforces it anyway.

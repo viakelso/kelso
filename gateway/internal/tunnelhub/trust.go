@@ -8,14 +8,18 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
+	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -53,56 +57,220 @@ func caAAD(wsp core.WorkspaceID) []byte {
 	return aead.Frame(string(keywrap.PurposeData), string(wsp), "broker_cas", string(wsp), "key_enc", "1")
 }
 
-// trust holds the workspace's CA and keyset, loaded once and cached.
+// trust holds the workspaces' CAs and keysets.
 type trust struct {
-	tx    Tx
-	data  DataKeys
-	grant GrantKeys
-	gid   []byte
-	now   func() time.Time
+	tx       Tx
+	locators Locators
+	data     DataKeys
+	grant    GrantKeys
+	gid      []byte
+	now      func() time.Time
 
 	mu  sync.Mutex
-	cas map[core.WorkspaceID]*ca
+	cas map[core.WorkspaceID]*ca // opened and registered; used only while the stored certificate is the same
+	// signers are the CAs that were found registered, by key id. They save the store a certificate they didn't sign, and
+	// tell a broker's handshake from a stranger's (lookups); whether a CA still counts is read each time.
+	signers map[string]*x509.Certificate
+
+	known, strangers *lookups
 }
 
-// loadCA returns the workspace's broker CA, creating it on first use.
-func (t *trust) loadCA(ctx context.Context, wsp core.WorkspaceID) (*ca, error) {
+func newTrust(cfg Config) *trust {
+	t := &trust{tx: cfg.Tx, locators: cfg.Locators, data: cfg.Data, grant: cfg.Grant, gid: cfg.GID, now: cfg.Clock.Now,
+		cas: map[core.WorkspaceID]*ca{}, signers: map[string]*x509.Certificate{}}
+	t.known = newLookups(knownLookups, 0, t.readCA)
+	t.strangers = newLookups(strangerLookups, strangerQueue, func(ctx context.Context, key string) (foundCA, error) {
+		if strings.HasPrefix(key, string(ids.PrefixJoinToken)) { // never a CA's id, which is hex
+			wsp, err := t.locators.Locate(ctx, store.LocatorJoinToken, key)
+			return foundCA{wsp: wsp}, err
+		}
+		return t.readCA(ctx, key)
+	})
+	return t
+}
+
+// errNoCA is registeredCA's answer for a key id no broker CA in use has.
+var errNoCA = errors.New("tunnelhub: no such broker CA")
+
+// maxKeyID bounds a key id a client sends; a CA's here has 20 bytes.
+const maxKeyID = 32
+
+func caID(keyID []byte) string { return hex.EncodeToString(keyID) }
+
+// readCA returns the broker CA with this id and its workspace. Both sides must agree: the registration names the
+// workspace, and the workspace's own record holds that CA. It reads both every time, so a new CA works and a removed one
+// doesn't, without a restart. Only the lookups call it, which bound how many run.
+func (t *trust) readCA(ctx context.Context, id string) (foundCA, error) {
+	ca, err := t.readRegistered(ctx, id)
 	t.mu.Lock()
-	if c := t.cas[wsp]; c != nil {
-		t.mu.Unlock()
-		return c, nil
+	defer t.mu.Unlock()
+	switch {
+	case errors.Is(err, errNoCA):
+		delete(t.signers, id)
+	case err == nil:
+		t.signers[id] = ca.cert
 	}
-	t.mu.Unlock()
-	var row []store.BrokerCa
-	if err := t.tx(ctx, wsp, func(q *store.Queries) error {
-		var err error
-		row, err = q.BrokerCAGet(ctx, string(wsp))
+	return ca, err
+}
+
+func (t *trust) readRegistered(ctx context.Context, id string) (foundCA, error) {
+	wsp, err := t.locators.Locate(ctx, store.LocatorBrokerCA, id)
+	if errors.Is(err, store.ErrNoLocator) {
+		return foundCA{}, errNoCA
+	}
+	if err != nil {
+		return foundCA{}, err
+	}
+	rows, err := t.caRows(ctx, wsp)
+	if err != nil {
+		return foundCA{}, err
+	}
+	if len(rows) != 1 {
+		return foundCA{}, errNoCA
+	}
+	cert, err := x509.ParseCertificate(rows[0].CertDer)
+	if err != nil {
+		return foundCA{}, kelso.Wrap(problem.Internal, err, "")
+	}
+	if caID(cert.SubjectKeyId) != id {
+		return foundCA{}, errNoCA
+	}
+	return foundCA{wsp: wsp, cert: cert}, nil
+}
+
+// learn reads the CAs registered so far, so that after a restart no broker of theirs waits among the strangers. One it
+// can't read is looked up when a broker shows a certificate of it.
+func (t *trust) learn(ctx context.Context) error {
+	registered, err := t.locators.Located(ctx, store.LocatorBrokerCA)
+	if err != nil {
 		return err
-	}); err != nil {
+	}
+	var failed error
+	for _, id := range registered {
+		if _, err := t.known.get(ctx, id, id); err != nil && !errors.Is(err, errNoCA) {
+			failed = err
+		}
+	}
+	return failed
+}
+
+// signerOf returns the registered broker CA the certificate says signed it. That is the client's claim: the caller
+// verifies the certificate against the CA. errNoCA also means that the CA is known not to have signed it. from is the
+// client's address, which its lookup is counted under when it shows no certificate of a CA known here.
+func (t *trust) signerOf(ctx context.Context, leaf *x509.Certificate, from netip.Addr) (foundCA, error) {
+	if len(leaf.AuthorityKeyId) == 0 || len(leaf.AuthorityKeyId) > maxKeyID {
+		return foundCA{}, errNoCA
+	}
+	id := caID(leaf.AuthorityKeyId)
+	t.mu.Lock()
+	signer := t.signers[id]
+	t.mu.Unlock()
+	if signer == nil {
+		return t.strangers.get(ctx, id, core.AddrGroup(from).String())
+	}
+	if leaf.CheckSignatureFrom(signer) != nil {
+		return foundCA{}, errNoCA
+	}
+	return t.known.get(ctx, id, id)
+}
+
+// joinWorkspace returns the workspace of the join token with this id, or store.ErrNoLocator. Anyone can ask for one, so it
+// waits among the strangers.
+func (t *trust) joinWorkspace(ctx context.Context, id string, from netip.Addr) (core.WorkspaceID, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTime)
+	defer cancel()
+	found, err := t.strangers.get(ctx, id, core.AddrGroup(from).String())
+	return found.wsp, err
+}
+
+// register records which workspace the CA belongs to. A CA registered for another workspace stays there.
+func (t *trust) register(ctx context.Context, wsp core.WorkspaceID, cert *x509.Certificate) error {
+	return locate(ctx, t.locators, store.LocatorBrokerCA, caID(cert.SubjectKeyId), wsp)
+}
+
+// locate records the workspace of a credential that may have a locator already, also one that another process adds at the
+// same moment. It must name the same workspace.
+func locate(ctx context.Context, l Locators, kind store.LocatorKind, id string, wsp core.WorkspaceID) error {
+	err := l.AddLocator(ctx, kind, id, wsp, nil)
+	if err == nil || !store.IsUniqueViolation(err) {
+		return err
+	}
+	at, err := l.Locate(ctx, kind, id)
+	if err != nil {
+		return err
+	}
+	if at != wsp {
+		return fmt.Errorf("tunnelhub: the %s is registered for another workspace", kind)
+	}
+	return nil
+}
+
+func (t *trust) caRows(ctx context.Context, wsp core.WorkspaceID) ([]store.BrokerCa, error) {
+	var rows []store.BrokerCa
+	err := t.tx(ctx, wsp, func(q *store.Queries) error {
+		var err error
+		rows, err = q.BrokerCAGet(ctx, string(wsp))
+		return err
+	})
+	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	return rows, nil
+}
+
+// loadCA returns the workspace's broker CA with its key, creating and registering it on first use.
+func (t *trust) loadCA(ctx context.Context, wsp core.WorkspaceID) (*ca, error) {
+	row, err := t.caRows(ctx, wsp)
+	if err != nil {
+		return nil, err
 	}
 	if len(row) == 0 {
 		if err := t.createCA(ctx, wsp); err != nil {
 			return nil, err
 		}
-		if err := t.tx(ctx, wsp, func(q *store.Queries) error {
-			var err error
-			row, err = q.BrokerCAGet(ctx, string(wsp))
-			return err
-		}); err != nil || len(row) != 1 {
-			return nil, kelso.Wrap(problem.Internal, errors.Join(errors.New("tunnelhub: broker CA"), err), "")
+		if row, err = t.caRows(ctx, wsp); err != nil {
+			return nil, err
+		}
+		if len(row) != 1 {
+			return nil, kelso.Wrap(problem.Internal, errors.New("tunnelhub: broker CA"), "")
 		}
 	}
-	c, err := t.openCA(ctx, wsp, row[0])
+	return t.useCA(ctx, wsp, row[0])
+}
+
+// sameCA is loadCA for a caller that relied on cert already: errNoCA when the workspace's CA is no longer that one. A
+// broker whose CA is removed while it renews must not get a certificate of the next one, or make it.
+func (t *trust) sameCA(ctx context.Context, wsp core.WorkspaceID, cert *x509.Certificate) (*ca, error) {
+	row, err := t.caRows(ctx, wsp)
 	if err != nil {
 		return nil, err
 	}
-	t.mu.Lock()
-	if t.cas == nil {
-		t.cas = map[core.WorkspaceID]*ca{}
+	if len(row) != 1 || !bytes.Equal(row[0].CertDer, cert.Raw) {
+		return nil, errNoCA
 	}
-	t.cas[wsp] = c
+	return t.useCA(ctx, wsp, row[0])
+}
+
+// useCA opens and registers a CA the store holds.
+func (t *trust) useCA(ctx context.Context, wsp core.WorkspaceID, row store.BrokerCa) (*ca, error) {
+	t.mu.Lock()
+	c := t.cas[wsp]
 	t.mu.Unlock()
+	if c != nil && bytes.Equal(c.cert.Raw, row.CertDer) {
+		return c, nil
+	}
+	c, err := t.openCA(ctx, wsp, row)
+	if err != nil {
+		return nil, err
+	}
+	// After the workspace side, and again after a crash between the two: until then the CA verifies nobody.
+	if err := t.register(ctx, wsp, c.cert); err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.cas[wsp] = c
+	t.signers[caID(c.cert.SubjectKeyId)] = c.cert
 	return c, nil
 }
 
@@ -318,20 +486,21 @@ func unix(t time.Time) uint64 {
 	return uint64(t.Unix()) //nolint:gosec // checked non-negative above
 }
 
-// bundle returns the workspace's trust bundle (grant.cddl trust-bundle) and its hash: what a join token commits to.
-func (t *trust) bundle(ctx context.Context, wsp core.WorkspaceID) ([]byte, []byte, error) {
+// bundle returns the workspace's trust bundle (grant.cddl trust-bundle), its hash, which is what a join token commits to,
+// and the broker CA in it.
+func (t *trust) bundle(ctx context.Context, wsp core.WorkspaceID) ([]byte, []byte, *x509.Certificate, error) {
 	c, err := t.loadCA(ctx, wsp)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	ks, err := t.keyset(ctx, wsp)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	b, err := grant.EncodeTrustBundle(grant.TrustBundle{V: 1, Wsp: string(wsp), Keyset: ks, BrokerCA: c.cert.Raw,
 		GatewayIdentity: t.gid})
 	if err != nil {
-		return nil, nil, kelso.Wrap(problem.Internal, err, "")
+		return nil, nil, nil, kelso.Wrap(problem.Internal, err, "")
 	}
-	return b, grant.TrustBundleHash(b), nil
+	return b, grant.TrustBundleHash(b), c.cert, nil
 }

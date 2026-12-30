@@ -90,12 +90,12 @@ type fakeBroker struct {
 	creationCap  *brokerlocal.Ceiling // the cap a CREATE is clipped to; nil: brokerlocal.DefaultCreationCap
 }
 
-func (f *fakeBroker) NewJoinToken(context.Context, string, core.PrincipalID, time.Duration) (tunnelhub.IssuedJoinToken, error) {
+func (f *fakeBroker) NewJoinToken(context.Context, core.WorkspaceID, string, core.PrincipalID, time.Duration) (tunnelhub.IssuedJoinToken, error) {
 	return tunnelhub.IssuedJoinToken{Token: "kelso_join_abc_secret", ID: "join_abc", Group: "bgr_x",
 		ExpiresAt: time.Unix(1_900_000_000, 0), TrustBundleHash: make([]byte, 32)}, nil
 }
 
-func (f *fakeBroker) Connected() []core.BrokerID {
+func (f *fakeBroker) Connected(core.WorkspaceID) []core.BrokerID {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.online {
@@ -130,7 +130,7 @@ func (f *fakeBroker) ApproverCreds(wsp core.WorkspaceID, brk core.BrokerID) ([][
 	return out, true
 }
 
-func (f *fakeBroker) Disconnect(core.BrokerID) {
+func (f *fakeBroker) Disconnect(core.WorkspaceID, core.BrokerID) {
 	f.mu.Lock()
 	f.online = false
 	f.mu.Unlock()
@@ -661,7 +661,7 @@ func TestCreateConnectionRefusals(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
-	w.broker.Disconnect(w.broker.brk)
+	w.broker.Disconnect(w.wsp, w.broker.brk)
 	_, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
 		BrokerGroup: "default", Connector: "github", Label: "offline"}})
 	if kelso.CodeOf(err) != problem.BrokerUnavailable {
@@ -766,7 +766,7 @@ func TestDisableAndRemove(t *testing.T) {
 		t.Fatalf("%v %v", res, err)
 	}
 	// Removal works with the broker offline.
-	w.broker.Disconnect(w.broker.brk)
+	w.broker.Disconnect(w.wsp, w.broker.brk)
 	if _, err := w.admin.RemoveConnection(w.as(), gen.RemoveConnectionRequestObject{Connection: "work"}); err != nil {
 		t.Fatal(err)
 	}
@@ -900,7 +900,7 @@ func TestPinnedAccountRefusalNamesTheHolder(t *testing.T) {
 	}
 	// Removed here (the fake broker is offline so its record report doesn't replace the row's account): disabled at
 	// the broker, which still blocks; only the host's delete frees the account.
-	w.broker.Disconnect(w.broker.brk)
+	w.broker.Disconnect(w.wsp, w.broker.brk)
 	if _, err := w.admin.RemoveConnection(w.as(), gen.RemoveConnectionRequestObject{Connection: "work"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1896,7 +1896,7 @@ func TestBrokerApprovalChecksTheSAS(t *testing.T) {
 		t.Fatalf("twice: %v", err)
 	}
 	rv, err := w.admin.RevokeBroker(w.as(), gen.RevokeBrokerRequestObject{Broker: string(w.broker.brk)})
-	if err != nil || rv.(gen.RevokeBroker200JSONResponse).Status != gen.BrokerStatusRevoked || len(w.broker.Connected()) != 0 {
+	if err != nil || rv.(gen.RevokeBroker200JSONResponse).Status != gen.BrokerStatusRevoked || len(w.broker.Connected(w.wsp)) != 0 {
 		t.Fatalf("revoke %v %v", rv, err)
 	}
 	list, err := w.admin.ListBrokers(w.as(), gen.ListBrokersRequestObject{Params: gen.ListBrokersParams{Status: ptr(gen.BrokerStatusActive)}})
@@ -1958,7 +1958,7 @@ func TestBrokerRenameMoveAndGroupSettings(t *testing.T) {
 	if got := w.get(held.Id); got.BrokerGroup != corp {
 		t.Fatalf("connection group %s, want %s", got.BrokerGroup, corp)
 	}
-	if len(w.broker.Connected()) != 0 {
+	if len(w.broker.Connected(w.wsp)) != 0 {
 		t.Fatal("the moved broker's tunnel was not closed")
 	}
 	if _, err := w.admin.UpdateBrokerGroup(w.as(), gen.UpdateBrokerGroupRequestObject{Group: "corp", Body: &gen.BrokerGroupUpdate{RequiredAssurance: &attested}}); kelso.CodeOf(err) != problem.Conflict {

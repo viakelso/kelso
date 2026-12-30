@@ -83,8 +83,14 @@ The field `ten` below names the workspace ([29](29-workspaces-and-teams.md)): th
   tunnels to different instances ([03](03-deployment-and-topology.md#routing)).
 - **A session ends with its admission.** The gateway checks that the broker is active, and in which group, at `Hello`
   and again once the session is registered, so a revocation or a move during the handshake ends it as one during the
-  session does. A session also ends when the broker's certificate expires: a broker that renewed it meanwhile (only an
-  active one can) goes on until the renewed one expires.
+  session does. It reads both again a minute after the last check ended, with whether the broker CA that verified the
+  session is still the workspace's. A check has 5 seconds and doesn't hold up the session's frames, nor they the check.
+  So a session can outlive a change that didn't disconnect it by a little over a minute. A store that can't be read says
+  nothing about the broker, so the session goes on and the next check decides, but not for longer than 5 minutes after
+  the last check that succeeded: an outage of up to 3 minutes ends no session, and a long one doesn't keep a removed
+  broker connected. A session also ends when the broker's certificate expires: a broker that renewed it meanwhile (only
+  an active one can) goes on until the renewed one expires. The store must confirm that renewal at that moment, or the
+  session ends also in a short outage, and the broker connects again.
 
 ### Gateway identity and TLS
 

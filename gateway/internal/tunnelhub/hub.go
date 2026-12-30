@@ -43,6 +43,13 @@ const (
 // DefaultSendTimeout is the default of Config.SendTimeout.
 const DefaultSendTimeout = 30 * time.Second
 
+// DefaultRecheck is the default of Config.Recheck.
+const DefaultRecheck = time.Minute
+
+// DefaultRecheckLimit is the default of Config.RecheckLimit: long enough that a restart or a failover of the database
+// ends no session.
+const DefaultRecheckLimit = 5 * time.Minute
+
 // InflightLimitDetail is the detail of the rate_limited error a call gets when its broker already has as many calls
 // and streams in flight as its hello allows: the broker's own limit, not the service's (the health view tells them
 // apart by it).
@@ -59,6 +66,13 @@ func inflightLimited() error {
 // Tx runs fn in a transaction scoped to a workspace (store.Store.WithWorkspace).
 type Tx func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error
 
+// Locators finds the workspace of a credential that names none (store.Identity).
+type Locators interface {
+	AddLocator(ctx context.Context, kind store.LocatorKind, publicID string, wsp ids.WorkspaceID, expires *time.Time) error
+	Locate(ctx context.Context, kind store.LocatorKind, publicID string) (ids.WorkspaceID, error)
+	Located(ctx context.Context, kind store.LocatorKind) ([]string, error)
+}
+
 // StateSink is told what a broker reports about its local state: every StateReport (object digests and change
 // outcomes, including connections the local operator created) after its session's Hello (routing updates the
 // connection records).
@@ -68,10 +82,10 @@ type StateSink interface {
 
 // Config configures a Hub.
 type Config struct {
-	Workspace core.WorkspaceID // the gateway's one workspace
-	Tx        Tx
-	Data      DataKeys  // seals the broker CA key
-	Grant     GrantKeys // the grant keys the keyset publishes
+	Tx       Tx
+	Locators Locators  // finds the workspace of a join token and of a broker CA
+	Data     DataKeys  // seals the broker CA keys
+	Grant    GrantKeys // the grant keys the keyset publishes
 	// GID is the gateway identity hash (ADR-0025) the trust bundle carries.
 	GID []byte
 	// State receives StateReports; optional.
@@ -92,6 +106,13 @@ type Config struct {
 	// SendTimeout is how long one frame to a broker may wait to be written. A broker that reads nothing for that long
 	// loses its session. 0: DefaultSendTimeout.
 	SendTimeout time.Duration
+	// Recheck is how often a session's admission is read again: its CA is still its workspace's, its broker active and
+	// in its group. While the store answers, it bounds how long a session outlives a change another process made. 0:
+	// DefaultRecheck.
+	Recheck time.Duration
+	// RecheckLimit ends a session whose admission couldn't be confirmed for that long, whatever the store does. 0:
+	// DefaultRecheckLimit.
+	RecheckLimit time.Duration
 	// OAuthCallback is the gateway's OAuth callback URL (its public origin + "/oauth/callback"), told to every
 	// broker in Welcome: the redirect URI its authorization requests name. Empty: Welcome names none.
 	OAuthCallback string
@@ -110,13 +131,20 @@ type Hub struct {
 	trust *trust
 
 	mu        sync.Mutex
-	sessions  map[core.BrokerID]*session
-	approverF func(ctx context.Context) (brokerlocal.ApproverSet, error)
+	sessions  map[sessionKey]*session
+	approverF func(ctx context.Context, wsp core.WorkspaceID) (brokerlocal.ApproverSet, error)
 }
 
-// SetApprovers sets where the approver set comes from (26 Pinned approvers): RegisterResult and Welcome carry it.
+// sessionKey names a session. A broker id alone doesn't: it is the hash of a key, which can be registered in several
+// workspaces.
+type sessionKey struct {
+	wsp core.WorkspaceID
+	brk core.BrokerID
+}
+
+// SetApprovers sets where a workspace's approver set comes from (26 Pinned approvers): RegisterResult and Welcome carry it.
 // Without it, they carry none. Set before serving.
-func (h *Hub) SetApprovers(f func(ctx context.Context) (brokerlocal.ApproverSet, error)) {
+func (h *Hub) SetApprovers(f func(ctx context.Context, wsp core.WorkspaceID) (brokerlocal.ApproverSet, error)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.approverF = f
@@ -124,14 +152,14 @@ func (h *Hub) SetApprovers(f func(ctx context.Context) (brokerlocal.ApproverSet,
 
 // approvers returns the encoded approver set to send, or nil (none known, none set, or an error, which is logged:
 // a broker then simply gets no set, and nothing is pinned or offered).
-func (h *Hub) approvers(ctx context.Context) []byte {
+func (h *Hub) approvers(ctx context.Context, wsp core.WorkspaceID) []byte {
 	h.mu.Lock()
 	f := h.approverF
 	h.mu.Unlock()
 	if f == nil {
 		return nil
 	}
-	set, err := f(ctx)
+	set, err := f(ctx, wsp)
 	if err == nil && len(set.Approvers) == 0 {
 		return nil
 	}
@@ -140,7 +168,7 @@ func (h *Hub) approvers(ctx context.Context) []byte {
 		b, err = brokerlocal.MarshalApproverSet(set)
 	}
 	if err != nil {
-		h.cfg.Log.WarnContext(ctx, "approver set", "err", err)
+		h.cfg.Log.WarnContext(ctx, "approver set", "workspace", string(wsp), "err", err)
 		return nil
 	}
 	return b
@@ -149,12 +177,7 @@ func (h *Hub) approvers(ctx context.Context) []byte {
 // Management returns what a connected broker reported of its management mode and locks (27); a broker that is
 // connected but hasn't reported is remote. ok is false when the broker isn't connected.
 func (h *Hub) Management(wsp core.WorkspaceID, brk core.BrokerID) (Management, bool) {
-	if wsp != h.cfg.Workspace {
-		return Management{}, false
-	}
-	h.mu.Lock()
-	ss := h.sessions[brk]
-	h.mu.Unlock()
+	ss := h.live(wsp, brk)
 	if ss == nil {
 		return Management{}, false
 	}
@@ -172,15 +195,17 @@ func (h *Hub) Management(wsp core.WorkspaceID, brk core.BrokerID) (Management, b
 	return m, true
 }
 
-// PinnedBy lists the connected brokers that reported the credential id cred pinned (26 Pinned approvers), sorted.
+// PinnedBy lists the workspace's connected brokers that reported the credential id cred pinned (26 Pinned approvers), sorted.
 func (h *Hub) PinnedBy(wsp core.WorkspaceID, cred []byte) []core.BrokerID {
-	if wsp != h.cfg.Workspace || len(cred) == 0 {
+	if len(cred) == 0 {
 		return nil
 	}
 	h.mu.Lock()
 	ss := make([]*session, 0, len(h.sessions))
-	for _, s := range h.sessions {
-		ss = append(ss, s)
+	for k, s := range h.sessions {
+		if k.wsp == wsp {
+			ss = append(ss, s)
+		}
 	}
 	h.mu.Unlock()
 	var out []core.BrokerID
@@ -198,12 +223,7 @@ func (h *Hub) PinnedBy(wsp core.WorkspaceID, cred []byte) []core.BrokerID {
 // ApproverCreds returns the credential ids a connected broker reported pinned (26 Pinned approvers); ok is false
 // when the broker isn't connected or hasn't reported yet (an older broker never does).
 func (h *Hub) ApproverCreds(wsp core.WorkspaceID, brk core.BrokerID) ([][]byte, bool) {
-	if wsp != h.cfg.Workspace {
-		return nil, false
-	}
-	h.mu.Lock()
-	ss := h.sessions[brk]
-	h.mu.Unlock()
+	ss := h.live(wsp, brk)
 	if ss == nil {
 		return nil, false
 	}
@@ -219,8 +239,8 @@ var _ core.BrokerRouter = (*Hub)(nil)
 
 // New returns a Hub.
 func New(cfg Config) (*Hub, error) {
-	if cfg.Workspace == "" || cfg.Tx == nil || cfg.Data == nil || cfg.Grant == nil || len(cfg.GID) != 32 {
-		return nil, errors.New("tunnelhub: Workspace, Tx, Data, Grant and a 32-byte GID are required")
+	if cfg.Tx == nil || cfg.Locators == nil || cfg.Data == nil || cfg.Grant == nil || len(cfg.GID) != 32 {
+		return nil, errors.New("tunnelhub: Tx, Locators, Data, Grant and a 32-byte GID are required")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
@@ -233,6 +253,12 @@ func New(cfg Config) (*Hub, error) {
 	}
 	if cfg.SendTimeout <= 0 {
 		cfg.SendTimeout = DefaultSendTimeout
+	}
+	if cfg.Recheck <= 0 {
+		cfg.Recheck = DefaultRecheck
+	}
+	if cfg.RecheckLimit <= 0 {
+		cfg.RecheckLimit = DefaultRecheckLimit
 	}
 	if cfg.MaxResponse == 0 {
 		cfg.MaxResponse = tunnelwire.DefaultMaxResponse
@@ -252,64 +278,83 @@ func New(cfg Config) (*Hub, error) {
 	if err := tunnelwire.CheckMaxHeaders(cfg.MaxHeaders); err != nil {
 		return nil, fmt.Errorf("tunnelhub: MaxHeaders: %w", err)
 	}
-	h := &Hub{cfg: cfg, sessions: map[core.BrokerID]*session{}}
-	h.trust = &trust{tx: cfg.Tx, data: cfg.Data, grant: cfg.Grant, gid: cfg.GID, now: cfg.Clock.Now}
+	h := &Hub{cfg: cfg, sessions: map[sessionKey]*session{}}
+	h.trust = newTrust(cfg)
 	return h, nil
 }
 
 // MaxResponse returns the largest response body the hub assembles (Config.MaxResponse).
 func (h *Hub) MaxResponse() uint64 { return h.cfg.MaxResponse }
 
-// TrustBundle returns the workspace's trust bundle and its hash (what a join token commits to).
-func (h *Hub) TrustBundle(ctx context.Context) ([]byte, []byte, error) {
-	return h.trust.bundle(ctx, h.cfg.Workspace)
+// TrustBundle returns a workspace's trust bundle and its hash (what a join token commits to).
+func (h *Hub) TrustBundle(ctx context.Context, wsp core.WorkspaceID) ([]byte, []byte, error) {
+	b, hash, _, err := h.trust.bundle(ctx, wsp)
+	return b, hash, err
 }
 
-// CA returns the workspace broker CA certificate (the mTLS client CA).
-func (h *Hub) CA(ctx context.Context) (*x509.Certificate, error) {
-	c, err := h.trust.loadCA(ctx, h.cfg.Workspace)
+// CA returns a workspace's broker CA certificate, creating and registering the CA on first use.
+func (h *Hub) CA(ctx context.Context, wsp core.WorkspaceID) (*x509.Certificate, error) {
+	c, err := h.trust.loadCA(ctx, wsp)
 	if err != nil {
 		return nil, err
 	}
 	return c.cert, nil
 }
 
-// Keyset returns the current signed keyset document.
-func (h *Hub) Keyset(ctx context.Context) ([]byte, error) {
-	return h.trust.keyset(ctx, h.cfg.Workspace)
+// Prepare makes the hub ready for the brokers of an installation: wsp's CA exists and is registered, the join tokens in
+// use there are found, and every CA registered so far is known. Call it before serving.
+func (h *Hub) Prepare(ctx context.Context, wsp core.WorkspaceID) error {
+	if _, err := h.CA(ctx, wsp); err != nil {
+		return err
+	}
+	if err := h.locateJoinTokens(ctx, wsp); err != nil {
+		return err
+	}
+	lctx, cancel := context.WithTimeout(ctx, learnTime)
+	defer cancel()
+	if err := h.trust.learn(lctx); err != nil {
+		h.cfg.Log.WarnContext(ctx, "tunnel: not every broker CA could be read; the others are read when a broker needs them", "err", err)
+	}
+	return nil
 }
 
-// Connected lists the brokers with a live session.
-func (h *Hub) Connected() []core.BrokerID {
+// Keyset returns a workspace's current signed keyset document.
+func (h *Hub) Keyset(ctx context.Context, wsp core.WorkspaceID) ([]byte, error) {
+	return h.trust.keyset(ctx, wsp)
+}
+
+// Connected lists the workspace's brokers with a live session.
+func (h *Hub) Connected(wsp core.WorkspaceID) []core.BrokerID {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	out := make([]core.BrokerID, 0, len(h.sessions))
-	for b := range h.sessions {
-		out = append(out, b)
+	out := []core.BrokerID{}
+	for k := range h.sessions {
+		if k.wsp == wsp {
+			out = append(out, k.brk)
+		}
 	}
 	slices.Sort(out)
 	return out
 }
 
-func (h *Hub) session(wsp core.WorkspaceID, brk core.BrokerID) (*session, error) {
-	if wsp != h.cfg.Workspace {
-		return nil, kelso.New(problem.BrokerUnavailable, "")
-	}
+// live returns the broker's session in the workspace, or nil.
+func (h *Hub) live(wsp core.WorkspaceID, brk core.BrokerID) *session {
 	h.mu.Lock()
-	s := h.sessions[brk]
-	h.mu.Unlock()
+	defer h.mu.Unlock()
+	return h.sessions[sessionKey{wsp, brk}]
+}
+
+func (h *Hub) session(wsp core.WorkspaceID, brk core.BrokerID) (*session, error) {
+	s := h.live(wsp, brk)
 	if s == nil {
 		return nil, kelso.New(problem.BrokerUnavailable, "the broker is not connected")
 	}
 	return s, nil
 }
 
-// Disconnect ends a broker's session (revocation).
-func (h *Hub) Disconnect(brk core.BrokerID) {
-	h.mu.Lock()
-	s := h.sessions[brk]
-	h.mu.Unlock()
-	if s != nil {
+// Disconnect ends a broker's session in the workspace (revocation).
+func (h *Hub) Disconnect(wsp core.WorkspaceID, brk core.BrokerID) {
+	if s := h.live(wsp, brk); s != nil {
 		s.close()
 	}
 }
@@ -318,9 +363,6 @@ func (h *Hub) Disconnect(brk core.BrokerID) {
 // connected, otherwise (no record yet) the connected broker of the connection's group with the fewest executions in
 // flight. broker_unavailable when there is none.
 func (h *Hub) Pick(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) (core.BrokerID, error) {
-	if wsp != h.cfg.Workspace {
-		return "", kelso.New(problem.BrokerUnavailable, "")
-	}
 	var row store.Connection
 	if err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		rows, err := q.ConnectionGet(ctx, string(wsp), string(con))
@@ -338,14 +380,14 @@ func (h *Hub) Pick(ctx context.Context, wsp core.WorkspaceID, con core.Connectio
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if row.BrokerID != nil {
-		if s := h.sessions[core.BrokerID(*row.BrokerID)]; s != nil {
+		if s := h.sessions[sessionKey{wsp, core.BrokerID(*row.BrokerID)}]; s != nil {
 			return s.brk, nil
 		}
 		return "", kelso.New(problem.BrokerUnavailable, "the broker holding the connection is not connected")
 	}
 	var best *session
 	for _, s := range h.sessions {
-		if s.group != row.BrokerGroupID {
+		if s.wsp != wsp || s.group != row.BrokerGroupID {
 			continue
 		}
 		if best == nil || s.inflight() < best.inflight() || (s.inflight() == best.inflight() && s.brk < best.brk) {
@@ -440,8 +482,8 @@ func (h *Hub) Offer(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID
 
 func (h *Hub) add(s *session) {
 	h.mu.Lock()
-	old := h.sessions[s.brk]
-	h.sessions[s.brk] = s
+	old := h.sessions[s.key()]
+	h.sessions[s.key()] = s
 	h.mu.Unlock()
 	if old != nil {
 		// A broker has one session per gateway instance; the newer one wins (the old one is half-dead).
@@ -451,8 +493,8 @@ func (h *Hub) add(s *session) {
 
 func (h *Hub) remove(s *session) {
 	h.mu.Lock()
-	if h.sessions[s.brk] == s {
-		delete(h.sessions, s.brk)
+	if h.sessions[s.key()] == s {
+		delete(h.sessions, s.key())
 	}
 	h.mu.Unlock()
 }

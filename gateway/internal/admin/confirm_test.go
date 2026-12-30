@@ -31,7 +31,9 @@ const (
 // fakeOwners stands in for the owners' passkeys: the approver set and request options carrying the challenge.
 type fakeOwners struct{ set brokerlocal.ApproverSet }
 
-func (f *fakeOwners) Approvers(context.Context) (brokerlocal.ApproverSet, error) { return f.set, nil }
+func (f *fakeOwners) Approvers(context.Context, core.WorkspaceID) (brokerlocal.ApproverSet, error) {
+	return f.set, nil
+}
 
 func (f *fakeOwners) ConfirmationOptions(_ context.Context, challenge []byte, allow [][]byte, ttl time.Duration) (json.RawMessage, error) {
 	ac := []map[string]any{}

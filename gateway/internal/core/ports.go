@@ -63,7 +63,7 @@ type PasskeyKeys interface {
 // OwnerPasskeys gives the tunnel hub and the admin what owner confirmations need from authn (26 Owner-confirmed
 // connections): the approver set brokers pin, and WebAuthn request options for a confirmation's challenge.
 type OwnerPasskeys interface {
-	Approvers(ctx context.Context) (brokerlocal.ApproverSet, error)
+	Approvers(ctx context.Context, wsp WorkspaceID) (brokerlocal.ApproverSet, error)
 	ConfirmationOptions(ctx context.Context, challenge []byte, allow [][]byte, ttl time.Duration) (json.RawMessage, error)
 }
 

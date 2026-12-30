@@ -22,6 +22,13 @@ VALUES (@workspace_id, @id, @group_id, @secret_hash, @trust_bundle_hash, @create
 -- Locks the token: registrations with one token are serialised (the first binds it to its identity key).
 SELECT * FROM broker_join_tokens WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
 
+-- name: JoinTokensInUse :many
+-- The tokens a broker can still join with: unused ones until they expire, and one that is bound to a broker waiting for
+-- its approval for as long as that takes.
+SELECT id FROM broker_join_tokens WHERE workspace_id = @workspace_id AND used_at IS NULL
+  AND (used_by_broker_id IS NOT NULL OR expires_at > @now::timestamptz)
+ORDER BY id;
+
 -- name: JoinTokenBind :exec
 -- The first Register binds the token to its broker (identity key); used_at is set when the broker becomes active.
 UPDATE broker_join_tokens SET used_by_broker_id = @broker_id::text

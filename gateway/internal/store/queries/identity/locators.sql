@@ -9,6 +9,9 @@ VALUES (@kind, @public_id, @workspace_id, sqlc.narg('expires_at')::timestamptz);
 -- name: GetCredentialLocator :one
 SELECT * FROM credential_locators WHERE kind = @kind AND public_id = @public_id;
 
+-- name: ListCredentialLocatorIDs :many
+SELECT public_id FROM credential_locators WHERE kind = @kind ORDER BY public_id;
+
 -- name: DeleteCredentialLocator :execrows
 DELETE FROM credential_locators WHERE kind = @kind AND public_id = @public_id;
 
