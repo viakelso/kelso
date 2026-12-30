@@ -210,13 +210,15 @@ that gets none talks to a gateway that doesn't know the key.
 1. **The same workspace, app, user and key is the same session,** whichever token asks. Two requests at once make one
    session. The same key for another user is another session.
 2. **Without a key** all tokens of the user share one session.
-3. **Time doesn't clean.** A session ends after 24 hours without a request and after 7 days in any case, as every
-   other. The next assertion with its key goes on in a new session that starts with the old one's taint and mark. For
-   taint the two are one: what a call that began in the old one still reads counts in the new one. Pseudonyms and
-   withheld items stay behind, and an approval that waited is not carried out. kelso forgets a key only when its
-   session has ended without taint and with the lowest mark. Otherwise it keeps the key, as a hash, until the user is
-   removed.
-4. **What a new key begins** depends on `automation`, which the operator stated:
+3. **A session's end doesn't clean** while kelso remembers the key (point 4). A session ends after 24 hours without a
+   request and after 7 days in any case, as every other. The next assertion with its key goes on in a new session that
+   starts with the old one's taint and mark. For taint the two are one: what a call that began in the old one still
+   reads counts in the new one. Pseudonyms and withheld items stay behind, and an approval that waited is not carried
+   out.
+4. **Keys are remembered for 90 days** after their last request, as a hash, and at most 1000 for a user. Beyond that
+   the key unused for longest is forgotten first; a token that was issued with it stays valid. A key kelso doesn't
+   know, or has forgotten, begins a new session as a new key does. It is never an error.
+5. **What a new key begins** depends on `automation`, which the operator stated:
 
 | | A user's own tokens | A new key |
 |---|---|---|
@@ -224,7 +226,22 @@ that gets none talks to a gateway that doesn't know the key.
 | `automated` | share one session, whatever the key. Their reads raise it, and it keeps its taint until the user is removed | separates only the agents' sessions |
 
 A model that reads for a user can take what it read from one piece of work to the next, and kelso doesn't see that.
-That is why the key separates nothing for an `automated` product.
+That is why the key separates nothing for an `automated` product. A way for the operator to clear a user's taint on
+purpose can be added later without a change of the contract.
+
+**A direct call is never held or refused because of taint or the mark.** Taint is recorded in the log and shown in
+approvals, but for a [direct call](#policy-within-the-ceiling) it changes no answer: with `outward: allow` it sends,
+after whatever the session has read, `interactive` or `automated`. A product that reads all day what strangers write
+to a person, with its own models, is `automated`, and it can still send what this person confirmed there. That the
+person did is the product's word, as it is for an approval it signs. Whoever wants that word signed, for the exact
+text and target, sets `outward: ask` and lets the person's confirmation be the [decision on the
+approval](35-client-approvals.md#protocol): that takes a statement of kelso first, so call, statement and decision are
+three requests. A confirmation signed in advance and sent with the call isn't offered; it would be another signed
+format.
+
+**For derived tokens taint counts.** In a managed workspace the [protection against
+steering](30-agent-permissions.md#protection-against-steering) is on for them. Only the operator turns it off, in the
+ceiling, because the four permissions a product sets don't include it.
 
 **Agents.** A product's model works with an agent's token, derived with `kelso_session=child`. In a managed workspace
 that session belongs to the key too: all agents derived under one key share one, and deriving a token again goes on in
@@ -242,17 +259,18 @@ times of point 3 hold for it as well. `kelso_session=new` is refused, and so is 
 
 - A hostile product gains nothing. It signs its users' approvals itself, and its direct calls send within the ceiling
   without a question.
-- A product whose model gets new keys by what it reads loses, where the [protection against
-  steering](30-agent-permissions.md#protection-against-steering) is on, the question before an ordinary write after a
-  detector hit, the refusal of opaque writes, and the note in an approval that the work has read untrusted or private
-  content. It never loses the question before `outward` and `high_risk`: for every derived token that is in the
-  [floor](#policy-within-the-ceiling), with or without taint.
+- A product whose model gets new keys by what it reads loses for its agents, unless the operator turned the protection
+  against steering off, the question before an ordinary write after a detector hit, the refusal of opaque writes, and
+  the note in an approval that the work has read untrusted or private content. It never loses the question before
+  `outward` and `high_risk`: for every derived token that is in the [floor](#policy-within-the-ceiling), with or
+  without taint.
 - The workspace's log records each session that begins or goes on, for whom, with which taint and from which earlier
   one. Many new ones for one user show there.
 
 A restore brings back the taint of the backup, as everything else of that time.
 
-**Not built.** Tokens for users must not be issued before this is.
+**Not built.** Tokens for users must not be issued before this is. The taint gate treats every token alike today, and
+is off unless a policy turns it on.
 
 ## Refusals
 
@@ -404,7 +422,8 @@ agent must not get that by inheritance. Therefore:
   shows it: a token the app derives for a narrower session has the same user and a chain of one.
 - **Every other call** (an agent's, or one with any derived token) gets `ask` for `outward` and `high_risk`, or `deny`
   where the policy says so. This is part of the [floor](07-policy-model.md#floor) of a managed workspace: no
-  permission, per-action override or written rule loosens it.
+  permission, per-action override or written rule loosens it. Taint counts for these calls and
+  [never for a direct one](#which-work-session-a-token-has).
 - What waits for an approval keeps the caller it had. Approving it doesn't turn it into a direct call.
 
 This holds for tokens kelso can tell apart. A product that lets an agent use its direct token defeats it, as it could
