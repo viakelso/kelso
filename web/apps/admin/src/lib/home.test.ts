@@ -84,6 +84,14 @@ describe("ceiling changes", () => {
     const [e] = notableEvents([entry(4, "admin", { event: "connection.ceiling_changed", connection: "con_x", broker: "brk_1", status: "active" })]);
     expect(e).toMatchObject({ seq: 4, title: "Connection ceiling changed", event: "connection.ceiling_changed", subject: "con_x" });
   });
+  // What the gateway learns or settles late at a broker is a recent change as well.
+  it("lists the changes that come after a lost outcome", () => {
+    const es = notableEvents([
+      entry(6, "admin", { event: "connection.disabled_at_broker", connection: "con_x", broker: "brk_1" }),
+      entry(5, "admin", { event: "connection.record_changed", connection: "con_x", broker: "brk_1", status: "answered" }),
+    ]);
+    expect(es.map((e) => e.title)).toEqual(["Connection disabled at its broker", "Connection record changed at its broker"]);
+  });
   // The row names the connection by its label, as the other rows do: the entry's own label
   // (the gateway records it now), else the label the connection has today; the id only when neither is known.
   it("names the connection by its label", () => {

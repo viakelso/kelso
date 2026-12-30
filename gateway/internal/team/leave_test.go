@@ -11,6 +11,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/team"
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -194,6 +195,40 @@ func TestConcurrentLeavesKeepAnOwner(t *testing.T) {
 		if active != 1 {
 			t.Fatalf("active owners = %d", active)
 		}
+	}
+}
+
+// The broker made a change whose outcome was lost, then the member leaves: their connection is disabled here, and the broker
+// can't be told. Its record, asked for later, leaves the connection disabled and says what the broker is to be sent.
+func TestALateRecordKeepsALeaversConnectionDisabled(t *testing.T) {
+	e := newEnv(t)
+	bob, _ := e.member("bob", "member")
+	group, brk := e.broker()
+	personal := e.connection(group, brk, "personal", bob)
+	w, con := string(e.wsp), string(personal)
+	rec, err := brokerlocal.DecodeRecord(e.scalar(`SELECT record FROM connections WHERE workspace_id = $1 AND id = $2`, w, con).([]byte))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Ceiling.Access = "read"
+	obj, err := brokerlocal.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := sha256.Sum256(obj)
+	e.exec(`UPDATE connections SET record_digest = $3 WHERE workspace_id = $1 AND id = $2`, w, con, d[:])
+	if _, err := e.svc.LeaveSelf(stepped(), e.as(bob)); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.hub.narrowed()); n != 0 {
+		t.Fatalf("%d proposals made from an old record", n)
+	}
+	todo, err := routing.NewState(e.st.WithWorkspace, nil).BrokerRecord(context.Background(), e.wsp, core.BrokerID(brk), con, obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.connStatus(personal); got != "disabled" || len(todo.Disable) != 1 {
+		t.Errorf("status %s, to disable %v", got, todo.Disable)
 	}
 }
 

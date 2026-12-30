@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
+	"slices"
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/core"
@@ -46,24 +49,20 @@ func (s *State) WithAudit(a core.AuditLog) *State {
 // EventCeilingChanged is the audit event of a connection's ceiling changed at its broker.
 const EventCeilingChanged = "connection.ceiling_changed"
 
-// auditCeiling audits a change of con's stored ceiling from prev to the record's, in q's transaction, naming the
+// auditCeiling audits a change of con's stored ceiling from prev's to the record's, in q's transaction, naming the
 // connection by its label as the other connection entries do. A first record (no stored ceiling yet) and an
 // unchanged one leave no entry.
 func (s *State) auditCeiling(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID,
-	rec brokerlocal.ConnectionRecord, prev json.RawMessage, label, status string) error {
-	if s.audit == nil || len(prev) == 0 {
+	rec brokerlocal.ConnectionRecord, prev store.Connection, label, status string) error {
+	if s.audit == nil || len(prev.StoredCeiling) == 0 {
 		return nil
 	}
-	next := CeilingJSON(rec.Ceiling)
-	var a, b any
-	if json.Unmarshal(prev, &a) != nil || json.Unmarshal(next, &b) != nil {
-		return nil
-	}
-	if reflect.DeepEqual(dropAbsentFiles(a, b), b) {
+	from, to, changed := ceilingChange(prev, rec)
+	if !changed {
 		return nil
 	}
 	f := map[string]any{"connection": rec.ID, "broker": string(brk), "status": status, "actor": "broker:" + string(brk),
-		"from": a, "to": b}
+		"from": from, "to": to}
 	if label != "" {
 		f["label"] = label
 	}
@@ -71,23 +70,60 @@ func (s *State) auditCeiling(ctx context.Context, q *store.Queries, wsp core.Wor
 		Time: s.now(), Fields: f})
 }
 
+// ceilingChange compares the ceiling stored with prev with the record's, both in the API's form with file_hosts, which
+// that form leaves out: redirect targets are part of what a ceiling allows. from is nil without a stored ceiling.
+func ceilingChange(prev store.Connection, rec brokerlocal.ConnectionRecord) (from, to any, changed bool) {
+	next := map[string]any{}
+	if json.Unmarshal(CeilingJSON(rec.Ceiling), &next) != nil {
+		return nil, nil, false
+	}
+	if h := entryURLs(rec.Ceiling.FileHosts); h != nil {
+		next["file_hosts"] = h
+	}
+	old := map[string]any{}
+	if len(prev.StoredCeiling) == 0 {
+		return nil, next, true
+	}
+	if json.Unmarshal(prev.StoredCeiling, &old) != nil {
+		return nil, nil, false
+	}
+	old = dropAbsentFiles(old, next)
+	if r, err := brokerlocal.DecodeRecord(prev.Record); err != nil {
+		if h, ok := next["file_hosts"]; ok {
+			old["file_hosts"] = h // what the gateway had is not known: no change to tell
+		}
+	} else if h := entryURLs(r.Ceiling.FileHosts); h != nil {
+		old["file_hosts"] = h
+	}
+	return old, next, !reflect.DeepEqual(old, next)
+}
+
+// entryURLs are the URLs of fence entries, sorted, in the types JSON decodes to; nil for none.
+func entryURLs(es []brokerlocal.FenceEntry) any {
+	if len(es) == 0 {
+		return nil
+	}
+	us := make([]string, 0, len(es))
+	for _, e := range es {
+		us = append(us, e.URL())
+	}
+	slices.Sort(us)
+	out := make([]any, len(us))
+	for i, u := range us {
+		out[i] = u
+	}
+	return out
+}
+
 // dropAbsentFiles fills the files field a ceiling stored before it was recorded from the new one, so recording it
 // the first time isn't a change.
-func dropAbsentFiles(prev, next any) any {
-	p, ok1 := prev.(map[string]any)
-	n, ok2 := next.(map[string]any)
-	if !ok1 || !ok2 {
+func dropAbsentFiles(prev, next map[string]any) map[string]any {
+	if _, has := prev["files"]; has {
 		return prev
 	}
-	if _, has := p["files"]; has {
-		return prev
-	}
-	out := make(map[string]any, len(p)+2)
-	for k, v := range p {
-		out[k] = v
-	}
+	out := maps.Clone(prev)
 	for _, k := range []string{"files", "max_file_bytes"} {
-		if v, ok := n[k]; ok {
+		if v, ok := next[k]; ok {
 			out[k] = v
 		}
 	}
@@ -122,12 +158,12 @@ func optional(s string) *string {
 	return &s
 }
 
-// BrokerState records one StateReport. It returns the reported digests that aren't of the record the gateway has: the
-// hub asks the broker for those records (BrokerRecord).
-func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, r *brokerv1.StateReport) ([]*brokerv1.ObjectDigest, error) {
+// BrokerState records one StateReport, and returns what it leaves to do at the broker.
+func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
 	now := s.now()
-	var unknown []*brokerv1.ObjectDigest
+	var todo core.RecordFollowUp
 	err := s.tx(ctx, wsp, func(q *store.Queries) error {
+		todo = core.RecordFollowUp{}
 		bs, err := q.BrokerGet(ctx, string(wsp), string(brk))
 		if err != nil {
 			return err
@@ -136,7 +172,7 @@ func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 			return errors.New("routing: state report from an unknown broker")
 		}
 		var errs []error
-		unknown = nil
+		stopped := map[string]bool{} // by connection, as it was before this report (stoppedHere)
 		for _, c := range r.GetChanges() {
 			if c.GetKind() == brokerv1.ChangeProposal_SETTINGS || len(c.GetObject()) == 0 {
 				continue
@@ -146,16 +182,20 @@ func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 				errs = append(errs, errors.New("routing: undecodable record in a change outcome"))
 				continue
 			}
-			var prev json.RawMessage
+			var prev store.Connection
 			label := c.GetLabel()
-			if rows, err := q.ConnectionGet(ctx, string(wsp), rec.ID); err == nil && len(rows) == 1 && rows[0].ID == rec.ID {
-				prev, label = rows[0].StoredCeiling, rows[0].Label
+			// Locked: the entry compares with what this record replaces, not with what was there before another write.
+			if rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), rec.ID); err == nil && len(rows) == 1 {
+				prev, label = rows[0], rows[0].Label
+			}
+			if _, seen := stopped[rec.ID]; !seen {
+				stopped[rec.ID] = stoppedHere(prev)
 			}
 			switch c.GetStatus() {
-			case "applied", "clipped", statusAnswered:
+			case "applied", "clipped":
 				errs = append(errs, Reported(ctx, q, wsp, brk, rec, c.GetObject(), now))
 			case "applied_locally":
-				errs = append(errs, s.adoptable(ctx, q, wsp, bs[0], rec, c, now))
+				errs = append(errs, s.adoptable(ctx, q, wsp, bs[0], rec, c, !stopped[rec.ID], now))
 			default:
 				continue
 			}
@@ -167,44 +207,188 @@ func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 			if o.GetKind() != "connection" || ids.Check(ids.PrefixConnection, o.GetId()) != nil || len(o.GetSha256()) != sha256.Size {
 				continue
 			}
-			known, err := s.digest(ctx, q, wsp, brk, o.GetId(), o.GetSha256(), now)
-			errs = append(errs, err)
-			if !known {
-				unknown = append(unknown, o)
-			}
+			errs = append(errs, s.digest(ctx, q, wsp, brk, o, now, &todo))
 		}
 		return errors.Join(errs...)
 	})
 	if err != nil {
-		return nil, err
+		return core.RecordFollowUp{}, err
 	}
-	return unknown, nil
+	return todo, nil
 }
 
-// statusAnswered is the status of a record the gateway asked for, in place of a ChangeOutcome's: the outcome of the change
-// that made it was lost.
-const statusAnswered = "answered"
-
-// BrokerRecord records the record a broker answered a RecordRequest with, as BrokerState does one in a change's outcome.
-func (s *State) BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, object []byte) error {
-	_, err := s.BrokerState(ctx, wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{Status: statusAnswered, Object: object}}})
-	return err
+// stoppedHere reports whether c is disabled at the gateway and not known to be disabled at its broker: the broker was
+// away, or its record isn't known. A record with the status active then says only that the broker wasn't told.
+func stoppedHere(c store.Connection) bool {
+	if c.Status != brokerlocal.StatusDisabled {
+		return false
+	}
+	d := sha256.Sum256(c.Record)
+	rec, err := brokerlocal.DecodeRecord(c.Record)
+	return err != nil || !bytes.Equal(d[:], c.RecordDigest) || rec.Status != brokerlocal.StatusDisabled
 }
 
-// digest stores the digest of the record brk holds for con. It reports whether the gateway has that record; a connection
-// it doesn't have, or has removed, needs none.
-func (s *State) digest(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, con string, d []byte, now time.Time) (bool, error) {
-	rows, err := q.ConnectionGet(ctx, string(wsp), con)
-	if err != nil || len(rows) != 1 || rows[0].ID != con {
-		return true, err
+// disabling is the record of c, disabled, when c is disabled at the gateway and active in that record; otherwise nil.
+func disabling(c store.Connection, record []byte) (brokerlocal.ConnectionRecord, []byte) {
+	if c.Status != brokerlocal.StatusDisabled {
+		return brokerlocal.ConnectionRecord{}, nil
 	}
-	if rows[0].BrokerID != nil && *rows[0].BrokerID != string(brk) {
+	rec, err := brokerlocal.DecodeRecord(record)
+	if err != nil || rec.Status != brokerlocal.StatusActive {
+		return brokerlocal.ConnectionRecord{}, nil
+	}
+	rec.Status = brokerlocal.StatusDisabled
+	obj, err := brokerlocal.Marshal(rec)
+	if err != nil {
+		return brokerlocal.ConnectionRecord{}, nil
+	}
+	return rec, obj
+}
+
+func disableProposal(con string, obj []byte) *brokerv1.ChangeProposal {
+	return &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: con, Object: obj}
+}
+
+// EventRecordChanged is the audit event of a connection's record that a broker answered with (BrokerRecord), and
+// EventDisabledAtBroker that of a disabling the broker made later than the gateway (BrokerDisabled).
+const (
+	EventRecordChanged    = "connection.record_changed"
+	EventDisabledAtBroker = "connection.disabled_at_broker"
+)
+
+// BrokerRecord records the record a broker answered with when it was asked for connection con's. It is stored only if it is
+// the record whose digest the broker reported last: another one crossed a newer change, whose report asks again. The
+// outcome of the change that made it was lost, so an entry says what the record changes. It never makes a connection
+// active: whoever disabled it, an answer is no decision to enable it.
+func (s *State) BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, object []byte) (core.RecordFollowUp, error) {
+	rec, err := brokerlocal.DecodeRecord(object)
+	if err != nil || rec.ID != con {
+		return core.RecordFollowUp{}, errors.New("routing: a broker answered with an undecodable record or another connection's")
+	}
+	d := sha256.Sum256(object)
+	var todo core.RecordFollowUp
+	err = s.tx(ctx, wsp, func(q *store.Queries) error {
+		todo = core.RecordFollowUp{}
+		rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), con)
+		if err != nil || len(rows) != 1 || rows[0].Status == "removed" {
+			return err
+		}
+		prev := rows[0]
+		if prev.BrokerID == nil || *prev.BrokerID != string(brk) {
+			return errTwoBrokers
+		}
+		if !bytes.Equal(prev.RecordDigest, d[:]) {
+			return nil
+		}
+		if _, obj := disabling(prev, object); obj != nil {
+			todo.Disable = append(todo.Disable, disableProposal(con, obj))
+		}
+		if bytes.Equal(prev.Record, object) {
+			return nil
+		}
+		if err := Reported(ctx, q, wsp, brk, rec, object, s.now()); err != nil {
+			return err
+		}
+		return s.auditRecord(ctx, q, wsp, brk, prev, rec, d)
+	})
+	if err != nil {
+		return core.RecordFollowUp{}, err
+	}
+	return todo, nil
+}
+
+// auditRecord audits a record a broker answered with: both digests, and what it changes of what a grant may reach.
+func (s *State) auditRecord(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID,
+	prev store.Connection, rec brokerlocal.ConnectionRecord, digest [sha256.Size]byte) error {
+	if s.audit == nil {
+		return nil
+	}
+	f := map[string]any{"connection": rec.ID, "label": prev.Label, "broker": string(brk), "status": "answered",
+		"actor": "broker:" + string(brk), "to_digest": hex.EncodeToString(digest[:])}
+	changes := map[string]any{}
+	change := func(name string, from, to any) {
+		if !reflect.DeepEqual(from, to) {
+			changes[name] = map[string]any{"from": from, "to": to}
+		}
+	}
+	var old brokerlocal.ConnectionRecord // empty: the gateway had none
+	if len(prev.Record) > 0 {
+		d := sha256.Sum256(prev.Record)
+		f["from_digest"] = hex.EncodeToString(d[:])
+		var err error
+		if old, err = brokerlocal.DecodeRecord(prev.Record); err != nil {
+			f["from_undecodable"] = true
+		}
+	}
+	if from, to, changed := ceilingChange(prev, rec); changed {
+		changes["ceiling"] = map[string]any{"from": from, "to": to}
+	}
+	change("fence", fenceURLs(old.Fence), fenceURLs(rec.Fence))
+	change("slots", sorted(old.Slots), sorted(rec.Slots))
+	change("status", old.Status, rec.Status)
+	f["changes"] = changes
+	return s.audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditAdmin, Event: EventRecordChanged,
+		Time: s.now(), Fields: f})
+}
+
+func fenceURLs(fence map[string][]brokerlocal.FenceEntry) map[string]any {
+	out := make(map[string]any, len(fence))
+	for slot, es := range fence {
+		out[slot] = entryURLs(es)
+	}
+	return out
+}
+
+func sorted(s []string) []string {
+	out := append([]string{}, s...)
+	slices.Sort(out)
+	return out
+}
+
+// BrokerDisabled audits that a broker has made the disabling of RecordFollowUp.Disable. The entry of the disabling itself
+// said that the broker wasn't told.
+func (s *State) BrokerDisabled(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) error {
+	if s.audit == nil {
+		return nil
+	}
+	return s.tx(ctx, wsp, func(q *store.Queries) error {
+		rows, err := q.ConnectionGet(ctx, string(wsp), con)
+		if err != nil || len(rows) != 1 {
+			return err
+		}
+		return s.audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditAdmin, Event: EventDisabledAtBroker, Time: s.now(),
+			Fields: map[string]any{"connection": rows[0].ID, "label": rows[0].Label, "broker": string(brk), "actor": "gateway"}})
+	})
+}
+
+// digest stores the digest o of the record brk holds, and adds to todo what follows: a record to ask for, or a disabling
+// the broker doesn't have. A connection the gateway doesn't have, or has removed, needs neither.
+func (s *State) digest(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, o *brokerv1.ObjectDigest,
+	now time.Time, todo *core.RecordFollowUp) error {
+	con, d := o.GetId(), o.GetSha256()
+	rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), con)
+	if err != nil || len(rows) != 1 {
+		return err
+	}
+	c := rows[0]
+	if c.BrokerID != nil && *c.BrokerID != string(brk) {
 		// The record is claimed by another broker: never move a connection silently (one record, one broker).
-		return true, errTwoBrokers
+		return errTwoBrokers
 	}
-	have := sha256.Sum256(rows[0].Record)
-	known := rows[0].Status == "removed" || bytes.Equal(have[:], d)
-	return known, q.ConnectionRecordDigest(ctx, store.ConnectionRecordDigestParams{BrokerID: string(brk), RecordDigest: d,
+	have := sha256.Sum256(c.Record)
+	known := bytes.Equal(have[:], d)
+	rec, off := disabling(c, c.Record)
+	switch {
+	case c.Status == "removed":
+	case known && off != nil:
+		todo.Disable = append(todo.Disable, disableProposal(con, off))
+	case !known && off != nil && sha256.Sum256(off) == [sha256.Size]byte(d):
+		// The broker made exactly the gateway's disabling: the record is known without its answer.
+		return Reported(ctx, q, wsp, brk, rec, off, now)
+	case !known:
+		todo.Unknown = append(todo.Unknown, o)
+	}
+	return q.ConnectionRecordDigest(ctx, store.ConnectionRecordDigestParams{BrokerID: string(brk), RecordDigest: d,
 		Now: now, WorkspaceID: string(wsp), ID: con})
 }
 
@@ -234,11 +418,17 @@ func Applied(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk co
 }
 
 // Reported stores a record the broker holds (reported in a change outcome, or applied as the gateway proposed it):
-// the record, its digest, the stored ceiling and the pinned account. A local enable or disable of an adopted
-// connection is mirrored in its status.
+// the record, its digest, the stored ceiling and the pinned account. A record with the status disabled disables the
+// connection; one with active leaves it as it is, since it may be older than a disabling at the gateway.
 func Reported(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, rec brokerlocal.ConnectionRecord,
 	obj []byte, now time.Time) error {
-	rows, err := q.ConnectionGet(ctx, string(wsp), rec.ID)
+	return reported(ctx, q, wsp, brk, rec, obj, false, now)
+}
+
+// reported is Reported; with enable, a record with the status active also enables a disabled connection.
+func reported(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, rec brokerlocal.ConnectionRecord,
+	obj []byte, enable bool, now time.Time) error {
+	rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), rec.ID)
 	if err != nil {
 		return err
 	}
@@ -264,8 +454,9 @@ func Reported(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk c
 		WorkspaceID: string(wsp), ID: rec.ID}); err != nil {
 		return err
 	}
+	const active, disabled = brokerlocal.StatusActive, brokerlocal.StatusDisabled
 	st := rows[0].Status
-	if (st == "active" || st == "disabled") && st != rec.Status && (rec.Status == "active" || rec.Status == "disabled") {
+	if st == active && rec.Status == disabled || enable && st == disabled && rec.Status == active {
 		return q.ConnectionSetStatus(ctx, rec.Status, now, string(wsp), rec.ID)
 	}
 	return nil
@@ -289,15 +480,15 @@ func accountLabel(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, r
 }
 
 // adoptable records a connection the local operator created as pending; a record the gateway already knows is
-// updated instead (a local edit).
+// updated instead (a local edit). enable: an edit that enables it enables the connection here too.
 func (s *State) adoptable(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, b store.Broker, rec brokerlocal.ConnectionRecord,
-	c *brokerv1.ChangeOutcome, now time.Time) error {
+	c *brokerv1.ChangeOutcome, enable bool, now time.Time) error {
 	rows, err := q.ConnectionGet(ctx, string(wsp), rec.ID)
 	if err != nil {
 		return err
 	}
 	if len(rows) > 0 {
-		return Reported(ctx, q, wsp, core.BrokerID(b.ID), rec, c.GetObject(), now)
+		return reported(ctx, q, wsp, core.BrokerID(b.ID), rec, c.GetObject(), enable, now)
 	}
 	label := c.GetLabel()
 	if label == "" || len(label) > 64 {

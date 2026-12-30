@@ -139,7 +139,7 @@ func (f *fakeBroker) Disconnect(core.WorkspaceID, core.BrokerID) {
 	f.mu.Unlock()
 }
 
-func (f *fakeBroker) AskRecord(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con string) error {
+func (f *fakeBroker) AskRecord(_ core.WorkspaceID, _ core.BrokerID, con string) error {
 	f.asked = append(f.asked, con)
 	return nil
 }

@@ -511,81 +511,17 @@ func TestProposeWaitsForTheOutcome(t *testing.T) {
 // stateSink runs f for each state report.
 type stateSink func()
 
-func (f stateSink) BrokerState(context.Context, core.WorkspaceID, core.BrokerID, *brokerv1.StateReport) ([]*brokerv1.ObjectDigest, error) {
+func (f stateSink) BrokerState(context.Context, core.WorkspaceID, core.BrokerID, *brokerv1.StateReport) (core.RecordFollowUp, error) {
 	f()
-	return nil, nil
+	return core.RecordFollowUp{}, nil
 }
 
-func (stateSink) BrokerRecord(context.Context, core.WorkspaceID, core.BrokerID, []byte) error {
+func (stateSink) BrokerRecord(context.Context, core.WorkspaceID, core.BrokerID, string, []byte) (core.RecordFollowUp, error) {
+	return core.RecordFollowUp{}, nil
+}
+
+func (stateSink) BrokerDisabled(context.Context, core.WorkspaceID, core.BrokerID, string) error {
 	return nil
-}
-
-// noRecords is a gateway that has the record of no connection reported to it.
-type noRecords struct{ answered chan string }
-
-func (noRecords) BrokerState(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, r *brokerv1.StateReport) ([]*brokerv1.ObjectDigest, error) {
-	return r.GetObjects(), nil
-}
-
-func (n noRecords) BrokerRecord(_ context.Context, wsp core.WorkspaceID, _ core.BrokerID, object []byte) error {
-	n.answered <- string(wsp) + " " + string(object)
-	return nil
-}
-
-// The hub asks for the record behind a digest the gateway doesn't know: once, so a broker that doesn't answer isn't asked
-// by every report, and not while a caller waits for the change, who stores its record itself.
-// The broker is of the second workspace: the answer is recorded there, not in the one the gateway was set up with.
-func TestAnUnknownRecordIsAskedForOnce(t *testing.T) {
-	sink := noRecords{answered: make(chan string, 1)}
-	w := newWorld(t, func(c *tunnelhub.Config) { c.State = sink })
-	o := w.second()
-	b := newBroker(t)
-	o.join(b)
-	s := o.session(b)
-	report := func(con, digest string, changes ...*brokerv1.ChangeOutcome) {
-		t.Helper()
-		if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
-			Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: con, Sha256: []byte(digest)}}, Changes: changes}}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	asked := func(want string) {
-		t.Helper()
-		f, err := s.Receive()
-		if err != nil || f.GetRecordRequest().GetConnectionId() != want {
-			t.Fatalf("got %v, %v; want a request for %s", f, err, want)
-		}
-	}
-	// Each step's request comes before the next step's, so one too many fails the next step.
-	report("con_a", "one")
-	asked("con_a")
-	report("con_a", "one")
-	report("con_a", "two")
-	asked("con_a")
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := w.hub.Propose(w.ctx, o.wsp, b.id, &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: "con_a"})
-		done <- err
-	}()
-	f, err := s.Receive()
-	if err != nil || f.GetChange() == nil {
-		t.Fatalf("%v, %v", f, err)
-	}
-	report("con_a", "three", &brokerv1.ChangeOutcome{ChangeId: f.GetChange().GetChangeId(), Id: "con_a", Status: "applied"})
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	report("con_b", "one")
-	asked("con_b")
-
-	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_RecordAnswer{RecordAnswer: &brokerv1.RecordAnswer{
-		ConnectionId: "con_b", Object: []byte("record")}}}); err != nil {
-		t.Fatal(err)
-	}
-	if got := <-sink.answered; got != string(o.wsp)+" record" {
-		t.Fatalf("recorded %q", got)
-	}
 }
 
 // What a report says of the broker's records is stored before a caller learns the outcome the report carries: it

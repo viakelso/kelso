@@ -1063,6 +1063,15 @@ type BrokerRouter interface {
 	Propose(ctx context.Context, wsp WorkspaceID, brk BrokerID, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error)
 }
 
+// RecordFollowUp is what is left to do at a broker after its report, or the record it answered with, was stored.
+type RecordFollowUp struct {
+	// Unknown are the reported digests of connection records the gateway doesn't have: it asks for them.
+	Unknown []*brokerv1.ObjectDigest
+	// Disable are the changes that disable, at the broker too, connections the gateway disabled while it couldn't tell
+	// the broker. They have no change id yet.
+	Disable []*brokerv1.ChangeProposal
+}
+
 // ExecRequest is one tunnel execution.
 type ExecRequest struct {
 	Workspace WorkspaceID

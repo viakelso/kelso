@@ -348,6 +348,8 @@ func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
 	}
 	ss := newSession(h, p, row.GroupID, hello)
 	h.add(ss)
+	go ss.askRecords(ctx)
+	go ss.disableConnections(ctx)
 	defer func() {
 		ss.close()
 		h.remove(ss)
@@ -486,20 +488,16 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 				return q.BrokerStateDigest(ctx, fr.State.GetStateDigest(), now, string(ss.wsp), string(ss.brk))
 			})
 			if h.cfg.State != nil {
-				unknown, err := h.cfg.State.BrokerState(ctx, ss.wsp, ss.brk, fr.State)
+				todo, err := h.cfg.State.BrokerState(ctx, ss.wsp, ss.brk, fr.State)
 				if err != nil {
 					h.cfg.Log.WarnContext(ctx, "broker state report", "workspace", string(ss.wsp), "broker", string(ss.brk), "err", err)
 				}
-				ss.askUnknown(ctx, unknown, fr.State.GetChanges())
+				ss.records.follow(todo, ss.awaited(fr.State.GetChanges()))
 			}
 			// Last: who waits for an outcome compares it with the digests this report stored (routing.Applied).
 			ss.onChanges(fr.State.GetChanges())
 		case *brokerv1.BrokerFrame_RecordAnswer:
-			if h.cfg.State != nil && len(fr.RecordAnswer.GetObject()) > 0 {
-				if err := h.cfg.State.BrokerRecord(ctx, ss.wsp, ss.brk, fr.RecordAnswer.GetObject()); err != nil {
-					h.cfg.Log.WarnContext(ctx, "broker record", "workspace", string(ss.wsp), "broker", string(ss.brk), "err", err)
-				}
-			}
+			ss.onRecord(ctx, fr.RecordAnswer)
 		case *brokerv1.BrokerFrame_Health:
 			_ = h.cfg.Tx(ctx, ss.wsp, func(q *store.Queries) error {
 				return q.BrokerSeen(ctx, h.cfg.Clock.Now(), string(ss.wsp), string(ss.brk))

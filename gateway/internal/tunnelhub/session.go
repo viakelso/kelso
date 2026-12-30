@@ -48,8 +48,7 @@ type session struct {
 	approverCreds [][]byte
 	// management is what the broker reported of its management mode and locks (27); zero until one arrives.
 	management Management
-	// asked are the digests whose records this session was asked for, by connection. Only the receive loop uses it.
-	asked map[string]string
+	records    *records // the records to ask the broker for (records.go)
 }
 
 // pending is an execution waiting for its result and response body.
@@ -71,7 +70,7 @@ func newSession(h *Hub, p peer, group string, hello *brokerv1.Hello) *session {
 	}
 	return &session{h: h, wsp: p.wsp, brk: p.brk, ca: p.ca, group: group, hello: hello, manifests: manifests,
 		send: make(chan *brokerv1.GatewayFrame, sendBuffer), done: make(chan struct{}),
-		execs: map[string]*pending{}, changes: map[string]chan *brokerv1.ChangeOutcome{}, asked: map[string]string{}}
+		execs: map[string]*pending{}, changes: map[string]chan *brokerv1.ChangeOutcome{}, records: newRecords()}
 }
 
 func (s *session) key() sessionKey { return sessionKey{s.wsp, s.brk} }
@@ -341,40 +340,17 @@ func (s *session) onChanges(cs []*brokerv1.ChangeOutcome) {
 	}
 }
 
-// askUnknown asks the broker for the records behind digests the gateway has no record for. It asks once for a digest, so
-// a broker that doesn't answer, or answers with something else, isn't asked again by every report. A connection whose
-// change a caller still waits for is left to that caller, who has the record and stores it with its entry.
-func (s *session) askUnknown(ctx context.Context, unknown []*brokerv1.ObjectDigest, cs []*brokerv1.ChangeOutcome) {
-	awaited := map[string]bool{}
+// awaited are the connections among cs whose change a caller of propose waits for.
+func (s *session) awaited(cs []*brokerv1.ChangeOutcome) map[string]bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string]bool{}
 	for _, c := range cs {
 		if s.changes[c.GetChangeId()] != nil {
-			awaited[c.GetId()] = true
+			out[c.GetId()] = true
 		}
 	}
-	s.mu.Unlock()
-	var ask []string
-	for _, o := range unknown {
-		if id, d := o.GetId(), string(o.GetSha256()); !awaited[id] && s.asked[id] != d {
-			s.asked[id] = d
-			ask = append(ask, id)
-		}
-	}
-	if len(ask) == 0 {
-		return
-	}
-	// Not in the receive loop: with many to ask for, it would wait for a broker that waits for it to read the answers.
-	go func() {
-		for _, id := range ask {
-			if s.askRecord(ctx, id) != nil {
-				return // the session ended; the next one asks again
-			}
-		}
-	}()
-}
-
-func (s *session) askRecord(ctx context.Context, con string) error {
-	return s.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_RecordRequest{RecordRequest: &brokerv1.RecordRequest{ConnectionId: con}}})
+	return out
 }
 
 // setApproverCreds records the pinned credential ids a StateReport carried (26 Pinned approvers). An older broker

@@ -1230,24 +1230,34 @@ func sameRecord(c store.Connection, record string) error {
 	return nil
 }
 
-// current returns the broker record a connection reflects, checked against the digest the broker last reported. When the
-// gateway doesn't have that record, it asks the broker for it, so that a later try finds it.
-func (a *Admin) current(ctx context.Context, c store.Connection) (brokerlocal.ConnectionRecord, error) {
-	d := sha256.Sum256(c.Record)
-	if len(c.Record) == 0 || c.BrokerID == nil || !bytes.Equal(d[:], c.RecordDigest) {
-		if c.BrokerID != nil {
-			if err := a.cfg.Hub.AskRecord(ctx, a.cfg.Workspace, core.BrokerID(*c.BrokerID), c.ID); err != nil {
-				a.cfg.Log.Warn("ask for the broker's record", "connection", c.ID, "code", string(kelso.CodeOf(err)))
-			}
-		}
+// current returns the broker record a connection reflects, checked against the digest the broker last reported.
+func current(c store.Connection) (brokerlocal.ConnectionRecord, error) {
+	if !recordKnown(c) {
 		return brokerlocal.ConnectionRecord{}, kelso.New(problem.Conflict,
-			"the broker's record of this connection is not known yet; retry once the broker reported it")
+			"the gateway doesn't have the broker's current record of this connection: try the change again in a moment. "+
+				"If that doesn't help, the broker is too old to send the record: update it, or change the connection on the broker's host")
 	}
 	rec, err := brokerlocal.DecodeRecord(c.Record)
 	if err != nil || rec.ID != c.ID {
 		return brokerlocal.ConnectionRecord{}, kelso.Wrap(problem.Internal, err, "")
 	}
 	return rec, nil
+}
+
+func recordKnown(c store.Connection) bool {
+	d := sha256.Sum256(c.Record)
+	return len(c.Record) > 0 && c.BrokerID != nil && bytes.Equal(d[:], c.RecordDigest)
+}
+
+// toChange asks the broker for c's record if the gateway doesn't have it, so that a later try finds it. Every change that
+// needs the record calls it, and no read does: a read must not act on a broker.
+func (a *Admin) toChange(c store.Connection) store.Connection {
+	if !recordKnown(c) && c.BrokerID != nil {
+		if err := a.cfg.Hub.AskRecord(a.cfg.Workspace, core.BrokerID(*c.BrokerID), c.ID); err != nil {
+			a.cfg.Log.Warn("ask for the broker's record", "connection", c.ID, "code", string(kelso.CodeOf(err)))
+		}
+	}
+	return c
 }
 
 // narrow proposes a narrowed record to the broker that holds the connection and returns the record as sent. The caller
@@ -1292,7 +1302,7 @@ func (a *Admin) NarrowConnectionCeiling(ctx context.Context, req gen.NarrowConne
 	if err != nil {
 		return nil, err
 	}
-	rec, err := a.current(ctx, c)
+	rec, err := current(a.toChange(c))
 	if err != nil {
 		return nil, err
 	}
@@ -1367,7 +1377,7 @@ func (a *Admin) DisableConnection(ctx context.Context, req gen.DisableConnection
 
 // disableAtBroker narrows the broker's record to disabled; it reports whether the broker applied it.
 func (a *Admin) disableAtBroker(ctx context.Context, c store.Connection) bool {
-	rec, err := a.current(ctx, c)
+	rec, err := current(a.toChange(c))
 	if err != nil || rec.Status == brokerlocal.StatusDisabled {
 		return err == nil
 	}

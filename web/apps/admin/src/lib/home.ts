@@ -168,6 +168,8 @@ const notable: Record<string, string> = {
   "connection.removed": "Connection removed",
   "connection.disabled": "Connection disabled",
   "connection.ceiling_changed": "Connection ceiling changed",
+  "connection.record_changed": "Connection record changed at its broker",
+  "connection.disabled_at_broker": "Connection disabled at its broker",
   "broker.approved": "Broker approved",
   "broker.revoked": "Broker revoked",
   "broker.settings_narrowed": "Broker settings narrowed",

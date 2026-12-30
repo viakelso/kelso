@@ -853,11 +853,25 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
 - **Lost outcomes.** For a change applied as proposed the broker reports no record, only the new digest. If the outcome
   is lost (the tunnel dropped, the gateway could not store it), the gateway has a digest without its record, and
   refuses to narrow or refresh the connection (`conflict`). It then asks for the record with
-  `RecordRequest{connection_id}`, once per session for each such digest and again when someone tries to change the
-  connection, and stores the `RecordAnswer{connection_id, object}` like a reported record. The broker
-  sends no more than it does after a change on its host, and a record holds no secret. A broker before this frame
-  ignores it, and the connection stays refused until that broker reports the record for another reason, such as a
-  change on its host.
+  `RecordRequest{connection_id}`.
+  - **When.** After a report, once per session for each such digest, and each time someone tries to change the
+    connection. Reading a connection asks for nothing. If storing the answer fails, the session asks again, at most
+    three times. A session keeps one place per connection, for at most 4096 of them.
+  - **The answer**, `RecordAnswer{connection_id, object}`, is stored only if the session asked for that connection and
+    the record's digest is the one the broker reported last. An older one is dropped: the report of the newer change
+    asks again. Every answer that changes the record is audited ([12](12-audit-log.md)).
+  - **The broker** sends no more than it does after a change on its host, and a record holds no secret. A broker before
+    this frame ignores it, and the connection stays refused until that broker reports the record for another reason,
+    such as a change on its host.
+  - **Known gap.** If another report comes after a caller got the outcome of a change and before the gateway stored it,
+    the gateway asks although nothing was lost, and the change can have two entries: the caller's and the answer's.
+- **Disabled at the gateway only.** A connection can be disabled at the gateway while the broker can't be told, because
+  it is away or its record isn't known. No record from the broker that says `active` enables it then, neither an answer
+  nor a report. Once the gateway has the record, it sends the broker the disabling (`NARROW`), once per session until
+  the broker has made it.
+- **Enabling** is a change on the broker's host. It enables the connection at the gateway only if the gateway knew the
+  broker's record as disabled. Otherwise it can't be told from an old state, and the broker is sent the disabling
+  instead; the operator enables the connection again after that.
 - **Change log.** `kelso-broker state log` prints the broker's hash-chained change log, the same structure as the
   receipt log ([12](12-audit-log.md#broker-receipt-log)). An entry is `{seq, at, source: "tunnel" | "local",
   change_id?, kind, id, prev_digest, new_digest, outcome}`. Changes made locally are also reported to the gateway in
