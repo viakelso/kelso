@@ -1508,6 +1508,24 @@ func (q *Queries) PollDeviceAuthorization(ctx context.Context, polledAt *time.Ti
 	return err
 }
 
+const pruneActorJTIs = `-- name: PruneActorJTIs :exec
+DELETE FROM agent_actor_jtis t
+USING (
+  SELECT o.agent_id, o.jti_hash FROM agent_actor_jtis o
+  WHERE o.workspace_id = $1 AND o.expires_at < $2
+  LIMIT 100
+  FOR UPDATE SKIP LOCKED
+) old
+WHERE t.workspace_id = $1 AND t.agent_id = old.agent_id AND t.jti_hash = old.jti_hash
+`
+
+// Forgets the workspace's actor tokens that expired before @before, a time of the database's clock. Rows another
+// exchange is deleting are skipped, so exchanges never wait for each other here.
+func (q *Queries) PruneActorJTIs(ctx context.Context, workspaceID string, before time.Time) error {
+	_, err := q.db.Exec(ctx, pruneActorJTIs, workspaceID, before)
+	return err
+}
+
 const purgeDeviceAuthorizations = `-- name: PurgeDeviceAuthorizations :exec
 
 DELETE FROM device_authorizations WHERE workspace_id = $1 AND expires_at < $2
@@ -1666,6 +1684,28 @@ WHERE workspace_id = $2 AND id = $3 AND revoked_at IS NULL
 func (q *Queries) SlideTokenFamily(ctx context.Context, expiresAt time.Time, workspaceID string, iD string) error {
 	_, err := q.db.Exec(ctx, slideTokenFamily, expiresAt, workspaceID, iD)
 	return err
+}
+
+const spendActorJTI = `-- name: SpendActorJTI :one
+INSERT INTO agent_actor_jtis (workspace_id, agent_id, jti_hash, expires_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (workspace_id, agent_id, jti_hash) DO NOTHING
+RETURNING clock_timestamp()::timestamptz AS now
+`
+
+// Records an actor token's jti; no row means it was used before. Two exchanges with one token at the same time take
+// turns on the row, and the second is refused once the first commits. It returns the database's time, read once the row
+// is there: the caller checks the token's expiry and prunes by it, so the gateways' own clocks don't matter.
+func (q *Queries) SpendActorJTI(ctx context.Context, workspaceID string, agentID string, jtiHash []byte, expiresAt time.Time) (time.Time, error) {
+	row := q.db.QueryRow(ctx, spendActorJTI,
+		workspaceID,
+		agentID,
+		jtiHash,
+		expiresAt,
+	)
+	var now time.Time
+	err := row.Scan(&now)
+	return now, err
 }
 
 const touchAgent = `-- name: TouchAgent :exec

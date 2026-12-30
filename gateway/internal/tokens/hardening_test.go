@@ -1,19 +1,24 @@
 package tokens_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/gateway/internal/authn"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 )
@@ -262,32 +267,213 @@ func TestRestartWithNonces(t *testing.T) {
 	}
 }
 
-func TestRestartRefusesEarlierActorTokens(t *testing.T) {
+// An actor token buys one exchange, whichever process of the gateway serves it: another one that runs beside it and one
+// started later refuse it too. One that wasn't used is still good after a restart, and so is that of an agent whose clock
+// runs behind.
+func TestActorTokenBuysOneExchange(t *testing.T) {
 	e := setup(t)
 	dev, dk, dp := e.device("ops:read")
 	a, ak := e.agent(dp, "a")
+	exchangeAt := func(svc *tokens.Service, actor, scope string) error {
+		req := e.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantTokenExchange,
+			SubjectToken: dev.AccessToken, SubjectTokenType: tokens.TokenTypeAccess, ActorToken: actor, ActorTokenType: tokens.TokenTypeJWT,
+			Resource: issuer + "/v1", Scope: scope})
+		req.DPoP = e.proof(dk, req.Method, req.URL, tokenstest.ProofOpts{AccessToken: dev.AccessToken})
+		_, err := svc.Token(e.ctx, e.wsp, req)
+		return err
+	}
+	actor := func(behind time.Duration) string {
+		return ak.ActorToken(string(a.ID), issuer+"/oauth2/token", e.clock.Now().Add(-behind), 30*time.Second)
+	}
+	rows := func() int { return storetest.ActorTokens(t, e.db) }
+	first := e.svc
+	used, unused := actor(0), actor(0)
+	if err := exchangeAt(first, used, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.restart()
+	second := e.svc
+	for name, svc := range map[string]*tokens.Service{"the same process": first, "another process": second} {
+		if err := exchangeAt(svc, used, ""); oauthCode(err) != "invalid_request" {
+			t.Fatalf("%s accepts a used actor token: %v", name, err)
+		}
+	}
+	e.clock.Advance(2 * time.Second)
+	e.restart()
+	if err := exchangeAt(e.svc, used, ""); oauthCode(err) != "invalid_request" {
+		t.Fatalf("an actor token used before the restart: %v", err)
+	}
+	if err := exchangeAt(e.svc, unused, ""); err != nil {
+		t.Fatalf("an unused actor token from before the restart: %v", err)
+	}
+	if err := exchangeAt(e.svc, actor(20*time.Second), ""); err != nil {
+		t.Fatalf("an agent whose clock runs behind: %v", err)
+	}
+
+	// A refused exchange spends nothing.
+	kept := actor(0)
+	if err := exchangeAt(first, kept, "ops:write"); oauthCode(err) != "invalid_scope" {
+		t.Fatalf("a scope the device lacks: %v", err)
+	}
+	if err := exchangeAt(second, kept, ""); err != nil {
+		t.Fatalf("after a refused exchange: %v", err)
+	}
+
+	// At the same time, at both processes: one wins.
+	raced := actor(0)
+	errs := make([]error, 8)
+	var wg sync.WaitGroup
+	for i := range errs {
+		svc := first
+		if i%2 == 1 {
+			svc = second
+		}
+		wg.Go(func() { errs[i] = exchangeAt(svc, raced, "") })
+	}
+	wg.Wait()
+	won := 0
+	for _, err := range errs {
+		if err == nil {
+			won++
+		} else if oauthCode(err) != "invalid_request" {
+			t.Errorf("a raced exchange: %v", err)
+		}
+	}
+	if won != 1 {
+		t.Fatalf("%d of %d exchanges with one actor token succeeded", won, len(errs))
+	}
+
+	// An exchange deletes the rows of tokens that expired more than a minute ago by the database's clock.
+	if n := rows(); n != 5 {
+		t.Fatalf("%d actor tokens recorded, want 5", n)
+	}
+	storetest.ExpireActorTokens(t, e.db)
+	if err := exchangeAt(e.svc, actor(0), ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := rows(); n != 2 {
+		t.Fatalf("%d actor tokens kept, want the last one and the one that just expired", n)
+	}
+}
+
+// The clocks of a gateway's processes may differ, and one may be set back, without an actor token buying two exchanges:
+// the database's time decides its expiry and when it is forgotten.
+func TestActorTokenOnceWhateverTheClocks(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// Offsets from the database's clock: of the process that gets the token twice, and of the one whose exchange in
+		// between deletes old rows.
+		first, other time.Duration
+		oneProcess   bool // it is the same process, its clock set forward and back
+		refused      bool // the shared time refuses the token the first time already
+	}{
+		{name: "the other one two minutes ahead", other: 2 * time.Minute},
+		{name: "the first one two minutes behind", first: -2 * time.Minute, refused: true},
+		{name: "the first one twenty seconds behind", first: -20 * time.Second},
+		{name: "one clock set forward and back", other: 2 * time.Minute, oneProcess: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := setup(t)
+			start := time.Now().UTC().Truncate(time.Second)
+			e.clock.Set(start.Add(-3 * time.Minute)) // so that the login is good by every clock below
+			e.restart()
+			dev, dk, dp := e.device("ops:read")
+			a, ak := e.agent(dp, "a")
+			process := func() (*tokens.Service, *testkit.Clock) {
+				clock := testkit.NewClock(start.Add(-3 * time.Minute)) // started before any proof below
+				svc, err := tokens.New(tokens.Config{Issuer: issuer, DisableDPoPNonces: true}, tokens.Deps{Store: e.st, Keys: e.keys,
+					Clock: clock, Audit: e.audit, StepUp: e.stepUp})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return svc, clock
+			}
+			first, firstClock := process()
+			other, otherClock := first, firstClock
+			if !c.oneProcess {
+				other, otherClock = process()
+			}
+			// The agent's clock agrees with that of the process it calls.
+			actor := func(offset time.Duration) string {
+				return ak.ActorToken(string(a.ID), issuer+"/oauth2/token", start.Add(offset), 50*time.Second)
+			}
+			exchange := func(svc *tokens.Service, clock *testkit.Clock, offset time.Duration, actor string) error {
+				clock.Set(start.Add(offset))
+				req := e.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantTokenExchange,
+					SubjectToken: dev.AccessToken, SubjectTokenType: tokens.TokenTypeAccess, ActorToken: actor, ActorTokenType: tokens.TokenTypeJWT,
+					Resource: issuer + "/v1"})
+				req.DPoP = e.proof(dk, req.Method, req.URL, tokenstest.ProofOpts{AccessToken: dev.AccessToken, IAT: clock.Now()})
+				_, err := svc.Token(e.ctx, e.wsp, req)
+				return err
+			}
+			token := actor(c.first)
+			err := exchange(first, firstClock, c.first, token)
+			if c.refused && (oauthCode(err) != "invalid_request" || oauthDesc(err) != "actor_token") || !c.refused && err != nil {
+				t.Fatalf("the first exchange: %v", err)
+			}
+			if err := exchange(other, otherClock, c.other, actor(c.other)); err != nil {
+				t.Fatalf("the exchange in between: %v", err)
+			}
+			if err := exchange(first, firstClock, c.first, token); oauthCode(err) != "invalid_request" || oauthDesc(err) != "actor_token" {
+				t.Fatalf("the token again: %v", err)
+			}
+		})
+	}
+}
+
+// A gateway that refuses an actor token only because its clock differs from the database's says so in its log, at most
+// once a minute and without anything from the token. A used or expired token is no reason for it.
+func TestClockDifferenceIsLogged(t *testing.T) {
+	e := setup(t)
+	start := time.Now().UTC().Truncate(time.Second)
+	e.clock.Set(start.Add(-3 * time.Minute))
+	e.restart()
+	dev, dk, dp := e.device("ops:read")
+	a, ak := e.agent(dp, "a")
+	var out bytes.Buffer
+	svc, err := tokens.New(tokens.Config{Issuer: issuer, DisableDPoPNonces: true}, tokens.Deps{Store: e.st, Keys: e.keys,
+		Clock: e.clock, Audit: e.audit, StepUp: e.stepUp, Log: slog.New(slog.NewTextHandler(&out, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := func() string {
+		return ak.ActorToken(string(a.ID), issuer+"/oauth2/token", e.clock.Now(), 50*time.Second)
+	}
 	exchange := func(actor string) error {
 		req := e.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantTokenExchange,
 			SubjectToken: dev.AccessToken, SubjectTokenType: tokens.TokenTypeAccess, ActorToken: actor, ActorTokenType: tokens.TokenTypeJWT,
 			Resource: issuer + "/v1"})
-		req.DPoP = e.proof(dk, req.Method, req.URL, tokenstest.ProofOpts{AccessToken: dev.AccessToken})
-		_, err := e.svc.Token(e.ctx, e.wsp, req)
+		req.DPoP = e.proof(dk, req.Method, req.URL, tokenstest.ProofOpts{AccessToken: dev.AccessToken, IAT: e.clock.Now()})
+		_, err := svc.Token(e.ctx, e.wsp, req)
 		return err
 	}
-	actor := func() string {
-		return ak.ActorToken(string(a.ID), issuer+"/oauth2/token", e.clock.Now(), 30*time.Second)
+	refused := func(actor string) {
+		t.Helper()
+		if err := exchange(actor); oauthCode(err) != "invalid_request" || oauthDesc(err) != "actor_token" {
+			t.Fatalf("the exchange: %v", err)
+		}
 	}
+	e.clock.Set(start)
 	used := actor()
 	if err := exchange(used); err != nil {
 		t.Fatal(err)
 	}
-	e.clock.Advance(2 * time.Second)
-	e.restart()
-	if err := exchange(used); err == nil {
-		t.Fatal("an actor token used before the restart is accepted again")
+	refused(used)
+	if out.Len() != 0 {
+		t.Fatalf("a used token is logged as a clock difference: %s", out.String())
 	}
-	if err := exchange(actor()); err != nil {
-		t.Fatalf("an actor token made after the restart: %v", err)
+	e.clock.Set(start.Add(-2 * time.Minute))
+	first := actor()
+	refused(first)
+	refused(actor())
+	log := out.String()
+	if strings.Count(log, "\n") != 1 || !strings.Contains(log, "clock is behind the database's") || !strings.Contains(log, "behind=2m") {
+		t.Fatalf("log %q, want one line with the difference", log)
+	}
+	for _, part := range append(strings.Split(first, "."), string(a.ID), ak.JKT()) {
+		if strings.Contains(log, part) {
+			t.Fatalf("the log names something of the token: %q", log)
+		}
 	}
 }
 

@@ -24,7 +24,8 @@ import (
 
 const issuer = "https://kelso.test"
 
-var t0 = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+// t0 is where the test clock starts: far ahead of the database's own, which also checks an actor token's expiry.
+var t0 = time.Date(2126, 12, 1, 12, 0, 0, 0, time.UTC)
 
 type env struct {
 	t       *testing.T

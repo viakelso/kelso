@@ -2,6 +2,7 @@ package tokens
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"strings"
@@ -30,9 +31,10 @@ type actorClaims struct {
 
 // verifiedActor is a checked actor token.
 type verifiedActor struct {
-	agent     ids.AgentID
-	jkt       string
-	replayKey string // spent once the agent is known to hold the key
+	agent   ids.AgentID
+	jkt     string
+	jti     string // spent once the agent is known to hold the key (spendActor)
+	expires time.Time
 }
 
 // verifyActor checks an actor token's shape, signature by its embedded key, audience and lifetime (≤ 60 s), and
@@ -61,10 +63,43 @@ func (s *Service) verifyActor(token string) (verifiedActor, error) {
 	}
 	now := s.now()
 	exp, iat := time.Unix(c.Exp, 0), time.Unix(c.Iat, 0)
-	if s.beforeBoot(iat) || !exp.After(now) || exp.Sub(now) > actorTokenMaxTT || exp.Sub(iat) > actorTokenMaxTT || iat.After(now.Add(proofFutureMax)) {
+	if !exp.After(now) || exp.Sub(now) > actorTokenMaxTT || exp.Sub(iat) > actorTokenMaxTT || iat.After(now.Add(proofFutureMax)) {
 		return verifiedActor{}, bad
 	}
-	return verifiedActor{agent: ids.AgentID(c.Sub), jkt: jkt, replayKey: "actor|" + jkt + "|" + c.Jti}, nil
+	return verifiedActor{agent: ids.AgentID(c.Sub), jkt: jkt, jti: c.Jti, expires: exp}, nil
+}
+
+// actorKeep is how long the jti of an expired actor token is kept, in case the database's clock is set back.
+const actorKeep = time.Minute
+
+// spendActor records an actor token's jti in the exchange's transaction: the token buys one exchange, whichever process
+// serves it, and an exchange that is rolled back spends nothing.
+//
+// The clocks of gateways may differ by any amount, so the database's time decides both whether the token has expired and
+// which rows go. It is read after the insert: had another process just deleted the token's row as expired, this time is
+// later still, and the token is refused. verifyActor's check by this process's clock only spares the transaction.
+func (s *Service) spendActor(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, a verifiedActor) error {
+	h := sha256.Sum256([]byte(a.jti))
+	now, err := q.SpendActorJTI(ctx, string(wsp), string(a.agent), h[:], a.expires)
+	if store.IsNotFound(err) {
+		return oauthErr("invalid_request", "actor_token")
+	}
+	if err != nil {
+		return oauthInternal(err)
+	}
+	if !a.expires.After(now) {
+		// Unless the token ran out in between, by this clock too, only the clocks explain it. The gate goes by the
+		// database's time, so a clock that is set back doesn't keep it shut.
+		if own := s.now(); a.expires.After(own) && s.clockBehind.Allow(now, time.Minute) {
+			s.log.Warn("this gateway's clock is behind the database's, so an agent's token exchange was refused; check the time of both hosts",
+				"behind", now.Sub(own).Round(time.Millisecond).String())
+		}
+		return oauthErr("invalid_request", "actor_token")
+	}
+	if err := q.PruneActorJTIs(ctx, string(wsp), now.Add(-actorKeep)); err != nil {
+		return oauthInternal(err)
+	}
+	return nil
 }
 
 // grantExchange mints a child family for an agent from a subject access token (RFC 8693; 05 Act chains):
@@ -143,7 +178,6 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 			return core.TokenResult{}, oauthErr("invalid_dpop_proof", "the proof must be signed with the agent's key")
 		}
 	}
-	actorSpent := false
 	var m minted
 	err = s.withRefreshIDs(ctx, wsp, func(q *store.Queries, fresh *refreshIDs) error {
 		l, err := s.loadLineage(ctx, q, wsp, subj.Kelso.Fam)
@@ -189,10 +223,9 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		if disabled {
 			return asOAuth(errUserDisabled)
 		}
-		if !actorSpent && !s.replay.add(actor.replayKey, s.now(), actorTokenMaxTT+proofFutureMax) {
-			return oauthErr("invalid_request", "actor_token")
+		if err := s.spendActor(ctx, q, wsp, actor); err != nil {
+			return err
 		}
-		actorSpent = true
 		if len(l.chain)+1 > MaxChainLen {
 			return oauthErr("invalid_request", "delegation too deep")
 		}

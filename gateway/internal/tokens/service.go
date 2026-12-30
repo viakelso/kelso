@@ -245,7 +245,8 @@ type Service struct {
 	log      *slog.Logger
 	boot     time.Time // when this process started: what it can't know the use of is refused (beforeBoot)
 
-	deviceFull lograte.Gate // the log line of a full set of device requests
+	deviceFull  lograte.Gate // the log line of a full set of device requests
+	clockBehind lograte.Gate // the log line of a clock that differs from the database's (spendActor)
 
 	replay *replayCache
 	grace  *refreshGrace
