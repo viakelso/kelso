@@ -519,6 +519,27 @@ func TestDraftSendMessageIDTellsNoBcc(t *testing.T) {
 	}
 }
 
+// TestDraftValueIsOfOneDraft: two drafts with the same bytes have different sha256 values, and neither sends the other.
+func TestDraftValueIsOfOneDraft(t *testing.T) {
+	e := newEnv(t)
+	raw := []byte("From: me@example.com\r\nTo: a@example.org\r\nSubject: s\r\nMessage-ID: <d@example.com>\r\n\r\nbody\r\n")
+	refs := []string{"Drafts/1001/20", "Drafts/1001/21"}
+	var got [2]mailc.RawDraft
+	for i, ref := range refs {
+		e.box.folders["Drafts"].msgs = append(e.box.folders["Drafts"].msgs, &fakeMsg{uid: uint32(20 + i), flags: []string{`\Draft`}, raw: raw})
+		e.must("mail.draft.raw.get", map[string]any{"id": ref}, &got[i])
+	}
+	if got[0].Raw != got[1].Raw || got[0].SHA256 == got[1].SHA256 {
+		t.Fatalf("same bytes: %v, values %q and %q", got[0].Raw == got[1].Raw, got[0].SHA256, got[1].SHA256)
+	}
+	send := map[string]any{"id": refs[0], "sha256": got[1].SHA256, "to": []string{"a@example.org"}}
+	if err := e.run("mail.draft.send", send, nil); errCode(err) != problem.Conflict || len(e.box.submitted) != 0 {
+		t.Fatalf("with the other draft's value: %v, %d submitted", err, len(e.box.submitted))
+	}
+	send["sha256"] = got[0].SHA256
+	e.must("mail.draft.send", send, nil)
+}
+
 func TestStripBccFolded(t *testing.T) {
 	e := newEnv(t)
 	raw := "From: me@example.com\r\nTo: a@example.org\r\nBcc: x@example.org,\r\n y@example.org\r\nSubject: s\r\nMessage-ID: <d@example.com>\r\n\r\nBcc: body text stays\r\n"

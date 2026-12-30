@@ -191,15 +191,15 @@ type checkedDraft struct {
 	messageID string
 }
 
-// checkDraft checks a draft's bytes against a send's input: the tag the input gives, exactly the recipients it
+// checkDraft checks the bytes of the draft at r against a send's input: the tag the input gives, exactly the recipients it
 // names, one From address. The submitted bytes are the draft's with the Bcc field removed and the Message-ID
 // replaced by draftSendID's, nothing else changed.
 //
 // The new Message-ID keeps the sent message apart from the draft: a server that keeps one message per Message-ID
 // (Gmail does, for the copy it files in Sent and for a copy delivered to the sender) would otherwise merge the sent
 // message into the draft, which then can't be expunged from the drafts folder (32 Drafts and draft send).
-func checkDraft(ctx kit.Ctx, raw []byte, in DraftSendIn, want recipientLists) (checkedDraft, error) {
-	if ok, err := kit.CheckContentTag(ctx, draftTag, raw, in.SHA256); err != nil {
+func checkDraft(ctx kit.Ctx, r ref, raw []byte, in DraftSendIn, want recipientLists) (checkedDraft, error) {
+	if ok, err := kit.CheckContentTag(ctx, draftTag(r), raw, in.SHA256); err != nil {
 		return checkedDraft{}, err
 	} else if !ok {
 		return checkedDraft{}, conflict("sha256 is not this draft's: it is not the draft that was approved; read it again")
@@ -298,7 +298,7 @@ var DraftSend = kit.Op[DraftSendIn, Sent]{
 		if !d.RawExact {
 			return Sent{}, conflict("the draft's bytes are not UTF-8: kelso sends only drafts it can show; save it again")
 		}
-		cd, err := checkDraft(ctx, []byte(d.Raw), in, want)
+		cd, err := checkDraft(ctx, r, []byte(d.Raw), in, want)
 		if err != nil {
 			return Sent{}, err
 		}

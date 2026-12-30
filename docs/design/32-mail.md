@@ -320,9 +320,11 @@ simpler, because an IMAP message never changes under its ref:
 1. **Preview and decision.** `mail.draft.send {id: ref, to, cc, bcc}` reads `mail.draft.raw.get` as a declared read
    (screened as that op's output). The card shows the parsed bytes; the statement binds the ref, the recipients
    and the draft's `sha256`. That value, which `mail.draft.raw.get`, `mail.draft.create` and `mail.draft.update` give,
-   is keyed: HMAC-SHA-256 over the connection and the SHA-256 of the raw bytes, under a key derived from the
-   workspace's MAC key (`kit.ContentTag`). It names exactly those bytes, and only the gateway can compute it: the
-   `raw` beside it is screened, so a plain digest wouldn't be of what the caller sees. A plain digest is refused.
+   is keyed: HMAC-SHA-256 over the connection, the draft's ref and the SHA-256 of the raw bytes, under a key derived
+   from the workspace's MAC key (`kit.ContentTag`). It names exactly that draft with those bytes, and only the
+   gateway can compute it: the `raw` beside it is screened, so a plain digest wouldn't be of what the caller sees. A
+   plain digest is refused, and so is the value of another draft. A draft saved on a server that doesn't say its id
+   (no UIDPLUS) has no value until `mail.draft.raw.get` reads it.
 2. **Run.** The op reads the draft again by the same ref (`imap.fetch_raw`) and checks its bytes against the approved
    `sha256`; any difference is `conflict`, nothing is sent. After a rotation of the MAC key the value still checks for
    the key's overlap ([ADR-0053](../adr/0053-mac-and-data-key-rotation.md)); then it is a `conflict` too, and the
