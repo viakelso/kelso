@@ -62,7 +62,6 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 			return
 		}
 		p.cfg.Results.put(wsp, id, resp, err, r.isRead())
-		p.cfg.Results.recorded(wsp, id)
 		after(ctx)
 	}
 	fail := func(code problem.Code, err error) (CallResponse, error) {
@@ -301,7 +300,8 @@ func NewResults(clock core.Clock, ttl time.Duration, maxEntries int) *Results {
 		recording: map[resultKey]struct{}{}, size: ResultBytes}
 }
 
-// record says that the end of approval id is about to be recorded, and recorded that its result is stored or won't come.
+// record says that the end of approval id is about to be recorded, until put stores its result or recorded says that none
+// comes.
 func (s *Results) record(wsp core.WorkspaceID, id core.ApprovalID) {
 	if s != nil {
 		s.mu.Lock()
@@ -354,6 +354,7 @@ func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, resp CallRespons
 	for !s.held.Take(wsp, e.size, s.size) && s.dropOldest(wsp) { // one that holds nothing has room
 	}
 	s.entries[key] = e
+	delete(s.recording, key) // in one step, so that nobody hears of the end and not of its result
 }
 
 // dropOldest drops the oldest result of wsp, with s.mu held, and reports whether there was one.

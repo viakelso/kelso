@@ -179,6 +179,7 @@ func newWorld(t *testing.T, o opts) *world {
 	}
 	acfg := approvals.Config{Lease: idn.NewLease(), Store: st, Keys: km, Passkeys: w.authn, Policy: &corefakes.PolicyEngine{},
 		Tokens: &corefakes.TokenService{}, Brokers: &corefakes.BrokerRouter{Broker: broker}, Audit: sink, Clock: clock,
+		Recording: func(core.WorkspaceID, core.ApprovalID) bool { return false },
 		Directory: w.authn.Directory(), Sessions: w.authn, Confirmer: w.conf, Verifier: w.conf, Poll: 20 * time.Millisecond}
 	if o.team {
 		acfg.Approvers = approvals.NewResolver(st)

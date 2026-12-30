@@ -247,6 +247,23 @@ func TestExpiry(t *testing.T) {
 	}
 }
 
+// Who reads an approval past its time hears that it expired, before any sweep.
+func TestAnExpiredApprovalReadsAsExpired(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	got, viewed, waited := w.hold(w.comment("got")), w.hold(w.comment("viewed")), w.hold(w.comment("waited"))
+	w.clock.Advance(24*time.Hour + time.Minute)
+	if a, err := w.svc.Get(w.ctx, w.wsp, got.ID); err != nil || a.Status != core.ApprovalExpired {
+		t.Errorf("get: %s %v", a.Status, err)
+	}
+	if v, err := w.svc.View(w.ctx, w.owner, viewed.ID); err != nil || v.Approval.Status != core.ApprovalExpired || v.CanDecide {
+		t.Errorf("view: %+v %v", v, err)
+	}
+	if a, _, err := w.svc.Wait(w.ctx, w.agent, waited.ID, 0); err != nil || a.Status != core.ApprovalExpired {
+		t.Errorf("wait: %s %v", a.Status, err)
+	}
+}
+
 // A rule may shorten the expiry, never below 5 minutes nor beyond 24 h; Sweep expires due approvals.
 func TestRuleExpiryAndSweep(t *testing.T) {
 	t.Parallel()

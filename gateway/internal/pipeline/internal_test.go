@@ -59,6 +59,43 @@ func TestApprovedInternalOp(t *testing.T) {
 	}
 }
 
+// finishing calls ended when an approval's own end is there, before its caller knows.
+type finishing struct {
+	core.ApprovalService
+	ended func(core.ApprovalID)
+}
+
+func (f finishing) Finish(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, r core.ExecutionResult) error {
+	err := f.ApprovalService.Finish(ctx, wsp, id, r)
+	f.ended(id)
+	return err
+}
+
+// The approval of an internal op ends by itself, with no call's entry. Its result, which may be told only once, isn't there
+// yet when the end can first be read, so until then who reads it hears that the op still executes.
+func TestInternalOpsEndIsToldWithItsResult(t *testing.T) {
+	var w *world
+	results, ended := pipeline.NewResults(nil, 0, 0), 0
+	w, p, _ := screenWorld(t, func(c *pipeline.Config) {
+		c.Results = results
+		c.Approvals = finishing{c.Approvals, func(id core.ApprovalID) {
+			if ended++; !results.Recording(w.wsp, id) {
+				t.Error("who reads the end now hears that no result comes with it")
+			}
+		}}
+		c.InternalOps = core.InternalOps{"kelso.content.release@1": fakes.InternalOp(func(core.Approval) ([]byte, error) {
+			return []byte(`{"released":1}`), nil
+		})}
+	})
+	id := holdInternal(t, w, "kelso.content.release")
+	if _, err := p.ExecuteApproved(context.Background(), w.wsp, id); err != nil || ended != 1 {
+		t.Fatalf("%v, ended %d times", err, ended)
+	}
+	if _, _, ok := results.Take(w.wsp, id); !ok || results.Recording(w.wsp, id) {
+		t.Error("the result isn't told after the op")
+	}
+}
+
 // An internal op this gateway doesn't know, or one that fails, fails the approval closed.
 func TestApprovedInternalOpFailsClosed(t *testing.T) {
 	w, p, _ := screenWorld(t, func(c *pipeline.Config) {

@@ -160,7 +160,7 @@ type Config struct {
 	// rows). nil: such a request's session counts as ended, and its execution is refused.
 	Sessions core.WebSessions
 	// Recording reports whether this gateway is still recording the end of the approval's call (pipeline Results.Recording);
-	// it is asked after the approval was read. nil: never.
+	// it is asked after the approval was read.
 	Recording func(core.WorkspaceID, core.ApprovalID) bool
 	// Access follows the caller of a Wait that has to wait; nil: such a call is refused.
 	Access core.AccessWatcher
@@ -210,6 +210,8 @@ func New(cfg Config) (*Service, error) {
 		return nil, errors.New("approvals: Audit is required")
 	case cfg.Lease == nil:
 		return nil, errors.New("approvals: Lease is required")
+	case cfg.Recording == nil:
+		return nil, errors.New("approvals: Recording is required")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}

@@ -175,7 +175,8 @@ func newWorld(t *testing.T) *world {
 	w.previews = &previews{}
 	if w.apr, err = approvals.New(approvals.Config{Lease: idn.NewLease(), Store: st, Keys: km, Passkeys: an, Policy: engine, Tokens: tokens,
 		Brokers: hub, Audit: w.audit, Clock: clock, Previews: w.previews, InternalOps: []string{content.OpName},
-		Taint: w.tracker.Current, Taints: w.tracker, Poll: 20 * time.Millisecond}); err != nil {
+		Recording: func(core.WorkspaceID, core.ApprovalID) bool { return false },
+		Taint:     w.tracker.Current, Taints: w.tracker, Poll: 20 * time.Millisecond}); err != nil {
 		t.Fatal(err)
 	}
 	w.cfg = content.Config{Tx: st.WithWorkspace, Keys: km, Audit: w.audit, Approvals: w.apr, Raise: w.tracker,

@@ -136,7 +136,8 @@ func newWorld(t *testing.T, c *clock.Fake) *world {
 	must(err)
 	w.apr, err = approvals.New(approvals.Config{Lease: idn.NewLease(), Store: w.st, Keys: km, Passkeys: w.authn, Policy: engine, Tokens: w.tokens, Brokers: w.hub,
 		Audit: w.audit, Clock: c, InternalOps: []string{core.OpBrowserOpenName}, Approvers: approvals.NewResolver(w.st),
-		Taint: w.taint.Current, Taints: w.taint, Poll: 20 * time.Millisecond})
+		Recording: func(core.WorkspaceID, core.ApprovalID) bool { return false },
+		Taint:     w.taint.Current, Taints: w.taint, Poll: 20 * time.Millisecond})
 	must(err)
 	w.host = ids.New(ids.PrefixBrowserHost)
 	w.exec("INSERT INTO browser_hosts (workspace_id, id, name) VALUES ('%s', '%s', 'den')", w.wsp, w.host)

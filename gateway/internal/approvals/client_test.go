@@ -699,7 +699,7 @@ func TestFinishWhenTheCallerIsGone(t *testing.T) {
 	}
 	log := &deadlineLog{AuditLog: w.audit}
 	svc, err := approvals.New(approvals.Config{Store: w.store, Keys: w.keys, Passkeys: w.authn, Policy: w.policy, Tokens: w.tokens,
-		Brokers: w.broker, Audit: log, Clock: w.clock, Sessions: w.sessions, Clients: c.reg, Lease: w.idn.NewLease()})
+		Brokers: w.broker, Audit: log, Clock: w.clock, Sessions: w.sessions, Clients: c.reg, Lease: w.idn.NewLease(), Recording: notRecording})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -725,7 +725,7 @@ func TestClientRefusalAuditedWhenTheCallerIsGone(t *testing.T) {
 	c := newClientApp(w)
 	log := &deadlineLog{AuditLog: w.audit}
 	svc, err := approvals.New(approvals.Config{Store: w.store, Keys: w.keys, Passkeys: w.authn, Policy: w.policy, Tokens: w.tokens,
-		Brokers: w.broker, Audit: log, Clock: w.clock, Sessions: w.sessions, Clients: c.reg, Lease: w.idn.NewLease()})
+		Brokers: w.broker, Audit: log, Clock: w.clock, Sessions: w.sessions, Clients: c.reg, Lease: w.idn.NewLease(), Recording: notRecording})
 	if err != nil {
 		t.Fatal(err)
 	}

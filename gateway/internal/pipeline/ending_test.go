@@ -29,6 +29,7 @@ type txWorld struct {
 	// caller is told.
 	commit func() (done bool, err error)
 	read   func() // called when an approval's end is there, before its caller knows
+	woken  func() // called when who waits for the approval is told of its end
 }
 
 func (x *txWorld) tx(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error {
@@ -67,7 +68,11 @@ func (x *txWorld) FinishIn(ctx context.Context, _ *store.Queries, wsp core.Works
 	}
 	x.holds = append(x.holds, "approval "+string(r.Status))
 	x.writes = append(x.writes, func() { _ = x.Finish(ctx, wsp, id, r) })
-	return func(context.Context) {}, nil
+	return func(context.Context) {
+		if x.woken != nil {
+			x.woken()
+		}
+	}, nil
 }
 
 func (x *txWorld) Append(_ context.Context, _ *store.Queries, e core.AuditEntry) error {
@@ -149,6 +154,11 @@ func TestApprovalEndsWithItsCallsEntry(t *testing.T) {
 				reads++
 				if _, _, early = w.results.Take(w.wsp, id); !w.results.Recording(w.wsp, id) {
 					t.Error("who reads the end now hears that no result comes with it")
+				}
+			}
+			x.woken = func() {
+				if w.results.Recording(w.wsp, id) {
+					t.Error("who waits is woken before the end may be told")
 				}
 			}
 			_, _ = p.ExecuteApproved(ctx, w.wsp, id)

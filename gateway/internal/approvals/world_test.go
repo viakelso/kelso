@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -133,6 +134,19 @@ func newWorld(t *testing.T) *world {
 	return w
 }
 
+// Without Recording an approval's end could be read before its result is there, so a service that lacks it doesn't start.
+func TestRecordingIsRequired(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, err := approvals.New(approvals.Config{Store: w.store, Keys: w.keys, Passkeys: w.authn, Policy: w.policy, Tokens: w.tokens,
+		Brokers: w.broker, Audit: w.audit, Clock: w.clock, Lease: w.idn.NewLease()})
+	if err == nil || !strings.Contains(err.Error(), "Recording") {
+		t.Fatalf("started: %v", err)
+	}
+}
+
+func notRecording(core.WorkspaceID, core.ApprovalID) bool { return false }
+
 // service returns an approval service over the world with cfg's overrides, as another gateway process has it unless cfg
 // brings a lease.
 func (w *world) service(cfg approvals.Config) *approvals.Service {
@@ -144,6 +158,9 @@ func (w *world) service(cfg approvals.Config) *approvals.Service {
 	}
 	if cfg.Lease == nil {
 		cfg.Lease = w.idn.NewLease()
+	}
+	if cfg.Recording == nil {
+		cfg.Recording = notRecording
 	}
 	if cfg.Access == nil {
 		cfg.Access = &fakes.AccessWatcher{}
