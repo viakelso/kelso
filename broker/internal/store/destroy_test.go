@@ -663,6 +663,28 @@ func TestOrdersForUnknownNamesLeaveNoRows(t *testing.T) {
 	}
 }
 
+// An order for a slot the connection doesn't have may name a higher number than the sign-in in use elsewhere has. That one
+// keeps working and renewing.
+func TestOrderForAnUnknownSlotSparesTheSignInInUse(t *testing.T) {
+	s, _, _ := managed(t)
+	n := generation(t, s)
+	if err := signIn(s, con1, n, "first"); err != nil {
+		t.Fatal(err)
+	}
+	var order uint64
+	if err := s.Update(func(tx *store.Tx) (err error) { order, err = tx.RetireUpTo(con1, "gone", n+10); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceKey(context.Background(), order); err != nil {
+		t.Fatal(err)
+	}
+	opens(t, s, con1, "first")
+	if err := signIn(s, con1, n, "renewed"); err != nil {
+		t.Fatalf("the renewal of the sign-in in use: %v", err)
+	}
+	opens(t, s, con1, "renewed")
+}
+
 // changingKeys replaces the store key once, just before the first data key of a sign-in is wrapped.
 type changingKeys struct {
 	*localfile.Keyring
