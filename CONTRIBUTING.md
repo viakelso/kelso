@@ -120,6 +120,9 @@ Outside the gate, `make e2e-install` installs a release for real, as root, on Ub
 with systemd (Docker; [deploy/e2e-install/README.md](deploy/e2e-install/README.md)). CI runs it on changes to the
 installer, the host commands and their hints, and nightly; run it yourself when you change those.
 
+`make browser-container` builds the image of a browser session and tries it with real containers (Docker 28 or later). CI
+runs it weekly with that day's Debian; run it yourself when you change `browser/image` or `browser/internal/containers`.
+
 ## Tests
 
 ### What to test
