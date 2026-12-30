@@ -550,7 +550,11 @@ type Op struct {
 	// person's token may call (Slack's search). Absent: every kind. The gateway hides the op on an account of
 	// another kind, leaves that account out of the account choice, and refuses a call naming it (actor_mismatch).
 	// An account of unknown kind counts as a person.
-	Actors  []string    `json:"actors,omitempty"`
+	Actors []string `json:"actors,omitempty"`
+	// Scopes (scopes.go) are the service's scopes the op needs, each entry one alternative: scope names separated by
+	// spaces, all of them needed. The gateway treats an op outside a sign-in's granted scopes as it treats one for
+	// the other kind of account. Absent: not declared, the service alone decides.
+	Scopes  []string    `json:"scopes,omitempty"`
 	Content *ContentMap `json:"content,omitempty"`
 	// Identity locates the items of a read op's output and their ids (23 Taint): every read op that returns
 	// service items declares it, and a read op a watch kind reuses must. Writes have none.

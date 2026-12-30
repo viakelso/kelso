@@ -97,7 +97,7 @@ func (w *confirmWorld) reported(id string, rec brokerlocal.ConnectionRecord) []b
 		w.t.Fatal(err)
 	}
 	w.clock.Advance(time.Second)
-	if _, err := routing.NewState(w.st.WithWorkspace, w.clock).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+	if _, err := routing.NewState(w.st.WithWorkspace, w.clock).BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
 		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: id, Sha256: d.SHA256[:]}},
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Id: id, Object: obj}}}); err != nil {
 		w.t.Fatal(err)
@@ -195,7 +195,7 @@ func TestALostAnswerIsMadeGood(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := routing.NewState(w.st.WithWorkspace, w.clock)
-	todo, err := st.BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+	todo, err := st.BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
 		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: con.Id, Sha256: d.SHA256[:]}}})
 	if err != nil || len(todo.Unknown) != 1 || todo.Unknown[0].GetId() != con.Id {
 		t.Fatalf("unknown records %v, %v", todo.Unknown, err)
@@ -248,7 +248,7 @@ func TestAnAnswerDoesNotUndoADisabling(t *testing.T) {
 	}
 	d := sha256.Sum256(obj)
 	st := routing.NewState(w.st.WithWorkspace, w.clock)
-	if _, err := st.BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+	if _, err := st.BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
 		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: con.Id, Sha256: d[:]}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +442,7 @@ func TestAnAccountNeedsTheReportedRecord(t *testing.T) {
 				t.Fatal(err)
 			}
 			w.clock.Advance(time.Second)
-			if _, err := routing.NewState(w.st.WithWorkspace, w.clock).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+			if _, err := routing.NewState(w.st.WithWorkspace, w.clock).BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
 				Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: c.Id, Sha256: d.SHA256[:]}}}); err != nil {
 				t.Fatal(err)
 			}

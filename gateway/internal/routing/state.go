@@ -158,8 +158,8 @@ func optional(s string) *string {
 	return &s
 }
 
-// BrokerState records one StateReport, and returns what it leaves to do at the broker.
-func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
+// BrokerState records one StateReport of the broker's run with that number, and returns what it leaves to do at the broker.
+func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, run int64, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
 	now := s.now()
 	var todo core.RecordFollowUp
 	err := s.tx(ctx, wsp, func(q *store.Queries) error {
@@ -219,6 +219,16 @@ func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 				continue
 			}
 			errs = append(errs, s.digest(ctx, q, wsp, brk, o, now, &todo))
+		}
+		// After the changes: one of them can have brought the connection. A connection whose slot isn't named keeps its last
+		// scopes: they only decide what is offered, and without the credential the broker refuses the call.
+		for _, c := range r.GetCredentials() {
+			if c.GetSlot() == brokerlocal.SlotDefault && ids.Check(ids.PrefixConnection, c.GetConnectionId()) == nil {
+				errs = append(errs, q.ConnectionReportScopes(ctx, store.ConnectionReportScopesParams{
+					Scopes: brokerlocal.ScopesOf(c.GetScopes(), c.GetNoScopes()), Run: run,
+					Revision: c.GetRevision(), Now: now,
+					WorkspaceID: string(wsp), ID: c.GetConnectionId(), BrokerID: string(brk)}))
+			}
 		}
 		return errors.Join(errs...)
 	})

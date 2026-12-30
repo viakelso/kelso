@@ -597,3 +597,28 @@ func TestInflightSurvivesADrop(t *testing.T) {
 		return r.GetStatus() == brokerv1.ExecResult_OK
 	})
 }
+
+// Every tunnel of a broker names the same run, and a broker that starts again on the same store another one: a store
+// restored from a backup is told from the one before by that alone.
+func TestHelloNamesTheRun(t *testing.T) {
+	gw := tunneltest.Start(t)
+	b := newBroker(t, gw)
+	first := gw.Session(t).Hello.GetRun()
+	gw.DropAll()
+	if again := gw.Session(t).Hello.GetRun(); first == "" || again != first {
+		t.Errorf("run %q, then %q in the next tunnel", first, again)
+	}
+	b.stop()
+	ms, err := state.EmbeddedManifests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, err := state.New(context.Background(), state.Config{Store: b.st, Manifests: ms, Workspace: b.joined.Workspace,
+		BrokerID: b.joined.BrokerID, Sealing: b.id.Sealing, Prober: noProbe{}, Signer: b.id.Signer()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started.Run() == "" || started.Run() == first {
+		t.Errorf("run %q after another start, %q before", started.Run(), first)
+	}
+}

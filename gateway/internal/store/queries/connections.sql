@@ -116,6 +116,30 @@ WHERE workspace_id = @workspace_id AND id = @id
   AND sha256(record) = record_digest
   AND (record_digest = sqlc.narg(seen_digest)::bytea OR account_id = @account_id::text);
 
+-- name: ConnectionSetScopes :exec
+-- The scopes of the default slot's credential, as the broker returned them: NULL when they aren't known (a pasted
+-- token), empty when the service granted none. An answer can be stored after the report of a newer credential: only
+-- a later run of the broker, or a higher revision in the same one, replaces the stored scopes. Run 0 or revision 0 can't
+-- be ordered and changes nothing.
+UPDATE connections SET credential_scopes = sqlc.narg(scopes)::text[],
+                       scopes_run = @run::bigint, scopes_revision = @revision::bigint,
+                       updated_at = CASE WHEN credential_scopes IS NOT DISTINCT FROM sqlc.narg(scopes)::text[]
+                         THEN updated_at ELSE @now::timestamptz END
+WHERE workspace_id = @workspace_id AND id = @id
+  AND @run::bigint > 0 AND @revision::bigint > 0
+  AND (scopes_run, scopes_revision) < (@run::bigint, @revision::bigint);
+
+-- name: ConnectionReportScopes :exec
+-- The same from a state report, which the broker sends after a renewal or a change on its host too: only for its own
+-- connections.
+UPDATE connections SET credential_scopes = sqlc.narg(scopes)::text[],
+                       scopes_run = @run::bigint, scopes_revision = @revision::bigint,
+                       updated_at = CASE WHEN credential_scopes IS NOT DISTINCT FROM sqlc.narg(scopes)::text[]
+                         THEN updated_at ELSE @now::timestamptz END
+WHERE workspace_id = @workspace_id AND id = @id AND broker_id = @broker_id::text
+  AND @run::bigint > 0 AND @revision::bigint > 0
+  AND (scopes_run, scopes_revision) < (@run::bigint, @revision::bigint);
+
 -- name: ConnectionSetAppClient :exec
 -- The OAuth app client id a credential put for slot app stored, as the broker returned it (not secret).
 UPDATE connections SET app_client_id = @app_client_id::text, updated_at = @now WHERE workspace_id = @workspace_id AND id = @id;

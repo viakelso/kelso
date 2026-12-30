@@ -29,7 +29,7 @@ func newRecordSink() *recordSink {
 	return &recordSink{answered: make(chan string, 16), disabled: make(chan string, 16)}
 }
 
-func (n *recordSink) BrokerState(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
+func (n *recordSink) BrokerState(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, _ int64, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
 	if n.reported != nil {
 		n.reported <- struct{}{}
 	}

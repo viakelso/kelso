@@ -182,7 +182,8 @@ type Querier interface {
 	BrokerGroupList(ctx context.Context, workspaceID string) ([]BrokerGroup, error)
 	// Change a group's name, labels or required assurance (brokers group-set).
 	BrokerGroupUpdate(ctx context.Context, arg BrokerGroupUpdateParams) (BrokerGroup, error)
-	// A tunnel session opened: what the broker reported in Hello (06 Messages).
+	// A tunnel session opened: what the broker reported in Hello (06 Messages). It locks the broker's row for the queries of
+	// its run that follow in the same transaction.
 	BrokerHello(ctx context.Context, arg BrokerHelloParams) error
 	BrokerInsert(ctx context.Context, arg BrokerInsertParams) (Broker, error)
 	// Brokers by id after the cursor (empty: from the start), optionally of one group.
@@ -196,6 +197,15 @@ type Querier interface {
 	BrokerMove(ctx context.Context, groupID string, workspaceID string, iD string) error
 	BrokerRename(ctx context.Context, name string, workspaceID string, iD string) error
 	BrokerRevoke(ctx context.Context, workspaceID string, iD string) error
+	// The number of a run that connected before (zero or one row). Runs after BrokerHello.
+	BrokerRunKnown(ctx context.Context, now time.Time, workspaceID string, brokerID string, runID string) ([]int64, error)
+	// Gives a run the next number. Runs after BrokerHello and BrokerRunKnown, under their lock on the broker's row.
+	BrokerRunNew(ctx context.Context, workspaceID string, brokerID string, runID string, now time.Time) (int64, error)
+	// A tunnel of the run was heard of, so it isn't pruned.
+	BrokerRunSeen(ctx context.Context, now time.Time, workspaceID string, brokerID string, run int64) error
+	// Keeps the newest runs of a broker (keep), and an older one while its tunnel is heard of. One that was dropped counts as
+	// a new run if it ever connects again.
+	BrokerRunsPrune(ctx context.Context, workspaceID string, brokerID string, keep int64, silentSince time.Time) error
 	BrokerSeen(ctx context.Context, now time.Time, workspaceID string, iD string) error
 	BrokerStateDigest(ctx context.Context, stateDigest []byte, now time.Time, workspaceID string, iD string) error
 	// Proposals past their expiry become expired.
@@ -365,6 +375,9 @@ type Querier interface {
 	// A connection's new label; the old one is kept in former_labels, reserved to it (a label it takes back leaves the
 	// list).
 	ConnectionRename(ctx context.Context, arg ConnectionRenameParams) (int64, error)
+	// The same from a state report, which the broker sends after a renewal or a change on its host too: only for its own
+	// connections.
+	ConnectionReportScopes(ctx context.Context, arg ConnectionReportScopesParams) error
 	// A record a broker reported in a change outcome, or one it applied: who holds it, the record and its digest, its
 	// config when given (a setting the local operator changed reaches op code), its connector's major when given (an upgrade
 	// on the broker's host; connector_version stays the old major's, so a refresh sees that the sign-in may ask for more
@@ -400,6 +413,11 @@ type Querier interface {
 	// The outcome of a probe that did not return an account: failing (the broker's refusal code) or offline (the
 	// broker could not be reached).
 	ConnectionSetHealth(ctx context.Context, arg ConnectionSetHealthParams) error
+	// The scopes of the default slot's credential, as the broker returned them: NULL when they aren't known (a pasted
+	// token), empty when the service granted none. An answer can be stored after the report of a newer credential: only
+	// a later run of the broker, or a higher revision in the same one, replaces the stored scopes. Run 0 or revision 0 can't
+	// be ordered and changes nothing.
+	ConnectionSetScopes(ctx context.Context, arg ConnectionSetScopesParams) error
 	ConnectionSetStatus(ctx context.Context, status string, now time.Time, workspaceID string, iD string) error
 	// Per connection (every one, or @connection_id's alone): its sources by state, the latest batch any of them
 	// delivered, since when one has failed and why, and its watches, active and paused (paused by policy counted apart:

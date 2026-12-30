@@ -242,12 +242,8 @@ func (m *Manager) completeMCP(ctx context.Context, p pendingAuth, code string) (
 		return state.Committed{}, refusal(grant.RefusalUpstreamError, "token answer")
 	}
 	defer clear(secret)
-	scopes := is.scopes
-	if scopes == nil {
-		scopes = p.scopes
-	}
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: p.con, Slot: p.slot, Kind: store.KindOAuth2,
-		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source, Destination: m.c.State.Destination(p.rec),
+		Secret: secret, ExpiresAt: is.expires, Scopes: is.grantedOr(p.scopes), Source: p.source, Destination: m.c.State.Destination(p.rec),
 		AccountChecked: len(who.pointers) > 0, Generation: p.generation})
 	if err != nil {
 		return state.Committed{}, refusal(grantCode(err), "")

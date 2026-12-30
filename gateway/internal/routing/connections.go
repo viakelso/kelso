@@ -119,7 +119,8 @@ func ConnectionOf(r store.Connection, g *store.BrokerGroup) catalog.Connection {
 			ref.Ceiling = &core.CeilingFacts{Files: *ceiling.Files, MaxFileBytes: ceiling.MaxFileBytes, Ops: ceiling.Ops}
 		}
 	}
-	c := catalog.Connection{Ref: ref, Major: int(r.ConnectorMajor), Status: r.Status, Config: ConfigOf(r.Config)}
+	c := catalog.Connection{Ref: ref, Major: int(r.ConnectorMajor), Status: r.Status, Config: ConfigOf(r.Config),
+		Scopes: r.CredentialScopes}
 	if r.AccountID != nil {
 		c.AccountID = *r.AccountID
 	}

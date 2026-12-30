@@ -187,6 +187,10 @@ message Hello {
   // 0 = the broker destroys no credential on the gateway's order, which is every broker that isn't a pool's. 1 = its
   // stores number their sign-ins and take CredentialAction "destroy" (37 Destroying a credential).
   uint32 destroy_protocol = 12;
+  // A random id the broker makes when it starts, the same in the Hello of each of its tunnels. It orders what depends on
+  // the broker's store, which can come back from a backup only with a new start (CredentialResult.revision). Empty: a
+  // broker from before this field.
+  string run = 13;
 }
 
 message ManifestRef {
@@ -403,7 +407,7 @@ message CredentialAction {
 message CredentialResult {
   string account_id = 1; // from the identity probe; the pinned account
   string account_label = 2; // display only; never compared
-  repeated string scopes = 3; // scopes granted
+  repeated string scopes = 3; // scopes granted; empty: not known, unless no_scopes is set
   int64 expires_at_unix = 4; // access token expiry, 0 if none
   string authorize_url = 5; // oauth.begin: where the user consents (carries state and code_challenge)
   string state = 6; // oauth.begin: the state the broker created
@@ -418,6 +422,12 @@ message CredentialResult {
   // With Hello.destroy_protocol 1, the sign-in's number: the one oauth.begin gave, the one now stored (oauth.complete,
   // check), or the one destroyed up to. Otherwise 0.
   uint64 generation = 11;
+  bool no_scopes = 12; // the service answered that it granted no scope
+  // Orders the credentials the broker stores: a later one, of any slot, has a higher revision, also after the slot was
+  // emptied and filled again. A broker restored from a backup counts on from the backup's, so the gateway compares
+  // revisions within one run of the broker (Hello.run) and lets a later run's replace an earlier one's: an answer or a
+  // state report that comes late changes nothing. 0: not said, and scopes and no_scopes then replace nothing.
+  int64 revision = 13;
 }
 
 message ExecResult {
@@ -597,6 +607,10 @@ message CredentialSlotState {
   string kind = 3; // "token" (pasted), "oauth2" (a sign-in, renewed by the broker), "app" (an OAuth app's client)
   int64 expires_at_unix = 4; // when the stored access token expires; 0 if it doesn't
   int64 stored_at_unix = 5; // when this version was stored: put, sign-in or renewal
+  // As CredentialResult.scopes and no_scopes, for the stored version: a renewal can come back with fewer scopes.
+  repeated string scopes = 6;
+  bool no_scopes = 7;
+  int64 revision = 8; // as CredentialResult.revision
 }
 
 // ConnectionLock is a connection's lock as the broker reports it (27 Locks, ADR-0039).

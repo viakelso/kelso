@@ -80,9 +80,9 @@ type Locators interface {
 
 // StateSink is told what a broker reports about its local state: every StateReport (object digests and change
 // outcomes, including connections the local operator created) after its session's Hello (routing updates the
-// connection records). What they return is left to do at the broker, which the session does (records.go).
+// connection records). run is the broker's, as core.ExecResult.Run. What they return is left to do at the broker, which the session does (records.go).
 type StateSink interface {
-	BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, r *brokerv1.StateReport) (core.RecordFollowUp, error)
+	BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, run int64, r *brokerv1.StateReport) (core.RecordFollowUp, error)
 	// BrokerRecord records the encoded record a broker answered with when it was asked for connection con's.
 	BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, object []byte) (core.RecordFollowUp, error)
 	// Disabling returns the proposal that disables con at the broker, one of RecordFollowUp.Disable, or nil when nothing is
@@ -454,7 +454,7 @@ func (h *Hub) Execute(ctx context.Context, req core.ExecRequest) (core.ExecResul
 	}
 	res, err := s.execute(ctx, req)
 	if err == nil {
-		res.Manifests = maps.Clone(s.manifests)
+		res.Manifests, res.Run = maps.Clone(s.manifests), s.run
 	}
 	return res, err
 }

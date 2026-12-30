@@ -698,6 +698,9 @@
           "path": "/graphql"
         }
       ],
+      "scopes": [
+        "write"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -734,6 +737,9 @@
           "method": "POST",
           "path": "/graphql"
         }
+      ],
+      "scopes": [
+        "write"
       ],
       "version": 1,
       "wire": "multi"
@@ -783,6 +789,9 @@
           "path": "/graphql"
         }
       ],
+      "scopes": [
+        "write"
+      ],
       "version": 1,
       "wire": "multi"
     },
@@ -820,6 +829,9 @@
           "method": "POST",
           "path": "/graphql"
         }
+      ],
+      "scopes": [
+        "write"
       ],
       "version": 1,
       "wire": "multi"
@@ -859,6 +871,9 @@
           "path": "/graphql"
         }
       ],
+      "scopes": [
+        "write"
+      ],
       "version": 1,
       "wire": "multi"
     },
@@ -896,6 +911,9 @@
           "path": "/graphql"
         }
       ],
+      "scopes": [
+        "write"
+      ],
       "version": 1,
       "wire": "multi"
     },
@@ -923,6 +941,9 @@
           "method": "POST",
           "path": "/graphql"
         }
+      ],
+      "scopes": [
+        "write"
       ],
       "version": 1,
       "wire": "multi"
@@ -1054,6 +1075,9 @@
           "query": "signed",
           "upload": true
         }
+      ],
+      "scopes": [
+        "write"
       ],
       "transfer": "upload",
       "version": 1,
@@ -1239,7 +1263,7 @@
     }
   },
   "title": "Linear",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "watches": {
     "linear.comment.created": {
       "cadence": {

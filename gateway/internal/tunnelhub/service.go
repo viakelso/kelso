@@ -296,6 +296,33 @@ func (h *Hub) brokerRow(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 	return row, err
 }
 
+// The runs of a broker the gateway remembers: the newest keepRuns, and an older one until its tunnels have been silent
+// for runSilence, which is many heartbeats.
+const (
+	keepRuns   = 100
+	runSilence = time.Hour
+)
+
+// brokerRun is the number of the run that names itself id (Hello.run): the one it got at its first tunnel, else the next.
+// 0 for a broker that names none. The transaction holds the lock on the broker's row (BrokerHello).
+func brokerRun(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, id string, now time.Time) (int64, error) {
+	if id == "" {
+		return 0, nil
+	}
+	known, err := q.BrokerRunKnown(ctx, now, string(wsp), string(brk), id)
+	if err != nil {
+		return 0, err
+	}
+	if len(known) > 0 {
+		return known[0], nil
+	}
+	run, err := q.BrokerRunNew(ctx, string(wsp), string(brk), id, now)
+	if err != nil {
+		return 0, err
+	}
+	return run, q.BrokerRunsPrune(ctx, string(wsp), string(brk), keepRuns, now.Add(-runSilence))
+}
+
 // Connect runs one tunnel session.
 func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
 	h := s.h
@@ -332,10 +359,15 @@ func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
 	if mode != "gateway-sealed" {
 		mode = "local"
 	}
-	if err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-		return q.BrokerHello(ctx, store.BrokerHelloParams{WorkspaceID: string(wsp), ID: string(brk),
+	var run int64
+	if err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
+		if err := q.BrokerHello(ctx, store.BrokerHelloParams{WorkspaceID: string(wsp), ID: string(brk),
 			Version: trim(hello.GetVersion(), 64), StateDigest: hello.GetStateDigest(), Manifests: manifests,
-			StoreMode: mode, Now: now})
+			StoreMode: mode, Now: now}); err != nil {
+			return err
+		}
+		run, err = brokerRun(ctx, q, wsp, brk, trim(hello.GetRun(), 64), now)
+		return err
 	}); err != nil {
 		return connect.NewError(connect.CodeUnavailable, errors.New("store unavailable"))
 	}
@@ -353,6 +385,7 @@ func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
 		return err
 	}
 	ss := newSession(h, p, row.GroupID, hello)
+	ss.run = run
 	defer func() {
 		ss.close()
 		h.remove(ss)
@@ -493,10 +526,13 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 			ss.setManagement(fr.State.GetManagementMode(), fr.State.GetLocks(), fr.State.GetCredentials())
 			now := h.cfg.Clock.Now()
 			_ = h.cfg.Tx(ctx, ss.wsp, func(q *store.Queries) error {
-				return q.BrokerStateDigest(ctx, fr.State.GetStateDigest(), now, string(ss.wsp), string(ss.brk))
+				if err := q.BrokerStateDigest(ctx, fr.State.GetStateDigest(), now, string(ss.wsp), string(ss.brk)); err != nil {
+					return err
+				}
+				return q.BrokerRunSeen(ctx, now, string(ss.wsp), string(ss.brk), ss.run)
 			})
 			if h.cfg.State != nil {
-				todo, err := h.cfg.State.BrokerState(ctx, ss.wsp, ss.brk, fr.State)
+				todo, err := h.cfg.State.BrokerState(ctx, ss.wsp, ss.brk, ss.run, fr.State)
 				if err != nil {
 					h.cfg.Log.WarnContext(ctx, "broker state report", "workspace", string(ss.wsp), "broker", string(ss.brk), "err", err)
 				}
@@ -507,8 +543,12 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 		case *brokerv1.BrokerFrame_RecordAnswer:
 			ss.onRecord(ctx, fr.RecordAnswer)
 		case *brokerv1.BrokerFrame_Health:
+			now := h.cfg.Clock.Now()
 			_ = h.cfg.Tx(ctx, ss.wsp, func(q *store.Queries) error {
-				return q.BrokerSeen(ctx, h.cfg.Clock.Now(), string(ss.wsp), string(ss.brk))
+				if err := q.BrokerSeen(ctx, now, string(ss.wsp), string(ss.brk)); err != nil {
+					return err
+				}
+				return q.BrokerRunSeen(ctx, now, string(ss.wsp), string(ss.brk), ss.run)
 			})
 			if a := fr.Health.GetAlerts(); len(a) > 0 {
 				h.cfg.Log.WarnContext(ctx, "broker alerts", "workspace", string(ss.wsp), "broker", string(ss.brk), "alerts", trimAll(a))

@@ -71,6 +71,7 @@ type execution struct {
 	receipt []byte // SHA-256 of the signed receipt; nil when none came back
 	status  string // ok | refused | failed | unknown
 	refusal string // the broker's refusal code
+	run     int64  // core.ExecResult.Run of the answer
 }
 
 // fields adds the execution to an audit entry, as the call pipeline records one.
@@ -123,6 +124,7 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 		return nil, ex, err
 	}
 	r := res.Result
+	ex.run = res.Run
 	if rc := r.GetReceipt(); len(rc) > 0 {
 		h := sha256.Sum256(rc)
 		ex.receipt = h[:]
@@ -204,8 +206,8 @@ func metadata(slot string, r *brokerv1.CredentialResult) gen.CredentialMetadata 
 	if s := r.GetClientId(); s != "" {
 		out.ClientId = ptr(s)
 	}
-	if len(r.GetScopes()) > 0 {
-		out.Scopes = ptr(r.GetScopes())
+	if s := brokerlocal.ScopesOf(r.GetScopes(), r.GetNoScopes()); s != nil {
+		out.Scopes = ptr(s)
 	}
 	if e := r.GetExpiresAtUnix(); e > 0 {
 		out.ExpiresAt = ptr(time.Unix(e, 0).UTC())
@@ -326,7 +328,7 @@ func (a *Admin) PutConnectionCredential(ctx context.Context, req gen.PutConnecti
 		a.recordAppClient(ctx, c.ID, r.GetClientId())
 	} else {
 		a.recordAccount(ctx, p.ID, c.ID, c.RecordDigest, r)
-		a.recordCredential(ctx, c.ID, body.Slot, credentialPasted, r)
+		a.recordCredential(ctx, c.ID, body.Slot, credentialPasted, ex.run, r)
 	}
 	return gen.PutConnectionCredential200JSONResponse(metadata(body.Slot, r)), nil
 }
@@ -398,8 +400,8 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 	defer a.endCheck(c.ID)
 	b, err := a.holder(ctx, c)
 	var r *brokerv1.CredentialResult
+	var ex execution
 	if err == nil {
-		var ex execution
 		// A broker that is connected but doesn't answer (stopped, overloaded) must not keep the page waiting for the
 		// whole credential timeout: the probe changes nothing, so after CheckTimeout its outcome is "offline".
 		pctx, cancel := context.WithTimeout(ctx, a.checkTimeout())
@@ -455,7 +457,7 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 	switch {
 	case err == nil && r.GetAccountId() != "":
 		a.recordAccount(ctx, p.ID, c.ID, c.RecordDigest, r)
-		a.recordCredential(ctx, c.ID, slot, "", r)
+		a.recordCredential(ctx, c.ID, slot, "", ex.run, r)
 	case err == nil:
 		a.recordHealth(ctx, c.ID, "ok", "")
 	case errors.As(err, &ke) && ke.Code == problem.BrokerRefused && ke.Refusal != "":
@@ -954,8 +956,8 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 		return nil, err
 	}
 	a.recordAccount(ctx, f.who.id, f.con, before.RecordDigest, r)
-	a.recordCredential(ctx, f.con, f.slot, credentialOAuth, r)
-	if missingScopes(f.scopes, r.GetScopes()) {
+	a.recordCredential(ctx, f.con, f.slot, credentialOAuth, ex.run, r)
+	if missingScopes(f.scopes, brokerlocal.ScopesOf(r.GetScopes(), r.GetNoScopes())) {
 		done(httpapi.OAuthConnected, httpapi.ReasonScopesMissing)
 		return httpapi.OAuthDone(con, httpapi.OAuthConnected, httpapi.ReasonScopesMissing), nil
 	}
@@ -991,10 +993,9 @@ var identityScopes = []string{"openid", "email", "profile"}
 
 // missingScopes reports whether the service granted fewer scopes than the sign-in asked for: some requested scope
 // (each entry split on spaces and commas, as the broker splits a token answer's) is absent from what the broker
-// stored. Nothing is missing when either list is empty (a flow this instance didn't begin, or a token answer
-// without its scopes, which the broker records as the requested ones).
+// stored. Nothing is missing when requested is empty (a flow this instance didn't begin) or granted is nil (not known).
 func missingScopes(requested, granted []string) bool {
-	if len(requested) == 0 || len(granted) == 0 {
+	if len(requested) == 0 || granted == nil {
 		return false
 	}
 	split := func(list []string) map[string]bool {

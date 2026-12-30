@@ -76,6 +76,7 @@ func destinationChanged() *ChangeError {
 type Committed struct {
 	Account    Account
 	Version    uint32
+	Revision   int64 // store.CredentialMeta.Revision
 	Scopes     []string
 	Expires    time.Time
 	ClientID   string
@@ -220,7 +221,7 @@ func versionConflict() *ChangeError {
 func (s *State) store(ctx context.Context, rec brokerlocal.ConnectionRecord, c Commit, acct Account) (Committed, error) {
 	expect := *c.Expect
 	var record []byte
-	err := s.st.SealAndPut(ctx, store.Credential{Connection: rec.ID, Slot: c.Slot, Kind: c.Kind, Secret: store.NewSecret(c.Secret),
+	revision, err := s.st.SealAndPut(ctx, store.Credential{Connection: rec.ID, Slot: c.Slot, Kind: c.Kind, Secret: store.NewSecret(c.Secret),
 		ExpiresAt: c.ExpiresAt, Scopes: c.Scopes, ClientID: c.ClientID, Local: c.Source == SourceLocal,
 		Servers: rec.Servers(c.Slot, s.files(rec)), Generation: c.Generation}, expect, func(tx *store.Tx, put func() error) error {
 		cur, ok, err := tx.Record(rec.ID)
@@ -299,7 +300,7 @@ func (s *State) store(ctx context.Context, rec brokerlocal.ConnectionRecord, c C
 	}
 	s.maintain()
 	s.destroyRetired(ctx) // the credential this one replaced
-	return Committed{Account: acct, Version: expect + 1, Scopes: slices.Clone(c.Scopes), Expires: c.ExpiresAt,
+	return Committed{Account: acct, Version: expect + 1, Revision: revision, Scopes: slices.Clone(c.Scopes), Expires: c.ExpiresAt,
 		ClientID: c.ClientID, Record: record, Generation: c.Generation}, nil
 }
 
@@ -424,8 +425,8 @@ func slotOf(slot string) string {
 // result builds a CredentialResult (metadata only) with the app client id when the connection has one.
 func (s *State) result(con string, c Committed) *brokerv1.CredentialResult {
 	r := &brokerv1.CredentialResult{AccountId: c.Account.ID, AccountLabel: c.Account.Label, AccountKind: c.Account.Kind,
-		AccountContext: c.Account.Context, AccountAdmin: c.Account.Admin, Scopes: c.Scopes,
-		ClientId: c.ClientID, Generation: c.Generation}
+		AccountContext: c.Account.Context, AccountAdmin: c.Account.Admin, Scopes: c.Scopes, NoScopes: brokerlocal.NoScopes(c.Scopes),
+		ClientId: c.ClientID, Revision: c.Revision, Generation: c.Generation}
 	if !c.Expires.IsZero() {
 		r.ExpiresAtUnix = c.Expires.Unix()
 	}
@@ -504,8 +505,8 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 		if _, err := s.prober.Probe(ctx, req); err != nil {
 			return Committed{}, probeRefusal(err)
 		}
-		return Committed{Version: cred.Version, Scopes: cred.Scopes, Expires: cred.ExpiresAt, ClientID: cred.ClientID,
-			Generation: cred.Generation}, nil
+		return Committed{Version: cred.Version, Revision: cred.Revision, Scopes: cred.Scopes, Expires: cred.ExpiresAt,
+			ClientID: cred.ClientID, Generation: cred.Generation}, nil
 	}
 	acct, err := s.prober.Probe(ctx, req)
 	if err != nil {
@@ -528,6 +529,6 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 	case now.Account != rec.Account && now.Account != acct.ID:
 		return Committed{}, refuse(grant.RefusalRequestMismatch, "the connection's account changed meanwhile: check again")
 	}
-	return Committed{Account: acct, Version: cred.Version, Scopes: cred.Scopes, Expires: cred.ExpiresAt,
+	return Committed{Account: acct, Version: cred.Version, Revision: cred.Revision, Scopes: cred.Scopes, Expires: cred.ExpiresAt,
 		ClientID: cred.ClientID, Generation: cred.Generation}, nil
 }

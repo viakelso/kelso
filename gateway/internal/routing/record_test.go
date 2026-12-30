@@ -51,7 +51,7 @@ func holds(con string, obj []byte) *brokerv1.StateReport {
 
 func (w *recordWorld) report(r *brokerv1.StateReport) core.RecordFollowUp {
 	w.t.Helper()
-	todo, err := w.st.BrokerState(w.ctx, w.wsp, w.brk, r)
+	todo, err := w.st.BrokerState(w.ctx, w.wsp, w.brk, 1, r)
 	if err != nil {
 		w.t.Fatal(err)
 	}

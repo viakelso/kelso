@@ -414,6 +414,9 @@
           "path": "/projects/{project}/issues"
         }
       ],
+      "scopes": [
+        "api"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -453,6 +456,9 @@
           "path": "/projects/{project}/issues/{iid}"
         }
       ],
+      "scopes": [
+        "api"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -491,6 +497,9 @@
           "method": "PUT",
           "path": "/projects/{project}/issues/{iid}"
         }
+      ],
+      "scopes": [
+        "api"
       ],
       "version": 1,
       "wire": "single"
@@ -541,6 +550,9 @@
           "path": "/projects/{project}/issues/{iid}"
         }
       ],
+      "scopes": [
+        "api"
+      ],
       "version": 1,
       "wire": "multi"
     },
@@ -583,6 +595,9 @@
           "path": "/projects/{project}/issues/{iid}"
         }
       ],
+      "scopes": [
+        "api"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -622,6 +637,9 @@
           "path": "/projects/{project}/issues/{iid}"
         }
       ],
+      "scopes": [
+        "api"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -647,6 +665,9 @@
           "method": "POST",
           "path": "/projects/{project}/issues/{iid}/award_emoji"
         }
+      ],
+      "scopes": [
+        "api"
       ],
       "version": 1,
       "wire": "single"
@@ -721,6 +742,9 @@
           "method": "POST",
           "path": "/projects/{project}/issues/{iid}/notes"
         }
+      ],
+      "scopes": [
+        "api"
       ],
       "version": 1,
       "wire": "single"
@@ -858,6 +882,9 @@
           "path": "/projects/{project}/merge_requests/{iid}"
         }
       ],
+      "scopes": [
+        "api"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -900,6 +927,9 @@
           "method": "PUT",
           "path": "/projects/{project}/merge_requests/{iid}"
         }
+      ],
+      "scopes": [
+        "api"
       ],
       "version": 1,
       "wire": "single"
@@ -947,6 +977,9 @@
           "path": "/projects/{project}/merge_requests/{iid}"
         }
       ],
+      "scopes": [
+        "api"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -990,6 +1023,9 @@
           "path": "/projects/{project}/merge_requests/{iid}"
         }
       ],
+      "scopes": [
+        "api"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -1015,6 +1051,9 @@
           "method": "POST",
           "path": "/projects/{project}/merge_requests/{iid}/award_emoji"
         }
+      ],
+      "scopes": [
+        "api"
       ],
       "version": 1,
       "wire": "single"
@@ -1089,6 +1128,9 @@
           "method": "POST",
           "path": "/projects/{project}/merge_requests/{iid}/notes"
         }
+      ],
+      "scopes": [
+        "api"
       ],
       "version": 1,
       "wire": "single"
@@ -1183,6 +1225,9 @@
           "path": "/projects/{project}/merge_requests/{iid}/approve"
         }
       ],
+      "scopes": [
+        "api"
+      ],
       "version": 1,
       "wire": "multi"
     },
@@ -1207,6 +1252,9 @@
           "method": "POST",
           "path": "/projects/{project}/merge_requests/{iid}/unapprove"
         }
+      ],
+      "scopes": [
+        "api"
       ],
       "version": 1,
       "wire": "multi"
@@ -1234,6 +1282,9 @@
           "method": "PUT",
           "path": "/projects/{project}/merge_requests/{iid}/merge"
         }
+      ],
+      "scopes": [
+        "api"
       ],
       "typed_only": true,
       "version": 1,
@@ -1305,6 +1356,9 @@
           "method": "POST",
           "path": "/todos/{todo}/mark_as_done"
         }
+      ],
+      "scopes": [
+        "api"
       ],
       "version": 1,
       "wire": "single"
@@ -1670,6 +1724,9 @@
           "path": "/projects/{project}/merge_requests/{iid}/notes"
         }
       ],
+      "scopes": [
+        "api"
+      ],
       "transfer": "upload",
       "version": 1,
       "wire": "multi"
@@ -1704,6 +1761,9 @@
           "path": "/projects/{project}/repository/commits",
           "upload": true
         }
+      ],
+      "scopes": [
+        "api"
       ],
       "transfer": "upload",
       "version": 1,
@@ -2145,7 +2205,7 @@
     ]
   },
   "title": "GitLab",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "watches": {
     "gitlab.issue.changed": {
       "cadence": {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/routing"
@@ -147,7 +149,7 @@ func TestLocallyCreatedConnectionsBecomeAdoptable(t *testing.T) {
 	brk := w.broker()
 	con := ids.New(ids.PrefixConnection)
 	st := routing.NewState(w.st.WithWorkspace, nil)
-	_, err := st.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+	_, err := st.BrokerState(w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 		Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: con, Object: record(t, con),
 		Label: "work-github", Preset: "github-readonly"}}})
 	if err != nil {
@@ -158,14 +160,14 @@ func TestLocallyCreatedConnectionsBecomeAdoptable(t *testing.T) {
 		t.Fatalf("%+v %v", c, err)
 	}
 	// Reported again: nothing changes.
-	if _, err := st.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+	if _, err := st.BrokerState(w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 		Status: "applied_locally", Id: con, Object: record(t, con), Label: "other"}}}); err != nil {
 		t.Fatal(err)
 	}
 	// Another broker can't claim the record.
 	other := w.broker()
 	digest := make([]byte, 32)
-	if _, err := st.BrokerState(w.ctx, w.wsp, other, &brokerv1.StateReport{Objects: []*brokerv1.ObjectDigest{{
+	if _, err := st.BrokerState(w.ctx, w.wsp, other, 1, &brokerv1.StateReport{Objects: []*brokerv1.ObjectDigest{{
 		Kind: "connection", Id: con, Sha256: digest}}}); err == nil {
 		t.Fatal("a second broker claimed the record")
 	}
@@ -181,7 +183,7 @@ func TestAccountLabelOfALocalCredential(t *testing.T) {
 	st := routing.NewState(w.st.WithWorkspace, nil)
 	report := func(status, account, label string) {
 		t.Helper()
-		if _, err := st.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+		if _, err := st.BrokerState(w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 			Status: status, Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con, Object: recordOf(t, con, account),
 			Label: "gh-local", AccountLabel: label}}}); err != nil {
 			t.Fatal(err)
@@ -244,6 +246,137 @@ func TestAccountLabelOfALocalCredential(t *testing.T) {
 	}
 }
 
+// TestScopesFollowTheNewestCredential: the scopes come with answers to the gateway and with the broker's reports, which
+// also tell of renewals and of credentials set on its host. Whichever is stored last, the newest credential's stay: an old
+// read-only grant would go on hiding the writes of the one that replaced it, an old wide one offer what fails.
+func TestScopesFollowTheNewestCredential(t *testing.T) {
+	w := newWorld(t)
+	brk := w.broker()
+	con := ids.New(ids.PrefixConnection)
+	st := routing.NewState(w.st.WithWorkspace, nil)
+	run := int64(1)
+	report := func(from core.BrokerID, r *brokerv1.StateReport) {
+		t.Helper()
+		if _, err := st.BrokerState(w.ctx, w.wsp, from, run, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slot := func(name string, revision int64, scopes []string) *brokerv1.StateReport {
+		return &brokerv1.StateReport{Credentials: []*brokerv1.CredentialSlotState{{ConnectionId: con, Slot: name,
+			Kind: "oauth2", Scopes: scopes, NoScopes: brokerlocal.NoScopes(scopes), Revision: revision}}}
+	}
+	answer := func(revision int64, scopes []string) {
+		t.Helper()
+		w.q(func(q *store.Queries) error {
+			return q.ConnectionSetScopes(w.ctx, store.ConnectionSetScopesParams{Scopes: scopes, Run: run, Revision: revision,
+				Now: time.Now(), WorkspaceID: string(w.wsp), ID: con})
+		})
+	}
+	expect := func(step string, want []string) {
+		t.Helper()
+		c, err := routing.NewConnections(w.st.WithWorkspace).Get(w.ctx, w.wsp, con)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (c.Scopes == nil) != (want == nil) || !slices.Equal(c.Scopes, want) {
+			t.Fatalf("%s: %#v, want %#v", step, c.Scopes, want)
+		}
+	}
+	read, write, none := []string{"read"}, []string{"read", "write"}, []string{}
+	first := slot("default", 10, read)
+	first.Changes = []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con,
+		Object: recordOf(t, con, "T1:U1"), Label: "slack-local"}}
+	report(brk, first)
+	expect("the report that brings the connection", read)
+
+	answer(11, write)
+	expect("a new sign-in", write)
+	report(brk, slot("default", 10, read))
+	expect("a report from before it", write)
+	report(brk, slot("default", 11, write))
+	expect("its own report", write)
+
+	report(brk, slot("default", 12, none))
+	expect("a renewal with none", none)
+	answer(11, write)
+	expect("the sign-in's answer, late", none)
+
+	report(brk, slot("default", 13, read))
+	expect("a renewal", read)
+	report(brk, slot("default", 0, nil))
+	expect("a report that says nothing of them", read)
+	answer(0, nil)
+	expect("an answer that says nothing of them", read)
+	report(brk, slot("mcp", 14, write))
+	expect("another slot", read)
+	report(w.broker(), slot("default", 15, write))
+	expect("another broker", read)
+
+	report(brk, slot("default", 16, nil))
+	expect("a token pasted on the broker's host", nil)
+	report(brk, slot("default", 13, read))
+	expect("a report from before it", nil)
+
+	// The broker was restored from a backup: it started again, and its revisions begin where the backup ended.
+	run = 2
+	report(brk, slot("default", 0, nil))
+	expect("a later run that says nothing of them", nil)
+	report(brk, slot("default", 11, write))
+	expect("the restored credential, reported", write)
+	answer(12, read)
+	expect("a sign-in after the restore", read)
+	run = 1
+	answer(17, write)
+	expect("a late answer of the run before", read)
+	report(brk, slot("default", 18, write))
+	expect("a late report of the run before", read)
+	run = 2
+	report(brk, slot("default", 11, write))
+	expect("a late report of this run", read)
+	run = 3
+	answer(12, write)
+	expect("the check of a credential restored again, under the same revision", write)
+	run = 0
+	report(brk, slot("default", 19, read))
+	expect("a broker that names no run", write)
+	run = 4
+	report(brk, &brokerv1.StateReport{})
+	expect("a report without the slot", write)
+}
+
+// TestReconnectsLeaveAConnectionAlone: every tunnel reports all the broker's credentials; what it says again isn't a
+// change of the connection.
+func TestReconnectsLeaveAConnectionAlone(t *testing.T) {
+	w := newWorld(t)
+	brk := w.broker()
+	con := ids.New(ids.PrefixConnection)
+	clock := fakes.NewClock(time.Unix(1_900_000_000, 0))
+	st := routing.NewState(w.st.WithWorkspace, clock)
+	r := &brokerv1.StateReport{Credentials: []*brokerv1.CredentialSlotState{{ConnectionId: con, Slot: "default",
+		Kind: "oauth2", Scopes: []string{"read"}, Revision: 7}}, Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally",
+		Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con, Object: recordOf(t, con, "T1:U1"), Label: "slack-local"}}}
+	updated := func(run int64) (at time.Time) {
+		t.Helper()
+		if _, err := st.BrokerState(w.ctx, w.wsp, brk, run, r); err != nil {
+			t.Fatal(err)
+		}
+		w.q(func(q *store.Queries) error {
+			rows, err := q.ConnectionGet(w.ctx, string(w.wsp), con)
+			if err == nil && len(rows) == 1 {
+				at = rows[0].UpdatedAt
+			}
+			return err
+		})
+		return at
+	}
+	first := updated(1)
+	r.Changes = nil
+	clock.Advance(time.Hour)
+	if again := updated(2); first.IsZero() || !again.Equal(first) {
+		t.Fatalf("changed at %s, then at %s", first, again)
+	}
+}
+
 // TestAccountKindOfALocalCredential: the kind and the context come with the label (06 Identity probe): an
 // unknown kind is not stored, an outcome without them keeps the stored ones, a new account drops them, and a person
 // never becomes a bot by a report.
@@ -256,7 +389,7 @@ func TestAccountKindOfALocalCredential(t *testing.T) {
 	report := func(account, label, kind, context string) {
 		t.Helper()
 		defer func() { status = "applied" }()
-		if _, err := st.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+		if _, err := st.BrokerState(w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 			Status: status, Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con, Object: recordOf(t, con, account),
 			Label: "slack-local", AccountLabel: label, AccountKind: kind, AccountContext: context}}}); err != nil {
 			t.Fatal(err)
@@ -323,7 +456,7 @@ func TestAccountAdminOfALocalCredential(t *testing.T) {
 	report := func(account, label string, admin bool) {
 		t.Helper()
 		defer func() { status = "applied" }()
-		if _, err := st.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+		if _, err := st.BrokerState(w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 			Status: status, Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con, Object: recordOf(t, con, account),
 			Label: "mm-local", AccountLabel: label, AccountKind: "person", AccountAdmin: admin}}}); err != nil {
 			t.Fatal(err)
@@ -433,7 +566,7 @@ func TestAppliedKeepsWhatTheBrokerHolds(t *testing.T) {
 			base := get()
 			state := routing.NewState(w.st.WithWorkspace, nil)
 			for _, obj := range c.reported {
-				if _, err := state.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Objects: []*brokerv1.ObjectDigest{
+				if _, err := state.BrokerState(w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Objects: []*brokerv1.ObjectDigest{
 					{Kind: "connection", Id: con, Sha256: digest(obj)}}}); err != nil {
 					t.Fatal(err)
 				}
@@ -461,7 +594,7 @@ func TestAReportsDigestIsItsLastWord(t *testing.T) {
 	w := newWorld(t)
 	brk, con := w.broker(), ids.New(ids.PrefixConnection)
 	now := sha256.Sum256([]byte("the record a later change left"))
-	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{
+	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{
 		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: con, Sha256: now[:]}},
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Id: con, Object: record(t, con), Label: "mail"}}}); err != nil {
 		t.Fatal(err)

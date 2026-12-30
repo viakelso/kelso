@@ -178,6 +178,7 @@ type fakeBroker struct {
 	idKey   ed25519.PrivateKey
 	sealing *ecdh.PrivateKey
 	cert    []byte
+	run     string // Hello.run
 }
 
 func newBroker(t *testing.T) *fakeBroker {
@@ -365,7 +366,7 @@ func (w *world) sessionWith(b *fakeBroker, watchProtocol uint32) *connect.BidiSt
 	w.t.Cleanup(func() { _ = s.CloseRequest(); _ = s.CloseResponse() })
 	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
 		BrokerId: string(b.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, MaxInflight: 8,
-		WatchProtocol: watchProtocol, Manifests: []*brokerv1.ManifestRef{{Id: "github", Version: "1.4.0"}}}}}); err != nil {
+		WatchProtocol: watchProtocol, Run: b.run, Manifests: []*brokerv1.ManifestRef{{Id: "github", Version: "1.4.0"}}}}}); err != nil {
 		w.t.Fatal(err)
 	}
 	f, err := s.Receive()
@@ -511,7 +512,7 @@ func TestProposeWaitsForTheOutcome(t *testing.T) {
 // stateSink runs f for each state report.
 type stateSink func()
 
-func (f stateSink) BrokerState(context.Context, core.WorkspaceID, core.BrokerID, *brokerv1.StateReport) (core.RecordFollowUp, error) {
+func (f stateSink) BrokerState(context.Context, core.WorkspaceID, core.BrokerID, int64, *brokerv1.StateReport) (core.RecordFollowUp, error) {
 	f()
 	return core.RecordFollowUp{}, nil
 }

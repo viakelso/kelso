@@ -259,7 +259,7 @@ A reply draft needs `thread_ts` again when it is sent, since Slack doesn't retur
 
 | Code | What it means | What to do |
 | --- | --- | --- |
-| `actor_mismatch` | the op needs a person's token and the call named the bot, or the other way round | name `slack@me`, or leave the account out |
+| `actor_mismatch` | the op needs a person's token and the call named the bot, or the other way round; or the sign-in lacks the scope the message names (a read-only sign-in and a write) | name `slack@me`, or leave the account out; for a scope, sign in again with one that has it |
 | `person_token_shared` | a shared connection holds a person's token | make it the person's own connection, use a bot, or allow the workspace setting |
 | `account_mismatch` | the MCP sign-in was another Slack user or workspace than the connection's | sign in as the connection's account |
 | `account_probe_failed` (MCP sign-in) | the connection has no account yet, is a bot's, or a token was pasted into the `mcp` slot | connect your own account first, then sign in |

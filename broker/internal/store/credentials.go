@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/pkg/aead"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant/dcbor"
 	"viakelso.com/kelso/pkg/keywrap"
 )
@@ -34,7 +35,7 @@ type Credential struct {
 	Version    uint32 // 1 for the first version; set by the store
 	Secret     Secret
 	ExpiresAt  time.Time // zero if the secret doesn't expire
-	Scopes     []string  // scopes granted (OAuth), for display
+	Scopes     []string  // scopes granted (OAuth): nil when not known, empty when none (brokerlocal.ScopesOf)
 	ClientID   string    // slot "app": the OAuth client id (not secret)
 	Local      bool      // set by the local operator on the broker host, not over the tunnel
 	// Servers are the origins a pasted token or an app's secret was entered for (brokerlocal.ConnectionRecord.Servers).
@@ -42,13 +43,14 @@ type Credential struct {
 	Generation uint64 // a pool's store: the sign-in's number (NewGeneration), which a renewal keeps; else 0
 	// Fingerprint identifies this stored credential (CredentialMeta.Fingerprint); set by the store.
 	Fingerprint [32]byte
+	Revision    int64 // CredentialMeta.Revision; set by the store
 }
 
 // Meta returns the credential's metadata without the secret.
 func (c Credential) Meta() CredentialMeta {
 	return CredentialMeta{Connection: c.Connection, Slot: c.Slot, Kind: c.Kind, Version: c.Version,
 		ExpiresAt: c.ExpiresAt, Scopes: slices.Clone(c.Scopes), ClientID: c.ClientID, Local: c.Local,
-		Servers: slices.Clone(c.Servers), Generation: c.Generation, Fingerprint: c.Fingerprint}
+		Servers: slices.Clone(c.Servers), Generation: c.Generation, Fingerprint: c.Fingerprint, Revision: c.Revision}
 }
 
 // String never prints the secret.
@@ -75,6 +77,11 @@ type CredentialMeta struct {
 	// Fingerprint is SHA-256 of the stored ciphertext: it changes on every write (each seal draws a fresh nonce),
 	// even when Version repeats because the slot was deleted and set again. It reveals nothing of the secret.
 	Fingerprint [32]byte
+	// Revision orders the credentials of this store: a later one has a higher revision, also in the same millisecond, after
+	// a slot was deleted and set again, and after the clock went back. A store restored from a backup counts on from the
+	// backup's, so revisions compare only within one run of the broker: the gateway goes by the run first (Hello.run).
+	// 0 for a row stored without one.
+	Revision int64
 }
 
 // credRow is a stored credential version (dCBOR).
@@ -89,17 +96,19 @@ type credRow struct {
 	CT       []byte   `cbor:"ct"`
 	Exp      int64    `cbor:"exp"` // unix seconds, 0 if none
 	Scopes   []string `cbor:"scopes"`
+	NoScopes bool     `cbor:"no_scopes,omitempty"`
 	ClientID string   `cbor:"client_id"`
 	At       int64    `cbor:"at"` // unix ms
 	Local    bool     `cbor:"local,omitempty"`
 	Servers  []string `cbor:"servers,omitempty"`
 	Gen      uint64   `cbor:"gen,omitempty"` // only in a pool's store
+	Rev      int64    `cbor:"rev,omitempty"`
 }
 
 func (r credRow) meta() CredentialMeta {
 	m := CredentialMeta{Connection: r.Con, Slot: r.Slot, Kind: r.Kind, Version: r.Version,
-		Scopes: slices.Clone(r.Scopes), ClientID: r.ClientID, StoredAt: time.UnixMilli(r.At).UTC(), Local: r.Local,
-		Servers: slices.Clone(r.Servers), Generation: r.Gen, Fingerprint: sha256.Sum256(r.CT)}
+		Scopes: brokerlocal.ScopesOf(r.Scopes, r.NoScopes), ClientID: r.ClientID, StoredAt: time.UnixMilli(r.At).UTC(), Local: r.Local,
+		Servers: slices.Clone(r.Servers), Generation: r.Gen, Fingerprint: sha256.Sum256(r.CT), Revision: r.Rev}
 	if r.Exp != 0 {
 		m.ExpiresAt = time.Unix(r.Exp, 0).UTC()
 	}
@@ -112,6 +121,7 @@ type sealedPayload struct {
 	Secret   []byte   `cbor:"secret"`
 	Exp      int64    `cbor:"exp"`
 	Scopes   []string `cbor:"scopes"`
+	NoScopes bool     `cbor:"no_scopes,omitempty"`
 	ClientID string   `cbor:"client_id"`
 	Servers  []string `cbor:"servers,omitempty"`
 	Gen      uint64   `cbor:"gen,omitempty"`
@@ -124,6 +134,9 @@ type SealedCredential struct {
 
 // Version returns the version the credential was sealed as.
 func (sc *SealedCredential) Version() uint32 { return sc.row.Version }
+
+// Revision returns the credential's revision once Tx.PutCredential has stored it.
+func (sc *SealedCredential) Revision() int64 { return sc.row.Rev }
 
 func credKey(con, slot string) []byte { return []byte(con + "\x00" + slot) }
 
@@ -163,8 +176,8 @@ func (s *Store) Seal(ctx context.Context, c Credential, version uint32) (*Sealed
 	if !c.ExpiresAt.IsZero() {
 		exp = c.ExpiresAt.Unix()
 	}
-	pt, err := dcbor.Marshal(sealedPayload{Secret: c.SecretUnsent(), Exp: exp, Scopes: c.Scopes, ClientID: c.ClientID, Servers: c.Servers,
-		Gen: c.Generation})
+	pt, err := dcbor.Marshal(sealedPayload{Secret: c.SecretUnsent(), Exp: exp, Scopes: c.Scopes, NoScopes: brokerlocal.NoScopes(c.Scopes),
+		ClientID: c.ClientID, Servers: c.Servers, Gen: c.Generation})
 	if err != nil {
 		return nil, err
 	}
@@ -178,8 +191,8 @@ func (s *Store) Seal(ctx context.Context, c Credential, version uint32) (*Sealed
 		return nil, err
 	}
 	row := credRow{V: 1, Con: c.Connection, Slot: c.Slot, Kind: c.Kind, Version: version, KRef: kref,
-		WDEK: sealed.Wrapped.Ciphertext, CT: sealed.Ciphertext, Scopes: slices.Clone(c.Scopes), ClientID: c.ClientID,
-		Exp: exp, At: s.now().UnixMilli(), Local: c.Local, Servers: slices.Clone(c.Servers), Gen: c.Generation}
+		WDEK: sealed.Wrapped.Ciphertext, CT: sealed.Ciphertext, Scopes: slices.Clone(c.Scopes), NoScopes: brokerlocal.NoScopes(c.Scopes),
+		ClientID: c.ClientID, Exp: exp, At: s.now().UnixMilli(), Local: c.Local, Servers: slices.Clone(c.Servers), Gen: c.Generation}
 	return &SealedCredential{row: row}, nil
 }
 
@@ -243,11 +256,17 @@ func (t *Tx) PutCredential(sc *SealedCredential, expect uint32) error {
 	if err := t.admit(sc.row, prev); err != nil {
 		return err
 	}
+	creds := t.tx.Bucket(bucketCreds)
+	rev, err := creds.NextSequence()
+	if err != nil {
+		return err
+	}
+	sc.row.Rev = int64(rev) //nolint:gosec // G115: a count
 	b, err := dcbor.Marshal(sc.row)
 	if err != nil {
 		return err
 	}
-	return t.tx.Bucket(bucketCreds).Put(credKey(sc.row.Con, sc.row.Slot), b)
+	return creds.Put(credKey(sc.row.Con, sc.row.Slot), b)
 }
 
 // RecordServers writes servers to the row of a credential that was stored without any. It needs no decryption, so the row
@@ -340,8 +359,8 @@ func (s *Store) open(ctx context.Context, r credRow) (Credential, error) {
 		return Credential{}, fmt.Errorf("%w: credential payload", ErrCorrupt)
 	}
 	c := Credential{Connection: r.Con, Slot: r.Slot, Kind: r.Kind, Version: r.Version, Secret: NewSecret(p.Secret),
-		Scopes: p.Scopes, ClientID: p.ClientID, Local: r.Local, Servers: p.Servers, Generation: p.Gen,
-		Fingerprint: sha256.Sum256(r.CT)}
+		Scopes: brokerlocal.ScopesOf(p.Scopes, p.NoScopes), ClientID: p.ClientID, Local: r.Local, Servers: p.Servers, Generation: p.Gen,
+		Fingerprint: sha256.Sum256(r.CT), Revision: r.Rev}
 	if len(p.Servers) == 0 {
 		c.Servers = slices.Clone(r.Servers) // RecordServers
 	}
@@ -368,7 +387,7 @@ func (s *Store) CommitRenewed(ctx context.Context, c Credential, expect uint32, 
 }
 
 func (s *Store) commit(ctx context.Context, c Credential, expect uint32, of *[32]byte) (Credential, error) {
-	err := s.SealAndPut(ctx, c, expect, func(t *Tx, put func() error) error {
+	_, err := s.SealAndPut(ctx, c, expect, func(t *Tx, put func() error) error {
 		if of != nil {
 			if m, ok, err := t.CredentialMeta(c.Connection, c.Slot); err != nil {
 				return err
@@ -392,20 +411,24 @@ func (s *Store) commit(ctx context.Context, c Credential, expect uint32, of *[32
 }
 
 // SealAndPut seals c as the version after expect and runs fn in a transaction, where put stores it (PutCredential). When
-// a pool's store key is replaced meanwhile, both run again: a credential the service gave only once isn't lost to it.
-func (s *Store) SealAndPut(ctx context.Context, c Credential, expect uint32, fn func(t *Tx, put func() error) error) error {
+// a pool's store key is replaced meanwhile, both run again: a credential the service gave only once isn't lost to it. It returns the
+// stored credential's revision (CredentialMeta.Revision).
+func (s *Store) SealAndPut(ctx context.Context, c Credential, expect uint32, fn func(t *Tx, put func() error) error) (int64, error) {
 	recovered := false
 	for {
 		before, err := s.storeKey(ctx)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		sc, err := s.Seal(ctx, c, expect+1)
 		if err == nil {
 			err = s.Update(func(t *Tx) error { return fn(t, func() error { return t.PutCredential(sc, expect) }) })
 		}
-		if err == nil || !s.managed || ctx.Err() != nil {
-			return err
+		if err == nil {
+			return sc.Revision(), nil
+		}
+		if !s.managed || ctx.Err() != nil {
+			return 0, err
 		}
 		if errors.Is(err, keywrap.ErrNotFound) && !recovered {
 			if s.replaceLostKey(ctx) == nil {
@@ -414,7 +437,7 @@ func (s *Store) SealAndPut(ctx context.Context, c Credential, expect uint32, fn 
 			}
 		}
 		if now, kerr := s.storeKey(ctx); kerr != nil || now == before {
-			return err
+			return 0, err
 		}
 	}
 }
