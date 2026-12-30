@@ -1,10 +1,10 @@
 package httpapi
 
 import (
-	"context"
 	"net/http"
 	"time"
 
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 )
@@ -50,7 +50,9 @@ func (s *Server) auditRefusal(r *http.Request, p *core.Principal, err error) {
 		}
 	}
 	e := core.AuditEntry{Workspace: s.cfg.Workspace, Kind: kind, Event: EventRequestRefused, Time: s.now(), Fields: f}
-	if aerr := s.cfg.Refusals(context.WithoutCancel(r.Context()), e); aerr != nil {
-		s.cfg.Log.ErrorContext(r.Context(), "audit refusal", "err", aerr)
+	ctx, cancel := audit.Detached(r.Context())
+	defer cancel()
+	if aerr := s.cfg.Refusals(ctx, e); aerr != nil {
+		s.cfg.Log.ErrorContext(ctx, "audit refusal", "err", aerr)
 	}
 }

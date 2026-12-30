@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -325,8 +326,9 @@ func (s *Service) ClientRefused(ctx context.Context, p core.Principal, id core.A
 		f["approval"] = string(id) // a malformed id from the path isn't logged
 	}
 	e := core.AuditEntry{Workspace: p.Workspace, Kind: core.AuditApproval, Event: AuditClientRefused, Time: s.now(), Fields: f}
-	bg := context.WithoutCancel(ctx)
-	_ = s.tx(bg, p.Workspace, func(q *store.Queries) error { return s.cfg.Audit.Append(bg, q, e) })
+	ctx, cancel := audit.Detached(ctx)
+	defer cancel()
+	_ = s.tx(ctx, p.Workspace, func(q *store.Queries) error { return s.cfg.Audit.Append(ctx, q, e) })
 }
 
 func (s *Service) clientDecide(ctx context.Context, p core.Principal, id core.ApprovalID, compact string) (core.Approval, error) {

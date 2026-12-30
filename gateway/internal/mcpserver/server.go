@@ -18,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
@@ -671,8 +672,10 @@ func (s *Server) auditRefusal(r *http.Request, addr netip.Addr, p *core.Principa
 		}
 	}
 	e := core.AuditEntry{Workspace: s.cfg.Workspace, Kind: kind, Event: EventRequestRefused, Time: s.cfg.Clock.Now(), Fields: f}
-	if aerr := s.cfg.Refusals(context.WithoutCancel(r.Context()), e); aerr != nil {
-		s.cfg.Log.ErrorContext(r.Context(), "audit refusal", "err", aerr)
+	ctx, cancel := audit.Detached(r.Context())
+	defer cancel()
+	if aerr := s.cfg.Refusals(ctx, e); aerr != nil {
+		s.cfg.Log.ErrorContext(ctx, "audit refusal", "err", aerr)
 	}
 }
 

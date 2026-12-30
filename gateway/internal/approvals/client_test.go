@@ -1,6 +1,7 @@
 package approvals_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -670,6 +671,37 @@ func TestClientRefusalAudited(t *testing.T) {
 		string(d.ID) + " conflict statement", string(e.ID) + " approval_closed denied"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("client_refused entries %v, want %v", got, want)
+	}
+}
+
+// deadlineLog notes whether each append had a time limit.
+type deadlineLog struct {
+	core.AuditLog
+	bounded []bool
+}
+
+func (l *deadlineLog) Append(ctx context.Context, q *store.Queries, e core.AuditEntry) error {
+	_, ok := ctx.Deadline()
+	l.bounded = append(l.bounded, ok)
+	return l.AuditLog.Append(ctx, q, e)
+}
+
+// A refused client decision is audited also when the app has gone, but its write can't hold a connection forever.
+func TestClientRefusalAuditedWhenTheCallerIsGone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	c := newClientApp(w)
+	log := &deadlineLog{AuditLog: w.audit}
+	svc, err := approvals.New(approvals.Config{Store: w.store, Keys: w.keys, Passkeys: w.authn, Policy: w.policy, Tokens: w.tokens,
+		Brokers: w.broker, Audit: log, Clock: w.clock, Sessions: w.sessions, Clients: c.reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, leave := context.WithCancel(w.ctx)
+	leave()
+	svc.ClientRefused(gone, c.token(w.ownerID, "owner"), core.ApprovalID(ids.New(ids.PrefixApproval)), kelso.New(problem.Conflict, "statement"))
+	if !slices.Equal(log.bounded, []bool{true}) {
+		t.Fatalf("appends with a time limit: %v, want one", log.bounded)
 	}
 }
 

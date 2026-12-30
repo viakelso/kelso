@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,4 +73,21 @@ func adminTx(t testing.TB, db *testkit.DB, fn func(ctx context.Context, tx pgx.T
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// StallAudit makes every append to the audit log wait, as a stalled database does, until the returned function is
+// called (or the test ends). Other statements run on.
+func StallAudit(t testing.TB, db *testkit.DB) (resume func()) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := db.Admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resume = sync.OnceFunc(func() { _ = tx.Rollback(ctx) })
+	t.Cleanup(resume)
+	if _, err := tx.Exec(ctx, "LOCK TABLE "+db.QuotedSchema()+".audit_entries IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	return resume
 }

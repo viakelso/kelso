@@ -60,6 +60,7 @@ import (
 	"unicode/utf8"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -646,8 +647,8 @@ func (s *Queue) checkLimits(ctx context.Context, q *store.Queries, wsp core.Work
 }
 
 // limitReached audits a refusal at a subscription limit (subscription.limit_reached), at most once an hour for the
-// same principal and setting, in a transaction of its own (the refused one rolled back). Best effort: a failure is
-// logged.
+// same principal and setting, in a transaction of its own (the refused one rolled back), also when the caller has gone.
+// Best effort: a failure is logged.
 func (s *Queue) limitReached(ctx context.Context, wsp core.WorkspaceID, h limitHit, now time.Time) {
 	due, suppressed := s.notes.due(wsp, h, now)
 	if !due {
@@ -655,6 +656,8 @@ func (s *Queue) limitReached(ctx context.Context, wsp core.WorkspaceID, h limitH
 	}
 	fields := h.fields()
 	fields["suppressed"] = suppressed
+	ctx, cancel := audit.Detached(ctx)
+	defer cancel()
 	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
 		return s.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditConfig,
 			Event: EventSubscriptionLimitReached, Time: now, Fields: fields})

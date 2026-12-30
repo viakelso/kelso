@@ -778,3 +778,15 @@ func TestWatchLimitConcurrentCreates(t *testing.T) {
 		t.Fatalf("per workspace at limit-1: %d created, %d refused", c, r)
 	}
 }
+
+// The refusal of the subscription limit is audited also when its caller went away as the refused create rolled back.
+func TestSubscriptionLimitAuditedWhenTheCallerIsGone(t *testing.T) {
+	w := newWorld(t)
+	gone, leave := context.WithCancel(w.ctx)
+	leave()
+	w.sink.limitReached(gone, w.wsp, limitHit{setting: core.SettingSubscriptionsPerPrincipal, limit: 2, count: 2,
+		owner: core.OwnerKey{Root: core.PrincipalID(w.owner), Client: "cli"}}, w.clock.Now())
+	if r := w.audited(EventSubscriptionLimitReached); len(r) != 1 || r[0].Fields["count"] != 2 {
+		t.Fatalf("reached, the caller gone: %+v", r)
+	}
+}
