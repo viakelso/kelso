@@ -220,8 +220,10 @@ web_steps=()
 if [ "$web" = 1 ]; then web_steps+=("web|make --no-print-directory web"); fi
 stack_steps=()
 if [ "$admin" = 1 ]; then stack_steps+=("e2e-real|make --no-print-directory WEBADMIN_BUILT=1 e2e-real"); fi
-# conformance/cmd/kelso-dev's tests are sdk-ts-dev's.
-if [ -n "${gopkgs[conformance/cmd/kelso-dev]:-}${gomods[conformance]:-}" ]; then sdkts=1; fi
+# The tests of these packages with the tag kelso_e2e are sdk-ts-dev's.
+for d in conformance/cmd/kelso-dev conformance/cmd/kelso-fake-managed conformance/managed conformance/managed/fake; do
+	if [ -n "${gopkgs[$d]:-}${gomods[conformance]:-}" ]; then sdkts=1; fi
+done
 if [ "$sdkts" = 1 ]; then stack_steps+=("sdk-ts-dev|make --no-print-directory sdk-ts-dev"); fi
 if [ "$mcp" = 1 ]; then stack_steps+=("mcp-conformance|make --no-print-directory mcp-conformance"); fi
 

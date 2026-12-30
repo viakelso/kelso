@@ -126,6 +126,16 @@ export class Product {
     return ws;
   }
 
+  /** workspace reads one, in every state. */
+  workspace(ws: string): Promise<Workspace> {
+    return this.manage("GET", `/v1/managed-workspaces/${seg(ws)}`);
+  }
+
+  /** closeWorkspace deletes one and its credentials. Record the order first: after a restore it has to be repeated. */
+  closeWorkspace(ws: string): Promise<Workspace> {
+    return this.manage("DELETE", `/v1/managed-workspaces/${seg(ws)}`);
+  }
+
   /** addUser returns the user. Keep its id: outcome needs it, also after the user is removed. */
   addUser(ws: string, user: string): Promise<Schemas["ManagedUser"]> {
     return this.manage("PUT", `/v1/managed-workspaces/${seg(ws)}/users/${seg(user)}`);

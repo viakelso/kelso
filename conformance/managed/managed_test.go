@@ -1,0 +1,133 @@
+package managed_test
+
+import (
+	"context"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/managed"
+	"viakelso.com/kelso/conformance/managed/fake"
+)
+
+const returnURL = "https://app.test/connected"
+
+func TestMain(m *testing.M) {
+	managed.NewFakeForTest(func(t *testing.T, returnURL string) managed.Target {
+		_, tg := targetFor(t, returnURL)
+		return tg
+	})
+	os.Exit(m.Run())
+}
+
+func newKey(t *testing.T, kid, alg string) *managed.Key {
+	t.Helper()
+	k, err := managed.NewKey(kid, alg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// target starts a fake without the named checks.
+func target(t *testing.T, without ...string) (*fake.Gateway, managed.Target) {
+	t.Helper()
+	return targetFor(t, returnURL, without...)
+}
+
+func targetFor(t *testing.T, returnURL string, without ...string) (*fake.Gateway, managed.Target) {
+	t.Helper()
+	app := managed.Credentials{ClientID: "app_" + strings.Repeat("a", 26), Manage: newKey(t, "manage-1", "ES256"),
+		Act: newKey(t, "act-1", "EdDSA"), Spare: newKey(t, "act-2", "ES256")}
+	other := managed.Credentials{ClientID: "app_" + strings.Repeat("b", 26), Manage: newKey(t, "other-manage", "EdDSA"), Act: newKey(t, "other-act", "EdDSA")}
+	g, s, err := fake.Start("", fake.Options{Without: without, Apps: []fake.App{
+		{ClientID: app.ClientID, Manage: []managed.JWK{app.Manage.Public}, Act: []managed.JWK{app.Act.Public, app.Spare.Public}, ReturnURLs: []string{returnURL}},
+		{ClientID: other.ClientID, Manage: []managed.JWK{other.Manage.Public}, Act: []managed.JWK{other.Act.Public}, ReturnURLs: []string{returnURL}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	return g, managed.Target{URL: "https://" + s.Listener.Addr().String(), HTTP: s.Client(), App: app, Other: other, ReturnURL: returnURL, Operator: g.Do}
+}
+
+func failures(t *testing.T, tg managed.Target) []managed.Failure {
+	t.Helper()
+	f, err := managed.Gateway(context.Background(), tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// The fake follows design 37 and the contract, as far as the suite sees.
+func TestFakePassesTheSuite(t *testing.T) {
+	_, tg := target(t)
+	for _, f := range failures(t, tg) {
+		t.Error(f)
+	}
+}
+
+// Each rule the fake can leave out is one the suite notices: a case that lost its effect fails here.
+func TestSuiteNoticesEachMissingCheck(t *testing.T) {
+	for _, check := range fake.Checks {
+		t.Run(check, func(t *testing.T) {
+			t.Parallel()
+			_, tg := target(t, check)
+			f := failures(t, tg)
+			if len(f) == 0 {
+				t.Fatal("the suite passes without this check")
+			}
+			t.Log(f[0])
+		})
+	}
+}
+
+// The refusals the suite expects and the fake gives are the table of design 37, and registered codes.
+func TestRefusalsAreTheDesigns(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/design/37-managed-workspaces.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(string(raw), "\n## Refusals\n")
+	_, rest, _ = strings.Cut(rest, "| `code` |")
+	n := 1 // connect_code_invalid has no row
+	for _, l := range strings.Split(rest, "\n")[2:] {
+		if !strings.HasPrefix(l, "|") {
+			break
+		}
+		n++
+		cell := strings.Split(strings.Trim(l, "|"), "|")
+		for i := range cell {
+			cell[i] = strings.TrimSpace(cell[i])
+		}
+		code := strings.Trim(cell[0], "`")
+		r, ok := managed.Refusals[code]
+		can := "not given"
+		if r.CanPass != nil {
+			can = map[bool]string{true: "yes", false: "no"}[*r.CanPass]
+		}
+		if code == "workspace_deleting" {
+			can = "while it can be restored"
+		}
+		token, status := "–", "–"
+		if r.Error != "" {
+			token = strconv.Itoa(r.TokenStatus) + " `" + r.Error + "`"
+		}
+		if r.Status != 0 {
+			status = strconv.Itoa(r.Status)
+		}
+		if !ok || !slices.Equal(cell[2:], []string{can, token, status}) {
+			t.Errorf("%s: %v %s %s, design 37 has %v", code, can, token, status, cell[2:])
+		}
+		if _, registered := problem.Lookup(problem.Code(code)); !registered {
+			t.Errorf("%s isn't in api/problem", code)
+		}
+	}
+	if n != len(managed.Refusals) {
+		t.Errorf("%d refusals, design 37 has %d", len(managed.Refusals), n)
+	}
+}
