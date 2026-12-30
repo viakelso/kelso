@@ -130,7 +130,8 @@ flowchart LR
      the same process.
    - **Any other entry** is picked up after about 5 s: one that the `kelso-gateway` command or another gateway wrote,
      or whose process ended between the commit and the wake-up. Every 5 s, one query asks which workspaces have
-     entries without a number.
+     entries without a number, or numbered ones whose checkpoint is due, because the gateway that would have signed it is
+     gone.
 
    A database notification (`NOTIFY`) for each entry would cover both, but Postgres holds one lock for the whole
    server while a notifying transaction commits, so commits could no longer share a flush to disk.

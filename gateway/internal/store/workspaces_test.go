@@ -104,7 +104,7 @@ func TestWorkspaceDirectory(t *testing.T) {
 
 // The search for entries without a number answers for the workspaces it is asked about with ids only, and leaves no
 // workspace set in its transaction, neither after it returned nor after it failed.
-func TestUnsequencedWorkspaces(t *testing.T) {
+func TestAuditWork(t *testing.T) {
 	ctx := context.Background()
 	db, s := open(t, 1)
 	a, b := storetest.TwoWorkspaces(t, db, s, nil)
@@ -119,12 +119,42 @@ func TestUnsequencedWorkspaces(t *testing.T) {
 		entry(w, ids.New(ids.PrefixAuditEntry))
 		entry(w, ids.New(ids.PrefixAuditEntry))
 	}
-	got, err := s.UnsequencedWorkspaces(ctx, []ids.WorkspaceID{a.ID, b.ID}) // c isn't asked about
+	got, err := s.AuditWork(ctx, []ids.WorkspaceID{a.ID, b.ID}, time.Now()) // c isn't asked about
 	if err != nil || !slices.Equal(got, []ids.WorkspaceID{b.ID}) {
 		t.Errorf("found %v, want %s: %v", got, b.ID, err)
 	}
 
-	const call = `SELECT kelso_unsequenced_workspaces($1)`
+	// A log without unnumbered entries has work once it grew past its last checkpoint and that one is old enough.
+	now := time.Now()
+	for _, c := range []struct {
+		what   string
+		size   int
+		signed []time.Duration // the age of a checkpoint of each size from 1 on
+		found  bool
+	}{
+		{"never signed", 1, nil, true},
+		{"covered", 1, []time.Duration{time.Hour}, false},
+		{"grew, the checkpoint is due", 2, []time.Duration{time.Hour}, true},
+		{"grew, not due yet", 2, []time.Duration{time.Second}, false},
+		{"only an older checkpoint is old", 3, []time.Duration{time.Hour, time.Second}, false},
+	} {
+		w := storetest.NewWorkspace(t, db, s, "dave", nil).ID
+		if _, err := db.Admin.Exec(ctx, `INSERT INTO audit_heads (workspace_id, seq, prev_hash, tree_size) VALUES ($1, $2, '', $2)
+			ON CONFLICT (workspace_id) DO UPDATE SET seq = $2, tree_size = $2`, string(w), c.size); err != nil {
+			t.Fatal(err)
+		}
+		for i, age := range c.signed {
+			if _, err := db.Admin.Exec(ctx, `INSERT INTO audit_checkpoints (workspace_id, id, tree_size, root_hash, signed_note, created_at)
+				VALUES ($1, $2, $3, '', '', $4)`, string(w), ids.New(ids.PrefixCheckpoint), i+1, now.Add(-age)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := s.AuditWork(ctx, []ids.WorkspaceID{w}, now.Add(-time.Minute)); err != nil || (len(got) == 1) != c.found {
+			t.Errorf("%s: found %v, %v", c.what, got, err)
+		}
+	}
+
+	const call = `SELECT kelso_audit_work($1, now())`
 	asked := []string{string(a.ID), string(b.ID)}
 	inTx := func(when string, do func(tx pgx.Tx)) {
 		t.Helper()

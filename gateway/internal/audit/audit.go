@@ -179,9 +179,9 @@ func (l *Log) Round(ctx context.Context, wsp core.WorkspaceID) (next time.Durati
 }
 
 // Waiting returns those of wsps that have work for Round which nobody announced: entries of another process, such as the
-// kelso-gateway command, or of one that died before it could, and entries this one lost.
+// kelso-gateway command, entries or a due checkpoint of one that died before it could do them, and entries this one lost.
 func (l *Log) Waiting(ctx context.Context, wsps []core.WorkspaceID) ([]core.WorkspaceID, error) {
-	out, err := l.st.UnsequencedWorkspaces(ctx, wsps)
+	out, err := l.st.AuditWork(ctx, wsps, l.now().Add(-l.cfg.CheckpointInterval))
 	for _, wsp := range wsps {
 		if n, _ := l.detached.losses.pending(wsp); n > 0 && !slices.Contains(out, wsp) {
 			out = append(out, wsp)

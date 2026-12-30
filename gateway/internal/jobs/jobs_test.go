@@ -259,6 +259,50 @@ func TestHangingRoundIsEnded(t *testing.T) {
 	})
 }
 
+// A round that doesn't stop when its time is over can't be ended. It gives up its place to the others and shows as failing,
+// and its workspace gets no second round beside it, however often it is woken. Once it returns, all is as before.
+func TestRoundThatDoesntStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const stuck = ids.WorkspaceID("wsp_stuck")
+		d := &directory{}
+		d.set(home, stuck)
+		release := make(chan struct{})
+		w := &rounds{}
+		w.do = func(_ context.Context, wsp ids.WorkspaceID) (time.Duration, error) {
+			if wsp == stuck && w.of(stuck) == 2 { // the first was fine
+				<-release
+			}
+			return time.Second, nil
+		}
+		var logs strings.Builder
+		r := start(t, d, slog.New(slog.NewTextHandler(&logs, nil)), jobs.Job{Name: "a", Run: w.run, Limit: 1, Timeout: 5 * time.Second})
+		for range 60 {
+			r.Wake("a", stuck)
+			time.Sleep(time.Second)
+		}
+		synctest.Wait()
+		if n := w.of(home); n < 40 {
+			t.Errorf("the healthy workspace had %d rounds in a minute", n)
+		}
+		if n := w.of(stuck); n != 2 {
+			t.Errorf("%d rounds, want the first and the one that hangs", n)
+		}
+		if fs := r.Failing(); len(fs) != 1 || fs[0].Workspace != stuck || !fs[0].Stuck || r.Health(t.Context()) == nil || r.Ready(stuck) == nil {
+			t.Errorf("failing: %+v", fs)
+		}
+		if l := logs.String(); strings.Count(l, "background work doesn't stop") != 1 || !strings.Contains(l, "job=a workspace=wsp_stuck") {
+			t.Errorf("the log:\n%s", l)
+		}
+		before := w.of(home)
+		close(release)
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		if fs := r.Failing(); len(fs) != 0 || r.Ready(stuck) != nil || w.of(stuck) < 10 || w.of(home) < before+10 {
+			t.Errorf("after it returned: %+v, %d and %d rounds", fs, w.of(stuck), w.of(home)-before)
+		}
+	})
+}
+
 // A new workspace is served at once when it is announced and within a minute otherwise, one that left the directory no
 // more, and one that was never made gets no round and no error while its row waits to be removed.
 func TestDirectory(t *testing.T) {

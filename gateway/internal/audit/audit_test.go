@@ -1113,6 +1113,46 @@ func TestEntryNobodyAnnouncedIsFound(t *testing.T) {
 	e.sequenced(t, e.wsp, 1)
 }
 
+// A gateway that numbered an entry and ended before its checkpoint was due leaves nothing without a number. Another one,
+// whose own rounds are long done, still signs the checkpoint when it is due.
+func TestCheckpointOfADeadGatewayIsFound(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	run, _ := e.background(t, jobOf(e.log, 100*time.Millisecond), io.Discard)
+	e.appendN(t, 1)
+	e.sequenced(t, e.wsp, 1)
+	for run.Ready(e.wsp) != nil {
+		time.Sleep(5 * time.Millisecond)
+	}
+	dead := e.newLog(t)
+	e.appendTo(t, dead, e.wsp)
+	if _, err := dead.Round(ctx, e.wsp); err != nil {
+		t.Fatal(err)
+	}
+	signed := func() uint64 {
+		t.Helper()
+		var n int64
+		if err := e.st.WithWorkspace(ctx, e.wsp, func(q *store.Queries) error {
+			c, err := q.GetLatestAuditCheckpoint(ctx, string(e.wsp))
+			n = c.TreeSize
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return uint64(n) // #nosec G115 -- a small count
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := signed(); n != 1 {
+		t.Fatalf("a checkpoint of %d entries before it was due", n)
+	}
+	e.clock.Advance(audit.DefaultCheckpointInterval)
+	for deadline := time.Now().Add(30 * time.Second); signed() != 2; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("nobody signed the checkpoint")
+		}
+	}
+}
+
 // Appended hears of an entry once it is committed, and of none that was rolled back.
 func TestAppendedAfterTheCommit(t *testing.T) {
 	ctx := context.Background()

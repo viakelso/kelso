@@ -31,6 +31,8 @@ const (
 	defaultTimeout  = time.Minute
 	defaultMaxPause = 5 * time.Minute
 	minPause        = time.Second
+	// overdueAfter is how long past its Timeout a round may go on before it counts as stuck.
+	overdueAfter = 5 * time.Second
 )
 
 // Job is one kind of background work.
@@ -39,6 +41,8 @@ type Job struct {
 	// Run does what there is to do in one workspace. It returns how long until something is due there, 0 when nothing is.
 	// It never runs twice at once for one workspace in this process; gateways that share a database are kept apart by the
 	// job's own locks. Its error is logged with the workspace, so it must hold no content.
+	// It must return when ctx ends. One that doesn't gives up its place among Limit and shows in Failing, but its workspace
+	// gets no other round of the job until it returns, and Runner.Run doesn't end before that.
 	Run func(ctx context.Context, wsp ids.WorkspaceID) (next time.Duration, err error)
 	// Delay is how long a round waits after a Wake for more of them.
 	Delay time.Duration
@@ -138,12 +142,13 @@ func (r *Runner) Ready(wsp ids.WorkspaceID) error {
 	return nil
 }
 
-// Failure is a job that failed the last Times times in a row, in Workspace, or in its search for work when that is empty.
+// Failure is a job that failed the last Times times in a row or is stuck, in Workspace, or in its search for work when that is empty.
 type Failure struct {
 	Job       string
 	Workspace ids.WorkspaceID
 	Times     int
 	Since     time.Time
+	Stuck     bool // a round goes on although its time is over
 }
 
 // Failing returns the jobs that are failing now.
@@ -163,7 +168,7 @@ const failingFrom = 3
 func (r *Runner) Health(context.Context) error {
 	n := 0
 	for _, f := range r.Failing() {
-		if f.Times >= failingFrom {
+		if f.Stuck || f.Times >= failingFrom {
 			n++
 		}
 	}
@@ -263,7 +268,7 @@ func (r *Runner) remove(wsp ids.WorkspaceID) {
 func (r *Runner) find(ctx context.Context, l *lane) {
 	for sleep(ctx, l.job.FindEvery, nil) {
 		var with []ids.WorkspaceID
-		err := l.guard(ctx, func(ctx context.Context) (err error) {
+		err := l.guard(ctx, "", &l.searching, func() {}, func(ctx context.Context) (err error) {
 			with, err = l.job.Find(ctx, r.workspaces())
 			return err
 		})
@@ -296,6 +301,7 @@ type lane struct {
 type state struct {
 	fails int
 	since time.Time
+	stuck bool // it goes on although its time is over
 }
 
 // done records a round's outcome, logs a failure or its end, and returns the pause before the next try, 0 after a success.
@@ -312,6 +318,7 @@ func (s *state) done(l *lane, wsp ids.WorkspaceID, err error) time.Duration {
 		s.since = time.Now()
 	}
 	s.fails++
+	s.stuck = false
 	pause := min(minPause<<min(s.fails-1, 20), l.job.MaxPause)
 	l.log.Warn("background work failed", "job", l.job.Name, "workspace", string(wsp), "failures", s.fails, "again_in", pause,
 		"err", err.Error())
@@ -354,13 +361,21 @@ func (l *lane) serve(ctx context.Context) {
 
 func (l *lane) round(ctx context.Context, it *item) {
 	var next time.Duration
-	err := l.guard(ctx, func(ctx context.Context) (err error) {
+	held := true // its place among Limit
+	leave := func() {
+		if held {
+			held = false
+			l.busy--
+			signal(l.kick)
+		}
+	}
+	err := l.guard(ctx, it.wsp, &it.state, leave, func(ctx context.Context) (err error) {
 		next, err = l.job.Run(ctx, it.wsp)
 		return err
 	})
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.busy--
+	leave()
 	defer signal(l.kick)
 	if it.removed || ctx.Err() != nil { // a gateway that stops hasn't failed
 		return
@@ -388,10 +403,30 @@ func idle(wsp ids.WorkspaceID) time.Duration {
 	return Idle - time.Duration(h.Sum32()%uint32(Idle/4/time.Second))*time.Second
 }
 
-// guard runs fn within the job's time and turns a panic into an error that doesn't repeat it.
-func (l *lane) guard(ctx context.Context, fn func(ctx context.Context) error) (err error) {
+// guard runs fn within the job's time and turns a panic into an error that doesn't repeat it. If fn goes on after its time,
+// it marks s as stuck and calls overdue, under l.mu.
+func (l *lane) guard(ctx context.Context, wsp ids.WorkspaceID, s *state, overdue func(), fn func(ctx context.Context) error) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, l.job.Timeout)
 	defer cancel()
+	over, began := false, time.Now()
+	t := time.AfterFunc(l.job.Timeout+overdueAfter, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if over {
+			return
+		}
+		if s.stuck = true; s.fails == 0 {
+			s.since = began
+		}
+		l.log.Error("background work doesn't stop", "job", l.job.Name, "workspace", string(wsp), "since", began)
+		overdue()
+	})
+	defer func() {
+		t.Stop()
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		over = true
+	}()
 	defer func() {
 		if v := recover(); v != nil {
 			err = fmt.Errorf("panicked with a %T", v)
@@ -448,19 +483,20 @@ func (l *lane) ready(wsp ids.WorkspaceID) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	it := l.items[wsp]
-	return it != nil && it.served && it.fails == 0
+	return it != nil && it.served && it.fails == 0 && !it.stuck
 }
 
 func (l *lane) failing(out []Failure) []Failure {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if s := l.searching; s.fails > 0 {
-		out = append(out, Failure{Job: l.job.Name, Times: s.fails, Since: s.since})
-	}
-	for _, it := range l.items {
-		if it.fails > 0 {
-			out = append(out, Failure{Job: l.job.Name, Workspace: it.wsp, Times: it.fails, Since: it.since})
+	add := func(wsp ids.WorkspaceID, s state) {
+		if s.fails > 0 || s.stuck {
+			out = append(out, Failure{Job: l.job.Name, Workspace: wsp, Times: s.fails, Since: s.since, Stuck: s.stuck})
 		}
+	}
+	add("", l.searching)
+	for _, it := range l.items {
+		add(it.wsp, it.state)
 	}
 	return out
 }

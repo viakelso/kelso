@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 )
@@ -372,5 +374,57 @@ func TestMigrateDeletesWatchesWithoutASubscription(t *testing.T) {
 	}
 	if got := watches(); len(got) != 0 {
 		t.Fatalf("after the subscription went: %v", got)
+	}
+}
+
+// An install that has workspaces when the directory comes gets them all listed, although its owner role is under forced
+// row-level security, and keeps that.
+func TestMigrateListsTheWorkspacesThereAre(t *testing.T) {
+	ctx := context.Background()
+	db := emptyDB(t)
+	pool := ownerPool(t, db)
+	before := fstest.MapFS{}
+	entries, err := fs.ReadDir(migrations.FS, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() < "0007" {
+			b, err := fs.ReadFile(migrations.FS, e.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			before[e.Name()] = &fstest.MapFile{Data: b}
+		}
+	}
+	if _, err := store.Migrate(ctx, pool, before); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"wsp_aaaaaaaaaaaaaaaaaaaaaaaaaa", "wsp_bbbbbbbbbbbbbbbbbbbbbbbbbb", "wsp_cccccccccccccccccccccccccc"}
+	for _, w := range want {
+		if _, err := db.Admin.Exec(ctx, `INSERT INTO workspaces (workspace_id, name, slug) VALUES ($1, 'x', replace($1, '_', '-'))`, w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.Migrate(ctx, pool, migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	idn, err := store.OpenIdentity(ctx, db.IdentityDSN, db.IdentitySchema, store.Options{MaxConns: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idn.Close()
+	got, err := idn.Workspaces(ctx)
+	if err != nil || len(got) != len(want) {
+		t.Fatalf("listed %v, want %v: %v", got, want, err)
+	}
+	for _, w := range want {
+		if !slices.Contains(got, ids.WorkspaceID(w)) {
+			t.Errorf("%s isn't listed", w)
+		}
+	}
+	var visible int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM workspaces`).Scan(&visible); err != nil || visible != 0 {
+		t.Errorf("the owner role sees %d workspaces without naming one: %v", visible, err)
 	}
 }

@@ -327,7 +327,7 @@ read-only audit-gap mode and its acknowledgement come in R3.
     Audit outbox) but leaves the gateway ready, since a stuck entry keeps a few people out, not everyone.
     `audit_losses` is advisory too: it shows `failing` from the moment an audit entry could not be written until the
     log says so itself ([12](12-audit-log.md#entries-that-could-not-be-written)); how many is in the gateway's log.
-    `background_work` is advisory as well: it shows `failing` while a job has failed three times in a row or more
+    `background_work` is advisory as well: it shows `failing` while a job has failed three times in a row or more, or doesn't stop
     ([Background work](#background-work)). The checks
     run together under a 2 s deadline, and one evaluation answers every probe for a second, so probes can't load the
     database. The database check takes a connection from the gateway's pool: a pool that stays saturated for the
@@ -489,8 +489,11 @@ the audit log (numbers, checkpoints, lost entries); the other jobs still run for
   a day.
 - **When:** a job runs for a workspace when something happened there or when something is due, and otherwise about once
   an hour. An idle workspace therefore costs next to nothing.
-- **Failures stay where they are.** A job that fails, hangs or panics in one workspace is tried again there after a
-  pause that grows with each failure, and the others go on. Each failure is logged as `background work failed` with the
+- **Failures stay where they are.** A job that fails or panics in one workspace, or is stopped because it took too long,
+  is tried again there after a pause that grows with each failure, and the others go on. A job that doesn't stop when it
+  is told to can't be ended from outside: it gives up its place, so that other workspaces are served, but its own
+  workspace gets no other round of it until it returns or the gateway is restarted. It is logged as
+  `background work doesn't stop` and counts as failing. Each failure is logged as `background work failed` with the
   job, the workspace and the number of failures in a row, and its end as `background work runs again`.
 - **Several gateways on one database** each run the jobs. A job takes a lock of the database for what it changes, so
   nothing is done twice; for the audit log that is the lock on the log's head row.
