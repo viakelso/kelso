@@ -1,0 +1,51 @@
+<!doctype html><title>viewers</title><script>
+// What a person's page does to watch with Neko, for several people in one page.
+const people = {};
+const signal = (p, event, payload) => p.ws.readyState === 1 && p.ws.send(JSON.stringify({event, payload}));
+async function watch(name, password) {
+  const r = await fetch('/api/login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({username: name, password})});
+  if (!r.ok) throw new Error('login ' + r.status);
+  const {token} = await r.json();
+  const p = people[name] = {token, ws: new WebSocket(`ws://${location.host}/api/ws?token=${token}`), pc: new RTCPeerConnection(), early: []};
+  p.pc.ontrack = e => { if (e.track.kind === 'video') { const v = document.createElement('video'); v.muted = true; v.srcObject = new MediaStream([e.track]); document.body.append(v); v.play(); } };
+  p.pc.ondatachannel = e => { p.dc = e.channel; };
+  p.pc.onicecandidate = e => e.candidate && signal(p, 'signal/candidate', e.candidate.toJSON());
+  p.ws.onmessage = async m => {
+    const {event, payload} = JSON.parse(m.data);
+    if (event === 'signal/provide' || event === 'signal/offer') {
+      await p.pc.setRemoteDescription({type: 'offer', sdp: payload.sdp});
+      for (const c of p.early.splice(0)) await p.pc.addIceCandidate(c);
+      const a = await p.pc.createAnswer();
+      await p.pc.setLocalDescription(a);
+      signal(p, 'signal/answer', {sdp: a.sdp});
+      p.answered = true;
+    } else if (event === 'signal/candidate') {
+      if (p.pc.remoteDescription) await p.pc.addIceCandidate(payload); else p.early.push(payload);
+    }
+  };
+  await new Promise((ok, no) => { p.ws.onopen = ok; p.ws.onerror = no; });
+  signal(p, 'signal/request', {video: {}, audio: {}});
+}
+async function look(name) {
+  const p = people[name], out = {frames: 0, sound: 0, answered: !!p.answered, media: p.pc.connectionState, input: p.dc ? p.dc.readyState : '', signals: p.ws.readyState,
+    name: ((p.pc.localDescription || {sdp: ''}).sdp.match(/ice-ufrag:(\S+)/) || [])[1] || ''};
+  (await p.pc.getStats()).forEach(s => {
+    if (s.type === 'inbound-rtp' && s.kind === 'video') out.frames = s.framesDecoded || 0;
+    if (s.type === 'inbound-rtp' && s.kind === 'audio') out.sound = s.packetsReceived || 0;
+  });
+  return out;
+}
+// Types one key in every way Neko has.
+function type(name, key) {
+  const p = people[name], sym = key.charCodeAt(0);
+  if (p.dc && p.dc.readyState === 'open') for (const op of [3, 4]) {
+    const v = new DataView(new ArrayBuffer(7)); v.setUint8(0, op); v.setUint16(1, 4); v.setUint32(3, sym); p.dc.send(v.buffer);
+  }
+  signal(p, 'control/keypress', {keysym: sym});
+}
+const call = async (name, method, path) => (await fetch(path, {method, headers: {Authorization: 'Bearer ' + people[name].token}})).status;
+async function grab(name) {
+  signal(people[name], 'control/request');
+  return [await call(name, 'POST', '/api/room/control/request'), await call(name, 'POST', '/api/room/control/take'), await call(name, 'POST', '/api/room/control/give/' + name)];
+}
+</script><body></body>

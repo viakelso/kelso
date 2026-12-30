@@ -1,0 +1,5 @@
+#!/bin/bash
+# The browser of the people who watch.
+export HOME=/tmp/viewer; mkdir -p "$HOME"
+exec chromium --headless=new --no-sandbox --no-first-run --disable-dev-shm-usage --disable-gpu --user-data-dir="$HOME/profile" \
+  --remote-debugging-port=9222 --autoplay-policy=no-user-gesture-required --disable-features=WebRtcHideLocalIpsWithMdns about:blank
