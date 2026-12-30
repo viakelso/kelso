@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"testing/iotest"
@@ -22,8 +23,10 @@ import (
 // folder is a session's folder with both sides, and what was recorded about it.
 type folder struct {
 	*Folder
-	dir  string
-	seen []Moved
+	dir    string
+	mu     sync.Mutex
+	starts []bool // whether it is an upload
+	ends   []Moved
 }
 
 const most = 100 << 10
@@ -44,7 +47,17 @@ func newFolder(t *testing.T) *folder {
 func (f *folder) serve(t *testing.T, h http.Handler) {
 	s := httptest.NewServer(h)
 	t.Cleanup(func() { s.CloseClientConnections(); s.Close() })
-	f.Folder = &Folder{Max: most, Record: func(m Moved) error { f.seen = append(f.seen, m); return nil },
+	f.Folder = &Folder{Max: most, Start: func(upload bool) (func(Moved) error, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.starts = append(f.starts, upload)
+		return func(m Moved) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.ends = append(f.ends, m)
+			return nil
+		}, nil
+	},
 		Dial: func(ctx context.Context) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "tcp", s.Listener.Addr().String())
 		}}
@@ -62,15 +75,26 @@ func (f *folder) names(t *testing.T) (names []string) {
 	return names
 }
 
-func (f *folder) recorded(t *testing.T, want ...Moved) {
+// record is the two records of a transfer.
+type record struct {
+	upload bool
+	Moved
+}
+
+func (f *folder) recorded(t *testing.T, want ...record) {
 	t.Helper()
-	if !slices.Equal(f.seen, want) {
-		t.Errorf("recorded %+v\nwant %+v", f.seen, want)
+	var starts []bool
+	var ends []Moved
+	for _, w := range want {
+		starts, ends = append(starts, w.upload), append(ends, w.Moved)
+	}
+	if !slices.Equal(f.starts, starts) || !slices.Equal(f.ends, ends) {
+		t.Errorf("recorded %v, %+v\nwant %v, %+v", f.starts, f.ends, starts, ends)
 	}
 }
 
-func moved(upload bool, content []byte, brokenOff bool) Moved {
-	return Moved{Upload: upload, Size: int64(len(content)), SHA256: sha256.Sum256(content), BrokenOff: brokenOff}
+func moved(upload bool, content []byte, outcome Outcome) record {
+	return record{upload, Moved{Size: int64(len(content)), SHA256: sha256.Sum256(content), Outcome: outcome}}
 }
 
 // What one side sends is what the other one gets, up to the limit and with any name, and the record says so.
@@ -89,7 +113,7 @@ func TestBothWays(t *testing.T) {
 		if err := f.Download(t.Context(), name, &got); err != nil || !bytes.Equal(got.Bytes(), content) {
 			t.Errorf("%s: %d bytes back, %v", name, got.Len(), err)
 		}
-		f.recorded(t, moved(true, content, false), moved(false, content, false))
+		f.recorded(t, moved(true, content, Complete), moved(false, content, Complete))
 		if err := f.Delete(t.Context(), name); err != nil || len(f.names(t)) != 0 {
 			t.Errorf("%s: %v, left %v", name, err, f.names(t))
 		}
@@ -112,7 +136,7 @@ func TestUploadThatEndsEarly(t *testing.T) {
 		if err := f.Upload(t.Context(), "a", c.from); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
-		f.recorded(t, moved(true, c.part, true))
+		f.recorded(t, moved(true, c.part, BrokenOff))
 		for end := time.Now().Add(5 * time.Second); len(f.names(t)) > 0; time.Sleep(time.Millisecond) {
 			if time.Now().After(end) {
 				t.Fatalf("%s: left %v", name, f.names(t))
@@ -121,22 +145,103 @@ func TestUploadThatEndsEarly(t *testing.T) {
 	}
 }
 
-// A file that isn't in the record isn't handed over: a page can't have it, and whoever downloads learns that it isn't whole.
+// What can't be recorded doesn't begin: the container hears nothing of an upload, not even its name, and whoever downloads
+// gets nothing.
 func TestNoRecordNoFile(t *testing.T) {
 	f, full := newFolder(t), errors.New("no room")
-	f.Record = func(Moved) error { return full }
-	if err := f.Upload(t.Context(), "a", strings.NewReader("content")); !errors.Is(err, full) {
-		t.Errorf("upload: %v", err)
+	dial, dialled := f.Dial, 0
+	f.Dial = func(ctx context.Context) (net.Conn, error) { dialled++; return dial(ctx) }
+	f.Start = func(bool) (func(Moved) error, error) { return nil, full }
+	if err := f.Upload(t.Context(), "a", strings.NewReader("content")); !errors.Is(err, full) || dialled != 0 {
+		t.Errorf("upload: %v, %d connections", err, dialled)
 	}
 	if err := os.WriteFile(filepath.Join(f.dir, "b"), []byte("content"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Download(t.Context(), "b", io.Discard); !errors.Is(err, full) {
+	var got bytes.Buffer
+	if err := f.Download(t.Context(), "b", &got); !errors.Is(err, full) || got.Len() > 0 {
+		t.Errorf("download: %v, %q", err, got.String())
+	}
+}
+
+// Without its second record a transfer stays one of unknown outcome in the journal, so nobody hears that it went well.
+func TestNoSecondRecord(t *testing.T) {
+	f, full := newFolder(t), errors.New("no room")
+	f.Start = func(bool) (func(Moved) error, error) { return func(Moved) error { return full }, nil }
+	if err := f.Upload(t.Context(), "a", strings.NewReader("content")); !errors.Is(err, full) {
+		t.Errorf("upload: %v", err)
+	}
+	if err := f.Download(t.Context(), "a", io.Discard); !errors.Is(err, full) {
 		t.Errorf("download: %v", err)
 	}
-	for end := time.Now().Add(5 * time.Second); !slices.Equal(f.names(t), []string{"b"}); time.Sleep(time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("in the folder: %v", f.names(t))
+}
+
+// How an upload ended is known only from the answer to the whole file. Until then it isn't complete, also when every byte
+// has been sent, and without an answer nobody knows.
+func TestAnswerAfterTheWholeFile(t *testing.T) {
+	content := []byte("content")
+	for name, c := range map[string]struct {
+		answer  func(w http.ResponseWriter, cancel func())
+		want    error
+		outcome Outcome
+	}{
+		"the name is taken by now": {func(w http.ResponseWriter, _ func()) { w.WriteHeader(http.StatusConflict) }, ErrExists, Refused},
+		"no room":                  {func(w http.ResponseWriter, _ func()) { w.WriteHeader(http.StatusInsufficientStorage) }, ErrFull, Refused},
+		"none":                     {func(http.ResponseWriter, func()) { panic(http.ErrAbortHandler) }, nil, Unknown},
+		"none of those there are":  {func(w http.ResponseWriter, _ func()) { w.WriteHeader(http.StatusBadGateway) }, nil, Unknown},
+		"cancelled before it":      {func(_ http.ResponseWriter, cancel func()) { cancel() }, context.Canceled, Unknown},
+	} {
+		f := &folder{}
+		ctx, cancel := context.WithCancel(t.Context())
+		f.serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if b, err := io.ReadAll(r.Body); err != nil || !bytes.Equal(b, content) {
+				t.Errorf("%s: the folder got %q, %v", name, b, err)
+			}
+			f.mu.Lock()
+			if len(f.starts) != 1 || len(f.ends) != 0 {
+				t.Errorf("%s: before the answer %v, %+v", name, f.starts, f.ends)
+			}
+			f.mu.Unlock()
+			c.answer(w, cancel)
+			if ctx.Err() != nil {
+				<-r.Context().Done()
+			}
+		}))
+		if err := f.Upload(ctx, "a", bytes.NewReader(content)); err == nil || c.want != nil && !errors.Is(err, c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+		cancel()
+		f.recorded(t, moved(true, content, c.outcome))
+	}
+}
+
+type endless struct{}
+
+func (endless) Read(b []byte) (int, error) { return len(b), nil }
+
+// An answer in the middle of the file: a refusal is one, but nobody can have a whole file of which a part was sent. The
+// caller learns of the refusal, not of a connection that broke.
+func TestAnswerBeforeTheWholeFile(t *testing.T) {
+	for status, want := range map[int]struct {
+		err     error
+		outcome Outcome
+	}{http.StatusInsufficientStorage: {ErrFull, Refused}, http.StatusOK: {errAnswered, BrokenOff}} {
+		f := &folder{}
+		f.serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.ReadFull(r.Body, make([]byte, 5))
+			c := http.NewResponseController(w)
+			_ = c.EnableFullDuplex()
+			w.WriteHeader(status)
+			_ = c.Flush()
+			_, _ = io.Copy(io.Discard, r.Body)
+		}))
+		f.Max = 1 << 40
+		for range 20 { // the client may stop sending before or after it has the answer
+			f.ends = nil
+			err := f.Upload(t.Context(), "a", endless{})
+			if !errors.Is(err, want.err) || len(f.ends) != 1 || f.ends[0].Outcome != want.outcome || f.ends[0].Size < 5 {
+				t.Errorf("%d: %v, %+v", status, err, f.ends)
+			}
 		}
 	}
 }
@@ -190,7 +295,8 @@ func TestNames(t *testing.T) {
 	if err := f.Upload(t.Context(), "there", strings.NewReader("")); !errors.Is(err, ErrExists) {
 		t.Errorf("an empty file over one that is there: %v", err)
 	}
-	f.recorded(t) // nothing was moved
+	refused := moved(true, nil, Refused)
+	f.recorded(t, refused, refused) // the two uploads under a name that is taken. Nothing of the others was moved
 }
 
 // The server runs next to the browser, so whoever broke into it answers. The host counts for itself.
@@ -236,7 +342,7 @@ func TestServerThatLies(t *testing.T) {
 		if got.Len() == 0 {
 			f.recorded(t)
 		} else {
-			f.recorded(t, moved(false, got.Bytes(), true))
+			f.recorded(t, moved(false, got.Bytes(), BrokenOff))
 		}
 	}
 }
@@ -270,7 +376,7 @@ func TestTransferIsCut(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the upload goes on")
 	}
-	f.recorded(t, moved(true, []byte("first"), true))
+	f.recorded(t, moved(true, []byte("first"), BrokenOff))
 	for end := time.Now().Add(5 * time.Second); len(f.names(t)) > 0; time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("left %v", f.names(t))

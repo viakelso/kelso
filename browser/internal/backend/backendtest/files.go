@@ -23,7 +23,7 @@ func (zeros) Read(b []byte) (int, error) { clear(b); return len(b), nil }
 // profile's next session has none of it.
 func (s *suite) files(t *testing.T) {
 	folder := func(b backend.Browser) *transfer.Folder {
-		return &transfer.Folder{Max: 4 << 30, Record: func(transfer.Moved) error { return nil },
+		return &transfer.Folder{Max: 4 << 30, Start: func(bool) (func(transfer.Moved) error, error) { return func(transfer.Moved) error { return nil }, nil },
 			Dial: func(ctx context.Context) (net.Conn, error) { return b.Dial(ctx, backend.Files) }}
 	}
 	b := s.start(t, "p2", s.Site)

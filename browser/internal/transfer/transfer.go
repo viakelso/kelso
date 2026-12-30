@@ -60,13 +60,26 @@ func Allow(path string) bool {
 	return ok && valid(name)
 }
 
-// Moved is what is recorded about a transfer. Not the name, which can be content.
+// Outcome is how a transfer ended.
+type Outcome string
+
+const (
+	// Complete is a download that was passed on whole, or an upload that the folder says it has whole.
+	Complete Outcome = "complete"
+	// Refused is an upload that the folder didn't take.
+	Refused Outcome = "refused"
+	// BrokenOff is a transfer of which only a part was moved, or nothing.
+	BrokenOff Outcome = "broken_off"
+	// Unknown is an upload that was sent whole and got no answer. The page may have the file.
+	Unknown Outcome = "unknown"
+)
+
+// Moved is what is recorded at the end of a transfer. Not the name, which can be content.
 type Moved struct {
-	Upload bool
-	// Size and SHA256 are of what was moved, also when the transfer broke off.
-	Size      int64
-	SHA256    [sha256.Size]byte
-	BrokenOff bool
+	// Size and SHA256 are of what was moved, whatever the outcome.
+	Size    int64
+	SHA256  [sha256.Size]byte
+	Outcome Outcome
 }
 
 // Folder is the folder of one session.
@@ -75,17 +88,30 @@ type Folder struct {
 	Dial func(ctx context.Context) (net.Conn, error)
 	// Max is the largest file, in bytes.
 	Max int64
-	// Record is called once for every transfer that moved something or succeeds. If it fails, so does the transfer.
-	Record func(Moved) error
+	// Start records that a transfer begins, before the container hears of an upload and before anybody gets a byte of a
+	// download. If it fails, nothing is moved. Otherwise end is called once, when the outcome is known. A transfer whose
+	// end isn't recorded has an unknown outcome.
+	Start func(upload bool) (end func(Moved) error, err error)
 }
 
-// Upload puts a file into the folder. The page can't see it before it is complete and recorded.
+// Upload puts a file into the folder. A page can't see it before it is complete, unless the container was taken over:
+// whoever did that reads what arrives as it arrives.
 //
 // When ctx ends, nothing more is moved and Upload returns. It may leave a read of from behind, which the caller ends.
 func (f *Folder) Upload(ctx context.Context, name string, from io.Reader) error {
 	if !valid(name) {
 		return ErrName
 	}
+	end, err := f.Start(true)
+	if err != nil {
+		return err
+	}
+	c := &copying{hash: sha256.New()}
+	outcome, err := f.upload(ctx, c, name, from)
+	return errors.Join(err, end(c.moved(outcome)))
+}
+
+func (f *Folder) upload(ctx context.Context, c *copying, name string, from io.Reader) (Outcome, error) {
 	body, to := io.Pipe()
 	wanted := &wanted{PipeReader: body, asked: make(chan struct{})}
 	answered := make(chan error, 1)
@@ -94,20 +120,31 @@ func (f *Folder) Upload(ctx context.Context, name string, from io.Reader) error 
 		_ = body.CloseWithError(errAnswered) // it may have answered without reading all
 		answered <- err
 	}()
+	var said error
+	err := errAnswered
 	select {
-	case err := <-answered: // it doesn't take the file, so nothing of it was moved
-		if err == nil {
-			err = errAnswered
-		}
-		return err
+	case said = <-answered: // before any of the file was sent
 	case <-wanted.asked:
+		err = c.move(ctx, to, from, f.Max)
+		_ = to.CloseWithError(err) // nil is the end of the file. Any other end makes the server forget it
+		said = <-answered
 	}
-	err := f.move(ctx, true, to, from)
-	_ = to.CloseWithError(err) // nil is the end of the file. Any other end makes the server forget it
-	if said := <-answered; err == nil || errors.Is(err, errAnswered) {
-		return errors.Join(said, err)
+	switch whole, early := err == nil, errors.Is(err, errAnswered); {
+	case whole && said == nil:
+		return Complete, nil
+	case (whole || early) && refusal(said):
+		return Refused, said
+	case whole:
+		return Unknown, said
+	case early && said != nil:
+		return BrokenOff, said
 	}
-	return err
+	return BrokenOff, err
+}
+
+// refusal reports whether err is an answer after which the folder doesn't have the file.
+func refusal(err error) bool {
+	return errors.Is(err, ErrExists) || errors.Is(err, ErrFull) || errors.Is(err, ErrNotFound) || errors.Is(err, errBroken)
 }
 
 var errAnswered = errors.New("transfer: the folder answered before it had the file")
@@ -118,6 +155,9 @@ type wanted struct {
 	once  sync.Once
 	asked chan struct{}
 }
+
+// Close is the client's, when it has an answer or no connection any more. That it does so must not look like another error.
+func (w *wanted) Close() error { return w.CloseWithError(errAnswered) }
 
 func (w *wanted) Read(b []byte) (int, error) {
 	w.once.Do(func() { close(w.asked) })
@@ -135,7 +175,15 @@ func (f *Folder) Download(ctx context.Context, name string, to io.Writer) error 
 		if r.ContentLength > f.Max {
 			return ErrTooLarge
 		}
-		return f.move(ctx, false, to, r.Body)
+		end, err := f.Start(false)
+		if err != nil {
+			return err
+		}
+		c, outcome := &copying{hash: sha256.New()}, Complete
+		if err = c.move(ctx, to, r.Body, f.Max); err != nil {
+			outcome = BrokenOff
+		}
+		return errors.Join(err, end(c.moved(outcome)))
 	})
 }
 
@@ -176,6 +224,8 @@ func (f *Folder) ask(ctx context.Context, method, name string, body io.Reader, g
 			return got(res)
 		}
 		return nil
+	case http.StatusBadRequest:
+		return errBroken
 	case http.StatusNotFound:
 		return ErrNotFound
 	case http.StatusConflict:
@@ -194,11 +244,10 @@ type copying struct {
 	ended bool
 }
 
-// move copies from from to to, up to the limit, and records it.
-func (f *Folder) move(ctx context.Context, upload bool, to io.Writer, from io.Reader) error {
-	c := &copying{hash: sha256.New()}
+// move copies from from to to, up to the limit. Once it returns, nothing more goes through.
+func (c *copying) move(ctx context.Context, to io.Writer, from io.Reader, limit int64) error {
 	done := make(chan error, 1)
-	go func() { done <- c.run(to, from, f.Max) }()
+	go func() { done <- c.run(to, from, limit) }()
 	var err error
 	select {
 	case err = <-done:
@@ -208,17 +257,21 @@ func (f *Folder) move(ctx context.Context, upload bool, to io.Writer, from io.Re
 		}
 	}
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.ended = true
-	c.mu.Unlock()
 	if ctx.Err() != nil {
-		err = ctx.Err()
+		return ctx.Err()
 	}
-	if err != nil && c.size == 0 {
-		return err
-	}
-	m := Moved{Upload: upload, Size: c.size, BrokenOff: err != nil}
+	return err
+}
+
+// moved is what went through, after move or without one.
+func (c *copying) moved(o Outcome) Moved {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m := Moved{Size: c.size, Outcome: o}
 	c.hash.Sum(m.SHA256[:0])
-	return errors.Join(err, f.Record(m))
+	return m
 }
 
 func (c *copying) run(to io.Writer, from io.Reader, limit int64) error {

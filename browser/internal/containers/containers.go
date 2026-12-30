@@ -36,7 +36,7 @@ const (
 	proxyPort   = "3128"
 
 	// transferSize is the size of the transfer folder. It is in memory, which the container gets on top of the browser's: so
-	// a session's files are never on the disk, whatever ends it.
+	// the folder is never on the disk, whatever ends the session.
 	transferSize = 512 << 20
 
 	browserProcesses = 1000 // threads count too
