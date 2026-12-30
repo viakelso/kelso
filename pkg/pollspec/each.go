@@ -92,7 +92,7 @@ func containerSeen(s *Seen, c string) *Seen {
 
 // belowFloor reports whether since value v lies below a floor listing's lower bound (manifest.PollCursor.Floor).
 func belowFloor(lower, v string) bool {
-	return lower != "" && v != "" && compareSince(v, lower) < 0
+	return lower != "" && olderSince(v, lower)
 }
 
 // floorOf is the lower bound of a floor listing asked from the since values vals, or "" when the cursor has none.
@@ -350,8 +350,9 @@ func runEach(ctx context.Context, d Doer, p Poll) (Result, error) {
 			args = map[string]any{}
 		}
 		args[e.Arg] = c
+		unnamed := p.unnamed.clone()
 		r, err := run(ctx, d, Poll{Spec: inner, Args: args, Cursor: cur, Seen: containerSeen(p.Seen, c), Base: p.Base,
-			Now: p.Now, Born: p.Born})
+			Now: p.Now, Born: p.Born, unnamed: unnamed, container: c})
 		res.Requests += r.Requests
 		if r.Status != 0 {
 			res.Status, res.Header = r.Status, r.Header
@@ -375,6 +376,9 @@ func runEach(ctx context.Context, d Doer, p Poll) (Result, error) {
 		}
 		if total+size > watchwire.MaxBatchBytes || len(res.Pages)+len(pages) > watchwire.MaxPages {
 			return true, false, nil
+		}
+		if unnamed != nil {
+			*p.unnamed = *unnamed // only now is what was read delivered
 		}
 		total += size
 		res.Pages = append(res.Pages, pages...)

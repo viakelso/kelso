@@ -19,6 +19,7 @@ import (
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/watch"
+	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/connectors/linear"
 	"viakelso.com/kelso/pkg/manifest"
@@ -135,25 +136,33 @@ func page(t *testing.T, file string) kit.RawPage {
 // TestNormalizeGolden runs each kind's normaliser on fixture pages (testdata/pages) against golden events
 // (testdata/events): every event type of linear.issue.changed (created, updated, closed, reopened, deleted, a
 // closed issue without a history entry of its version), a change without an event type of its own kept in
-// changes (a cycle move, an SLA field), several changes at once, items it can't read skipped, and the events in
+// changes (a cycle move, an SLA field), several changes at once, items it can't read marked unusable, and the events in
 // change order; for linear.comment.created, one issue.commented per comment, with the creation time as its
 // version; for linear.notification.received, a mention (by category, and by type without one), other categories
-// with the category in changes (an unknown one kept), and skipped: a notification not about an issue, one whose
+// with the category in changes (an unknown one kept), a notification not about an issue skipped, and marked unusable: one whose
 // identifier's key is not its issue's team, a type that is not a type's shape, a bad time and a node that is not an
 // object; an actor without a valid id and a reaction that is not an emoji name are dropped from the item.
 func TestNormalizeGolden(t *testing.T) {
-	for _, tc := range []struct{ kind, file, golden string }{
-		{"linear.issue.changed", "issues.json", "events/issues"},
-		{"linear.comment.created", "comments.json", "events/comments"},
-		{"linear.notification.received", "notifications.json", "events/notifications"},
+	for _, tc := range []struct {
+		kind, file, golden string
+		unusable           int
+	}{
+		{"linear.issue.changed", "issues.json", "events/issues", 3},
+		{"linear.comment.created", "comments.json", "events/comments", 1},
+		{"linear.notification.received", "notifications.json", "events/notifications", 4},
 	} {
 		evs, err := kind(tc.kind).Normalize(nil, page(t, tc.file))
 		if err != nil {
 			t.Fatalf("%s: %v", tc.kind, err)
 		}
+		evs, lost := conformance.Usable(t, evs)
+		if lost != tc.unusable {
+			t.Errorf("%s: %d unusable items, want %d", tc.kind, lost, tc.unusable)
+		}
 		testkit.GoldenJSON(t, tc.golden, evs)
 	}
 	evs, _ := kind("linear.issue.changed").Normalize(nil, page(t, "issues.json"))
+	evs, _ = conformance.Usable(t, evs)
 	var types []string
 	for _, e := range evs {
 		types = append(types, e.Type)
@@ -173,6 +182,7 @@ func TestNormalizeGolden(t *testing.T) {
 		t.Errorf("changes: %v", c)
 	}
 	evs, _ = kind("linear.notification.received").Normalize(nil, page(t, "notifications.json"))
+	evs, _ = conformance.Usable(t, evs)
 	var got []string
 	for _, e := range evs {
 		got = append(got, e.Type+":"+strings.Join(e.Changes, ","))
@@ -564,6 +574,7 @@ func FuzzNormalize(f *testing.F) {
 				continue
 			}
 			spec := w.Spec()
+			evs, _ = conformance.Usable(t, evs)
 			for _, e := range evs {
 				if e.Subject.Type != spec.Item || e.Subject.ID == "" || !watches[spec.Kind].VersionShown(e.Version, e.Subject.ID) || !slices.Contains(spec.Events, e.Type) || !json.Valid(e.Item) {
 					t.Fatalf("%s: bad event %+v", spec.Kind, e)

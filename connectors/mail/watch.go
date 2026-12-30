@@ -64,7 +64,7 @@ func (receivedWatch) Canonicalize(_ kit.Ctx, args map[string]any) (map[string]an
 }
 
 // Normalize turns one poll page (a mailwire poll page: the token and the new messages) into events, in UID order.
-// An item of another folder than the source's, or with a ref that doesn't match its parts, is skipped.
+// An item of another folder than the source's is skipped; one whose ref doesn't match its parts is unusable.
 func (receivedWatch) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, error) {
 	if page.Status != 200 {
 		return nil, errPage
@@ -86,7 +86,11 @@ func (receivedWatch) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, erro
 	events := []kit.Event{}
 	for _, it := range p.Items {
 		f, v, u, ok := kit.ParseMailRef(it.ID)
-		if !ok || f != it.Folder || v != it.UIDValidity || u != it.UID || !kit.SameMailFolder(f, folder) {
+		if !kit.SameMailFolder(it.Folder, folder) {
+			continue
+		}
+		if !ok || f != it.Folder || v != it.UIDValidity || u != it.UID {
+			events = append(events, kit.UnusableItem())
 			continue
 		}
 		item, err := json.Marshal(ChangedEntry{ID: it.ID, Folder: it.Folder, UIDValidity: it.UIDValidity, UID: it.UID})

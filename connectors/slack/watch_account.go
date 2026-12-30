@@ -103,7 +103,11 @@ func (accountMentionWatch) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event
 				ID string `json:"id"`
 			} `json:"channel"`
 		}
-		if json.Unmarshal(r, &m) != nil || !channelID.MatchString(m.Channel.ID) || !keep(m.slackMessage) {
+		if json.Unmarshal(r, &m) != nil || !channelID.MatchString(m.Channel.ID) {
+			events = append(events, kit.UnusableItem())
+			continue
+		}
+		if !keep(m.slackMessage) {
 			continue
 		}
 		if ev, ok := messageEvent(m.Channel.ID, m.slackMessage); ok {
@@ -147,7 +151,10 @@ func normalizeAnyEnvelope(body []byte, team, user string, keep func(slackMessage
 		Channel     string `json:"channel"`
 		ChannelType string `json:"channel_type"`
 	}
-	if json.Unmarshal(p.Event, &ev) != nil || !channelID.MatchString(ev.Channel) {
+	if json.Unmarshal(p.Event, &ev) != nil {
+		return []kit.Event{kit.UnusableItem()}, nil
+	}
+	if !channelID.MatchString(ev.Channel) {
 		return nil, nil
 	}
 	switch {

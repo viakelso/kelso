@@ -135,6 +135,10 @@ func (w accountWatch) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, err
 	out := evs[:0]
 	for _, e := range evs {
 		var p Post
+		if e.Unusable { // it may have named the account
+			out = append(out, e)
+			continue
+		}
 		if json.Unmarshal(e.Item, &p) == nil && p.Type == "" && mentions(p.Message, name) {
 			out = append(out, e)
 		}

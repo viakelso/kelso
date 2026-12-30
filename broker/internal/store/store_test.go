@@ -556,3 +556,42 @@ func TestCredentialRevisions(t *testing.T) {
 	last = saved
 	put("restored from a backup", reopen(restored), "default", 2)
 }
+
+// TestDigest: digests are the store's own and stay the same after it is opened again; another label or store gives
+// others, and they don't depend on which of two first uses made the key.
+func TestDigest(t *testing.T) {
+	ctx := context.Background()
+	s, dir := open(t)
+	var wg sync.WaitGroup
+	var ds [8][]byte
+	for i := range ds {
+		wg.Go(func() { ds[i], _ = s.Digest(ctx, "a", []byte("data")) })
+	}
+	wg.Wait()
+	for _, d := range ds {
+		if len(d) != 32 || !bytes.Equal(d, ds[0]) {
+			t.Fatalf("digests of the same data: %x", ds)
+		}
+	}
+	other, _ := open(t)
+	for name, f := range map[string]func() ([]byte, error){
+		"label": func() ([]byte, error) { return s.Digest(ctx, "b", []byte("data")) },
+		"store": func() ([]byte, error) { return other.Digest(ctx, "a", []byte("data")) },
+	} {
+		if d, err := f(); err != nil || bytes.Equal(d, ds[0]) {
+			t.Errorf("another %s: %x %v", name, d, err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: keyring(t, dir),
+		Workspace: workspace, BrokerGroup: group})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = again.Close() }()
+	if d, err := again.Digest(ctx, "a", []byte("data")); err != nil || !bytes.Equal(d, ds[0]) {
+		t.Fatalf("after opening again: %x %v", d, err)
+	}
+}

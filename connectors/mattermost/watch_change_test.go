@@ -14,6 +14,7 @@ import (
 	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/watch"
+	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/connectors/mattermost"
 	"viakelso.com/kelso/pkg/manifest"
@@ -200,6 +201,37 @@ func TestChangesLongAfter(t *testing.T) {
 	evs, err := mattermost.PostAccountChanged.Normalize(watchCtx(t), kit.RawPage{Body: accountPollPage(t, sq, p)})
 	if err != nil || len(evs) != 1 || evs[0].EventVersion() != strconv.FormatInt(now, 10)+"#reaction" {
 		t.Fatalf("%v %v", err, eventIDs(evs))
+	}
+}
+
+// TestUnusableChanges: a change of the source's channel that can't be read, or has no usable id or time, is marked
+// unusable, polled or pushed; one of another channel is none of the source's.
+func TestUnusableChanges(t *testing.T) {
+	now := time.Now().UnixMilli()
+	bad := mmPost("not-an-id", "x", "", now)
+	bad["edit_at"] = now
+	push := func(event, field, value, channel string) kit.RawPage {
+		b, err := json.Marshal(map[string]any{"event": event, "data": map[string]any{field: value}, "broadcast": map[string]any{"channel_id": channel}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return kit.RawPage{Streamed: true, Body: b, Args: srcArgs}
+	}
+	for name, c := range map[string]struct {
+		page kit.RawPage
+		lost int
+	}{
+		"polled, a bad id":        {kit.RawPage{Body: accountPollPage(t, sq, bad), Args: srcArgs}, 1},
+		"an edit not readable":    {push("post_edited", "post", "{", sq), 1},
+		"a deletion not readable": {push("post_deleted", "post", "7", sq), 1},
+		"a reaction without time": {push("reaction_added", "reaction", `{"post_id":"`+postA+`","user_id":"`+fakes.MattermostUserID+`","emoji_name":"eyes"}`, sq), 1},
+		"another channel's":       {push("post_edited", "post", "{", prv), 0},
+	} {
+		evs, err := mattermost.PostChanged.Normalize(watchCtx(t), c.page)
+		usable, lost := conformance.Usable(t, evs)
+		if err != nil || len(usable) != 0 || lost != c.lost {
+			t.Errorf("%s: %+v, %d unusable, %v", name, usable, lost, err)
+		}
 	}
 }
 

@@ -4,13 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // DefaultSeen is how many item versions a source remembers (23 Poll specs: "bounded, default 5 000").
 const DefaultSeen = 5000
 
-// MaxSeenIDBytes bounds an id or version kept in the seen-set; longer ones are never remembered (the gateway's
-// per-event-id dedupe still absorbs them).
+// MaxSeenIDBytes bounds an id or version kept in the seen-set; an item with a longer one is remembered by its content
+// (Unnamed).
 const MaxSeenIDBytes = 512
 
 // MaxSeenBytes is a hard bound on a seen-set's size (its ids, versions and since values), whatever its entry
@@ -27,6 +29,20 @@ type Item struct {
 	// At is the item's value at a since cursor's pointer, when the spec's from pointer reads it per item: an item
 	// older than the committed value less the overlap can't be listed again, so Prune forgets it.
 	At string `json:"a,omitempty"`
+}
+
+// fits reports whether the seen-set can tell an item of spec, whose id a fan-out qualifies with container, from its later
+// states. An item without the version the spec names would count as seen for good.
+func (it Item) fits(spec manifest.WatchSpec, container string) bool {
+	if spec.Item.Version != "" && (!spec.VersionShown(it.Version, it.ID) ||
+		spec.Item.VersionOrder == manifest.VersionNumber && !isDecimal(it.Version)) {
+		return false
+	}
+	id := it.ID
+	if container != "" {
+		id = qualify(container, id)
+	}
+	return it.ID != "" && len(id) <= MaxSeenIDBytes && len(it.Version) <= MaxSeenIDBytes
 }
 
 func (it Item) size() int { return len(it.ID) + len(it.Version) + len(it.At) + 16 }

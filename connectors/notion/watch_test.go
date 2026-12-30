@@ -18,6 +18,7 @@ import (
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/watch"
+	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/connectors/notion"
 	"viakelso.com/kelso/pkg/manifest"
@@ -135,12 +136,16 @@ func rawPage(t *testing.T, file string) kit.RawPage {
 // TestNormalizeGolden runs the normaliser on a fixture search page (testdata/pages/search.json) against golden
 // events (testdata/events/search.golden): a created page (creation time = last edit time), an updated one, a page in
 // the trash (an update with archived set, never an invented deletion), a property type the projection doesn't read
-// (kept with its name and type), a database, an item without a valid id or edit time and a non-object skipped, an
+// (kept with its name and type), a database skipped, an item without a valid id or edit time and a non-object marked unusable, an
 // actor id that isn't an id dropped, and the events oldest first although the search answers newest first.
 func TestNormalizeGolden(t *testing.T) {
 	evs, err := notion.PageChanged{}.Normalize(nil, rawPage(t, "search.json"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	evs, lost := conformance.Usable(t, evs)
+	if lost != 3 {
+		t.Errorf("%d unusable items, want 3", lost)
 	}
 	testkit.GoldenJSON(t, "events/search", evs)
 	var types []string
@@ -187,6 +192,7 @@ func FuzzNormalize(f *testing.F) {
 		if err != nil {
 			return
 		}
+		evs, _ = conformance.Usable(t, evs)
 		for _, e := range evs {
 			if _, err := notion.CanonicalID(nil, e.Subject.ID); err != nil || e.Subject.Type != notion.ItemPage {
 				t.Fatalf("subject %+v", e.Subject)

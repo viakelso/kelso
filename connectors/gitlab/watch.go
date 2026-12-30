@@ -210,8 +210,8 @@ func projectArg(v any) (int64, bool) {
 }
 
 // Normalize turns one raw page (a JSON list as the poll returned it) into events, in the page's order. It never
-// calls the service. A page that is not a successful JSON list is ErrPage; list elements that don't parse, lack an
-// id or a valid time, or aren't the kind's items are skipped (the intake counts them against manifest.ItemIDs).
+// calls the service. A page that is not a successful JSON list is ErrPage; list elements that don't parse or lack
+// an id or a valid time are unusable (kit.UnusableItem); those that aren't the kind's items are left out.
 func (w watchKind) Normalize(_ kit.Ctx, page kit.RawPage) ([]kit.Event, error) {
 	if page.Status == 304 {
 		return nil, nil
@@ -289,12 +289,12 @@ var issueWatch = watchKind{
 	item: func(raw json.RawMessage) (kit.Event, bool) {
 		var is glIssueEvent
 		if json.Unmarshal(raw, &is) != nil || is.ID <= 0 {
-			return kit.Event{}, false
+			return kit.UnusableItem(), true
 		}
 		updated, ok1 := glTime(is.UpdatedAt)
 		_, ok2 := glTime(is.CreatedAt)
 		if !ok1 || !ok2 {
-			return kit.Event{}, false
+			return kit.UnusableItem(), true
 		}
 		ev := kit.Event{Type: "issue.updated", Version: is.UpdatedAt, Time: updated,
 			Subject: kit.Subject{Type: ItemIssue, ID: strconv.FormatInt(is.ID, 10), URL: is.WebURL, Title: is.Title}}
@@ -311,7 +311,7 @@ var issueWatch = watchKind{
 		}
 		item, ok := itemJSON(summarizeIssue(is.glIssue))
 		if !ok {
-			return kit.Event{}, false
+			return kit.UnusableItem(), true
 		}
 		ev.Item = item
 		return ev, true
@@ -336,12 +336,12 @@ var mrWatch = watchKind{
 	item: func(raw json.RawMessage) (kit.Event, bool) {
 		var m glMREvent
 		if json.Unmarshal(raw, &m) != nil || m.ID <= 0 {
-			return kit.Event{}, false
+			return kit.UnusableItem(), true
 		}
 		updated, ok1 := glTime(m.UpdatedAt)
 		_, ok2 := glTime(m.CreatedAt)
 		if !ok1 || !ok2 {
-			return kit.Event{}, false
+			return kit.UnusableItem(), true
 		}
 		ev := kit.Event{Type: "pull.updated", Version: m.UpdatedAt, Time: updated,
 			Subject: kit.Subject{Type: ItemMR, ID: strconv.FormatInt(m.ID, 10), URL: m.WebURL, Title: m.Title}}
@@ -361,7 +361,7 @@ var mrWatch = watchKind{
 		}
 		item, ok := itemJSON(summarizeMR(m.glMR))
 		if !ok {
-			return kit.Event{}, false
+			return kit.UnusableItem(), true
 		}
 		ev.Item = item
 		return ev, true
@@ -383,15 +383,18 @@ var noteWatch = watchKind{
 	item: func(raw json.RawMessage) (kit.Event, bool) {
 		var e glEvent
 		if json.Unmarshal(raw, &e) != nil {
-			return kit.Event{}, false
+			return kit.UnusableItem(), true
+		}
+		if !strings.HasPrefix(e.ActionName, "commented") || e.Note != nil && e.Note.NoteableType != "" && noteOn(e.Note.NoteableType) == "" {
+			return kit.Event{}, false // no comment, or one on what the kind doesn't report (a commit, a snippet)
 		}
 		at, ok := glTime(e.CreatedAt)
-		if !ok || !strings.HasPrefix(e.ActionName, "commented") {
-			return kit.Event{}, false
+		if !ok {
+			return kit.UnusableItem(), true
 		}
 		a, ok := activity(e)
 		if !ok {
-			return kit.Event{}, false
+			return kit.UnusableItem(), true
 		}
 		typ := "issue.commented"
 		if a.Note.On == NoteOnMR {
@@ -403,7 +406,7 @@ var noteWatch = watchKind{
 		}
 		item, ok := itemJSON(a)
 		if !ok {
-			return kit.Event{}, false
+			return kit.UnusableItem(), true
 		}
 		return kit.Event{Type: typ, Version: e.CreatedAt, Time: at, Actor: actorOf(&author),
 			Subject: kit.Subject{Type: ItemNote, ID: strconv.FormatInt(a.Note.ID, 10), Title: a.Title}, Item: item}, true
@@ -434,15 +437,15 @@ var todoWatch = watchKind{
 	item: func(raw json.RawMessage) (kit.Event, bool) {
 		var t glTodo
 		if json.Unmarshal(raw, &t) != nil || t.ID <= 0 {
-			return kit.Event{}, false
+			return kit.UnusableItem(), true
 		}
 		at, ok := glTime(t.CreatedAt)
 		if !ok {
-			return kit.Event{}, false
+			return kit.UnusableItem(), true
 		}
 		item, ok := itemJSON(projectTodo(t))
 		if !ok {
-			return kit.Event{}, false
+			return kit.UnusableItem(), true
 		}
 		return kit.Event{Type: todoEvent(t.ActionName), Version: t.CreatedAt, Time: at, Actor: actorOf(&t.Author),
 			Subject: kit.Subject{Type: ItemTodo, ID: strconv.FormatInt(t.ID, 10), URL: t.TargetURL, Title: t.Target.Title},

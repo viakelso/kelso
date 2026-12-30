@@ -172,8 +172,9 @@ const sameMoment = 2 * time.Second
 //   - a comment created then: issue.commented ("comment" in changes);
 //   - anything else: issue.updated, with the changed fields the changelog names (unknown fields keep Jira's name).
 //
-// The event's item is the issue in atlassian.jira.issue.search's item shape with every field. Issues without an id, a project
-// or a parsable updated time are skipped, never guessed at. JQL can't see deleted issues, so no event is a deletion.
+// The event's item is the issue in atlassian.jira.issue.search's item shape with every field. Issues without an id, a
+// project or a parsable updated time are unusable (kit.UnusableItem), never guessed at. JQL can't see deleted issues, so
+// no event is a deletion.
 func (IssueChanged) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, error) {
 	if page.Status != 0 && (page.Status < 200 || page.Status > 299) {
 		return nil, &kit.Error{Class: kit.ErrTransient, Status: page.Status, Message: "the poll page is not a success"}
@@ -193,9 +194,10 @@ func (IssueChanged) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, error
 	for _, b := range raw.Issues {
 		var is jIssue
 		if json.Unmarshal(b, &is) != nil {
+			events = append(events, kit.UnusableItem())
 			continue
 		}
-		if project != "" && is.Fields.Project.ID != project {
+		if project != "" && is.Fields.Project.ID != "" && is.Fields.Project.ID != project {
 			continue // JQL's fallback to a project named like the id: never the watch's project
 		}
 		if involvement == InvolvementMentioned && !mentionsAccount(is, account) {
@@ -203,6 +205,7 @@ func (IssueChanged) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, error
 		}
 		ev, ok := normalizeIssue(is, host)
 		if !ok {
+			events = append(events, kit.UnusableItem())
 			continue
 		}
 		if leftInvolvement(is, involvement, account) {

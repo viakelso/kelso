@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/watch"
+	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/google"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/pkg/eventref"
@@ -82,12 +83,14 @@ func fillRequest(t *testing.T, m manifest.Manifest, r manifest.PollRequest, args
 	return u
 }
 
+// normalize returns the usable events of a page.
 func normalize(t *testing.T, e *env, k kit.WatchKind, page kit.RawPage) []kit.Event {
 	t.Helper()
 	evs, err := k.Normalize(e.ctx(google.EventList), page)
 	if err != nil {
 		t.Fatalf("normalize %s: %v", k.Spec().Kind, err)
 	}
+	evs, _ = conformance.Usable(t, evs)
 	checkEvents(t, k, evs)
 	return evs
 }
@@ -288,6 +291,10 @@ func TestNormalizeFixturePages(t *testing.T) {
 		`],"historyId":"506"}`
 	evs := normalize(t, e, google.MailReceived, kit.RawPage{Status: 200, Body: []byte(mail)})
 	testkit.GoldenJSON(t, "watch/mail_received_fixture", evs)
+	raw, _ := google.MailReceived.Normalize(e.ctx(google.EventList), kit.RawPage{Status: 200, Body: []byte(mail)})
+	if _, lost := conformance.Usable(t, raw); lost != 2 { // the message ../x and the record x505
+		t.Errorf("%d unusable mail records, want 2", lost)
+	}
 	if len(evs) != 3 || evs[0].Subject.ID != "mA" || !slices.Equal(evs[0].Changes, []string{"labels"}) {
 		t.Fatalf("mail events = %+v", evs)
 	}
@@ -321,6 +328,10 @@ func TestNormalizeFixturePages(t *testing.T) {
 		`],"nextSyncToken":"s"}`
 	cevs := normalize(t, e, google.CalendarChanged, kit.RawPage{Status: 200, Body: []byte(cal)})
 	testkit.GoldenJSON(t, "watch/calendar_changed_fixture", cevs)
+	raw, _ = google.CalendarChanged.Normalize(e.ctx(google.EventList), kit.RawPage{Status: 200, Body: []byte(cal)})
+	if _, lost := conformance.Usable(t, raw); lost != 2 { // the id "ev 5", and ev6 without an etag
+		t.Errorf("%d unusable calendar entries, want 2", lost)
+	}
 	var got []string
 	for _, ev := range cevs {
 		got = append(got, ev.Type+":"+ev.Subject.ID)

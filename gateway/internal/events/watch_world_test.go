@@ -116,6 +116,7 @@ func (testWatchKind) Normalize(_ kit.Ctx, page kit.RawPage) ([]kit.Event, error)
 	for _, raw := range p.Items {
 		var it testIssue
 		if json.Unmarshal(raw, &it) != nil {
+			out = append(out, kit.UnusableItem())
 			continue
 		}
 		t, _ := time.Parse(time.RFC3339, it.UpdatedAt)

@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/watch"
+	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/connectors/slack"
 	pkglatency "viakelso.com/kelso/pkg/latency"
@@ -161,14 +162,18 @@ func checkUserEvents(t testing.TB, item string, subject func(kit.Event) string, 
 }
 
 // TestNormalizeDM: a fan-out page names its conversation in "channel" (the broker's); its messages become
-// message.created events about slack.dm.message keyed by that conversation and the ts, oldest first; edits and
-// messages without a ts are skipped. A page without a usable channel, without the team, streamed without a
+// message.created events about slack.dm.message keyed by that conversation and the ts, oldest first; edits are
+// skipped, messages without a ts unusable. A page without a usable channel, without the team, streamed without a
 // connection to check it against (TestNormalizeDMStreamed), or failed is ErrPage.
 func TestNormalizeDM(t *testing.T) {
 	body := readPage(t, "dm.json")
 	evs, err := slack.DMMessageCreated.Normalize(nil, kit.RawPage{Status: 200, Body: body, Args: dmArgs})
 	if err != nil {
 		t.Fatal(err)
+	}
+	evs, lost := conformance.Usable(t, evs)
+	if lost != 1 {
+		t.Errorf("%d unusable messages, want 1", lost)
 	}
 	checkUserEvents(t, slack.ItemDMMessage, func(e kit.Event) string { return manifest.ItemKey(fakes.SlackDM, e.Version) }, evs)
 	if len(evs) != 3 || !slices.IsSortedFunc(evs, func(a, b kit.Event) int { return a.Time.Compare(b.Time) }) {
@@ -284,13 +289,17 @@ func TestNormalizeDMStreamed(t *testing.T) {
 
 // TestNormalizeThread: a replies page gives one message.created per reply of the source's thread, about the thread
 // (subject slack.thread, the channel and the parent's ts), versioned by the reply's ts, oldest first; the parent,
-// a message of another thread and a malformed ts are skipped. A page without the source's channel, ts or team is
+// a message of another thread are skipped, one with a malformed ts is unusable. A page without the source's channel, ts or team is
 // ErrPage.
 func TestNormalizeThread(t *testing.T) {
 	body := readPage(t, "replies.json")
 	evs, err := slack.ThreadChanged.Normalize(nil, kit.RawPage{Status: 200, Body: body, Args: threadArgs})
 	if err != nil {
 		t.Fatal(err)
+	}
+	evs, lost := conformance.Usable(t, evs)
+	if lost != 1 {
+		t.Errorf("%d unusable replies, want 1", lost)
 	}
 	key := manifest.ItemKey(general, parent)
 	checkUserEvents(t, slack.ItemThread, func(kit.Event) string { return key }, evs)
@@ -338,6 +347,7 @@ func FuzzNormalizeUserKinds(f *testing.F) {
 				}
 				continue
 			}
+			evs, _ = conformance.Usable(t, evs)
 			for _, e := range evs {
 				if e.Subject.Type != tc.item || e.Type != "message.created" || !strings.Contains(e.Subject.ID, ":") {
 					t.Fatalf("event %+v", e)
@@ -449,6 +459,7 @@ func TestDMPagesNotSpoofable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	evs, _ = conformance.Usable(t, evs)
 	for _, e := range evs {
 		if e.Subject.ID != manifest.ItemKey(general, e.Version) {
 			t.Fatalf("event keyed %q: the page's channel member is the key", e.Subject.ID)

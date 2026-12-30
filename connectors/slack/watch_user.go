@@ -195,10 +195,13 @@ func (dmWatch) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, error) {
 	for _, r := range slices.Backward(h.Messages) { // history is newest first
 		var m slackMessage
 		if json.Unmarshal(r, &m) != nil {
+			events = append(events, kit.UnusableItem())
 			continue
 		}
 		if ev, ok := messageEvent(ch, m); ok {
-			ev.Subject.Type = ItemDMMessage
+			if !ev.Unusable {
+				ev.Subject.Type = ItemDMMessage
+			}
 			events = append(events, ev)
 		}
 	}
@@ -239,15 +242,21 @@ func normalizeDMEnvelope(body []byte, team, user string) ([]kit.Event, error) {
 		Channel     string `json:"channel"`
 		ChannelType string `json:"channel_type"`
 	}
-	if json.Unmarshal(p.Event, &ev) != nil || ev.Type != "message" || !slices.Contains(directTypes, ev.ChannelType) ||
+	err := json.Unmarshal(p.Event, &ev)
+	if ev.Type != "message" || !slices.Contains(directTypes, ev.ChannelType) ||
 		!channelID.MatchString(ev.Channel) {
 		return nil, nil
+	}
+	if err != nil {
+		return []kit.Event{kit.UnusableItem()}, nil
 	}
 	e, ok := messageEvent(ev.Channel, ev.slackMessage)
 	if !ok {
 		return nil, nil
 	}
-	e.Subject.Type = ItemDMMessage
+	if !e.Unusable {
+		e.Subject.Type = ItemDMMessage
+	}
 	return []kit.Event{e}, nil
 }
 
@@ -271,14 +280,20 @@ func (threadWatch) Normalize(_ kit.Ctx, page kit.RawPage) ([]kit.Event, error) {
 	events := make([]kit.Event, 0, len(h.Messages))
 	for _, r := range h.Messages { // replies are oldest first
 		var m slackMessage
-		if json.Unmarshal(r, &m) != nil || m.ThreadTS != parent || m.TS == parent {
+		if json.Unmarshal(r, &m) != nil {
+			events = append(events, kit.UnusableItem())
+			continue
+		}
+		if m.ThreadTS != parent || m.TS == parent {
 			continue
 		}
 		ev, ok := messageEvent(ch, m)
 		if !ok {
 			continue
 		}
-		ev.Subject.Type, ev.Subject.ID = ItemThread, itemKey(ch, parent)
+		if !ev.Unusable {
+			ev.Subject.Type, ev.Subject.ID = ItemThread, itemKey(ch, parent)
+		}
 		events = append(events, ev)
 	}
 	slices.SortStableFunc(events, func(a, b kit.Event) int { return a.Time.Compare(b.Time) })

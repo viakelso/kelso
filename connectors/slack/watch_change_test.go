@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/connectors/slack"
 	"viakelso.com/kelso/pkg/manifest"
@@ -59,6 +60,7 @@ func TestNormalizeChanged(t *testing.T) {
 		return `{"type":"message","user":"U0KELSOUSR","text":"` + text + `","ts":"` + ts + `"` + extra + `}`
 	}
 	edited := `,"edited":{"user":"U0EDITOR01","ts":"` + evTS + `"}`
+	const unusable = "unusable"
 	for _, c := range []struct {
 		name, event string
 		typ, actor  string
@@ -81,10 +83,16 @@ func TestNormalizeChanged(t *testing.T) {
 			`","ts":"` + evTS + `","event_ts":"` + evTS + `","deleted_ts":"` + ts +
 			`","previous_message":{"type":"message","subtype":"tombstone","text":"This message was deleted.","ts":"` + ts + `"}}`, "", "", nil, ""},
 		{"a new message", `{"type":"message","channel":"` + general + `","user":"U0KELSOUSR","text":"hi","ts":"` + ts + `","event_ts":"` + ts + `"}`, "", "", nil, ""},
-		{"no event ts", strings.ReplaceAll(changed(msg("after", ""), ""), evTS, "now"), "", "", nil, ""},
+		{"no event ts", strings.ReplaceAll(changed(msg("after", ""), ""), evTS, "now"), unusable, "", nil, ""},
 		{"another conversation", strings.Replace(changed(msg("after", edited), ""), general, "C0OTHERCH1", 1), "", "", nil, ""},
 	} {
 		evs := normalizeChange(t, slack.MessageChanged, generalArgs, c.event)
+		if c.typ == unusable {
+			if usable, lost := conformance.Usable(t, evs); lost != 1 || len(usable) != 0 {
+				t.Errorf("%s: %+v", c.name, evs)
+			}
+			continue
+		}
 		if c.typ == "" {
 			if len(evs) != 0 {
 				t.Errorf("%s: %+v", c.name, evs)

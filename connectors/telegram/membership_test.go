@@ -14,6 +14,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/connectors/telegram"
 	"viakelso.com/kelso/pkg/latency"
@@ -57,7 +58,7 @@ func TestMembershipKind(t *testing.T) {
 
 // TestNormalizeMemberships: the membership kind turns my_chat_member updates into membership.changed events (the
 // bot added, promoted, blocked in a private chat, removed from a channel, restricted while still a member) and
-// skips messages and changes it can't read (an unknown status, no chat, no date, a bad id). The per-chat kind
+// skips messages, and marks unusable the changes it can't read (an unknown status, no chat, no date, a bad id). The per-chat kind
 // never takes a membership change, with or without its chat's arguments.
 func TestNormalizeMemberships(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("testdata", "pages", "memberships.json"))
@@ -67,6 +68,10 @@ func TestNormalizeMemberships(t *testing.T) {
 	evs, err := membershipKind().Normalize(nil, kit.RawPage{Status: 200, Body: body})
 	if err != nil {
 		t.Fatal(err)
+	}
+	evs, lost := conformance.Usable(t, evs)
+	if lost != 5 {
+		t.Errorf("%d unusable changes, want 5", lost)
 	}
 	var got []string
 	for _, e := range evs {
@@ -97,10 +102,12 @@ func TestNormalizeMemberships(t *testing.T) {
 	testkit.GoldenJSON(t, "events/memberships", golden(evs))
 
 	per, err := updateKind().Normalize(nil, kit.RawPage{Status: 200, Body: body})
+	per, _ = conformance.Usable(t, per)
 	if err != nil || len(per) != 1 || per[0].Type != "message.created" {
 		t.Errorf("per-chat kind on memberships: %+v, %v; want only the message", per, err)
 	}
 	per, err = updateKind().Normalize(nil, kit.RawPage{Status: 200, Body: body, Args: map[string]any{"chat_id": int64(-1001000000042)}})
+	per, _ = conformance.Usable(t, per)
 	if err != nil || len(per) != 1 {
 		t.Errorf("per-chat kind of the supergroup: %+v, %v; want only the message", per, err)
 	}

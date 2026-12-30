@@ -123,27 +123,25 @@ func (IssueChanged) Normalize(_ kit.Ctx, page kit.RawPage) ([]kit.Event, error) 
 	}
 	out := make([]kit.Event, 0, len(nodes))
 	for _, n := range nodes {
-		if ev, ok := issueEvent(n); ok {
-			out = append(out, ev)
-		}
+		out = append(out, issueEvent(n))
 	}
 	slices.SortStableFunc(out, func(a, b kit.Event) int { return a.Time.Compare(b.Time) })
 	return out, nil
 }
 
-// issueEvent turns one issue node into an event; false skips a node it can't read.
-func issueEvent(n json.RawMessage) (kit.Event, bool) {
+// issueEvent turns one issue node into an event; kit.UnusableItem for a node it can't read.
+func issueEvent(n json.RawMessage) kit.Event {
 	var w watchIssue
 	if json.Unmarshal(n, &w) != nil || !uuidRE.MatchString(w.ID) || !identifierRE.MatchString(w.Identifier) {
-		return kit.Event{}, false
+		return kit.UnusableItem()
 	}
 	updated, err := time.Parse(time.RFC3339Nano, w.UpdatedAt)
 	if err != nil {
-		return kit.Event{}, false
+		return kit.UnusableItem()
 	}
 	item, err := json.Marshal(projectIssue(w.lnIssue))
 	if err != nil {
-		return kit.Event{}, false
+		return kit.UnusableItem()
 	}
 	ev := kit.Event{Type: "issue.updated", Version: w.UpdatedAt, Time: updated.UTC(), Item: item,
 		Subject: kit.Subject{Type: "linear.issue", ID: w.ID, URL: w.URL, Title: w.Title}}
@@ -177,7 +175,7 @@ func issueEvent(n json.RawMessage) (kit.Event, bool) {
 	if raw != nil {
 		ev.Changes = changesOf(raw)
 	}
-	return ev, true
+	return ev
 }
 
 // sameInstant reports whether a Linear timestamp is t to the millisecond.
@@ -282,15 +280,18 @@ func (CommentCreated) Normalize(_ kit.Ctx, page kit.RawPage) ([]kit.Event, error
 	out := make([]kit.Event, 0, len(nodes))
 	for _, n := range nodes {
 		var c lnComment
-		if json.Unmarshal(n, &c) != nil || !uuidRE.MatchString(c.ID) || !identifierRE.MatchString(c.Issue.Identifier) {
-			continue
+		bad := json.Unmarshal(n, &c) != nil
+		if !bad && c.Issue.ID == "" && c.Issue.Identifier == "" {
+			continue // a comment on something else than an issue
 		}
 		created, err := time.Parse(time.RFC3339Nano, c.CreatedAt)
-		if err != nil {
+		if bad || err != nil || !uuidRE.MatchString(c.ID) || !identifierRE.MatchString(c.Issue.Identifier) {
+			out = append(out, kit.UnusableItem())
 			continue
 		}
 		item, err := json.Marshal(projectComment(c))
 		if err != nil {
+			out = append(out, kit.UnusableItem())
 			continue
 		}
 		ev := kit.Event{Type: "issue.commented", Version: c.CreatedAt, Time: created.UTC(), Item: item,
@@ -339,19 +340,19 @@ func (NotificationReceived) Normalize(_ kit.Ctx, page kit.RawPage) ([]kit.Event,
 	out := make([]kit.Event, 0, len(nodes))
 	for _, node := range nodes {
 		var n lnNotification
-		if json.Unmarshal(node, &n) != nil {
-			continue
+		bad := json.Unmarshal(node, &n) != nil
+		if !bad && n.Issue == nil {
+			continue // not about an issue
 		}
 		p, ok := projectNotification(n)
-		if !ok {
-			continue
-		}
 		created, err := time.Parse(time.RFC3339Nano, n.CreatedAt)
-		if err != nil {
+		if bad || !ok || err != nil {
+			out = append(out, kit.UnusableItem())
 			continue
 		}
 		item, err := json.Marshal(p)
 		if err != nil {
+			out = append(out, kit.UnusableItem())
 			continue
 		}
 		ev := kit.Event{Type: "notification.updated", Version: n.CreatedAt, Time: created.UTC(), Item: item,

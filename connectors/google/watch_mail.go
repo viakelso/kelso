@@ -131,7 +131,9 @@ func (mailReceived) Normalize(_ kit.Ctx, page kit.RawPage) ([]kit.Event, error) 
 			changes = []string{"labels"} // another change in the same record: kept, not mapped
 		}
 		one := gmailHistory{History: append(raw.History[:0:0], r)}
+		usable := 0
 		for _, rec := range one.records(math.MaxInt, &kit.PageState{}) { // every message added is an event; the page's size bounds them
+			usable += len(rec.Messages)
 			for _, m := range rec.Messages {
 				own := slices.Contains(m.Labels, "SENT") && !slices.Contains(m.Labels, "INBOX")
 				if slices.Contains(m.Labels, "DRAFT") || sent && !slices.Contains(m.Labels, "SENT") || !sent && own {
@@ -149,6 +151,9 @@ func (mailReceived) Normalize(_ kit.Ctx, page kit.RawPage) ([]kit.Event, error) 
 					Changes: changes,
 				})
 			}
+		}
+		if usable < len(r.MessagesAdded) {
+			events = append(events, kit.UnusableItem()) // a record or a message without a usable id
 		}
 	}
 	return events, nil

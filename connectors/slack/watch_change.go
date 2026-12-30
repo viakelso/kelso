@@ -172,9 +172,7 @@ func (w changeWatch) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, erro
 		return nil, ErrForeignWorkspace
 	}
 	var ev changeEvent
-	if json.Unmarshal(env.Payload.Event, &ev) != nil {
-		return nil, nil
-	}
+	bad := json.Unmarshal(env.Payload.Event, &ev) != nil
 	change := changedEvent
 	if w.reactions {
 		ev.Channel, change = ev.Item.Channel, reactedEvent
@@ -182,13 +180,16 @@ func (w changeWatch) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, erro
 	if !channelID.MatchString(ev.Channel) || !w.account && ev.Channel != want {
 		return nil, nil
 	}
+	if bad {
+		return []kit.Event{kit.UnusableItem()}, nil
+	}
 	out, ok := change(ev)
 	if !ok {
 		return nil, nil
 	}
 	out.Version = cmp.Or(ev.EventTS, ev.TS)
-	if out.Time, ok = tsParse(out.Version); !ok {
-		return nil, nil
+	if out.Time, ok = tsParse(out.Version); !ok || out.Unusable {
+		return []kit.Event{kit.UnusableItem()}, nil
 	}
 	return []kit.Event{out}, nil
 }
@@ -210,15 +211,15 @@ func changedEvent(ev changeEvent) (kit.Event, bool) {
 	}
 	var m slackMessage
 	if json.Unmarshal(ev.Message, &m) != nil {
-		return kit.Event{}, false
+		return kit.UnusableItem(), true
 	}
 	if m.Subtype == "tombstone" {
 		return deletedEvent(ev.Channel, m.TS, prev)
 	}
 	// messageEvent skips what isn't a message with a ts; its item is the message as every message kind projects it.
 	out, ok := messageEvent(ev.Channel, m)
-	if !ok {
-		return kit.Event{}, false
+	if !ok || out.Unusable {
+		return out, ok
 	}
 	out.Type, out.Actor, out.Changes = "message.edited", nil, nil
 	edited := m.Edited != nil && (prev.Edited == nil || prev.Edited.TS != m.Edited.TS)
@@ -258,9 +259,9 @@ func deletedEvent(channel, ts string, prev slackMessage) (kit.Event, bool) {
 	if messageTS.MatchString(prev.ThreadTS) {
 		ref.ThreadTS = prev.ThreadTS
 	}
-	e, ok := refEvent("message.deleted", ref)
+	e := refEvent("message.deleted", ref)
 	e.Deleted = true
-	return e, ok
+	return e, true
 }
 
 // reactedEvent is the event of a reaction_added or reaction_removed on a message.
@@ -274,21 +275,24 @@ func reactedEvent(ev changeEvent) (kit.Event, bool) {
 	default:
 		return kit.Event{}, false
 	}
-	if ev.Item.Type != "message" || !userID.MatchString(r.User) {
+	if ev.Item.Type != "message" {
 		return kit.Event{}, false
+	}
+	if !userID.MatchString(r.User) {
+		return kit.UnusableItem(), true
 	}
 	if !emojiName.MatchString(r.Emoji) {
 		r.Emoji = "" // the change is reported all the same: nothing else would tell of it
 	}
-	e, ok := refEvent("message.reacted", messageRef{Channel: ev.Channel, TS: ev.Item.TS, User: ev.ItemUser, Reaction: &r})
+	e := refEvent("message.reacted", messageRef{Channel: ev.Channel, TS: ev.Item.TS, User: ev.ItemUser, Reaction: &r})
 	e.Actor, e.Changes = &kit.Actor{ID: r.User}, []string{"reactions"}
-	return e, ok
+	return e, true
 }
 
-func refEvent(typ string, ref messageRef) (kit.Event, bool) {
-	if !messageTS.MatchString(ref.TS) {
-		return kit.Event{}, false
-	}
+func refEvent(typ string, ref messageRef) kit.Event {
 	b, err := json.Marshal(ref)
-	return kit.Event{Type: typ, Subject: kit.Subject{Type: ItemMessage, ID: itemKey(ref.Channel, ref.TS)}, Item: b}, err == nil
+	if err != nil || !messageTS.MatchString(ref.TS) {
+		return kit.UnusableItem()
+	}
+	return kit.Event{Type: typ, Subject: kit.Subject{Type: ItemMessage, ID: itemKey(ref.Channel, ref.TS)}, Item: b}
 }

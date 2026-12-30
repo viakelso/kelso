@@ -195,15 +195,16 @@ func readPage(t testing.TB, name string) []byte {
 // TestNormalizeHistory: a history page (newest first) gives events oldest first: a plain message, the injection
 // (an edited message is still its creation, keyed by its ts), a bot message with the bot as actor, a reply also
 // sent to the channel, a channel join and a subtype nobody knows kept with "subtype" in changes; a deletion marker
-// and messages without a usable ts are skipped.
+// is skipped, and messages without a usable ts are unusable.
 func TestNormalizeHistory(t *testing.T) {
 	evs, err := slack.MessageCreated.Normalize(botCtx, kit.RawPage{Status: 200, Body: readPage(t, "history.json"), Args: generalArgs})
 	if err != nil {
 		t.Fatal(err)
 	}
+	evs, lost := conformance.Usable(t, evs)
 	checkEvents(t, general, evs)
-	if len(evs) != 6 {
-		t.Errorf("%d events, want 6", len(evs))
+	if len(evs) != 6 || lost != 2 {
+		t.Errorf("%d events, want 6, and %d unusable messages, want 2", len(evs), lost)
 	}
 	if !slices.IsSortedFunc(evs, func(a, b kit.Event) int { return a.Time.Compare(b.Time) }) {
 		t.Error("events not oldest first")
@@ -384,6 +385,7 @@ func TestItemIdentityAgrees(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	evs, _ = conformance.Usable(t, evs)
 	keys := map[string]bool{}
 	for _, id := range ids {
 		if id != "" {
@@ -452,6 +454,10 @@ func TestItemKeyMatchesManifest(t *testing.T) {
 		}
 		if err != nil {
 			rt.Fatal(err)
+		}
+		evs, lost := conformance.Usable(t, evs)
+		if len(evs)+lost != 1 {
+			rt.Fatalf("ts %q: %d events and %d unusable messages", ts, len(evs), lost)
 		}
 		if want := regexp.MustCompile(`^[1-9][0-9]{0,11}[.][0-9]{6}$`).MatchString(ts); want != (len(evs) == 1) {
 			rt.Fatalf("ts %q: %d events", ts, len(evs))
@@ -556,7 +562,7 @@ func TestNormalizeTitles(t *testing.T) {
 
 // TestNormalizeTimestamps: a ts is Slack's one spelling, decimal seconds with a six-digit fraction (the spelling the
 // ts targets accept); anything else (another fraction length, no fraction, a sign, an exponent, zero, a leading
-// zero, beyond 2^40 seconds) is skipped.
+// zero, beyond 2^40 seconds) makes the message unusable.
 func TestNormalizeTimestamps(t *testing.T) {
 	for ts, want := range map[string]string{
 		"1768469400.000100":     "2026-01-15T09:30:00.0001Z",
@@ -582,9 +588,10 @@ func TestNormalizeTimestamps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		evs, lost := conformance.Usable(t, evs)
 		switch {
-		case want == "" && len(evs) != 0:
-			t.Errorf("%s: %d events, want none", ts, len(evs))
+		case want == "" && (len(evs) != 0 || lost != 1):
+			t.Errorf("%s: %d events and %d unusable messages, want the second alone", ts, len(evs), lost)
 		case want != "" && (len(evs) != 1 || evs[0].Time.Format(time.RFC3339Nano) != want):
 			t.Errorf("%s: %+v, want %s", ts, evs, want)
 		}
@@ -615,13 +622,15 @@ func FuzzNormalize(f *testing.F) {
 			}
 			return
 		}
-		checkEvents(t, general, evs)
 		again, _ := slack.MessageCreated.Normalize(botCtx, page)
+		evs, lost := conformance.Usable(t, evs)
+		again, lostAgain := conformance.Usable(t, again)
 		a, _ := json.Marshal(goldenEvents(t, evs))
 		b, _ := json.Marshal(goldenEvents(t, again))
-		if !bytes.Equal(a, b) {
+		if !bytes.Equal(a, b) || lost != lostAgain {
 			t.Fatal("not deterministic")
 		}
+		checkEvents(t, general, evs)
 	})
 }
 

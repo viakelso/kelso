@@ -87,15 +87,18 @@ var (
 type Result struct {
 	// Pages are the pages with items the source hasn't delivered, filtered to those items. Empty for an empty poll.
 	Pages [][]byte
-	// Items are the new item versions in Pages, in order (items without an id are delivered but not listed). The
+	// Items are the new item versions in Pages, in order (items without an id are in Unnamed instead). The
 	// caller adds them to the seen-set once the batch carrying them is committed. A seeding poll (a new declared
 	// descending source without start_s) has no Pages but lists the items it read, which the caller adds to the
 	// seen-set as it takes the poll's cursor.
 	Items []Item
+	// Unnamed is Poll.Unnamed after the poll. It belongs to Cursor: the caller takes and stores both together.
+	Unnamed Unnamed
 	// Cursor is the next cursor (WatchBatch.cursor_after once encoded).
 	Cursor Cursor
 	// Gap is set when the poll knows changes were missed: an expired sync token restarted the listing, or a
-	// since listing that isn't ascending stopped at the page limit.
+	// since listing that isn't ascending stopped at the page limit, or items without a usable id were left out
+	// (Unnamed.Full).
 	Gap bool
 	// Requests is the number of requests sent.
 	Requests int
@@ -120,6 +123,10 @@ type Poll struct {
 	Args   map[string]any // the source's canonical arguments
 	Cursor Cursor         // the cursor after the last batch emitted (committed or not)
 	Seen   *Seen          // item versions delivered since the committed cursor, plus those of unacked batches
+	// Unnamed is what the source remembers of items the seen-set can't hold, as of Cursor. Digest makes a keyed digest
+	// of such an item's content; without it they are delivered at every poll that lists them.
+	Unnamed Unnamed
+	Digest  func(ctx context.Context, content []byte) ([]byte, error)
 	// Base is the fence prefix the spec's request names ("" is the slot's first).
 	Base string
 	// Start, for a token cursor, is the request that obtains a first token without listing: a source without a
@@ -134,6 +141,9 @@ type Poll struct {
 	// Now. Zero is also a source stored before the broker recorded creations: it doesn't prime (23 Poll specs), as
 	// its first listing may be under way or delivered already.
 	Born time.Time
+
+	unnamed   *unnamedPoll // the poll's work on Unnamed; nil without Digest
+	container string       // the container a fan-out reads, in the polls it runs itself
 }
 
 // ForSpec returns the poll of spec with its base and its start request taken from the manifest (PollRequest.Base,
@@ -158,6 +168,27 @@ var ErrNoToken = errors.New("pollspec: start request answered without a token")
 
 // Run runs the poll through d. It doesn't change p.Seen.
 func Run(ctx context.Context, d Doer, p Poll) (Result, error) {
+	if p.Digest == nil {
+		res, err := runSpec(ctx, d, p)
+		res.Unnamed = p.Unnamed
+		return res, err
+	}
+	if p.Now.IsZero() {
+		p.Now = time.Now()
+	}
+	p.unnamed = newUnnamedPoll(p)
+	res, err := runSpec(ctx, d, p)
+	if err != nil {
+		res.Unnamed = p.Unnamed
+		return res, err
+	}
+	var gap bool
+	res.Unnamed, gap = p.unnamed.settle(p.Now)
+	res.Gap = res.Gap || gap
+	return res, nil
+}
+
+func runSpec(ctx context.Context, d Doer, p Poll) (Result, error) {
 	if p.Spec.Cursor.Kind == manifest.CursorStream {
 		return Result{}, ErrUnsupported
 	}
@@ -186,6 +217,9 @@ func Run(ctx context.Context, d Doer, p Poll) (Result, error) {
 		// been missed.
 		p.Cursor = Start(p.Spec)
 		p.Cursor.Primed = true // the fresh listing after an expiry is delivered (with the gap), not primed
+		if p.unnamed != nil {
+			*p.unnamed = *newUnnamedPoll(p) // nothing the failed listing read is delivered
+		}
 		n := res.Requests
 		if p.Start != nil {
 			res, err = start(ctx, d, p, true)
@@ -536,14 +570,26 @@ func run(ctx context.Context, d Doer, p Poll) (Result, error) {
 				}
 				readIDs[it.ID] = it.Version
 			}
-			if it.ID != "" && (p.Seen.Has(it) || inPoll[it]) {
+			unnamed := p.unnamed != nil && !it.fits(spec, p.container)
+			if !unnamed && it.ID != "" && (p.Seen.Has(it) || inPoll[it]) {
 				continue
 			}
 			if belowFloor(lower, it.At) {
 				continue // listed whatever the filter (a thread's parent): not a change since the value asked from
 			}
-			if floor != "" && it.At != "" && compareSince(it.At, floor) < 0 {
+			if floor != "" && olderSince(it.At, floor) {
 				continue // a descending listing past the committed window
+			}
+			if unnamed {
+				ok, err := p.unnamed.deliver(ctx, p.container, raw, seedOnly || prime)
+				if err != nil {
+					return res, err
+				}
+				if ok {
+					keep[i] = true
+					kept++
+				}
+				continue
 			}
 			if seedOnly || prime {
 				// A new source without start_s (or a priming etag source): its history isn't delivered, but the
@@ -586,10 +632,17 @@ func run(ctx context.Context, d Doer, p Poll) (Result, error) {
 				if belowFloor(lower, v) {
 					continue
 				}
+				ref := high
+				if ref == "" {
+					ref = startValue(spec.Cursor, start)
+				}
+				if !ofForm(v, ref) {
+					continue // no request can ask from it
+				}
 				if (prevMax != "" && compareSince(v, prevMax) < 0) || (positional && last != "" && compareSince(v, last) < 0) {
 					descending = true
 				}
-				if compareSince(v, pageMax) > 0 {
+				if compareSince(v, pageMax) > 0 || !ofForm(pageMax, v) {
 					pageMax = v
 				}
 				last = v
@@ -603,8 +656,8 @@ func run(ctx context.Context, d Doer, p Poll) (Result, error) {
 				if inFuture(spec.Cursor, v, future) {
 					continue // a value in the future (a service clock or bug) never moves the cursor
 				}
-				if compareSince(v, high) > 0 {
-					high = v
+				if compareSince(v, high) > 0 || !ofForm(high, v) {
+					high = v // also in place of a value of no form, the first one read
 				}
 			}
 			if compareSince(pageMax, prevMax) > 0 {
@@ -963,7 +1016,8 @@ func seenFloor(spec manifest.WatchSpec, v string) string {
 
 // PruneSeen forgets the seen-set entries a listing from cursor c can't return again: for a since cursor whose items
 // carry their value, those older than the value it would request (less the overlap, and a minute more for a
-// relative rendering, which rounds up). Exact cursors (token, offset) need no seen-set beyond a poll; callers keep
+// relative rendering, which rounds up). An item whose value isn't of the cursor's form stays: the service may go on
+// listing it. Exact cursors (token, offset) need no seen-set beyond a poll; callers keep
 // it empty. It returns s.
 func PruneSeen(spec manifest.WatchSpec, c Cursor, s *Seen) *Seen {
 	if s == nil || spec.Cursor.Kind != manifest.CursorSince || c.Value == "" {
@@ -973,6 +1027,6 @@ func PruneSeen(spec manifest.WatchSpec, c Cursor, s *Seen) *Seen {
 	if floor == c.Value { // not a time or decimal: nothing to compare against
 		return s
 	}
-	s.Prune(func(it Item) bool { return it.At == "" || compareSince(it.At, floor) >= 0 })
+	s.Prune(func(it Item) bool { return !olderSince(it.At, floor) })
 	return s
 }

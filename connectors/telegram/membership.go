@@ -196,14 +196,22 @@ func (membershipWatch) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, er
 	for _, raw := range env.Result {
 		m, ok := ParseMembership(raw)
 		if !ok {
+			var u struct {
+				Member json.RawMessage `json:"my_chat_member"`
+			}
+			if json.Unmarshal(raw, &u) != nil || len(u.Member) > 0 {
+				events = append(events, kit.UnusableItem())
+			}
 			continue
 		}
 		t, err := time.Parse(time.RFC3339, m.Date)
 		if err != nil {
+			events = append(events, kit.UnusableItem())
 			continue
 		}
 		item, err := kit.EventItem(ctx, m)
 		if err != nil {
+			events = append(events, kit.UnusableItem())
 			continue
 		}
 		// A group's or channel's title, as the per-chat kind gives it; a private chat's is a person's name (pii),

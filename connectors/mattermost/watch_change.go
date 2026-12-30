@@ -144,7 +144,8 @@ func (w changeWatch) Normalize(ctx kit.Ctx, page kit.RawPage) ([]kit.Event, erro
 	for id, b := range raw.Posts {
 		var p mmPost
 		if json.Unmarshal(b, &p) != nil || p.ID != id {
-			continue // a post that doesn't parse, or filed under another id, is skipped, never guessed at
+			out = append(out, kit.UnusableItem()) // a post that doesn't parse, or filed under another id: never guessed at
+			continue
 		}
 		if p.ChannelID != channel {
 			return nil, ErrForeignChannel
@@ -192,6 +193,11 @@ func (w changeWatch) pushed(body []byte, channel, host string) ([]kit.Event, err
 	if json.Unmarshal(body, &ev) != nil {
 		return nil, ErrPage
 	}
+	// lost is the answer for a post or a reaction that doesn't parse.
+	var lost []kit.Event
+	if ValidID(ev.Broadcast.ChannelID) && (w.account || ev.Broadcast.ChannelID == channel) {
+		lost = []kit.Event{kit.UnusableItem()}
+	}
 	var e kit.Event
 	var ok bool
 	var of string // the channel of the post or reaction carried
@@ -199,7 +205,7 @@ func (w changeWatch) pushed(body []byte, channel, host string) ([]kit.Event, err
 	case eventEdited, eventDeleted:
 		var p mmPost
 		if json.Unmarshal([]byte(ev.Data.Post), &p) != nil {
-			return nil, nil
+			return lost, nil
 		}
 		if of = p.ChannelID; ev.Event == eventEdited {
 			e, ok = editedEvent(p, host)
@@ -209,7 +215,7 @@ func (w changeWatch) pushed(body []byte, channel, host string) ([]kit.Event, err
 	case eventReactionAdded, eventReactionRemoved:
 		var r mmReaction
 		if json.Unmarshal([]byte(ev.Data.Reaction), &r) != nil {
-			return nil, nil
+			return lost, nil
 		}
 		// The channel is the broadcast's; a reaction that names one too must agree.
 		of = cmp.Or(r.ChannelID, ev.Broadcast.ChannelID)
@@ -237,6 +243,9 @@ func editedEvent(p mmPost, host string) (kit.Event, bool) {
 		return kit.Event{}, false
 	}
 	e, ok := postEvent(p, host)
+	if e.Unusable {
+		return e, ok
+	}
 	e.Type, e.Actor, e.Changes = "message.edited", nil, nil
 	e.Version, e.Time = strconv.FormatInt(p.EditAt, 10), time.UnixMilli(p.EditAt).UTC()
 	return e, ok
@@ -245,8 +254,11 @@ func editedEvent(p mmPost, host string) (kit.Event, bool) {
 // deletedEvent is a post's deletion. Its version is of the content deleted, the only one both a pushed deletion (the
 // post as it was before) and a listed one carry; the variant tells it from the edit of that version.
 func deletedEvent(p mmPost) (kit.Event, bool) {
-	if !ValidID(p.ID) || p.CreateAt <= 0 || p.OriginalID != "" {
+	if p.OriginalID != "" {
 		return kit.Event{}, false
+	}
+	if !ValidID(p.ID) || p.CreateAt <= 0 {
+		return kit.UnusableItem(), true
 	}
 	ref := postRef{ID: p.ID, ChannelID: p.ChannelID}
 	if ValidID(p.UserID) {
@@ -278,7 +290,7 @@ const (
 // a post in one millisecond are one event.
 func reactedEvent(channel string, r mmReaction, action, host string) (kit.Event, bool) {
 	if !ValidID(r.PostID) || !ValidID(r.UserID) || !emojiNameRE.MatchString(r.EmojiName) || r.at() <= 0 {
-		return kit.Event{}, false
+		return kit.UnusableItem(), true
 	}
 	b, err := json.Marshal(postRef{ID: r.PostID, ChannelID: channel,
 		Reaction: &PostReaction{EmojiName: r.EmojiName, UserID: r.UserID, Action: action}})
