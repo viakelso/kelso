@@ -3,8 +3,10 @@ package browserhost
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
@@ -28,9 +30,16 @@ var cases = []struct {
 	{name: "a hand-over crosses an end", run: handOverCrossesEnd},
 	{name: "two tokens at once", run: twoTokensAtOnce},
 	{name: "a token crosses a hand-over", run: tokenCrossesHandOver},
+	{name: "a token from before a person had control", run: tokenFromBeforeAPerson},
+	{name: "no lease before the first answer", run: noLeaseBeforeAnswer},
 	{name: "a lease counts from the question", run: leaseCountsFromQuestion},
+	{name: "a lease is too long", run: leaseTooLong},
+	{name: "a lease of less than nothing", run: leaseOfLessThanNothing},
+	{name: "a yes comes after the lease", run: yesAfterTheLease},
 	{name: "an answer nobody asked for", run: unaskedLease},
 	{name: "a lease answer crosses a hand-over", run: leaseCrossesHandOver},
+	{name: "a lease answer crosses two hand-overs", run: leaseCrossesTwoHandOvers},
+	{name: "a question for an earlier number", run: questionForEarlierNumber},
 	{name: "a renewal is refused", run: renewalRefused},
 	{name: "the host is cut off", run: hostCutOff},
 	{name: "the host restarts", run: hostRestarts},
@@ -43,6 +52,10 @@ var cases = []struct {
 	{name: "a second connection of the host", run: secondConnection},
 	{name: "the host confirms what isn't so", run: forgedAnswers},
 	{name: "events are stored once", run: eventsStoredOnce},
+	{name: "a refused event isn't confirmed", run: refusedEventNotConfirmed},
+	{name: "events of what the gateway doesn't know", run: eventsOfTheUnknown},
+	{name: "a restored gateway has lost events", run: restoredWithoutEvents},
+	{name: "a restored gateway has lost a session with an event", run: restoredWithoutTheSession},
 	{name: "a viewer ends alone", run: viewerEndsAlone, viewers: true},
 }
 
@@ -198,7 +211,101 @@ func tokenCrossesHandOver(w *world) {
 	w.state(s, Person)
 }
 
+// The agent has control again when the token comes, but the host has ended that token.
+func tokenFromBeforeAPerson(w *world) {
+	s := w.open(w.p)
+	w.heard()
+	w.link.toGateway.stop()
+	got := make(chan error, 1)
+	go func() { _, err := w.gw.Token(s); got <- err }()
+	w.link.toGateway.last(w, func(f *v1.HostFrame) bool { return f.GetToken() != nil })
+	// The host's word on each change overtakes the token.
+	number := w.link.toHost.last(w, w.wanted(s)).GetWant().GetNumber()
+	word := func(n uint64) {
+		w.link.toGateway.forge(w, w.link.toGateway.last(w, func(f *v1.HostFrame) bool { return f.GetReached().GetNumber() == n }))
+	}
+	w.gw.TakeOver(s, "viewer")
+	word(number + 1)
+	w.state(s, Person)
+	w.gw.HandBack(s)
+	word(number + 2)
+	w.state(s, Agent)
+	w.link.toGateway.free()
+	if <-got == nil {
+		w.Error("a token was handed out that the host has ended")
+	}
+}
+
 func renewed(f *v1.GatewayFrame) bool { return f.GetRenewed() != nil }
+
+// A browser gets no way out before the gateway has said yes once.
+func noLeaseBeforeAnswer(w *world) {
+	w.heard() // connected
+	w.link.toHost.stop()
+	s := w.gw.Open(w.p)
+	asked := w.clock.Now()
+	w.link.toHost.forge(w, w.link.toHost.last(w, w.wanted(s)))
+	w.link.toHost.last(w, renewed) // the answer is held back
+	if got := w.host.LeaseEnd(w.p); w.host.Running(w.p) != s || !got.IsZero() {
+		w.Errorf("%q runs, with a lease until %v", w.host.Running(w.p), got)
+	}
+	w.clock.Advance(20 * time.Second)
+	w.link.toHost.free()
+	w.until("the answer counts", func() bool { return w.host.LeaseEnd(w.p).Equal(asked.Add(Lease)) })
+}
+
+// askedAnew has the host ask for a renewal, and holds the answer back. It returns the question.
+func (w *world) askedAnew() (id uint64) {
+	w.Helper()
+	w.link.toHost.stop()
+	before := w.link.toGateway.last(w, func(f *v1.HostFrame) bool { return f.GetRenew() != nil }).GetRenew().GetRequestId()
+	w.advance(renewEvery)
+	return w.link.toGateway.last(w, func(f *v1.HostFrame) bool { return f.GetRenew().GetRequestId() > before }).GetRenew().GetRequestId()
+}
+
+func yes(id uint64, d time.Duration) *v1.GatewayFrame {
+	return &v1.GatewayFrame{Frame: &v1.GatewayFrame_Renewed{Renewed: &v1.RenewResult{RequestId: id, Lease: durationpb.New(d)}}}
+}
+
+func leaseTooLong(w *world) {
+	w.open(w.p)
+	before := w.host.LeaseEnd(w.p)
+	id := w.askedAnew()
+	w.link.toHost.forge(w, yes(id, 5*Lease))
+	w.until("the answer counts", func() bool { return w.host.LeaseEnd(w.p).After(before) })
+	if got, want := w.host.LeaseEnd(w.p), w.clock.Now().Add(Lease); !got.Equal(want) {
+		w.Errorf("the lease ends at %v, not at %v", got, want)
+	}
+}
+
+// Whatever it was meant to say, it isn't a yes.
+func leaseOfLessThanNothing(w *world) {
+	for _, d := range []time.Duration{0, -time.Minute} {
+		s := w.open(w.p)
+		id := w.askedAnew()
+		w.link.toHost.forge(w, yes(id, d))
+		w.until("the browser stops", func() bool { return w.host.Running(w.p) == "" })
+		w.link.toHost.free()
+		w.state(s, Ended)
+	}
+}
+
+func yesAfterTheLease(w *world) {
+	s := w.open(w.p)
+	id := w.askedAnew()
+	late := w.link.toHost.last(w, func(f *v1.GatewayFrame) bool { return f.GetRenewed().GetRequestId() == id })
+	w.advance(Lease - renewEvery)
+	w.state(s, Ended)
+	reached := func(f *v1.HostFrame) bool { return f.GetReached().GetProfileId() == w.p }
+	n := len(w.link.toGateway.all(w, reached))
+	// The host still wants the session: that it is over is held back too, and would hide a browser that started again.
+	w.link.toHost.forge(w, late)
+	w.link.toHost.forge(w, w.link.toHost.last(w, w.wanted(s))) // is answered after it
+	w.until("the host has had the answer", func() bool { return len(w.link.toGateway.all(w, reached)) > n })
+	if got := w.host.Running(w.p); got != "" {
+		w.Errorf("%q runs after its lease", got)
+	}
+}
 
 func leaseCountsFromQuestion(w *world) {
 	w.open(w.p)
@@ -260,6 +367,39 @@ func leaseCrossesHandOver(w *world) {
 	if got := w.host.Running(w.p); got != s {
 		w.Errorf("%q runs after a refusal for an earlier number", got)
 	}
+}
+
+// As before, but the host never sees the state in between.
+func leaseCrossesTwoHandOvers(w *world) {
+	s := w.open(w.p)
+	old := w.askedAnew()
+	number := w.link.toHost.last(w, w.wanted(s)).GetWant().GetNumber()
+	w.gw.TakeOver(s, "viewer")
+	w.gw.HandBack(s)
+	w.link.toHost.forge(w, w.link.toHost.last(w, func(f *v1.GatewayFrame) bool { return f.GetWant().GetNumber() == number+2 }))
+	w.link.toHost.forge(w, &v1.GatewayFrame{Frame: &v1.GatewayFrame_Renewed{Renewed: &v1.RenewResult{RequestId: old}}})
+	w.link.toHost.free()
+	w.token(s) // comes after them
+	w.state(s, Agent)
+	w.leased(w.p)
+	if got := w.host.Running(w.p); got != s {
+		w.Errorf("%q runs after a refusal for an earlier number", got)
+	}
+}
+
+// A yes would tell the host that the state it still has is right.
+func questionForEarlierNumber(w *world) {
+	s := w.open(w.p)
+	number := w.link.toHost.last(w, w.wanted(s)).GetWant().GetNumber()
+	w.gw.TakeOver(s, "viewer")
+	w.state(s, Person)
+	const id = 1 << 40
+	w.link.toGateway.forge(w, &v1.HostFrame{Frame: &v1.HostFrame_Renew{Renew: &v1.Renew{RequestId: id, Idle: durationpb.New(0),
+		Subject: &v1.Renew_Profile{Profile: &v1.Held{ProfileId: w.p, Number: number}}}}})
+	if a := w.link.toHost.last(w, func(f *v1.GatewayFrame) bool { return f.GetRenewed().GetRequestId() == id }); a.GetRenewed().GetLease() != nil {
+		w.Errorf("renewed: %v", a)
+	}
+	w.state(s, Person)
 }
 
 func renewalRefused(w *world) {
@@ -524,6 +664,76 @@ func eventsStoredOnce(w *world) {
 	w.until("all are stored", func() bool { return len(w.gw.Stored()) >= 4 })
 	w.heard()
 	if got := w.gw.Stored(); !slices.Equal(got, []uint64{1, 2, 3, 4, 5}) {
+		w.Errorf("stored %v", got)
+	}
+}
+
+func stored(f *v1.GatewayFrame) bool { return f.GetEventsStored() != nil }
+
+// A confirmation covers everything before it, so the host would delete an event that nobody has.
+func refusedEventNotConfirmed(w *world) {
+	w.host.MoveFile(w.p)
+	w.until("the first is stored", func() bool { return len(w.gw.Stored()) == 1 })
+	others := w.open(w.q)
+	for i, refused := range []*v1.Event{{ProfileId: "none"}, {ProfileId: w.p, SessionId: others}} {
+		refused.Sequence, refused.Event = 2, &v1.Event_FileMoved{FileMoved: &v1.FileMoved{}}
+		w.link.toGateway.forge(w, &v1.HostFrame{Frame: &v1.HostFrame_Events{Events: &v1.Events{Events: []*v1.Event{
+			refused, {Sequence: 3, ProfileId: w.p, Event: &v1.Event_FileMoved{FileMoved: &v1.FileMoved{}}},
+		}}}})
+		w.until("it is answered", func() bool { return len(w.link.toHost.all(w, stored)) >= i+2 })
+	}
+	for _, f := range w.link.toHost.all(w, stored) {
+		if n := f.GetEventsStored().GetSequence(); n > 1 {
+			w.Errorf("confirmed up to %d", n)
+		}
+	}
+	w.heard() // the host's own second
+	if got := w.gw.Stored(); !slices.Equal(got, []uint64{1, 2}) {
+		w.Errorf("stored %v", got)
+	}
+}
+
+// A gateway restored from a backup has lost profiles too, and a newer host has events of a kind that this gateway doesn't
+// know. The host would repeat a refused one for ever, with every later one behind it.
+func eventsOfTheUnknown(w *world) {
+	newer := &v1.Event{Sequence: 2, ProfileId: w.p}
+	newer.ProtoReflect().SetUnknown(protowire.AppendBytes(protowire.AppendTag(nil, 99, protowire.BytesType), nil))
+	w.link.toGateway.forge(w, &v1.HostFrame{Frame: &v1.HostFrame_Events{Events: &v1.Events{Events: []*v1.Event{
+		{Sequence: 1, ProfileId: "con_" + strings.Repeat("a", 26), Event: &v1.Event_FileMoved{FileMoved: &v1.FileMoved{}}}, newer,
+	}}}})
+	w.until("both are stored", func() bool { return slices.Equal(w.gw.Stored(), []uint64{1, 2}) })
+	w.until("both are confirmed", func() bool {
+		return slices.ContainsFunc(w.link.toHost.all(w, stored), func(f *v1.GatewayFrame) bool { return f.GetEventsStored().GetSequence() == 2 })
+	})
+}
+
+// The host has deleted what was confirmed, so a gateway restored from a backup never gets it again. It still has to take
+// what comes after that.
+func restoredWithoutEvents(w *world) {
+	w.heard()
+	restore := w.gw.Backup()
+	w.heard()
+	w.link.toHost.last(w, func(f *v1.GatewayFrame) bool { return f.GetEventsStored().GetSequence() == 2 })
+	w.token(w.open(w.q)) // the host has handled that
+	restore()
+	w.host.MoveFile(w.p)
+	w.until("the third is stored", func() bool { return slices.Contains(w.gw.Stored(), 3) })
+}
+
+// The host repeats an event until it is confirmed, with every later one behind it. So the gateway has to take one about a
+// session that it has forgotten.
+func restoredWithoutTheSession(w *world) {
+	restore := w.gw.Backup()
+	w.open(w.p)
+	w.link.toGateway.stop()
+	w.host.MoveFile(w.p)
+	w.link.toGateway.lose()
+	restore()
+	w.until("the event of the lost session is stored", func() bool { return slices.Contains(w.gw.Stored(), 1) })
+	w.until("its browser is gone", func() bool { return w.host.Running(w.p) == "" })
+	w.open(w.p)
+	w.heard()
+	if got := w.gw.Stored(); !slices.Equal(got, []uint64{1, 2}) {
 		w.Errorf("stored %v", got)
 	}
 }

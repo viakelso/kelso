@@ -5,17 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/testkit/canary"
+	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -522,6 +526,216 @@ func TestOneSessionAtATime(t *testing.T) {
 	}
 }
 
+// Access that ended while a session waited is noticed when its turn comes, before it gets a browser.
+func TestTurnChecksAccess(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	first, second, third := w.agent(w.owner.ID), w.agent(w.owner.ID), w.agent(w.owner.ID)
+	a, b, c := w.ran(first, con), w.approved(second, con), w.approved(third, con)
+	if err := w.tokens.RevokeFamily(w.ctx, w.wsp, second.Family, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s().Close(w.ctx, first, a); err != nil {
+		t.Fatal(err)
+	}
+	w.reach(con, 0)
+	w.isOver(b, stateEnded, "access_ended")
+	if p := w.wanted(con); deref(p.SessionID) != c || strings.Contains(string(p.Want), b) {
+		t.Errorf("%s has its turn, wanted %s", deref(p.SessionID), p.Want)
+	}
+}
+
+// Closing a session that waits for its approval takes the approval back too. Otherwise the same request would join it: a
+// person would approve what can't open any more.
+func TestAskAgainAfterClosing(t *testing.T) {
+	w := testWorld(t)
+	key := w.enrol()
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	ask := func() Opened {
+		t.Helper()
+		o, err := w.s().Request(w.ctx, p, request("shop"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	closed := ask()
+	if err := w.s().Close(w.ctx, p, closed.Session); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := w.apr.Get(w.ctx, w.wsp, closed.Approval.ID); err != nil || a.Status != core.ApprovalCancelled {
+		t.Errorf("the approval of the closed one is %s, %v", a.Status, err)
+	}
+	w.isOver(closed.Session, stateEnded, "closed")
+	again := ask()
+	if again.Session == closed.Session || again.Approval.ID == closed.Approval.ID {
+		t.Fatalf("the closed one again: %+v", again)
+	}
+	if err := w.approve(key, again.Approval.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.wanted(con); deref(got.SessionID) != again.Session {
+		t.Errorf("wanted %+v", got)
+	}
+	if err := w.s().Close(w.ctx, p, closed.Session); err != nil {
+		t.Errorf("closed twice: %v", err)
+	}
+	r := request("shop")
+	r.Purpose = "order ink"
+	denied, err := w.s().Request(w.ctx, p, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.apr.Decide(w.ctx, w.owner, core.DecisionInput{IDs: []core.ApprovalID{denied.Approval.ID}, Verdict: approvals.VerdictDeny}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s().Close(w.ctx, p, denied.Session); err != nil {
+		t.Errorf("one that was denied before: %v", err)
+	}
+}
+
+// An approval opens a session once, and none that its agent has closed since.
+func TestOpenedOnce(t *testing.T) {
+	w := testWorld(t)
+	key := w.enrol()
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	opened := func() (n int) {
+		for _, e := range w.audit.Entries() {
+			if e.Event == EventSessionOpened {
+				n++
+			}
+		}
+		return n
+	}
+	closed, err := w.s().Request(w.ctx, p, request("shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s().Close(w.ctx, p, closed.Session); err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.apr.Statement(w.ctx, w.owner, []core.ApprovalID{closed.Approval.ID})
+	w.refused(err, problem.ApprovalClosed) // nobody can approve it any more
+	a, err := w.apr.Get(w.ctx, w.wsp, closed.Approval.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execute := func() error { // as an approval does that was decided in the same moment
+		return w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error { _, err := w.s().Execute(w.ctx, q, a); return err })
+	}
+	w.refused(execute(), problem.Conflict)
+	w.isOver(closed.Session, stateEnded, "closed")
+	if got := w.wanted(con); got.SessionID != nil || got.Want != nil || opened() != 0 {
+		t.Errorf("opened %d, wanted %+v", opened(), got)
+	}
+
+	r := request("shop")
+	r.Purpose = "order ink"
+	o, err := w.s().Request(w.ctx, p, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.approve(key, o.Approval.ID); err != nil {
+		t.Fatal(err)
+	}
+	if a, err = w.apr.Get(w.ctx, w.wsp, o.Approval.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := w.wanted(con)
+	w.refused(execute(), problem.Conflict)
+	if got := w.wanted(con); got.Number != before.Number || opened() != 1 {
+		t.Errorf("opened %d times, number %d after %d", opened(), got.Number, before.Number)
+	}
+}
+
+// Opening taints the work session. A rule against tainted ones keeps out whoever was tainted before, and not the session
+// that this very opening tainted: not at its turn, not at a renewal. A higher taint still counts.
+func TestRuleAboutTaint(t *testing.T) {
+	w := testWorld(t)
+	key := w.enrol()
+	con := w.profile("shop")
+	w.rules(`{version: 1, connections: {shop: {}}, permissions: {shortcut: approve-writes},
+	  rules: [{id: clean, match: {connection: [shop], op: {id: [kelso.browser.open]}}, when: 'session.taint != "none"', outcome: deny}]}`)
+	p := w.agent(w.owner.ID)
+	o, err := w.s().Request(w.ctx, p, request("shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.approve(key, o.Approval.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.reach(con, 0)
+	w.isOver(o.Session, stateReady, "")
+	if !w.renew(con, 0) {
+		t.Error("not renewed")
+	}
+	_, err = w.s().Request(w.ctx, p, request("shop"))
+	w.refused(err, problem.PolicyDenied)
+	w.tx(func(q *store.Queries) error { return w.taint.RaiseIn(w.ctx, q, w.wsp, p.Session, core.TaintHigh) })
+	if w.renew(con, 0) {
+		t.Error("renewed with a high taint")
+	}
+	w.isOver(o.Session, stateEnding, "policy")
+}
+
+// A session that nobody can approve any more says so. Its agent would wait for up to a day otherwise.
+func TestApprovalThatOpensNothing(t *testing.T) {
+	w := testWorld(t)
+	key := w.enrol()
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	ask := func(purpose string) Opened {
+		r := request("shop")
+		r.Purpose = purpose
+		o, err := w.s().Request(w.ctx, p, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	state := func(o Opened, state, reason string) {
+		t.Helper()
+		if got, err := w.s().Get(w.ctx, p, o.Session); err != nil || got.State != state || got.EndReason != reason {
+			t.Errorf("%+v, %v, want %s (%s)", got, err, state, reason)
+		}
+	}
+	waits, denied, failed, cancelled, unknown := ask("waits"), ask("denied"), ask("failed"), ask("cancelled"), ask("unknown")
+	if _, err := w.apr.Withdraw(w.ctx, w.wsp, cancelled.Approval.ID, "system", "test"); err != nil {
+		t.Fatal(err)
+	}
+	w.exec("UPDATE approvals SET status = 'unknown' WHERE id = '%s'", unknown.Approval.ID)
+	if _, err := w.apr.Decide(w.ctx, w.owner, core.DecisionInput{IDs: []core.ApprovalID{denied.Approval.ID}, Verdict: approvals.VerdictDeny}); err != nil {
+		t.Fatal(err)
+	}
+	for range MaxQueueEach + 1 {
+		w.approved(w.agent(w.owner.ID), con)
+	}
+	if err := w.approve(key, failed.Approval.ID); err == nil {
+		t.Error("a full queue takes one more")
+	}
+	state(waits, stateAsked, "")
+	state(denied, stateEnded, "approval_denied")
+	w.isOver(failed.Session, stateAsked, "") // whoever asks about one session changes no other
+	state(failed, stateEnded, "approval_failed")
+	state(cancelled, stateEnded, "approval_cancelled")
+	state(unknown, stateEnded, "approval_unknown")
+	if again := ask("denied"); again.Session == denied.Session {
+		t.Error("asking again gives the session that has ended")
+	}
+	// Without anybody who looks, too.
+	expired := ask("expires")
+	w.clock.Advance(24*time.Hour + time.Minute)
+	if _, err := w.apr.Sweep(w.ctx, w.wsp); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s().Sweep(w.ctx); err != nil {
+		t.Fatal(err)
+	}
+	w.isOver(expired.Session, stateEnded, "approval_expired")
+}
+
 func TestQueueIsBounded(t *testing.T) {
 	w := testWorld(t)
 	w.rules(allowed, "shop")
@@ -808,6 +1022,124 @@ func TestAnotherHostsProfile(t *testing.T) {
 	}
 }
 
+// A gateway restored from a backup has no row for what came after it. Refusing an event about that would keep every later
+// one of the host out for good. It is stored with a note and changes no session. The same goes for a kind of event that
+// only a newer host knows.
+func TestEventsOfWhatIsNotKnown(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	id := w.ran(w.agent(w.owner.ID), con)
+	gone, never := ids.New(ids.PrefixBrowserSession), ids.New(ids.PrefixConnection)
+	connected := func() *v1.Event {
+		return &v1.Event{Event: &v1.Event_AgentConnected{AgentConnected: &v1.AgentConnected{}}}
+	}
+	if got := w.event(1, con, gone, connected()); got != 1 {
+		t.Errorf("of a session nobody knows: confirmed %d", got)
+	}
+	if got := w.event(2, never, gone, connected()); got != 2 {
+		t.Errorf("of a profile nobody knows: confirmed %d", got)
+	}
+	newer := func() *v1.Event {
+		e := &v1.Event{}
+		e.ProtoReflect().SetUnknown(protowire.AppendString(protowire.AppendTag(nil, 99, protowire.BytesType), canary.New("kind")))
+		return e
+	}
+	if got := w.event(3, con, id, newer()); got != 3 {
+		t.Errorf("of a kind nobody knows: confirmed %d", got)
+	}
+	w.isOver(id, stateReady, "")
+	if got := w.event(4, con, id, connected()); got != 4 {
+		t.Errorf("the next: confirmed %d", got)
+	}
+	w.isOver(id, stateActive, "")
+	if got := w.event(5, never, gone, newer()); got != 5 {
+		t.Errorf("of a kind and a profile nobody knows: confirmed %d", got)
+	}
+	var got []string
+	for _, e := range w.audit.Entries() {
+		if n, ok := e.Fields["sequence"]; ok {
+			got = append(got, fmt.Sprint(n, " ", e.Event, " ", e.Fields["connection"], " ", e.Fields["session"], " ", e.Fields["unknown"], " ", e.Fields["unknown_fields"]))
+		}
+	}
+	want := []string{"1 browser.agent_connected " + con + " " + gone + " [session] <nil>", "2 browser.agent_connected " + never + " " + gone + " [profile] <nil>",
+		"3 browser.unknown_event " + con + " " + id + " [event] [99]", "4 browser.agent_connected " + con + " " + id + " <nil> <nil>",
+		"5 browser.unknown_event " + never + " " + gone + " [profile event] [99]"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	w.noCanary()
+}
+
+// Nobody knows whose a lost profile was. Its entries are shown to everybody who may read the log, so they have nothing that
+// another member's personal profile would hide.
+func TestEventOfALostProfile(t *testing.T) {
+	w := testWorld(t)
+	never, id := ids.New(ids.PrefixConnection), ids.New(ids.PrefixBrowserSession)
+	if got := w.event(1, never, id, &v1.Event{Time: timestamppb.New(start), Event: &v1.Event_FileMoved{FileMoved: &v1.FileMoved{
+		Direction: v1.FileMoved_DIRECTION_UPLOAD, Size: 3, Sha256: make([]byte, 32), Origin: "https://shop.example"}}}); got != 1 {
+		t.Fatalf("confirmed %d", got)
+	}
+	want := map[string]any{"host": w.host, "connection": never, "session": id, "sequence": uint64(1), "at": "2030-01-01T00:00:00Z",
+		"unknown": []string{"profile"}}
+	for _, e := range w.audit.Entries() {
+		if e.Event == EventFileMoved && !reflect.DeepEqual(e.Fields, want) {
+			t.Errorf("got  %v\nwant %v", e.Fields, want)
+		}
+	}
+}
+
+// A late word about the session before doesn't start the time of the one that has the profile now.
+func TestEventOfTheSessionBefore(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	before := w.ran(p, con)
+	if err := w.s().Close(w.ctx, p, before); err != nil {
+		t.Fatal(err)
+	}
+	w.reach(con, 0)
+	now := w.ran(p, con)
+	if got := w.event(1, con, before, &v1.Event{Event: &v1.Event_AgentConnected{AgentConnected: &v1.AgentConnected{}}}); got != 1 {
+		t.Errorf("confirmed %d", got)
+	}
+	w.isOver(now, stateReady, "")
+}
+
+// An event that would credit something to another profile's session is refused, and so is one with an id that isn't
+// kelso's: it could carry anything into the log.
+func TestEventsRefused(t *testing.T) {
+	w := testWorld(t)
+	con, other := w.profile("shop"), w.profile("bank")
+	id, others := w.ran(w.agent(w.owner.ID), con), w.ran(w.agent(w.owner.ID), other)
+	far, theirs := ids.New(ids.PrefixBrowserHost), w.profile("far")
+	w.exec("INSERT INTO browser_hosts (workspace_id, id, name) VALUES ('%s', '%s', 'other')", w.wsp, far)
+	w.exec("UPDATE connections SET browser_host_id = '%s' WHERE id = '%s'", far, theirs)
+	mail := ids.New(ids.PrefixConnection)
+	w.exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ('%[1]s', 'bgr_mail', 'mail');
+	  INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, origin)
+	  VALUES ('%[1]s', '%[2]s', 'mail', 'imap', 1, 'bgr_mail', 'tunnel')`, w.wsp, mail)
+	secret := canary.New("id")
+	for name, of := range map[string][2]string{
+		"another profile's session": {con, others},
+		"another host's profile":    {theirs, ""},
+		"a broker's connection":     {mail, ""},
+		"a label":                   {"shop", id},
+		"no profile":                {"", id},
+		"a profile of any form":     {secret, id},
+		"a session of any form":     {con, secret},
+	} {
+		if got := w.event(1, of[0], of[1], &v1.Event{Event: &v1.Event_FileMoved{FileMoved: &v1.FileMoved{Size: 3}}}); got != 0 {
+			t.Errorf("%s: confirmed %d", name, got)
+		}
+	}
+	for _, e := range w.audit.Entries() {
+		if e.Event == EventFileMoved {
+			t.Errorf("stored %v", e.Fields)
+		}
+	}
+	w.noCanary()
+}
+
 // An event is confirmed only with everything before it, and of a page's address only its origin is kept.
 func TestEvents(t *testing.T) {
 	w := testWorld(t)
@@ -823,8 +1155,8 @@ func TestEvents(t *testing.T) {
 	if got := w.event(1, con, id, moved("https://shop.example")); got != 1 {
 		t.Errorf("again: confirmed %d", got)
 	}
-	if got := w.event(2, con, ids.New(ids.PrefixBrowserSession), moved("")); got != 1 {
-		t.Errorf("of no session: confirmed %d", got)
+	if got := w.event(2, "shop", id, moved("")); got != 1 {
+		t.Errorf("a refused one: confirmed %d", got)
 	}
 	if got := w.event(5, con, id, moved("data:"+secret)); got != 5 {
 		t.Errorf("after a gap: confirmed %d", got)

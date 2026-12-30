@@ -79,7 +79,7 @@ func (g *gateway) State(session string) browserhost.State {
 func (g *gateway) Stored() []uint64 {
 	var out []uint64
 	for _, e := range g.audit.Entries() {
-		if e.Event == EventFileMoved {
+		if e.Event == EventFileMoved || e.Event == EventUnknown {
 			out = append(out, e.Fields["sequence"].(uint64))
 		}
 	}

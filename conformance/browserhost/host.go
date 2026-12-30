@@ -219,6 +219,9 @@ func (h *FakeHost) want(w *v1.Want) {
 			}
 			h.started[s] = true
 			h.browsers[id] = &lease{profile: id, session: s}
+			if h.wrong == needsNoAnswer {
+				h.browsers[id].until = h.clock.Now().Add(Lease)
+			}
 		}
 	}
 	h.reached(id, w.GetNumber(), p.failure)
@@ -276,12 +279,20 @@ func (h *FakeHost) renewed(r *v1.RenewResult) {
 	if q.viewer == "" {
 		l = h.browsers[q.browser]
 	}
-	if !ok || l == nil || q.viewer == "" && h.profiles[q.browser].want.GetNumber() != q.number {
+	if ok && l == nil && q.viewer == "" && h.wrong == takesLateYes {
+		l = &lease{profile: q.browser, session: h.profiles[q.browser].want.GetRunning().GetSessionId()}
+		h.browsers[q.browser] = l
+	}
+	if !ok || l == nil || q.viewer == "" && h.profiles[q.browser].want.GetNumber() != q.number && h.wrong != takesEarlierAnswer {
 		return
 	}
+	length := r.GetLease().AsDuration()
+	if h.wrong != takesAnyLength {
+		length = min(length, Lease)
+	}
 	switch {
-	case r.GetLease() != nil:
-		if until := q.at.Add(min(r.GetLease().AsDuration(), Lease)); until.After(l.until) {
+	case length > 0 || r.GetLease() != nil && h.wrong == takesAnyLength:
+		if until := q.at.Add(length); until.After(l.until) {
 			l.until = until
 		}
 	case q.viewer != "":
@@ -356,6 +367,9 @@ func (h *FakeHost) MoveFile(profile string) {
 	h.sequence++
 	e := &v1.Event{Sequence: h.sequence, Time: timestamppb.New(h.clock.Now()), ProfileId: profile,
 		Event: &v1.Event_FileMoved{FileMoved: &v1.FileMoved{Direction: v1.FileMoved_DIRECTION_UPLOAD, Size: 1}}}
+	if b := h.browsers[profile]; b != nil {
+		e.SessionId = b.session
+	}
 	h.events = append(h.events, e)
 	h.say(&v1.HostFrame{Frame: &v1.HostFrame_Events{Events: &v1.Events{Events: []*v1.Event{e}}}})
 }

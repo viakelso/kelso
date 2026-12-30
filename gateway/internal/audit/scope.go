@@ -45,6 +45,7 @@ var metadataKeys = map[string]bool{
 	"v": true, "kind": true, "event": true, "time": true, "workspace": true, "seq": true,
 	"chain": true, "call": true, "session": true, "client_id": true, "connection": true, "connector": true,
 	"tier": true, "op": true, "approval": true, "status": true, "state": true, "outcome": true, "code": true,
+	"unknown": true, // which of the ids and kinds a browser host named isn't known here
 }
 
 // scoped is an AuditReader whose List and ApprovalEvidence apply the member-scoped views.

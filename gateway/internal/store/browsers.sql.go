@@ -11,6 +11,31 @@ import (
 	"time"
 )
 
+const browserConnectionHost = `-- name: BrowserConnectionHost :many
+SELECT browser_host_id FROM connections WHERE workspace_id = $1 AND id = $2
+`
+
+// The browser host of any connection, null for one of a broker.
+func (q *Queries) BrowserConnectionHost(ctx context.Context, workspaceID string, iD string) ([]*string, error) {
+	rows, err := q.db.Query(ctx, browserConnectionHost, workspaceID, iD)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*string{}
+	for rows.Next() {
+		var browser_host_id *string
+		if err := rows.Scan(&browser_host_id); err != nil {
+			return nil, err
+		}
+		items = append(items, browser_host_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const browserHostConnected = `-- name: BrowserHostConnected :one
 UPDATE browser_hosts SET connection = connection + 1 WHERE workspace_id = $1 AND id = $2 RETURNING connection
 `
@@ -345,6 +370,17 @@ func (q *Queries) BrowserProfilesOfHost(ctx context.Context, workspaceID string,
 	return items, nil
 }
 
+const browserSessionAsked = `-- name: BrowserSessionAsked :exec
+UPDATE browser_sessions SET approval_id = $1::text
+WHERE workspace_id = $2 AND id = $3 AND state = 'asked' AND approval_id IS NULL
+`
+
+// The approval that a session waits for.
+func (q *Queries) BrowserSessionAsked(ctx context.Context, approvalID string, workspaceID string, iD string) error {
+	_, err := q.db.Exec(ctx, browserSessionAsked, approvalID, workspaceID, iD)
+	return err
+}
+
 const browserSessionEnded = `-- name: BrowserSessionEnded :exec
 UPDATE browser_sessions SET state = 'ended', end_reason = coalesce(end_reason, $1::text), ended_at = $2::timestamptz
 WHERE workspace_id = $3 AND id = $4 AND state <> 'ended'
@@ -512,6 +548,20 @@ DELETE FROM browser_sessions WHERE workspace_id = $1 AND state = 'asked' AND cre
 
 func (q *Queries) BrowserSessionsForgetAsked(ctx context.Context, workspaceID string, before time.Time) error {
 	_, err := q.db.Exec(ctx, browserSessionsForgetAsked, workspaceID, before)
+	return err
+}
+
+const browserSessionsNotApproved = `-- name: BrowserSessionsNotApproved :exec
+UPDATE browser_sessions s SET state = 'ended', end_reason = 'approval_' || a.status, ended_at = $1::timestamptz
+FROM approvals a
+WHERE s.workspace_id = $2 AND s.state = 'asked' AND ($3::text IS NULL OR s.id = $3)
+  AND a.workspace_id = s.workspace_id AND a.id = s.approval_id
+  AND a.status IN ('denied', 'expired', 'cancelled', 'failed', 'unknown')
+`
+
+// Ends the sessions whose approval has ended without opening them, or only the one with this id.
+func (q *Queries) BrowserSessionsNotApproved(ctx context.Context, now time.Time, workspaceID string, iD *string) error {
+	_, err := q.db.Exec(ctx, browserSessionsNotApproved, now, workspaceID, iD)
 	return err
 }
 

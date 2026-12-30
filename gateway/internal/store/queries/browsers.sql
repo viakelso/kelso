@@ -22,6 +22,10 @@ SELECT sqlc.embed(c), h.status AS host_status, h.connection AS host_connection F
 JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
 WHERE c.workspace_id = @workspace_id AND (c.id = @ref OR c.label = @ref);
 
+-- name: BrowserConnectionHost :many
+-- The browser host of any connection, null for one of a broker.
+SELECT browser_host_id FROM connections WHERE workspace_id = @workspace_id AND id = @id;
+
 -- name: BrowserProfilesOfHost :many
 SELECT p.connection_id FROM browser_profiles p
 JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
@@ -76,6 +80,19 @@ WHERE s.workspace_id = @workspace_id AND s.connection_id = @connection_id AND s.
 -- name: BrowserSessionQueue :execrows
 UPDATE browser_sessions SET state = 'waiting', queued_at = @now::timestamptz, approval_id = sqlc.narg(approval_id)
 WHERE workspace_id = @workspace_id AND id = @id AND state = 'asked';
+
+-- name: BrowserSessionAsked :exec
+-- The approval that a session waits for.
+UPDATE browser_sessions SET approval_id = @approval_id::text
+WHERE workspace_id = @workspace_id AND id = @id AND state = 'asked' AND approval_id IS NULL;
+
+-- name: BrowserSessionsNotApproved :exec
+-- Ends the sessions whose approval has ended without opening them, or only the one with this id.
+UPDATE browser_sessions s SET state = 'ended', end_reason = 'approval_' || a.status, ended_at = @now::timestamptz
+FROM approvals a
+WHERE s.workspace_id = @workspace_id AND s.state = 'asked' AND (sqlc.narg(id)::text IS NULL OR s.id = sqlc.narg(id))
+  AND a.workspace_id = s.workspace_id AND a.id = s.approval_id
+  AND a.status IN ('denied', 'expired', 'cancelled', 'failed', 'unknown');
 
 -- name: BrowserSessionSet :exec
 UPDATE browser_sessions SET state = @state, turn_at = sqlc.narg(turn_at), active_at = sqlc.narg(active_at),

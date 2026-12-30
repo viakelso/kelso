@@ -244,7 +244,7 @@ func (p *profile) lost(b *store.BrowserSession) (string, error) {
 	if string(who.Session) != b.WorkSessionID {
 		return "access_ended", nil
 	}
-	x, err := p.s.decide(p.ctx, who, d)
+	x, err := p.s.decide(p.ctx, who, d, true)
 	if err != nil {
 		return "", err
 	}
@@ -263,7 +263,10 @@ func (s *Service) descriptor(con store.Connection, purpose, startURL string, len
 
 // decide asks the policy about d for who. Somebody who can't see the profile gets a deny. A policy that can't be read is an
 // error here, not a deny, so that it doesn't end anybody's session.
-func (s *Service) decide(ctx context.Context, who core.Principal, d core.Descriptor) (core.Decision, error) {
+//
+// Opening taints the work session itself. Once it is opened, that taint doesn't count: a rule against tainted sessions would
+// end what it has just let in.
+func (s *Service) decide(ctx context.Context, who core.Principal, d core.Descriptor, opened bool) (core.Decision, error) {
 	ok, err := s.cfg.Members.Visible(ctx, who, d.Connection.ID)
 	if err != nil {
 		return core.Decision{}, err
@@ -275,6 +278,9 @@ func (s *Service) decide(ctx context.Context, who core.Principal, d core.Descrip
 	if who.Session != "" {
 		if d.Session.Taint, err = s.cfg.Taints.Current(ctx, s.cfg.Workspace, who.Session); err != nil {
 			return core.Decision{}, err
+		}
+		if opened && d.Session.Taint == core.TaintBase {
+			d.Session.Taint = core.TaintNone
 		}
 	}
 	x, err := s.cfg.Policy.Explain(ctx, d, core.DecisionContext{})

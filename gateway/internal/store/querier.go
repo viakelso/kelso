@@ -214,6 +214,8 @@ type Querier interface {
 	BrokerRunsPrune(ctx context.Context, workspaceID string, brokerID string, keep int64, silentSecs float64) error
 	BrokerSeen(ctx context.Context, now time.Time, workspaceID string, iD string) error
 	BrokerStateDigest(ctx context.Context, stateDigest []byte, now time.Time, workspaceID string, iD string) error
+	// The browser host of any connection, null for one of a broker.
+	BrowserConnectionHost(ctx context.Context, workspaceID string, iD string) ([]*string, error)
 	BrowserHostConnected(ctx context.Context, workspaceID string, iD string) (int64, error)
 	BrowserHostGet(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostLock(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
@@ -230,6 +232,8 @@ type Querier interface {
 	// Profiles whose lease has run out, or with a session that has waited too long.
 	BrowserProfilesDue(ctx context.Context, workspaceID string, now time.Time, queuedBefore time.Time) ([]string, error)
 	BrowserProfilesOfHost(ctx context.Context, workspaceID string, hostID string) ([]string, error)
+	// The approval that a session waits for.
+	BrowserSessionAsked(ctx context.Context, approvalID string, workspaceID string, iD string) error
 	// The reason it was ending for stays.
 	BrowserSessionEnded(ctx context.Context, reason string, now time.Time, workspaceID string, iD string) error
 	BrowserSessionEnding(ctx context.Context, reason string, workspaceID string, iD string) error
@@ -240,6 +244,8 @@ type Querier interface {
 	BrowserSessionQueue(ctx context.Context, now time.Time, approvalID *string, workspaceID string, iD string) (int64, error)
 	BrowserSessionSet(ctx context.Context, arg BrowserSessionSetParams) error
 	BrowserSessionsForgetAsked(ctx context.Context, workspaceID string, before time.Time) error
+	// Ends the sessions whose approval has ended without opening them, or only the one with this id.
+	BrowserSessionsNotApproved(ctx context.Context, now time.Time, workspaceID string, iD *string) error
 	// The queue, without the session that has the profile.
 	BrowserSessionsQueued(ctx context.Context, workspaceID string, connectionID string) ([]BrowserSession, error)
 	// How many in the queue are of the person who is at the root of a token family, with any of their agents.

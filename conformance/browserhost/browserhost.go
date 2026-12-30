@@ -69,7 +69,7 @@ type Host interface {
 	// Accepts reports whether an agent with this token may use the profile's browser now.
 	Accepts(profile, token string) bool
 	Watching(viewer string) bool
-	// MoveFile makes an event.
+	// MoveFile makes an event, of the session whose browser runs.
 	MoveFile(profile string)
 	// Restart is a crash: everything that isn't on disk is lost, browsers and the connection to the gateway too, also a
 	// connection that is still being made. Then it connects again.
@@ -99,9 +99,25 @@ const (
 	staysBehind          = "gateway stays behind the host"
 	runsOnAfterConflict  = "host runs on after a conflict"
 	knowsOnlyLastSession = "host knows only the last session"
+	needsNoAnswer        = "host gives a lease before the first answer"
+	takesAnyLength       = "host takes a lease of any length"
+	takesLateYes         = "host starts a browser again on a late yes"
+	takesEarlierAnswer   = "host takes an answer for an earlier number"
+	renewsEarlierNumber  = "gateway renews an earlier number"
+	givesEarlierToken    = "gateway hands out a token for an earlier number"
+	confirmsRefused      = "gateway confirms an event it refused"
+	refusesGap           = "gateway refuses events after a gap"
+	refusesLostSession   = "gateway refuses an event of a session it has lost"
+	refusesLostProfile   = "gateway refuses an event of a profile it has lost"
+	refusesUnknownKind   = "gateway refuses an event of a kind it doesn't know"
+	takesOthersSession   = "gateway takes an event of another profile's session"
 )
 
 // Run plays every case. Replace one side of Fakes by the real one.
+//
+// What the cases don't show, so that each side needs tests of its own: that whoever takes over may do so and watches
+// already; two openings in the same moment, because each call here ends before the next; that a browser stops at its
+// deadline without the host's process; and that access is checked at all, because Lose only says that it is gone.
 func Run(t *testing.T, s Sides) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
