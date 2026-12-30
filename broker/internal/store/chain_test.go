@@ -127,3 +127,64 @@ func TestChainRotationKeepsAnchorPerSegment(t *testing.T) {
 		t.Fatal("a chain without a signer was created")
 	}
 }
+
+// The log's size is known at the next start without reading the log, whatever was appended and rotated; only a log that
+// an older broker wrote to is counted, once.
+func TestChainKnowsItsSizeAtStart(t *testing.T) {
+	spec := testSpec(300, 2, 1000)
+	c, st, _ := newChain(t, spec)
+	sizes := func() (stored int64, known bool, counted int64) {
+		t.Helper()
+		if err := st.View(func(tx *store.Tx) error {
+			stored, known = tx.StoredLogSize(store.ChangeLog)
+			_, counted = tx.LogSize(store.ChangeLog)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return stored, known, counted
+	}
+	reopen := func() int64 {
+		t.Helper()
+		_, priv, _ := ed25519.GenerateKey(rand.Reader)
+		c, err := store.NewChain(st, spec, cose.Ed25519Signer{Kid: "k", Priv: priv}, time.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Size()
+	}
+	for i := range 60 { // rotates several times
+		appendN(t, c, st, 1)
+		if stored, known, counted := sizes(); !known || stored != counted || c.Size() != counted {
+			t.Fatalf("after %d entries: stored %d (%v), the chain has %d, the log %d", i+1, stored, known, c.Size(), counted)
+		}
+	}
+	update := func(fn func(tx *store.Tx) error) {
+		t.Helper()
+		if err := st.Update(fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A longer entry in place of another shows whether a start reads the log.
+	before, _, _ := sizes()
+	update(func(tx *store.Tx) error { return store.PutEntry(tx, store.ChangeLog, 59, make([]byte, 500)) })
+	if got := reopen(); got != before {
+		t.Fatalf("the start counted the log: %d, stored %d", got, before)
+	}
+	for _, older := range []struct {
+		name  string
+		write func(tx *store.Tx) error
+	}{
+		{"appended", func(tx *store.Tx) error { return store.PutEntry(tx, store.ChangeLog, 61, make([]byte, 70)) }},
+		{"cut", func(tx *store.Tx) error { return store.CutTail(tx, store.ChangeLog, 60) }},
+	} {
+		update(older.write)
+		if _, known, _ := sizes(); known {
+			t.Fatalf("%s: the stored size is taken for a log it wasn't counted for", older.name)
+		}
+		got := reopen()
+		if stored, known, counted := sizes(); got != counted || !known || stored != counted {
+			t.Fatalf("%s: a start took %d and stored %d (%v), the log has %d", older.name, got, stored, known, counted)
+		}
+	}
+}

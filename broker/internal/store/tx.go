@@ -271,7 +271,14 @@ func (t *Tx) Append(l Log, encode func(seq uint64) ([]byte, error)) (uint64, err
 	if err != nil {
 		return 0, err
 	}
-	return seq, b.Put(seqKey(seq), val)
+	size, known := t.storedSize(l, b)
+	if err := b.Put(seqKey(seq), val); err != nil {
+		return 0, err
+	}
+	if known {
+		err = t.storeSize(l, b, size+int64(len(val)))
+	}
+	return seq, err
 }
 
 // Last returns the newest entry of the log.
@@ -308,20 +315,79 @@ func (t *Tx) Truncate(l Log, before uint64) (int, error) {
 	if b == nil {
 		return 0, nil
 	}
+	size, known := t.storedSize(l, b)
 	var keys [][]byte
 	c := b.Cursor()
-	for k, _ := c.First(); k != nil && binary.BigEndian.Uint64(k) < before; k, _ = c.Next() {
+	for k, v := c.First(); k != nil && binary.BigEndian.Uint64(k) < before; k, v = c.Next() {
 		keys = append(keys, slices.Clone(k))
+		size -= int64(len(v))
 	}
 	for _, k := range keys {
 		if err := b.Delete(k); err != nil {
 			return 0, err
 		}
 	}
+	if known {
+		return len(keys), t.storeSize(l, b, size)
+	}
 	return len(keys), nil
 }
 
-// LogSize returns the number of entries and their total size in bytes.
+// A log's size is stored beside it with the first and last sequence numbers it was counted for, and changes in the
+// transaction that changes the log. Counting it reads the whole log from the disk, which can take a broker longer than
+// the rest of its start. A size stored for other entries than the log has (an older broker wrote to it) isn't used.
+func sizeKey(l Log) string { return string(l) + "/size" }
+
+// ends returns the log's first and last sequence numbers, zero for an empty log.
+func ends(b *bolt.Bucket) (first, last uint64) {
+	if k, _ := b.Cursor().First(); k != nil {
+		first = binary.BigEndian.Uint64(k)
+	}
+	if k, _ := b.Cursor().Last(); k != nil {
+		last = binary.BigEndian.Uint64(k)
+	}
+	return first, last
+}
+
+func (t *Tx) storedSize(l Log, b *bolt.Bucket) (int64, bool) {
+	first, last := ends(b)
+	if last == 0 {
+		return 0, true
+	}
+	v := t.Meta(sizeKey(l))
+	if len(v) != 24 || binary.BigEndian.Uint64(v) != first || binary.BigEndian.Uint64(v[8:]) != last {
+		return 0, false
+	}
+	return int64(binary.BigEndian.Uint64(v[16:])), true //nolint:gosec // G115: storeSize wrote an int64
+}
+
+func (t *Tx) storeSize(l Log, b *bolt.Bucket, size int64) error {
+	first, last := ends(b)
+	v := binary.BigEndian.AppendUint64(nil, first)
+	v = binary.BigEndian.AppendUint64(v, last)
+	return t.PutMeta(sizeKey(l), binary.BigEndian.AppendUint64(v, uint64(size))) //nolint:gosec // G115: never negative
+}
+
+// StoredLogSize returns the size of the log's entries in bytes without reading them; false when it isn't known.
+func (t *Tx) StoredLogSize(l Log) (int64, bool) {
+	b, _ := t.logBucket(l, false)
+	if b == nil {
+		return 0, true
+	}
+	return t.storedSize(l, b)
+}
+
+// CountLogSize counts the size of the log's entries, stores it and returns it. It reads the whole log.
+func (t *Tx) CountLogSize(l Log) (int64, error) {
+	b, _ := t.logBucket(l, false)
+	if b == nil {
+		return 0, nil
+	}
+	_, size := t.LogSize(l)
+	return size, t.storeSize(l, b, size)
+}
+
+// LogSize counts the entries and their total size in bytes. It reads the whole log.
 func (t *Tx) LogSize(l Log) (n int, size int64) {
 	b, _ := t.logBucket(l, false)
 	if b == nil {
