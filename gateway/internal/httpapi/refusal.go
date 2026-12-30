@@ -16,18 +16,36 @@ import (
 const EventRequestRefused = "request.refused"
 
 // DefaultRefusalAuditLimit bounds the refusal entries per client address, so an unauthenticated client can't flood
-// the append-only log: past it, refusals are still answered but no longer logged until the bucket refills.
+// the append-only log: past it, refusals are still answered but no longer logged until the bucket refills. An
+// authenticated caller has a budget of its own (callerKey) instead of its address's: many callers of many workspaces may
+// share one address, and what one of them is refused must not hide the refusals of the others or of a stranger there.
 var DefaultRefusalAuditLimit = RateLimit{Burst: 30, Every: 10 * time.Second}
 
-// auditRefusal appends a request.refused entry for err. p is the principal when one was authenticated. The entry
-// names the method, the route path (never the query), the client address and the problem code; nothing of the
-// credentials or the body.
+// callerKey is whose budget an authenticated refusal takes from. It names the user and the app, not the principal, so
+// that a caller who registers more agents gets no more entries.
+type callerKey struct {
+	wsp  core.WorkspaceID
+	root core.PrincipalID
+	app  string
+}
+
+// auditRefusal appends a request.refused entry for err. p is the principal when one was authenticated. The entry goes to
+// the principal's workspace, or to the configured one without a principal; it names the method, the route path (never the
+// query), the client address and the problem code; nothing of the credentials or the body.
 func (s *Server) auditRefusal(r *http.Request, p *core.Principal, err error) {
 	if s.cfg.Refusals == nil {
 		return
 	}
 	ri := info(r.Context())
-	if ok, _ := s.refusalLimit.allow(ri.clientAddr, s.now()); !ok {
+	wsp, now := s.cfg.Workspace, s.now()
+	var ok bool
+	if p != nil {
+		wsp = p.Workspace
+		ok, _ = s.callerRefusals.allow(callerKey{wsp, p.Root(), p.App}, now)
+	} else {
+		ok, _ = s.refusalLimit.allow(ri.clientAddr, now)
+	}
+	if !ok {
 		return
 	}
 	code := kelso.CodeOf(err)
@@ -50,8 +68,8 @@ func (s *Server) auditRefusal(r *http.Request, p *core.Principal, err error) {
 			f["session"] = string(p.Session)
 		}
 	}
-	e := core.AuditEntry{Workspace: s.cfg.Workspace, Kind: kind, Event: EventRequestRefused, Time: s.now(), Fields: f}
-	if aerr := audit.Refused(r.Context(), s.cfg.Workspace, kind, func(ctx context.Context) error {
+	e := core.AuditEntry{Workspace: wsp, Kind: kind, Event: EventRequestRefused, Time: now, Fields: f}
+	if aerr := audit.Refused(r.Context(), wsp, kind, func(ctx context.Context) error {
 		return s.cfg.Refusals(ctx, e)
 	}); aerr != nil {
 		s.cfg.Log.ErrorContext(r.Context(), "audit refusal", "err", aerr)

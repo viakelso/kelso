@@ -100,7 +100,7 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 			p.Detail = &d
 		}
 		if p.Detail != nil && *p.Detail == "use_dpop_nonce" {
-			if nonce, nerr := s.cfg.AS.DPoPNonce(r.Context(), s.cfg.Workspace); nerr == nil && nonce != "" {
+			if nonce, nerr := s.cfg.AS.DPoPNonce(r.Context(), core.NonceWorkspace(err, s.cfg.Workspace)); nerr == nil && nonce != "" {
 				h.Set("DPoP-Nonce", nonce)
 			}
 			h.Set("WWW-Authenticate", `DPoP error="use_dpop_nonce", algs="ES256 EdDSA"`)

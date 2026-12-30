@@ -280,6 +280,32 @@ func TestRefusalsAtTheBoundaryAreAudited(t *testing.T) {
 	}
 }
 
+// Refusals of authenticated callers don't use up the budget of the address they share with others.
+func TestAuthenticatedRefusalsHaveTheirOwnBudget(t *testing.T) {
+	w := newWorld(t, func(c *mcpserver.Config) { c.RefusalLimit = mcpserver.RateLimit{Burst: 3, Every: 1 << 62} })
+	entries := func(app string) int {
+		t.Helper()
+		before := len(w.refusals.Entries())
+		p := w.principal(core.ScopeAuditRead) // no scope this surface serves
+		p.App = app
+		h := []string{"Authorization", "Bearer canary-unknown"}
+		if app != "" {
+			h = w.as(p)
+		}
+		for range 5 {
+			if r := w.list(h...); r.code != http.StatusForbidden && r.code != http.StatusUnauthorized {
+				t.Fatalf("%q: %d %s", app, r.code, r.body)
+			}
+		}
+		return len(w.refusals.Entries()) - before
+	}
+	for _, app := range []string{"app_a", "app_b", "", "app_c"} {
+		if n := entries(app); n != 3 {
+			t.Fatalf("app %q: %d entries, want 3", app, n)
+		}
+	}
+}
+
 // TestCallRefusalsAreTypedErrorResults: refusals inside a call are isError results with the problem's code, a
 // one-line text, and an audit entry by the pipeline; secrets in the input never come back.
 func TestCallRefusalsAreTypedErrorResults(t *testing.T) {

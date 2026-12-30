@@ -27,7 +27,8 @@ import (
 // setupElevation is the open mode that covers p on an allowlisted route or one of the reads it is checked with
 // (changeset.Readable), or nil. Only a request the caller's own scopes don't already allow is elevated.
 func (s *Server) setupElevation(ctx context.Context, r *http.Request, p core.Principal) (*changeset.Mode, error) {
-	if s.cfg.ChangeSets == nil {
+	// The mode read below is the configured workspace's, and nobody of another one runs as its opener.
+	if s.cfg.ChangeSets == nil || p.Workspace != s.cfg.Workspace {
 		return nil, nil
 	}
 	if _, ok := changeset.Allowed(r.Pattern); !ok && !changeset.Readable(r.Pattern) {

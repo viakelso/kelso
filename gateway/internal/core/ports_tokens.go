@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -15,6 +16,22 @@ import (
 // ---------------------------------------------------------------------------------------------------------------
 // OAuth authorization server (05 Authorization server)
 // ---------------------------------------------------------------------------------------------------------------
+
+// NonceWanted is the cause of an error that refuses a DPoP proof only for its server nonce: nonces are per workspace,
+// so the answer carries one of the workspace the refused token belongs to.
+type NonceWanted struct{ Workspace WorkspaceID }
+
+func (*NonceWanted) Error() string { return "a current DPoP nonce is required" }
+
+// NonceWorkspace is the workspace whose nonce answers err: the refused token's, or home for a proof that came without
+// one (a web session's).
+func NonceWorkspace(err error, home WorkspaceID) WorkspaceID {
+	var w *NonceWanted
+	if errors.As(err, &w) {
+		return w.Workspace
+	}
+	return home
+}
 
 // AuthorizationServer is the gateway's OAuth 2.x authorization server: RFC 8414 and RFC 9728 metadata, device
 // authorization (RFC 8628) with the confirm page's lookup and decision, the token endpoint (device code, token

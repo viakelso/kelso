@@ -98,10 +98,11 @@ func (s *Service) DPoPNonce(ctx context.Context, wsp core.WorkspaceID) (string, 
 // Revoke implements core.AuthorizationServer (RFC 7009): a refresh token or an access token revokes its family and
 // the family's subtree. Possession of the token is the authority, as for public clients. Unknown, malformed or
 // expired tokens succeed silently (RFC 7009 §2.2), so the endpoint tells nothing about a token.
-func (s *Service) Revoke(ctx context.Context, wsp core.WorkspaceID, token, _ string) error {
-	if ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
+func (s *Service) Revoke(ctx context.Context, home core.WorkspaceID, token, _ string) error {
+	if ids.Check(ids.PrefixWorkspace, string(home)) != nil {
 		return nil
 	}
+	wsp := home
 	var fam string
 	byRefresh := strings.HasPrefix(token, "kelso_rt_")
 	switch {
@@ -109,6 +110,9 @@ func (s *Service) Revoke(ctx context.Context, wsp core.WorkspaceID, token, _ str
 		id, secret, err := ParseSecret(KindRefresh, token)
 		if err != nil {
 			return nil
+		}
+		if wsp, err = s.refreshWorkspace(ctx, home, id); err != nil {
+			return oauthInternal(err)
 		}
 		err = s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 			rt, err := q.GetRefreshToken(ctx, string(wsp), id)
@@ -128,10 +132,10 @@ func (s *Service) Revoke(ctx context.Context, wsp core.WorkspaceID, token, _ str
 		}
 	default:
 		c, err := s.parseAccess(ctx, token)
-		if err != nil || ids.WorkspaceID(c.Kelso.Wsp) != wsp {
+		if err != nil {
 			return nil
 		}
-		fam = c.Kelso.Fam
+		wsp, fam = ids.WorkspaceID(c.Kelso.Wsp), c.Kelso.Fam
 	}
 	if fam == "" {
 		return nil

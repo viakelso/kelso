@@ -30,6 +30,7 @@ type env struct {
 	t       *testing.T
 	ctx     context.Context
 	st      *store.Store
+	db      *testkit.DB
 	kw      *fakes.KeyWrapper
 	clock   *testkit.Clock
 	keys    *keys.Manager
@@ -59,7 +60,7 @@ func setupDeps(t *testing.T, dm func(*tokens.Deps), mod ...func(*tokens.Config))
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	e := &env{t: t, ctx: ctx, st: st, kw: fakes.NewKeyWrapper(), clock: testkit.NewClock(t0), audit: &fakes.AuditLog{}, stepUp: &fakes.Authenticator{},
+	e := &env{t: t, ctx: ctx, st: st, db: db, kw: fakes.NewKeyWrapper(), clock: testkit.NewClock(t0), audit: &fakes.AuditLog{}, stepUp: &fakes.Authenticator{},
 		keyOf: map[string]*tokenstest.Key{}}
 	e.keys = keys.New(st, e.kw, keys.WithClock(e.clock.Now))
 	res, err := st.Bootstrap(ctx, store.BootstrapParams{

@@ -326,13 +326,13 @@ published with regexes so GitHub/GitLab secret scanning and pre-commit scanners 
   rule ([07](07-policy-model.md)). Recommended pattern for stdio MCP clients: use `kelso mcp`, which holds the DPoP
   key and talks to the gateway for them.
 - Server nonces (`DPoP-Nonce`) are on by default. `jti` is kept in a replay cache for the proof window (60 s). The cache
-  is in memory, so what an earlier process may have accepted already is refused after a restart. A nonce is good only at
-  the process that issued it: a proof from before the restart gets `use_dpop_nonce`, and the client repeats the request
-  with the new nonce, whatever its clock says. (With several instances, a client that changes instance repeats a request
-  the same way; route each client with affinity.) Actor tokens carry no nonce: one issued before the start, by the
-  agent's clock, is refused, so an agent whose clock runs behind waits until its clock has passed the start. An actor
-  token used in the very second of the restart, or issued by a clock that runs ahead (at most 5 s), can be used once
-  more, and only together with its subject's token.
+  is in memory, so what an earlier process may have accepted already is refused after a restart. A nonce is good only
+  for the workspace it was issued for, which is the token's, and at the process that issued it: a proof from before the
+  restart gets `use_dpop_nonce`, and the client repeats the request with the new nonce, whatever its clock says. (With
+  several instances, a client that changes instance repeats a request the same way; route each client with affinity.)
+  Actor tokens carry no nonce: one issued before the start, by the agent's clock, is refused, so an agent whose clock
+  runs behind waits until its clock has passed the start. An actor token used in the very second of the restart, or
+  issued by a clock that runs ahead (at most 5 s), can be used once more, and only together with its subject's token.
   `htu`/`htm` are checked against the normalised request. The `ath` claim binds the proof to the token.
 
 ## Act chains

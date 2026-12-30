@@ -152,15 +152,21 @@ func (s *side) form(pk proofKey, path string, v url.Values) answer {
 	if err != nil {
 		s.t.Fatal(err)
 	}
+	return s.formWith(pk, path, v, nonce)
+}
+
+func (s *side) formWith(pk proofKey, path string, v url.Values, nonce string) answer {
+	s.t.Helper()
 	r := httptest.NewRequest(http.MethodPost, gwOrigin+path, strings.NewReader(v.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("DPoP", pk.proof(s.t, http.MethodPost, gwOrigin+path, nonce))
 	return s.serve(r)
 }
 
-// A valid token or web session of another workspace in the same database reaches no operation of the API, and not
-// /mcp, whatever Kelso-Workspace says.
-func TestCredentialsOfAnotherWorkspaceReachNothing(t *testing.T) {
+// A valid token of another workspace in the same database reaches the operations of class any, where it gets what its own
+// gateway answers, and no other; it can't name a workspace not its own. A web session reaches no operation, and /mcp is
+// closed to both.
+func TestCredentialsOfAnotherWorkspaceReachOnlyAny(t *testing.T) {
 	home, other, _ := newSides(t)
 	ctx, pk := t.Context(), newProofKey(t)
 	token := func(resource string) string {
@@ -201,21 +207,34 @@ func TestCredentialsOfAnotherWorkspaceReachNothing(t *testing.T) {
 		}
 	}
 	valid("before")
+	served := 0
 	for _, op := range apitest.Operations(t) {
 		if !op.NeedsCaller() {
 			continue
 		}
+		own := other.serve(withToken(other, op.Request(t, gwOrigin), api))
 		for _, name := range []string{"", string(other.cfg.Workspace), string(home.cfg.Workspace), store.DefaultSlug} {
 			for how, r := range map[string]*http.Request{"token": withToken(home, op.Request(t, gwOrigin), api),
 				"cookie": withCookie(op.Request(t, gwOrigin))} {
 				if name != "" {
 					r.Header.Set("Kelso-Workspace", name)
 				}
-				if a := home.serve(r); a.code != http.StatusUnauthorized || a.problem() != "unauthenticated" {
-					t.Fatalf("%s, %s, Kelso-Workspace %q: %d %s", op.ID, how, name, a.code, a.body)
+				code, problem := http.StatusUnauthorized, "unauthenticated"
+				if op.Workspace == openapi.WorkspaceAny && how == "token" {
+					served++
+					code, problem = own.code, own.problem()
+					if name != "" && name != string(other.cfg.Workspace) {
+						code, problem = http.StatusForbidden, "workspace_mismatch"
+					}
+				}
+				if a := home.serve(r); a.code != code || a.problem() != problem {
+					t.Fatalf("%s, %s, Kelso-Workspace %q: %d %s, want %d %s", op.ID, how, name, a.code, a.body, code, problem)
 				}
 			}
 		}
+	}
+	if served == 0 {
+		t.Fatal("no operation of class any was tried")
 	}
 	mcp := token(mcpserver.Path)
 	discover := func(at *side) *http.Request {
@@ -239,13 +258,17 @@ func TestCredentialsOfAnotherWorkspaceReachNothing(t *testing.T) {
 // use presents one credential of the second workspace at a side and reports whether it was accepted.
 type use func(s *side) (accepted bool, a answer)
 
-// Every operation that finds its workspace from a credential refuses another workspace's, and refusing spends nothing:
-// the same credential then works at its own gateway (a passkey ceremony excepted, which every try spends).
-func TestCredentialOperationsRefuseAnotherWorkspaces(t *testing.T) {
+// Every operation that finds its workspace from a credential either serves another workspace's there (elsewhere, below) or
+// refuses it, and refusing spends nothing: the same credential then works at its own gateway (a passkey ceremony excepted,
+// which every try spends).
+func TestCredentialOperationsOfAnotherWorkspace(t *testing.T) {
 	home, other, op := newSides(t)
 	ctx, pk := t.Context(), newProofKey(t)
 	fix := team.New(t, other.db)
 	ok := func(a answer) (bool, answer) { return a.code == http.StatusOK, a }
+
+	// elsewhere are the operations that act in the credential's workspace wherever it is presented.
+	elsewhere := map[string]bool{"oauthRevoke": true}
 
 	refresh := func() string {
 		t.Helper()
@@ -254,10 +277,6 @@ func TestCredentialOperationsRefuseAnotherWorkspaces(t *testing.T) {
 			t.Fatal(err)
 		}
 		return tr.RefreshToken
-	}
-	useRefresh := func(s *side, tok string) (bool, answer) {
-		return ok(s.form(pk, "/oauth2/token", url.Values{"grant_type": {"refresh_token"}, "client_id": {"kelso-cli"},
-			"refresh_token": {tok}}))
 	}
 	bob := core.Principal{Workspace: other.cfg.Workspace, ID: core.PrincipalID(other.ownerID), Kind: ids.KindUser,
 		Level: core.LevelStandard, Roles: []string{store.RoleOwner}, Scopes: []string{core.ScopeAdminUsers},
@@ -319,15 +338,12 @@ func TestCredentialOperationsRefuseAnotherWorkspaces(t *testing.T) {
 
 	cases := map[string]func() use{
 		"oauthToken": func() use {
-			code, tok := cliCode(t, other.gateway, pk, other.owner, "/v1"), refresh()
+			// A code is home's until the pages that hand it out serve several workspaces; a refresh token is not
+			// (TestTokenOfAnotherWorkspaceAtHome).
+			code := cliCode(t, other.gateway, pk, other.owner, "/v1")
 			return func(s *side) (bool, answer) {
-				byCode, a := ok(s.form(pk, "/oauth2/token", url.Values{"grant_type": {"authorization_code"},
+				return ok(s.form(pk, "/oauth2/token", url.Values{"grant_type": {"authorization_code"},
 					"client_id": {"kelso-cli"}, "code": {code}, "code_verifier": {cliVerifier}, "redirect_uri": {cliRedirect}}))
-				byRefresh, b := useRefresh(s, tok)
-				if byCode != byRefresh {
-					t.Errorf("code: %d %s; refresh token: %d %s", a.code, a.body, b.code, b.body)
-				}
-				return byCode, a
 			}
 		},
 		"oauthRevoke": func() use {
@@ -443,6 +459,12 @@ func TestCredentialOperationsRefuseAnotherWorkspaces(t *testing.T) {
 				t.Fatal("takes its workspace from a credential, but no case here presents another workspace's")
 			}
 			present := c()
+			if elsewhere[o.ID] {
+				if accepted, a := present(home); !accepted {
+					t.Fatalf("refused at home: %d %s", a.code, a.body)
+				}
+				return
+			}
 			if accepted, a := present(home); accepted {
 				t.Fatalf("accepted at home: %d %s", a.code, a.body)
 			}
@@ -450,5 +472,112 @@ func TestCredentialOperationsRefuseAnotherWorkspaces(t *testing.T) {
 				t.Fatalf("refused at its own gateway: %d %q %s", a.code, a.header.Get("Location"), a.body)
 			}
 		})
+	}
+}
+
+// A client of another workspace works at the home gateway: its refresh, the nonce it is told, what it creates and what it
+// is refused are all its own workspace's, and nothing of it shows up at home or mixes with home's, not even under the same
+// Idempotency-Key.
+func TestTokenOfAnotherWorkspaceAtHome(t *testing.T) {
+	home, other, _ := newSides(t)
+	ctx, fix := t.Context(), team.New(t, home.db)
+	type client struct {
+		of  *side
+		pk  proofKey
+		tok string
+	}
+	signIn := func(of *side) *client {
+		t.Helper()
+		c := &client{of: of, pk: newProofKey(t)}
+		tr, err := redeemCode(t, of.gateway, c.pk, cliCode(t, of.gateway, c.pk, of.owner, "/v1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// As a client does it: the first answer names the nonce to use.
+		form := url.Values{"grant_type": {"refresh_token"}, "client_id": {"kelso-cli"}, "refresh_token": {tr.RefreshToken}}
+		a := home.formWith(c.pk, "/oauth2/token", form, "")
+		if a.problem() != "use_dpop_nonce" {
+			t.Fatalf("a refresh without a nonce: %d %s", a.code, a.body)
+		}
+		a = home.formWith(c.pk, "/oauth2/token", form, a.header.Get("DPoP-Nonce"))
+		var body struct {
+			AccessToken string `json:"access_token"`
+		}
+		if err := json.Unmarshal(a.body, &body); err != nil || a.code != http.StatusOK {
+			t.Fatalf("refresh at home for %s: %d %s", of.owner, a.code, a.body)
+		}
+		c.tok = body.AccessToken
+		return c
+	}
+	// send is a request at home with the nonce the gateway last told the client, as a client does it.
+	send := func(c *client, method, path, key string, body any) answer {
+		t.Helper()
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		try := func(nonce string) answer {
+			r := httptest.NewRequestWithContext(ctx, method, gwOrigin+path, bytes.NewReader(b))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Kelso-Client", "test")
+			if key != "" {
+				r.Header.Set("Idempotency-Key", key)
+			}
+			r.Header.Set("Authorization", "DPoP "+c.tok)
+			r.Header.Set("DPoP", c.pk.proof(t, method, gwOrigin+path, nonce, c.tok))
+			return home.serve(r)
+		}
+		a := try("")
+		if a.code != http.StatusUnauthorized || a.header.Get("DPoP-Nonce") == "" {
+			t.Fatalf("without a nonce: %d %q %s", a.code, a.header.Get("DPoP-Nonce"), a.body)
+		}
+		return try(a.header.Get("DPoP-Nonce"))
+	}
+	alice, bob := signIn(home), signIn(other)
+
+	created := map[*client]string{}
+	for _, c := range []*client{alice, bob} {
+		a := send(c, http.MethodPost, "/v1/subscriptions", "the-same-key", map[string]any{"name": "s"})
+		var sub struct{ ID string }
+		if err := json.Unmarshal(a.body, &sub); err != nil || a.code != http.StatusCreated || a.header.Get(httpapi.ReplayedHeader) != "" {
+			t.Fatalf("%s's subscription: %d %s", c.of.owner, a.code, a.body)
+		}
+		if n := fix.Count(`SELECT count(*) FROM subscriptions WHERE id = $1 AND workspace_id = $2`, sub.ID,
+			string(c.of.cfg.Workspace)); n != 1 {
+			t.Fatalf("%s's subscription isn't in their workspace", c.of.owner)
+		}
+		created[c] = sub.ID
+		again := send(c, http.MethodPost, "/v1/subscriptions", "the-same-key", map[string]any{"name": "s"})
+		if !bytes.Contains(again.body, []byte(sub.ID)) || again.header.Get(httpapi.ReplayedHeader) != "true" {
+			t.Fatalf("%s's retry: %d %s", c.of.owner, again.code, again.body)
+		}
+		if a := send(c, http.MethodPost, "/v1/agents", "", map[string]any{"name": "helper", "jkt": newProofKey(t).jkt()}); a.code != http.StatusCreated {
+			t.Fatalf("%s's agent: %d %s", c.of.owner, a.code, a.body)
+		}
+	}
+	for c, theirs := range map[*client]string{alice: created[bob], bob: created[alice]} {
+		if a := send(c, http.MethodGet, "/v1/subscriptions/"+theirs, "", nil); a.code != http.StatusNotFound {
+			t.Errorf("%s reads the other's subscription: %d %s", c.of.owner, a.code, a.body)
+		}
+		if a := send(c, http.MethodGet, "/v1/subscriptions", "", nil); a.code != http.StatusOK ||
+			!bytes.Contains(a.body, []byte(created[c])) || bytes.Contains(a.body, []byte(theirs)) {
+			t.Errorf("%s's list: %d %s", c.of.owner, a.code, a.body)
+		}
+		if n := fix.Count(`SELECT count(*) FROM agents WHERE workspace_id = $1`, string(c.of.cfg.Workspace)); n != 1 {
+			t.Errorf("%d agents in %s's workspace, want 1", n, c.of.owner)
+		}
+	}
+
+	// A refusal is on the record of the caller's workspace, not of the one the gateway is configured with.
+	refused := func(s *side) int {
+		return fix.Count(`SELECT count(*) FROM audit_entries WHERE workspace_id = $1 AND entry->>'event' = $2
+			AND entry->'refusal'->>'code' = 'unauthenticated' AND entry->>'principal' IS NOT NULL`,
+			string(s.cfg.Workspace), httpapi.EventRequestRefused)
+	}
+	if a := send(bob, http.MethodGet, "/v1/me", "", nil); a.code != http.StatusUnauthorized {
+		t.Fatalf("/v1/me: %d %s", a.code, a.body)
+	}
+	if h, o := refused(home), refused(other); h != 0 || o != 1 {
+		t.Errorf("bob's refusal: %d entries at home, %d in bob's workspace, want 0 and 1", h, o)
 	}
 }

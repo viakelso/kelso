@@ -18,6 +18,24 @@ func CallOf(ctx context.Context) (CallID, bool) {
 	return id, ok && id != ""
 }
 
+// screeningKey carries the workspace whose content is being screened.
+type screeningKey struct{}
+
+// WithScreening returns ctx for screening content of wsp. A watch batch and an approved call are screened without a
+// principal in ctx, and the content filter's settings are the workspace's own.
+func WithScreening(ctx context.Context, wsp WorkspaceID) context.Context {
+	return context.WithValue(ctx, screeningKey{}, wsp)
+}
+
+// ScreeningFrom returns the workspace WithScreening attached, or the principal's; empty without either.
+func ScreeningFrom(ctx context.Context) WorkspaceID {
+	if wsp, ok := ctx.Value(screeningKey{}).(WorkspaceID); ok {
+		return wsp
+	}
+	p, _ := PrincipalFrom(ctx)
+	return p.Workspace
+}
+
 // intakeSourceKey carries the watch source whose batch intake is screening (23 Intake).
 type intakeSourceKey struct{}
 

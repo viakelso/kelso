@@ -701,7 +701,7 @@ func (r *run) maskPreview(ctx context.Context, pv kit.Preview) kit.Preview {
 	if err != nil {
 		return kit.Preview{Text: "[kelso:withheld filter-unavailable]"}
 	}
-	out, _ := r.p.cfg.Filter.FilterResponse(ctx, conn, r.screenOp(), *fm, b)
+	out, _ := r.p.cfg.Filter.FilterResponse(core.WithScreening(ctx, r.pr.Workspace), conn, r.screenOp(), *fm, b)
 	var masked kit.Preview
 	if err := json.Unmarshal(out.JSON, &masked); err != nil {
 		return kit.Preview{Text: "[kelso:withheld filter-unavailable]"}

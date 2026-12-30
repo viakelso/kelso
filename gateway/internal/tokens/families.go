@@ -150,6 +150,13 @@ func minPtr(a *time.Time, parent *lineage) *time.Time {
 func (s *Service) insertRefresh(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, fam string, from *string, expires time.Time) (string, error) {
 	id := ids.New(ids.PrefixRefreshToken)
 	secret := NewSecret()
+	// The locator comes before the commit, and its failure rolls the grant back. After a commit it could fail with the
+	// old token spent and the new one unusable, and the client's retry would end the family as a reuse.
+	if s.locators != nil {
+		if err := s.locators.AddLocator(ctx, store.LocatorRefreshToken, id, wsp, &expires); err != nil {
+			return "", kelso.Wrap(problem.Internal, err, "")
+		}
+	}
 	if _, err := q.InsertRefreshToken(ctx, store.InsertRefreshTokenParams{
 		WorkspaceID: string(wsp), ID: id, FamilyID: fam, SecretHash: HashSecret(secret), RotatedFrom: from,
 		ExpiresAt: expires,
@@ -185,9 +192,13 @@ func (s *Service) finish(ctx context.Context, m minted, issuedType string) (core
 // ---------------------------------------------------------------------------------------------------------------
 
 // Token implements core.AuthorizationServer: POST /oauth2/token.
-func (s *Service) Token(ctx context.Context, wsp core.WorkspaceID, req core.TokenRequest) (core.TokenResult, error) {
-	if ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
+func (s *Service) Token(ctx context.Context, home core.WorkspaceID, req core.TokenRequest) (core.TokenResult, error) {
+	if ids.Check(ids.PrefixWorkspace, string(home)) != nil {
 		return core.TokenResult{}, oauthInternal(errors.New("tokens: malformed workspace"))
+	}
+	wsp, err := s.grantWorkspace(ctx, home, req)
+	if err != nil {
+		return core.TokenResult{}, oauthInternal(err)
 	}
 	if req.ClientAssertion != "" || req.ClientAssertionType != "" {
 		if s.apps == nil {
@@ -226,6 +237,41 @@ func (s *Service) Token(ctx context.Context, wsp core.WorkspaceID, req core.Toke
 		return s.grantAuthorizationCode(ctx, wsp, req)
 	}
 	return core.TokenResult{}, oauthErr("unsupported_grant_type", "")
+}
+
+// grantWorkspace is the workspace a token request is for: its refresh token's or its subject token's. Codes are only
+// issued at home, where the web sessions that approve them are. A credential that is unknown or not valid leaves home,
+// where the grant refuses it like any other. The answer is a place to look and no authority: the grant verifies the
+// credential, the client and the proof inside that workspace alone.
+func (s *Service) grantWorkspace(ctx context.Context, home core.WorkspaceID, req core.TokenRequest) (core.WorkspaceID, error) {
+	switch req.GrantType {
+	case GrantRefreshToken:
+		id, _, err := ParseSecret(KindRefresh, req.RefreshToken)
+		if err != nil {
+			return home, nil //nolint:nilerr // the grant refuses it
+		}
+		return s.refreshWorkspace(ctx, home, id)
+	case GrantTokenExchange:
+		c, err := s.parseAccess(ctx, req.SubjectToken)
+		if errors.Is(err, errAccess) {
+			return home, nil
+		}
+		return ids.WorkspaceID(c.Kelso.Wsp), err
+	}
+	return home, nil
+}
+
+// refreshWorkspace is the workspace of the refresh token with id. One without a locator is unknown, or was issued before
+// refresh tokens had locators, when home was the only workspace.
+func (s *Service) refreshWorkspace(ctx context.Context, home core.WorkspaceID, id string) (core.WorkspaceID, error) {
+	if s.locators == nil {
+		return home, nil
+	}
+	wsp, err := s.locators.Locate(ctx, store.LocatorRefreshToken, id)
+	if errors.Is(err, store.ErrNoLocator) {
+		return home, nil
+	}
+	return wsp, err
 }
 
 // client looks up a registered client that may use grant; a registered app must have authenticated.

@@ -451,13 +451,16 @@ An instance with one workspace and one provider shows "Sign in with <provider>" 
   `require_sso` not met) is `sso_required` or a prompt to enter it, never a default.
 - **Opaque credentials don't name it.** Refresh tokens (`kelso_rt_<id>_<secret>`), PATs, broker join tokens
   (`kelso_join_<id>_<secret>`), invites (`kelso_inv_<id>_<secret>`), enrol codes, device and user codes and
-  authorization codes carry no workspace. Each one gets a **locator**: an identity-side row mapping its public
-  `<id>` (never the secret or its hash) to the workspace id, written with the credential. The token endpoint, the
-  PAT authenticator, the join and invite routes read the locator, then verify the secret inside `WithWorkspace` of
-  that workspace only. A device authorization started without a workspace (`kelso login` with no `--workspace`) is
-  held on the identity side until the approval page names the workspace, and its family is created there. Enrol
-  codes, invites and join tokens have locators today; the others follow with several workspaces. A broker CA has one
-  too, by its key id: it is how the tunnel finds the CA of a client certificate.
+  authorization codes carry no workspace. Each one gets a **locator**: an identity-side row mapping its public `<id>`
+  (never the secret or its hash) to the workspace id, written with the credential. The token endpoint, the PAT
+  authenticator, the join and invite routes read the locator, then verify the secret inside `WithWorkspace` of that
+  workspace only. A locator that can't be written fails the request before anything is committed: a rotated refresh
+  token nobody can present would make the client's retry a reuse, which ends the family. A refresh token without a
+  locator is one from before they had them and is looked up in the gateway's own workspace. A device authorization
+  started without a workspace (`kelso login` with no `--workspace`) is held on the identity side until the approval page
+  names the workspace, and its family is created there. Enrol codes, invites, join tokens and refresh tokens have
+  locators today; the others follow with several workspaces. A broker CA has one too, by its key id: it is how the
+  tunnel finds the CA of a client certificate. A locator whose credential expired a day ago is deleted.
 - The **API paths don't change.** Putting the workspace in every path (`/v1/w/{ws}/…`) would double the OpenAPI
   document and the generated CLI and SDKs, and gain nothing for token callers, whose workspace is in the token.
 - **New routes** are listed under [API changes](#api-changes).
@@ -505,8 +508,22 @@ static files, one written by hand) names it where it is registered. A route or a
 start. A route becomes `any` in the change that makes its handler use the caller's workspace, with a test of the
 refusals.
 
-Today the classes open nothing but the tunnel, which serves the brokers of every workspace in the database. The gateway
-also refuses every token of another workspace, and looks any other credential up in its own workspace only.
+Today a gateway serves these to every workspace in its database, and the rest to its own only:
+
+- the tunnel;
+- refresh, token exchange and revocation, in the workspace of the refresh token or the subject token. Authorization codes
+  and device codes are still looked up in the gateway's own workspace, because the pages that hand them out are;
+- with an access token, the operations of class `any`: catalog, calls, approvals as the caller sees them, stages and
+  files, work sessions, agents, token families, watches, subscriptions and idempotency keys. `/v1/me`, connections,
+  decisions, the admin routes and `/mcp` stay `home`;
+- no web session of another workspace.
+
+What a request leaves behind follows the caller: a DPoP nonce is good for one workspace, and a refusal tells the client
+the nonce of the token's; an answer or an event is screened under the settings of the workspace it belongs to, and under
+the strictest ones when none is known; a refusal of an authenticated caller is logged in the caller's workspace, under a
+limit of the caller's own (user and app) rather than of the address that many callers may share. Setup mode belongs to
+the gateway's own workspace and elevates nobody else. The background work (sequencing the audit log, watches, the sweeps)
+still runs for the gateway's own workspace only.
 
 ### Tokens are bound to one workspace
 
@@ -688,7 +705,7 @@ Comments in the code name the slices.
 
 | Slice | State | Delivers |
 |---|---|---|
-| **W0, W1: accounts** | built | the identity schema, accounts, memberships, invitations that attach a membership to an account, leaving and the last-owner rule, passkey provenance, the credential locators' table (used for enrol codes, invites, join tokens and broker CAs so far), `Kelso-Workspace` checked against the caller's workspace, one provider per workspace, a workspace class on every route, the setup of a workspace apart from its first owner (nothing offers it yet) |
+| **W0, W1: accounts** | built | the identity schema, accounts, memberships, invitations that attach a membership to an account, leaving and the last-owner rule, passkey provenance, the credential locators' table (used for enrol codes, invites, join tokens, refresh tokens and broker CAs so far), `Kelso-Workspace` checked against the caller's workspace, one provider per workspace, a workspace class on every route, the setup of a workspace apart from its first owner (nothing offers it yet) |
 | **WN: the rename** | built | "tenant" became "workspace" in ids, claims, code and schema |
 | **W2a: many workspaces, runtime** | planned | the workspace resolved per request for tokens, locators for the remaining credentials, the tunnel and background work for many workspaces, `kelso-gateway workspace create`, every operation closed to other workspaces until it is converted |
 | **W2b: many workspaces, people** | planned | sign-in without a configured workspace, several session grants, the switcher and `/w/<slug>` URLs, the workspace choice in device flow and consent, the inbox across workspaces; opening an account without an invite and creating a workspace, both only when an instance setting allows it (off by default) |

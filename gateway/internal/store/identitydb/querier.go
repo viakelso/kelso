@@ -76,8 +76,8 @@ type Querier interface {
 	InsertAccountPasskey(ctx context.Context, arg InsertAccountPasskeyParams) (AccountPasskey, error)
 	InsertAccountSession(ctx context.Context, arg InsertAccountSessionParams) (AccountSession, error)
 	// Credential locators (29 How a request names its workspace): the workspace of an opaque credential by its public id,
-	// never a secret or its hash. Written in the same request as the credential, after the workspace side; looked up before
-	// the secret is checked, inside the located workspace only.
+	// never a secret or its hash. Written in the same request as the credential (Identity.AddLocator says when); looked up
+	// before the secret is checked, inside the located workspace only.
 	InsertCredentialLocator(ctx context.Context, kind string, publicID string, workspaceID string, expiresAt *time.Time) error
 	InsertInstance(ctx context.Context, rpID string, origin string, operatorWorkspace string) (Instance, error)
 	InsertMembership(ctx context.Context, accountID string, workspaceID string, userID string) (Membership, error)
