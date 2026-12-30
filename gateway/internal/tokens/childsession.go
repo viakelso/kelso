@@ -126,7 +126,7 @@ func (c *ChildSessions) Mint(ctx context.Context, q *store.Queries, wsp core.Wor
 	// own state and is read as of now.
 	from := maxTaint(core.TaintNone, core.Taint(parent.Taint))
 	if c.cfg.Taints != nil {
-		cur, err := c.cfg.Taints.Current(ctx, wsp, r.Parent)
+		cur, err := c.cfg.Taints.Current(store.Join(ctx, q), wsp, r.Parent)
 		if err != nil {
 			return core.WorkSession{}, kelso.Wrap(problem.Internal, err, "")
 		}
@@ -150,7 +150,7 @@ func (c *ChildSessions) Mint(ctx context.Context, q *store.Queries, wsp core.Wor
 		if c.cfg.Taints == nil {
 			return core.WorkSession{}, kelso.New(problem.TaintSourceUnknown, "")
 		}
-		rt, err := c.cfg.Taints.TaintOf(ctx, wsp, r.Owner, refs)
+		rt, err := c.cfg.Taints.TaintOf(store.Join(ctx, q), wsp, r.Owner, refs)
 		switch {
 		case kelso.CodeOf(err) == problem.TaintSourceUnknown:
 			return core.WorkSession{}, kelso.New(problem.TaintSourceUnknown, "")

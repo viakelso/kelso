@@ -131,7 +131,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.pol = policy.NewStore(policy.StoreConfig{WithWorkspace: st.WithWorkspace, Clock: clock, Audit: e.audit, Gate: e.tp})
+	e.pol = policy.NewStore(policy.StoreConfig{WithWorkspace: st.WithWorkspace, Clock: clock, Audit: storedRefusals{e.audit}, Gate: e.tp})
 	e.tp.Use(e.appr, e.pol)
 	e.teams, err = teamsvc.New(teamsvc.Config{Store: st, Identity: idn, Audit: e.audit, Clock: clock, TwoPerson: e.tp, Reassigner: e.appr})
 	if err != nil {
@@ -259,10 +259,7 @@ func (e *env) execute(id core.ApprovalID) error {
 	if op == nil || cl.Decision.Outcome != core.OutcomeAllow {
 		e.t.Fatalf("claimed %s: %+v", cl.Approval.Op, cl.Decision)
 	}
-	err = e.st.WithWorkspace(e.ctx, e.wsp, func(q *store.Queries) error {
-		_, err := op.Execute(e.ctx, q, cl.Approval)
-		return err
-	})
+	_, err = core.ExecuteInternal(e.ctx, e.st.WithWorkspace, e.wsp, op, cl.Approval)
 	res := core.ExecutionResult{Status: core.ApprovalExecuted}
 	if err != nil {
 		res = core.ExecutionResult{Status: core.ApprovalFailed, Code: string(kelso.CodeOf(err))}
@@ -1084,4 +1081,29 @@ func TestHeldOwnerWideningCoversOnlyWhatWasConfirmed(t *testing.T) {
 	if e.active() != narrow {
 		t.Fatalf("active %d", e.active())
 	}
+	// The change rolled back; the entry of its refusal did not.
+	if err := e.st.WithWorkspace(e.ctx, e.wsp, func(q *store.Queries) error {
+		ws, err := q.GetWorkspace(e.ctx, string(e.wsp))
+		if err == nil && (ws.InviteTtlS == nil || *ws.InviteTtlS != refusalMark) {
+			t.Error("the refusal's audit entry was rolled back with the change")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// storedRefusals leaves a mark in the transaction that records a refused activation: the log in memory keeps an entry
+// whatever becomes of its transaction.
+type storedRefusals struct{ *fakes.AuditLog }
+
+const refusalMark = 7200
+
+func (l storedRefusals) Append(ctx context.Context, q *store.Queries, e core.AuditEntry) error {
+	if e.Event == "policy.activation_refused" {
+		if _, err := q.TeamInviteTTLSet(ctx, refusalMark, string(e.Workspace)); err != nil {
+			return err
+		}
+	}
+	return l.AuditLog.Append(ctx, q, e)
 }

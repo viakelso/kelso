@@ -147,17 +147,20 @@ func (s *Service) heldCredential(ctx context.Context, p *Provider, alg string) (
 	return &sl, err
 }
 
-// idpOp runs an approved kelso.settings.idp@1 in the execution's transaction: an addition while the workspace still
+// idpOp runs an approved kelso.settings.idp@1 in one transaction: an addition while the workspace still
 // has no provider, a change while the provider is still what it was asked against (otherwise conflict, and the
 // requester asks again).
 type idpOp struct{ s *Service }
 
-func (o idpOp) Execute(ctx context.Context, q *store.Queries, a core.Approval) ([]byte, error) {
+// OwnTransactions implements core.OwnTxOp: a new issuer asks the identity side for the linked users' passkeys first.
+func (idpOp) OwnTransactions() {}
+
+func (o idpOp) Execute(ctx context.Context, _ *store.Queries, a core.Approval) (out []byte, err error) {
 	s := o.s
 	b := a.Bind
 	next := Provider{DisplayName: b["display_name"], Issuer: b["issuer"], ClientID: b["client_id"], ClientAuth: b["client_auth"]}
 	mismatch := kelso.New(problem.Conflict, "the provider change does not match its approval")
-	if a.Connection != "" || q == nil || a.Workspace != s.cfg.Workspace ||
+	if a.Connection != "" || a.Workspace != s.cfg.Workspace ||
 		json.Unmarshal([]byte(b["settings"]), &next.Settings) != nil || json.Unmarshal([]byte(b["hosts"]), &next.Hosts) != nil ||
 		(next.ClientAuth != ClientSecretBasic && next.ClientAuth != PrivateKeyJWT) || next.Issuer == "" || next.ClientID == "" {
 		return nil, mismatch
@@ -169,11 +172,33 @@ func (o idpOp) Execute(ctx context.Context, q *store.Queries, a core.Approval) (
 	by := core.UserID(a.Requester.Root())
 	switch b["change"] {
 	case heldCreate:
-		return o.create(ctx, q, a, next, by, why)
+		err = s.tx(ctx, func(q *store.Queries) error {
+			out, err = o.create(ctx, q, a, next, by, why)
+			return err
+		})
 	case heldUpdate:
-		return o.update(ctx, q, a, next, by, why)
+		safe, stranding := o.stranding(ctx, a, next)
+		err = s.tx(ctx, func(q *store.Queries) error {
+			out, err = o.update(ctx, q, a, next, by, why, safe, stranding)
+			return err
+		})
+	default:
+		return nil, mismatch
 	}
-	return nil, mismatch
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// stranding asks, before the change's transaction, whether a new issuer strands a linked user; update returns the
+// refusal once it found the provider unchanged.
+func (o idpOp) stranding(ctx context.Context, a core.Approval, next Provider) (unstranded, error) {
+	cur, err := o.s.provider(ctx, core.IdentityProviderID(a.Bind["idp"]))
+	if err != nil || next.Issuer == cur.Issuer {
+		return nil, err
+	}
+	return o.s.refuseStranding(ctx, cur.ID, "the provider's issuer")
 }
 
 func (o idpOp) create(ctx context.Context, q *store.Queries, a core.Approval, p Provider, by core.UserID, why []string) ([]byte, error) {
@@ -184,7 +209,7 @@ func (o idpOp) create(ctx context.Context, q *store.Queries, a core.Approval, p 
 		return nil, kelso.New(problem.Conflict, "the workspace already has an identity provider")
 	}
 	p.ID = core.IdentityProviderID(ids.New(ids.PrefixIdentityProvider))
-	sl, err := s.heldCredential(ctx, &p, a.Bind["client_key_alg"])
+	sl, err := s.heldCredential(store.Join(ctx, q), &p, a.Bind["client_key_alg"])
 	if err != nil {
 		return nil, err
 	}
@@ -211,11 +236,12 @@ func (o idpOp) create(ctx context.Context, q *store.Queries, a core.Approval, p 
 	if err := s.audit(ctx, q, core.AuditAdmin, audit.EventSettingsIdPChanged, f); err != nil {
 		return nil, err
 	}
-	s.forget(p.ID)
+	store.AfterCommit(store.Join(ctx, q), func(context.Context) { s.forget(p.ID) })
 	return json.Marshal(map[string]any{"idp": string(p.ID), "client_public_jwk": p.Settings.ClientJWK})
 }
 
-func (o idpOp) update(ctx context.Context, q *store.Queries, a core.Approval, next Provider, by core.UserID, why []string) ([]byte, error) {
+func (o idpOp) update(ctx context.Context, q *store.Queries, a core.Approval, next Provider, by core.UserID, why []string,
+	safe unstranded, stranding error) ([]byte, error) {
 	s := o.s
 	id := a.Bind["idp"]
 	locked, err := q.UpstreamProviderLock(ctx, s.wsp(), id)
@@ -240,7 +266,7 @@ func (o idpOp) update(ctx context.Context, q *store.Queries, a core.Approval, ne
 	newIssuer := next.Issuer != cur.Issuer
 	if newIssuer || next.ClientID != cur.ClientID || next.ClientAuth != cur.ClientAuth {
 		// Host-only while confirmations use the provider: the method may have changed since this was asked.
-		m, err := s.cfg.Confirmer.Method(ctx, s.cfg.Workspace)
+		m, err := s.cfg.Confirmer.Method(store.Join(ctx, q), s.cfg.Workspace)
 		if err != nil {
 			return nil, err
 		}
@@ -254,7 +280,10 @@ func (o idpOp) update(ctx context.Context, q *store.Queries, a core.Approval, ne
 		if err != nil {
 			return nil, err
 		}
-		if err := s.refuseStranding(ctx, linked, "the provider's issuer"); err != nil {
+		if stranding != nil {
+			return nil, stranding
+		}
+		if err := safe.cover(linked); err != nil {
 			return nil, err
 		}
 		if err := q.UpstreamForgetLinks(ctx, s.wsp(), id); err != nil {
@@ -270,7 +299,7 @@ func (o idpOp) update(ctx context.Context, q *store.Queries, a core.Approval, ne
 	var sl *sealed
 	setSecret := next.ClientAuth != cur.ClientAuth
 	if setSecret {
-		if sl, err = s.heldCredential(ctx, &next, a.Bind["client_key_alg"]); err != nil {
+		if sl, err = s.heldCredential(store.Join(ctx, q), &next, a.Bind["client_key_alg"]); err != nil {
 			return nil, err
 		}
 	}
@@ -308,9 +337,8 @@ func (o idpOp) update(ctx context.Context, q *store.Queries, a core.Approval, ne
 	if err := s.audit(ctx, q, core.AuditAdmin, audit.EventSettingsIdPChanged, f); err != nil {
 		return nil, err
 	}
-	// The cached discovery document and keys are dropped; one loaded before this commits is loaded again at the
-	// next change (the pinned hosts are read from the row on every fetch).
-	s.forget(cur.ID)
+	// The cached discovery document and keys are dropped (the pinned hosts are read from the row on every fetch).
+	store.AfterCommit(store.Join(ctx, q), func(context.Context) { s.forget(cur.ID) })
 	return json.Marshal(map[string]any{"idp": id, "widening": why, "client_public_jwk": next.Settings.ClientJWK})
 }
 

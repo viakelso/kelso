@@ -229,14 +229,14 @@ func (s *Service) Put(ctx context.Context, wsp core.WorkspaceID, u core.UserID, 
 			if err != nil {
 				return err
 			}
-			if dest, err = s.openStaged(ctx, wsp, u, sr); err != nil {
+			if dest, err = s.openStaged(store.Join(ctx, q), wsp, u, sr); err != nil {
 				return err
 			}
 		}
 		changed := up.Dest != nil || up.Staged != ""
 		switch {
 		case changed:
-			ct, w, err := s.seal(ctx, wsp, destAAD(wsp, u), dest)
+			ct, w, err := s.seal(store.Join(ctx, q), wsp, destAAD(wsp, u), dest)
 			if err != nil {
 				return err
 			}
@@ -303,7 +303,7 @@ func (s *Service) Stage(ctx context.Context, wsp core.WorkspaceID, u core.UserID
 		if _, err := q.NotifyStagedSweep(ctx, string(wsp), now); err != nil {
 			return err
 		}
-		ct, w, err := s.seal(ctx, wsp, stagedAAD(wsp, u, out.ID), n)
+		ct, w, err := s.seal(store.Join(ctx, q), wsp, stagedAAD(wsp, u, out.ID), n)
 		if err != nil {
 			return err
 		}
