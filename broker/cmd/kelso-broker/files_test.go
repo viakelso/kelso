@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +52,12 @@ var testFilesManifests = []string{
 // file protocol fp; it returns once the broker has the gateway's Welcome.
 func newFilesHost(t *testing.T, fp uint32) (*host, *app) {
 	t.Helper()
+	h := joinedFilesHost(t, fp)
+	return h, h.runFiles(fp)
+}
+
+func joinedFilesHost(t *testing.T, fp uint32) *host {
+	t.Helper()
 	h := newHost(t)
 	var src []state.ManifestSource
 	for _, id := range fakes.ManifestIDs {
@@ -71,6 +78,12 @@ func newFilesHost(t *testing.T, fp uint32) (*host, *app) {
 	h.opts.manifests = ms
 	h.gw.FileProtocol = fp
 	h.join()
+	return h
+}
+
+func (h *host) runFiles(fp uint32) *app {
+	t := h.t
+	t.Helper()
 	a, _ := h.run()
 	waitFor(t, "the gateway's Welcome", func() bool { return a.state.GatewayFileProtocol() == fp && a.client.Connected() })
 	if fp >= grant.FileProtocol {
@@ -79,7 +92,7 @@ func newFilesHost(t *testing.T, fp uint32) (*host, *app) {
 			return err == nil && brokerlocal.HasFileFields(st.CreationCap)
 		})
 	}
-	return h, a
+	return a
 }
 
 // waitFor polls cond for up to 10 s.
@@ -297,6 +310,37 @@ func TestFilesBehindPreFilesGateway(t *testing.T) {
 		`{"access":"read","ops":["filesvc.*"],"raw":"deny","mcp":"deny","rate":{"rps":5,"burst":20,"concurrency":4},"files":"read"}`,
 		"ceiling", "apply", "--connection", con)
 	h.fails("gateway_upgrade_needed", "", "connection", "set", con, "--file-host", "https://objects.corp.test/")
+}
+
+// While the broker is stopped, its host can still take from a connection with file limits, and not give to it.
+func TestNarrowingOnAStoppedBroker(t *testing.T) {
+	h := joinedFilesHost(t, grant.FileProtocol)
+	ceiling := func(raw string) string {
+		return `{"access":"read","ops":["filesvc.*"],"raw":"` + raw + `","mcp":"deny","rate":{"rps":5,"burst":20,"concurrency":4},"files":"read"}`
+	}
+	var con string
+	t.Run("running", func(t *testing.T) { // its end stops the broker
+		h.t = t
+		h.runFiles(grant.FileProtocol)
+		con = h.addConnection("--connector", "filesvc").ID
+		h.ok(ceiling("read"), "ceiling", "apply", "--connection", con)
+	})
+	h.t = t
+	if con == "" {
+		t.FailNow()
+	}
+	waitFor(t, "the control socket to close", func() bool { // run returns first
+		c, err := dialControl(t.Context(), h.dir)
+		if err == nil {
+			_ = c.Close()
+		}
+		return errors.Is(err, errNoDaemon)
+	})
+	h.fails("gateway_upgrade_needed", ceiling("allow"), "ceiling", "apply", "--connection", con)
+	h.ok(ceiling("deny"), "ceiling", "apply", "--connection", con)
+	h.ok("", "connection", "set", con, "--status", "disabled")
+	h.fails("gateway_upgrade_needed", "", "connection", "set", con, "--status", "active")
+	h.ok("", "connection", "delete", "--connection", con)
 }
 
 // Turning files on takes max_file_bytes from the operator's input, never a value the gateway staged while files

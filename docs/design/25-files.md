@@ -238,7 +238,11 @@ connections:
 - **Gateways first**: a gateway before file support decodes connection records and settings strictly and refuses the
   file fields, so it couldn't mirror a locally changed record, adopt the connection, or narrow it from a current
   copy. A gateway that knows files says so in `Welcome.file_protocol`; until the gateway of its session does, the
-  broker refuses any local change that leaves file fields in a record or the settings (`gateway_upgrade_needed`).
+  broker refuses a local change that leaves file fields in a record or the settings (`gateway_upgrade_needed`). Nothing
+  is announced while the broker is stopped either. A change that only narrows a record or settings that have file fields
+  already is never refused for this: disabling a connection, a narrower ceiling, withdrawing `allow_shared_account`.
+  Enabling again, a change that also widens, and the first file field wait for the gateway. Deleting and locks don't
+  depend on it. The gateway learns of the change once it announces `file_protocol`; the broker applies it at once.
   Upgrade every gateway instance, then brokers. This also holds for the cap `kelso-broker join` writes: its file
   fields go in only once the gateway has announced `file_protocol`.
 - **The creation cap** gains the same fields. A cap written before file support has none, which is read: connections

@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
@@ -57,13 +58,148 @@ func TestLocalFileFieldsNeedAFilesGateway(t *testing.T) {
 	if _, err := e.st.LocalAddConnection(ctx, state.LocalConnection{Connector: "github", Major: 1, Ceiling: ptr(files)}); err != nil {
 		t.Fatal(err)
 	}
-	// Back on a pre-files gateway, a change that keeps file fields is refused and one that drops them goes through.
+	// Back on a pre-files gateway, a change that keeps file fields and widens is refused, and one that drops them goes
+	// through. One that only narrows: TestLocalNarrowingNeedsNoFilesGateway.
 	e.st.SetGatewayFileProtocol(0)
-	off := "disabled"
-	_, err = e.st.LocalEditConnection(ctx, rec.ID, state.LocalEdit{Status: &off})
+	more := files
+	more.MaxFileBytes = ptr(uint64(2 << 20))
+	_, err = e.st.LocalEditConnection(ctx, rec.ID, state.LocalEdit{Ceiling: &more})
 	upgrade("an edit that keeps file fields", err)
 	if _, err := e.st.LocalEditConnection(ctx, rec.ID, state.LocalEdit{Ceiling: ptr(wide())}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// What only takes away works on the broker's host at any time, also for a connection with file limits while the broker is
+// stopped or its gateway is from before file support: nothing is announced then. A change that also widens is refused.
+func TestLocalNarrowingNeedsNoFilesGateway(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	files := wide()
+	files.Files, files.MaxFileBytes = brokerlocal.TierRead, ptr(uint64(1<<20))
+	files.FileHosts = []brokerlocal.FenceEntry{{Scheme: "https", Host: "cdn.example.com", PathPrefix: "/"}}
+	with := func(change func(*brokerlocal.Ceiling)) *brokerlocal.Ceiling {
+		c := files
+		change(&c)
+		return &c
+	}
+	add := func(t *testing.T) string {
+		t.Helper()
+		e.st.SetGatewayFileProtocol(grant.FileProtocol)
+		defer e.st.SetGatewayFileProtocol(0)
+		rec, err := e.st.LocalAddConnection(ctx, state.LocalConnection{Connector: "github", Major: 1, Ceiling: &files,
+			AllowSharedAccount: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec.ID
+	}
+	off, on := brokerlocal.StatusDisabled, brokerlocal.StatusActive
+	for name, edit := range map[string]state.LocalEdit{
+		"disable":                {Status: &off},
+		"a narrower ceiling":     {Ceiling: with(func(c *brokerlocal.Ceiling) { c.Raw = brokerlocal.TierDeny })},
+		"smaller files":          {Ceiling: with(func(c *brokerlocal.Ceiling) { c.MaxFileBytes = ptr(uint64(1)) })},
+		"no files":               {Ceiling: with(func(c *brokerlocal.Ceiling) { c.Files = brokerlocal.TierDeny })},
+		"no file host":           {FileHosts: new([]brokerlocal.FenceEntry)},
+		"no shared account":      {AllowSharedAccount: ptr(false)},
+		"disable and narrow":     {Status: &off, Ceiling: with(func(c *brokerlocal.Ceiling) { c.Access = brokerlocal.AccessRead })},
+		"disable, not shareable": {Status: &off, AllowSharedAccount: ptr(false)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := e.st.LocalEditConnection(ctx, add(t), edit); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	for name, edit := range map[string]state.LocalEdit{
+		"a wider ceiling":   {Ceiling: with(func(c *brokerlocal.Ceiling) { c.MaxFileBytes = nil })},
+		"disable and widen": {Status: &off, Ceiling: with(func(c *brokerlocal.Ceiling) { c.MaxFileBytes = ptr(uint64(2 << 20)) })},
+		"another file host": {FileHosts: &[]brokerlocal.FenceEntry{{Scheme: "https", Host: "other.example.com", PathPrefix: "/"}}},
+		"another account":   {Status: &off, Account: ptr("583231")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := e.st.LocalEditConnection(ctx, add(t), edit); state.Code(err) != brokerlocal.CodeGatewayUpgradeNeeded {
+				t.Errorf("not refused: %v", err)
+			}
+		})
+	}
+	t.Run("enable", func(t *testing.T) {
+		con := add(t)
+		if _, err := e.st.LocalEditConnection(ctx, con, state.LocalEdit{Status: &off}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.st.LocalEditConnection(ctx, con, state.LocalEdit{Status: &on}); state.Code(err) != brokerlocal.CodeGatewayUpgradeNeeded {
+			t.Errorf("not refused: %v", err)
+		}
+	})
+	t.Run("lock, unlock, delete", func(t *testing.T) {
+		con := add(t)
+		if _, _, err := e.st.SetLock(con, state.LockOptions{Access: "read", Full: true}); err != nil {
+			t.Error(err)
+		}
+		if _, err := e.st.LocalEditConnection(ctx, con, state.LocalEdit{Status: &off}); err != nil {
+			t.Errorf("disable a locked one: %v", err)
+		}
+		if _, err := e.st.ClearLock(con); err != nil {
+			t.Error(err)
+		}
+		if err := e.st.LocalDeleteConnection(ctx, con); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Run("settings", func(t *testing.T) {
+		e.st.SetGatewayFileProtocol(grant.FileProtocol)
+		edit := func(change func(*brokerlocal.BrokerSettings)) error {
+			_, err := e.st.LocalEditSettings(ctx, func(st *brokerlocal.BrokerSettings) bool { change(st); return true })
+			return err
+		}
+		if err := edit(func(st *brokerlocal.BrokerSettings) { st.MaxInflight, st.CreationCap = 4, files }); err != nil {
+			t.Fatal(err)
+		}
+		e.st.SetGatewayFileProtocol(0)
+		if err := edit(func(st *brokerlocal.BrokerSettings) { st.MaxInflight, st.CreationCap.Raw = 2, brokerlocal.TierDeny }); err != nil {
+			t.Errorf("narrower: %v", err)
+		}
+		// The host is replaced in place, in the slice the stored settings came with.
+		for name, change := range map[string]func(*brokerlocal.BrokerSettings){
+			"more at once":      func(st *brokerlocal.BrokerSettings) { st.MaxInflight = 3 },
+			"another file host": func(st *brokerlocal.BrokerSettings) { st.CreationCap.FileHosts[0].Host = "other.example.com" },
+		} {
+			if err := edit(change); state.Code(err) != brokerlocal.CodeGatewayUpgradeNeeded {
+				t.Errorf("%s isn't refused: %v", name, err)
+			}
+		}
+	})
+}
+
+// A connection with file limits is disabled while the broker is stopped. The broker keeps the report back from a gateway
+// before file support and gives it to one that decodes the record.
+func TestDisabledWithoutAGatewayIsReportedLater(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	files := wide()
+	files.Files = brokerlocal.TierRead
+	e.st.SetGatewayFileProtocol(grant.FileProtocol)
+	rec, err := e.st.LocalAddConnection(ctx, state.LocalConnection{Connector: "github", Major: 1, Ceiling: &files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	takeReport(t, e)
+	e.st.SetGatewayFileProtocol(0)
+	off := brokerlocal.StatusDisabled
+	if _, err := e.st.LocalEditConnection(ctx, rec.ID, state.LocalEdit{Status: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(takeReport(t, e).GetChanges()); n != 0 {
+		t.Fatalf("%d outcomes for a gateway that can't decode them", n)
+	}
+	e.st.SetGatewayFileProtocol(grant.FileProtocol)
+	out := takeReport(t, e).GetChanges()
+	if len(out) != 1 {
+		t.Fatalf("%d outcomes, want the disabling", len(out))
+	}
+	if got, err := brokerlocal.DecodeRecord(out[0].GetObject()); err != nil || got.ID != rec.ID || got.Status != off {
+		t.Fatalf("reported %+v, %v", got, err)
 	}
 }
 
@@ -160,4 +296,13 @@ func TestLocalEditSettingsIsAtomic(t *testing.T) {
 	if got.MaxInflight != 4+n || got.CreationCap.Files != brokerlocal.TierRead {
 		t.Fatalf("settings %+v, want max_inflight %d and files read", got, 4+n)
 	}
+}
+
+func takeReport(t *testing.T, e *env) *brokerv1.StateReport {
+	t.Helper()
+	r, err := e.st.Report()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
 }

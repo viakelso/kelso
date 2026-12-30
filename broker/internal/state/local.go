@@ -172,7 +172,7 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 		if e.Account != nil {
 			next.Account = *e.Account
 		}
-		if err := s.fileFieldsAllowed(next.Ceiling); err != nil {
+		if err := s.fileFieldsAllowed(next.Ceiling); err != nil && (!brokerlocal.HasFileFields(prev.Ceiling) || !onlyNarrows(prev, next)) {
 			return err
 		}
 		if e.Ceiling != nil || e.FileHosts != nil {
@@ -328,7 +328,13 @@ func (s *State) LocalEditSettings(_ context.Context, edit func(*brokerlocal.Brok
 			return nil
 		}
 		if err := s.fileFieldsAllowed(next.CreationCap); err != nil {
-			return err
+			was, _, rerr := tx.Settings() // read again: edit may have changed prev's slices through next
+			if rerr != nil {
+				return rerr
+			}
+			if ok, _ := brokerlocal.SettingsNarrowing(was, next); !ok || !brokerlocal.HasFileFields(was.CreationCap) {
+				return err
+			}
 		}
 		if err := tx.PutSettings(next); err != nil {
 			return refuse(brokerlocal.CodeInvalidObject, "settings")
@@ -486,11 +492,22 @@ func (s *State) GatewayFileProtocol() uint32 { return s.gwFileProtocol.Load() }
 // gatewayDecodesFiles reports whether the gateway of the current session announced the file protocol.
 func (s *State) gatewayDecodesFiles() bool { return s.gwFileProtocol.Load() >= grant.FileProtocol }
 
+// onlyNarrows reports whether a local change takes away and gives nothing. Unlike a change over the tunnel it may also
+// withdraw allow_shared_account.
+func onlyNarrows(prev, next brokerlocal.ConnectionRecord) bool {
+	if next.AllowSharedAccount == nil || !*next.AllowSharedAccount {
+		prev.AllowSharedAccount = next.AllowSharedAccount
+	}
+	ok, _ := brokerlocal.IsNarrowing(prev, next)
+	return ok
+}
+
 // fileFieldsAllowed refuses a local change whose resulting ceiling carries file fields while the gateway of the
 // current session doesn't announce Welcome.file_protocol: a gateway before file support decodes records strictly, so it
 // couldn't mirror the record, the connection couldn't be adopted, and the gateway's next narrowing, built from its
 // stale copy, would turn files off (25 Broker-local state; upgrade every gateway instance first). Before the first
-// Welcome of a run nothing is announced.
+// Welcome of a run nothing is announced, nor while the broker is stopped. So the callers let a change through that only
+// narrows what has file fields already: the gateway loses no copy by it, and the operator can always disable a connection.
 func (s *State) fileFieldsAllowed(c brokerlocal.Ceiling) error {
 	if !brokerlocal.HasFileFields(c) || s.gatewayDecodesFiles() {
 		return nil
