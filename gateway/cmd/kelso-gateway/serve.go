@@ -43,6 +43,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/apps"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/authn"
+	"viakelso.com/kelso/gateway/internal/browsers"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/changeset"
 	"viakelso.com/kelso/gateway/internal/confirm"
@@ -317,8 +318,9 @@ type gateway struct {
 	apps     *apps.Registry // app clients and consent
 	children *tokens.ChildSessions
 	content  *content.Service // withheld values and their release
-	files    *files.Wired     // handles, the fleet row, the memory budget
-	keeper   *keeper.Keeper   // renews the items kelso keeps alive (pseudo-drafts), in the sweep
+	browsers *browsers.Service
+	files    *files.Wired   // handles, the fleet row, the memory budget
+	keeper   *keeper.Keeper // renews the items kelso keeps alive (pseudo-drafts), in the sweep
 	handler  http.Handler
 	bodies   *reqbody.Guard // the request limits, around handler and tunnelHandler
 	proxies  []netip.Prefix // whose X-Forwarded-For names the client (--trusted-proxy)
@@ -612,7 +614,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			if wakeNotify != nil {
 				wakeNotify()
 			}
-		}}, Taint: g.taint.Current, Taints: g.taint, Previews: previews, InternalOps: append(append(append(append([]string{content.OpName}, twoperson.OpNames()...), confirm.OpNames()...), upstream.OpNames()...), admin.OpNames()...),
+		}}, Taint: g.taint.Current, Taints: g.taint, Previews: previews, InternalOps: append(append(append(append([]string{content.OpName, core.OpBrowserOpenName}, twoperson.OpNames()...), confirm.OpNames()...), upstream.OpNames()...), admin.OpNames()...),
 		RuleOps: append(append(append(twoperson.RuleOps(), confirm.RuleOps()...), upstream.OpNames()...), admin.OpNames()...), Approvers: approvals.NewResolver(st),
 		MemberRuleOps: confirm.RuleOps(), // a member asks for their own first passkey
 		Brokers:       hub, Audit: alog, Clock: clock,
@@ -706,11 +708,16 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	previews.src = g.content
+	// Browser sessions (38). No host can enrol yet, so there is nothing to open.
+	if g.browsers, err = browsers.New(browsers.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Tokens: tok, Members: members,
+		Policy: tg.Policy(engine), Policies: pstore, Approvals: apr, Taints: g.taint, Audit: alog, Clock: clock, Log: log}); err != nil {
+		return err
+	}
 	limitsOp := &laterOp{} // the workspace settings run a held raise of the approval limits; set once they exist
 	pl, err := pipeline.New(pipeline.Config{Catalog: cat, Runtime: tg.Runtime(rt), Planner: rt, Policy: tg.Policy(engine), Approvals: apr,
 		Filter: tg.Filter(filter.New()),
 		Taints: g.taint, Delimiter: tg.Delimiter(),
-		Withheld: g.content, InternalOps: tp.With(conf.With(mergeOps(g.content.Ops(), up.Ops(), core.InternalOps{core.OpSettingsLimits: limitsOp}))),
+		Withheld: g.content, InternalOps: tp.With(conf.With(mergeOps(g.content.Ops(), g.browsers.Ops(), up.Ops(), core.InternalOps{core.OpSettingsLimits: limitsOp}))),
 		FieldMaps: cat, Audit: alog, Tx: st.WithWorkspace, Clock: clock, Results: results,
 		Outbound:       pipeline.SecretCheck{}, // kelso's own tokens never leave
 		FilterConfig:   contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns}),

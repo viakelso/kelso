@@ -887,7 +887,7 @@ type WatchConnectionRow struct {
 	ConnectorMajor int32
 	Status         string
 	BrokerID       *string
-	BrokerGroupID  string
+	BrokerGroupID  *string
 }
 
 // The connection a source or watch is on: its connector, major, status and the broker holding its record.

@@ -466,7 +466,7 @@ func TestPickAndUnavailable(t *testing.T) {
 	con := ids.New(ids.PrefixConnection)
 	w.q(func(q *store.Queries) error {
 		_, err := q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: con, Label: "gh",
-			Connector: "github", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: w.group, Config: json.RawMessage(`{}`),
+			Connector: "github", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: &w.group, Config: json.RawMessage(`{}`),
 			Status: "active", Health: "ok", Origin: "tunnel", Now: time.Now()})
 		return err
 	})
@@ -493,6 +493,30 @@ func TestPickAndUnavailable(t *testing.T) {
 	})
 	if _, err := w.hub.Pick(w.ctx, w.wsp, core.ConnectionID(con)); kelso.CodeOf(err) != problem.BrokerUnavailable {
 		t.Fatalf("record elsewhere: %v", err)
+	}
+}
+
+// browserProfile adds a browser profile, on a host of its own.
+func (w *world) browserProfile() string {
+	w.t.Helper()
+	host, con := storetest.SeedBrowserHost(w.t, w.db, w.wsp, "den"), ids.New(ids.PrefixConnection)
+	w.q(func(q *store.Queries) error {
+		_, err := q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: con, Label: "shop",
+			Connector: core.ConnectorBrowser, ConnectorMajor: 1, Scope: "shared", BrowserHostID: &host, Config: json.RawMessage(`{}`),
+			Status: "active", Health: "unknown", Origin: "tunnel", Now: time.Now()})
+		return err
+	})
+	return con
+}
+
+// No broker runs anything for a browser profile, also when it is the only one connected.
+func TestNoBrokerForABrowserProfile(t *testing.T) {
+	w := newWorld(t)
+	b := newBroker(t)
+	w.join(b)
+	_ = w.session(b)
+	if got, err := w.hub.Pick(w.ctx, w.wsp, core.ConnectionID(w.browserProfile())); got != "" || kelso.CodeOf(err) != problem.NotFound {
+		t.Errorf("picked %q, %v", got, err)
 	}
 }
 

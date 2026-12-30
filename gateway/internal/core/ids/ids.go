@@ -75,6 +75,9 @@ const (
 	PrefixInvite           Prefix = "inv_" // kelso_inv_<id>_<secret>: the invite's public id
 	PrefixConfirmChallenge Prefix = "cch_" // a confirmation challenge, passkey or upstream (confirm_challenges)
 	PrefixIdentityProvider Prefix = "idp_" // a workspace's upstream OpenID provider
+
+	PrefixBrowserHost    Prefix = "brh_" // a machine that runs browsers (38)
+	PrefixBrowserSession Prefix = "brs_" // one use of a browser profile (38)
 )
 
 // Typed ids for the records other packages pass around most. All are strings on the wire and in the database.

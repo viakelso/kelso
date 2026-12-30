@@ -165,7 +165,7 @@ func TestARemovalWaitsForANewConnection(t *testing.T) {
 	locks, removed := storetest.Open(t, e.db.AppDSN), make(chan error, 1)
 	if err := e.st.WithWorkspace(ctx, e.wsp, func(q *store.Queries) error {
 		if _, err := q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(e.wsp), ID: added, Label: "added",
-			Connector: "github", ConnectorMajor: 1, Scope: "personal", OwnerUserID: &owner, BrokerGroupID: group, BrokerID: &brk,
+			Connector: "github", ConnectorMajor: 1, Scope: "personal", OwnerUserID: &owner, BrokerGroupID: &group, BrokerID: &brk,
 			Config: []byte(`{}`), Status: "active", Health: "unknown", Origin: "tunnel", Now: time.Now()}); err != nil {
 			return err
 		}

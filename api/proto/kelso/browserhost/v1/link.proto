@@ -1,7 +1,7 @@
 // The link between the gateway and a browser host.
 //
 // DRAFT. Not a contract yet (docs/design/36-contracts.md): it may change in any way until a small piece of the real
-// gateway has passed conformance/browserhost. Nothing serves or calls it.
+// gateway and of kelso-browserd have passed conformance/browserhost. The gateway implements it; nothing serves or calls it.
 //
 // Spec: docs/design/38-browser-sessions.md (Between the gateway and the browser host, Leases, Viewers).
 //
@@ -257,6 +257,8 @@ message Hello {
 message ProfileState {
   string profile_id = 1;
   uint64 number = 2;
-  // The session whose browser runs now, empty for none. A session that had started and isn't here has ended.
+  // The session whose browser runs now, empty for none. A session that had started and isn't here has ended. So has one
+  // that the gateway never heard had started, if this profile is at the number that asks for its browser: the host started
+  // it, or tried to, and lost it before it could say so. The Want that comes again would only repeat the old answer.
   string session_id = 3;
 }

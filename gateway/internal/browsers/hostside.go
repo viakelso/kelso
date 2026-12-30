@@ -1,0 +1,383 @@
+package browsers
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"math"
+	"net/url"
+	"time"
+
+	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/store"
+)
+
+// What a browser host says. Everything here takes the host from its connection, and changes nothing for a profile of
+// another one.
+
+// from is who says something: a host, on its connection with this number. The number rises with every connection of the
+// host, also over several gateways on one database, so a gateway can tell that a connection has been replaced on another.
+type from struct {
+	host   string
+	number int64
+}
+
+var errReplaced = errors.New("browsers: the host has a newer connection")
+
+// ofHost is change for a profile of the host. Any other one is left alone. It returns errReplaced, and changes nothing, if
+// the connection isn't the host's newest. It looks under the profile's lock: what a newer connection's Hello does to the
+// profile comes either after this or is seen here.
+func (s *Service) ofHost(ctx context.Context, f from, con string, fn func(p *profile) error) error {
+	return s.tx(ctx, func(q *store.Queries) error {
+		cons, err := q.BrowserProfileConnection(ctx, string(s.cfg.Workspace), con)
+		if err != nil || len(cons) != 1 || cons[0].Connection.ID != con || deref(cons[0].Connection.BrowserHostID) != f.host {
+			return err
+		}
+		return s.changeIn(ctx, q, con, func(p *profile) error {
+			if p.hostConnection != f.number {
+				return errReplaced
+			}
+			return fn(p)
+		})
+	})
+}
+
+// connected gives a new connection of host its number, which ends every older one.
+func (s *Service) connected(ctx context.Context, host string) (f from, err error) {
+	f.host = host
+	err = s.tx(ctx, func(q *store.Queries) (err error) {
+		f.number, err = q.BrowserHostConnected(ctx, string(s.cfg.Workspace), host)
+		return err
+	})
+	return f, err
+}
+
+// hello compares what the host has with what is wanted, and sends it everything that is wanted.
+func (s *Service) hello(ctx context.Context, f from, h *v1.Hello) error {
+	has := map[string]*v1.ProfileState{}
+	for _, p := range h.GetProfiles() {
+		has[p.GetProfileId()] = p
+	}
+	var cons []string
+	if err := s.tx(ctx, func(q *store.Queries) (err error) {
+		cons, err = q.BrowserProfilesOfHost(ctx, string(s.cfg.Workspace), f.host)
+		return err
+	}); err != nil {
+		return err
+	}
+	for _, con := range cons {
+		if err := s.ofHost(ctx, f, con, func(p *profile) error {
+			p.tell = true
+			number, ok := numberOf(has[con].GetNumber())
+			switch {
+			case !ok || number > p.row.Number:
+				return p.behind(number)
+			case p.cur == nil || has[con].GetSessionId() == p.cur.ID:
+				return nil
+			case p.cur.TurnAt != nil || number == p.row.Number && p.row.Want != nil && has[con].GetSessionId() == "":
+				// It had a browser and has none now. The host may have lost it before it could say that it ran.
+				return p.finish("browser_gone")
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// numberOf is a number of the host as the database keeps it.
+func numberOf(n uint64) (int64, bool) {
+	if n >= math.MaxInt64/2 {
+		return 0, false
+	}
+	return int64(n), true
+}
+
+// behind is for a gateway that was restored from a backup. Those that wait end too: their approvals may be used up.
+func (p *profile) behind(number int64) error {
+	queue, err := p.q.BrowserSessionsQueued(p.ctx, p.row.WorkspaceID, p.row.ConnectionID)
+	if err != nil {
+		return err
+	}
+	for i := range queue {
+		if err := p.ended(&queue[i], "gateway_restored"); err != nil {
+			return err
+		}
+	}
+	return p.stop(number, "gateway_restored")
+}
+
+// reached is the host's word that the profile is in the wanted state, or can't be.
+func (s *Service) reached(ctx context.Context, f from, r *v1.Reached) error {
+	return s.ofHost(ctx, f, r.GetProfileId(), func(p *profile) error {
+		if number, ok := numberOf(r.GetNumber()); !ok || number != p.row.Number {
+			return nil
+		}
+		if r.GetFailure() == v1.Failure_FAILURE_CONFLICT {
+			return p.stop(p.row.Number, "conflict") // whatever ran, nothing goes on
+		}
+		if p.cur == nil {
+			return nil
+		}
+		run, err := p.running()
+		if err != nil {
+			return err
+		}
+		switch r.GetFailure() {
+		case v1.Failure_FAILURE_UNSPECIFIED:
+			if run == nil {
+				return p.finish("ended")
+			}
+			return p.runs(run)
+		case v1.Failure_FAILURE_GONE:
+			return p.finish("browser_gone")
+		case v1.Failure_FAILURE_NO_SLOT:
+			return p.finish("host_full")
+		case v1.Failure_FAILURE_START:
+			return p.finish("browser_failed")
+		}
+		return nil // says nothing about the browser
+	})
+}
+
+// runs is called when the host has confirmed who has control.
+func (p *profile) runs(run *v1.Running) error {
+	b := p.cur
+	if b.TurnAt == nil {
+		b.TurnAt = &p.now
+	}
+	if p.row.LeaseEnd == nil {
+		// A browser that never asks for a lease gets no way out, and nothing else would ever end its session.
+		p.lease(p.now.Add(Lease))
+	}
+	if run.GetAgent() != nil {
+		if b.PersonSince != nil {
+			b.PersonMs += p.now.Sub(*b.PersonSince).Milliseconds()
+			b.PersonSince = nil
+		}
+		b.State = stateReady
+		if b.ActiveAt != nil {
+			b.State = stateActive
+		}
+	} else {
+		b.State = statePerson
+		if b.PersonSince == nil {
+			b.PersonSince = &p.now
+		}
+	}
+	return p.save(b)
+}
+
+func (p *profile) save(b *store.BrowserSession) error {
+	return p.q.BrowserSessionSet(p.ctx, store.BrowserSessionSetParams{State: b.State, TurnAt: b.TurnAt, ActiveAt: b.ActiveAt,
+		PersonSince: b.PersonSince, PersonMs: b.PersonMs, WorkspaceID: b.WorkspaceID, ID: b.ID})
+}
+
+// renew reports whether a profile's browser may go on for Lease, after storing the end of that. On an error nobody could
+// tell, and the host gets no answer: the lease it has goes on.
+func (s *Service) renew(ctx context.Context, f from, r *v1.Renew) (ok bool, err error) {
+	held := r.GetProfile()
+	if held == nil {
+		return false, nil // a viewer: there are none
+	}
+	err = s.ofHost(ctx, f, held.GetProfileId(), func(p *profile) error {
+		number, valid := numberOf(held.GetNumber())
+		switch {
+		case p.cur == nil || !valid || number != p.row.Number || p.row.Want == nil || p.cur.State == stateEnding:
+			p.tell = true // it hasn't heard what is wanted, or this answer overtakes it
+			return nil
+		case p.row.LeaseEnd != nil && !p.now.Before(*p.row.LeaseEnd):
+			return p.finish("lease_ended") // the browser is gone, and this question was late
+		}
+		lost := p.over(r.GetIdle().AsDuration())
+		if lost == "" {
+			if lost, err = p.lost(p.cur); err != nil {
+				return err
+			}
+		}
+		if lost != "" {
+			return p.end(p.cur, lost)
+		}
+		p.lease(p.now.Add(Lease))
+		ok = true
+		return nil
+	})
+	return ok && err == nil, err
+}
+
+// over says which limit of time the current session has reached, "" for none.
+func (p *profile) over(idle time.Duration) string {
+	b := p.cur
+	if b.TurnAt == nil {
+		return ""
+	}
+	switch {
+	case p.now.Sub(*b.TurnAt) >= MaxLength:
+		return "longest_session"
+	case b.State == stateReady && p.now.Sub(*b.TurnAt) >= MaxUnused+personTime(b, p.now):
+		return "not_used"
+	case b.State != stateReady && idle >= MaxUnused:
+		return "idle"
+	case b.State == stateActive && p.now.Sub(*b.ActiveAt)-personTime(b, p.now) >= time.Duration(b.LengthS)*time.Second:
+		return "time_up"
+	}
+	return ""
+}
+
+// personTime is how long people had control, which doesn't count as the agent's time.
+func personTime(b *store.BrowserSession, now time.Time) time.Duration {
+	d := time.Duration(b.PersonMs) * time.Millisecond
+	if b.PersonSince != nil {
+		d += now.Sub(*b.PersonSince)
+	}
+	return d
+}
+
+// events stores what the host reports with its audit entries, each once and in order, and returns the last one stored. It
+// stops at one that it refuses, because a confirmation covers everything before it.
+func (s *Service) events(ctx context.Context, f from, list []*v1.Event) (last uint64, err error) {
+	err = s.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.BrowserHostLock(ctx, string(s.cfg.Workspace), f.host)
+		if err != nil || len(rows) != 1 {
+			return err
+		}
+		if rows[0].Connection != f.number {
+			return errReplaced
+		}
+		stored := rows[0].EventsStored
+		for _, e := range list {
+			n, ok := numberOf(e.GetSequence())
+			if ok && n <= stored {
+				continue
+			}
+			if ok {
+				if ok, err = s.event(ctx, q, f.host, e, n-stored-1); err != nil {
+					return err
+				}
+			}
+			if !ok {
+				s.cfg.Log.WarnContext(ctx, "a browser host's event is refused", "host", f.host)
+				break
+			}
+			stored = n
+		}
+		last = uint64(stored) //nolint:gosec // never negative: a CHECK
+		if stored == rows[0].EventsStored {
+			return nil
+		}
+		return q.BrowserHostSetEvents(ctx, stored, string(s.cfg.Workspace), f.host)
+	})
+	return last, err
+}
+
+// event stores one event. It refuses one about a profile or a session that isn't this host's.
+func (s *Service) event(ctx context.Context, q *store.Queries, host string, e *v1.Event, missed int64) (ok bool, err error) {
+	cons, err := q.BrowserProfileConnection(ctx, string(s.cfg.Workspace), e.GetProfileId())
+	if err != nil || len(cons) != 1 || cons[0].Connection.ID != e.GetProfileId() || deref(cons[0].Connection.BrowserHostID) != host {
+		return false, err
+	}
+	if e.GetSessionId() != "" {
+		rows, err := q.BrowserSessionGet(ctx, string(s.cfg.Workspace), e.GetSessionId())
+		if err != nil || len(rows) != 1 || rows[0].ConnectionID != e.GetProfileId() {
+			return false, err
+		}
+	}
+	f := map[string]any{"host": host, "connection": e.GetProfileId(), "sequence": e.GetSequence()}
+	if e.GetSessionId() != "" {
+		f["session"] = e.GetSessionId()
+	}
+	if e.GetTime().IsValid() {
+		f["at"] = e.GetTime().AsTime().Format(time.RFC3339Nano)
+	}
+	if missed > 0 {
+		f["missed"] = missed // confirmed before this gateway was restored from a backup
+	}
+	var name string
+	switch x := e.GetEvent().(type) {
+	case *v1.Event_AgentConnected:
+		name = EventAgentConnected
+		if err := s.changeIn(ctx, q, e.GetProfileId(), func(p *profile) error {
+			if p.cur == nil || p.cur.ID != e.GetSessionId() || p.cur.ActiveAt != nil {
+				return nil
+			}
+			p.cur.ActiveAt = &p.now
+			if p.cur.State == stateReady {
+				p.cur.State = stateActive
+			}
+			return p.save(p.cur)
+		}); err != nil {
+			return false, err
+		}
+	case *v1.Event_AgentDisconnected:
+		name = EventAgentDisconnected
+	case *v1.Event_FileMoved:
+		name = EventFileMoved
+		m := x.FileMoved
+		f["upload"], f["size"], f["broken_off"] = m.GetDirection() == v1.FileMoved_DIRECTION_UPLOAD, m.GetSize(), m.GetBrokenOff()
+		if len(m.GetSha256()) == 32 {
+			f["sha256"] = hex.EncodeToString(m.GetSha256())
+		}
+		if o := originOf(m.GetOrigin()); o != "" {
+			f["origin"] = o
+		}
+	case *v1.Event_ViewerGone:
+		name = EventViewerGone
+	default:
+		return false, nil
+	}
+	return true, s.audit(ctx, q, core.AuditConfig, name, f)
+}
+
+// originOf is the scheme, host and port of an address, "" for anything else. A host that sends more must not get a path
+// or a password into the log.
+func originOf(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || len(u.Host) > 300 || u.Scheme != "http" && u.Scheme != "https" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// Sweep ends what only time ends: sessions whose lease has run out without the host's word, those that have waited too
+// long, and requests that nobody can approve any more.
+func (s *Service) Sweep(ctx context.Context) error {
+	var due []string
+	now := s.now()
+	if err := s.tx(ctx, func(q *store.Queries) (err error) {
+		if err = q.BrowserSessionsForgetAsked(ctx, string(s.cfg.Workspace), now.Add(-askedFor)); err != nil {
+			return err
+		}
+		due, err = q.BrowserProfilesDue(ctx, string(s.cfg.Workspace), now, now.Add(-MaxWait))
+		return err
+	}); err != nil {
+		return err
+	}
+	for _, con := range due {
+		if err := s.change(ctx, con, func(p *profile) error {
+			queue, err := p.q.BrowserSessionsQueued(p.ctx, p.row.WorkspaceID, con)
+			if err != nil {
+				return err
+			}
+			for i := range queue {
+				if p.waited(&queue[i]) {
+					if err := p.ended(&queue[i], "waited_too_long"); err != nil {
+						return err
+					}
+				}
+			}
+			switch {
+			case p.cur == nil:
+			case p.row.LeaseEnd != nil && !p.now.Before(*p.row.LeaseEnd):
+				return p.finish("lease_ended")
+			case p.waited(p.cur):
+				return p.end(p.cur, "waited_too_long") // its turn, but the host never answered
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}

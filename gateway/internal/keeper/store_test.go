@@ -55,7 +55,7 @@ func TestStore(t *testing.T) {
 		}
 		for _, c := range cons {
 			if _, err := q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(w), ID: c,
-				Label: c, Connector: "slack", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: group,
+				Label: c, Connector: "slack", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: &group,
 				Config: json.RawMessage(`{}`), Status: "active", Health: "ok", Origin: "tunnel", Now: now}); err != nil {
 				return err
 			}
@@ -141,7 +141,7 @@ func TestStore(t *testing.T) {
 		}
 		_, err := q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(w), ID: personal,
 			Label: personal, Connector: "slack", ConnectorMajor: 1, Scope: "personal", OwnerUserID: &member,
-			BrokerGroupID: group, Config: json.RawMessage(`{}`), Status: "active", Health: "ok", Origin: "tunnel", Now: now})
+			BrokerGroupID: &group, Config: json.RawMessage(`{}`), Status: "active", Health: "ok", Origin: "tunnel", Now: now})
 		return err
 	})
 	if got, err := s.Recipients(ctx, w, core.ConnectionID(personal)); err != nil || len(got) != 1 || got[0] != core.UserID(member) {

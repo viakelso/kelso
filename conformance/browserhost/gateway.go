@@ -77,6 +77,9 @@ func NewFakeGateway(t *testing.T, c *clock.Fake) *FakeGateway {
 	return g
 }
 
+// Profiles implements Gateway.
+func (g *FakeGateway) Profiles() (p, q string) { return "p", "q" }
+
 // Address implements Gateway.
 func (g *FakeGateway) Address() (string, *http.Client) { return g.url, g.client }
 
@@ -157,6 +160,8 @@ func (g *FakeGateway) hello(h *v1.Hello) {
 			g.stop(p, have.GetNumber())
 		case s != nil && s.started && have.GetSessionId() != s.id:
 			g.finish(p) // it had a browser and has none now
+		case p.want.GetRunning() != nil && have.GetNumber() == p.want.GetNumber() && have.GetSessionId() == "":
+			g.finish(p) // the same, but the host's word that it ran got lost
 		case have.GetNumber() == p.want.GetNumber() && g.wrong == trustsEqualNumber:
 			g.reached(p, 0)
 		default:

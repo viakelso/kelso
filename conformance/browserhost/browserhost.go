@@ -31,8 +31,10 @@ const (
 	Ended   State = "ended"
 )
 
-// Gateway is what the cases do with a gateway. It has the profiles "p" and "q" of one host.
+// Gateway is what the cases do with a gateway. It has two profiles, of one host.
 type Gateway interface {
+	// Profiles are the ids of the two.
+	Profiles() (p, q string)
 	// Address is where the host connects to.
 	Address() (url string, client *http.Client)
 	// Open puts an approved session in the profile's queue.
@@ -79,6 +81,8 @@ type Host interface {
 type Sides struct {
 	Gateway func(*testing.T, *clock.Fake) Gateway
 	Host    func(t *testing.T, c *clock.Fake, url string, client *http.Client) Host
+	// NoViewers skips what needs a viewer that watches: the gateway can't let anybody watch yet.
+	NoViewers bool
 }
 
 // Fakes are both fakes.
@@ -101,9 +105,13 @@ const (
 func Run(t *testing.T, s Sides) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			if c.viewers && s.NoViewers {
+				t.Skip("this gateway has no viewers yet")
+			}
 			t.Parallel()
 			w := &world{T: t, clock: clock.NewFake(time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))}
 			w.gw = s.Gateway(t, w.clock)
+			w.p, w.q = w.gw.Profiles()
 			w.link = newLink(t, w.gw)
 			w.host = s.Host(t, w.clock, w.link.url, w.link.client)
 			c.run(w)
@@ -117,6 +125,7 @@ type world struct {
 	gw    Gateway
 	link  *link
 	host  Host
+	p, q  string // the profiles
 }
 
 func (w *world) advance(d time.Duration) {
@@ -171,6 +180,6 @@ func (w *world) token(session string) string {
 func (w *world) heard() {
 	w.Helper()
 	n := len(w.gw.Stored())
-	w.host.MoveFile("p")
+	w.host.MoveFile(w.p)
 	w.until("the event is stored", func() bool { return len(w.gw.Stored()) > n })
 }

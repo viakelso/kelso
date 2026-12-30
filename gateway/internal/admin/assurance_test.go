@@ -104,7 +104,7 @@ func TestCreateDuringMoveNeverBindsTheOldGroup(t *testing.T) {
 			if err := q.BrokerMove(w.ctx, office, string(w.wsp), string(w.broker.brk)); err != nil {
 				return err
 			}
-			_, err := q.ConnectionMoveWithBroker(w.ctx, office, time.Now(), string(w.wsp), string(w.broker.brk))
+			_, err := q.ConnectionMoveWithBroker(w.ctx, &office, time.Now(), string(w.wsp), string(w.broker.brk))
 			return err
 		})
 	}()

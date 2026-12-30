@@ -28,11 +28,14 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | | `broker_runs` | broker_id, run_id (what the run named itself), run (its number), seen_at; the newest 100 per broker, and older ones while they are connected | — |
 | | `broker_join_tokens` | group_id, secret_hash, expires_at, used_at | — |
 | | `broker_sessions` | broker_id, gateway_instance, connected_at, heartbeat_at | — |
-| Connections | `connections` | label (unique per workspace), connector, connector_version, scope (shared/personal), owner_user_id, broker_group_id, config (jsonb, non-secret), fence (jsonb), env, status | — |
+| Connections | `connections` | label (unique per workspace), connector, connector_version, scope (shared/personal), owner_user_id, broker_group_id or browser_host_id (exactly one), config (jsonb, non-secret), fence (jsonb), env, status | — |
 | | `connection_members` | connection_id, principal or role, access | — |
 | | `credentials_sealed` | connection_id, slot, ciphertext, wrapped_dek, key_ref, aad_version, version (only in `gateway-sealed` broker mode; opaque to the gateway) | the whole row is broker-encrypted |
 | | `connection_activity` | connection_id, last_ok_at (moved at most once a minute), the last failed call (at, error code, refusal, op, call id, the problem's safe detail as the caller got it, at most 200 characters; a failure of the same code within 5 seconds isn't rewritten), rate_limited_until, how the credential was set (`pasted`/`oauth`) and its expiry when the broker reports one; written in the call's audit transaction, read by the health view ([22](22-user-interfaces.md)) | — |
 | | `inbound_hooks` | connection_id, hook_id, scheme, status | `signing_secret` |
+| Browsers | `browser_hosts` | name, status (active/paused/removed), events_stored (the last of the host's events that is in the audit log), connection (the number of its newest one) | — |
+| | `browser_profiles` | connection_id, allowed hosts, max_file_bytes; the wanted state with its number, the session whose turn it is, and until when its lease can run ([38](38-browser-sessions.md#wanted-state)) | — |
+| | `browser_sessions` | connection_id, family_id, work_session_id, approval_id, purpose, start_url (never logged), length, state, end_reason, when it was queued, had its turn and was first used, how long people had control | — |
 | Catalog | `op_candidates`, `data_ops` | connection_id, definition (jsonb), definition_hash, classification, status | — |
 | | `mcp_servers`, `mcp_tools` | connection_id, image digest, tool, definition_hash, class, status | — |
 | Policy | `policy_versions` | version, hash, document (jsonb), author, signed_bundle_id, created_at | — |

@@ -409,7 +409,9 @@ func (h *Hub) Pick(ctx context.Context, wsp core.WorkspaceID, con core.Connectio
 		if len(rows) != 1 {
 			return kelso.New(problem.NotFound, "connection")
 		}
-		row = rows[0]
+		if row = rows[0]; row.BrokerGroupID == nil {
+			return kelso.New(problem.NotFound, "a broker for a browser profile")
+		}
 		return nil
 	}); err != nil {
 		return "", err
@@ -424,7 +426,7 @@ func (h *Hub) Pick(ctx context.Context, wsp core.WorkspaceID, con core.Connectio
 	}
 	var best *session
 	for _, s := range h.sessions {
-		if s.wsp != wsp || s.group != row.BrokerGroupID {
+		if s.wsp != wsp || s.group != *row.BrokerGroupID {
 			continue
 		}
 		if best == nil || s.inflight() < best.inflight() || (s.inflight() == best.inflight() && s.brk < best.brk) {

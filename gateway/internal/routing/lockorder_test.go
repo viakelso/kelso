@@ -95,7 +95,7 @@ func TestAReportLocksItsBrokerFirst(t *testing.T) {
 		_, err := q.BrokerGetForUpdate(ctx, string(w.wsp), string(w.brk))
 		return err
 	}, func(ctx context.Context, q *store.Queries) error {
-		_, err := q.ConnectionMoveWithBroker(ctx, w.group, time.Now(), string(w.wsp), string(w.brk))
+		_, err := q.ConnectionMoveWithBroker(ctx, &w.group, time.Now(), string(w.wsp), string(w.brk))
 		return err
 	})
 }
@@ -118,7 +118,7 @@ func TestAMoveLocksConnectionsByID(t *testing.T) {
 		}
 		go func() {
 			moved <- w.world.st.WithWorkspace(ctx, w.wsp, func(q *store.Queries) error {
-				_, err := q.ConnectionMoveWithBroker(ctx, w.group, time.Now(), string(w.wsp), string(w.brk))
+				_, err := q.ConnectionMoveWithBroker(ctx, &w.group, time.Now(), string(w.wsp), string(w.brk))
 				return err
 			})
 		}()
@@ -226,7 +226,7 @@ func TestAReportLocksItsGroupBeforeConnections(t *testing.T) {
 		_, err := q.BrokerGroupGetForUpdate(ctx, string(w.wsp), w.group)
 		return err
 	}, func(ctx context.Context, q *store.Queries) error {
-		_, err := q.ConnectionMoveWithBroker(ctx, w.group, time.Now(), string(w.wsp), string(w.brk))
+		_, err := q.ConnectionMoveWithBroker(ctx, &w.group, time.Now(), string(w.wsp), string(w.brk))
 		return err
 	})
 }
@@ -263,7 +263,7 @@ func addition(t *testing.T, labels ...string) (*brokerv1.StateReport, []string) 
 // takes has another broker add a connection with this label.
 func (w *recordWorld) takes(ctx context.Context, q *store.Queries, brk, label string) error {
 	_, err := q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: ids.New(ids.PrefixConnection),
-		Label: label, Connector: "github", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: w.group, BrokerID: &brk,
+		Label: label, Connector: "github", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: &w.group, BrokerID: &brk,
 		Config: []byte(`{}`), Status: "pending", Health: "unknown", Origin: "local", Now: time.Now()})
 	return err
 }

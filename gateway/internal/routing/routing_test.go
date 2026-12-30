@@ -88,7 +88,7 @@ func TestConnectionsReadTheStore(t *testing.T) {
 			{con, "gh", "active", `{"org":"acme","n":3}`}, {ids.New(ids.PrefixConnection), "gone", "removed", `{}`},
 		} {
 			if _, err := q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: c.id, Label: c.label,
-				Connector: "github", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: w.group, Config: json.RawMessage(c.config),
+				Connector: "github", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: &w.group, Config: json.RawMessage(c.config),
 				Status: c.status, Health: "ok", Origin: "tunnel", Now: now}); err != nil {
 				return err
 			}
@@ -501,7 +501,7 @@ func TestReportedRecordCarriesConfig(t *testing.T) {
 	brk := w.broker()
 	w.q(func(q *store.Queries) error {
 		_, err := q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: con, Label: "mail",
-			Connector: "google", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: w.group,
+			Connector: "google", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: &w.group,
 			Config: json.RawMessage(`{"max_items":"100"}`), Status: "active", Health: "ok", Origin: "tunnel", Now: time.Now()})
 		return err
 	})
@@ -557,7 +557,7 @@ func TestAppliedKeepsWhatTheBrokerHolds(t *testing.T) {
 			}
 			w.q(func(q *store.Queries) error {
 				if _, err := q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: con, Label: "mail",
-					Connector: "google", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: w.group, Config: json.RawMessage(`{}`),
+					Connector: "google", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: &w.group, Config: json.RawMessage(`{}`),
 					Status: "active", Health: "ok", Origin: "tunnel", Now: now}); err != nil {
 					return err
 				}

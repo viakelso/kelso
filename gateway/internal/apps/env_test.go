@@ -136,7 +136,7 @@ func (e *env) connectionOf(connector, label, scope string, owner ids.UserID) cor
 			own = &s
 		}
 		_, err = q.ConnectionInsert(e.ctx, store.ConnectionInsertParams{WorkspaceID: string(e.wsp), ID: id, Label: label,
-			Connector: connector, ConnectorMajor: 1, Scope: scope, OwnerUserID: own, BrokerGroupID: g.ID,
+			Connector: connector, ConnectorMajor: 1, Scope: scope, OwnerUserID: own, BrokerGroupID: &g.ID,
 			Config: json.RawMessage(`{}`), Status: "active", Health: "ok", Origin: "tunnel", Now: e.clock.Now()})
 		return err
 	})

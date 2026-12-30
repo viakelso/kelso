@@ -349,6 +349,49 @@ type BrokerSession struct {
 	DisconnectedAt  *time.Time
 }
 
+type BrowserHost struct {
+	WorkspaceID  string
+	ID           string
+	Name         string
+	Status       string
+	EventsStored int64
+	Connection   int64
+	CreatedAt    time.Time
+}
+
+type BrowserProfile struct {
+	WorkspaceID  string
+	ConnectionID string
+	Hosts        []string
+	MaxFileBytes int64
+	Number       int64
+	Want         json.RawMessage
+	SessionID    *string
+	LeaseEnd     *time.Time
+}
+
+type BrowserSession struct {
+	WorkspaceID   string
+	ID            string
+	ConnectionID  string
+	Place         int64
+	FamilyID      string
+	WorkSessionID string
+	ApprovalID    *string
+	Purpose       string
+	StartUrl      string
+	LengthS       int32
+	State         string
+	EndReason     *string
+	CreatedAt     time.Time
+	QueuedAt      *time.Time
+	TurnAt        *time.Time
+	ActiveAt      *time.Time
+	PersonSince   *time.Time
+	PersonMs      int64
+	EndedAt       *time.Time
+}
+
 type ChangeSet struct {
 	WorkspaceID  string
 	ID           string
@@ -439,7 +482,7 @@ type Connection struct {
 	ConnectorVersion string
 	Scope            string
 	OwnerUserID      *string
-	BrokerGroupID    string
+	BrokerGroupID    *string
 	Config           json.RawMessage
 	Fence            json.RawMessage
 	Env              *string
@@ -475,6 +518,7 @@ type Connection struct {
 	Stops            int64
 	StopsConfirmed   int64
 	StopsNoted       int64
+	BrowserHostID    *string
 }
 
 type ConnectionActivity struct {

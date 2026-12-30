@@ -40,6 +40,7 @@ gateway-2 ./gateway/internal/view
 
 gateway-3 ./gateway/internal/admin
 gateway-3 ./gateway/internal/confirm
+gateway-3 ./gateway/internal/browsers
 gateway-3 ./gateway/internal/audit
 gateway-3 ./gateway/internal/apps
 gateway-3 ./gateway/internal/tokens/...

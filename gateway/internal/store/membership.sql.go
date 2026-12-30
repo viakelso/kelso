@@ -219,7 +219,7 @@ func (q *Queries) MemberListConnectionMembers(ctx context.Context, workspaceID s
 }
 
 const memberPersonalConnections = `-- name: MemberPersonalConnections :many
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, record_ahead, stops, stops_confirmed, stops_noted FROM connections
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, record_ahead, stops, stops_confirmed, stops_noted, browser_host_id FROM connections
 WHERE workspace_id = $1 AND scope = 'personal' AND owner_user_id = $2::text AND status <> 'removed'
 ORDER BY id
 `
@@ -280,6 +280,7 @@ func (q *Queries) MemberPersonalConnections(ctx context.Context, workspaceID str
 			&i.Stops,
 			&i.StopsConfirmed,
 			&i.StopsNoted,
+			&i.BrowserHostID,
 		); err != nil {
 			return nil, err
 		}
