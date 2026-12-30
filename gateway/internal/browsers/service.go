@@ -54,6 +54,7 @@ const (
 	EventAgentDisconnected = "browser.agent_disconnected"
 	EventFileMoved         = "browser.file_moved"
 	EventViewerGone        = "browser.viewer_gone"
+	EventUnknown           = "browser.unknown_event"
 )
 
 // Config wires a Service.

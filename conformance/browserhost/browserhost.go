@@ -69,7 +69,7 @@ type Host interface {
 	// Accepts reports whether an agent with this token may use the profile's browser now.
 	Accepts(profile, token string) bool
 	Watching(viewer string) bool
-	// MoveFile makes an event.
+	// MoveFile makes an event, of the session whose browser runs.
 	MoveFile(profile string)
 	// Restart is a crash: everything that isn't on disk is lost, browsers and the connection to the gateway too, also a
 	// connection that is still being made. Then it connects again.
@@ -107,6 +107,7 @@ const (
 	givesEarlierToken    = "gateway hands out a token for an earlier number"
 	confirmsRefused      = "gateway confirms an event it refused"
 	refusesGap           = "gateway refuses events after a gap"
+	refusesLostSession   = "gateway refuses an event of a session it has lost"
 )
 
 // Run plays every case. Replace one side of Fakes by the real one.

@@ -217,6 +217,8 @@ func (g *FakeGateway) store(list []*v1.Event) (last uint64) {
 		case n <= last:
 		case g.wrong == refusesGap && n > last+1:
 			return last
+		case g.wrong == refusesLostSession && e.GetSessionId() != "" && g.sessions[e.GetSessionId()] == nil:
+			return last
 		case g.profiles[e.GetProfileId()] == nil:
 			if g.wrong != confirmsRefused {
 				return last

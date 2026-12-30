@@ -52,6 +52,7 @@ var cases = []struct {
 	{name: "events are stored once", run: eventsStoredOnce},
 	{name: "a refused event isn't confirmed", run: refusedEventNotConfirmed},
 	{name: "a restored gateway has lost events", run: restoredWithoutEvents},
+	{name: "a restored gateway has lost a session with an event", run: restoredWithoutTheSession},
 	{name: "a viewer ends alone", run: viewerEndsAlone, viewers: true},
 }
 
@@ -697,6 +698,24 @@ func restoredWithoutEvents(w *world) {
 	restore()
 	w.host.MoveFile(w.p)
 	w.until("the third is stored", func() bool { return slices.Contains(w.gw.Stored(), 3) })
+}
+
+// The host repeats an event until it is confirmed, with every later one behind it. So the gateway has to take one about a
+// session that it has forgotten.
+func restoredWithoutTheSession(w *world) {
+	restore := w.gw.Backup()
+	w.open(w.p)
+	w.link.toGateway.stop()
+	w.host.MoveFile(w.p)
+	w.link.toGateway.lose()
+	restore()
+	w.until("the event of the lost session is stored", func() bool { return slices.Contains(w.gw.Stored(), 1) })
+	w.until("its browser is gone", func() bool { return w.host.Running(w.p) == "" })
+	w.open(w.p)
+	w.heard()
+	if got := w.gw.Stored(); !slices.Equal(got, []uint64{1, 2}) {
+		w.Errorf("stored %v", got)
+	}
 }
 
 func viewerEndsAlone(w *world) {

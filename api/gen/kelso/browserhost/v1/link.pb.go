@@ -1410,7 +1410,10 @@ func (x *Events) GetEvents() []*Event {
 }
 
 // EventsStored: every event up to this one is stored, together with its audit entry, or was before the gateway was
-// restored from a backup. So the gateway takes events after a gap, and stops at one that it refuses.
+// restored from a backup. So the gateway takes events after a gap, and stops at one that it refuses: about another host's
+// profile, a session of another profile, or with an id that isn't kelso's. The host would repeat a refused one for ever, so
+// the gateway stores one about a session or profile that it doesn't know, or of a kind that it doesn't know, with a note.
+// It changes nothing else.
 type EventsStored struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Sequence      uint64                 `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`

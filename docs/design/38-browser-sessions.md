@@ -1,6 +1,6 @@
 # 38. Browser sessions
 
-> **State:** proposed ([ADR-0062](../adr/0062-browser-sessions.md)). In progress: the relay, the egress proxy and the gateway's part of [opening](#opening), [leases](#leases) and [the wanted state](#wanted-state) exist, and nothing uses them yet: no browser host can enrol, nobody can watch, and access that ends reaches a session at its next renewal, not yet at once.
+> **State:** proposed ([ADR-0062](../adr/0062-browser-sessions.md)). In progress: the relay, the egress proxy and the gateway's part of [opening](#opening), [leases](#leases) and [the wanted state](#wanted-state) exist, and nothing uses them yet: no browser host can enrol, nobody can watch, and access that ends reaches a session at its next renewal, not yet at once. Nothing runs the sweep yet, so a lease that runs out and a session that waits too long are noticed only when the host speaks, and an approval that ended when the agent asks. A second connection of a host replaces the first but isn't in the audit log yet.
 
 An agent works in a real browser that is already signed in, for the services that have no usable API. The browser and
 its profile live on a machine you run. The agent drives it with the tools it already has (Playwright, Puppeteer,
@@ -45,6 +45,8 @@ So kelso prefers a connector wherever one exists, and a browser is for the rest.
 - **Opening a profile raises the agent's work session to taint `base`,** because it will read pages kelso never sees.
   With the [protection against steering](30-agent-permissions.md#protection-against-steering) on, later writes through
   connectors then ask. That setting is off by default, and this design doesn't change it.
+  A rule against opening from a tainted work session keeps out agents that were tainted before. For a session
+  that is open already, `base` no longer counts, or the rule would end what it has just let in; `high` still ends it.
 - **One profile per purpose,** with accounts made for the agent and no more rights than the work needs.
 
 ## Parts
@@ -92,8 +94,8 @@ after the approval is one database transaction in the gateway that puts the sess
 the taint. The browser host learns of it afterwards. So there is no new way to run an operation.
 
 The session exists from the request on, as `asked`: its approval names it, and what runs is only what was approved. It
-isn't in the queue, and it is forgotten when nobody can approve it any more. At most 20 sessions wait for one profile,
-and at most 5 of them are one person's, with all their agents together.
+isn't in the queue, and it ends when its approval is denied, expires, is cancelled or fails. At most 20 sessions wait for
+one profile, and at most 5 of them are one person's, with all their agents together.
 
 It needs a work session. The browser shows the agent pages that kelso never sees, and the work session is where that taint
 is kept, so a token without one is refused.
@@ -272,8 +274,8 @@ The host brings the profile there and answers with the number it has reached.
 
 - Requests carry a rising number on each connection, and the host ignores a repeated one. Otherwise it would replace the
   token the agent was just given.
-- Every answer names the request it belongs to. The gateway refuses an answer or event it didn't ask for or that names a
-  profile, session or viewer of another host.
+- Every answer names the request it belongs to. The gateway refuses an answer it didn't ask for, and an answer or event
+  that names another host's profile or another profile's session.
 - A new connection of a host replaces the older one, and answers from the older one no longer count.
 - Each connection of a host gets a number in the database, higher than the one before. A gateway checks it in the
   transaction in which it acts on what the host says, so an older connection counts for nothing, also when the newer one is
@@ -282,7 +284,10 @@ The host brings the profile there and answers with the number it has reached.
   it, and whatever loses the host's state ends the connection.
 - An event is on the host's disk before the host reports success to the agent. It is sent until the gateway confirms
   it. The gateway stores it together with its audit entry and drops duplicates. A gap in the numbers is accepted and
-  noted in the entry: a gateway restored from a backup has confirmed events that it no longer has.
+  noted in the entry: a gateway restored from a backup has confirmed events that it no longer has. It has lost the sessions
+  opened since the backup too. The host repeats an event until it is confirmed, with every later one behind it, so an
+  event about a session or profile that doesn't exist, or of a kind only a newer host knows, is stored with a note and
+  changes nothing else.
 - The host has limits of its own that the gateway can't raise: private addresses, sessions at once, memory, file size.
 
 ### Enrolment

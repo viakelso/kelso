@@ -32,6 +32,7 @@ func TestWrongFakes(t *testing.T) {
 		{givesEarlierToken, "a token from before a person had control"},
 		{confirmsRefused, "a refused event isn't confirmed"},
 		{refusesGap, "a restored gateway has lost events"},
+		{refusesLostSession, "a restored gateway has lost a session with an event"},
 	} {
 		t.Run(c.rule+", "+c.inCase, func(t *testing.T) {
 			t.Parallel()

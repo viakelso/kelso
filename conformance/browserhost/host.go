@@ -367,6 +367,9 @@ func (h *FakeHost) MoveFile(profile string) {
 	h.sequence++
 	e := &v1.Event{Sequence: h.sequence, Time: timestamppb.New(h.clock.Now()), ProfileId: profile,
 		Event: &v1.Event_FileMoved{FileMoved: &v1.FileMoved{Direction: v1.FileMoved_DIRECTION_UPLOAD, Size: 1}}}
+	if b := h.browsers[profile]; b != nil {
+		e.SessionId = b.session
+	}
 	h.events = append(h.events, e)
 	h.say(&v1.HostFrame{Frame: &v1.HostFrame_Events{Events: &v1.Events{Events: []*v1.Event{e}}}})
 }

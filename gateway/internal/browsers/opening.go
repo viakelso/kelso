@@ -210,7 +210,7 @@ func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) 
 	if who.Session != p.Session {
 		return Opened{}, kelso.New(problem.Unauthenticated, "work session")
 	}
-	dec, err := s.decide(ctx, who, d)
+	dec, err := s.decide(ctx, who, d, false)
 	if err != nil {
 		return Opened{}, asKelso(err)
 	}
@@ -239,6 +239,12 @@ func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) 
 		}
 		if err != nil {
 			return Opened{}, asKelso(err)
+		}
+		// Without it, nothing would tell the session that its approval has ended.
+		if err := s.tx(ctx, func(q *store.Queries) error {
+			return q.BrowserSessionAsked(ctx, string(a.ID), b.WorkspaceID, a.Bind["session"])
+		}); err != nil {
+			return Opened{}, err
 		}
 		return Opened{Session: a.Bind["session"], Approval: &a}, nil
 	default:
@@ -370,7 +376,15 @@ func (s *Service) of(ctx context.Context, p core.Principal, id string, fn func(p
 
 // Get is the state of a session.
 func (s *Service) Get(ctx context.Context, p core.Principal, id string) (out Session, err error) {
-	err = s.of(ctx, p, id, func(_ *profile, b *store.BrowserSession) error {
+	err = s.of(ctx, p, id, func(p *profile, b *store.BrowserSession) error {
+		if b.State == stateAsked {
+			if err := p.q.BrowserSessionsNotApproved(p.ctx, p.now, b.WorkspaceID, &b.ID); err != nil {
+				return err
+			}
+			if b, err = p.session(id); err != nil {
+				return err
+			}
+		}
 		out = Session{ID: b.ID, State: b.State, EndReason: deref(b.EndReason)}
 		return nil
 	})

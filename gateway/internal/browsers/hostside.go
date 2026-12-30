@@ -10,6 +10,7 @@ import (
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
@@ -272,17 +273,43 @@ func (s *Service) events(ctx context.Context, f from, list []*v1.Event) (last ui
 	return last, err
 }
 
-// event stores one event. It refuses one about a profile or a session that isn't this host's.
-func (s *Service) event(ctx context.Context, q *store.Queries, host string, e *v1.Event, missed int64) (ok bool, err error) {
-	cons, err := q.BrowserProfileConnection(ctx, string(s.cfg.Workspace), e.GetProfileId())
-	if err != nil || len(cons) != 1 || cons[0].Connection.ID != e.GetProfileId() || deref(cons[0].Connection.BrowserHostID) != host {
-		return false, err
+// knows looks up what an event is about. It refuses another host's profile, another profile's session, and an id that isn't
+// kelso's, which could carry anything into the log. One that doesn't exist is unknown, not refused: a gateway restored
+// from a backup has lost what came after it, and the host would repeat the event for ever, with every later one behind it.
+func (s *Service) knows(ctx context.Context, q *store.Queries, host string, e *v1.Event) (unknown string, ok bool, err error) {
+	con, id := e.GetProfileId(), e.GetSessionId()
+	if ids.Check(ids.PrefixConnection, con) != nil || id != "" && ids.Check(ids.PrefixBrowserSession, id) != nil {
+		return "", false, nil
 	}
-	if e.GetSessionId() != "" {
-		rows, err := q.BrowserSessionGet(ctx, string(s.cfg.Workspace), e.GetSessionId())
-		if err != nil || len(rows) != 1 || rows[0].ConnectionID != e.GetProfileId() {
-			return false, err
-		}
+	cons, err := q.BrowserProfileConnection(ctx, string(s.cfg.Workspace), con)
+	switch {
+	case err != nil:
+		return "", false, err
+	case len(cons) == 0:
+		unknown = "profile"
+	case deref(cons[0].Connection.BrowserHostID) != host:
+		return "", false, nil
+	}
+	if id == "" {
+		return unknown, true, nil
+	}
+	rows, err := q.BrowserSessionGet(ctx, string(s.cfg.Workspace), id)
+	switch {
+	case err != nil:
+		return "", false, err
+	case len(rows) > 0 && rows[0].ConnectionID != con:
+		return "", false, nil
+	case len(rows) == 0 && unknown == "":
+		unknown = "session"
+	}
+	return unknown, true, nil
+}
+
+// event stores one event, unless it refuses it.
+func (s *Service) event(ctx context.Context, q *store.Queries, host string, e *v1.Event, missed int64) (ok bool, err error) {
+	unknown, ok, err := s.knows(ctx, q, host, e)
+	if err != nil || !ok {
+		return false, err
 	}
 	f := map[string]any{"host": host, "connection": e.GetProfileId(), "sequence": e.GetSequence()}
 	if e.GetSessionId() != "" {
@@ -298,6 +325,9 @@ func (s *Service) event(ctx context.Context, q *store.Queries, host string, e *v
 	switch x := e.GetEvent().(type) {
 	case *v1.Event_AgentConnected:
 		name = EventAgentConnected
+		if unknown != "" {
+			break
+		}
 		if err := s.changeIn(ctx, q, e.GetProfileId(), func(p *profile) error {
 			if p.cur == nil || p.cur.ID != e.GetSessionId() || p.cur.ActiveAt != nil {
 				return nil
@@ -324,8 +354,11 @@ func (s *Service) event(ctx context.Context, q *store.Queries, host string, e *v
 		}
 	case *v1.Event_ViewerGone:
 		name = EventViewerGone
-	default:
-		return false, nil
+	default: // a newer host's
+		name, unknown = EventUnknown, "event"
+	}
+	if unknown != "" {
+		f["unknown"] = unknown
 	}
 	return true, s.audit(ctx, q, core.AuditConfig, name, f)
 }
@@ -346,6 +379,9 @@ func (s *Service) Sweep(ctx context.Context) error {
 	var due []string
 	now := s.now()
 	if err := s.tx(ctx, func(q *store.Queries) (err error) {
+		if err = q.BrowserSessionsNotApproved(ctx, now, string(s.cfg.Workspace), nil); err != nil {
+			return err
+		}
 		if err = q.BrowserSessionsForgetAsked(ctx, string(s.cfg.Workspace), now.Add(-askedFor)); err != nil {
 			return err
 		}

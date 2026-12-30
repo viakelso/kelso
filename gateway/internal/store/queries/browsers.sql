@@ -77,6 +77,19 @@ WHERE s.workspace_id = @workspace_id AND s.connection_id = @connection_id AND s.
 UPDATE browser_sessions SET state = 'waiting', queued_at = @now::timestamptz, approval_id = sqlc.narg(approval_id)
 WHERE workspace_id = @workspace_id AND id = @id AND state = 'asked';
 
+-- name: BrowserSessionAsked :exec
+-- The approval that a session waits for.
+UPDATE browser_sessions SET approval_id = @approval_id::text
+WHERE workspace_id = @workspace_id AND id = @id AND state = 'asked' AND approval_id IS NULL;
+
+-- name: BrowserSessionsNotApproved :exec
+-- Ends the sessions whose approval has ended without opening them, or only the one with this id.
+UPDATE browser_sessions s SET state = 'ended', end_reason = 'approval_' || a.status, ended_at = @now::timestamptz
+FROM approvals a
+WHERE s.workspace_id = @workspace_id AND s.state = 'asked' AND (sqlc.narg(id)::text IS NULL OR s.id = sqlc.narg(id))
+  AND a.workspace_id = s.workspace_id AND a.id = s.approval_id
+  AND a.status IN ('denied', 'expired', 'cancelled', 'failed', 'unknown');
+
 -- name: BrowserSessionSet :exec
 UPDATE browser_sessions SET state = @state, turn_at = sqlc.narg(turn_at), active_at = sqlc.narg(active_at),
                             person_since = sqlc.narg(person_since), person_ms = @person_ms
