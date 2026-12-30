@@ -106,6 +106,12 @@ func newWorld(t *testing.T, opts ...option) *world {
 // newWorldManifests is newWorld with the broker's manifests ms (state.EmbeddedManifests: the first-party ones).
 func newWorldManifests(t *testing.T, ms *state.Manifests, opts ...option) *world {
 	t.Helper()
+	return newWorldClock(t, ms, nil, opts...)
+}
+
+// newWorldClock is newWorldManifests with the OAuth manager's clock now (nil: the real one).
+func newWorldClock(t *testing.T, ms *state.Manifests, now func() time.Time, opts ...option) *world {
+	t.Helper()
 	ctx := context.Background()
 	env := fakes.Start(t)
 	dir := t.TempDir()
@@ -141,7 +147,7 @@ func newWorldManifests(t *testing.T, ms *state.Manifests, opts ...option) *world
 		t.Fatal(err)
 	}
 	om, err := oauth.New(oauth.Config{State: s, BrokerID: brk, RedirectURI: redirectURI, HTTP: outbound.Client(cfg),
-		UserAgent: cfg.UserAgent})
+		UserAgent: cfg.UserAgent, Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}

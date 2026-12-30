@@ -268,7 +268,7 @@ func (m *Manager) clientRequest(ctx context.Context, rec brokerlocal.ConnectionR
 		form.Set("client_id", cl.ID)
 		o.ClientAuth = "none"
 	}
-	return m.postToken(ctx, t, o, app{id: cl.ID, secret: cl.Secret}, form, who)
+	return m.postToken(ctx, t, o, nil, app{id: cl.ID, secret: cl.Secret}, form, who)
 }
 
 // discover reads the MCP server's protected resource metadata and its authorization server's metadata. appClient

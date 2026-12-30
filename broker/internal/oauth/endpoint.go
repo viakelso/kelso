@@ -29,7 +29,7 @@ var (
 	// request is pointless.
 	ErrRefused = errors.New("oauth: the authorization server refused")
 	// ErrTransport: the request may or may not have reached the server, or its answer was lost or malformed. A
-	// single-use refresh token may be spent; it is not retried.
+	// single-use refresh token may be spent or still good; Refresh tries it again, at most once per wait.
 	ErrTransport = errors.New("oauth: token request failed")
 	// ErrFence: the token URL is not inside the connection's "oauth" fence; nothing was sent.
 	ErrFence = errors.New("oauth: token url outside the connection's oauth fence")
@@ -83,32 +83,39 @@ type app struct {
 	secret []byte
 }
 
-// tokenRequest posts a form to the variant's token URL after checking it against the record's "oauth" fence, and
-// decodes the answer. The client secret goes in the body or a Basic header as the manifest says.
-func (m *Manager) tokenRequest(ctx context.Context, rec brokerlocal.ConnectionRecord, o *manifest.OAuth, a app, form url.Values) (issued, error) {
+// tokenRequest posts a token request to the variant's token URL after checking it against the record's "oauth" fence,
+// and decodes the answer. The client secret goes in the body or a Basic header as the manifest says; h holds the
+// manifest's fixed headers, which the token endpoint gets as every request of the connector does.
+func (m *Manager) tokenRequest(ctx context.Context, rec brokerlocal.ConnectionRecord, o *manifest.OAuth, h *manifest.Headers, a app, form url.Values) (issued, error) {
 	t, err := netguard.ParseURL(o.TokenURL)
 	if err != nil || !brokerlocal.InFence(rec.Fence[brokerlocal.SlotOAuth], t) {
 		return issued{}, ErrFence
 	}
-	return m.postToken(ctx, t, o, a, form, identity{})
+	return m.postToken(ctx, t, o, h, a, form, identity{})
 }
 
 // postToken posts a token request to t, whose fence the caller checked. ClientAuth "none" (a public client, whose
 // client_id the form already holds) sends no secret.
-func (m *Manager) postToken(ctx context.Context, t netguard.Target, o *manifest.OAuth, a app, form url.Values, who identity) (issued, error) {
+func (m *Manager) postToken(ctx context.Context, t netguard.Target, o *manifest.OAuth, h *manifest.Headers, a app, form url.Values, who identity) (issued, error) {
 	switch o.ClientAuth {
 	case "basic", "none":
 	default: // "post"
 		form.Set("client_id", a.id)
 		form.Set("client_secret", string(a.secret))
 	}
-	body := form.Encode()
+	body, contentType, err := tokenBody(o, form)
+	if err != nil {
+		return issued{}, ErrTransport
+	}
 	defer clearString(&body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.String(), strings.NewReader(body))
 	if err != nil {
 		return issued{}, ErrTransport
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, f := range manifest.FixedHeaderList(h) {
+		req.Header.Set(f[0], f[1])
+	}
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", m.c.UserAgent)
 	if o.ClientAuth == "basic" {
@@ -157,6 +164,23 @@ func (m *Manager) postToken(ctx context.Context, t netguard.Target, o *manifest.
 		}
 	}
 	return out, nil
+}
+
+// tokenBody encodes a token request's parameters as the variant's token_body says, and names the content type.
+func tokenBody(o *manifest.OAuth, form url.Values) (body, contentType string, err error) {
+	if o.TokenBody != manifest.TokenBodyJSON {
+		return form.Encode(), "application/x-www-form-urlencoded", nil
+	}
+	obj := make(map[string]string, len(form))
+	for k := range form {
+		obj[k] = form.Get(k)
+	}
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return "", "", err
+	}
+	defer clear(b)
+	return string(b), "application/json", nil
 }
 
 // expiresIn reads expires_in as a JSON number or a numeric string, 1 s to 10 years.

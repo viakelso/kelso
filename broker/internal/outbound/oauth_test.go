@@ -368,8 +368,11 @@ func TestOAuthPersonalBinding(t *testing.T) {
 }
 
 // refreshWorld connects a GitHub connection by OAuth whose first access token expires within the refresh skew.
-func refreshWorld(t *testing.T) (*world, string) {
-	w := newWorld(t)
+func refreshWorld(t *testing.T) (*world, string) { return refreshWorldClock(t, nil) }
+
+// refreshWorldClock is refreshWorld with the OAuth manager's clock now (nil: the real one).
+func refreshWorldClock(t *testing.T, now func() time.Time) (*world, string) {
+	w := newWorldClock(t, manifests(t), now)
 	con := w.connection("github", false)
 	w.app(con, fakes.GitHubClient)
 	w.env.OAuth.AccessTTL = 30 * time.Second
@@ -524,6 +527,119 @@ func TestRefreshRefusedAndLost(t *testing.T) {
 		t.Fatal("stored credential changed after a lost answer")
 	}
 	// The next call tries again (the answer was lost, not refused) and succeeds.
+	expect(t, w.get(con), brokerv1.ExecResult_OK, "")
+}
+
+// The answer to a renewal is lost after the service spent the refresh token. Whether it did can't be known, so the next
+// call tries the same token again; the service refuses it, and from then on the connection asks for a new sign-in
+// (oauth_refresh_rejected, which its health shows as sign_in_expired) without posting it a third time.
+func TestRefreshAnswerLostAfterRotation(t *testing.T) {
+	w, con := refreshWorld(t)
+	before, _ := stored(t, w, con)
+	n0, issued := len(w.env.Requests(fakes.HostOAuth)), w.env.OAuth.Issued()
+	w.env.Inject(fakes.HostOAuth, fakes.Fault{LoseAnswer: true})
+	expect(t, w.get(con), brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError)
+	if w.env.OAuth.Issued() != issued+1 {
+		t.Fatal("the fake did not rotate the token")
+	}
+	for range 3 {
+		expect(t, w.get(con), brokerv1.ExecResult_REFUSED, grant.RefusalOAuthRefreshRejected)
+	}
+	if _, err := w.state.Check(w.ctx, con, brokerlocal.SlotDefault); state.Code(err) != grant.RefusalOAuthRefreshRejected {
+		t.Fatalf("check: %v", err)
+	}
+	if n := len(w.env.Requests(fakes.HostOAuth)) - n0; n != 2 {
+		t.Fatalf("%d renewals, want the lost one and one retry", n)
+	}
+	if after, _ := stored(t, w, con); after.Version != before.Version {
+		t.Fatal("the stored credential changed")
+	}
+	w.connectOAuth(con)
+	expect(t, w.get(con), brokerv1.ExecResult_OK, "")
+}
+
+// A slot that was emptied and signed in again starts at version 1 again: the refusal of the old sign-in, remembered for
+// version 1, must not be held against the new one.
+func TestRefreshRefusalEndsWithItsCredential(t *testing.T) {
+	w, con := refreshWorld(t)
+	before, _ := stored(t, w, con)
+	w.env.Inject(fakes.HostOAuth, fakes.Fault{Status: http.StatusBadRequest, Body: `{"error":"invalid_grant"}`})
+	expect(t, w.get(con), brokerv1.ExecResult_REFUSED, grant.RefusalOAuthRefreshRejected)
+	if err := w.state.LocalDeleteCredential(w.ctx, con, brokerlocal.SlotDefault); err != nil {
+		t.Fatal(err)
+	}
+	w.env.OAuth.AccessTTL = 30 * time.Second // the new sign-in needs a renewal at once too
+	w.connectOAuth(con)
+	if after, _ := stored(t, w, con); after.Version != before.Version {
+		t.Fatalf("the new sign-in has version %d, want %d again", after.Version, before.Version)
+	}
+	expect(t, w.get(con), brokerv1.ExecResult_OK, "")
+}
+
+// While a renewal is under way the slot is emptied and given another credential, which starts at version 1 again. The
+// renewed tokens of the old sign-in must not replace it, though the version is the one the renewal read.
+func TestRenewalKeepsANewCredential(t *testing.T) {
+	w, con := refreshWorld(t)
+	w.env.OAuth.OnIssue = func() {
+		w.env.OAuth.OnIssue = nil
+		if err := w.state.LocalDeleteCredential(w.ctx, con, brokerlocal.SlotDefault); err != nil {
+			t.Error(err)
+		}
+		if _, err := w.state.LocalSetCredential(w.ctx, state.Commit{Connection: con, Slot: brokerlocal.SlotDefault,
+			Kind: store.KindToken, Secret: []byte(fakes.GitHubToken)}); err != nil {
+			t.Error(err)
+		}
+	}
+	w.get(con)
+	c, err := w.st.Credential(w.ctx, con, brokerlocal.SlotDefault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Version != 1 || c.Kind != store.KindToken || string(c.Secret) != fakes.GitHubToken {
+		t.Fatalf("the slot holds a %s credential of version %d, want the new token", c.Kind, c.Version)
+	}
+}
+
+// While the token endpoint can't be reached, calls don't each post the refresh token: the first retry is at once, later
+// ones wait longer each time, never in parallel, and the renewal works once the endpoint answers and the wait is over.
+func TestRefreshRetriesAreLimited(t *testing.T) {
+	now := time.Now()
+	var mu sync.Mutex
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	advance := func(d time.Duration) { mu.Lock(); defer mu.Unlock(); now = now.Add(d) }
+	w, con := refreshWorldClock(t, clock)
+	n0 := len(w.env.Requests(fakes.HostOAuth))
+	posts := func() int { return len(w.env.Requests(fakes.HostOAuth)) - n0 }
+	for range 20 {
+		w.env.Inject(fakes.HostOAuth, fakes.Fault{Drop: true})
+	}
+	burst := func() {
+		var wg sync.WaitGroup
+		for range 5 {
+			wg.Go(func() {
+				if r := w.get(con); r.Frame.GetRefusal() != grant.RefusalUpstreamError {
+					t.Errorf("%s %s", r.Frame.GetStatus(), r.Frame.GetRefusal())
+				}
+			})
+		}
+		wg.Wait()
+	}
+	burst()
+	if n := posts(); n != 2 {
+		t.Fatalf("5 calls at once posted the refresh token %d times, want the first try and one retry", n)
+	}
+	advance(oauth.RetryMin)
+	burst()
+	if n := posts(); n != 3 {
+		t.Fatalf("after the first wait: %d posts, want 3", n)
+	}
+	advance(oauth.RetryMin) // the second wait is twice as long
+	burst()
+	if n := posts(); n != 3 {
+		t.Fatalf("inside the second wait: %d posts, want 3", n)
+	}
+	w.env.ClearFaults(fakes.HostOAuth)
+	advance(oauth.RetryMax)
 	expect(t, w.get(con), brokerv1.ExecResult_OK, "")
 }
 

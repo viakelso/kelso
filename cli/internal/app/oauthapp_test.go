@@ -134,8 +134,8 @@ func TestOAuthAppSetupVariants(t *testing.T) {
 	if r := h.run("oauth-app", "setup", "slack", "--variant", "token"); r.code != 2 || !strings.Contains(r.err, "oauth_app, oauth_user_read, oauth_user") {
 		t.Errorf("a token variant: %d %s", r.code, r.err)
 	}
-	if r := h.run("oauth-app", "setup", "notion"); r.code != 2 || !strings.Contains(r.err, "no OAuth sign-in") {
-		t.Errorf("notion: %d %s", r.code, r.err)
+	if r := h.run("oauth-app", "setup", "telegram"); r.code != 2 || !strings.Contains(r.err, "no OAuth sign-in") {
+		t.Errorf("telegram: %d %s", r.code, r.err)
 	}
 	if r := h.run("oauth-app", "setup", "nosuch"); r.code != 2 {
 		t.Errorf("unknown connector: %d %s", r.code, r.err)

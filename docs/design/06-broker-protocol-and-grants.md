@@ -945,8 +945,9 @@ setup guide (api/manifests/<id>/setup.yaml; the gateway adds each step's `phase`
    several (Slack's bot and user tokens), which runs the whole round trip: the authorize page, the callback, the code
    exchange with the secret and the verifier, the identity probe.
 
-A connector without an OAuth variant (Notion, whose manifest has a token only) has no wizard: adding one is a new
-auth variant, so a new major. GitHub's is an OAuth App; a GitHub App (installation tokens) would also be a new variant.
+A connector without an OAuth variant (Telegram, whose manifest has a token only) has no wizard: adding one is a new
+auth variant, so a new major once kelso is released ([Manifest versions](#manifest-versions)). GitHub's is an OAuth
+App; a GitHub App (installation tokens) would also be a new variant.
 
 #### Signing in from the CLI
 
@@ -1026,6 +1027,8 @@ first, as usual.
   an OAuth token holds the scopes it was granted: an existing connection gets the new entries when an owner
   refreshes it (`REFRESH`, [09 Connector updates](09-connectors.md#connector-updates)) and the new scopes when it
   signs in again. Until then its requests to the new roots are refused at step 10 (`fence`).
+  notion 1.12.0 added an OAuth variant in the same way: a connection made before it has neither the `app` slot nor
+  the token endpoint in its fence, so it can't start that sign-in until an owner refreshes it.
 - **Connection records pin `connector` and `major`**, not the minor. The broker checks routes against its newest
   manifest of that major. Upgrading a broker within a major therefore needs no change to records, and it isn't a
   widening of broker-local state: the release that adds a route is itself reviewed and signed.
@@ -1287,7 +1290,7 @@ run by one operator, who is already trusted with more than this
 | OAuth from the web UI | the same, but the gateway sends `oauth.begin` over the tunnel (a grant). The account pin and the account index still hold: a code for another account, or for an account another connection holds, is refused | as above | **partly**: a compromised gateway chooses which broker runs the flow, so it could start it at a broker it enrolled ([Broker enrolment](#broker-enrolment)). It can't switch an existing connection to another account |
 | Token pasted in the CLI | the CLI encrypts the secret to the broker's X25519 sealing key with **HPKE** (RFC 9180, `DHKEM(X25519)`, `HKDF-SHA256`, `AES-256-GCM`), sealing only to a sealing key signed by the broker's identity key, after recomputing the short authentication string itself ([Registration](#registration)). The HPKE `info` is `"kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot` (length-prefixed), so a blob can't be replayed into another workspace, broker, connection or slot; the broker opens with the values of the `ChangeProposal` and refuses a mismatch. The blob travels in a `ChangeProposal` through the gateway | ciphertext only | no for the secret; the gateway can drop or delay the change |
 | Token pasted in the web UI | the same sealing, but in a gateway-served page | ciphertext only | **yes**: a compromised gateway's page could capture the token before sealing, or seal it to a broker it controls. The UI says so and offers the local or CLI path |
-| Refresh | inside the broker, before a call or a check (`check` probes the renewed credential) when the token expires within 60 s, or once after an auth error; rotated refresh tokens are committed and read back before use. It needs no manifest setting: the broker keeps a refresh token whenever a token answer carries one (a GitHub OAuth app issues one only with "Expire user access tokens" on, which its setup guide recommends). A refused renewal is not posted again for that credential version (a refusal of the client: until the `app` slot changes too), and the call or check is refused without being sent: `oauth_refresh_rejected` (the refresh token expired or was revoked, e.g. Google's 7 days for an app in Testing; the gateway's health shows `sign_in_expired` with the setup guide's explanation) or `oauth_client_rejected` (the app's client) | nothing | no |
+| Refresh | inside the broker, before a call or a check (`check` probes the renewed credential) when the token expires within 60 s, or once after an auth error; rotated refresh tokens are committed and read back before use. It needs no manifest setting: the broker keeps a refresh token whenever a token answer carries one (a GitHub OAuth app issues one only with "Expire user access tokens" on, which its setup guide recommends). When the answer to a renewal is lost, the broker can't know whether the service spent the refresh token, so later calls post it again: one at a time, the first at once, the next after 5 s, twice as long each time up to 1 min; until then a call that needs the renewal ends in `upstream_error`. If the service did spend the token, it refuses. A refused renewal is not posted again for that credential (a refusal of the client: until the `app` slot changes too), and from then on every call or check is refused without being sent: `oauth_refresh_rejected` (the refresh token expired or was revoked, e.g. Google's 7 days for an app in Testing; the gateway's health shows `sign_in_expired` with the setup guide's explanation) or `oauth_client_rejected` (the app's client) | nothing | no |
 
 For high-value credentials, use the local prompt or local OAuth.
 

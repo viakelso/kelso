@@ -90,6 +90,12 @@
                           "online"
                         ]
                       },
+                      "owner": {
+                        "type": "string",
+                        "enum": [
+                          "user"
+                        ]
+                      },
                       "prompt": {
                         "type": "string",
                         "enum": [
@@ -104,10 +110,11 @@
                   },
                   "scope_param": {
                     "type": "string",
-                    "description": "the authorization parameter the scopes go in",
+                    "description": "the authorization parameter the scopes go in; none: the service has no scopes",
                     "enum": [
                       "scope",
-                      "user_scope"
+                      "user_scope",
+                      "none"
                     ]
                   },
                   "token_at": {
@@ -116,6 +123,14 @@
                     "enum": [
                       "",
                       "/authed_user"
+                    ]
+                  },
+                  "token_body": {
+                    "type": "string",
+                    "description": "how a token request carries its parameters",
+                    "enum": [
+                      "form",
+                      "json"
                     ]
                   }
                 },

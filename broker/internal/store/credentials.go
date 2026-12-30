@@ -36,12 +36,15 @@ type Credential struct {
 	Scopes     []string  // scopes granted (OAuth), for display
 	ClientID   string    // slot "app": the OAuth client id (not secret)
 	Local      bool      // set by the local operator on the broker host, not over the tunnel
+	// Fingerprint identifies this stored credential (CredentialMeta.Fingerprint); set by the store.
+	Fingerprint [32]byte
 }
 
 // Meta returns the credential's metadata without the secret.
 func (c Credential) Meta() CredentialMeta {
 	return CredentialMeta{Connection: c.Connection, Slot: c.Slot, Kind: c.Kind, Version: c.Version,
-		ExpiresAt: c.ExpiresAt, Scopes: slices.Clone(c.Scopes), ClientID: c.ClientID, Local: c.Local}
+		ExpiresAt: c.ExpiresAt, Scopes: slices.Clone(c.Scopes), ClientID: c.ClientID, Local: c.Local,
+		Fingerprint: c.Fingerprint}
 }
 
 // String never prints the secret.
@@ -278,7 +281,7 @@ func (s *Store) open(ctx context.Context, r credRow) (Credential, error) {
 		return Credential{}, fmt.Errorf("%w: credential payload", ErrCorrupt)
 	}
 	c := Credential{Connection: r.Con, Slot: r.Slot, Kind: r.Kind, Version: r.Version, Secret: p.Secret,
-		Scopes: p.Scopes, ClientID: p.ClientID, Local: r.Local}
+		Scopes: p.Scopes, ClientID: p.ClientID, Local: r.Local, Fingerprint: sha256.Sum256(r.CT)}
 	if p.Exp != 0 {
 		c.ExpiresAt = time.Unix(p.Exp, 0).UTC()
 	}
@@ -291,11 +294,31 @@ func (s *Store) open(ctx context.Context, r credRow) (Credential, error) {
 // Putting a credential in, Refresh). If another writer committed first, it returns ErrVersionConflict and the
 // stored credential is unchanged.
 func (s *Store) CommitRotated(ctx context.Context, c Credential, expect uint32) (Credential, error) {
+	return s.commit(ctx, c, expect, nil)
+}
+
+// CommitRenewed is CommitRotated for tokens renewed from the stored credential with version expect and fingerprint
+// of. The version alone doesn't identify it: a slot emptied and filled again meanwhile counts from 1 again, and the
+// renewed tokens would replace a credential they have nothing to do with.
+func (s *Store) CommitRenewed(ctx context.Context, c Credential, expect uint32, of [32]byte) (Credential, error) {
+	return s.commit(ctx, c, expect, &of)
+}
+
+func (s *Store) commit(ctx context.Context, c Credential, expect uint32, of *[32]byte) (Credential, error) {
 	sc, err := s.Seal(ctx, c, expect+1)
 	if err != nil {
 		return Credential{}, err
 	}
-	if err := s.Update(func(t *Tx) error { return t.PutCredential(sc, expect) }); err != nil {
+	if err := s.Update(func(t *Tx) error {
+		if of != nil {
+			if m, ok, err := t.CredentialMeta(c.Connection, c.Slot); err != nil {
+				return err
+			} else if !ok || m.Fingerprint != *of {
+				return ErrVersionConflict
+			}
+		}
+		return t.PutCredential(sc, expect)
+	}); err != nil {
 		return Credential{}, err
 	}
 	got, err := s.Credential(ctx, c.Connection, c.Slot)

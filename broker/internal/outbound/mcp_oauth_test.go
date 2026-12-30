@@ -204,9 +204,15 @@ func TestMCPServerSignInRefusals(t *testing.T) {
 	if _, err := w.oauth.Begin(w.ctx, con, "mcp", nil, "", state.SourceLocal); refusal(err) != grant.RefusalFenceViolation {
 		t.Fatalf("outside the fence: %v", err)
 	}
-	// Notion's own slot has no OAuth variant: unchanged.
-	if _, err := w.oauth.Begin(w.ctx, con, brokerlocal.SlotDefault, nil, "", state.SourceLocal); refusal(err) != grant.RefusalRequestMismatch {
+	// The default slot doesn't sign in this way: Notion's needs the owner's app, a connector without OAuth has no sign-in.
+	if _, err := w.oauth.Begin(w.ctx, con, brokerlocal.SlotDefault, nil, "", state.SourceLocal); refusal(err) != grant.RefusalChangeRequired {
 		t.Fatalf("default slot: %v", err)
+	}
+	if w.env.NotionMCP.Registered() != 0 {
+		t.Fatal("a client was registered for the default slot")
+	}
+	if _, err := w.oauth.Begin(w.ctx, w.connection("telegram", false), brokerlocal.SlotDefault, nil, "", state.SourceLocal); refusal(err) != grant.RefusalRequestMismatch {
+		t.Fatalf("a connector without OAuth: %v", err)
 	}
 }
 
