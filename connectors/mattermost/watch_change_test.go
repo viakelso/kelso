@@ -11,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/watch"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/connectors/mattermost"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 const (
@@ -140,6 +142,52 @@ func TestChangesPolledAndPushed(t *testing.T) {
 	}
 }
 
+// TestReactionID: the id of a reaction's event depends on the post and the time alone, not on who reacted,
+// with which emoji or whether it was added; the event says all three. Every variant is one its kind declares and shows.
+func TestReactionID(t *testing.T) {
+	frame := func(event, user, emoji string, at int64) []byte {
+		r, err := json.Marshal(map[string]any{"user_id": user, "post_id": postA, "emoji_name": emoji, "create_at": at, "update_at": at, "channel_id": sq})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(map[string]any{"event": event, "data": map[string]any{"reaction": string(r)}, "broadcast": map[string]any{"channel_id": sq}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	const ann, bob = "annaaaaaaaaaaaaaaaaaaaaaaa", "bobbbbbbbbbbbbbbbbbbbbbbbb"
+	mf, err := manifests.Get("mattermost", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Decode(mf.JSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []kit.WatchKind{mattermost.PostChanged, mattermost.PostAccountChanged} {
+		var got, items []string
+		for _, f := range [][]byte{frame("reaction_added", ann, "eyes", 1000), frame("reaction_added", bob, "tada", 1000),
+			frame("reaction_removed", ann, "eyes", 1000), frame("reaction_added", ann, "eyes", 1001)} {
+			evs, err := k.Normalize(watchCtx(t), kit.RawPage{Streamed: true, Body: f, Args: srcArgs})
+			if err != nil || len(evs) != 1 {
+				t.Fatalf("%s: %v %+v", f, err, evs)
+			}
+			e := evs[0]
+			if !m.Watches[k.Spec().Kind].IDVariantShown(e.Variant, e.Type, e.Changes) {
+				t.Errorf("%s: variant %q is not declared or not shown", k.Spec().Kind, e.Variant)
+			}
+			got, items = append(got, e.Subject.Type+" "+e.Subject.ID+"@"+e.EventVersion()), append(items, string(e.Item))
+		}
+		if !strings.HasSuffix(got[0], " "+postA+"@1000#reaction") || got[1] != got[0] || got[2] != got[0] || got[3] == got[0] {
+			t.Errorf("%s: ids are made of %q", k.Spec().Kind, got)
+		}
+		if items[0] == items[1] || items[0] == items[2] {
+			t.Errorf("%s: the events don't say what happened: %q", k.Spec().Kind, items)
+		}
+	}
+}
+
 // TestChangesLongAfter: an edit or a reaction isn't announced again when the post is touched long after it.
 func TestChangesLongAfter(t *testing.T) {
 	now := time.Now().UnixMilli()
@@ -150,7 +198,7 @@ func TestChangesLongAfter(t *testing.T) {
 		{"user_id": fakes.MattermostUserID, "post_id": postA, "emoji_name": "eyes", "create_at": old, "update_at": old},
 		{"user_id": fakes.MattermostUserID, "post_id": postA, "emoji_name": "TaDa", "create_at": old, "update_at": now}}}
 	evs, err := mattermost.PostAccountChanged.Normalize(watchCtx(t), kit.RawPage{Body: accountPollPage(t, sq, p)})
-	if err != nil || len(evs) != 1 || !strings.HasSuffix(evs[0].EventVersion(), "/TaDa") {
+	if err != nil || len(evs) != 1 || evs[0].EventVersion() != strconv.FormatInt(now, 10)+"#reaction" {
 		t.Fatalf("%v %v", err, eventIDs(evs))
 	}
 }

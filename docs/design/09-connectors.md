@@ -254,7 +254,9 @@ runs no connector code, so a watch kind is data only:
 - `each` (optional, since cursors only): a fan-out over containers, listed by `each.request` and read
   `each.max` per poll in turns ([23](23-events-and-watches.md#fan-out-over-containers));
 - `pages`, `cadence` (`min_s`, `default_s`, `max_s`), `events` (the event types the normaliser may emit, each with
-  its latency class; a kind may tighten a class's cap, never loosen it), `deletions` (whether the kind reports them),
+  its latency class; a kind may tighten a class's cap, never loosen it), `id_variants` (optional: the fixed words that
+  tell apart two events of one item version in the event id, each with where the event shows it, an event type or
+  `changes`; [23 Item versions](23-events-and-watches.md#item-versions)), `deletions` (whether the kind reports them),
   `requests_per_poll` and its `rate_group`;
 - `stream` (optional): a WebSocket, socket-mode or long-poll endpoint with the `stream` credential slot, a
   `reconcile_s` poll used only while the stream works, and JSON pointers to a message's target, by which the broker

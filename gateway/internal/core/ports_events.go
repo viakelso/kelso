@@ -405,6 +405,9 @@ type QueuedEvent struct {
 	Source SourceID        // empty for system events
 	Taint  Taint           // the event's taint for this subscriber (23 Taint)
 	Body   json.RawMessage // the event (api/schemas/event.v1.json), screened for this subscriber
+	// Mark is the fixed word of the event's id that its changes name (manifest.WatchSpec.IDVariants), which a thin
+	// event keeps; empty for most.
+	Mark string
 }
 
 // SubscriptionContent is what a subscription delivers.

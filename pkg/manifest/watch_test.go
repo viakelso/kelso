@@ -117,6 +117,15 @@ func TestWatchLintRules(t *testing.T) {
 		{"watch_item_version_order", func(m *Manifest) {
 			m.Ops[0].Identity.Version, m.Ops[0].Identity.VersionOrder = "/etag", VersionEquality
 		}},
+		{"watch_id_variant", func(m *Manifest) {
+			watch(m, iss, func(w *WatchSpec) { w.IDVariants = map[string]string{"left": "issue.vanished"} })
+		}},
+		{"watch_id_variant", func(m *Manifest) {
+			watch(m, iss, func(w *WatchSpec) { w.IDVariants = map[string]string{"left": ""} })
+		}},
+		{"watch_id_variant", func(m *Manifest) {
+			watch(m, iss, func(w *WatchSpec) { w.IDVariants = map[string]string{"added/{user_id}": IDVariantChanges} })
+		}},
 		{"op_identity_version", func(m *Manifest) { m.Ops[0].Identity.Version = "/updated_at" }},
 		{"op_identity_version", func(m *Manifest) { m.Ops[0].Identity.VersionOrder = VersionTime }},
 		{"op_identity_version", func(m *Manifest) {

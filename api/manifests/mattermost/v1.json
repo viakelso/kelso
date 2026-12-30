@@ -962,7 +962,7 @@
     }
   ],
   "title": "Mattermost",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "watches": {
     "mattermost.post.account_changed": {
       "cadence": {
@@ -998,6 +998,10 @@
         "message.deleted": "chat",
         "message.edited": "chat",
         "message.reacted": "chat"
+      },
+      "id_variants": {
+        "deleted": "message.deleted",
+        "reaction": "message.reacted"
       },
       "item": {
         "id": "/id",
@@ -1065,6 +1069,10 @@
         "message.deleted": "chat",
         "message.edited": "chat",
         "message.reacted": "chat"
+      },
+      "id_variants": {
+        "deleted": "message.deleted",
+        "reaction": "message.reacted"
       },
       "item": {
         "id": "/id",

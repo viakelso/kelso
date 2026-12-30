@@ -99,7 +99,7 @@ func FuzzThinEvent(f *testing.F) {
 	f.Add([]byte(`{"subject":[1]}`))
 	f.Add([]byte(`null`))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		out, err := thinEvent(b)
+		out, err := thinEvent(b, "left")
 		if err != nil {
 			return
 		}
@@ -107,11 +107,15 @@ func FuzzThinEvent(f *testing.F) {
 		if err != nil {
 			t.Fatalf("thin event is not an object: %s", out)
 		}
-		allowed := map[string]bool{"id": true, "type": true, "source": true, "subject": true, "time": true, "seen": true, "taint": true}
+		allowed := map[string]bool{"id": true, "type": true, "source": true, "subject": true, "time": true, "seen": true, "taint": true,
+			"changes": true}
 		for k := range m {
 			if !allowed[k] {
 				t.Fatalf("thin event keeps %q", k)
 			}
+		}
+		if string(m["changes"]) != `["left"]` {
+			t.Fatalf("thin event's changes are %s, want the mark alone", m["changes"])
 		}
 		if s, ok := m["subject"]; ok {
 			sm, err := jsonObject(s)

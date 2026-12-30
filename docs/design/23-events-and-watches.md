@@ -889,8 +889,20 @@ Rules for an app:
 - An event may name a version the service has already moved past, so a read after it can give a newer one.
 
 The event id hashes this version too. Where one version gives two events that say different things, the id also
-hashes a variant after it (`<version>#<variant>`; `kit.Event.Variant`: Jira's `left_involvement`), which
-`subject.version` leaves out.
+hashes a variant after it (`<version>#<variant>`; `kit.Event.Variant`), which `subject.version` leaves out. A variant is
+a fixed word that the watch kind declares (`id_variants` in the manifest), with where the event shows it: by its type,
+or in `changes`, which then names the word in a thin event too. The gateway drops an event with any other variant. So
+**an id is made only of what every event with it shows**, whatever a data rule or `content: none` leaves out.
+
+| Variant | Kinds | Shown by |
+|---|---|---|
+| `left_involvement` | `atlassian.jira.issue.changed` | `changes` |
+| `deleted` | `mattermost.post.changed`, `mattermost.post.account_changed` | the type, `message.deleted` |
+| `reaction` | `mattermost.post.changed`, `mattermost.post.account_changed` | the type, `message.reacted` |
+
+A Mattermost reaction's id therefore doesn't depend on who reacted, with which emoji, or whether the reaction was added or
+removed, which an event may hide. **Two reactions to one post within the same millisecond are one event:** the queue
+keeps the first, and nothing says that there was a second.
 
 | Item type | Where | Watch kinds or ops | Version field | Order | Notes |
 |---|---|---|---|---|---|
@@ -1225,7 +1237,8 @@ It is not built yet: apps pull, which also works on a private network.
 - Thin events are a special case: an admin can create a subscription with `content: none`, which
   delivers ids, types and subjects only, and lets the receiver fetch details with its own token. In a thin event
   `subject` holds the type, the service's id and the item's version only, without a URL or title, since those can
-  carry titles.
+  carry titles. `changes` is left out, but for Jira's `left_involvement`: a word of kelso's own that is part of the event's
+  [id](#item-versions).
 
 ## Webhook ingress (later)
 

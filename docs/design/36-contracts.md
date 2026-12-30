@@ -217,6 +217,10 @@ event id = "evt_" + base32(SHA-256("kelso-event-v1" ‖ lp(connection) ‖ lp(it
 item ref = "itm_" + base32(SHA-256("kelso-item-v1"  ‖ lp(connection) ‖ lp(item type) ‖ lp(item id))[:16])
 ```
 
+The item version is the service's, as the service writes it. Where one version gives two events that say different things,
+`#` and a variant follow it: a fixed word that the watch kind declares (`id_variants`) and that the event always shows. **An
+id is made only of what every event with it shows**, whatever a data rule or the subscription's content mode leaves out.
+
 `lp(x)` is the length of `x` as 4 big-endian bytes, then `x`; base32 is lower case without padding; each field is 1 to
 4096 bytes. Neither names the source or the watch, so a batch sent again and two overlapping watches give the same event
 id, and a subscription's queue keeps one copy.

@@ -54,6 +54,9 @@ type normalized struct {
 	ref string // itm_…
 	// version is the item version as events show it (manifest.ShownVersion); the id hashes ev's own.
 	version string
+	// mark is the id's variant when the event shows it in its changes ("" when its type does, or without one): a thin
+	// event keeps it there, so the id tells nothing its event doesn't.
+	mark string
 }
 
 // normalizePages runs the kind's normaliser over every page, in order, and keeps the events that pass the shape
@@ -146,7 +149,14 @@ func checkEvent(k *Kind, con string, ev kit.Event) (normalized, bool) {
 		}
 	}
 	ev.Changes = ch
-	return normalized{ev: ev, id: id, ref: ref, version: manifest.ShownVersion(k.Spec.Item.VersionOrder, ev.Version)}, true
+	if !k.Spec.IDVariantShown(ev.Variant, ev.Type, ch) {
+		return normalized{}, false
+	}
+	n := normalized{ev: ev, id: id, ref: ref, version: manifest.ShownVersion(k.Spec.Item.VersionOrder, ev.Version)}
+	if ev.Variant != "" && k.Spec.IDVariants[ev.Variant] == manifest.IDVariantChanges {
+		n.mark = ev.Variant
+	}
+	return n, true
 }
 
 // noCallCtx is the kit.Ctx of watch-kind code at the gateway: it knows the connection and can't send anything
@@ -505,6 +515,8 @@ func eventBody(n normalized, con core.ConnectionRef, kind string, watch core.Wat
 		}
 		b.Subject.Args = at.args
 		b.Item, b.Changes, b.Screening = item, n.ev.Changes, sc
+	} else if n.mark != "" {
+		b.Changes = []string{n.mark}
 	}
 	return json.Marshal(b)
 }

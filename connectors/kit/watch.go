@@ -71,7 +71,9 @@ type Event struct {
 	// event, and the event shows it as subject.version (manifest.ShownVersion). The manifest's item.version_order says how two compare.
 	Version string
 	// Variant tells apart two events of one version of an item that report different things (an issue's update, and
-	// its leaving the account's involvement by the same update). It goes into the event id only (EventVersion).
+	// its leaving the account's involvement by the same update). It goes into the event id (EventVersion), so it is one
+	// of the fixed words the kind declares (manifest.WatchSpec.IDVariants), never data, and the event shows it: by its
+	// type or in Changes. The gateway drops any other.
 	Variant string
 	Time    time.Time // when the service says it changed
 	Actor   *Actor    // who changed it, if the service says

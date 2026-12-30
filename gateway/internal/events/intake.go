@@ -562,7 +562,7 @@ func (in *Intake) screen(ctx context.Context, wsp core.WorkspaceID, h held, k *K
 				return nil, nil, kelso.Wrap(problem.Internal, err, "event")
 			}
 			queued[s.sub] = append(queued[s.sub], core.QueuedEvent{ID: n.id, Type: n.ev.Type, Source: core.SourceID(h.src.ID),
-				Taint: taint, Body: body})
+				Taint: taint, Body: body, Mark: n.mark})
 		}
 	}
 	return queued, withheld, nil

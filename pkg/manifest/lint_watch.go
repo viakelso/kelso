@@ -20,6 +20,9 @@ import (
 
 var watchPlaceholderRE = regexp.MustCompile(`\{[^{}]*\}`)
 
+// idVariantRE is a word of WatchSpec.IDVariants: also a change name (an event's changes), and never a "#".
+var idVariantRE = regexp.MustCompile(`^[a-z][a-z_]{0,31}$`)
+
 // shapeOf replaces every {placeholder} with {} so a watch request's path ({args.project}) compares with its op's
 // route template ({project}).
 func shapeOf(tpl string) string { return watchPlaceholderRE.ReplaceAllString(tpl, "{}") }
@@ -119,6 +122,13 @@ func (l *linter) watches() {
 			}
 		}
 		l.watchEvents(p+".events", w)
+		for _, word := range slices.Sorted(maps.Keys(w.IDVariants)) {
+			_, isType := w.Events[w.IDVariants[word]]
+			if !idVariantRE.MatchString(word) || !isType && w.IDVariants[word] != IDVariantChanges {
+				l.add(p+".id_variants."+word, "watch_id_variant",
+					"an id variant is a fixed word (a-z and _), shown by one of the kind's event types or by %q", IDVariantChanges)
+			}
+		}
 		if w.RequestsPerPoll < 0 || w.RequestsPerPoll > 64 {
 			l.add(p+".requests_per_poll", "watch_requests_per_poll", "requests_per_poll is 1..64 (0: the default 1)")
 		}
