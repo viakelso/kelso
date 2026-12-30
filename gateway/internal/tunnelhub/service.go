@@ -276,7 +276,7 @@ func earlier(a, b time.Time) time.Time {
 
 // expiry fires when a session's certificate expires.
 func (h *Hub) expiry(notAfter time.Time) *time.Timer {
-	return time.NewTimer(notAfter.Sub(h.cfg.Clock.Now()))
+	return h.cfg.expiryTimer(notAfter.Sub(h.cfg.Clock.Now()))
 }
 
 // brokerRow reads a broker record of the workspace.

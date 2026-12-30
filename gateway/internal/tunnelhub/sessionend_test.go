@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -155,53 +156,73 @@ func TestSendTimeoutDoesntEndAnIdleSession(t *testing.T) {
 	}
 }
 
-// shiftedClock is the real clock moved by a duration.
-type shiftedClock struct {
-	mu sync.Mutex
-	by time.Duration
+// expiryTimer is a timer the hub asked for. It fires when the test resets it, not after the time the hub gave.
+type expiryTimer struct {
+	after time.Duration
+	*time.Timer
 }
 
-func (c *shiftedClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return time.Now().Add(c.by)
-}
-
-func (c *shiftedClock) shift(by time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.by = by
-}
-
-// A session ends when the broker's certificate expires, unless the broker renewed it meanwhile.
+// A session ends when the broker's certificate expires. If the broker renewed it meanwhile, the session goes on until
+// the renewed one expires.
 func TestSessionEndsWithTheCertificate(t *testing.T) {
-	for _, renewed := range []bool{false, true} {
-		clock := &shiftedClock{}
-		w := newWorld(t, func(c *tunnelhub.Config) { c.Clock = clock })
-		b := newBroker(t)
-		w.join(b)
-		leaf, err := x509.ParseCertificate(b.cert)
-		if err != nil {
-			t.Fatal(err)
-		}
-		const left = 2 * time.Second
-		clock.shift(time.Until(leaf.NotAfter) - left)
-		s := w.session(b)
-		if renewed {
-			if _, err := w.client(b.tlsCert()).RenewCertificate(w.ctx, connect.NewRequest(&brokerv1.RenewCertificateRequest{
-				Csr: b.csr(t)})); err != nil {
-				t.Fatal(err)
+	for name, renewed := range map[string]bool{"not renewed": false, "renewed": true} {
+		t.Run(name, func(t *testing.T) {
+			clock := &movable{}
+			timers := make(chan expiryTimer, 4)
+			w := newWorld(t, func(c *tunnelhub.Config) {
+				c.Clock = clock
+				c.SetExpiryTimer(func(d time.Duration) *time.Timer {
+					e := expiryTimer{d, time.NewTimer(24 * time.Hour)}
+					timers <- e
+					return e.Timer
+				})
+			})
+			// expire waits until the hub times the end of the certificate, checks that time, and lets the end come. The hub
+			// asked for the timer after since.
+			expire := func(der []byte, since time.Time) {
+				t.Helper()
+				leaf, err := x509.ParseCertificate(der)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The hub's record has the fraction of a second that the certificate leaves out.
+				end := leaf.NotAfter.Add(time.Second)
+				select {
+				case e := <-timers:
+					if least, most := leaf.NotAfter.Sub(clock.Now()), end.Sub(since); e.after < least || e.after > most {
+						t.Fatalf("the session looks at its certificate after %v, want %v to %v", e.after, least, most)
+					}
+					clock.add(end.Sub(clock.Now()))
+					e.Reset(0)
+				case <-time.After(10 * time.Second):
+					t.Fatal("the session doesn't wait for its certificate's end")
+				}
 			}
-			time.Sleep(left + time.Second)
-			if len(w.hub.Connected(w.wsp)) != 1 {
-				t.Fatal("the session of a broker that renewed its certificate ended")
+			b := newBroker(t)
+			w.join(b)
+			since := clock.Now()
+			s := w.session(b)
+			last := b.cert
+			if renewed {
+				clock.add(tunnelhub.CertLife / 2)
+				res, err := w.client(b.tlsCert()).RenewCertificate(w.ctx, connect.NewRequest(&brokerv1.RenewCertificateRequest{
+					Csr: b.csr(t)}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				last = res.Msg.GetCertificate()
+				first := since
+				since = clock.Now()
+				expire(b.cert, first)
 			}
-			continue
-		}
-		if err := ends(t, s, left+10*time.Second); connect.CodeOf(err) != connect.CodeUnauthenticated {
-			t.Fatalf("ended with %v", err)
-		}
-		w.gone()
+			// After a renewal, only a session that goes on times another end.
+			expire(last, since)
+			if err := ends(t, s, 10*time.Second); connect.CodeOf(err) != connect.CodeUnauthenticated ||
+				!strings.Contains(err.Error(), "client certificate expired") {
+				t.Fatalf("ended with %v", err)
+			}
+			w.gone()
+		})
 	}
 }
 
