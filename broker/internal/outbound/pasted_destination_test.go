@@ -3,6 +3,7 @@ package outbound_test
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,9 +29,10 @@ func TestPastedTokenStaysOnItsServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, w.gitlabProject(con, fakes.HostGitLab), brokerv1.ExecResult_OK, "")
+	account := strconv.Itoa(fakes.GitLabUserID)
 	move := func(host string) {
 		t.Helper()
-		if _, err := w.state.LocalEditConnection(w.ctx, con, state.LocalEdit{Config: map[string]string{"host": host}}); err != nil {
+		if _, err := w.state.LocalEditConnection(w.ctx, con, state.LocalEdit{Config: map[string]string{"host": host}, Account: &account}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -177,7 +179,8 @@ func TestRetryDoesNotSendAnotherHostsToken(t *testing.T) {
 				t.Error(err)
 			}
 		}
-		if _, err := w.state.LocalEditConnection(w.ctx, con, state.LocalEdit{Config: map[string]string{"host": fakes.HostGitLab}}); err != nil {
+		pinned := "1"
+		if _, err := w.state.LocalEditConnection(w.ctx, con, state.LocalEdit{Account: &pinned, Config: map[string]string{"host": fakes.HostGitLab}}); err != nil {
 			t.Error(err)
 		}
 	}

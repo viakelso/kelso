@@ -611,13 +611,13 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 |---|---|---|
 | Create a connection for a connector whose fence takes **no config** (the fence comes entirely from the compiled-in manifest: github.com, Slack, Gmail, all v1 connectors) | yes, with its initial ceiling **clipped to the creation cap** | yes, any ceiling |
 | Create a connection whose fence **takes config** (Jira, GitLab, Mattermost, `http`) | only when every config value the fence uses matches a **well-known** pattern of the manifest (Jira Cloud, GitLab.com), or with an **owner confirmation** the broker verifies against its pinned approvers ([26](26-owner-confirmed-connections.md)); clipped to the creation cap either way | `connection add` |
-| Change fence-shaping config | narrowing only (a new host never narrows, confirmed or not: [26 Editing config](26-owner-confirmed-connections.md#editing-config)) | yes |
+| Change fence-shaping config | narrowing only (a new host never narrows, confirmed or not: [26 Editing config](26-owner-confirmed-connections.md#editing-config)) | yes; another server for a pinned account only with `--account` ([below](#account-pin-and-the-account-index)) |
 | Approver pins (owners' passkeys, [26](26-owner-confirmed-connections.md#3-pinned-approvers)) | no (offered in `Welcome` and on the broker's `ApproversRequest`, never applied by itself) | pinned at `join`; `approvers pin --expect <digest>`, `approvers clear` |
 | Ceiling | narrowing | `ceiling apply` |
 | Creation cap | narrowing | `settings apply` |
 | Install a third-party manifest | no | planned |
 | Refresh a connection to its connector's current default fence and slots, same major ([09 Connector updates](09-connectors.md#connector-updates)) | yes (`REFRESH`: the broker derives the fence and slots itself and refuses any other change; remote mode with the gateway's owner step-up, confirmed mode with an owner confirmation; not in local mode or under a full lock) | `connection upgrade --major <same>` |
-| Move a connection to a new connector **major** | no | `connection upgrade` |
+| Move a connection to a new connector **major** | no | `connection upgrade`, with `--account` if its server changes |
 | `credential.put`, `credential.rotate` (HPKE-sealed blob) | yes, subject to the account pin and account index | `credential set` |
 | OAuth app client id and secret (slot `app`) | yes, as an HPKE-sealed app-credential `{client_id, secret}` (put, rotate), unless the current app was set on the host; no action over the tunnel reads, probes or signs in with it | `credential set --slot app` (stricter: the secret never leaves the host) |
 | `oauth.begin` | yes, subject to the account pin and account index | `oauth start` |
@@ -663,6 +663,17 @@ both per connection and **unique per broker**:
   record, credentials and index entry, or `--allow-shared-account` lets the new connection share it. The refusal
   names the holder: the local operator's message gives its id, and the gateway's answer names the holders the caller
   can see, each with that one-line host command; a removed connection's page in the admin shows it too.
+- **Another server, another account.** Where the fence takes config, an account id counts within one server: the host and
+  port of the connection's first `default` fence entry. A pin doesn't go along to another one, where the same id can be
+  another person's. `kelso-broker connection set --config` and `connection upgrade` refuse such a change while an account
+  is pinned, naming both servers, unless the operator adds `--account ''`, which removes the pin, or `--account <id>`, the
+  account's id there. Without a pin the connection reports no account until its next credential pins one, or a check of
+  the credential it has names it. Over the tunnel nothing moves a pin: a narrowing that would is refused, and a connector
+  update keeps the config, and within a major a manifest keeps that server (lint `compat_account`). A check that such a
+  change overtakes ends in `request_mismatch`, and the gateway stores an account only while the connection's record is the
+  one it asked about, or already names that account, and it holds the record whose digest the broker reported last. A
+  change made while the broker was stopped is first known by its digest alone; until the record follows, a check shows
+  that the credential works and leaves the account as it was.
 - **Creation cap.** Connections created over the tunnel get the ceiling the gateway proposes, **clipped** to the
   broker's creation cap. The cap is set locally. Its default, written at join, is `access: read`, `ops: ["*"]`,
   `raw: deny`, `mcp: deny`, with the default rates. A new account the gateway connects over the tunnel therefore starts

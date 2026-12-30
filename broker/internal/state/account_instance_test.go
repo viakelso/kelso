@@ -2,13 +2,19 @@ package state_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // The account index of a connector whose fence takes config is scoped by instance (06 Account pin and the account
@@ -59,7 +65,7 @@ func TestAccountIndexIsPerInstance(t *testing.T) {
 	}
 }
 
-// Moving a connection to another instance re-keys its account pin: after a host edit the
+// Moving a connection to another instance re-keys its account pin: after a host edit that names the account the
 // pin counts on the new host (a second connection there is refused, the old host is free), an edit onto a host where
 // another connection holds the account is refused and changes nothing, an upgrade whose fence moves the host
 // re-keys too, and deleting the connection leaves no entry under any host.
@@ -93,8 +99,8 @@ func TestAccountPinFollowsTheInstance(t *testing.T) {
 	if err := commit(a.ID, "move-a"); err != nil {
 		t.Fatal(err)
 	}
-	// The operator moves a to host b: its pin moves with it.
-	if _, err := e.st.LocalEditConnection(ctx, a.ID, state.LocalEdit{Config: map[string]string{"host": "b.example.org"}}); err != nil {
+	// The operator moves a to host b, where the same person has the same id.
+	if _, err := e.st.LocalEditConnection(ctx, a.ID, state.LocalEdit{Config: map[string]string{"host": "b.example.org"}, Account: ptr("1")}); err != nil {
 		t.Fatal(err)
 	}
 	onB := add("b.example.org")
@@ -106,14 +112,14 @@ func TestAccountPinFollowsTheInstance(t *testing.T) {
 		t.Fatalf("the old host still held the account: %v", err)
 	}
 	// Moving a back to host a, where onA now holds account 1, is refused and leaves a on host b.
-	if _, err := e.st.LocalEditConnection(ctx, a.ID, state.LocalEdit{Config: map[string]string{"host": "a.example.org"}}); pinnedBy(err) != onA.ID {
+	if _, err := e.st.LocalEditConnection(ctx, a.ID, state.LocalEdit{Config: map[string]string{"host": "a.example.org"}, Account: ptr("1")}); pinnedBy(err) != onA.ID {
 		t.Fatalf("edit onto a held instance: %v", err)
 	}
 	if got, _, _ := e.st.Record(a.ID); got.Config["host"] != "b.example.org" || got.Account != "1" {
 		t.Fatalf("a refused edit changed the record: %+v", got)
 	}
-	// Upgrading a to major 2 moves its API to api.b.example.org: another instance, so the pin follows.
-	if _, err := e.st.LocalUpgradeConnection(ctx, a.ID, 2); err != nil {
+	// Upgrading a to major 2 moves its API to api.b.example.org: another instance.
+	if _, err := e.st.LocalUpgradeConnection(ctx, a.ID, 2, ptr("1")); err != nil {
 		t.Fatal(err)
 	}
 	onB2 := add("b.example.org")
@@ -131,6 +137,67 @@ func TestAccountPinFollowsTheInstance(t *testing.T) {
 	}
 	if err := commit(up.ID, "move-up"); err != nil {
 		t.Fatalf("after delete: %v", err)
+	}
+}
+
+// Account 1 of one server can be another person on the next, so a connection doesn't take its pin to another server
+// unless the operator says which account it is there: products would show that person as the one they knew.
+func TestAccountStaysWithItsServer(t *testing.T) {
+	ctx := context.Background()
+	to := func(host string, account *string) func(*env, string) (brokerlocal.ConnectionRecord, error) {
+		return func(e *env, id string) (brokerlocal.ConnectionRecord, error) {
+			return e.st.LocalEditConnection(ctx, id, state.LocalEdit{Config: map[string]string{"host": host}, Account: account})
+		}
+	}
+	upgrade := func(account *string) func(*env, string) (brokerlocal.ConnectionRecord, error) {
+		return func(e *env, id string) (brokerlocal.ConnectionRecord, error) {
+			return e.st.LocalUpgradeConnection(ctx, id, 2, account)
+		}
+	}
+	for _, tc := range []struct {
+		name, host string
+		change     func(*env, string) (brokerlocal.ConnectionRecord, error)
+		refused    []string // what the refusal names
+		account    string
+	}{
+		{"another server", "a.example.org", to("b.example.org", nil), []string{`"1"`, "a.example.org", "b.example.org", "--account"}, "1"},
+		{"another server, the account named", "a.example.org", to("b.example.org", ptr("7")), nil, "7"},
+		{"another server, the pin removed", "a.example.org", to("b.example.org", ptr("")), nil, ""},
+		{"the same server", "a.example.org", to("a.example.org", nil), nil, "1"},
+		{"a major on another server", "a.example.org", upgrade(nil), []string{`"1"`, "a.example.org", "api.a.example.org", "--account"}, "1"},
+		{"a major on another server, the pin removed", "a.example.org", upgrade(ptr("")), nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			rec, err := e.st.LocalAddConnection(ctx, state.LocalConnection{Connector: "ghes", Major: 1,
+				Config: map[string]string{"host": tc.host}, Ceiling: ptr(wide())})
+			if err != nil {
+				t.Fatal(err)
+			}
+			secret := canary.New("stays")
+			e.prober.set(secret, "1")
+			if _, err := e.st.CommitCredential(ctx, state.Commit{Connection: rec.ID, Slot: "default", Kind: store.KindToken,
+				Secret: []byte(secret), Source: state.SourceLocal}); err != nil {
+				t.Fatal(err)
+			}
+			before, _, _ := e.st.Record(rec.ID)
+			_, err = tc.change(e, rec.ID)
+			after, _, _ := e.st.Record(rec.ID)
+			if tc.refused == nil {
+				if err != nil || after.Account != tc.account {
+					t.Fatalf("account %q, want %q: %v", after.Account, tc.account, err)
+				}
+				return
+			}
+			if state.Code(err) != brokerlocal.CodeInvalidObject || !reflect.DeepEqual(before, after) {
+				t.Fatalf("not refused (%v), or changed: %+v", err, after)
+			}
+			for _, s := range tc.refused {
+				if !strings.Contains(state.ReasonOf(err), s) {
+					t.Errorf("the refusal doesn't name %s: %s", s, state.ReasonOf(err))
+				}
+			}
+		})
 	}
 }
 
@@ -159,7 +226,7 @@ func TestUnloadedMajorCanBeEditedAndUpgraded(t *testing.T) {
 	if _, err := e.st.LocalEditConnection(ctx, rec.ID, state.LocalEdit{Status: &disabled}); err != nil {
 		t.Fatalf("disable a connection of an unloaded major: %v", err)
 	}
-	if _, err := e.st.LocalUpgradeConnection(ctx, rec.ID, 1); err != nil {
+	if _, err := e.st.LocalUpgradeConnection(ctx, rec.ID, 1, nil); err != nil {
 		t.Fatalf("upgrade off an unloaded major: %v", err)
 	}
 	_ = e.store.Update(func(tx *store.Tx) error {
@@ -183,4 +250,92 @@ func TestUnloadedMajorCanBeEditedAndUpgraded(t *testing.T) {
 		Secret: []byte(secret), Source: state.SourceLocal}); !errors.As(err, &ce) || ce.Code != brokerlocal.CodeAccountPinnedElsewhere || ce.Reason != rec.ID {
 		t.Fatalf("the upgraded pin doesn't count on its instance: %v", err)
 	}
+}
+
+// The operator moves the connection while a check waits for the service. Its answer is about the account of the old
+// server, and the gateway would show that one with the new server.
+func TestCheckOvertakenByAChange(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		edit state.LocalEdit
+		want string
+	}{
+		{"another server", state.LocalEdit{Config: map[string]string{"host": "b.example.org"}, Account: ptr("")}, grant.RefusalRequestMismatch},
+		{"another account", state.LocalEdit{Account: ptr("7")}, grant.RefusalRequestMismatch},
+		{"the pin removed", state.LocalEdit{Account: ptr("")}, grant.RefusalRequestMismatch},
+		{"disabled", state.LocalEdit{Status: ptr(brokerlocal.StatusDisabled)}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			rec, err := e.st.LocalAddConnection(ctx, state.LocalConnection{Connector: "ghes", Major: 1,
+				Config: map[string]string{"host": "a.example.org"}, Ceiling: ptr(wide())})
+			if err != nil {
+				t.Fatal(err)
+			}
+			secret := canary.New("overtaken")
+			e.prober.set(secret, "1")
+			if _, err := e.st.CommitCredential(ctx, state.Commit{Connection: rec.ID, Slot: "default", Kind: store.KindToken,
+				Secret: []byte(secret), Source: state.SourceLocal}); err != nil {
+				t.Fatal(err)
+			}
+			e.prober.during = func() {
+				if _, err := e.st.LocalEditConnection(ctx, rec.ID, tc.edit); err != nil {
+					t.Error(err)
+				}
+			}
+			got, err := e.st.Check(ctx, rec.ID, "default")
+			if state.Code(err) != tc.want || (got.Account.ID != "") != (tc.want == "") {
+				t.Errorf("account %q, %v; want %q", got.Account.ID, err, tc.want)
+			}
+		})
+	}
+}
+
+// A NARROW may drop fence entries by a config value. It can't put another server first under a pinned account: the
+// gateway chooses it, and nobody has said which account that is.
+func TestNarrowKeepsTheAccountsServer(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	var m manifest.Manifest
+	if err := json.Unmarshal(configManifest(t), &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Config = []manifest.ConfigField{{Name: "host", Pattern: `^[a-z0-9.-]+$`}, {Name: "mirror", Pattern: `^[a-z0-9.-]+$`}}
+	m.Fence = map[string][]string{"default": {"https://{config.host}/api/v3/", "https://{config.mirror}/api/v3/"}}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.upgraded(b)
+	add := func(account string) brokerlocal.ConnectionRecord {
+		t.Helper()
+		rec, err := e.st.LocalAddConnection(ctx, state.LocalConnection{Connector: "ghes", Major: 1,
+			Config: map[string]string{"host": "a.example.org", "mirror": "b.example.org"}, Ceiling: ptr(wide())})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec, err = e.st.LocalEditConnection(ctx, rec.ID, state.LocalEdit{Account: &account}); err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	to := func(rec brokerlocal.ConnectionRecord, host, mirror string) *brokerv1.ChangeOutcome {
+		t.Helper()
+		next := rec
+		next.Config = map[string]string{"host": host, "mirror": mirror}
+		fence, err := manifest.ResolveFence(m, next.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next.Fence = fence
+		return e.narrow(next)
+	}
+	pinned := add("1")
+	expectOutcome(t, to(pinned, "b.example.org", "b.example.org"), brokerlocal.OutcomeRefused, brokerlocal.CodeWideningRequiresLocal)
+	if got, _, _ := e.st.Record(pinned.ID); !reflect.DeepEqual(got, pinned) {
+		t.Errorf("changed: %+v", got)
+	}
+	expectOutcome(t, to(pinned, "a.example.org", "a.example.org"), brokerlocal.OutcomeApplied, "")
+	expectOutcome(t, to(add(""), "b.example.org", "b.example.org"), brokerlocal.OutcomeApplied, "")
 }

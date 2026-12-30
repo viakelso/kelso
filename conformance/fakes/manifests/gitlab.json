@@ -2,6 +2,7 @@
   "account": {
     "id": "/id",
     "label": "/username",
+    "per_server": true,
     "probe": {
       "method": "GET",
       "path": "/user"
@@ -2144,7 +2145,7 @@
     ]
   },
   "title": "GitLab",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "watches": {
     "gitlab.issue.changed": {
       "cadence": {

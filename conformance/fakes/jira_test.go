@@ -219,9 +219,9 @@ func TestJiraChangeScript(t *testing.T) {
 }
 
 // TestJiraTestManifest: the Atlassian test manifest is the first-party manifest pinned to the fake's Cloud site: no
-// config, every {config.host} on HostAtlassianCloud, everything else equal (so a broker test with it runs the real poll spec). It
-// follows the schema and lints clean. It is not in ManifestIDs: the Cloud site takes basic auth, and the probe tests
-// of the other test manifests send bearer tokens.
+// config and so no per_server, every {config.host} on HostAtlassianCloud, everything else equal (so a broker test with it
+// runs the real poll spec). It follows the schema and lints clean. It is not in ManifestIDs: the Cloud site takes basic
+// auth, and the probe tests of the other test manifests send bearer tokens.
 func TestJiraTestManifest(t *testing.T) {
 	got, err := fakes.Manifest(fakes.ServiceAtlassian)
 	if err != nil {
@@ -237,7 +237,7 @@ func TestJiraTestManifest(t *testing.T) {
 	if err := dec.Decode(&want); err != nil {
 		t.Fatal(err)
 	}
-	want.Config = nil
+	want.Config, want.Account.PerServer = nil, nil
 	want.Title = got.Title
 	if !reflect.DeepEqual(got, want) {
 		t.Error("the test manifest differs from api/manifests/atlassian/v1.json beyond the host and title; regenerate it")

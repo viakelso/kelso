@@ -11,7 +11,7 @@
 //	connection add --connector ID [--major N] [--config k=v]… [--ceiling FILE] [--label L] [--preset P]
 //	connection set <id>|--connection <id> [--config k=v]… [--status active|disabled] [--account ID] [--allow-shared-account=BOOL] [--file-host URL]…
 //	connection enable|disable|delete <id>|--connection <id>
-//	connection upgrade <id>|--connection <id> --major N
+//	connection upgrade <id>|--connection <id> --major N [--account ID]
 //	connection list
 //	ceiling show --connection <id>
 //	ceiling apply --connection <id> [--file FILE]   (JSON on stdin by default)
@@ -616,7 +616,9 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		return call("connection.set", connectionSetArgs{ID: id, Status: &st})
 	case "connection upgrade":
 		var major uint
+		var account string
 		fs.UintVar(&major, "major", 0, "the new manifest major version")
+		fs.StringVar(&account, "account", "\x00", "move the account pin ('' removes it)")
 		id, err := parse(fs, rest, true)
 		if err != nil {
 			return err
@@ -624,7 +626,11 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		if major == 0 {
 			return usagef("connection upgrade: --major is required")
 		}
-		return call("connection.upgrade", connectionUpgradeArgs{ID: id, Major: major})
+		in := connectionUpgradeArgs{ID: id, Major: major}
+		if account != "\x00" {
+			in.Account = &account
+		}
+		return call("connection.upgrade", in)
 	case "connection delete":
 		id, err := parse(fs, rest, true)
 		if err != nil {

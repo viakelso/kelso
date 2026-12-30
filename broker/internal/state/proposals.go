@@ -439,6 +439,11 @@ func (s *State) narrow(p *brokerv1.ChangeProposal) error {
 		if !narrower {
 			return refuse(brokerlocal.CodeWideningRequiresLocal, "")
 		}
+		if !maps.Equal(prev.Config, next.Config) { // else the manifest may be missing: disabling needs none
+			if err := s.accountStays(prev, next); err != nil {
+				return refuse(brokerlocal.CodeWideningRequiresLocal, "the pinned account belongs to another server")
+			}
+		}
 		if err := s.withinLock(tx, next.ID, next.Ceiling); err != nil { // 27 Locks
 			return err
 		}

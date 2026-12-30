@@ -159,6 +159,35 @@ func TestOwnerConfirmedConnections(t *testing.T) {
 		t.Fatal("the Mattermost token pinned no account")
 	}
 
+	step("its server changes on the broker host: the account id of the old server is never shown with the new one")
+	type accountOf struct {
+		Config      map[string]string `json:"config"`
+		AccountID   *string           `json:"account_id"`
+		AccountHost *string           `json:"account_host"`
+	}
+	account := func() (a accountOf) {
+		b.must(http.StatusOK, request{method: "GET", route: "/v1/connections/{connection}", params: map[string]string{"connection": chat.ID}}).decode(t, &a)
+		return a
+	}
+	pinned := account()
+	if pinned.AccountID == nil || pinned.AccountHost == nil || *pinned.AccountHost != fakes.HostMattermost {
+		t.Fatalf("before the change: %+v", pinned)
+	}
+	const newHost = "chat.example.net"
+	move := []string{"connection", "set", chat.ID, "--config", "host=" + newHost}
+	if _, errOut, err := w.run("kelso-broker connection set", h.env(), "", bins.broker, move...); err == nil ||
+		!strings.Contains(errOut, fakes.HostMattermost) || !strings.Contains(errOut, newHost) || !strings.Contains(errOut, "--account") {
+		t.Fatalf("a new server with the old account: %v %s", err, errOut)
+	}
+	h.cmd("", append(move, "--account", "")...)
+	waitFor(t, "the gateway to learn of the new server", 30*time.Second, func() bool {
+		a := account()
+		if a.AccountID != nil && (a.AccountHost == nil || *a.AccountHost != fakes.HostMattermost) {
+			t.Fatalf("account %s shown with another server: %+v", *a.AccountID, a)
+		}
+		return a.Config["host"] == newHost && a.AccountID == nil
+	})
+
 	step("the CLI: kelso connections create for a self-hosted host prints the statement and a check code; the owner confirms it on the hand-off page")
 	c := w.newCLI("owner")
 	c.login(b)

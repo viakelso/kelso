@@ -395,6 +395,7 @@ func TestInjectDomainsWithConfig(t *testing.T) {
 	m.Raw = nil
 	m.Fence["default"] = []string{"https://{config.host}/api/"}
 	m.Files.Hosts[0].Host = "{config.files}"
+	m.Account.PerServer = new(bool)
 	if fs := Lint(m); len(fs) != 0 {
 		t.Fatalf("lint: %v", fs) // lint can't check a placeholder host's domain
 	}

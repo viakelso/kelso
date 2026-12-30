@@ -5873,7 +5873,12 @@ type Connection struct {
 
 	// AccountContext Chat actors, display-escaped - where the account is (Slack's workspace), from the identity probe.
 	AccountContext *string `json:"account_context,omitempty"`
-	AccountId      *string `json:"account_id,omitempty"`
+
+	// AccountHost The service's server, such as gitlab.com, for a service people host themselves where an account_id is unique only within one server (gitlab, mattermost). Present there also before an account is connected; absent where the connector alone is enough.
+	AccountHost *string `json:"account_host,omitempty"`
+
+	// AccountId The account at the service, once one is connected. Two connections have the same account if connector, account_host and account_id are all equal, as strings; an account_host absent on both sides is equal. Opaque.
+	AccountId *string `json:"account_id,omitempty"`
 
 	// AccountKind Chat actors: the account's kind from the identity probe (a person's or a bot's token); absent when the connector doesn't say, which counts as a person.
 	AccountKind *ConnectionAccountKind `json:"account_kind,omitempty"`

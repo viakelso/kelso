@@ -1216,6 +1216,19 @@ don't allow passing its API through: `kelso-gateway serve --raw-off slack` (repe
 - The gateway enforces it. It is an operator's rule for a working gateway, not a limit on a compromised one: for that,
   hold `raw: deny` on the broker host ([27 Locks](27-platforms-and-tenancy.md#locks)), per connection.
 
+### Account ids per server
+
+The account id comes from the connector's identity probe ([06](06-broker-protocol-and-grants.md#identity-probe)). Some
+services count their accounts per server: account 7 of gitlab.com isn't account 7 of a self-managed GitLab. For those the
+API gives `account_host` with every connection, the server the id belongs to;
+[37](37-managed-workspaces.md#knowing-an-account-again) says how to compare accounts and what each connector's id is.
+
+A connector whose fence takes config says in `account.per_server` which it is: `true` for GitLab and Mattermost, `false`
+for Atlassian, whose id is a URL on the site. The lint asks for it, and with `true` for a config value in the host of the
+first `default` fence entry (`account_per_server`); a change needs a new major. `account_host` is the host of that entry,
+with its port unless that is the scheme's. When a connection goes to another server, its account doesn't go along
+([06](06-broker-protocol-and-grants.md#account-pin-and-the-account-index)).
+
 ### Connector updates
 
 A connection record holds the fence and credential slots resolved from its connector's manifest when it was created.

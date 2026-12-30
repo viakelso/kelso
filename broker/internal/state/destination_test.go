@@ -98,7 +98,7 @@ func TestCredentialStoredWithoutServers(t *testing.T) {
 	if _, err := e.st.Check(ctx, con, brokerlocal.SlotDefault); err != nil {
 		t.Fatalf("after the first start: %v", err)
 	}
-	if _, err := e.st.LocalEditConnection(ctx, con, state.LocalEdit{Config: map[string]string{"host": "other.example.org"}}); err != nil {
+	if _, err := e.st.LocalEditConnection(ctx, con, state.LocalEdit{Config: map[string]string{"host": "other.example.org"}, Account: ptr("1")}); err != nil {
 		t.Fatal(err)
 	}
 	e.upgraded(configManifest(t))

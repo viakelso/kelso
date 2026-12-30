@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -172,7 +173,8 @@ func TestGitLabOAuthOnlyAtGitLabCom(t *testing.T) {
 func TestGitLabOAuthTokenStaysOnItsHost(t *testing.T) {
 	w, con := gitlabWorld(t, fakes.HostGitLab)
 	w.connectOAuth(con)
-	move := state.LocalEdit{Config: map[string]string{"host": otherGitLab}}
+	account := strconv.Itoa(fakes.GitLabUserID) // named, so that only the sign-in is in the way
+	move := state.LocalEdit{Config: map[string]string{"host": otherGitLab}, Account: &account}
 	if _, err := w.state.LocalEditConnection(w.ctx, con, move); state.Code(err) != brokerlocal.CodeInvalidObject {
 		t.Fatalf("moved with a sign-in stored: %v", err)
 	}

@@ -4835,7 +4835,10 @@ export interface components {
             origin: "tunnel" | "local";
             requested_ceiling?: components["schemas"]["Ceiling"];
             stored_ceiling?: components["schemas"]["Ceiling"];
+            /** @description The account at the service, once one is connected. Two connections have the same account if connector, account_host and account_id are all equal, as strings; an account_host absent on both sides is equal. Opaque. */
             account_id?: string;
+            /** @description The service's server, such as gitlab.com, for a service people host themselves where an account_id is unique only within one server (gitlab, mattermost). Present there also before an account is connected; absent where the connector alone is enough. */
+            account_host?: string;
             /** @description Display-escaped. */
             account_label?: string;
             /**

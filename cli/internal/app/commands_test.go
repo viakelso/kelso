@@ -371,6 +371,13 @@ func TestConnectionsWarnAboutAnAdminToken(t *testing.T) {
 		}
 	}
 	h.g.Connections[0].AccountAdmin = nil
+	server := "chat.example.org" // the account's name alone doesn't say whose it is
+	h.g.Connections[0].AccountHost = &server
+	for _, args := range [][]string{{"connections", "list"}, {"connections", "show", "chat"}, {"connections", "check", "chat"}} {
+		if r := h.run(args...); r.code != 0 || !strings.Contains(r.out, server) {
+			t.Errorf("%v doesn't show the account's server: %d\n%s", args, r.code, r.out)
+		}
+	}
 	if r := h.run("connections", "list"); r.code != 0 || strings.Contains(r.err, "warning") {
 		t.Fatalf("not an admin: %s", r.err)
 	}

@@ -309,6 +309,10 @@
         "lower": {
           "type": "boolean"
         },
+        "per_server": {
+          "description": "Two servers of the service can give the same id to different accounts. Required, true or false, when the fence takes config; false when the id names the server already (pkg/manifest.AccountHost).",
+          "type": "boolean"
+        },
         "kind": {
           "description": "Chat actors: the account is a bot when the value at bot_when is true or a non-empty string, a person otherwise; or every account is of the constant kind (pkg/manifest.AccountKind). Exactly one of the two.",
           "type": "object",

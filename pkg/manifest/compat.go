@@ -20,7 +20,7 @@ func CheckCompat(prev, next Manifest) error { return findingsErr(CompatFindings(
 //     boundary; config fields unchanged;
 //   - auth: no new variant; variants keep kind and injection; OAuth keeps its URLs, client auth, PKCE and refresh
 //     setting, and its scopes are a subset;
-//   - account probe and partitions unchanged; webhooks unchanged;
+//   - account probe, the server of the first default fence entry (for a fence that takes config) and partitions unchanged; webhooks unchanged;
 //   - raw: may be added (the ceiling's raw tier is deny until raised); once present, each base unchanged and
 //     every prefix covered by a prefix of prev of that base. GraphQL: may be added; path and base unchanged;
 //     sensitive roots a superset. Request and response header allow-lists subsets; limits not raised;
@@ -53,6 +53,12 @@ func CompatFindings(prev, next Manifest) []Finding {
 	}
 	l.compatFence(prev)
 	l.compatAuth(prev)
+	if p := prev.Account; p != nil && p.PerServer != nil && (next.Account == nil || !jsonEqual(p.PerServer, next.Account.PerServer)) {
+		l.add("account.per_server", "compat_account", "it tells accounts apart; changing it needs a new major")
+	}
+	if TakesConfig(prev) && accountServer(prev) != accountServer(next) {
+		l.add("fence.default[0]", "compat_account", "this entry names the server of the pinned accounts; changing it needs a new major")
+	}
 	if !jsonEqual(pinOf(prev.Account), pinOf(next.Account)) {
 		l.add("account", "compat_account", "the identity probe defines the account pin; changing it needs a new major")
 	}
@@ -379,6 +385,6 @@ func pinOf(a *Account) *Account {
 		return nil
 	}
 	c := *a
-	c.Label, c.Kind, c.Context, c.Admin = "", nil, "", nil
+	c.Label, c.Kind, c.Context, c.Admin, c.PerServer = "", nil, "", nil, nil
 	return &c
 }

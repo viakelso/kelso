@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -324,7 +325,7 @@ func (a *Admin) PutConnectionCredential(ctx context.Context, req gen.PutConnecti
 	if body.Slot == brokerlocal.SlotApp {
 		a.recordAppClient(ctx, c.ID, r.GetClientId())
 	} else {
-		a.recordAccount(ctx, p.ID, c.ID, r)
+		a.recordAccount(ctx, p.ID, c.ID, c.RecordDigest, r)
 		a.recordCredential(ctx, c.ID, body.Slot, credentialPasted, r)
 	}
 	return gen.PutConnectionCredential200JSONResponse(metadata(body.Slot, r)), nil
@@ -453,7 +454,7 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 	}
 	switch {
 	case err == nil && r.GetAccountId() != "":
-		a.recordAccount(ctx, p.ID, c.ID, r)
+		a.recordAccount(ctx, p.ID, c.ID, c.RecordDigest, r)
 		a.recordCredential(ctx, c.ID, slot, "", r)
 	case err == nil:
 		a.recordHealth(ctx, c.ID, "ok", "")
@@ -641,8 +642,8 @@ func (a *Admin) pinnedHint(ctx context.Context, p core.Principal, c store.Connec
 // it) before the broker's next report carries the record. The credential is in place either way: a failure here is
 // logged, not returned.
 // by is the principal whose credential action pinned it (the OAuth flow's starter at the callback, which has no
-// signed-in caller), for the audit.
-func (a *Admin) recordAccount(ctx context.Context, by core.PrincipalID, con string, r *brokerv1.CredentialResult) {
+// signed-in caller), for the audit. seen is the digest of the connection's record from before the action.
+func (a *Admin) recordAccount(ctx context.Context, by core.PrincipalID, con string, seen []byte, r *brokerv1.CredentialResult) {
 	acct := r.GetAccountId()
 	if acct == "" {
 		return
@@ -651,10 +652,21 @@ func (a *Admin) recordAccount(ctx context.Context, by core.PrincipalID, con stri
 	// is one of two words or nothing; the admin mark is a warning only.
 	label, place := view.OptionalIdentity(r.GetAccountLabel()), view.OptionalIdentity(r.GetAccountContext())
 	if err := a.recordRan(ctx, func(ctx context.Context, q *store.Queries) error {
-		if err := q.ConnectionSetAccount(ctx, store.ConnectionSetAccountParams{AccountID: acct, AccountLabel: label,
+		n, err := q.ConnectionSetAccount(ctx, store.ConnectionSetAccountParams{AccountID: acct, AccountLabel: label,
 			AccountKind: view.AccountKind(r.GetAccountKind()), AccountContext: place, AccountAdmin: r.GetAccountAdmin(),
-			Now: a.now(), WorkspaceID: string(a.cfg.Workspace), ID: con}); err != nil {
+			Now: a.now(), WorkspaceID: string(a.cfg.Workspace), ID: con, SeenDigest: seen})
+		if err != nil {
 			return err
+		}
+		if n == 0 {
+			// A newer record came first, and the answer says nothing of it. Or the reported record isn't here yet: the
+			// credential works all the same.
+			c, err := a.connection(ctx, q, con, false)
+			if err != nil || !bytes.Equal(c.RecordDigest, seen) {
+				return err
+			}
+			return q.ConnectionSetHealth(ctx, store.ConnectionSetHealthParams{Health: "ok", Now: a.now(),
+				WorkspaceID: string(a.cfg.Workspace), ID: con})
 		}
 		return a.auditPersonShared(ctx, q, by, con)
 	}); err != nil {
@@ -903,6 +915,11 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 		done(httpapi.OAuthError, string(problem.InvalidInput))
 		return nil, kelso.New(problem.InvalidInput, "code")
 	}
+	var before store.Connection // empty when it can't be read: recordAccount then waits for the broker's report
+	_ = a.tx(ctx, func(q *store.Queries) (err error) {
+		before, err = a.connection(ctx, q, f.con, false)
+		return err
+	})
 	r, ex, err := a.credential(ctx, f.who, f.brk, f.con,
 		grant.Action{K: grant.ActionCredential, Op: "oauth.complete", Slot: f.slot, SH: sh[:]},
 		&brokerv1.CredentialAction{Op: "oauth.complete", Slot: f.slot, OauthState: state, OauthCode: code, OauthIss: iss})
@@ -936,7 +953,7 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 		done(httpapi.OAuthError, string(kelso.CodeOf(err)))
 		return nil, err
 	}
-	a.recordAccount(ctx, f.who.id, f.con, r)
+	a.recordAccount(ctx, f.who.id, f.con, before.RecordDigest, r)
 	a.recordCredential(ctx, f.con, f.slot, credentialOAuth, r)
 	if missingScopes(f.scopes, r.GetScopes()) {
 		done(httpapi.OAuthConnected, httpapi.ReasonScopesMissing)

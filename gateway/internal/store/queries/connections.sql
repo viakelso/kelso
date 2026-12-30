@@ -94,12 +94,16 @@ UPDATE connections SET account_label = coalesce(sqlc.narg(account_label), accoun
                        account_admin = @account_admin::boolean, updated_at = @now
 WHERE workspace_id = @workspace_id AND id = @id AND account_id = @account_id::text;
 
--- name: ConnectionSetAccount :exec
+-- name: ConnectionSetAccount :execrows
 -- The account a credential action pinned (put, rotate, oauth.complete, check), as the broker returned it, until its
 -- next report carries the record. A label the broker didn't return keeps the stored one. The broker probed the
 -- account to get it, so the connection's health is ok as of now.
 -- A kind or context the broker didn't return keeps the stored one only for the same account: a kind describes the
 -- account it came with, and a stale bot kind would skip the person's stricter defaults.
+-- The answer can be overtaken by a report of a changed record, whose server the account need not belong to: it is stored
+-- only while the record is the one the action was sent for (seen_digest), or names this account by now. And the stored
+-- record, which the server shown is read from, must be the one the broker reported last: of a change made while the broker
+-- was stopped the gateway first gets the digest alone.
 UPDATE connections SET account_label = coalesce(sqlc.narg(account_label), account_label),
                        account_kind = CASE WHEN account_id IS NOT DISTINCT FROM @account_id::text
                          THEN coalesce(sqlc.narg(account_kind), account_kind) ELSE sqlc.narg(account_kind) END,
@@ -108,7 +112,9 @@ UPDATE connections SET account_label = coalesce(sqlc.narg(account_label), accoun
                        account_admin = @account_admin::boolean,
                        account_id = @account_id::text,
                        health = 'ok', health_checked_at = @now::timestamptz, health_code = '', updated_at = @now
-WHERE workspace_id = @workspace_id AND id = @id;
+WHERE workspace_id = @workspace_id AND id = @id
+  AND sha256(record) = record_digest
+  AND (record_digest = sqlc.narg(seen_digest)::bytea OR account_id = @account_id::text);
 
 -- name: ConnectionSetAppClient :exec
 -- The OAuth app client id a credential put for slot app stored, as the broker returned it (not secret).

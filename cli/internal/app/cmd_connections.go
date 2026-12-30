@@ -29,7 +29,7 @@ import (
 
 var connectionColumns = []output.Column{
 	{Header: "ID", Path: "id"}, {Header: "LABEL", Path: "label"}, {Header: "CONNECTOR", Path: "connector"}, {Header: "STATUS", Path: "status"}, {Header: "HEALTH", Path: "health"},
-	{Header: "ORIGIN", Path: "origin"}, {Header: "ACCOUNT", Path: "account_label"},
+	{Header: "ORIGIN", Path: "origin"}, {Header: "ACCOUNT", Path: "account_label"}, {Header: "SERVER", Path: "account_host"},
 }
 
 // maxSecret bounds a credential read from stdin.
@@ -344,6 +344,7 @@ func runCreate(ctx context.Context, inv *invocation) error {
 var checkColumns = []output.Column{
 	{Header: "ID", Path: "id"}, {Header: "LABEL", Path: "label"}, {Header: "HEALTH", Path: "health"},
 	{Header: "CHECKED", Path: "health_checked_at"}, {Header: "CODE", Path: "health_code"}, {Header: "ACCOUNT", Path: "account_label"},
+	{Header: "SERVER", Path: "account_host"},
 }
 
 func runCheck(ctx context.Context, inv *invocation) error {
