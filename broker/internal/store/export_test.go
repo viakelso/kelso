@@ -1,5 +1,7 @@
 package store
 
+import "viakelso.com/kelso/pkg/keywrap"
+
 // RawCredential returns the stored bytes of a credential row (tests only).
 func (t *Tx) RawCredential(con, slot string) []byte {
 	return append([]byte(nil), t.tx.Bucket(bucketCreds).Get(credKey(con, slot))...)
@@ -36,4 +38,12 @@ func PutEntry(tx *Tx, l Log, seq uint64, v []byte) error {
 		return err
 	}
 	return b.Put(seqKey(seq), v)
+}
+
+// ForgetOpen lets a test open a copy of a pool's store beside it, as another process would.
+func ForgetOpen() { openKeySpaces.Clear() }
+
+// SetKeySpace makes a store name another store's keys (tests only: a file put together from two).
+func SetKeySpace(tx *Tx, name keywrap.WorkspaceID) error {
+	return tx.tx.Bucket(bucketMeta).Put(keyKeySpace, []byte(name))
 }

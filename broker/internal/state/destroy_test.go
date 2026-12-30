@@ -50,14 +50,14 @@ func TestPoolDestroysWhatALocalChangeTakesAway(t *testing.T) {
 			if _, err := setToken(ctx, e.st, rec.ID); err != nil {
 				t.Fatal(err)
 			}
-			before, err := kr.Current(ctx, workspace, keywrap.PurposeCredential)
+			before, err := kr.Current(ctx, st.KeySpace(), keywrap.PurposeCredential)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if err := change(e.st, rec.ID); err != nil {
 				t.Fatal(err)
 			}
-			for _, r := range kr.Versions(workspace, keywrap.PurposeCredential) {
+			for _, r := range kr.Versions(st.KeySpace(), keywrap.PurposeCredential) {
 				if r == before {
 					t.Fatal("the key of the credential that went is still kept")
 				}

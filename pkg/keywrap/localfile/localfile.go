@@ -550,7 +550,8 @@ func (k *Keyring) removeLeftovers() error {
 }
 
 // DestroyOthers implements keywrap.VersionDestroyer. As with ScheduleDestroy, the bytes may stay in freed disk blocks and
-// in memory until reuse.
+// in memory until reuse. A process that died while it replaced the keyring can have left a file with the older keys
+// beside it; that goes too, or nothing is confirmed.
 func (k *Keyring) DestroyOthers(_ context.Context, keep keywrap.KeyRef) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -567,6 +568,9 @@ func (k *Keyring) DestroyOthers(_ context.Context, keep keywrap.KeyRef) error {
 	}
 	if !kept {
 		return fmt.Errorf("%w: %s is not in the keyring", keywrap.ErrNotFound, describe(keep))
+	}
+	if err := k.removeLeftovers(); err != nil {
+		return err
 	}
 	if len(next.Keys) == len(k.f.Keys) {
 		return nil

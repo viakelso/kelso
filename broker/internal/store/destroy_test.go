@@ -143,6 +143,7 @@ func oldCopyOpensNothing(t *testing.T, old, dir, con string) {
 	at := t.TempDir()
 	copyFile(t, old, filepath.Join(at, "state.db"))
 	copyFile(t, filepath.Join(dir, "keyring"), filepath.Join(at, "keyring"))
+	store.ForgetOpen()
 	s, err := openManaged(t, at, keyring(t, at))
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +168,7 @@ func TestDestroyLeavesNoKeyAndNoOtherCredentialTouched(t *testing.T) {
 	gone(t, s, con1)
 	opens(t, s, con2, staying)
 	oldCopyOpensNothing(t, old, dir, con1)
-	if n := len(keyring(t, dir).Versions(workspace, keywrap.PurposeCredential)); n != 1 {
+	if n := len(keyring(t, dir).Versions(s.KeySpace(), keywrap.PurposeCredential)); n != 1 {
 		t.Fatalf("%d store keys are kept, want 1", n)
 	}
 }
@@ -433,6 +434,115 @@ func TestRepeatedOrderAfterARestore(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A store and a keyring from different backups: the store's key is gone. It must still take sign-ins, or the service would
+// give out tokens that nobody keeps. It learns of it when it is opened, or while it is open.
+func TestStoreWithoutItsKeyTakesSignIns(t *testing.T) {
+	for _, name := range []string{"older store", "older keyring", "keyring exchanged while open"} {
+		t.Run(name, func(t *testing.T) {
+			s, kw, dir := managed(t)
+			db, ring, backup := filepath.Join(dir, "state.db"), filepath.Join(dir, "keyring"), t.TempDir()
+			n := generation(t, s)
+			if err := signIn(s, con1, n, "first"); err != nil {
+				t.Fatal(err)
+			}
+			copyFile(t, db, filepath.Join(backup, "state.db"))
+			copyFile(t, ring, filepath.Join(backup, "keyring"))
+			if err := destroy(s, con1, n); err != nil {
+				t.Fatal(err)
+			}
+			switch name {
+			case "keyring exchanged while open":
+				copyFile(t, filepath.Join(backup, "keyring"), ring)
+				kw.Keyring = keyring(t, dir)
+			default:
+				_ = s.Close()
+				if name == "older store" {
+					copyFile(t, filepath.Join(backup, "state.db"), db)
+				} else {
+					copyFile(t, filepath.Join(backup, "keyring"), ring)
+				}
+				var err error
+				if s, err = openManaged(t, dir, keyring(t, dir)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := signIn(s, con2, generation(t, s), "new"); err != nil {
+				t.Fatalf("sign-in: %v", err)
+			}
+			opens(t, s, con2, "new")
+		})
+	}
+}
+
+// Stores with one keyring and one workspace, of either kind: a destruction in one must leave the keys of the others.
+func TestDestructionStaysInItsStore(t *testing.T) {
+	ctx := context.Background()
+	ordinary, dir := open(t)
+	kw := keyring(t, dir)
+	if _, err := ordinary.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "default", Kind: store.KindToken, Secret: store.NewSecret([]byte("own"))}, 0); err != nil {
+		t.Fatal(err)
+	}
+	var pools []*store.Store
+	for range 2 {
+		s, err := openManaged(t, t.TempDir(), kw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(signIn(s, con1, generation(t, s), "leaving"), signIn(s, con2, generation(t, s), "staying")); err != nil {
+			t.Fatal(err)
+		}
+		pools = append(pools, s)
+	}
+	if err := destroy(pools[0], con1, 1); err != nil {
+		t.Fatal(err)
+	}
+	opens(t, pools[0], con2, "staying")
+	opens(t, pools[1], con1, "leaving")
+	path := ordinary.Path()
+	_ = ordinary.Close()
+	ordinary, err := store.Open(ctx, store.Options{Path: path, KeyWrapper: keyring(t, dir), Workspace: workspace, BrokerGroup: group})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ordinary.Close() })
+	opens(t, ordinary, con1, "own")
+}
+
+// A copy of a store's file has the same keys. Beside the original it isn't opened, and a store that names other keys than
+// its own isn't either. Both are refused before any key changes.
+func TestStoreRefusesKeysThatArentItsOwn(t *testing.T) {
+	s, _, dir := managed(t)
+	if err := signIn(s, con1, generation(t, s), "own"); err != nil {
+		t.Fatal(err)
+	}
+	refuses := func(path string, want error) {
+		t.Helper()
+		before, err := os.ReadFile(filepath.Join(dir, "keyring"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := openManaged(t, path, keyring(t, dir)); !errors.Is(err, want) {
+			t.Fatalf("%v, want %v", err, want)
+		}
+		if after, err := os.ReadFile(filepath.Join(dir, "keyring")); err != nil || !bytes.Equal(before, after) {
+			t.Fatal("a refused store changed the keyring")
+		}
+	}
+	at := t.TempDir()
+	copyFile(t, s.Path(), filepath.Join(at, "state.db"))
+	refuses(at, store.ErrLocked)
+	opens(t, s, con1, "own")
+
+	other, _, _ := managed(t)
+	if err := s.Update(func(tx *store.Tx) error { return store.SetKeySpace(tx, other.KeySpace()) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	refuses(dir, store.ErrCorrupt)
 }
 
 // An ordinary store isn't converted, a pool's isn't opened as an ordinary one, and an ordinary one takes no order.

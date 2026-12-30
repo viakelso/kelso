@@ -112,7 +112,7 @@ func TestDestroyRefusesAnotherOnesOrder(t *testing.T) {
 	}{
 		"another workspace":          {edit: func(g *grant.Grant) { g.Wsp = "wsp_bbbbbbbbbbbbbbbbbbbbbbbbbb" }, want: grant.RefusalWrongAudience},
 		"another broker":             {edit: func(g *grant.Grant) { g.Aud = "brk_other" }, want: grant.RefusalWrongAudience},
-		"an unknown connection":      {edit: func(g *grant.Grant) { g.Con = "con_cccccccccccccccccccccccccc" }, want: grant.RefusalConnectionUnknown},
+		"no connection id":           {edit: func(g *grant.Grant) { g.Con = "con c" }, want: grant.RefusalRequestMismatch},
 		"another signer":             {sign: true, want: grant.RefusalUnknownKid},
 		"a higher number":            {act: &brokerv1.CredentialAction{Op: state.OpDestroy, Slot: "default", Generation: n + 50}, want: grant.RefusalRequestMismatch},
 		"another slot":               {act: &brokerv1.CredentialAction{Op: state.OpDestroy, Slot: "app", Generation: a.Gen}, want: grant.RefusalRequestMismatch},
@@ -139,6 +139,65 @@ func TestDestroyRefusesAnotherOnesOrder(t *testing.T) {
 				t.Error("a credential is gone")
 			}
 		})
+	}
+}
+
+// The connection's own rate limit doesn't hold a destruction up: a gateway may narrow it to 0 and can't widen it again.
+func TestDestroyIgnoresTheConnectionsRate(t *testing.T) {
+	h, _ := newPoolHarness(t)
+	n := h.generation(h.con)
+	rec, _, err := h.state.Record(h.con)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Ceiling.Rate = brokerlocal.Rate{}
+	if err := h.st.Update(func(tx *store.Tx) error { return tx.PutRecord(rec) }); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.destroy(n); r.GetStatus() != brokerv1.ExecResult_OK {
+		t.Fatalf("%v %s", r.GetStatus(), r.GetRefusal())
+	}
+	// Orders have a limit of their own.
+	for range 200 {
+		if r := h.destroy(n); r.GetRefusal() == grant.RefusalRateLimited {
+			return
+		}
+	}
+	t.Fatal("a flood of orders isn't limited")
+}
+
+// After a restore, or a deletion on the pool's host, the broker may not know the connection or its slot. The gateway needs
+// its confirmation, and a sign-in under that number must not appear afterwards.
+func TestDestroyWhatTheBrokerDoesntKnow(t *testing.T) {
+	h, _ := newPoolHarness(t)
+	const con = "con_cccccccccccccccccccccccccc"
+	kept := h.generation(h.con)
+	for _, tc := range []struct {
+		con, slot string
+		n         uint64
+	}{{con, "default", 500}, {h.con, "gone", 700}} {
+		g := h.credGrant(grant.Action{K: grant.ActionCredential, Op: state.OpDestroy, Slot: tc.slot, Gen: tc.n})
+		g.Con = tc.con
+		r := h.execCred(g, &brokerv1.CredentialAction{Op: state.OpDestroy, Slot: tc.slot, Generation: tc.n}).Frame
+		if r.GetStatus() != brokerv1.ExecResult_OK {
+			t.Fatalf("%s %s: %v %s", tc.con, tc.slot, r.GetStatus(), r.GetRefusal())
+		}
+		if err := h.st.View(func(tx *store.Tx) error {
+			for n, want := range map[uint64]bool{1: true, tc.n: true, tc.n + 1: false} {
+				if got, err := tx.Retired(tc.con, tc.slot, n); err != nil || got != want {
+					t.Errorf("%s %s: number %d retired: %t, %v", tc.con, tc.slot, n, got, err)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := h.st.NewGeneration(); err != nil || n <= tc.n {
+			t.Fatalf("number %d is given after %d was destroyed: %v", n, tc.n, err)
+		}
+	}
+	if h.generation(h.con) != kept {
+		t.Fatal("another credential is gone")
 	}
 }
 

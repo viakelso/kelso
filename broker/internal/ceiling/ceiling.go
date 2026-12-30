@@ -28,6 +28,14 @@ const OpOAuthComplete = "oauth.complete"
 // OpDestroy destroys a credential in a broker pool's store (37 Destroying a credential).
 const OpDestroy = "destroy"
 
+// DestroyBucket is the Limiter's name for all destructions of a store, and DestroyRate their rate. A connection's own
+// rate may be 0 or used up by a slow call, and must not keep its credential from being destroyed. No connection id has
+// this form.
+const DestroyBucket = "\x00destroy"
+
+// DestroyRate lets a whole workspace be destroyed quickly, and bounds a flood of orders: each makes a new store key.
+var DestroyRate = brokerlocal.Rate{RPS: 10, Burst: 50, Concurrency: 4}
+
 func denied(reason string) error {
 	return &grant.Error{Code: grant.RefusalCeilingDenied, Reason: reason}
 }

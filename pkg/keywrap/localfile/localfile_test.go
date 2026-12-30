@@ -618,6 +618,13 @@ func TestRemovedKeysLeaveNoLeftover(t *testing.T) {
 		"retire": func(k *localfile.Keyring, old keywrap.KeyRef) error {
 			return k.Retire(ctx, "wsp_01", keywrap.PurposeRoot, []uint32{old.Version})
 		},
+		"destroy others": func(k *localfile.Keyring, _ keywrap.KeyRef) error {
+			keep, err := k.Current(ctx, "wsp_01", keywrap.PurposeRoot)
+			if err != nil {
+				return err
+			}
+			return k.DestroyOthers(ctx, keep)
+		},
 		"delete a workspace": func(k *localfile.Keyring, _ keywrap.KeyRef) error { return k.ScheduleDestroy(ctx, "wsp_01", 0) },
 	}
 	for name, remove := range removals {
@@ -680,18 +687,28 @@ func TestRemovedKeysLeaveNoLeftover(t *testing.T) {
 	}
 }
 
-// A key retired before a release that removes leftovers may still be in one, with nothing left to retire.
-func TestRetireNothingRemovesLeftovers(t *testing.T) {
-	k, path := newRing(t)
-	if _, err := k.Rotate(ctx, "wsp_01", keywrap.PurposeRoot); err != nil {
-		t.Fatal(err)
-	}
-	crash(t, "before-rename", path)
-	if err := k.Retire(ctx, "wsp_01", keywrap.PurposeRoot, nil); err != nil {
-		t.Fatal(err)
-	}
-	if got := entries(t, filepath.Dir(path)); len(got) != 1 {
-		t.Fatalf("left: %v, want the keyring alone", got)
+// A key removed before a release that removes leftovers may still be in one, with nothing left to remove.
+func TestNothingToRemoveRemovesLeftovers(t *testing.T) {
+	for name, remove := range map[string]func(k *localfile.Keyring, only keywrap.KeyRef) error{
+		"retire": func(k *localfile.Keyring, _ keywrap.KeyRef) error {
+			return k.Retire(ctx, "wsp_01", keywrap.PurposeRoot, nil)
+		},
+		"destroy others": func(k *localfile.Keyring, only keywrap.KeyRef) error { return k.DestroyOthers(ctx, only) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			k, path := newRing(t)
+			only, err := k.Rotate(ctx, "wsp_01", keywrap.PurposeRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			crash(t, "before-rename", path)
+			if err := remove(k, only); err != nil {
+				t.Fatal(err)
+			}
+			if got := entries(t, filepath.Dir(path)); len(got) != 1 {
+				t.Fatalf("left: %v, want the keyring alone", got)
+			}
+		})
 	}
 }
 

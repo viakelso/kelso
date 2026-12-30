@@ -2,10 +2,13 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"viakelso.com/kelso/pkg/aead"
 	"viakelso.com/kelso/pkg/grant/dcbor"
@@ -38,11 +41,27 @@ var (
 var bucketGenerations = []byte("generations")
 
 var (
+	keyKeySpace  = []byte("key_space")  // the name of this store's own keys
 	keyStoreKey  = []byte("store_key")  // the reference of the key every credential is wrapped with
 	keyGiven     = []byte("generation") // the newest number given or named by an order
 	keyRetired   = []byte("retired")    // counts retirements
 	keyDestroyed = []byte("destroyed")  // the value of retired whose old keys are destroyed
 )
+
+// keySpacePrefix begins the name of a pool store's keys. No workspace id begins like this.
+const keySpacePrefix = "store_"
+
+// newKeySpace names the keys of a new pool's store. A destruction destroys every other key under the name, so no two
+// stores may share one: an ordinary store's keys are under its workspace, and each pool's store has its own random name.
+func newKeySpace() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails (Go 1.24+)
+	return keySpacePrefix + hex.EncodeToString(b[:])
+}
+
+// openKeySpaces holds the names in use in this process. Only a copy of a store's file has the same one, and a destruction
+// in one of the two would destroy the other's keys.
+var openKeySpaces sync.Map
 
 // slotRow is what stays of a slot's sign-ins (dCBOR). It holds no secret, and nothing deletes it.
 type slotRow struct {
@@ -55,6 +74,10 @@ type slotRow struct {
 
 // Managed reports whether this is a pool's store.
 func (s *Store) Managed() bool { return s.managed }
+
+// KeySpace is the name of a pool store's own keys in the key backend, "" for an ordinary store. Deleting the store's keys
+// for good goes by this name, not by the workspace's.
+func (s *Store) KeySpace() keywrap.WorkspaceID { return keywrap.WorkspaceID(s.keySpace) }
 
 // NewGeneration gives a sign-in its number, before anything is exchanged with the service. It never gives one twice.
 func (s *Store) NewGeneration() (uint64, error) {
@@ -215,7 +238,7 @@ func (s *Store) ReplaceKey(ctx context.Context, order uint64) error {
 		return nil
 	}
 	// Always a new key, never one an interrupted change left: after a restore that one may open a newer copy of the file.
-	next, err := s.kw.Rotate(ctx, keywrap.WorkspaceID(s.workspace), keywrap.PurposeCredential)
+	next, err := s.kw.Rotate(ctx, keywrap.WorkspaceID(s.keySpace), keywrap.PurposeCredential)
 	if err != nil {
 		return fmt.Errorf("store: new store key: %w", err)
 	}
@@ -270,15 +293,38 @@ func (t *Tx) rewrap(ctx context.Context, next keywrap.KeyRef) error {
 	return t.tx.Bucket(bucketMeta).Put(keyStoreKey, []byte(kref))
 }
 
-// openManaged finishes Open for a pool's store.
+// openManaged finishes Open for a pool's store. It changes no key before it knows that the store's keys are its own.
 func (s *Store) openManaged(ctx context.Context) error {
-	var has bool
+	var space, kref string
 	if err := s.View(func(t *Tx) error {
-		has = t.tx.Bucket(bucketMeta).Get(keyStoreKey) != nil
+		m := t.tx.Bucket(bucketMeta)
+		space, kref = string(m.Get(keyKeySpace)), string(m.Get(keyStoreKey))
 		return nil
 	}); err != nil {
 		return err
 	}
+	id, ok := strings.CutPrefix(space, keySpacePrefix)
+	if b, err := hex.DecodeString(id); !ok || err != nil || len(b) != 16 {
+		return fmt.Errorf("%w: key space", ErrCorrupt)
+	}
+	if kref != "" {
+		ref, err := aead.ParseKeyRef(kref)
+		if err != nil || ref.Workspace != keywrap.WorkspaceID(space) || ref.Purpose != keywrap.PurposeCredential {
+			return fmt.Errorf("%w: the store key isn't this store's own", ErrCorrupt)
+		}
+	}
+	if _, used := openKeySpaces.LoadOrStore(space, true); used {
+		return fmt.Errorf("%w: a copy of this store is open", ErrLocked)
+	}
+	s.keySpace = space
+	if err := s.prepareKey(ctx, kref != ""); err != nil {
+		openKeySpaces.Delete(space)
+		return err
+	}
+	return nil
+}
+
+func (s *Store) prepareKey(ctx context.Context, has bool) error {
 	if !has {
 		ref, err := s.kekRef(ctx)
 		if err != nil {
@@ -288,13 +334,30 @@ func (s *Store) openManaged(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if err := s.Update(func(t *Tx) error { return t.tx.Bucket(bucketMeta).Put(keyStoreKey, []byte(kref)) }); err != nil {
-			return err
-		}
+		return s.Update(func(t *Tx) error { return t.tx.Bucket(bucketMeta).Put(keyStoreKey, []byte(kref)) })
 	}
 	// A failure isn't the caller's: the other credentials work, and whoever waits for a confirmation orders again.
 	_ = s.DestroyRetired(ctx)
 	return nil
+}
+
+// replaceLostKey makes a new store key when the backend doesn't have the present one: the store or the backend came from
+// another backup. Without it the store could take no sign-in any more. What the lost key wrapped is lost already. A
+// sign-in or renewal that needs the key calls it; opening doesn't, so that a store opened with the wrong backend by
+// mistake changes nothing there.
+func (s *Store) replaceLostKey(ctx context.Context) error {
+	ref, err := s.storeKey(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := s.kw.Wrap(ctx, ref, make([]byte, 32), []byte("probe")); !errors.Is(err, keywrap.ErrNotFound) {
+		return err
+	}
+	var order uint64
+	if err := s.Update(func(t *Tx) error { order, err = t.retire(); return err }); err != nil {
+		return err
+	}
+	return s.ReplaceKey(ctx, order)
 }
 
 // DestroyRetired replaces the store key if a credential went since the last time: one that was replaced or deleted, or

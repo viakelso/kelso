@@ -2605,8 +2605,9 @@ type CredentialAction struct {
 	// another issuer, and one without iss when that server says it always sends it.
 	OauthIss string `protobuf:"bytes,8,opt,name=oauth_iss,json=oauthIss,proto3" json:"oauth_iss,omitempty"`
 	// destroy: every sign-in of the slot up to this number is retired for good, and the credential of one is destroyed;
-	// equals the grant's gen. OK means that no key that is kept opens it. Any failure leaves it retired: order again, with
-	// a new grant. Refused local_only unless Hello.destroy_protocol is 1.
+	// equals the grant's gen. OK means that it can no longer be read through the store and its key backend; it is no promise
+	// about a call that already runs, memory, old blocks and snapshots of the disk, or copies of keys (37). Any failure
+	// leaves it retired: order again, with a new grant. Refused local_only unless Hello.destroy_protocol is 1.
 	Generation    uint64 `protobuf:"varint,9,opt,name=generation,proto3" json:"generation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

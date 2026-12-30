@@ -125,7 +125,8 @@ func Signing(p Purpose) bool {
 // destroy one credential (37 Destroying a credential). A backend that only schedules a deletion doesn't implement it.
 type VersionDestroyer interface {
 	// DestroyOthers destroys every version of keep's key but keep, irreversibly. When it returns nil, none of them can be
-	// used again. With nothing to destroy it returns nil. It destroys nothing when it doesn't hold keep (ErrNotFound).
+	// used again through the backend, and it keeps none in a file or record of its own. That is no promise about memory,
+	// old blocks or snapshots of a disk, or copies the operator made. With nothing to destroy it returns nil. It destroys nothing when it doesn't hold keep (ErrNotFound).
 	DestroyOthers(ctx context.Context, keep KeyRef) error
 }
 

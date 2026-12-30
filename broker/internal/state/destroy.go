@@ -52,10 +52,14 @@ func (s *State) destroyRetired(ctx context.Context) {
 
 // destroy carries out "destroy up to a generation" (37 Destroying a credential). A nil error confirms it. After any other
 // answer the sign-ins are retired as far as the store could write that, and the order has to come again. The account pin
-// and the connection stay.
+// and the connection stay. A connection or slot that the store doesn't know has nothing left to destroy; its number is
+// recorded like any other.
 func (s *State) destroy(ctx context.Context, con, slot string, upTo uint64) error {
 	if !s.st.Managed() {
 		return refuse(grant.RefusalLocalOnly, "")
+	}
+	if !brokerlocal.ValidConnectionID(con) || !brokerlocal.ValidSlot(slot) {
+		return refuse(grant.RefusalRequestMismatch, "connection or slot")
 	}
 	var order uint64
 	s.mu.Lock()
@@ -64,13 +68,13 @@ func (s *State) destroy(ctx context.Context, con, slot string, upTo uint64) erro
 		if err != nil {
 			return err
 		}
-		if !ok {
-			return refuse(grant.RefusalConnectionUnknown, "")
+		var d []byte
+		if ok {
+			d = recordDigest(rec)
 		}
 		if order, err = tx.RetireUpTo(con, slot, upTo); err != nil {
 			return err
 		}
-		d := recordDigest(rec)
 		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceTunnel, Kind: brokerlocal.KindCredential, ID: con,
 			PrevDigest: d, NewDigest: d, Outcome: brokerlocal.OutcomeApplied})
 	})

@@ -486,8 +486,9 @@ the broker decides whether an activation came first.
 
 ### Staged credentials
 
-Each sign-in gets a **generation**, a number that only grows within a workspace's store and never repeats. The broker
-assigns it and binds it to the session before it exchanges anything with the provider. Refreshing keeps the
+Each sign-in gets a **generation**, a number that only grows within a workspace's store and never repeats while the
+store isn't restored. What a restored store must learn before it gives one is part of [opening it](#after-a-restore).
+The broker assigns it and binds it to the session before it exchanges anything with the provider. Refreshing keeps the
 generation. (The store's versions restart after a delete today, so they can't serve.) A slot has at most one live and
 one staged credential, and only these transitions, each one transaction at the broker:
 
@@ -505,7 +506,8 @@ one staged credential, and only these transitions, each one transaction at the b
   back. The record holds no secret. It outlives the credential, a new store key and a restart, and goes only with the
   store.
 - **An order may name a number the store hasn't given,** after a restore. The store then goes on above it, so that a
-  retired number is never given again. A number more than 2^32 ahead is refused, so that one order can't use them up.
+  retired number is never given again. A number more than 2^32 ahead is refused, so that one order can't use them up. A
+  compromised gateway can still do it with many orders, and then the store takes no sign-in.
 - **A pool takes no pasted credential over the tunnel** (`put`, `rotate`). Its sender knows no generation, so one that
   arrives after a destruction would look like a new sign-in.
 - Nothing can use a staged credential: no call, watch, refresh or check. The broker drops it at its deadline by itself,
@@ -633,21 +635,28 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
 | `destroyed` | the broker confirmed it |
 
 - **What `destroyed` means:** the credential can no longer be read through the store and its key backend, by anybody.
-  The same holds for a replaced credential and for a staged one that was dropped. Nobody waits for a confirmation of
-  those, so if the key store fails then, the next change or start makes up for it. It is **no** promise about
+  The same holds for a replaced credential and for a staged one that was dropped. It is **no** promise about
   - a call that already runs, which ends with the credential it has read, or what is left of one in the broker's memory;
   - old blocks and snapshots of the disk. The ciphertext may stay there, and with a key file the old key too;
   - copies of keys that the operator made.
 - **What the operator must do:** back up the store keys apart from the stores, or not at all, and keep neither longer
   than the days stated as `backup_days`. Whoever has a copy of both from before can still read the credential.
-- **How:** each credential has its own data key, wrapped with the workspace's store key, as today. The broker makes a
-  new store key, wraps the remaining data keys with it, and destroys the old store key. Only then it confirms. After a
-  crash it starts again with another new key, never with one that was left over: a newer copy of the store may know that
-  one. One such change can serve several orders. A credential whose key is lost already, after a restore, doesn't hold a
-  destruction up. A pool needs a key backend that can destroy one key at once
+- Nobody waits for a confirmation when a credential is replaced or dropped, so if the key store fails then, the next
+  change or start makes up for it.
+- **How:** each credential has its own data key, wrapped with the store key, as today. A pool's store has its keys
+  under a random name of its own, which no other store shares, so a destruction can't reach another store's keys. It
+  is checked before any key changes, and a copy of a store isn't opened while the original is. The broker makes a new
+  store key, wraps the remaining data keys with it, and destroys the old store key. Only then it confirms. After a
+  crash it starts again with another new key, never with one that was left over: a newer copy of the store may know
+  that one. One such change can serve several orders. A credential whose key is lost already, after a restore, doesn't
+  hold a destruction up, and the next sign-in gets a new store key. A row that is damaged in the file does hold it up:
+  the order stays unconfirmed until the host has removed the row. Files with older keys that an interrupted change
+  left beside a key file go before anything is confirmed. A pool needs a key backend that can destroy one key at once
   ([11](11-data-model-and-keys.md#keywrapper-interface)), and its store doesn't open with another.
-- **An order is a grant** for one connection, slot and generation. It works on a disabled connection, because the gateway
-  disables first. A store that isn't a pool's refuses it (`local_only`). The OAuth app's slot can't be named.
+- **An order is a grant** for one connection, slot and generation. It works on a disabled connection, because the
+  gateway disables first, and the connection's own rate doesn't limit it; all orders of a store share a rate of their
+  own. An order for a connection or slot the store doesn't know is carried out too: its number is recorded, and
+  nothing is left. A store that isn't a pool's refuses it (`local_only`). The OAuth app's slot can't be named.
 - **Repeating an order carries it out again,** also when it was confirmed before. After a [restore](#after-a-restore)
   that is how a product makes sure.
 - Copies in the operator's backups last as long as those backups do. The operator states how long that is, in days, and

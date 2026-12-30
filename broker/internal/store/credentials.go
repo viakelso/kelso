@@ -12,6 +12,7 @@ import (
 
 	"viakelso.com/kelso/pkg/aead"
 	"viakelso.com/kelso/pkg/grant/dcbor"
+	"viakelso.com/kelso/pkg/keywrap"
 )
 
 // Credential kinds, bound into the AAD. A ciphertext stored under one kind does not open as another.
@@ -393,6 +394,7 @@ func (s *Store) commit(ctx context.Context, c Credential, expect uint32, of *[32
 // SealAndPut seals c as the version after expect and runs fn in a transaction, where put stores it (PutCredential). When
 // a pool's store key is replaced meanwhile, both run again: a credential the service gave only once isn't lost to it.
 func (s *Store) SealAndPut(ctx context.Context, c Credential, expect uint32, fn func(t *Tx, put func() error) error) error {
+	recovered := false
 	for {
 		before, err := s.storeKey(ctx)
 		if err != nil {
@@ -404,6 +406,12 @@ func (s *Store) SealAndPut(ctx context.Context, c Credential, expect uint32, fn 
 		}
 		if err == nil || !s.managed || ctx.Err() != nil {
 			return err
+		}
+		if errors.Is(err, keywrap.ErrNotFound) && !recovered {
+			if s.replaceLostKey(ctx) == nil {
+				recovered = true // the new key can have the lost one's name, so the look below doesn't tell
+				continue
+			}
 		}
 		if now, kerr := s.storeKey(ctx); kerr != nil || now == before {
 			return err

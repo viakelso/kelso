@@ -101,6 +101,7 @@ type Store struct {
 	closed    atomic.Bool
 	managed   bool
 	keyChange sync.Mutex // one ReplaceKey at a time
+	keySpace  string     // managed: the name of this store's own keys (destroy.go)
 }
 
 // Open opens or creates the state file. It refuses a file that isn't a private regular file, makes sure the
@@ -149,6 +150,11 @@ func (s *Store) init(ctx context.Context) error {
 		want := []byte{FormatVersion}
 		if s.managed {
 			want[0] = FormatManaged
+			if meta.Get([]byte("format")) == nil {
+				if err := meta.Put(keyKeySpace, []byte(newKeySpace())); err != nil {
+					return err
+				}
+			}
 			if _, err := tx.CreateBucketIfNotExists(bucketGenerations); err != nil {
 				return err
 			}
@@ -196,6 +202,9 @@ func (s *Store) init(ctx context.Context) error {
 // kekRef returns the current credential KEK, creating the first version on a new broker.
 func (s *Store) kekRef(ctx context.Context) (keywrap.KeyRef, error) {
 	tid := keywrap.WorkspaceID(s.workspace)
+	if s.managed {
+		tid = keywrap.WorkspaceID(s.keySpace)
+	}
 	ref, err := s.kw.Current(ctx, tid, keywrap.PurposeCredential)
 	if errors.Is(err, keywrap.ErrNotFound) {
 		ref, err = s.kw.Rotate(ctx, tid, keywrap.PurposeCredential)
@@ -211,7 +220,11 @@ func (s *Store) Close() error {
 	if s.closed.Swap(true) {
 		return nil
 	}
-	return s.db.Close()
+	err := s.db.Close()
+	if s.managed {
+		openKeySpaces.Delete(s.keySpace)
+	}
+	return err
 }
 
 // Available reports whether the store can serve reads (06 Verification order step 5, store_unavailable).

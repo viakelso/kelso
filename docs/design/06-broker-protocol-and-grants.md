@@ -695,11 +695,13 @@ only for stores that a [broker pool](37-managed-workspaces.md#broker-pool) enrol
 only to a broker that says it supports them. Every other broker keeps the rules above.
 
 **Built at the broker:** generations, their durable retirement and `destroy`. A credential action `destroy` names the
-grant's connection, slot and generation, and is answered `OK` only when it is `destroyed`. A sign-in that is retired is
-refused with `generation_retired`, before its code is exchanged where that is known by then. If the key store fails, the
-answer is `store_unavailable`: the sign-in is retired already, and the order comes again with a new grant. A broker
-whose store isn't a pool's announces `destroy_protocol` 0 and refuses with `local_only`. No command opens a pool's store
-yet, and no gateway sends the order. The rest of the table is planned.
+grant's connection, slot and generation, and is answered `OK` only when it is `destroyed`. A sign-in that is retired
+is refused with `generation_retired`, before its code is exchanged where that is known by then. If the key store
+fails, the answer is `store_unavailable`: the sign-in is retired already, and the order comes again with a new grant.
+An order for a connection or slot the pool's store doesn't know is carried out like any other (no
+`connection_unknown`), and the connection's status, ceiling and rate don't apply to it. A broker whose store isn't a
+pool's announces `destroy_protocol` 0 and refuses with `local_only`. No command opens a pool's store yet, and no
+gateway sends the order. The rest of the table is planned.
 
 | Addition | Rule at the broker |
 |---|---|
