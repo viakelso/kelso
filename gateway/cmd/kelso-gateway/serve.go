@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
@@ -616,7 +617,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	conf.Wire(apr, an)
 	tp.Use(apr, pstore)
 	if g.notify, err = notify.New(notify.Config{Store: st, Keys: km, Pending: apr, Notifier: f.notifier(), Audit: alog,
-		Origin: cfg.Origin, Clock: clock, Log: log, Coalesce: f.notifyTune.coalesce, MinInterval: f.notifyTune.minInterval,
+		Origin: cfg.Origin, Clock: cmp.Or(f.notifyTune.clock, clock), Log: log, Coalesce: f.notifyTune.coalesce, MinInterval: f.notifyTune.minInterval,
 		Every: f.notifyTune.every}); err != nil {
 		return err
 	}

@@ -9,6 +9,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/events"
 )
 
 func next(t *testing.T, s core.EventStream, n int) []core.Delivery {
@@ -39,7 +40,8 @@ func deliveryIDs(t *testing.T, ds []core.Delivery) []string {
 // and crashes before acking gets them again after reconnecting; with ack=on_resume they count as acked; a second
 // stream replaces the first, which can't ack after that.
 func TestStreamResumeRedeliveryAndReplacement(t *testing.T) {
-	w := newWorld(t, nil)
+	// No waiter looks again by itself within the test, so what reaches a waiting stream came with a notification.
+	w := newWorld(t, func(c *events.QueueConfig) { c.Recheck = 10 * time.Minute })
 	w.run()
 	sub := w.create(w.appX, core.SubscriptionRequest{})
 	src := newSource()
@@ -55,12 +57,11 @@ func TestStreamResumeRedeliveryAndReplacement(t *testing.T) {
 	if ids := deliveryIDs(t, got); !slices.Equal(ids, fmtIDs(evs[0], evs[1])) {
 		t.Fatalf("stream 1: %v", ids)
 	}
-	// An event queued while the stream waits arrives promptly (the NOTIFY wakes it).
+	// An event queued while the stream waits arrives: the NOTIFY wakes it.
 	go func() { time.Sleep(100 * time.Millisecond); w.enqueue(sub.ID, evs[2]) }()
-	start := time.Now()
 	third := next(t, s1, 1)
-	if time.Since(start) > 2*time.Second || deliveryIDs(t, third)[0] != evs[2].ID {
-		t.Fatalf("waited %v", time.Since(start))
+	if got := deliveryIDs(t, third)[0]; got != evs[2].ID {
+		t.Fatalf("the waiting stream got %s", got)
 	}
 	if g, _ := w.q.Get(w.ctx, w.appX, sub.ID); !g.Streaming {
 		t.Fatal("not streaming")

@@ -6,17 +6,18 @@ import (
 	"testing"
 )
 
-// FreeAddr picks a port below the ephemeral range that a listener can take.
-func TestFreeAddr(t *testing.T) {
+// ReserveAddr picks a port below the ephemeral range that a listener can take after release.
+func TestReserveAddrBelowTheEphemeralRange(t *testing.T) {
 	top := ephemeralStart()
 	for range 20 {
-		a, err := FreeAddr("127.0.0.1")
+		a, release, err := ReserveAddr("127.0.0.1")
 		if err != nil {
 			t.Fatal(err)
 		}
+		release()
 		host, port, err := net.SplitHostPort(a)
 		if err != nil || host != "127.0.0.1" {
-			t.Fatalf("FreeAddr = %q", a)
+			t.Fatalf("ReserveAddr = %q", a)
 		}
 		p, _ := strconv.Atoi(port)
 		if top-portFloor >= 1000 && (p < portFloor || p >= top) {

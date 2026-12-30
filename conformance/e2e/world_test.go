@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -58,6 +57,10 @@ type world struct {
 	// loopback under the name its network gives it.
 	browserHosts map[string]string
 
+	// releasePort lets go of listen's port, which the world holds until a gateway is about to bind it: init or an
+	// installer runs for seconds in between, and another process could take a port that is only picked.
+	releasePort func()
+
 	mu    sync.Mutex
 	procs []*proc
 }
@@ -82,9 +85,13 @@ func newWorld(t *testing.T) *world {
 	}
 	t.Cleanup(fr.Close)
 	w.front = fr
-	port := freePort(t)
-	w.listen = "127.0.0.1:" + port
-	w.origin = "https://localhost:" + port
+	listen, release, err := testkit.ReserveAddr("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(release)
+	w.listen, w.releasePort = listen, release
+	w.origin = "https://localhost:" + listen[strings.LastIndex(listen, ":")+1:]
 	w.gwState = filepath.Join(w.dir, "gateway")
 	cert, key, err := w.ca.IssuePEM("localhost", "127.0.0.1")
 	if err != nil {
@@ -117,16 +124,6 @@ func (w *world) file(name string, b []byte) string {
 		w.t.Fatal(err)
 	}
 	return p
-}
-
-func freePort(t testing.TB) string {
-	t.Helper()
-	addr, err := testkit.FreeAddr("127.0.0.1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, port, _ := net.SplitHostPort(addr)
-	return port
 }
 
 // baseEnv is the environment every process gets: no proxy, the e2e CA as the system roots, a private HOME.
@@ -259,6 +256,7 @@ func (w *world) initGateway() {
 func (w *world) startGateway() {
 	w.t.Helper()
 	env := append(w.baseEnv(w.dir), w.gwEnv...)
+	w.releasePort()
 	w.gateway = w.start("kelso-gateway serve", env, nil, bins.gateway, "serve")
 	hc := newHTTPClient(w.roots, nil, nil)
 	waitFor(w.t, "the gateway", 30*time.Second, func() bool {

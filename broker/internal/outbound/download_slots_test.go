@@ -37,7 +37,7 @@ func TestStalledDownloadsLeaveCallsASlot(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r := w.start(step{con: con, op: "filesvc.file.download@1", url: fileURL, root: root, tmo: u64(3000)})
+			r := w.start(step{con: con, op: "filesvc.file.download@1", url: fileURL, root: root, tmo: u64(5000)})
 			if r.Stream != nil {
 				_, _ = r.Stream.Next() // reads the first chunk; the next read would stall
 				mu.Lock()              // Next and Finish run in sequence, never at once (verify.StreamBody)
@@ -55,13 +55,13 @@ func TestStalledDownloadsLeaveCallsASlot(t *testing.T) {
 	if w.limiter.Streams() != 3 {
 		t.Fatalf("%d streams running on a concurrency-4 connection", w.limiter.Streams())
 	}
-	t0 := time.Now()
 	call := w.run(step{con: con, op: "filesvc.item.get@1", url: "https://" + hostAPI + "/items/1", plain: true})
 	if call.frame.GetStatus() != brokerv1.ExecResult_OK || call.frame.GetHttp().GetStatus() != 200 {
 		t.Fatalf("call next to stalled downloads: %s/%s", call.frame.GetStatus(), call.frame.GetRefusal())
 	}
-	if d := time.Since(t0); d > time.Second {
-		t.Fatalf("call took %v next to stalled downloads", d)
+	// The fourth download still waits, so the call didn't need it to give up first.
+	if n := len(results); n > 3 {
+		t.Fatal("the call ran only once the fourth download had given up")
 	}
 	// The fourth download gives up waiting (rate_limited) without having held a slot.
 	var refused int

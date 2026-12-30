@@ -17,6 +17,7 @@ import (
 type notifyTuning struct {
 	client                       *http.Client
 	telegramAPI                  string
+	clock                        core.Clock // nil: the gateway's
 	coalesce, minInterval, every time.Duration
 }
 

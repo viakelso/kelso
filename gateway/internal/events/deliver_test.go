@@ -107,19 +107,19 @@ func TestIdleLongPollsHoldNoConnections(t *testing.T) {
 			errs <- err
 		})
 	}
-	// Wait until every reader has made its first read and is waiting: active backends settle at the listener.
+	// Wait until every reader holds its slot, has made its first read and is waiting: active backends settle at the
+	// listener. Idle backends alone don't show it, a reader may not have started yet.
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		busy := w.backends().Busy
-		if busy == 0 {
+		polls, busy := w.q.LongPolls(w.appX), w.backends().Busy
+		if polls == n && busy == 0 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%d busy connections while readers wait", busy)
+			t.Fatalf("%d of %d readers wait, %d busy connections", polls, n, busy)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	time.Sleep(200 * time.Millisecond)
 	// The 1001st long-poll is over the per-owner limit.
 	_, err := w.q.Read(w.ctx, w.appX, sub.ID, "", 10, time.Second)
 	wantCode(t, err, problem.LimitExceeded, "long-poll over the limit")

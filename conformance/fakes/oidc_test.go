@@ -1,6 +1,7 @@
 package fakes
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -373,11 +374,41 @@ func TestOIDCOtherHostAndRotation(t *testing.T) {
 
 func TestOIDCSlowAndUnavailable(t *testing.T) {
 	o := StartOIDC(t, OIDCOptions{})
-	hc := o.Client()
-	hc.Timeout = 300 * time.Millisecond
 	o.Inject(FaultSlow)
-	if resp, err := hc.Get(o.Issuer + "/.well-known/openid-configuration"); err == nil {
-		_ = resp.Body.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, o.Issuer+"/.well-known/openid-configuration", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		resp, err := o.Client().Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		done <- err
+	}()
+	// The client gives up only once the request took the fault. A request abandoned before the server got to it would
+	// take the next fault as well, and the request that one is for would be answered.
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+		o.mu.Lock()
+		left := o.faults[FaultSlow]
+		o.mu.Unlock()
+		if left == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no request took the slow fault")
+		}
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("slow fault answered in time (%v)", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	cancel()
+	if err := <-done; err == nil {
 		t.Fatal("slow fault answered in time")
 	}
 	o.Inject(FaultUnavailable)

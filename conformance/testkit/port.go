@@ -11,32 +11,19 @@ import (
 	"strings"
 )
 
-// Ports FreeAddr picks from: at or above portFloor, below the kernel's ephemeral range.
+// Ports ReserveAddr picks from: at or above portFloor, below the kernel's ephemeral range.
 const (
 	portFloor      = 20000
 	ephemeralFirst = 32768 // Linux's default first ephemeral port, when /proc doesn't say
 )
 
-// FreeAddr returns host:port with a port nothing listens on, for a process that must name its address before it
-// listens (a gateway's origin names its port). A port 0 listener would hand out a port of the kernel's ephemeral
-// range, which every outgoing connection draws from too, so one could take the port between the check and the
-// process's bind; FreeAddr picks a random port below that range instead and checks it by listening on it. Another
-// test picking the same port before the process binds it stays possible, but the random pick makes it unlikely. The
-// port is never one browsers refuse (badPort).
-func FreeAddr(host string) (string, error) {
-	addr, release, err := ReserveAddr(host)
-	if err != nil {
-		return "", err
-	}
-	release()
-	return addr, nil
-}
-
-// ReserveAddr is FreeAddr with the port held until release: a listener keeps it, and the kernel gives no outgoing
-// connection a port a socket is bound to. A caller that must name the port well before its process binds it (a
-// gateway's origin, given to init seconds before serve listens) releases it only just before that process starts.
-// Where the ephemeral range leaves no room below it (some hosts give it 1024-65535), the port is the kernel's pick,
-// and only holding it keeps outgoing connections off it meanwhile.
+// ReserveAddr returns host:port with a port nothing else can bind until release, for a process that must name its
+// address before it listens (a gateway's origin names its port, and init takes it seconds before serve binds it). The
+// caller releases it only just before that process starts. A port 0 listener would hand out a port of the kernel's
+// ephemeral range, which every outgoing connection draws from too, so one could take the port between release and the
+// process's bind; ReserveAddr picks a random port below that range instead. The port is never one browsers refuse
+// (badPort). Where the ephemeral range leaves no room below it (some hosts give it 1024-65535), the port is the
+// kernel's pick, and only holding it keeps outgoing connections off it.
 func ReserveAddr(host string) (string, func(), error) {
 	top := ephemeralStart()
 	if top-portFloor < 1000 { // no room below the range: the kernel's pick

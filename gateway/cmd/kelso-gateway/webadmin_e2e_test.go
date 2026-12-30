@@ -77,11 +77,14 @@ func TestWebAdminAgainstRealGateway(t *testing.T) {
 	cert, key, spki := localhostCert(t, work)
 	cli(t, "tls", "bind", "--cert", cert)
 
-	apiAddr, tunnelAddr := freeAddr(t), freeAddr(t)
+	apiAddr, releaseAPI := reserveAddr(t)
+	tunnelAddr, releaseTunnel := reserveAddr(t)
 	tunnelOrigin := "https://localhost:" + strings.Split(tunnelAddr, ":")[1]
 	ctx, cancel := context.WithCancel(context.Background())
 	logs := &syncBuffer{}
 	served := make(chan error, 1)
+	releaseAPI()
+	releaseTunnel()
 	go func() {
 		served <- run(ctx, []string{"serve", "--listen", apiAddr, "--tls-cert", cert, "--tls-key", key,
 			"--tunnel-listen", tunnelAddr, "--tunnel-origin", tunnelOrigin, "--trusted-proxy", "127.0.0.1/32"}, logs, logs)
@@ -250,13 +253,15 @@ func startFakeGitHub(t *testing.T, dir string) fakeGitHub {
 	return gh
 }
 
-func freeAddr(t *testing.T) string {
+// reserveAddr returns a loopback address held until release, to be called just before serve binds it.
+func reserveAddr(t *testing.T) (addr string, release func()) {
 	t.Helper()
-	addr, err := testkit.FreeAddr("127.0.0.1")
+	addr, release, err := testkit.ReserveAddr("127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return addr
+	t.Cleanup(release)
+	return addr, release
 }
 
 func waitHTTP(t *testing.T, u string) {

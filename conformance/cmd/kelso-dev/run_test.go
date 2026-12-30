@@ -21,15 +21,20 @@ import (
 	"viakelso.com/kelso/conformance/testkit/stack"
 )
 
-func freePort(t *testing.T) int {
+// freePorts returns n different ports. All are held until the last is picked: picked one by one, two could be the same.
+func freePorts(t *testing.T, n int) []int {
 	t.Helper()
-	addr, err := testkit.FreeAddr("127.0.0.1")
-	if err != nil {
-		t.Fatal(err)
+	ports := make([]int, n)
+	for i := range ports {
+		addr, release, err := testkit.ReserveAddr("127.0.0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		_, port, _ := net.SplitHostPort(addr)
+		ports[i], _ = strconv.Atoi(port)
 	}
-	_, port, _ := net.SplitHostPort(addr)
-	n, _ := strconv.Atoi(port)
-	return n
+	return ports
 }
 
 // syncWriter is a buffer run's goroutine writes and the test reads.
@@ -78,7 +83,8 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gw, fr, cp := freePort(t), freePort(t), freePort(t)
+	ports := freePorts(t, 3)
+	gw, fr, cp := ports[0], ports[1], ports[2]
 	infoFile := filepath.Join(dir, "info.json")
 	args := []string{"--database-url", dsn, "--root", abs, "--apps", filepath.Join(dir, "apps.json"), "--info-file", infoFile,
 		"--gateway-port", strconv.Itoa(gw), "--fakes-port", strconv.Itoa(fr), "--control-port", strconv.Itoa(cp),

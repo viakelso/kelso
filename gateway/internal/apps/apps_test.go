@@ -884,7 +884,9 @@ func TestSlowJWKSHost(t *testing.T) {
 	if got := e.authenticate(good); got != "unsupported_grant_type" {
 		t.Fatalf("cached key during a slow refetch: %s", got)
 	}
-	if d := time.Since(start); d > 2*time.Second {
+	// The refetch is held until release, so a call that waited for it would wait until it gave up (jwksFetchTimeout,
+	// 10 s).
+	if d := time.Since(start); d > 8*time.Second {
 		t.Fatalf("a cached key waited %s for the refetch", d)
 	}
 	release.Do(func() { close(hold) })
