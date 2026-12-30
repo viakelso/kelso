@@ -909,7 +909,11 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
   - **Outcomes and answers** carry a `record_revision` of their own: the write that made the change, and up to which write
     the answer is the record. So a change has its place also when the report with its outcome couldn't be stored, and
     nothing from before it counts, whichever tunnel brings it. The confirmation of a disabling stores the disabled record
-    with its place too.
+    with its place too. An answer with the record the gateway has already changes only the place, without an entry: the
+    record may have changed and changed back, and the outcome in between may still come.
+  - **A `record_revision` that is negative or the highest int64**, in a report, an outcome or an answer, ends the session
+    with an error that names it, and nothing of its frame counts. No later change of the run could come after the
+    highest.
   - **A broker whose outcomes have no place** (from before that field): the outcomes of a report count from the report's
     place, which is compared once per report, so that several outcomes of one connection all count. The gateway stores a
     change it proposed when the broker's outcome says that it was applied. If the report with that outcome couldn't be

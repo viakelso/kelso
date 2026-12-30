@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -504,6 +505,9 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 			return errClosed
 		default:
 		}
+		if err := checkRevisions(f); err != nil { // before anything of the frame counts
+			return connect.NewError(connect.CodeInvalidArgument, err)
+		}
 		switch fr := f.GetFrame().(type) {
 		case *brokerv1.BrokerFrame_Result:
 			if err := ss.onResult(fr.Result); err != nil {
@@ -584,6 +588,24 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 			// Unknown frames from a newer minor version are ignored (additive protocol).
 		}
 	}
+}
+
+// checkRevisions refuses a record revision that is no place in an order: a negative one would count as that of a broker
+// without an order, and after the highest number no change of the run could count any more.
+func checkRevisions(f *brokerv1.BrokerFrame) error {
+	bad := func(r int64) bool { return r < 0 || r == math.MaxInt64 }
+	if r := f.GetState().GetRecordRevision(); bad(r) {
+		return fmt.Errorf("state report: record_revision %d is out of range", r)
+	}
+	for _, c := range f.GetState().GetChanges() {
+		if r := c.GetRecordRevision(); bad(r) {
+			return fmt.Errorf("change outcome: record_revision %d is out of range", r)
+		}
+	}
+	if r := f.GetRecordAnswer().GetRecordRevision(); bad(r) {
+		return fmt.Errorf("record answer: record_revision %d is out of range", r)
+	}
+	return nil
 }
 
 type manifestRef struct {

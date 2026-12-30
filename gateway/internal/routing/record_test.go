@@ -856,6 +856,33 @@ func TestALostReportLeavesNothingOpen(t *testing.T) {
 			t.Errorf("entries %v for a record that stays, before %v", got, before)
 		}
 	})
+	// The record changed and changed back: the answer looks like what is known, but the change in between is still to come.
+	for name, place := range map[string]core.RecordPlace{"later": core.PlaceOf(1, 8), "in a later run": core.PlaceOf(2, 3)} {
+		t.Run("the known record and digest from "+name, func(t *testing.T) {
+			w, wide, _ := setup(t)
+			before := w.events()
+			todo, err := w.st.BrokerRecord(w.ctx, w.wsp, w.brk, w.con, w.original, place)
+			if err != nil {
+				t.Fatal(err)
+			}
+			quiet(t, todo)
+			if r := w.row(); (core.RecordPlace{Run: r.RecordRun, Revision: r.RecordRevision}) != place {
+				t.Errorf("known from run %d, revision %d, want %+v", r.RecordRun, r.RecordRevision, place)
+			}
+			quiet(t, w.report(at(6, own(change("applied_locally", w.con, wide), 6))))
+			w.wantRecord("after the change in between", w.original)
+			if got := w.events(); !slices.Equal(got, before) {
+				t.Errorf("entries %v for a record that stays, before %v", got, before)
+			}
+		})
+	}
+	t.Run("the known record after a change without a place", func(t *testing.T) {
+		w, wide, narrow := setup(t)
+		w.appliedAt(0, w.row(), narrow)
+		w.answerAt(8, narrow)
+		quiet(t, w.report(at(7, own(change("applied_locally", w.con, wide), 7))))
+		w.wantRecord("after the change in between", narrow)
+	})
 	t.Run("a change from before what is known", func(t *testing.T) {
 		w, wide, narrow := setup(t)
 		base := w.row()

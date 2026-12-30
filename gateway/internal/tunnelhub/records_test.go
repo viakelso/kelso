@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"connectrpc.com/connect"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -545,6 +549,56 @@ func TestARecordsPlaceIsPassedOn(t *testing.T) {
 	take(t, w.sink.disabled, "con_a")
 	if d := w.sink.made.Load(); d.Place != (core.RecordPlace{Run: run, Revision: 8}) || string(d.Object) != string(w.off) {
 		t.Errorf("the disabling is from %+v, or its record is missing", d.Place)
+	}
+}
+
+// A record revision no order can have ends the session, and nothing of its frame counts: taken as it comes, a negative one
+// would pass for a broker without an order, and after the highest one no later change of the run would count.
+func TestAnImpossibleRevisionEndsTheSession(t *testing.T) {
+	state := func(r *brokerv1.StateReport) *brokerv1.BrokerFrame {
+		return &brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: r}}
+	}
+	frames := map[string]func(int64) *brokerv1.BrokerFrame{
+		"state report": func(r int64) *brokerv1.BrokerFrame { return state(&brokerv1.StateReport{RecordRevision: r}) },
+		"change outcome": func(r int64) *brokerv1.BrokerFrame {
+			return state(&brokerv1.StateReport{RecordRevision: 5, Changes: []*brokerv1.ChangeOutcome{{RecordRevision: 5}, {RecordRevision: r}}})
+		},
+		"record answer": func(r int64) *brokerv1.BrokerFrame {
+			return &brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_RecordAnswer{RecordAnswer: &brokerv1.RecordAnswer{
+				ConnectionId: "con_a", Object: []byte("on"), RecordRevision: r}}}
+		},
+	}
+	for name, frame := range frames {
+		t.Run(name, func(t *testing.T) {
+			sink := newRecordSink()
+			sink.reported = make(chan struct{}, 8)
+			w := newWorld(t, func(c *tunnelhub.Config) { c.State = sink })
+			for _, revision := range []int64{-1, math.MaxInt64, math.MaxInt64 - 1} {
+				r := w.recordBroker()
+				r.report("con_a", "one")
+				r.asked("con_a")
+				<-sink.reported
+				if err := r.s.Send(frame(revision)); err != nil {
+					t.Fatal(err)
+				}
+				if revision == math.MaxInt64-1 { // the highest that counts
+					select {
+					case <-sink.reported:
+					case <-sink.answered:
+					case <-time.After(10 * time.Second):
+						t.Error("the highest possible revision doesn't count")
+					}
+					continue
+				}
+				_, err := r.receive()
+				if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), name+": record_revision") {
+					t.Errorf("revision %d: %v", revision, err)
+				}
+				if len(sink.reported)+len(sink.answered) != 0 {
+					t.Errorf("revision %d: the frame counts", revision)
+				}
+			}
+		})
 	}
 }
 

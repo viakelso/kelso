@@ -406,9 +406,9 @@ func (s *State) auditStatus(ctx context.Context, q *store.Queries, wsp core.Work
 
 // BrokerRecord records the record a broker answered with when it was asked for connection con's, from place at. It is stored
 // only if it is from after what the gateway knows, or is the record whose digest the broker reported last: another one
-// crossed a newer change, whose report asks again. The
-// outcome of the change that made it was lost, so an entry says what the record changes. It never makes a connection
-// active: whoever disabled it, an answer is no decision to enable it.
+// crossed a newer change, whose report asks again. The outcome of the change that made it was lost, so an entry says what
+// the record changes, if anything. It never makes a connection active: whoever disabled it, an answer is no decision to
+// enable it.
 func (s *State) BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, object []byte, at core.RecordPlace) (core.RecordFollowUp, error) {
 	rec, err := brokerlocal.DecodeRecord(object)
 	if err != nil || rec.ID != con {
@@ -427,7 +427,7 @@ func (s *State) BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core
 			return errTwoBrokers
 		}
 		from, expected := source{ahead: new(bool)}, bytes.Equal(prev.RecordDigest, d[:])
-		if at != (core.RecordPlace{}) && standingAt(at, prev) == newer {
+		if st := standingAt(at, prev); at != (core.RecordPlace{}) && (st == newer || st == unsure && expected) {
 			from.at = &at
 		} else if !expected {
 			return nil
@@ -436,7 +436,7 @@ func (s *State) BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core
 			todo.Disable = append(todo.Disable, con)
 		}
 		known := bytes.Equal(prev.Record, object)
-		if known && expected {
+		if known && expected && from.at == nil { // with a newer place it is stored: a change from before that place may still come
 			return nil
 		}
 		if err := reported(ctx, q, wsp, brk, rec, object, from, s.now()); err != nil || known {
