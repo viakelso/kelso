@@ -746,6 +746,33 @@ func caseNewerSignIn(r *run) {
 		}
 		r.check(r.oneActive(ws) == con, "the connection didn't keep its id")
 	}
+
+	// The connection is made while a newer sign-in waits. That one counts, also once it has ended.
+	ws := r.workspace()
+	first, back := r.browser().connect(ws, "u1", octocat)
+	slow, b := r.atService(ws)
+	newest, _ := r.browser().connect(ws, "u1", octocat)
+	r.ended(r.is(r.complete(ws, first, back.Get("code"), "u1"), http.StatusOK), "completed", "")
+	r.is(r.manage(del, "/"+ws+"/connect-sessions/"+newest, nil), http.StatusOK)
+	r.check(!b.signInLate(octocat).Has("code"), "a sign-in brings a code though a newer one waited when the connection was made")
+	r.ended(r.read(ws, slow), "cancelled", "superseded")
+
+	// A newer click that isn't signed in has no account yet, so it keeps nobody out.
+	ws = r.workspace()
+	first, back = r.browser().connect(ws, "u1", octocat)
+	slow, b = r.atService(ws)
+	r.atService(ws)
+	con := r.is(r.complete(ws, first, back.Get("code"), "u1"), http.StatusOK).object("connection")["id"]
+	a := r.is(r.complete(ws, slow, b.signInLate(octocat).Get("code"), "u1"), http.StatusOK)
+	r.ended(a, "completed", "")
+	r.check(a.object("connection")["id"] == con, "the newer sign-in made another connection")
+
+	// Without a connection there is nothing newer to keep.
+	ws = r.workspace()
+	first, back = r.browser().connect(ws, "u1", octocat)
+	newest, _ = r.browser().connect(ws, "u1", octocat)
+	r.is(r.manage(del, "/"+ws+"/connect-sessions/"+newest, nil), http.StatusOK)
+	r.ended(r.is(r.complete(ws, first, back.Get("code"), "u1"), http.StatusOK), "completed", "")
 }
 
 // The account is compared when a credential goes live, not when the product's call is accepted.
@@ -803,8 +830,22 @@ func caseDisconnectWhileWaiting(r *run) {
 		r.ended(r.read(ws, id), "awaiting_completion", "")
 	}
 
-	// A sign-in for a named connection, signed in when the connection goes.
+	// The product has completed the session already, and its activation waits for the broker with the destruction.
 	ws := r.workspace()
+	first, back1 := r.browser().connect(ws, "u1", octocat)
+	waiting, back2 := r.browser().connect(ws, "u1", octocat)
+	old, _ := r.is(r.complete(ws, first, back1.Get("code"), "u1"), http.StatusOK).object("connection")["id"].(string)
+	r.operator(BrokerOff)
+	r.ended(r.is(r.complete(ws, waiting, back2.Get("code"), "u1"), http.StatusAccepted), "completing", "")
+	r.is(r.manage(del, "/"+ws+"/connections/"+old, nil), http.StatusAccepted)
+	r.operator(BrokerOn)
+	r.ended(r.read(ws, waiting), "cancelled", "access_ended")
+	for _, k := range r.is(r.manage(get, "/"+ws+"/connections", nil), http.StatusOK).items() {
+		r.check(k["state"] != "active", "a completed sign-in brought a disconnected account back")
+	}
+
+	// A sign-in for a named connection, signed in when the connection goes.
+	ws = r.workspace()
 	con := r.connected(ws, "u1", octocat)
 	id, back := r.browser().connect(ws, "u1", octocat, con)
 	r.is(r.manage(del, "/"+ws+"/connections/"+con, nil), http.StatusOK)

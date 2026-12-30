@@ -426,7 +426,8 @@ func (g *Gateway) disconnect(c *call) (int, any, *refusal) {
 
 // catalog is what the fake has: one connector that works and the reasons for the others.
 var catalog = []struct{ id, name, not string }{
-	{"github", "GitHub", ""}, {"gitlab", "GitLab", "no_oauth_app"}, {"notion", "Notion", "turned_off"}, {"slack", "Slack", "unsupported"},
+	{"github", "GitHub", ""}, {"gitlab", "GitLab", "no_oauth_app"}, {"linear", "Linear", "turned_off"},
+	{"google", "Google", "unsupported"}, {"notion", "Notion", "unsupported"}, {"slack", "Slack", "unsupported"},
 }
 
 func (g *Gateway) notOffered(a *app, id string) string {

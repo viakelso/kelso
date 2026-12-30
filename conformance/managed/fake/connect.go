@@ -95,7 +95,9 @@ func (g *Gateway) activate(w *workspace, s *session) {
 		n := &connection{ID: "con_" + managed.Random(26), UserID: id, User: s.User, Connector: s.Connector, State: "active",
 			Account: s.Account, Label: s.Label, Generation: s.Generation, Newest: s.Generation, Created: g.now()}
 		for _, o := range w.Sessions { // what is staged for the account already counts as staged for the connection
-			if o.staged() && o.User == s.User && o.Connector == s.Connector && o.Account == s.Account {
+			waits := o.staged() && o.Account == s.Account && g.has("waiting sign-in taken over")
+			clicked := o.Phase == "started" && !g.has("click not taken over")
+			if (waits || clicked) && o.User == s.User && o.Connector == s.Connector {
 				n.Newest = max(n.Newest, o.Generation)
 			}
 		}
@@ -141,7 +143,7 @@ func (w *workspace) newerStaged(s *session, k *connection) bool {
 // endSignIns ends the open sessions that could bring a disconnected account back.
 func (g *Gateway) endSignIns(w *workspace, k *connection) {
 	for _, s := range w.Sessions {
-		if s.final() {
+		if s.final() || s.Phase == "completing" && !g.has("disconnect while completing") {
 			continue
 		}
 		if s.Wanted != "" {
