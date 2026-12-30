@@ -57,15 +57,13 @@ WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending';
 -- name: ConnectionReported :exec
 -- A record a broker reported in a change outcome, or one it applied: who holds it, the record and its digest, its
 -- config when given (a setting the local operator changed reaches op code), its connector's major when given (an upgrade
--- on the broker's host; the version recorded is one of the old major and is dropped), the stored ceiling and the pinned account (a changed
--- account drops the stored account label). The connection is bound to its broker's group (03 Broker groups and
+-- on the broker's host; connector_version stays the old major's, so a refresh sees that the sign-in may ask for more
+-- scopes now), the stored ceiling and the pinned account (a changed account drops the stored account label). The connection is bound to its broker's group (03 Broker groups and
 -- binding), so the group follows the broker's, which also repairs a creation that raced a move. Only a broker that
 -- already held the connection moves it: a broker claiming an unheld (legacy) row takes the broker_id, never the group.
 UPDATE connections SET broker_id = @broker_id::text, record = @record::bytea, record_digest = @record_digest::bytea,
                        config = COALESCE(sqlc.narg(config)::jsonb, connections.config),
                        connector_major = COALESCE(sqlc.narg(connector_major)::int, connections.connector_major),
-                       connector_version = CASE WHEN sqlc.narg(connector_major)::int <> connections.connector_major
-                         THEN '' ELSE connections.connector_version END,
                        stored_ceiling = sqlc.narg(stored_ceiling), account_id = sqlc.narg(account_id), updated_at = @now,
                        -- A label describes the account it came with: another account drops it until its own arrives.
                        account_label = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id)

@@ -1055,7 +1055,8 @@ first, as usual.
   gateways first, then brokers right after; both must run the new manifests before every such write works.
 - **A new major** is a local operation (`kelso-broker connection upgrade <id> --major 2`), because it can widen
   routes. The gateway takes the major from the record the broker then reports, and offers that major's ops. One that
-  doesn't know the major yet offers none until it is upgraded.
+  doesn't know the major yet offers none until it is upgraded. The recorded version stays the old major's until the
+  connection is refreshed, so the refresh says when the new major's sign-in asks for more scopes.
 
 ### Broker enrolment
 

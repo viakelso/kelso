@@ -2322,7 +2322,7 @@ func TestCheckOfTheMCPSlotIsNoHealth(t *testing.T) {
 
 // upgradedWorld is a gateway that knows two majors of a connector, whose uploads go to a server of each major's own, and
 // a connection "work" that its broker's host has moved from the first to the second.
-func upgradedWorld(t *testing.T) *world {
+func upgradedWorld(t *testing.T, second func(*manifest.Manifest)) *world {
 	t.Helper()
 	c := github.Connector()
 	mf, err := manifests.Get(c.ID, c.Major)
@@ -2336,6 +2336,9 @@ func upgradedWorld(t *testing.T) *world {
 			t.Fatal(err)
 		}
 		c.Major, m.Version = major, strconv.Itoa(major)+".0.0"
+		if major == 2 && second != nil {
+			second(&m)
+		}
 		srcs = append(srcs, catalog.Source{Connector: c, Manifest: m, Digest: mf.Digest})
 	}
 	reg, err := catalog.NewRegistry(srcs...)
@@ -2370,7 +2373,7 @@ func upgradedWorld(t *testing.T) *world {
 // The broker's operator upgraded a connection to a major whose files go to another server. The servers a credential is
 // sealed for are the record's, or the broker refuses every credential entered from then on.
 func TestSealTargetAfterAMajorUpgrade(t *testing.T) {
-	w := upgradedWorld(t)
+	w := upgradedWorld(t, nil)
 	target, err := w.admin.GetSealTarget(w.as(), gen.GetSealTargetRequestObject{Connection: "work"})
 	if err != nil {
 		t.Fatal(err)
@@ -2383,14 +2386,16 @@ func TestSealTargetAfterAMajorUpgrade(t *testing.T) {
 // TestAMajorUpgradeReachesTheGateway: the upgrade on the broker's host comes back in the reported record. A gateway that
 // kept the old major would offer the old major's ops and refresh the record to the old major's servers.
 func TestAMajorUpgradeReachesTheGateway(t *testing.T) {
-	w := upgradedWorld(t)
+	w := upgradedWorld(t, func(m *manifest.Manifest) {
+		m.Fence["default"] = append(slices.Clone(m.Fence["default"]), "https://uploads2.github.com/")
+	})
 	res, err := w.admin.GetConnection(w.as(), gen.GetConnectionRequestObject{Connection: "work"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	v := res.(gen.GetConnection200JSONResponse).Body
-	if v.ConnectorMajor != 2 || v.ConnectorVersion != nil {
-		t.Errorf("major %d, a version recorded: %v; want major 2 and no version of the old one", v.ConnectorMajor, v.ConnectorVersion != nil)
+	if v.ConnectorMajor != 2 || v.ConnectorVersion == nil || *v.ConnectorVersion != "1.0.0" {
+		t.Errorf("major %d, version %v; want major 2 and the version of the last refresh, 1.0.0", v.ConnectorMajor, v.ConnectorVersion)
 	}
 	plan, err := w.admin.GetConnectionRefresh(w.as(), gen.GetConnectionRefreshRequestObject{Connection: "work"})
 	if err != nil {
@@ -2398,6 +2403,30 @@ func TestAMajorUpgradeReachesTheGateway(t *testing.T) {
 	}
 	if to := fmt.Sprint(plan.(gen.GetConnectionRefresh200JSONResponse).Added); !strings.Contains(to, "uploads2.github.com") {
 		t.Errorf("a refresh adds %s", to)
+	}
+}
+
+// TestAMajorUpgradeThatAsksForMoreScopes: the record alone can't show that the new major's sign-in asks for more. The
+// version of the old major does: without it the refresh counts the connection as current and nobody signs in again.
+func TestAMajorUpgradeThatAsksForMoreScopes(t *testing.T) {
+	w := upgradedWorld(t, func(m *manifest.Manifest) {
+		for i := range m.Auth.Variants {
+			if o := m.Auth.Variants[i].OAuth; o != nil {
+				o.Scopes = append(slices.Clone(o.Scopes), "workflow")
+			}
+		}
+	})
+	res, err := w.admin.GetConnectionRefresh(w.as(), gen.GetConnectionRefreshRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := res.(gen.GetConnectionRefresh200JSONResponse)
+	if len(plan.Added)+len(plan.Removed) != 0 {
+		t.Fatalf("the record changes too: +%v -%v", plan.Added, plan.Removed)
+	}
+	if plan.UpToDate || !plan.SignInAgain || plan.FromVersion == nil || *plan.FromVersion != "1.0.0" || plan.ToVersion != "2.0.0" {
+		t.Errorf("up to date %v, sign in again %v, from %v to %s; want a new sign-in, from 1.0.0 to 2.0.0",
+			plan.UpToDate, plan.SignInAgain, plan.FromVersion, plan.ToVersion)
 	}
 }
 
