@@ -1,6 +1,6 @@
 # 38. Browser sessions
 
-> **State:** proposed ([ADR-0062](../adr/0062-browser-sessions.md)). In progress: the relay and the egress proxy exist, and nothing uses them yet.
+> **State:** proposed ([ADR-0062](../adr/0062-browser-sessions.md)). In progress: the relay, the egress proxy and the gateway's part of [opening](#opening), [leases](#leases) and [the wanted state](#wanted-state) exist, and nothing uses them yet: no browser host can enrol, nobody can watch, and access that ends reaches a session at its next renewal, not yet at once.
 
 An agent works in a real browser that is already signed in, for the services that have no usable API. The browser and
 its profile live on a machine you run. The agent drives it with the tools it already has (Playwright, Puppeteer,
@@ -91,6 +91,12 @@ a length. It goes through the same policy, approval, check before running, and a
 after the approval is one database transaction in the gateway that puts the session in the profile's queue and raises
 the taint. The browser host learns of it afterwards. So there is no new way to run an operation.
 
+The session exists from the request on, as `asked`: its approval names it, and what runs is only what was approved. It
+isn't in the queue, and it is forgotten when nobody can approve it any more. At most 20 sessions wait for one profile.
+
+The start page may hold what only the agent and the approver should see. It can't have a user name or password, and it
+gets into no log, audit entry or error; the audit log has its origin.
+
 It is marked `explicit` and falls in `high_risk`: a category's allow never opens a profile
 ([30](30-agent-permissions.md)), and a person decides, never a reviewer agent. The request repeats the sentence in
 bold above.
@@ -157,8 +163,10 @@ role taken away. Two mechanisms cover them:
 - **At once:** revoking a token family, pausing or removing the profile or the host, and a person pressing End mark the
   session `ending` in their own transaction. The gateway then tells the host.
 - **At the next renewal,** at most 30 seconds later: everything. Each renewal checks the whole chain of access, the
-  profile, the limits and the policy again, under a lock on the session, so that it can't cross a revocation. A policy
-  that now says deny ends the session. One that now says ask doesn't, because it is about opening.
+  profile, the limits and the policy again, under a lock on the profile, so that a revocation that came first is
+  always seen. If the gateway can't tell, for example because its database is away, it gives no answer and the lease
+  that is left runs on. A policy that now says deny ends the session. One that now says ask doesn't, because it is
+  about opening.
 
 From that moment the gateway refuses everything for this session. **The browser itself is cut off when the host
 confirms it,** and until then every page shows "ending", not "ended". If the message is lost, or the host, the
@@ -232,7 +240,10 @@ The host brings the profile there and answers with the number it has reached.
   the page's connections.
 - **A session's browser starts once, ever.** The host remembers on disk every session it has started one for, not only
   the last one, and refuses to start another for any of them. Otherwise a hand-over that was on its way during a crash
-  would start the session anew, or a gateway restored from a backup one that ended since. The gateway ends a session that had a browser when the host's `Hello` no longer names it.
+  would start the session anew, or a gateway restored from a backup one that ended since. The gateway ends a
+  session that had a browser when the host's `Hello` no longer names it. If the host is at the number that asks for the
+  browser and names none, that counts as well: it lost the browser before it could say that it ran, and the same `Want`
+  would only repeat the old answer.
 - If the session changes, the host stops the old browser and confirms that before it starts the new one.
 - What to send is the gateway's row for the profile. It is sent until confirmed, and again every time the host connects,
   so a lost message costs time and nothing else. That the host names the same number proves nothing about the content.
@@ -259,7 +270,8 @@ The host brings the profile there and answers with the number it has reached.
 - A connection belongs to one run of `kelso-browserd`. Its `Hello` says what that run has, so the connection never outlives
   it, and whatever loses the host's state ends the connection.
 - An event is on the host's disk before the host reports success to the agent. It is sent until the gateway confirms
-  it. The gateway stores it together with its audit entry and drops duplicates.
+  it. The gateway stores it together with its audit entry and drops duplicates. A gap in the numbers is accepted and
+  noted in the entry: a gateway restored from a backup has confirmed events that it no longer has.
 - The host has limits of its own that the gateway can't raise: private addresses, sessions at once, memory, file size.
 
 ### Enrolment
@@ -275,7 +287,8 @@ One list of cases (`conformance/browserhost`), played by a fake host against the
 gateway against the real `kelso-browserd`, over a link that holds messages back, repeats them, breaks and adds forged
 ones: lost and repeated answers, a restart on either side, two opens at once, a hand-over that crosses an end, a
 refused renewal, a second connection with the same certificate. Two fakes that agree prove nothing, so the contract
-isn't frozen before a small piece of the real gateway (approve, create, revoke, refuse a renewal) has passed.
+isn't frozen before a small piece of the real gateway (approve, create, revoke, refuse a renewal) has passed. The
+gateway passes every case but those about viewers, which it doesn't have yet.
 
 ## The browser host
 

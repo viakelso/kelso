@@ -201,7 +201,7 @@ func (a *Admin) ownMCPSlot(c store.Connection) string {
 
 func (a *Admin) connectionView(c store.Connection) gen.Connection {
 	v := gen.Connection{
-		Id: c.ID, Label: c.Label, Connector: c.Connector, ConnectorMajor: int(c.ConnectorMajor), BrokerGroup: c.BrokerGroupID,
+		Id: c.ID, Label: c.Label, Connector: c.Connector, ConnectorMajor: int(c.ConnectorMajor), BrokerGroup: optional(c.BrokerGroupID),
 		CreatedAt: c.CreatedAt.UTC(), Health: gen.ConnectionHealth(c.Health), Origin: gen.ConnectionOrigin(c.Origin),
 		Scope: gen.ConnectionScope(c.Scope), Status: gen.ConnectionStatus(c.Status), Owner: c.OwnerUserID, Broker: c.BrokerID,
 		AccountId: c.AccountID, AccountLabel: displayLine(c.AccountLabel),
@@ -930,7 +930,7 @@ func (a *Admin) CreateConnection(ctx context.Context, req gen.CreateConnectionRe
 		}
 		pending, err = q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(a.cfg.Workspace), ID: rec.ID,
 			Label: body.Label, Connector: rec.Connector, ConnectorMajor: int32(major), ConnectorVersion: m.Version, //nolint:gosec // a registered major
-			Scope: scope, OwnerUserID: ownerID, BrokerGroupID: gs[0].ID, BrokerID: &brk.ID, Config: configJSON,
+			Scope: scope, OwnerUserID: ownerID, BrokerGroupID: &gs[0].ID, BrokerID: &brk.ID, Config: configJSON,
 			Status: "pending", Health: "unknown", Origin: "tunnel", RequestedCeiling: routing.CeilingJSON(s.ceiling),
 			PresetHint: &shortcut, Now: a.now()})
 		return internal(err)

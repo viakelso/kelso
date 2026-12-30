@@ -299,7 +299,7 @@ func newWorldWith(t *testing.T, opts store.Options, wrapper func(*store.Store) k
 			return err
 		}
 		_, err := q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: string(w.con),
-			Label: "code", Connector: "gitlab", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: group,
+			Label: "code", Connector: "gitlab", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: &group,
 			Config: json.RawMessage(`{}`), Status: "active", Health: "ok", Origin: "tunnel", Now: w.clock.Now()})
 		return err
 	})

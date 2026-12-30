@@ -1,7 +1,7 @@
 // The link between the gateway and a browser host.
 //
 // DRAFT. Not a contract yet (docs/design/36-contracts.md): it may change in any way until a small piece of the real
-// gateway has passed conformance/browserhost. Nothing serves or calls it.
+// gateway and of kelso-browserd have passed conformance/browserhost. The gateway implements it; nothing serves or calls it.
 //
 // Spec: docs/design/38-browser-sessions.md (Between the gateway and the browser host, Leases, Viewers).
 //
@@ -1865,7 +1865,9 @@ type ProfileState struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	ProfileId string                 `protobuf:"bytes,1,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
 	Number    uint64                 `protobuf:"varint,2,opt,name=number,proto3" json:"number,omitempty"`
-	// The session whose browser runs now, empty for none. A session that had started and isn't here has ended.
+	// The session whose browser runs now, empty for none. A session that had started and isn't here has ended. So has one
+	// that the gateway never heard had started, if this profile is at the number that asks for its browser: the host started
+	// it, or tried to, and lost it before it could say so. The Want that comes again would only repeat the old answer.
 	SessionId     string `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

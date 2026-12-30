@@ -323,7 +323,7 @@ func (w *world) seedSource(id core.SourceID, kind string) {
 			return err
 		}
 		if _, err := q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: con, Label: "gh",
-			Connector: "github", ConnectorMajor: 1, ConnectorVersion: "1.0.0", Scope: "shared", BrokerGroupID: grp,
+			Connector: "github", ConnectorMajor: 1, ConnectorVersion: "1.0.0", Scope: "shared", BrokerGroupID: &grp,
 			Config: json.RawMessage(`{}`), Status: "active", Health: "ok", Origin: "tunnel",
 			RequestedCeiling: json.RawMessage(`{}`), Now: now}); err != nil {
 			return err

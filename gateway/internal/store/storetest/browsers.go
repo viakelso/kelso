@@ -1,0 +1,48 @@
+package storetest
+
+import (
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+)
+
+// SeedBrowserHost adds an active browser host to a workspace and returns its id.
+func SeedBrowserHost(t testing.TB, db *testkit.DB, wsp ids.WorkspaceID, name string) string {
+	t.Helper()
+	id := ids.New(ids.PrefixBrowserHost)
+	if _, err := db.Admin.Exec(t.Context(), `INSERT INTO browser_hosts (workspace_id, id, name) VALUES ($1, $2, $3)`, string(wsp), id, name); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// Rows is how many rows a table has, in all workspaces.
+func Rows(t testing.TB, db *testkit.DB, table string) (n int) {
+	t.Helper()
+	if err := db.Admin.QueryRow(t.Context(), `SELECT count(*) FROM `+pgx.Identifier{table}.Sanitize()).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// ParentFamily is the token family that a family was made from.
+func ParentFamily(t testing.TB, db *testkit.DB, family string) (parent string) {
+	t.Helper()
+	if err := db.Admin.QueryRow(t.Context(), `SELECT parent_family_id FROM token_families WHERE id = $1`, family).Scan(&parent); err != nil {
+		t.Fatal(err)
+	}
+	return parent
+}
+
+// WaitsForLock reports whether something waits for a lock in the test's database.
+func WaitsForLock(t testing.TB, db *testkit.DB) bool {
+	t.Helper()
+	var n int
+	if err := db.Admin.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n > 0
+}

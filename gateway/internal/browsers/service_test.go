@@ -1,0 +1,781 @@
+package browsers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/types/known/durationpb"
+
+	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/testkit/canary"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
+	"viakelso.com/kelso/gateway/internal/tokens"
+	"viakelso.com/kelso/pkg/clock"
+)
+
+var start = time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func testWorld(t *testing.T) *world {
+	t.Parallel()
+	return newWorld(t, clock.NewFake(start))
+}
+
+func (w *world) count(table string) int {
+	w.Helper()
+	return storetest.Rows(w.T, w.db, table)
+}
+
+// Opening a profile asks a person, also where high-risk actions are allowed in general. Until they approve, nothing is
+// queued and nothing wanted.
+func TestOpeningAsks(t *testing.T) {
+	w := testWorld(t)
+	key := w.enrol()
+	w.rules(`{version: 1, connections: {}, permissions: {shortcut: full-access}}`)
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	r := request("shop")
+	r.StartURL = "https://shop.example/" + canary.New("path")
+	o, err := w.s().Request(w.ctx, p, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Approval == nil {
+		t.Fatal("it doesn't ask")
+	}
+	w.isOver(o.Session, stateAsked, "")
+	if got := w.wanted(con); got.Number != 1 || got.Want != nil || got.SessionID != nil {
+		t.Errorf("before anybody approved: %+v", got)
+	}
+	if a := o.Approval; !a.Approvers.HumanOnly || a.Approvers.Reviewers || a.Approvers.AllowSelf {
+		t.Errorf("who may approve: %+v", a.Approvers)
+	}
+	seen, err := w.apr.View(w.ctx, w.owner, o.Approval.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(seen.Approval.Preview.RiskNotes, openRisk) || !strings.Contains(seen.Approval.Preview.Text, r.StartURL) || !strings.Contains(seen.Approval.Preview.Text, r.Purpose) {
+		t.Errorf("the approver sees %+v", seen.Approval.Preview)
+	}
+
+	again, err := w.s().Request(w.ctx, p, r)
+	if err != nil || again.Session != o.Session || again.Approval.ID != o.Approval.ID || w.count("browser_sessions") != 1 {
+		t.Errorf("asked twice: %+v, %v, %d sessions", again, err, w.count("browser_sessions"))
+	}
+
+	if err := w.approve(key, o.Approval.ID); err != nil {
+		t.Fatal(err)
+	}
+	if b := w.row(o.Session); b.State != stateWaiting || deref(b.ApprovalID) != string(o.Approval.ID) {
+		t.Errorf("approved: %+v", b)
+	}
+	if got := w.wanted(con); got.Number != 2 || deref(got.SessionID) != o.Session {
+		t.Errorf("approved: %+v", got)
+	}
+	if got, err := w.taint.Current(w.ctx, w.wsp, p.Session); err != nil || got != core.TaintBase {
+		t.Errorf("the work session's taint is %q, %v", got, err)
+	}
+	w.noCanary()
+}
+
+// noCanary checks that nothing of an address got into the logs or the audit log.
+func (w *world) noCanary() {
+	w.Helper()
+	entries, err := json.Marshal(w.audit.Entries())
+	if err != nil {
+		w.Fatal(err)
+	}
+	if canary.Contains(entries) || canary.Contains([]byte(w.logs.String())) {
+		w.Error("a start address is in the logs")
+	}
+}
+
+// What was approved is what opens: a session that has changed since doesn't.
+func TestAnotherSessionThanTheApproved(t *testing.T) {
+	w := testWorld(t)
+	key := w.enrol()
+	con := w.profile("shop")
+	o, err := w.s().Request(w.ctx, w.agent(w.owner.ID), request("shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.exec("UPDATE browser_sessions SET length_s = 14400")
+	w.refused(w.approve(key, o.Approval.ID), problem.Conflict)
+	w.isOver(o.Session, stateAsked, "")
+	if got := w.wanted(con); got.Want != nil {
+		t.Errorf("wanted: %s", got.Want)
+	}
+}
+
+func TestOpeningRefused(t *testing.T) {
+	w := testWorld(t)
+	w.rules(allowed, "shop")
+	w.profile("shop")
+	other := w.member("bob")
+	mine, err := w.s().CreateProfile(w.ctx, w.owner, Profile{Label: "mine", Host: w.host, Personal: true, Hosts: []string{"a.example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := w.agent(w.owner.ID)
+	secret := canary.New("password")
+	for name, c := range map[string]struct {
+		with func(*core.Principal, *OpenRequest)
+		want problem.Code
+	}{
+		"no token":           {func(p *core.Principal, _ *OpenRequest) { p.Family = "" }, problem.PolicyDenied},
+		"no scope":           {func(p *core.Principal, _ *OpenRequest) { p.Scopes = []string{core.ScopeOpsRead} }, problem.InsufficientScope},
+		"another workspace":  {func(p *core.Principal, _ *OpenRequest) { p.Workspace = core.WorkspaceID(ids.New(ids.PrefixWorkspace)) }, problem.PolicyDenied},
+		"no purpose":         {func(_ *core.Principal, r *OpenRequest) { r.Purpose = " " }, problem.InvalidInput},
+		"too short":          {func(_ *core.Principal, r *OpenRequest) { r.Length = time.Second }, problem.InvalidInput},
+		"too long":           {func(_ *core.Principal, r *OpenRequest) { r.Length = MaxLength + time.Second }, problem.InvalidInput},
+		"a password":         {func(_ *core.Principal, r *OpenRequest) { r.StartURL = "https://me:" + secret + "@shop.example/" }, problem.InvalidInput},
+		"a broken address":   {func(_ *core.Principal, r *OpenRequest) { r.StartURL = "https://shop.example/%" + secret }, problem.InvalidInput},
+		"a file":             {func(_ *core.Principal, r *OpenRequest) { r.StartURL = "file:///etc/passwd" }, problem.InvalidInput},
+		"no such profile":    {func(_ *core.Principal, r *OpenRequest) { r.Profile = "none" }, problem.NotFound},
+		"somebody else's":    {func(p *core.Principal, r *OpenRequest) { *p, r.Profile = w.agent(other), string(mine) }, problem.NotFound},
+		"another's session":  {func(p *core.Principal, _ *OpenRequest) { p.Session = core.SessionID(ids.New(ids.PrefixSession)) }, problem.Unauthenticated},
+		"a revoked family":   {func(p *core.Principal, _ *OpenRequest) { *p = w.agent(w.owner.ID); w.revoke(*p) }, problem.Unauthenticated},
+		"a narrowed profile": {func(p *core.Principal, _ *OpenRequest) { *p = w.agent(w.owner.ID); w.narrow(p.Family, "other") }, problem.PolicyDenied},
+	} {
+		p, r := agent, request("shop")
+		c.with(&p, &r)
+		_, err := w.s().Request(w.ctx, p, r)
+		w.refused(err, c.want)
+		if err != nil && canary.Contains([]byte(fmt.Sprintf("%v %+v", err, errors.Unwrap(err)))) {
+			t.Errorf("%s: the error has the address", name)
+		}
+		if t.Failed() {
+			t.Fatalf("%s", name)
+		}
+	}
+	if n := w.count("browser_sessions") + w.count("approvals"); n != 0 {
+		t.Errorf("%d sessions and approvals of refused requests", n)
+	}
+	w.noCanary()
+}
+
+func TestPolicyDeniesOpening(t *testing.T) {
+	w := testWorld(t)
+	w.profile("shop")
+	w.rules(`{version: 1, connections: {shop: {}}, permissions: {shortcut: approve-writes, services: {shop: {ops: {kelso.browser.open: deny}}}}}`)
+	_, err := w.s().Request(w.ctx, w.agent(w.owner.ID), request("shop"))
+	w.refused(err, problem.PolicyDenied)
+	if n := w.count("browser_sessions") + w.count("approvals"); n != 0 {
+		t.Errorf("%d sessions and approvals of a refused request", n)
+	}
+}
+
+func (w *world) revoke(p core.Principal) {
+	w.Helper()
+	if err := w.tokens.RevokeFamily(w.ctx, w.wsp, p.Family, "test"); err != nil {
+		w.Fatal(err)
+	}
+}
+
+// narrow leaves a family one connection.
+func (w *world) narrow(f core.FamilyID, label string) {
+	w.Helper()
+	if err := w.tokens.NarrowFamily(w.ctx, w.wsp, f, tokens.ConstraintRequest{Connections: []string{label}}, nil); err != nil {
+		w.Fatal(err)
+	}
+}
+
+func (w *world) parent(p core.Principal) core.FamilyID {
+	w.Helper()
+	return core.FamilyID(storetest.ParentFamily(w.T, w.db, string(p.Family)))
+}
+
+// Without asking only for one agent on one profile: for every other one, and on every other profile, it still asks.
+func TestAllowedForOneAgent(t *testing.T) {
+	w := testWorld(t)
+	w.profile("shop")
+	w.profile("bank")
+	one, other := w.agent(w.owner.ID), w.agent(w.owner.ID)
+	w.rules(`{version: 1, connections: {shop: {}, bank: {}},
+	  rules: [{id: only-one, match: {connection: [shop], op: {id: [kelso.browser.open]}}, when: 'principal.id != "%s"', outcome: ask}],
+	  permissions: {shortcut: full-access, services: {
+	    shop: {ops: {kelso.browser.open: {permission: allow, categories: [high_risk]}}},
+	    bank: {ops: {kelso.browser.open: {permission: ask, categories: [high_risk]}}}}}}`, one.ID)
+	for _, c := range []struct {
+		p       core.Principal
+		profile string
+		asks    bool
+	}{{one, "shop", false}, {other, "shop", true}, {one, "bank", true}} {
+		o, err := w.s().Request(w.ctx, c.p, request(c.profile))
+		if err != nil || (o.Approval != nil) != c.asks {
+			t.Errorf("%s on %s: %+v, %v", c.p.ID, c.profile, o, err)
+		}
+	}
+}
+
+func TestCreateProfileRefused(t *testing.T) {
+	w := testWorld(t)
+	w.profile("shop")
+	bob := w.owner
+	bob.ID = w.member("bob")
+	bob.Roles, bob.Chain = []string{"member"}, core.Chain{IDs: []core.PrincipalID{bob.ID}}
+	good := Profile{Label: "new", Host: w.host, Hosts: []string{"a.example"}}
+	for name, c := range map[string]struct {
+		p    core.Principal
+		with func(*Profile)
+		want problem.Code
+	}{
+		"an agent":                {w.agent(w.owner.ID), func(*Profile) {}, problem.PolicyDenied},
+		"a member's shared one":   {bob, func(*Profile) {}, problem.PolicyDenied},
+		"a taken label":           {w.owner, func(p *Profile) { p.Label = "shop" }, problem.Conflict},
+		"no hosts":                {w.owner, func(p *Profile) { p.Hosts = nil }, problem.InvalidInput},
+		"every host":              {w.owner, func(p *Profile) { p.Hosts = []string{"*"} }, problem.InvalidInput},
+		"an address for a host":   {w.owner, func(p *Profile) { p.Hosts = []string{"https://a.example/"} }, problem.InvalidInput},
+		"no such browser host":    {w.owner, func(p *Profile) { p.Host = ids.New(ids.PrefixBrowserHost) }, problem.NotFound},
+		"another workspace":       {core.Principal{Workspace: core.WorkspaceID(ids.New(ids.PrefixWorkspace)), ID: w.owner.ID, Roles: w.owner.Roles, Chain: w.owner.Chain}, func(*Profile) {}, problem.PolicyDenied},
+		"a label that is an id":   {w.owner, func(p *Profile) { p.Label = ids.New(ids.PrefixConnection) }, problem.InvalidInput},
+		"a negative size of file": {w.owner, func(p *Profile) { p.MaxFileBytes = -1 }, problem.InvalidInput},
+	} {
+		in := good
+		c.with(&in)
+		if _, err := w.s().CreateProfile(w.ctx, c.p, in); err == nil {
+			t.Errorf("%s: made", name)
+		} else {
+			w.refused(err, c.want)
+		}
+	}
+	if n := w.count("browser_profiles"); n != 1 {
+		t.Errorf("%d profiles", n)
+	}
+	in := good
+	in.Personal = true
+	if _, err := w.s().CreateProfile(w.ctx, bob, in); err != nil {
+		t.Errorf("a member's own: %v", err)
+	}
+}
+
+// ran opens a session and has the host say that its browser runs.
+func (w *world) ran(p core.Principal, con string) string {
+	w.Helper()
+	id := w.approved(p, con)
+	w.reach(con, 0)
+	w.isOver(id, stateReady, "")
+	return id
+}
+
+func (w *world) reach(con string, f v1.Failure) {
+	w.Helper()
+	if err := w.s().reached(w.ctx, w.host, &v1.Reached{ProfileId: con, Number: uint64(w.wanted(con).Number), Failure: f}); err != nil {
+		w.Fatal(err)
+	}
+}
+
+func (w *world) renew(con string, idle time.Duration) bool {
+	w.Helper()
+	ok, err := w.s().renew(w.ctx, w.host, w.question(con, idle))
+	if err != nil {
+		w.Fatal(err)
+	}
+	return ok
+}
+
+func (w *world) question(con string, idle time.Duration) *v1.Renew {
+	return &v1.Renew{RequestId: 1, Idle: durationpb.New(idle),
+		Subject: &v1.Renew_Profile{Profile: &v1.Held{ProfileId: con, Number: uint64(w.wanted(con).Number)}}}
+}
+
+// Every way access ends reaches a running session at its next renewal. A policy that asks isn't one of them.
+func TestRenewalChecksAccess(t *testing.T) {
+	const doc = `{version: 1, connections: {shop: {}}, permissions: {shortcut: approve-writes, services: {shop: {ops: {kelso.browser.open: %s}}}}}`
+	for name, c := range map[string]struct {
+		end    func(w *world, p core.Principal, con string)
+		reason string // empty: it goes on
+	}{
+		"nothing":           {func(*world, core.Principal, string) {}, ""},
+		"the policy asks":   {func(w *world, _ core.Principal, _ string) { w.rules(doc, "{permission: ask, categories: [high_risk]}") }, ""},
+		"the policy denies": {func(w *world, _ core.Principal, _ string) { w.rules(doc, "deny") }, "policy"},
+		"family revoked":    {func(w *world, p core.Principal, _ string) { w.revoke(p) }, "access_ended"},
+		"parent revoked": {func(w *world, p core.Principal, _ string) {
+			if err := w.tokens.RevokeFamily(w.ctx, w.wsp, w.parent(p), "test"); err != nil {
+				w.Fatal(err)
+			}
+		}, "access_ended"},
+		"parent narrowed": {func(w *world, p core.Principal, _ string) { w.narrow(w.parent(p), "other") }, "access_ended"},
+		"family expired": {func(w *world, p core.Principal, _ string) {
+			w.exec("UPDATE token_families SET expires_at = '%s' WHERE id = '%s'", start.Format(time.RFC3339), p.Family)
+		}, "access_ended"},
+		"work session closed": {func(w *world, p core.Principal, _ string) {
+			w.exec("UPDATE work_sessions SET closed_at = now() WHERE id = '%s'", p.Session)
+		}, "access_ended"},
+		"member gone": {func(w *world, p core.Principal, _ string) {
+			w.exec("UPDATE users SET status = 'disabled' WHERE id = '%s'", p.Root())
+		}, "access_ended"},
+		"role taken": {func(w *world, p core.Principal, _ string) {
+			w.exec("DELETE FROM role_bindings WHERE user_id = '%s'", p.Root())
+		}, "access_ended"},
+		"not in the list": {func(w *world, _ core.Principal, con string) {
+			w.exec("INSERT INTO connection_members (workspace_id, id, connection_id, principal_id, access) VALUES ('%s', '%s', '%s', '%s', 'read_write')",
+				w.wsp, "cmb_1", con, w.owner.ID)
+		}, "policy"},
+		"profile off": {func(w *world, _ core.Principal, con string) {
+			w.exec("UPDATE connections SET status = 'disabled' WHERE id = '%s'", con)
+		}, "profile_off"},
+		"host off": {func(w *world, _ core.Principal, _ string) { w.exec("UPDATE browser_hosts SET status = 'paused'") }, "host_off"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := testWorld(t)
+			con := w.profile("shop")
+			p := w.agent(w.member("bob"))
+			id := w.ran(p, con)
+			before := w.wanted(con)
+			c.end(w, p, con)
+			w.clock.Advance(time.Minute)
+			ok := w.renew(con, 0)
+			after := w.wanted(con)
+			if c.reason == "" {
+				if !ok || !after.LeaseEnd.Equal(start.Add(time.Minute+Lease)) || after.Number != before.Number {
+					t.Errorf("renewed %v: %+v", ok, after)
+				}
+				return
+			}
+			if ok || !after.LeaseEnd.Equal(*before.LeaseEnd) || after.Number != before.Number+1 || after.Want != nil {
+				t.Errorf("renewed %v: %+v", ok, after)
+			}
+			w.isOver(id, stateEnding, c.reason)
+		})
+	}
+}
+
+// A renewal that waits for the profile while the access is revoked sees the revocation.
+func TestRevokedDuringARenewal(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	id := w.ran(p, con)
+	q := w.question(con, 0)
+	answer := make(chan bool, 1)
+	w.tx(func(tx *store.Queries) error {
+		if _, err := tx.BrowserProfileLock(w.ctx, string(w.wsp), con); err != nil {
+			return err
+		}
+		go func() {
+			ok, err := w.s().renew(w.ctx, w.host, q)
+			answer <- ok || err != nil
+		}()
+		w.waits()
+		done := make(chan error, 1)
+		go func() { done <- w.tokens.RevokeFamily(w.ctx, w.wsp, p.Family, "test") }()
+		return <-done
+	})
+	if <-answer {
+		t.Error("renewed after the revocation")
+	}
+	w.isOver(id, stateEnding, "access_ended")
+}
+
+// waits returns once something waits for a lock in this test's database.
+func (w *world) waits() {
+	w.Helper()
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if storetest.WaitsForLock(w.T, w.db) {
+			return
+		}
+	}
+	w.Fatal("nothing waits for the lock")
+}
+
+type brokenPolicy struct{ core.PolicyEngine }
+
+func (brokenPolicy) Explain(context.Context, core.Descriptor, core.DecisionContext) (core.Explanation, error) {
+	return core.Explanation{}, errors.New("the database is away")
+}
+
+// If nobody can tell whether a session may go on, it isn't ended and gets no answer: the lease it has goes on.
+func TestRenewalWithoutAnAnswer(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	id := w.ran(w.agent(w.owner.ID), con)
+	before := w.wanted(con)
+	w.cfg.Policy = brokenPolicy{w.cfg.Policy}
+	w.restart()
+	if ok, err := w.s().renew(w.ctx, w.host, w.question(con, 0)); ok || err == nil {
+		t.Errorf("%v, %v", ok, err)
+	}
+	w.isOver(id, stateReady, "")
+	if after := w.wanted(con); after.Number != before.Number || !after.LeaseEnd.Equal(*before.LeaseEnd) {
+		t.Errorf("before %+v, after %+v", before, after)
+	}
+}
+
+func TestOneSessionAtATime(t *testing.T) {
+	w := testWorld(t)
+	w.rules(allowed, "shop")
+	con := w.profile("shop")
+	agents := []core.Principal{w.agent(w.owner.ID), w.agent(w.owner.ID), w.agent(w.owner.ID), w.agent(w.owner.ID)}
+	got := make([]string, len(agents))
+	var all sync.WaitGroup
+	for i, p := range agents {
+		all.Go(func() {
+			if o, err := w.s().Request(w.ctx, p, request("shop")); err != nil {
+				t.Error(err)
+			} else {
+				got[i] = o.Session
+			}
+		})
+	}
+	all.Wait()
+	if t.Failed() {
+		return
+	}
+	if p := w.wanted(con); p.Number != 2 || !slices.Contains(got, deref(p.SessionID)) {
+		t.Fatalf("%+v", p)
+	}
+	// Every end gives the profile to exactly one other, until none waits.
+	for left := len(agents); left > 0; left-- {
+		cur := deref(w.wanted(con).SessionID)
+		w.reach(con, 0)
+		w.isOver(cur, stateReady, "")
+		i := slices.Index(got, cur)
+		if i < 0 {
+			t.Fatalf("%q has its turn", cur)
+		}
+		if err := w.s().Close(w.ctx, agents[i], cur); err != nil {
+			t.Fatal(err)
+		}
+		got[i] = ""
+		w.reach(con, 0)
+		w.isOver(cur, stateEnded, "closed")
+	}
+	if p := w.wanted(con); p.SessionID != nil || p.Want != nil || p.LeaseEnd != nil {
+		t.Errorf("at the end: %+v", p)
+	}
+}
+
+func TestQueueIsBounded(t *testing.T) {
+	w := testWorld(t)
+	w.rules(allowed, "shop")
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	for range MaxQueue + 1 { // one has the profile
+		w.approved(p, con)
+	}
+	_, err := w.s().Request(w.ctx, p, request("shop"))
+	w.refused(err, problem.Conflict)
+	if n := w.count("browser_sessions"); n != MaxQueue+1 {
+		t.Errorf("%d sessions", n)
+	}
+}
+
+// To anybody but the token family that opened it, in its work session, there is no such session.
+func TestOnlyTheOpener(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	id := w.ran(p, con)
+	moved, person := p, w.owner
+	moved.Session = w.agent(w.owner.ID).Session
+	for name, other := range map[string]core.Principal{"another agent": w.agent(w.owner.ID), "another work session": moved, "a person": person} {
+		_, err := w.s().Get(w.ctx, other, id)
+		w.refused(err, problem.NotFound)
+		_, err = w.s().Token(w.ctx, other, id)
+		w.refused(err, problem.NotFound)
+		w.refused(w.s().Close(w.ctx, other, id), problem.NotFound)
+		if t.Failed() {
+			t.Fatal(name)
+		}
+	}
+	if got, err := w.s().Get(w.ctx, p, id); err != nil || got.State != stateReady {
+		t.Errorf("%+v, %v", got, err)
+	}
+}
+
+// A token isn't asked for once access is gone, also before the next renewal.
+func TestNoTokenWithoutAccess(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	id := w.ran(p, con)
+	w.revoke(p)
+	_, err := w.s().Token(w.ctx, p, id)
+	w.refused(err, problem.PolicyDenied)
+	w.isOver(id, stateEnding, "access_ended")
+}
+
+// The limits of time. A step is a renewal after that long.
+func TestLimits(t *testing.T) {
+	type step struct {
+		after  time.Duration
+		idle   time.Duration
+		person string // takes over with "take", hands back with "back"
+		ok     bool
+	}
+	const s = time.Second
+	for name, c := range map[string]struct {
+		connects bool
+		length   int
+		steps    []step
+		reason   string
+	}{
+		"never used": {steps: []step{{after: MaxUnused - s, ok: true}, {after: s}}, reason: "not_used"},
+		"idle":       {connects: true, steps: []step{{after: time.Minute, idle: MaxUnused - s, ok: true}, {after: s, idle: MaxUnused}}, reason: "idle"},
+		"time is up": {connects: true, length: 600, steps: []step{{after: 599 * s, ok: true}, {after: s}}, reason: "time_up"},
+		"a person's time doesn't count": {connects: true, length: 600, steps: []step{
+			{after: 300 * s, person: "take", ok: true}, {after: time.Hour, person: "back", ok: true}, {after: 299 * s, ok: true}, {after: s}}, reason: "time_up"},
+		"the longest session counts it": {connects: true, length: 600, steps: []step{
+			{after: 300 * s, person: "take", ok: true}, {after: MaxLength - 301*s, ok: true}, {after: s}}, reason: "longest_session"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := testWorld(t)
+			con := w.profile("shop")
+			p := w.agent(w.owner.ID)
+			id := w.ran(p, con)
+			if c.length > 0 {
+				w.exec("UPDATE browser_sessions SET length_s = %d", c.length)
+			}
+			if c.connects {
+				w.event(1, con, id, &v1.Event{Event: &v1.Event_AgentConnected{AgentConnected: &v1.AgentConnected{}}})
+				w.isOver(id, stateActive, "")
+			}
+			for i, st := range c.steps {
+				// The lease in between is another matter.
+				w.exec("UPDATE browser_profiles SET lease_end = lease_end + interval '1 day'")
+				w.clock.Advance(st.after)
+				if ok := w.renew(con, st.idle); ok != st.ok {
+					t.Fatalf("step %d: %v", i, ok)
+				}
+				if st.person != "" {
+					viewer := map[string]string{"take": "viewer", "back": ""}[st.person]
+					if err := w.s().control(w.ctx, p, id, viewer); err != nil {
+						t.Fatal(err)
+					}
+					w.reach(con, 0)
+				}
+			}
+			w.isOver(id, stateEnding, c.reason)
+		})
+	}
+}
+
+func (w *world) event(n uint64, con, session string, e *v1.Event) uint64 {
+	w.Helper()
+	e.Sequence, e.ProfileId, e.SessionId = n, con, session
+	last, err := w.s().events(w.ctx, w.host, []*v1.Event{e})
+	if err != nil {
+		w.Fatal(err)
+	}
+	return last
+}
+
+// A session waits for an hour at most, in the queue and for a host that never answers.
+func TestWaitingTooLong(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	first, second := w.approved(p, con), w.approved(p, con)
+	w.clock.Advance(MaxWait - time.Second)
+	sweep := func() {
+		t.Helper()
+		if err := w.s().Sweep(w.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep()
+	w.isOver(first, stateWaiting, "")
+	w.clock.Advance(time.Second)
+	sweep()
+	w.isOver(second, stateEnded, "waited_too_long")
+	w.isOver(first, stateEnding, "waited_too_long") // the host may be starting it
+	w.clock.Advance(Lease)
+	sweep()
+	w.isOver(first, stateEnded, "waited_too_long")
+	if got := w.wanted(con); got.Want != nil || got.SessionID != nil {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestAskedForIsForgotten(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	session(w, p, con)
+	w.clock.Advance(askedFor)
+	kept := session(w, p, con)
+	w.clock.Advance(time.Second)
+	if err := w.s().Sweep(w.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.count("browser_sessions"); n != 1 {
+		t.Errorf("%d left", n)
+	}
+	w.isOver(kept.ID, stateAsked, "")
+}
+
+// A question that comes after the lease has run out renews nothing: the browser is gone by then.
+func TestLateQuestion(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	id := w.ran(w.agent(w.owner.ID), con)
+	w.clock.Advance(Lease)
+	if w.renew(con, 0) {
+		t.Error("renewed")
+	}
+	w.isOver(id, stateEnded, "lease_ended")
+}
+
+// A question from before control changed renews nothing, although the session runs on: a yes would tell the host that the
+// state it still has is right.
+func TestQuestionFromBeforeAHandOver(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	id := w.ran(p, con)
+	old := w.question(con, 0)
+	if err := w.s().control(w.ctx, p, id, "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	before := w.wanted(con)
+	w.clock.Advance(Lease / 2)
+	if ok, err := w.s().renew(w.ctx, w.host, old); ok || err != nil {
+		t.Errorf("the old number: %t, %v", ok, err)
+	}
+	if after := w.wanted(con); !after.LeaseEnd.Equal(*before.LeaseEnd) || after.Number != before.Number {
+		t.Errorf("before %+v, after %+v", before, after)
+	}
+	if !w.renew(con, 0) {
+		t.Error("the new number isn't renewed")
+	}
+}
+
+// A token that was on its way while a person had control isn't handed out, although the agent has control again: the host
+// has ended it.
+func TestTokenFromBeforeAPerson(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	id := w.ran(p, con)
+	l, c := w.s().line(w.host), &conn{out: make(chan *v1.GatewayFrame, maxOutgoing), end: func() {}}
+	l.replace(c)
+	got := make(chan error, 1)
+	go func() {
+		_, err := w.s().Token(w.ctx, p, id)
+		got <- err
+	}()
+	asked := (<-c.out).GetToken()
+	for _, viewer := range []string{"viewer", ""} {
+		if err := w.s().control(w.ctx, p, id, viewer); err != nil {
+			t.Fatal(err)
+		}
+		w.reach(con, 0)
+	}
+	w.isOver(id, stateReady, "")
+	l.answered(&v1.TokenResult{RequestId: asked.GetRequestId(), Result: &v1.TokenResult_Token{Token: "old"}})
+	w.refused(<-got, problem.Conflict)
+}
+
+// A frame that was read from a connection before a newer one replaced it changes nothing.
+func TestFrameOfAReplacedConnection(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	id := w.ran(w.agent(w.owner.ID), con)
+	l := w.s().line(w.host)
+	old, c := &conn{end: func() {}}, &conn{out: make(chan *v1.GatewayFrame, maxOutgoing), end: func() {}}
+	l.replace(old)
+	l.replace(c)
+	gone := &v1.HostFrame{Frame: &v1.HostFrame_Reached{Reached: &v1.Reached{ProfileId: con, Number: uint64(w.wanted(con).Number), Failure: v1.Failure_FAILURE_GONE}}}
+	if w.s().handle(w.ctx, l, old, w.host, gone) {
+		t.Error("the old connection goes on")
+	}
+	w.isOver(id, stateReady, "")
+	if !w.s().handle(w.ctx, l, c, w.host, gone) {
+		t.Error("the new connection ends")
+	}
+	w.isOver(id, stateEnded, "browser_gone")
+}
+
+// What a host says about a profile of another one changes nothing.
+func TestAnotherHostsProfile(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	id := w.ran(w.agent(w.owner.ID), con)
+	before := w.wanted(con)
+	other := ids.New(ids.PrefixBrowserHost)
+	w.exec("INSERT INTO browser_hosts (workspace_id, id, name) VALUES ('%s', '%s', 'other')", w.wsp, other)
+	s, n := w.s(), uint64(before.Number)
+	if err := s.hello(w.ctx, other, &v1.Hello{Profiles: []*v1.ProfileState{{ProfileId: con, Number: n + 10}}}); err != nil {
+		t.Error(err)
+	}
+	if err := s.reached(w.ctx, other, &v1.Reached{ProfileId: con, Number: n, Failure: v1.Failure_FAILURE_GONE}); err != nil {
+		t.Error(err)
+	}
+	if ok, err := s.renew(w.ctx, other, w.question(con, 0)); ok || err != nil {
+		t.Errorf("renewed: %v, %v", ok, err)
+	}
+	if last, err := s.events(w.ctx, other, []*v1.Event{{Sequence: 1, ProfileId: con, SessionId: id, Event: &v1.Event_AgentConnected{AgentConnected: &v1.AgentConnected{}}}}); last != 0 || err != nil {
+		t.Errorf("events: %d, %v", last, err)
+	}
+	w.isOver(id, stateReady, "")
+	if after := w.wanted(con); after.Number != before.Number || !after.LeaseEnd.Equal(*before.LeaseEnd) {
+		t.Errorf("before %+v, after %+v", before, after)
+	}
+}
+
+// An event is confirmed only with everything before it, and of a page's address only its origin is kept.
+func TestEvents(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	id := w.ran(w.agent(w.owner.ID), con)
+	moved := func(origin string) *v1.Event {
+		return &v1.Event{Event: &v1.Event_FileMoved{FileMoved: &v1.FileMoved{Direction: v1.FileMoved_DIRECTION_UPLOAD, Size: 3, Origin: origin}}}
+	}
+	secret := canary.New("page")
+	if got := w.event(1, con, id, moved("https://me:"+secret+"@shop.example:8443/"+secret)); got != 1 {
+		t.Errorf("confirmed %d", got)
+	}
+	if got := w.event(1, con, id, moved("https://shop.example")); got != 1 {
+		t.Errorf("again: confirmed %d", got)
+	}
+	if got := w.event(2, con, ids.New(ids.PrefixBrowserSession), moved("")); got != 1 {
+		t.Errorf("of no session: confirmed %d", got)
+	}
+	if got := w.event(5, con, id, moved("data:"+secret)); got != 5 {
+		t.Errorf("after a gap: confirmed %d", got)
+	}
+	var stored []map[string]any
+	for _, e := range w.audit.Entries() {
+		if e.Event == EventFileMoved {
+			stored = append(stored, e.Fields)
+		}
+	}
+	if len(stored) != 2 || stored[0]["origin"] != "https://shop.example:8443" || stored[0]["session"] != id || stored[1]["missed"] != int64(3) || stored[1]["origin"] != nil {
+		t.Errorf("stored %v", stored)
+	}
+	w.noCanary()
+}
+
+// The database refuses what no code may do: another wanted state under the same number, and an ended session's return.
+func TestDatabaseRefuses(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	id := w.ran(p, con)
+	if err := w.s().Close(w.ctx, p, id); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{
+		"UPDATE browser_profiles SET want = '{}'",
+		"UPDATE browser_profiles SET number = number - 1",
+		"UPDATE browser_sessions SET state = 'ready'",
+		"UPDATE connections SET broker_id = 'brk_x' WHERE connector = 'browser'",
+		"UPDATE connections SET browser_host_id = NULL WHERE connector = 'browser'",
+		"UPDATE connections SET connector = 'github' WHERE connector = 'browser'",
+	} {
+		if err := w.try(sql); err == nil {
+			t.Errorf("done: %s", sql)
+		}
+	}
+}

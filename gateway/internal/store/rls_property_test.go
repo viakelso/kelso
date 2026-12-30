@@ -189,7 +189,7 @@ func copyWorkspace(t *testing.T, from, to *testkit.DB, wsp ids.WorkspaceID) {
 		t.Fatal(err)
 	}
 	for _, tb := range topo(tables, fks) {
-		q := fmt.Sprintf(`INSERT INTO %s SELECT * FROM %s WHERE workspace_id = $1`,
+		q := fmt.Sprintf(`INSERT INTO %s OVERRIDING SYSTEM VALUE SELECT * FROM %s WHERE workspace_id = $1`,
 			pgx.Identifier{to.Schema, tb}.Sanitize(), pgx.Identifier{from.Schema, tb}.Sanitize())
 		if _, err := tx.Exec(ctx, q, string(wsp)); err != nil {
 			t.Fatalf("copy %s: %v", tb, err)
@@ -681,6 +681,10 @@ var (
 // seeded set and this list fails the test: an empty table weakens the isolation property without notice.
 var unseedable = map[string]string{}
 
+// seedValues are for columns whose CHECKs depend on each other; nil leaves the column empty. A connection has a broker
+// group or a browser host, and the connector "browser" goes with the latter.
+var seedValues = map[string]map[string]any{"connections": {"browser_host_id": nil, "connector": "github"}}
+
 // seedFixups fill the tables whose triggers need more than the generic seeder gives.
 var seedFixups = map[string]func(ctx context.Context, db *testkit.DB, sd workspaceSeed, rowsOf map[string]map[ids.WorkspaceID]map[string]any) (map[string]any, error){
 	// Only a personal connection's owner writes its policy entry, in a transaction that declares the owner as its
@@ -782,6 +786,10 @@ func seedRow(ctx context.Context, db *testkit.DB, tb string, cols []column, fks 
 			switch {
 			case c.name == "workspace_id":
 				v = string(sd.wsp)
+			case hasKey(seedValues[tb], c.name):
+				if v = seedValues[tb][c.name]; v == nil {
+					continue
+				}
 			case fkVal[c.name] != nil:
 				v = fkVal[c.name]
 			case hasKey(fkVal, c.name):

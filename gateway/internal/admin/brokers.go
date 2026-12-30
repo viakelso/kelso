@@ -300,7 +300,7 @@ func (a *Admin) MoveBroker(ctx context.Context, req gen.MoveBrokerRequestObject)
 		if err := q.BrokerMove(ctx, g.ID, string(a.cfg.Workspace), b.ID); err != nil {
 			return internal(err)
 		}
-		moved, err = q.ConnectionMoveWithBroker(ctx, g.ID, a.now(), string(a.cfg.Workspace), b.ID)
+		moved, err = q.ConnectionMoveWithBroker(ctx, &g.ID, a.now(), string(a.cfg.Workspace), b.ID)
 		if err != nil {
 			return internal(err)
 		}

@@ -1,0 +1,151 @@
+// Package browsers is the gateway's side of browser sessions (docs/design/38-browser-sessions.md): it opens them, decides
+// whose turn it is, keeps each profile's wanted state and answers a browser host's renewals.
+//
+// Everything about one profile happens under the lock of its browser_profiles row, and what a change does is in the
+// database before anybody hears of it. So two gateways, a restart or a lost message can't give a profile to two sessions.
+//
+// Not here yet: hosts can't enrol, so nothing serves Connect; people can't watch or take over, so a viewer's renewal is
+// always refused; and revoking access ends a session at its next renewal, not at once.
+package browsers
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
+)
+
+// The limits of 38 A session from start to end, and Leases.
+const (
+	Lease     = 2 * time.Minute  // how long a browser may go on after a renewal
+	MaxWait   = time.Hour        // in the queue
+	MaxUnused = 10 * time.Minute // until the agent connects, and without anybody using the browser
+	MaxLength = 4 * time.Hour    // from the session's turn, people's time included
+	MaxQueue  = 20               // sessions that wait for one profile
+	// askedFor is how long a session that waits for a person is kept: longer than any approval can still run.
+	askedFor = 25 * time.Hour
+)
+
+// The states of a session, as browser_sessions keeps them.
+const (
+	stateAsked   = "asked"
+	stateWaiting = "waiting"
+	stateReady   = "ready"
+	stateActive  = "active"
+	statePerson  = "person"
+	stateEnding  = "ending"
+	stateEnded   = "ended"
+)
+
+// Audit events. An entry never has the start address, only its host.
+const (
+	EventProfileCreated    = "browser.profile_created"
+	EventSessionOpened     = "browser.session_opened"
+	EventSessionEnded      = "browser.session_ended"
+	EventAgentConnected    = "browser.agent_connected"
+	EventAgentDisconnected = "browser.agent_disconnected"
+	EventFileMoved         = "browser.file_moved"
+	EventViewerGone        = "browser.viewer_gone"
+)
+
+// Config wires a Service.
+type Config struct {
+	// Workspace is the only one with browsers. Every other one is refused: a managed workspace can't have any yet.
+	Workspace core.WorkspaceID
+	Tx        func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error
+	Tokens    interface {
+		CheckLineage(ctx context.Context, wsp core.WorkspaceID, family core.FamilyID, d core.Descriptor) (core.Principal, error)
+	}
+	Members interface {
+		Visible(ctx context.Context, p core.Principal, con core.ConnectionID) (bool, error)
+	}
+	Policy   core.PolicyEngine
+	Policies interface {
+		EnsureConnection(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef, shortcut string, locks []core.DefaultLock, by core.PrincipalID) (core.PolicyVersion, error)
+	}
+	Approvals interface {
+		Hold(ctx context.Context, h core.HoldRequest) (core.Approval, error)
+	}
+	Taints interface {
+		Current(ctx context.Context, wsp core.WorkspaceID, session core.SessionID) (core.Taint, error)
+		RaiseIn(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, session core.SessionID, to core.Taint) error
+	}
+	Audit core.AuditLog
+	Clock core.Clock
+	Log   *slog.Logger
+	// Host is the browser host at the other end of a connection, from its certificate and never from what it says. Without
+	// it no host is let in.
+	Host func(ctx context.Context) (string, error)
+}
+
+// Service implements core.InternalOp for kelso.browser.open@1 and the gateway's side of the link to browser hosts.
+type Service struct {
+	cfg Config
+
+	mu    sync.Mutex
+	lines map[string]*line // by host
+}
+
+var _ core.InternalOp = (*Service)(nil)
+
+// New returns a Service.
+func New(cfg Config) (*Service, error) {
+	if cfg.Workspace == "" || cfg.Tx == nil || cfg.Tokens == nil || cfg.Members == nil || cfg.Policy == nil || cfg.Policies == nil ||
+		cfg.Approvals == nil || cfg.Taints == nil || cfg.Audit == nil {
+		return nil, errors.New("browsers: Workspace, Tx, Tokens, Members, Policy, Policies, Approvals, Taints and Audit are required")
+	}
+	if cfg.Clock == nil {
+		cfg.Clock = core.SystemClock{}
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Host == nil {
+		cfg.Host = func(context.Context) (string, error) { return "", errors.New("browsers: no way to tell who a host is") }
+	}
+	return &Service{cfg: cfg, lines: map[string]*line{}}, nil
+}
+
+// Ops are the internal operations of the package.
+func (s *Service) Ops() core.InternalOps { return core.InternalOps{core.OpBrowserOpenName: s} }
+
+// now is the clock at the database's precision, so that a time written and read back compares equal.
+func (s *Service) now() time.Time { return s.cfg.Clock.Now().UTC().Truncate(time.Microsecond) }
+
+func (s *Service) tx(ctx context.Context, fn func(q *store.Queries) error) error {
+	return asKelso(s.cfg.Tx(ctx, s.cfg.Workspace, fn))
+}
+
+func (s *Service) audit(ctx context.Context, q *store.Queries, kind core.AuditKind, event string, fields map[string]any) error {
+	return s.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: s.cfg.Workspace, Kind: kind, Event: event, Time: s.now(), Fields: fields})
+}
+
+func asKelso(err error) error {
+	var ke *kelso.Error
+	if err == nil || errors.As(err, &ke) {
+		return err
+	}
+	return kelso.Wrap(problem.Internal, err, "")
+}
+
+func notFound(what string) error { return kelso.New(problem.NotFound, what) }
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}

@@ -2159,7 +2159,7 @@ func TestConnectionAccountLabelIsDisplayEscaped(t *testing.T) {
 	label := "octo\u202ecat\nadmin"
 	w.q(func(q *store.Queries) error {
 		_, err := q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: ids.New(ids.PrefixConnection),
-			Label: "gh", Connector: "github", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: w.group,
+			Label: "gh", Connector: "github", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: &w.group,
 			Config: json.RawMessage(`{}`), Status: "active", Health: "ok", Origin: "tunnel", AccountLabel: &label, Now: time.Now()})
 		return err
 	})

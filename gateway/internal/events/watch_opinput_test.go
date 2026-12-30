@@ -175,14 +175,14 @@ func TestSlackWatchCreatedThroughGateway(t *testing.T) {
 	w.q(func(q *store.Queries) error {
 		rows, err := q.ConnectionGet(w.ctx, string(w.wsp), string(w.con))
 		if err == nil && len(rows) == 1 {
-			group = rows[0].BrokerGroupID
+			group = *rows[0].BrokerGroupID
 		}
 		return err
 	})
 	con := core.ConnectionID(ids.New(ids.PrefixConnection))
 	w.q(func(q *store.Queries) error {
 		_, err := q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: string(con),
-			Label: "chat", Connector: "slack", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: group,
+			Label: "chat", Connector: "slack", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: &group,
 			Config: json.RawMessage(`{}`), Status: "active", Health: "ok", Origin: "tunnel", Now: w.clock.Now()})
 		return err
 	})

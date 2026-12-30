@@ -429,7 +429,7 @@ func (s *State) BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core
 			return err
 		}
 		prev := rows[0]
-		if prev.BrokerID == nil || *prev.BrokerID != string(brk) {
+		if prev.BrokerID == nil || !mayHold(prev, brk) {
 			return errTwoBrokers
 		}
 		if !bytes.Equal(prev.RecordDigest, d[:]) {
@@ -535,7 +535,7 @@ func (s *State) digest(ctx context.Context, q *store.Queries, wsp core.Workspace
 		return err
 	}
 	c := rows[0]
-	if c.BrokerID != nil && *c.BrokerID != string(brk) {
+	if !mayHold(c, brk) {
 		// The record is claimed by another broker: never move a connection silently (one record, one broker).
 		return errTwoBrokers
 	}
@@ -559,7 +559,12 @@ func (s *State) digest(ctx context.Context, q *store.Queries, wsp core.Workspace
 		Run: at.run, Revision: at.revision, Ahead: c.RecordAhead && !known, Now: now, WorkspaceID: string(wsp), ID: con})
 }
 
-var errTwoBrokers = errors.New("routing: two brokers report the same connection")
+var errTwoBrokers = errors.New("routing: a broker reports a connection that isn't its own")
+
+// mayHold reports whether brk may hold c: no other broker does, and it isn't a browser profile, which none ever does (38).
+func mayHold(c store.Connection, brk core.BrokerID) bool {
+	return c.BrowserHostID == nil && (c.BrokerID == nil || *c.BrokerID == string(brk))
+}
 
 // Applied stores a record the broker applied as the gateway proposed it, unless the connection has a newer one by now:
 // between the broker's answer and this write, another change may have been reported or stored. base is the connection as
@@ -573,7 +578,7 @@ func Applied(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk co
 	if err != nil || len(rows) != 1 {
 		return false, err
 	}
-	if rows[0].BrokerID != nil && *rows[0].BrokerID != string(brk) {
+	if !mayHold(rows[0], brk) {
 		return false, errTwoBrokers
 	}
 	d := sha256.Sum256(obj)
@@ -612,7 +617,7 @@ func reported(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk c
 	if len(rows) != 1 || rows[0].ID != rec.ID {
 		return nil
 	}
-	if rows[0].BrokerID != nil && *rows[0].BrokerID != string(brk) {
+	if !mayHold(rows[0], brk) {
 		return errTwoBrokers
 	}
 	d := sha256.Sum256(obj)
@@ -674,6 +679,9 @@ func (s *State) adoptable(ctx context.Context, q *store.Queries, wsp core.Worksp
 		from.enable = !stopPending(rows[0])
 		return reported(ctx, q, wsp, core.BrokerID(b.ID), rec, c.GetObject(), from, now)
 	}
+	if rec.Connector == core.ConnectorBrowser {
+		return errors.New("routing: a broker reports a browser profile")
+	}
 	label := c.GetLabel()
 	if label == "" || len(label) > 64 {
 		label = rec.ID
@@ -692,7 +700,7 @@ func (s *State) adoptable(ctx context.Context, q *store.Queries, wsp core.Worksp
 	brk := b.ID
 	_, err = q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(wsp), ID: rec.ID, Label: label,
 		Connector: rec.Connector, ConnectorMajor: int32(min(rec.Major, 1<<20)), Scope: scope, OwnerUserID: owner,
-		BrokerGroupID: b.GroupID, BrokerID: &brk, Config: cfg, Status: "pending", Health: "unknown", Origin: "local",
+		BrokerGroupID: &b.GroupID, BrokerID: &brk, Config: cfg, Status: "pending", Health: "unknown", Origin: "local",
 		AccountID: optional(rec.Account), AppClientID: optional(c.GetAppClientId()), PresetHint: optional(c.GetPreset()),
 		Now: now})
 	if err != nil {

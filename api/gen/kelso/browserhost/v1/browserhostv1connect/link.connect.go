@@ -1,7 +1,7 @@
 // The link between the gateway and a browser host.
 //
 // DRAFT. Not a contract yet (docs/design/36-contracts.md): it may change in any way until a small piece of the real
-// gateway has passed conformance/browserhost. Nothing serves or calls it.
+// gateway and of kelso-browserd have passed conformance/browserhost. The gateway implements it; nothing serves or calls it.
 //
 // Spec: docs/design/38-browser-sessions.md (Between the gateway and the browser host, Leases, Viewers).
 //

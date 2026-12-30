@@ -214,6 +214,33 @@ type Querier interface {
 	BrokerRunsPrune(ctx context.Context, workspaceID string, brokerID string, keep int64, silentSecs float64) error
 	BrokerSeen(ctx context.Context, now time.Time, workspaceID string, iD string) error
 	BrokerStateDigest(ctx context.Context, stateDigest []byte, now time.Time, workspaceID string, iD string) error
+	BrowserHostEventsLock(ctx context.Context, workspaceID string, iD string) ([]int64, error)
+	BrowserHostGet(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
+	BrowserHostSetEvents(ctx context.Context, eventsStored int64, workspaceID string, iD string) error
+	// The profile's connection and its host's status.
+	BrowserProfileConnection(ctx context.Context, workspaceID string, ref string) ([]BrowserProfileConnectionRow, error)
+	BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
+	BrowserProfileInsert(ctx context.Context, workspaceID string, connectionID string, hosts []string, maxFileBytes int64) error
+	// Browser sessions (gateway/internal/browsers; docs/design/38-browser-sessions.md). Whoever changes a profile's session or
+	// wanted state holds the lock of BrowserProfileLock, so everything about one profile happens one after the other.
+	BrowserProfileLock(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
+	// The wanted state with its number, the session that has the profile and its lease, in one step.
+	BrowserProfileSet(ctx context.Context, arg BrowserProfileSetParams) error
+	// Profiles whose lease has run out, or with a session that has waited too long.
+	BrowserProfilesDue(ctx context.Context, workspaceID string, now time.Time, queuedBefore time.Time) ([]string, error)
+	BrowserProfilesOfHost(ctx context.Context, workspaceID string, hostID string) ([]string, error)
+	// The reason it was ending for stays.
+	BrowserSessionEnded(ctx context.Context, reason string, now time.Time, workspaceID string, iD string) error
+	BrowserSessionEnding(ctx context.Context, reason string, workspaceID string, iD string) error
+	// One that was asked for and that nobody can approve any more.
+	BrowserSessionForget(ctx context.Context, workspaceID string, iD string) error
+	BrowserSessionGet(ctx context.Context, workspaceID string, iD string) ([]BrowserSession, error)
+	BrowserSessionInsert(ctx context.Context, arg BrowserSessionInsertParams) error
+	BrowserSessionQueue(ctx context.Context, now time.Time, approvalID *string, workspaceID string, iD string) (int64, error)
+	BrowserSessionSet(ctx context.Context, arg BrowserSessionSetParams) error
+	BrowserSessionsForgetAsked(ctx context.Context, workspaceID string, before time.Time) error
+	// The queue, without the session that has the profile.
+	BrowserSessionsQueued(ctx context.Context, workspaceID string, connectionID string) ([]BrowserSession, error)
 	// Proposals past their expiry become expired.
 	ChangeSetExpire(ctx context.Context, workspaceID string, now time.Time) (int64, error)
 	ChangeSetGet(ctx context.Context, workspaceID string, iD string) (ChangeSet, error)
@@ -375,7 +402,7 @@ type Querier interface {
 	ConnectionLockAll(ctx context.Context, workspaceID string, ids []string) ([]string, error)
 	// A moved broker's connections go with it (brokers move): every connection it holds is bound to its new group. An UPDATE
 	// alone would lock them in the order it finds them, so they are locked by id first (ConnectionLockAll).
-	ConnectionMoveWithBroker(ctx context.Context, brokerGroupID string, now time.Time, workspaceID string, brokerID string) ([]string, error)
+	ConnectionMoveWithBroker(ctx context.Context, brokerGroupID *string, now time.Time, workspaceID string, brokerID string) ([]string, error)
 	// A StateReport's digest of a record the broker holds (no record body); the group follows the broker's when that
 	// broker already held the connection (as ConnectionReported).
 	ConnectionRecordDigest(ctx context.Context, arg ConnectionRecordDigestParams) error

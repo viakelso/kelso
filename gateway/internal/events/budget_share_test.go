@@ -38,7 +38,7 @@ func (w *world) heldConnections(n int) []core.ConnectionID {
 			out[i] = core.ConnectionID(ids.New(ids.PrefixConnection))
 			if _, err := q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: string(out[i]),
 				Label: "held" + strconv.Itoa(i), Connector: "gitlab", ConnectorMajor: 1, Scope: "shared",
-				BrokerGroupID: group, BrokerID: &brk, Config: json.RawMessage(`{}`), Status: "active", Health: "ok",
+				BrokerGroupID: &group, BrokerID: &brk, Config: json.RawMessage(`{}`), Status: "active", Health: "ok",
 				Origin: "tunnel", Now: w.clock.Now()}); err != nil {
 				return err
 			}

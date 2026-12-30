@@ -3,8 +3,10 @@ package routing_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/brokerlocal"
 )
 
@@ -644,7 +647,7 @@ func (w *recordWorld) insertWithoutBroker() string {
 			return err
 		}
 		_, err = q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: con, Label: "new",
-			Connector: "github", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: bs[0].GroupID, Config: []byte(`{}`),
+			Connector: "github", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: &bs[0].GroupID, Config: []byte(`{}`),
 			Status: "pending", Health: "unknown", Origin: "tunnel", Now: time.Now()})
 		return err
 	})
@@ -664,6 +667,48 @@ func TestAnAnsweredScopeIsAudited(t *testing.T) {
 	if ch, _ := es[0].Fields["changes"].(map[string]any); ch["scope"] == nil || ch["owner"] == nil {
 		t.Errorf("changes %+v", ch)
 	}
+}
+
+// browserProfile adds a browser profile, on a host of its own.
+func (w *world) browserProfile() string {
+	w.t.Helper()
+	host, con := storetest.SeedBrowserHost(w.t, w.db, w.wsp, "den"), ids.New(ids.PrefixConnection)
+	w.q(func(q *store.Queries) error {
+		_, err := q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: con, Label: "shop",
+			Connector: core.ConnectorBrowser, ConnectorMajor: 1, Scope: "shared", BrowserHostID: &host, Config: json.RawMessage(`{}`),
+			Status: "active", Health: "unknown", Origin: "tunnel", Now: time.Now()})
+		return err
+	})
+	return con
+}
+
+// A broker can't take a browser profile: whatever it reports about one changes nothing, and it can't bring one either.
+func TestABrokerReportsABrowserProfile(t *testing.T) {
+	w := newRecordWorld(t)
+	profile := w.browserProfile()
+	w.con = profile
+	before := w.row()
+	made := ids.New(ids.PrefixConnection)
+	browser := w.edited(func(r *brokerlocal.ConnectionRecord) { r.ID, r.Connector = made, core.ConnectorBrowser })
+	for name, r := range map[string]*brokerv1.StateReport{
+		"holds it":     holds(profile, record(t, profile)),
+		"applied":      change("applied", profile, record(t, profile)),
+		"made locally": change("applied_locally", profile, record(t, profile)),
+		"brings one":   change("applied_locally", made, browser),
+	} {
+		if todo, err := w.st.BrokerState(w.ctx, w.wsp, w.brk, 1, r); err == nil {
+			t.Errorf("%s: %+v", name, todo)
+		}
+		if after := w.row(); !reflect.DeepEqual(before, after) {
+			t.Errorf("%s: before %+v, after %+v", name, before, after)
+		}
+	}
+	w.q(func(q *store.Queries) error {
+		if rows, err := q.ConnectionGet(w.ctx, string(w.wsp), made); err != nil || len(rows) != 0 {
+			t.Errorf("a broker brought %+v, %v", rows, err)
+		}
+		return nil
+	})
 }
 
 // The outcome of a creation was lost: the record the gateway gets later is its first, and has an entry too.

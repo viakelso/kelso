@@ -1,0 +1,429 @@
+package browsers
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+)
+
+// openRisk is the sentence every approver sees (38 What kelso guarantees, and what it doesn't).
+const openRisk = "Whoever may open a profile may do everything its signed-in accounts can do."
+
+const (
+	maxPurpose  = 500  // characters
+	maxStartURL = 2048 // bytes
+	maxHosts    = 100
+)
+
+// Profile is a browser profile to make.
+type Profile struct {
+	Label string
+	Host  string // the browser host it lives on
+	// Personal makes it the maker's own. Otherwise it is shared, which takes an owner or admin.
+	Personal bool
+	// Hosts it may reach: "example.com", "*.example.com" or "example.com:8443".
+	Hosts        []string
+	MaxFileBytes int64
+}
+
+var hostRe = regexp.MustCompile(`^(\*\.)?[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9]([a-z0-9-]{0,62}))+(:[1-9][0-9]{0,4})?$`)
+
+// CreateProfile makes a profile, and writes into the policy that opening it asks. Only a person can.
+func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profile) (core.ConnectionID, error) {
+	if err := s.here(p); err != nil {
+		return "", err
+	}
+	switch {
+	case p.Root() != p.ID || p.ID.Kind() != ids.KindUser:
+		return "", kelso.New(problem.PolicyDenied, "only a person makes a browser profile")
+	case !in.Personal && !slices.Contains(p.Roles, store.RoleOwner) && !slices.Contains(p.Roles, store.RoleAdmin):
+		return "", kelso.New(problem.PolicyDenied, "a shared browser profile takes an owner or admin")
+	case !brokerlocal.ValidLabel(in.Label) || ids.Check(ids.PrefixConnection, in.Label) == nil:
+		return "", kelso.New(problem.InvalidInput, "label")
+	case len(in.Hosts) == 0 || len(in.Hosts) > maxHosts || slices.ContainsFunc(in.Hosts, func(h string) bool { return !hostRe.MatchString(h) }):
+		return "", kelso.New(problem.InvalidInput, "hosts")
+	case in.MaxFileBytes < 0:
+		return "", kelso.New(problem.InvalidInput, "max_file_bytes")
+	}
+	ref := core.ConnectionRef{ID: core.ConnectionID(ids.New(ids.PrefixConnection)), Label: in.Label, Connector: core.ConnectorBrowser, Scope: "shared"}
+	if in.Personal {
+		ref.Scope, ref.Owner = "personal", core.UserID(p.ID)
+	}
+	wsp := string(s.cfg.Workspace)
+	// Pending until its policy is there, so that nobody opens it before.
+	if err := s.tx(ctx, func(q *store.Queries) error {
+		hosts, err := q.BrowserHostGet(ctx, wsp, in.Host)
+		if err != nil {
+			return err
+		}
+		if len(hosts) != 1 || hosts[0].Status != "active" {
+			return notFound("browser host")
+		}
+		taken, err := q.ConnectionGet(ctx, wsp, in.Label)
+		if err != nil {
+			return err
+		}
+		retired, err := q.ConnectionLabelRetired(ctx, wsp, in.Label)
+		if err != nil {
+			return err
+		}
+		if len(taken)+len(retired) > 0 {
+			return kelso.New(problem.Conflict, "the label is or was another connection's; choose another")
+		}
+		if _, err := q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: wsp, ID: string(ref.ID), Label: in.Label,
+			Connector: core.ConnectorBrowser, ConnectorMajor: 1, Scope: ref.Scope, OwnerUserID: optional(string(ref.Owner)), BrowserHostID: &in.Host,
+			Config: json.RawMessage(`{}`), Status: "pending", Health: "unknown", Origin: "tunnel", Now: s.now()}); err != nil {
+			return err
+		}
+		return q.BrowserProfileInsert(ctx, wsp, string(ref.ID), in.Hosts, in.MaxFileBytes)
+	}); err != nil {
+		return "", err
+	}
+	if _, err := s.cfg.Policies.EnsureConnection(ctx, s.cfg.Workspace, ref, "", nil, p.ID); err != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_ = s.tx(ctx, func(q *store.Queries) error { return q.ConnectionAbandon(ctx, s.now(), wsp, string(ref.ID)) })
+		return "", err
+	}
+	return ref.ID, s.tx(ctx, func(q *store.Queries) error {
+		if err := q.ConnectionSetStatus(ctx, "active", s.now(), wsp, string(ref.ID)); err != nil {
+			return err
+		}
+		return s.audit(ctx, q, core.AuditAdmin, EventProfileCreated, map[string]any{"connection": string(ref.ID), "label": in.Label,
+			"scope": ref.Scope, "host": in.Host, "hosts": in.Hosts, "actor": string(p.ID)})
+	})
+}
+
+func (s *Service) here(p core.Principal) error {
+	if p.Workspace != s.cfg.Workspace {
+		return kelso.New(problem.PolicyDenied, "this workspace has no browser profiles")
+	}
+	return nil
+}
+
+// OpenRequest asks for a session in a profile.
+type OpenRequest struct {
+	Profile  string // id or label
+	Purpose  string
+	StartURL string // empty: a blank page
+	Length   time.Duration
+}
+
+// Opened is a session that was asked for. With an Approval, a person decides first.
+type Opened struct {
+	Session  string
+	Approval *core.Approval
+}
+
+func (r OpenRequest) check() error {
+	if strings.TrimSpace(r.Purpose) == "" || !utf8.ValidString(r.Purpose) || utf8.RuneCountInString(r.Purpose) > maxPurpose {
+		return kelso.New(problem.InvalidInput, "purpose")
+	}
+	if r.Length < time.Minute || r.Length > MaxLength || r.Length%time.Second != 0 {
+		return kelso.New(problem.InvalidInput, "length: whole seconds, from a minute to 4 hours")
+	}
+	if r.StartURL == "" {
+		return nil
+	}
+	// Never url.Parse's error: it quotes the address.
+	if u, err := url.Parse(r.StartURL); err != nil || len(r.StartURL) > maxStartURL || u.Host == "" || u.User != nil ||
+		u.Scheme != "http" && u.Scheme != "https" {
+		return kelso.New(problem.InvalidInput, "start_url: http or https, without a user name or password")
+	}
+	return nil
+}
+
+// input is what an approval of an opening covers. It has no session id, so that asking for the same again finds the
+// approval that waits.
+func input(b store.BrowserSession) (json.RawMessage, error) {
+	return json.Marshal(map[string]any{"purpose": b.Purpose, "start_url": b.StartUrl, "length_s": b.LengthS, "family": b.FamilyID,
+		"work_session": deref(b.WorkSessionID)})
+}
+
+func (s *Service) descriptorHash(b store.BrowserSession, in json.RawMessage) ([]byte, error) {
+	return grant.DescriptorHash(string(s.cfg.Workspace), b.ConnectionID, core.OpBrowserOpenName, in)
+}
+
+// Request opens a session for p, or asks a person whether it may. Only a token can: a person without an agent will open
+// one through their viewer.
+func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) (Opened, error) {
+	if err := s.here(p); err != nil {
+		return Opened{}, err
+	}
+	if p.Family == "" {
+		return Opened{}, kelso.New(problem.PolicyDenied, "a browser session is opened with a token")
+	}
+	if !slices.Contains(p.Scopes, core.ScopeOpsWrite) {
+		return Opened{}, kelso.New(problem.InsufficientScope, core.ScopeOpsWrite)
+	}
+	if err := r.check(); err != nil {
+		return Opened{}, err
+	}
+	var row store.BrowserProfileConnectionRow
+	if err := s.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.BrowserProfileConnection(ctx, string(s.cfg.Workspace), r.Profile)
+		if err == nil && len(rows) != 1 {
+			return notFound("browser profile")
+		}
+		if err == nil {
+			row = rows[0]
+		}
+		return err
+	}); err != nil {
+		return Opened{}, err
+	}
+	con := row.Connection
+	if ok, err := s.cfg.Members.Visible(ctx, p, core.ConnectionID(con.ID)); err != nil {
+		return Opened{}, asKelso(err)
+	} else if !ok || con.Status == "removed" {
+		return Opened{}, notFound("browser profile")
+	}
+	if con.Status != "active" || row.HostStatus != "active" {
+		return Opened{}, kelso.New(problem.Conflict, "the browser profile is off")
+	}
+	b := store.BrowserSession{WorkspaceID: string(s.cfg.Workspace), ID: ids.New(ids.PrefixBrowserSession), ConnectionID: con.ID,
+		FamilyID: string(p.Family), WorkSessionID: optional(string(p.Session)), Purpose: r.Purpose, StartUrl: r.StartURL,
+		LengthS: int32(r.Length / time.Second), State: stateAsked} //nolint:gosec // at most MaxLength (check)
+	d := s.descriptor(con, b.Purpose, b.StartUrl, int(b.LengthS))
+	who, err := s.cfg.Tokens.CheckLineage(ctx, s.cfg.Workspace, p.Family, d)
+	if err != nil {
+		return Opened{}, asKelso(err)
+	}
+	if who.Session != p.Session {
+		return Opened{}, kelso.New(problem.Unauthenticated, "work session")
+	}
+	dec, err := s.decide(ctx, who, d)
+	if err != nil {
+		return Opened{}, asKelso(err)
+	}
+	insert := func(q *store.Queries) error {
+		return q.BrowserSessionInsert(ctx, store.BrowserSessionInsertParams{WorkspaceID: b.WorkspaceID, ID: b.ID, ConnectionID: b.ConnectionID,
+			FamilyID: b.FamilyID, WorkSessionID: b.WorkSessionID, Purpose: b.Purpose, StartUrl: b.StartUrl, LengthS: b.LengthS, Now: s.now()})
+	}
+	switch dec.Outcome {
+	case core.OutcomeAllow:
+		return Opened{Session: b.ID}, s.tx(ctx, func(q *store.Queries) error {
+			if err := insert(q); err != nil {
+				return err
+			}
+			return s.changeIn(ctx, q, con.ID, func(p *profile) error { return p.open(&b, "", who.ID) })
+		})
+	case core.OutcomeAsk:
+		if err := s.tx(ctx, insert); err != nil {
+			return Opened{}, err
+		}
+		d.Principal = who
+		a, err := s.hold(ctx, d, dec, b)
+		if err != nil || a.Bind["session"] != b.ID { // refused, or joined to the same request that waits already
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			_ = s.tx(ctx, func(q *store.Queries) error { return q.BrowserSessionForget(ctx, b.WorkspaceID, b.ID) })
+		}
+		if err != nil {
+			return Opened{}, asKelso(err)
+		}
+		return Opened{Session: a.Bind["session"], Approval: &a}, nil
+	default:
+		return Opened{}, core.Denial(dec)
+	}
+}
+
+// hold asks a person: never a reviewer agent, never the one who asks, and never in a batch.
+func (s *Service) hold(ctx context.Context, d core.Descriptor, dec core.Decision, b store.BrowserSession) (core.Approval, error) {
+	in, err := input(b)
+	if err != nil {
+		return core.Approval{}, err
+	}
+	dh, err := s.descriptorHash(b, in)
+	if err != nil {
+		return core.Approval{}, err
+	}
+	d.Session = core.SessionRef{ID: d.Principal.Session, Taint: dec.Taint}
+	dec.Floor, dec.NoBatch = true, true
+	dec.Approvers.HumanOnly, dec.Approvers.Reviewers, dec.Approvers.AllowSelf = true, false, false
+	length := (time.Duration(b.LengthS) * time.Second).String()
+	text := "Purpose: " + b.Purpose + "\nLength: " + length
+	if b.StartUrl != "" {
+		text += "\nStarts at: " + b.StartUrl
+	}
+	return s.cfg.Approvals.Hold(ctx, core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d, Decision: dec, DH: [32]byte(dh),
+		Bind: map[string]string{"session": b.ID}, N: 1, Summary: "Open a browser session of " + length, Input: in,
+		Preview: kit.Preview{Text: text, RiskNotes: []string{openRisk}}})
+}
+
+// Execute implements core.InternalOp for kelso.browser.open@1. It puts the approved session in the profile's queue, in
+// the transaction of the approval. The host hears of it once that has committed.
+func (s *Service) Execute(ctx context.Context, q *store.Queries, a core.Approval) ([]byte, error) {
+	if q == nil || a.Workspace != s.cfg.Workspace || a.Op != core.OpBrowserOpenName {
+		return nil, kelso.New(problem.Internal, "browsers: not an approval of this")
+	}
+	id := a.Bind["session"]
+	if err := asKelso(s.changeIn(ctx, q, string(a.Connection), func(p *profile) error {
+		b, err := p.session(id)
+		if err != nil {
+			return err
+		}
+		in, err := input(*b)
+		if err != nil {
+			return err
+		}
+		if dh, err := s.descriptorHash(*b, in); err != nil || !bytes.Equal(dh, a.DH[:]) {
+			return kelso.New(problem.Conflict, "the session isn't the one that was approved")
+		}
+		return p.open(b, string(a.ID), a.Requester.Leaf())
+	})); err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]string{"session": id})
+}
+
+// open puts a session that may open into the queue. It has its turn at once if nobody else has the profile.
+func (p *profile) open(b *store.BrowserSession, approval string, by core.PrincipalID) error {
+	queue, err := p.q.BrowserSessionsQueued(p.ctx, b.WorkspaceID, b.ConnectionID)
+	if err != nil {
+		return err
+	}
+	if len(queue) >= MaxQueue {
+		return kelso.New(problem.Conflict, "too many sessions wait for this browser profile")
+	}
+	// It will read pages that kelso never sees.
+	if err := p.s.cfg.Taints.RaiseIn(p.ctx, p.q, p.s.cfg.Workspace, core.SessionID(deref(b.WorkSessionID)), core.TaintBase); err != nil {
+		return err
+	}
+	if n, err := p.q.BrowserSessionQueue(p.ctx, p.now, optional(approval), b.WorkspaceID, b.ID); err != nil {
+		return err
+	} else if n != 1 {
+		return kelso.New(problem.Conflict, "the browser session was opened already")
+	}
+	f := map[string]any{"session": b.ID, "connection": b.ConnectionID, "principal": string(by), "length_s": b.LengthS}
+	if approval != "" {
+		f["approval"] = approval
+	}
+	if o := originOf(b.StartUrl); o != "" {
+		f["origin"] = o
+	}
+	if err := p.s.audit(p.ctx, p.q, core.AuditConfig, EventSessionOpened, f); err != nil {
+		return err
+	}
+	if p.cur != nil {
+		return nil
+	}
+	_, err = p.next()
+	return err
+}
+
+// Session is what its opener sees of a session.
+type Session struct {
+	ID, State string
+	EndReason string
+}
+
+// of is change for the session id of the one that opened it: the same token family and work session. To anybody else
+// there is no such session.
+func (s *Service) of(ctx context.Context, p core.Principal, id string, fn func(p *profile, b *store.BrowserSession) error) error {
+	if err := s.here(p); err != nil {
+		return err
+	}
+	return s.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.BrowserSessionGet(ctx, string(s.cfg.Workspace), id)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || p.Family == "" || rows[0].FamilyID != string(p.Family) || deref(rows[0].WorkSessionID) != string(p.Session) {
+			return notFound("browser session")
+		}
+		return s.changeIn(ctx, q, rows[0].ConnectionID, func(p *profile) error {
+			b, err := p.session(id) // again, under the lock
+			if err != nil {
+				return err
+			}
+			if p.cur != nil && p.cur.ID == id {
+				b = p.cur
+			}
+			return fn(p, b)
+		})
+	})
+}
+
+// Get is the state of a session.
+func (s *Service) Get(ctx context.Context, p core.Principal, id string) (out Session, err error) {
+	err = s.of(ctx, p, id, func(_ *profile, b *store.BrowserSession) error {
+		out = Session{ID: b.ID, State: b.State, EndReason: deref(b.EndReason)}
+		return nil
+	})
+	return out, err
+}
+
+// Close ends a session.
+func (s *Service) Close(ctx context.Context, p core.Principal, id string) error {
+	return s.of(ctx, p, id, func(p *profile, b *store.BrowserSession) error { return p.end(b, "closed") })
+}
+
+// Token fetches a new token for a session from its host. It replaces the one before. Nothing here stores it.
+func (s *Service) Token(ctx context.Context, p core.Principal, id string) (string, error) {
+	var host, con string
+	var number int64
+	lost := ""
+	if err := s.of(ctx, p, id, func(p *profile, b *store.BrowserSession) (err error) {
+		if err := p.agentHas(b); err != nil {
+			return err
+		}
+		if lost, err = p.lost(b); err != nil {
+			return err
+		}
+		if lost != "" {
+			return p.end(b, lost)
+		}
+		host, con, number = deref(p.con.BrowserHostID), p.con.ID, p.row.Number
+		return nil
+	}); err != nil {
+		return "", err
+	}
+	if lost != "" {
+		return "", kelso.New(problem.PolicyDenied, "the browser session ends: "+lost)
+	}
+	tok, err := s.line(host).token(ctx, con, number)
+	if err != nil {
+		return "", err
+	}
+	// Control may have changed while the host answered.
+	if err := s.of(ctx, p, id, func(p *profile, b *store.BrowserSession) error {
+		if err := p.agentHas(b); err != nil {
+			return err
+		}
+		if p.row.Number != number {
+			return kelso.New(problem.Conflict, "control of the browser changed; fetch a token again")
+		}
+		return nil
+	}); err != nil {
+		return "", err
+	}
+	return tok, nil
+}
+
+// agentHas refuses unless the host has confirmed that the session's agent has control, and nothing else is wanted since.
+func (p *profile) agentHas(b *store.BrowserSession) error {
+	run, err := p.running()
+	if err != nil {
+		return err
+	}
+	if p.cur == nil || p.cur.ID != b.ID || b.State != stateReady && b.State != stateActive || run.GetAgent() == nil {
+		return kelso.New(problem.Conflict, "the agent doesn't have control of the browser")
+	}
+	return nil
+}

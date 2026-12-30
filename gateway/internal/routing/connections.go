@@ -42,7 +42,7 @@ func (c *Connections) List(ctx context.Context, wsp core.WorkspaceID) ([]catalog
 		}
 		out = make([]catalog.Connection, 0, len(rows))
 		for _, r := range rows {
-			c := ConnectionOf(r, groups[r.BrokerGroupID])
+			c := ConnectionOf(r, groups[deref(r.BrokerGroupID)])
 			c.SharedPersonAllowed = allowed
 			out = append(out, c)
 		}
@@ -62,7 +62,7 @@ func (c *Connections) Get(ctx context.Context, wsp core.WorkspaceID, ref string)
 		if len(rows) != 1 || rows[0].Status == catalog.StatusRemoved {
 			return kelso.New(problem.NotFound, "connection")
 		}
-		gs, err := q.BrokerGroupGet(ctx, string(wsp), rows[0].BrokerGroupID)
+		gs, err := q.BrokerGroupGet(ctx, string(wsp), deref(rows[0].BrokerGroupID))
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
@@ -93,10 +93,17 @@ func groupsOf(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) (map[
 	return m, nil
 }
 
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
 // ConnectionOf converts a connection row (and its broker group) to the catalog's view.
 func ConnectionOf(r store.Connection, g *store.BrokerGroup) catalog.Connection {
 	ref := core.ConnectionRef{ID: core.ConnectionID(r.ID), Label: r.Label, Connector: r.Connector, Scope: r.Scope,
-		Broker: core.BrokerRef{Group: core.BrokerGroupID(r.BrokerGroupID), Assurance: "none"}}
+		Broker: core.BrokerRef{Group: core.BrokerGroupID(deref(r.BrokerGroupID)), Assurance: "none"}}
 	if r.Env != nil {
 		ref.Env = *r.Env
 	}
