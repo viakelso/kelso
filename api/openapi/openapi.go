@@ -2,7 +2,7 @@
 // (docs/design/36-contracts.md, How a contract may change).
 //
 // Generated from it by `make generate`:
-//   - gateway/internal/httpapi/gen (oapi-codegen strict server, models, embedded spec);
+//   - gateway/internal/httpapi/gen (oapi-codegen strict server, models);
 //   - web/packages/sdk-ts/src/gen (openapi-typescript).
 package openapi
 

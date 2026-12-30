@@ -229,8 +229,7 @@ them in a separate job (`leaks`), the only one that gets the project's list.
 unreleased projects. It reads every tracked file, and every untracked one git doesn't ignore: the path, the text, and what
 escapes, base64, hex and compressed data decode to. The list stays outside the repository. It is UTF-8 with one entry per
 line; a line starting with `#` is a comment, `=word` matches whole words only, and the words of an entry with spaces also
-match when joined by a line break, `-`, `_` or nothing. The compressed API document in the gateway's generated code is
-checked unpacked only: in its encoded text a short word turns up by chance.
+match when joined by a line break, `-`, `_` or nothing.
 
 ```sh
 KELSO_BANNED_NAMES_FILE=~/.config/kelso-banned-names make check-names
