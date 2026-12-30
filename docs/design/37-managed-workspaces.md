@@ -445,6 +445,7 @@ read names it: no session, list of connections, event, log entry or error.
 | `failed` | `other_account` | reconnecting, but another account was chosen |
 | `failed` | `already_connected` | the account belongs to another user's connection in this workspace; neither is named |
 | `failed` | `account_busy` | the account's old credential couldn't be destroyed yet; trying again later can work |
+| `failed` | `account_limited` | the operator has [blocked or limited this account](#an-account-the-operator-has-limited); trying again doesn't help |
 | `failed` | `other_person` | the product completed the session for another user than the one it was made for |
 | `failed` | `service_refused` | an administrator must approve first, or the service blocks the app |
 | `failed` | `service_unavailable` | the service failed or gave another error |
@@ -515,6 +516,22 @@ after a lost sign-in or in a second tab, and shouldn't have to agree twice. The 
 policy, and the session says `reconnected`. If the account's old credential is still to be destroyed, the broker does
 that first; if it can't, the session fails with `account_busy`. Another user's account is refused, before the credential
 is stored and again at activation, without naming the connection.
+
+#### An account the operator has limited
+
+If a lock or a limit set on the pool host refuses the sign-in to an account, the session fails with `account_limited`.
+The person can't change that by trying again, so the product shows whom to contact, which is its own support and not
+kelso.
+
+- **The reason says no more than that:** not which limit it is, who set it, or whether somebody else has the account
+  connected. So the broker looks at the operator's limits before it looks for another connection to the account, and a
+  limited account never gives `already_connected`, `account_busy` or `superseded`. Only `other_account` comes first: it is
+  about the account the person chose.
+- The broker checks at staging and again at activation, so `complete` can answer it too.
+- A connection to the account that works already stays, within [the account's limit](#the-account-keeps-its-limit), and
+  keeps its credential when a reconnect fails like this.
+- A limit that leaves the person some access isn't a refusal: the session ends `completed`, and the connection says
+  `limited: true`.
 
 #### Two sign-ins to one account
 

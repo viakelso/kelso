@@ -122,6 +122,7 @@ order '{"do": "advance", "seconds": 660}'
 order '{"do": "answer", "answer": {"operation": "user_token", "code": "check_unavailable"}}'
 order '{"do": "answer", "answer": {"operation": "callOp", "lost": true}}'
 order '{"do": "answer", "answer": {"operation": "callOp", "raw": {"status": 502, "body": "<h1>Bad gateway</h1>"}}}'
+order '{"do": "limit", "account": "583231"}'
 order '{"do": "backup"}'
 order '{"do": "rollback"}'
 order '{"do": "log"}'
@@ -133,6 +134,9 @@ order '{"do": "log"}'
 - `lost`: the request has its effect and the connection ends without an answer.
 - `raw`: any status and body, as from a proxy before the gateway. It isn't part of the contract, and the request doesn't
   reach the gateway: nothing is checked and no signature is spent.
+- `limit` makes every sign-in to an account at the service end `failed` with `account_limited`, also one that waits for
+  `complete`; `unlimit` ends that. `583231` is octocat on the fake service's page. A connection that exists goes on
+  working.
 - `advance` moves deadlines, expiry and hourly limits. Signatures and proofs are still checked against the real time,
   so the product's own clock stays right.
 - `log` says which operations came in, for whom and with which result; never a token or a code.

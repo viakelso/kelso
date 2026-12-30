@@ -13,6 +13,7 @@ type Order struct {
 	Workspace string `json:"workspace,omitempty"`
 	User      string `json:"user,omitempty"` // external_id
 	Approval  string `json:"approval,omitempty"`
+	Account   string `json:"account,omitempty"` // the service's id, as in SignIn
 	Seconds   int    `json:"seconds,omitempty"`
 
 	Ceiling *Ceiling `json:"ceiling,omitempty"`
@@ -32,6 +33,8 @@ const (
 	Disable    = "disable"    // User of Workspace is disabled
 	Enable     = "enable"     // and enabled again
 	SetCeiling = "ceiling"    // App's ceiling becomes Ceiling, whole
+	Limit      = "limit"      // the operator refuses sign-ins to Account, in every workspace
+	Unlimit    = "unlimit"    // and allows them again
 	Blind      = "blind"      // the live check can't read what it needs
 	See        = "see"        // and can again
 	Hold       = "hold"       // new workspaces stay creating

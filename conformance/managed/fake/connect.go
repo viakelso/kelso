@@ -76,7 +76,7 @@ func (g *Gateway) activate(w *workspace, s *session) {
 	c := w.connection(s.Target)
 	if g.has("account at activation") && (g.has("account after a wait") || !s.Waited) { // another session may have connected it since
 		var phase, reason string
-		if c, phase, reason = g.holder(w, s, s.Account); phase != "" {
+		if c, phase, reason = g.holder(w, s, s.Account, g.has("limited account at activation")); phase != "" {
 			g.end(s, phase, reason)
 			return
 		}
@@ -108,7 +108,11 @@ func (g *Gateway) activate(w *workspace, s *session) {
 }
 
 // holder finds the connection of the session's user to an account, or says how the session ends instead.
-func (g *Gateway) holder(w *workspace, s *session, account string) (k *connection, phase, reason string) {
+func (g *Gateway) holder(w *workspace, s *session, account string, limits bool) (k *connection, phase, reason string) {
+	limited := limits && slices.Contains(g.s.Limited, account)
+	if limited && g.has("limited account first") { // or the answer would tell that somebody has it connected
+		return nil, "failed", "account_limited"
+	}
 	for _, k := range w.Connections {
 		if k.Connector != s.Connector || k.Account != account || k.State == "destroyed" {
 			continue
@@ -126,6 +130,9 @@ func (g *Gateway) holder(w *workspace, s *session, account string) (k *connectio
 		case g.has("same account"):
 			return k, "", ""
 		}
+	}
+	if limited {
+		return nil, "failed", "account_limited"
 	}
 	return nil, "", ""
 }
@@ -483,7 +490,7 @@ func (g *Gateway) stage(w *workspace, s *session, account, label string) (phase,
 		}
 		s.Target = k.ID
 	}
-	k, phase, reason := g.holder(w, s, account)
+	k, phase, reason := g.holder(w, s, account, g.has("limited account"))
 	if phase != "" {
 		return phase, reason
 	}

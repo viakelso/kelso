@@ -1260,6 +1260,7 @@ func (e ConnectSessionExpiredState) Valid() bool {
 // Defines values for ConnectSessionFailedReason.
 const (
 	AccountBusy        ConnectSessionFailedReason = "account_busy"
+	AccountLimited     ConnectSessionFailedReason = "account_limited"
 	AlreadyConnected   ConnectSessionFailedReason = "already_connected"
 	Declined           ConnectSessionFailedReason = "declined"
 	KelsoError         ConnectSessionFailedReason = "kelso_error"
@@ -1274,6 +1275,8 @@ const (
 func (e ConnectSessionFailedReason) Valid() bool {
 	switch e {
 	case AccountBusy:
+		return true
+	case AccountLimited:
 		return true
 	case AlreadyConnected:
 		return true
@@ -5724,10 +5727,13 @@ type ConnectSessionFailed struct {
 
 	// Reason declined, the person said no at the service. other_account, reconnecting, but another account was chosen.
 	// already_connected, the account belongs to another user's connection in this workspace; neither is named.
-	// account_busy, the account's old credential couldn't be destroyed yet; trying again later can work. other_person,
-	// the product completed the session for another user than the one it was made for. service_refused, an administrator
-	// must approve first, or the service blocks the app. service_unavailable, the service failed or gave another error.
-	// setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of kelso.
+	// account_busy, the account's old credential couldn't be destroyed yet; trying again later can work.
+	// account_limited, the operator has blocked or limited this account. Trying again doesn't help; show the
+	// person whom to contact. It doesn't say what the limit is or who set it. other_person, the product completed
+	// the session for another user than the one it was made for. service_refused, an administrator must approve
+	// first, or the service blocks the app. service_unavailable, the service failed or gave another error.
+	// setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
+	// kelso.
 	Reason ConnectSessionFailedReason `json:"reason"`
 	State  ConnectSessionFailedState  `json:"state"`
 
@@ -5737,10 +5743,13 @@ type ConnectSessionFailed struct {
 
 // ConnectSessionFailedReason declined, the person said no at the service. other_account, reconnecting, but another account was chosen.
 // already_connected, the account belongs to another user's connection in this workspace; neither is named.
-// account_busy, the account's old credential couldn't be destroyed yet; trying again later can work. other_person,
-// the product completed the session for another user than the one it was made for. service_refused, an administrator
-// must approve first, or the service blocks the app. service_unavailable, the service failed or gave another error.
-// setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of kelso.
+// account_busy, the account's old credential couldn't be destroyed yet; trying again later can work.
+// account_limited, the operator has blocked or limited this account. Trying again doesn't help; show the
+// person whom to contact. It doesn't say what the limit is or who set it. other_person, the product completed
+// the session for another user than the one it was made for. service_refused, an administrator must approve
+// first, or the service blocks the app. service_unavailable, the service failed or gave another error.
+// setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
+// kelso.
 type ConnectSessionFailedReason string
 
 // ConnectSessionFailedState defines model for ConnectSessionFailed.State.
