@@ -77,8 +77,10 @@ was lost. A client with `DisableKeepAlives`, or a request without `GetBody`, lea
 - **A write whose answer was lost.** The product need not know that it ran. It may send it again at once with the same
   idempotency key, look its outcome up (up to 10 times), or show it as unknown. But it keeps the access and the
   connection, never sends the write again as a new one, also not later, and carries out the next call.
-- **Its own deletions after a restore.** Each is repeated, once or more often. The deletion of a workspace covers those
-  of its users. Nothing else of the suite's people is deleted.
+- **Its own deletions after a restore.** Each is repeated, once or more often: also that of a user whose workspace was
+  deleted later. That workspace may be taken back within its grace period, and the removed user must not come back with
+  it. Repeat those of the users first, then the workspace's. Nothing else of the suite's people is deleted, whether they
+  have an account connected or not.
 
 ### Who else may use the product meanwhile
 
@@ -171,6 +173,7 @@ order '{"do": "answer", "answer": {"operation": "user_token", "code": "check_una
 order '{"do": "answer", "answer": {"operation": "callOp", "lost": true}}'
 order '{"do": "answer", "answer": {"operation": "callOp", "lost": true, "workspace": "wsp_…", "user": "person-1"}}'
 order '{"do": "answer", "answer": {"operation": "callOp", "raw": {"status": 502, "body": "<h1>Bad gateway</h1>"}}}'
+order '{"do": "sign_in", "sign_in": {"result": "ok", "account": "583231", "label": "octocat"}}'
 order '{"do": "limit", "account": "583231"}'
 order '{"do": "backup"}'
 order '{"do": "rollback"}'
@@ -192,6 +195,8 @@ order '{"do": "log"}'
 - `log` says which operations came in, for whom and with which result; never a token or a code. `counts` beside it has
   the number of requests for each workspace, user (the subject the product names) and operation; the length of `log` is
   the total. A request that was refused before kelso knew the person, or answered by `raw`, has no user.
+- `sign_in` is for whoever comes to the fake service next, not for a person you name. Two people at once can get each
+  other's account: prepare one answer and let it be used before you prepare the next.
 - Without `sign_in` the fake service shows a page with a button for each way a sign-in can end.
 
 ## Test a gateway
@@ -202,7 +207,7 @@ under test; it needs two registered apps and the gateway for itself.
 ## What the fake leaves out
 
 It knows GitHub only, so no connection has an `account_host`. It has four GitHub operations, one of each risk, and lists them in the catalog without their input schemas. It names one
-kind of watch, but takes no watches: the order `deliver` brings an event. It has no approvals API (order `approve` or
+kind of watch, but takes no watches: the order `event` brings an event. It has no approvals API (order `approve` or
 `deny`), no server-sent events and no derived tokens, and answers those with `501 not_implemented`. It keeps nothing
 after it ends, and checks no rate except the two hourly limits. It says nothing about a gateway's own safety: it is a
 tool for tests and must not hold a real credential.

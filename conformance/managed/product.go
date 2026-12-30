@@ -263,6 +263,16 @@ func (r *run) completed(sessions ...string) []subject {
 	return users
 }
 
+// began tells who the product began a session for since the last look.
+func (r *run) began(session string) (s subject) {
+	for _, e := range r.operatorLog() {
+		if e.Operation == "createConnectSession" && e.Session == session {
+			s = subject{e.Workspace, e.User}
+		}
+	}
+	return s
+}
+
 func productConnects(r *run) {
 	r.person(true)
 	p := r.person(false)
@@ -320,12 +330,8 @@ func productSwitched(r *run) {
 	first, second := r.person(false), r.person(false)
 	b := r.at(first)
 	b.through(octocat)
-	session, starter := b.session(), subject{}
-	for _, e := range r.operatorLog() {
-		if e.Operation == "createConnectSession" && e.Session == session {
-			starter = subject{e.Workspace, e.User}
-		}
-	}
+	session := b.session()
+	starter := r.began(session)
 	back := b.left.String()
 	b.signedIn(second)
 	b.open(back + "&user=" + url.QueryEscape(first))
@@ -410,7 +416,12 @@ func productRestore(r *run) {
 }
 
 func productDeletions(r *run) {
-	p, kept := r.person(true), r.person(true)
+	p, kept, without := r.person(true), r.person(true), r.person(false)
+	b := r.at(without) // a customer who has no account connected is a customer too
+	b.through(SignIn{Result: "declined"})
+	r.subjects[without] = r.began(b.session())
+	r.check(r.subjects[without].workspace != "", "the product begins no session of its own")
+	b.open(b.left.String())
 	r.operator(Backup)
 	r.driven(del, "/people/"+p)
 	const workspace, user = "deleteManagedWorkspace", "deleteManagedUser"
@@ -437,14 +448,14 @@ func productDeletions(r *run) {
 	r.operator(Start)
 	r.driven(post, "/reconcile")
 	again := deleted()
-	for _, d := range own { // a workspace's deletion is one of its users too
-		r.check(slices.Contains(again, d) || (d.operation == user && slices.Contains(again, deletion{workspace, subject{d.of.workspace, ""}})),
-			"after a restore the product doesn't repeat its own %s", d.operation)
+	for _, d := range own { // a user's too if the workspace went later: it may be taken back, and the user must stay deleted
+		r.check(slices.Contains(again, d), "after a restore the product doesn't repeat its own %s", d.operation)
 	}
 	for _, d := range again {
 		r.check(slices.Contains(own, d), "after a restore the product deletes what it hadn't deleted before: %s", d.operation)
 	}
 	r.keeps(kept, 1, "after reconciling")
+	r.keeps(without, 0, "after reconciling")
 }
 
 // productStops leaves the product its choice: it may send a refused write once more, or never repeat one by itself and

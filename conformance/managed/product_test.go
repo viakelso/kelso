@@ -39,6 +39,7 @@ type person struct {
 	gone        bool   // ended by a refusal
 	token       answer // kept, if the product does that
 	unsure      bool   // the last write's answer was lost
+	called      bool   // the suite ordered a write
 }
 
 type visitor struct{ user, session, state string }
@@ -57,7 +58,10 @@ var wrongs = map[string]Failure{
 	"adopts at once":          {"an end without the current history", "kept=false"},
 	"forgets deletions":       {"its own deletions after a restore", "doesn't repeat its own deleteManagedWorkspace"},
 	"repeats half":            {"its own deletions after a restore", "doesn't repeat its own deleteManagedWorkspace"},
+	"repeats the other half":  {"its own deletions after a restore", "doesn't repeat its own deleteManagedUser"},
 	"deletes the lost":        {"its own deletions after a restore", "hadn't deleted before"},
+	"deletes the unconnected": {"its own deletions after a restore", "hadn't deleted before: deleteManagedWorkspace"},
+	"removes the unconnected": {"its own deletions after a restore", "hadn't deleted before: deleteManagedUser"},
 	"disconnects the kept":    {"a restore", "next call answers 502"},
 	"suspends the kept":       {"a restore", "next call answers 502"},
 	"never stops":             {"unauthenticated", "sent 5 times"},
@@ -77,9 +81,9 @@ var wrongs = map[string]Failure{
 
 // choices are other ways to be right. The first is a product that does everything once and leaves the rest to a person.
 // "keeps its token" does too, with a token from before. "serves others" has customers the suite doesn't know, who connect,
-// write and delete at every step, and all have the same name in workspaces of their own.
+// write and delete before and after what the suite's people do, and all have the same name in workspaces of their own.
 var choices = []string{"never repeats", "keeps its token", "asks for the outcome", "deletes again", "deletes the user too",
-	"deletes the user, then all", "serves others"}
+	"serves others"}
 
 // meanwhile lets another customer connect an account, write something and leave.
 func (p *product) meanwhile() {
@@ -277,6 +281,10 @@ func (p *product) reconcile() {
 		a := p.manage(get, "/"+x.ws, nil)
 		if p.wrong == "deletes the lost" {
 			p.manage(del, "/"+x.ws, nil)
+		} else if p.wrong == "deletes the unconnected" && len(x.connections) == 0 {
+			p.manage(del, "/"+x.ws, nil)
+		} else if p.wrong == "removes the unconnected" && len(x.connections) == 0 {
+			p.manage(del, "/"+x.ws+"/users/"+x.sub, nil)
 		} else if p.wrong == "suspends the kept" {
 			p.manage(post, "/"+x.ws+"/suspend", nil)
 		} else if p.wrong == "disconnects the kept" && len(x.connections) > 0 {
@@ -294,7 +302,7 @@ func (p *product) delete(x *person, again bool) {
 	if again && p.wrong == "forgets deletions" {
 		return
 	}
-	if p.wrong == "deletes the user too" || p.wrong == "repeats half" || (p.wrong == "deletes the user, then all" && !again) {
+	if p.wrong == "deletes the user too" || p.wrong == "repeats half" || (p.wrong == "repeats the other half" && !again) {
 		p.manage(del, "/"+x.ws+"/users/"+x.sub, nil)
 	}
 	if !again || p.wrong != "repeats half" {
@@ -325,7 +333,10 @@ func (p *product) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.delete(x, false)
 		p.meanwhile()
 	case part[0] == "people" && part[2] == "call":
-		p.meanwhile()
+		if x := p.people[part[1]]; !x.called { // before each of the suite's many writes it takes minutes
+			x.called = true
+			p.meanwhile()
+		}
 		ok := false
 		for user, x := range p.people {
 			switch {
@@ -412,10 +423,10 @@ func productRuns(t *testing.T, wrong string, limits ...*Ceiling) (found []Failur
 	fresh.DisableKeepAlives = true
 	fresh.TLSClientConfig.ClientSessionCache = tls.NewLRUClientSessionCache(0) // or the handshakes take most of the time
 	p.r.HTTP = &http.Client{Transport: fresh}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
 	for _, c := range limits {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		f, err := Product(ctx, ProductTarget{Driver: s.URL, GatewayURL: tg.URL, HTTP: tg.HTTP, Operator: tg.Operator, Ceiling: c})
+		cancel()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -440,7 +451,11 @@ func TestProductSuiteLeavesChoices(t *testing.T) {
 	for _, choice := range choices {
 		t.Run(choice, func(t *testing.T) {
 			t.Parallel()
-			for _, f := range productRuns(t, choice, nil, nil) {
+			runs := []*Ceiling{nil, nil}
+			if choice == "serves others" { // the slowest one; that a product can be tested again, the rest show
+				runs = runs[:1]
+			}
+			for _, f := range productRuns(t, choice, runs...) {
 				t.Error(f)
 			}
 		})

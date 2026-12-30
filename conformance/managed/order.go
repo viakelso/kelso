@@ -47,7 +47,7 @@ const (
 	Advance    = "advance"    // time passes: Seconds. Signatures are still checked against the real clock
 	Backup     = "backup"     // the operator takes a backup, of everything
 	Rollback   = "rollback"   // and restores it: a new history, all tokens ended, every app stopped
-	NextSignIn = "sign_in"    // SignIn is what the service answers next, without asking the person
+	NextSignIn = "sign_in"    // SignIn is what the service answers whoever comes next, without asking the person
 	NextAnswer = "answer"     // Answer replaces the next answers of an operation; without it, nothing is replaced any more
 	Decide     = "approve"    // a person approves Approval
 	Refuse     = "deny"       // or denies it
