@@ -40,6 +40,13 @@ func (w *world) sql(q string, args ...any) { w.t.Helper(); team.New(w.t, w.db).E
 
 func (w *world) locators() string { return team.New(w.t, w.db).Ident("credential_locators") }
 
+// relocate makes a locator name another workspace. The database lets no row move, so it is a new one.
+func (w *world) relocate(kind, id string, to core.WorkspaceID) {
+	w.t.Helper()
+	w.sql(`DELETE FROM `+w.locators()+` WHERE kind = $1 AND public_id = $2`, kind, id)
+	w.sql(`INSERT INTO `+w.locators()+` (kind, public_id, workspace_id) VALUES ($1, $2, $3)`, kind, id, string(to))
+}
+
 func (w *world) ca() *x509.Certificate {
 	w.t.Helper()
 	ca, err := w.hub.CA(w.ctx, w.wsp)
@@ -163,9 +170,7 @@ func TestJoinTokenOfAnotherWorkspace(t *testing.T) {
 	if connect.CodeOf(unknown) != connect.CodePermissionDenied {
 		t.Fatalf("wrong secret: %v", unknown)
 	}
-	move := func(to core.WorkspaceID) {
-		w.sql(`UPDATE `+w.locators()+` SET workspace_id = $1 WHERE kind = 'join_token' AND public_id = $2`, string(to), jt.ID)
-	}
+	move := func(to core.WorkspaceID) { w.relocate("join_token", jt.ID, to) }
 	move(w.wsp)
 	if err := register(jt.Token); err == nil || err.Error() != unknown.Error() {
 		t.Fatalf("B's token looked up in A: %v, want %v", err, unknown)
@@ -766,7 +771,7 @@ func TestRegistrationOfAnExistingCA(t *testing.T) {
 	}
 	w.session(b)
 
-	w.sql(`UPDATE `+w.locators()+` SET workspace_id = $1 WHERE kind = 'broker_ca' AND public_id = $2`, string(o.wsp), id)
+	w.relocate("broker_ca", id, o.wsp)
 	if _, err := w.dial(b.tlsCert(), nil); err == nil {
 		t.Fatal("A's CA registered for B was accepted")
 	}

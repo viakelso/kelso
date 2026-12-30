@@ -614,6 +614,18 @@ of keys, the index of memberships, and the removal of whatever has ended.
 - **A workspace that may not be used** is still tidied up, but nothing is renewed, resumed or sent for it
   ([37](37-managed-workspaces.md#background-work-while-suspended)).
 
+**The check for deleted workspaces** ([11](11-data-model-and-keys.md#deletion-and-crypto-shredding)) runs in the database
+before every write of every workspace, once in each transaction. Measured on Postgres 17 with durable commits on a local disk,
+with and without it in turns:
+
+| What | One at a time | 32 at once |
+|---|---|---|
+| a call through the pipeline, with a broker and a service that answer at once | 1.33 ms, and 0.07 ms more (+5 %) | 5 to 10 % more |
+| a batch of 5 events at the intake | no difference found (±7 %) | +4 % (−5 to +10 %) |
+| pruning 5,000 entries of an audit log | no difference found | – |
+
+A real call also waits for its broker and its service, so its share is much smaller; that has not been measured.
+
 **Several gateways need synchronised clocks** (NTP or the like). What ends (a session, an approval, a token, a kept file)
 is compared with the clock of the gateway that is asked. If the clocks differ, a gateway whose clock is behind still
 accepts what another already refuses, one whose clock is ahead refuses or removes it too early, and proofs a client has

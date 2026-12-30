@@ -168,22 +168,26 @@ func (m Material) Rewrap(ctx context.Context, wsp keywrap.WorkspaceID, p keywrap
 
 // Disable implements envelope.Store.
 func (m Material) Disable(ctx context.Context, wsp keywrap.WorkspaceID) error {
-	return m.tx(ctx, wsp, func(q *store.Queries) error {
-		if err := q.LockKeyMaterial(ctx, string(wsp)); err != nil {
-			return err
-		}
-		_, err := q.DisableKeyMaterial(ctx, string(wsp))
-		return err
-	})
+	return m.end(ctx, wsp, false, (*store.Queries).DisableKeyMaterial)
 }
 
 // Destroy implements envelope.Store.
 func (m Material) Destroy(ctx context.Context, wsp keywrap.WorkspaceID) error {
+	return m.end(ctx, wsp, true, (*store.Queries).DestroyKeyMaterial)
+}
+
+// end moves the workspace's keys on with update, or, once the workspace is sealed, with the function the database then
+// still allows.
+func (m Material) end(ctx context.Context, wsp keywrap.WorkspaceID, destroy bool,
+	update func(*store.Queries, context.Context, string) (int64, error)) error {
 	return m.tx(ctx, wsp, func(q *store.Queries) error {
 		if err := q.LockKeyMaterial(ctx, string(wsp)); err != nil {
 			return err
 		}
-		_, err := q.DestroyKeyMaterial(ctx, string(wsp))
+		_, err := q.EndKeyMaterial(ctx, destroy, string(wsp))
+		if store.IsNotFound(err) {
+			_, err = update(q, ctx, string(wsp))
+		}
 		return err
 	})
 }

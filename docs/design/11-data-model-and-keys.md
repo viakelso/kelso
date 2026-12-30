@@ -143,6 +143,8 @@ CREATE POLICY workspace_isolation ON connections
   Postgres then ends one of them. A state report is stored again then, and also when another transaction took the label of
   one of its new connections, because the broker names a connection that its host added only once. After five tries that
   all failed, the connection is missing at the gateway until its host changes it again.
+  A workspace's mark (Deletion and crypto-shredding) is changed in a transaction of its own that has locked no row before,
+  and locks none after it but the mark's.
 - **What checks it:** builds with the race detector or the `kelso_e2e` tag panic when a goroutine opens a transaction
   while it holds one, without exceptions. A plain `go test` does not check, and no build sees a connection taken by
   another goroutine or without a transaction (a ping, a listener); the bounded wait below covers those.
@@ -288,14 +290,36 @@ can't, so a pool's store doesn't open with it.
 
 ## Deletion and crypto-shredding
 
-- **Workspace deletion**: disable the workspace's keys at once (`keys.Manager.Shred`), then delete its wrapped keys
-  (`ScheduleDestroy`: the rows keep a tombstone, never a key again), purge rows with a job (and drop partitions once
-  the audit log is partitioned). Database backups taken before still hold the wrapped keys: they become unreadable
-  for that workspace once the root key version that wrapped them is retired, after the backup retention window
+- **Workspace deletion** (planned; the database's part is built, nothing starts it yet) removes every row of a workspace,
+  the audit log at a time of its own. No single moment ends all writing by itself: a gateway may be off, or hang in the
+  middle of a request, and go on later. So the database keeps two marks for each workspace, and its triggers check them
+  before every insert and update, on both sides (`workspace_fences`, and `workspace_removals` in the identity schema):
+  - **closed**: nothing new begins, neither a sign-in, a token, an approval, a watch nor a connection. What runs may finish
+    and be tidied up. A restore lifts it.
+  - **sealed**: nothing is written any more, and the rows may go. It is never lifted, and its row stays for good, so that a
+    late write can't bring anything back. No key can be made for the workspace again either.
+  - Who writes takes the workspace's advisory lock shared and then reads the mark; who sets a mark takes it alone. So a
+    write is committed before the mark, or refused. It needs `READ COMMITTED`, and the triggers refuse anything else.
+    On the workspace side a transaction reads an open mark once and notes it in a setting of its own (`kelso.fence_open`),
+    because the lock keeps the mark as it is until the transaction ends. Only kelso's own queries run with this login, and
+    none of them sets it.
+  - On the workspace side the check comes before each statement, not each row. That is enough because a statement can't
+    write rows of two workspaces: row-level security refuses a row of another one, and a move there. The identity side has no
+    row-level security, so its triggers check each row and refuse to move one to another workspace.
+  - Only functions of the schema's owner set a mark, end the keys after the seal (`keys.Manager.Shred`, then `Destroy`) and
+    remove rows. They check for themselves what has to come first: the grace period, the confirmation of brokers and browser
+    hosts, a log that is signed to its end. They take only tables of a fixed list, a limited number of rows at a time, and the
+    install's own workspace never. The audit log stays 7 days at least after the deletion began, whoever asks, because it
+    holds the traces of who did it.
+  - This guards against bugs, wrong ids and late writers. A gateway that was taken over has both logins and could take the
+    steps itself, but no sooner than the times allow.
+
+  Database backups taken before still hold the wrapped keys: they become unreadable for that workspace once the root key
+  version that wrapped them is retired, after the backup retention window
   ([ADR-0046](../adr/0046-root-key-and-workspace-keys-in-the-database.md#threat-model-notes)). A workspace with a
   dedicated KMS key schedules its destruction instead (7–30 days per provider). Brokers of the workspace are told to
-  wipe. Credentials should also be **revoked at each service**: shredding removes kelso's copy, but the token stays
-  valid at the source, so kelso walks the connections and calls the services' revocation endpoints where they exist.
+  wipe. kelso doesn't revoke credentials at the services: shredding removes kelso's copy, and a token stays valid at its
+  service until it is revoked there.
 - **Personal data erasure:** audit entries keep only redacted summaries, with a salt per entry
   ([12](12-audit-log.md#erasure)). Erasing an entry's body keeps the log verifiable.
 

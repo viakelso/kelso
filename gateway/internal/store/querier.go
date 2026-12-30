@@ -590,6 +590,12 @@ type Querier interface {
 	// behind so many records there may be more
 	// The earlier of the gateway's time and the database's: what can't be undone waits until both have come that far.
 	EarlierClock(ctx context.Context, now time.Time, workspaceID string) (time.Time, error)
+	// The same for a sealed workspace, whose rows only this function still changes (migration 0020): disabled, or destroyed. No
+	// row when the workspace isn't sealed.
+	EndKeyMaterial(ctx context.Context, destroy bool, workspaceID string) (int64, error)
+	// The records of a sealed workspace's keys, which only this function still changes (migration 0020). No row when the
+	// workspace isn't sealed.
+	EndWorkspaceKeys(ctx context.Context, destroy bool, workspaceID string) (int64, error)
 	EnsureAuditHead(ctx context.Context, workspaceID string, genesis []byte) error
 	// Drops the body and salt of one sequenced entry; the commitment, leaf and chain stay (12 Erasure).
 	EraseAuditEntry(ctx context.Context, arg EraseAuditEntryParams) (int64, error)

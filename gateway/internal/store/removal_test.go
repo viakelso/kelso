@@ -33,8 +33,8 @@ var rowsOnly = strings.Fields(`agent_actor_jtis agents app_consents approval_dec
 // rowsAfter are the workspace's tables whose rows go too, but only after something else: what they stand for is outside
 // the database, or something still needs them.
 var rowsAfter = map[string]string{
-	"audit_checkpoints":      "a trigger refuses every delete, for the owner too; the deletion of a workspace needs an exception",
-	"audit_tree_hashes":      "a trigger refuses every delete, for the owner too; the deletion of a workspace needs an exception",
+	"audit_checkpoints":      "a trigger refuses every delete, except the owner's in a sealed workspace once the log's time is over",
+	"audit_tree_hashes":      "as audit_checkpoints",
 	"broker_cas":             "a broker's tunnel is recognised by them, so they stay until its store is gone",
 	"broker_sessions":        "the broker's tunnel ends first",
 	"brokers":                "the broker's store, its keys and its identity go first",
@@ -48,6 +48,11 @@ var rowsAfter = map[string]string{
 	"workspace_key_material": "the keys are destroyed first; what is left of them keeps new ones from being made",
 	"workspace_keys":         "the keys are destroyed first",
 	"workspaces":             "last: the foreign keys keep it until every table tied to it is empty",
+}
+
+// staysThere are the workspace's tables whose row outlives it.
+var staysThere = map[string]string{
+	"workspace_fences": "it holds the mark that refuses a late write; without it a gateway that was off could bring rows back",
 }
 
 // untied are the workspace's tables that no foreign key leads from to workspaces. The database deletes the workspace
@@ -72,6 +77,7 @@ var identityRemoval = map[string]string{
 	"memberships":         "go",
 	"session_grants":      "go",
 	"webauthn_ceremonies": "those for an invite or enrolment code of the workspace go",
+	"workspace_removals":  "stays: the record of the deletion, and the mark that refuses a late write",
 	"workspace_directory": "goes after everything else, so that no row is left of a workspace nobody knows",
 }
 
@@ -81,7 +87,7 @@ var identityNames = strings.Fields(`account_emails.verified_by account_passkeys.
 	credential_locators.workspace_id instance.operator_workspace managed_workspaces.workspace_id memberships.user_id
 	memberships.workspace_id
 	session_grants.idp_id session_grants.workspace_id webauthn_ceremonies.enrol_code_id webauthn_ceremonies.invite_id
-	workspace_directory.workspace_id`)
+	workspace_directory.workspace_id workspace_removals.workspace_id`)
 
 // identityOthers are all other columns there that could hold a name, by the reason why a deletion needn't look at them.
 var identityOthers = map[string]string{
@@ -96,6 +102,7 @@ var identityOthers = map[string]string{
 	"in a row that is found by its invite or enrolment code, or is of no workspace": `webauthn_ceremonies.id webauthn_ceremonies.kind
 		webauthn_ceremonies.challenge webauthn_ceremonies.account_id webauthn_ceremonies.session_id
 		webauthn_ceremonies.new_account_id webauthn_ceremonies.new_account_name`,
+	"in the record of the deletion, which stays": `workspace_removals.state workspace_removals.asked_by`,
 	"of the install": `instance.rp_id instance.origin gateway_leases.instance`,
 	"of a managing app, which has many workspaces and names none here": `managing_apps.id managing_apps.name managing_apps.status
 		managing_apps.automation managing_apps.mint_taint_floor managing_apps.steering managing_apps.scopes managing_apps.connectors
@@ -129,7 +136,7 @@ func TestEveryTableHasItsRemoval(t *testing.T) {
 	if len(main) < 80 {
 		t.Fatalf("only %d tables found", len(main))
 	}
-	listed := slices.Concat(rowsOnly, slices.Collect(maps.Keys(rowsAfter)))
+	listed := slices.Concat(rowsOnly, slices.Collect(maps.Keys(rowsAfter)), slices.Collect(maps.Keys(staysThere)))
 	compareRemoval(t, main, listed, how)
 
 	identity := removalStrings(t, db, `SELECT relname::text FROM pg_class
@@ -159,7 +166,7 @@ func TestEveryTableHasItsRemoval(t *testing.T) {
 		SELECT relname::text FROM pg_class
 		WHERE relnamespace = to_regnamespace($1) AND relkind IN ('r', 'p') AND NOT relispartition
 			AND oid NOT IN (SELECT oid FROM tied)`, db.Schema)
-	compareRemoval(t, loose, untied, "%s: no foreign key leads from it to workspaces, so nothing notices rows that a deletion "+
+	compareRemoval(t, loose, slices.Concat(untied, slices.Collect(maps.Keys(staysThere))), "%s: no foreign key leads from it to workspaces, so nothing notices rows that a deletion "+
 		"forgot; add the foreign key, or the table to untied")
 }
 

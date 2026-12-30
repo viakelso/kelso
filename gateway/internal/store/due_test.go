@@ -18,7 +18,8 @@ var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at adde
 	last_batch_at last_checked_at last_error_at last_gap_at last_ok_at last_polled_at last_seen last_seen_at last_sent_at
 	last_sign_in last_test_at last_used_at left_at notified_at opened_at passkey_at person_since pruned_at queued_at released_at removed_at renewed_at
 	retired_at revoked_at rewrapped_at seen_at sequenced_at shredded_at signed_in_at signin_required_at started_at turn_at
-	upstream_ok_at used_at verified_at at auth_time iat`)
+	upstream_ok_at used_at verified_at at auth_time iat
+	credentials_destroyed_at outside_at sealed_at keys_destroyed_at rows_removed_at log_removed_at`)
 
 // notDue are the columns with a time to come that make no background job due, with the reason. Whoever adds one says here
 // where it is refused when its time is over: no sweep may be what ends it.
@@ -57,6 +58,10 @@ var notDue = map[string]string{
 	"upstream_sessions.expires_at":              "only finds sessions to end; removed with the next one",
 	"webauthn_ceremonies.expires_at":            "identity side; refused when finished",
 	"work_sessions.expires_at":                  "refused when used",
+	"workspace_fences.log_after":                "checked when the log is removed; the deletion's own job asks for it",
+	"workspace_fences.rows_after":               "checked when the workspace is sealed; the deletion's own job asks for it",
+	"workspace_removals.log_after":              "identity side; as workspace_fences.log_after",
+	"workspace_removals.rows_after":             "identity side; as workspace_fences.rows_after",
 	"workspace_keys.not_before":                 "a signing key is rotated months after it; the hourly round is soon enough",
 }
 
