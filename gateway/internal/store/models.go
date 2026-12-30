@@ -525,7 +525,8 @@ type Connection struct {
 	EndStop          *int64
 	AccountIDSteady  *bool
 	SteadyAccountID  *string
-	DeletedAtBroker  bool
+	AbsentRun        int64
+	AbsentRevision   int64
 }
 
 type ConnectionActivity struct {

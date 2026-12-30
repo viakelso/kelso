@@ -228,7 +228,7 @@ func (a *Admin) connectionView(c store.Connection) gen.Connection {
 	if c.BrokerID != nil && (c.Status == brokerlocal.StatusDisabled || c.Status == catalog.StatusRemoved) {
 		v.DisabledAtBroker = ptr(routing.DisabledAtBroker(c))
 	}
-	if c.DeletedAtBroker {
+	if c.DeletedAtBroker() {
 		v.DeletedAtBroker = ptr(true)
 		// Each of them would fail on the broker's host.
 		v.LocalCeilingCommand, v.LocalCredentialCommand, v.LocalDeleteCommand, v.LocalEnableCommand = nil, nil, nil, nil
@@ -444,7 +444,7 @@ func (a *Admin) offboardableConnection(ctx context.Context, ref string, removed 
 	p, c, err = a.visibleIn(ctx, func(q *store.Queries) (store.Connection, error) {
 		c, err := a.connection(ctx, q, ref, false)
 		if removed && kelso.CodeOf(err) == problem.NotFound {
-			if r, rerr := a.connectionByID(ctx, q, ref); rerr == nil && r.StopsConfirmed < r.Stops {
+			if r, rerr := a.connectionByID(ctx, q, ref); rerr == nil && routing.StopOwed(r) {
 				return r, nil
 			}
 		}
@@ -1387,6 +1387,9 @@ func (a *Admin) NarrowConnectionCeiling(ctx context.Context, req gen.NarrowConne
 	entry := map[string]any{"connection": c.ID, "label": c.Label}
 	obj, out, err := a.narrow(ctx, c, rec)
 	if err != nil {
+		if out.NoConnection(c.ID) {
+			a.noteDeleted(ctx, c, out) // refused all the same; the connection says why from now on
+		}
 		a.recordUnknown(ctx, "connection.ceiling_narrowed", p.ID, entry, err)
 		return nil, err
 	}
@@ -1467,8 +1470,8 @@ func (a *Admin) DisableConnection(ctx context.Context, req gen.DisableConnection
 
 // disableAtBroker narrows the broker's record to disabled, for the gateway's disabling stop (ConnectionStop); it reports
 // whether the broker applied it, and whether that is what confirmed the stop (first). A record that is disabled already is sent too: the broker's host may have enabled it since,
-// and only the broker's outcome confirms the stop. A broker that has no such connection counts as told: that is confirmed and
-// audited as such (routing.DeletedAtBroker), not as a disabling.
+// and only the broker's outcome confirms the stop. A broker that has no such connection counts as told: that is recorded and
+// audited as such (noteDeleted), not as a disabling.
 func (a *Admin) disableAtBroker(ctx context.Context, c store.Connection, stop int64) (told, first bool) {
 	rec, err := current(a.toChange(c))
 	if err != nil {
@@ -1481,19 +1484,12 @@ func (a *Admin) disableAtBroker(ctx context.Context, c store.Connection, stop in
 		a.cfg.Log.Warn("disable at the broker", "connection", c.ID, "code", string(kelso.CodeOf(err)))
 		return false, false
 	}
+	if gone {
+		return a.noteDeleted(ctx, c, out), false
+	}
 	ctx, cancel := audit.Outlive(ctx)
 	defer cancel()
 	wsp := core.WorkspaceID(c.WorkspaceID)
-	if gone {
-		if err := a.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
-			told, err = routing.DeletedAtBroker(ctx, q, a.cfg.Audit, wsp, core.BrokerID(*c.BrokerID), c.ID, out.Place(), a.now())
-			return err
-		}); err != nil {
-			a.cfg.Log.Error("disable at the broker: record", "connection", c.ID, "err", err.Error())
-			return false, false
-		}
-		return told, false
-	}
 	if err := a.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		if _, err := routing.Applied(ctx, q, wsp, core.BrokerID(*c.BrokerID), c.ID, rec, obj, out.Place(), a.now()); err != nil {
 			return err
@@ -1506,6 +1502,22 @@ func (a *Admin) disableAtBroker(ctx context.Context, c store.Connection, stop in
 		return true, false
 	}
 	return true, first
+}
+
+// noteDeleted records that c's broker has no such connection, as out says (core.ChangeOutcome.NoConnection), and reports
+// whether that counts (routing.DeletedAtBroker).
+func (a *Admin) noteDeleted(ctx context.Context, c store.Connection, out core.ChangeOutcome) (counts bool) {
+	ctx, cancel := audit.Outlive(ctx)
+	defer cancel()
+	wsp := core.WorkspaceID(c.WorkspaceID)
+	if err := a.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
+		counts, err = routing.DeletedAtBroker(ctx, q, a.cfg.Audit, wsp, core.BrokerID(*c.BrokerID), c.ID, out.Place(), a.now())
+		return err
+	}); err != nil {
+		a.cfg.Log.Error("deleted at the broker: record", "connection", c.ID, "err", err.Error())
+		return false
+	}
+	return counts
 }
 
 // localDeleteCommand is the one line the broker host runs to delete a connection's record and credentials, which is
@@ -1616,7 +1628,7 @@ func (a *Admin) draftsWaiting(ctx context.Context, con string) (*gen.ConnectionD
 }
 
 // TellBroker tells the broker of a connection the gateway stopped to disable it, and reports whether the broker has
-// (keeper.Config.TellBroker). One that has confirmed the last stop is left alone.
+// (keeper.Config.TellBroker). One that has confirmed the last stop, or has no such connection, is left alone.
 func (a *Admin) TellBroker(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool {
 	var c store.Connection
 	if err := a.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
@@ -1632,7 +1644,7 @@ func (a *Admin) TellBroker(ctx context.Context, wsp core.WorkspaceID, con core.C
 		a.cfg.Log.Error("disable at the broker: read", "connection", string(con), "err", err.Error())
 		return false
 	}
-	if c.BrokerID == nil || c.Status == brokerlocal.StatusActive || c.StopsConfirmed >= c.Stops {
+	if c.BrokerID == nil || c.Status == brokerlocal.StatusActive || !routing.StopOwed(c) {
 		return true // nothing to tell
 	}
 	told, first := a.disableAtBroker(ctx, c, c.Stops)

@@ -91,7 +91,7 @@ func runConnectionDisable(ctx context.Context, inv *invocation) error {
 	if untold(r.JSON200) {
 		inv.note("warning: the broker hasn't disabled it yet: kelso goes on telling it, as soon as it is connected.")
 	}
-	if d := r.JSON200.Drafts; d != nil && d.Waiting > 0 && r.JSON200.Status == api.ConnectionStatusRemoved {
+	if d := r.JSON200.Drafts; d != nil && d.Waiting > 0 && (r.JSON200.Status == api.ConnectionStatusRemoved || deletedAtBroker(r.JSON200)) {
 		inv.note("%s kelso made with it %s at the service, which kelso can't delete any more%s. Delete them there.",
 			draftCount(d.Waiting), waits(d.Waiting), firstPosts(d))
 	} else if d != nil && d.Waiting > 0 {

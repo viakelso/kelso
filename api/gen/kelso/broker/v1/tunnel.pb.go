@@ -1620,7 +1620,8 @@ type RecordAnswer struct {
 	// Up to which write of a connection record this is the record, or there is none: as StateReport.record_revision, as of
 	// object. The gateway refuses an object or no_connection without it.
 	RecordRevision int64 `protobuf:"varint,3,opt,name=record_revision,json=recordRevision,proto3" json:"record_revision,omitempty"`
-	// The broker has no such connection. An empty object without it, from a broker before this field too, says nothing.
+	// The broker has no such connection as of record_revision. A later record can still come: from a restored store, or by a
+	// creation on its way. An empty object without it, from a broker before this field too, says nothing.
 	NoConnection  bool `protobuf:"varint,4,opt,name=no_connection,json=noConnection,proto3" json:"no_connection,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3516,7 +3517,7 @@ type ChangeOutcome struct {
 	// account_mismatch, account_renamed, account_pinned_elsewhere, account_probe_failed, app_secret_local_only, invalid_object,
 	// seal_mismatch, mode_local, ceiling_locked, confirmation_required, connection_unknown.
 	// connection_unknown for a NARROW: the broker has no such connection (06 Change proposals, Deleted on the host). It comes
-	// with record_revision and never for another reason, so the gateway counts it as the confirmation of a disabling.
+	// with record_revision and never for another reason, so the gateway stops asking for the disabling until a later record.
 	Code string              `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
 	Kind ChangeProposal_Kind `protobuf:"varint,4,opt,name=kind,proto3,enum=kelso.broker.v1.ChangeProposal_Kind" json:"kind,omitempty"`
 	Id   string              `protobuf:"bytes,5,opt,name=id,proto3" json:"id,omitempty"` // connection id, or "settings"

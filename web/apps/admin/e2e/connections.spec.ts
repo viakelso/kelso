@@ -709,12 +709,19 @@ test("while drafts are still deleted, removing says that the broker hasn't stopp
 test("a connection deleted on the broker's host says so, and offers no command that would fail there", async ({ signedIn: page }) => {
   await go(page, "/connections");
   await page.evaluate(async (id) => {
-    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", deleted_at_broker: true }) });
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", deleted_at_broker: true, drafts: { waiting: 3, first_posts_at: "2031-03-04T05:06:07Z" } }) });
   }, github);
   await go(page, `/connections/${github}`);
+  // Still active: it says so already, and nowhere asks for a command the gateway left out.
+  await expect(page.getByText("Its broker has no such connection any more")).toBeVisible();
+  await expect(page.getByText("run on the broker host")).toHaveCount(0);
+  await expect(page.getByText("the gateway didn't supply the command")).toHaveCount(0);
+  await axe(page, "active, deleted on the host");
   await page.getByRole("button", { name: "Disable" }).click();
   await page.getByRole("dialog", { name: "Disable work-github?" }).getByRole("button", { name: "Disable" }).click();
-  await expect(page.getByText("Its broker has no such connection any more")).toBeVisible();
+  await expect(page.getByText("It can't be enabled again")).toBeVisible();
+  await expect(page.getByTestId("drafts-waiting")).toContainText("unless someone deletes it there");
+  await expect(page.getByTestId("drafts-waiting")).not.toContainText("enable it again");
   await expect(page.getByText("kelso-broker connection enable")).toHaveCount(0);
   await page.getByRole("button", { name: "Remove with passkey" }).click();
   await confirmStepUp(page, "Remove a connection");

@@ -392,8 +392,8 @@ type Querier interface {
 	// A broker's report that a connection it holds draws on a shared poll budget (BudgetShare). Nothing for a connection
 	// another broker holds (0 rows).
 	ConnectionBudgetShareSet(ctx context.Context, arg ConnectionBudgetShareSetParams) (int64, error)
-	// The connection's broker has no such connection (any more), as of that place in its order. An id is never used again, so
-	// this confirms every stop so far.
+	// The connection's broker has no such connection, as of that place in its order. That confirms no stop: a restored store or
+	// a creation still on its way can bring the record, and the broker is then owed the stop as before.
 	ConnectionDeletedAtBroker(ctx context.Context, arg ConnectionDeletedAtBrokerParams) error
 	// Removes a connection: its last stop, and what kelso keeps with it is to be ended (end_stop); no row when it is removed
 	// already. One that is ending already (its owner left) and whose broker waits for that isn't stopped anew. It keeps its
@@ -426,7 +426,7 @@ type Querier interface {
 	// alone would lock them in the order it finds them, so they are locked by id first (ConnectionLockAll).
 	ConnectionMoveWithBroker(ctx context.Context, brokerGroupID *string, now time.Time, workspaceID string, brokerID string) ([]string, error)
 	// A StateReport's digest of a record the broker holds (no record body); the group follows the broker's when that
-	// broker already held the connection, and only a later place takes deleted_at_broker back (as ConnectionReported).
+	// broker already held the connection (as ConnectionReported).
 	ConnectionRecordDigest(ctx context.Context, arg ConnectionRecordDigestParams) error
 	// A connection's new label; the old one is kept in former_labels, reserved to it (a label it takes back leaves the
 	// list).
@@ -440,8 +440,7 @@ type Querier interface {
 	// scopes now), the stored ceiling and the pinned account (a changed account drops the stored account label). The connection is bound to its broker's group (03 Broker groups and
 	// binding), so the group follows the broker's, which also repairs a creation that raced a move. Only a broker that
 	// already held the connection moves it: a broker claiming an unheld (legacy) row takes the broker_id, never the group.
-	// run and revision are the record's place in the broker's order; NULL keeps what the connection has. Only a record from a
-	// later place takes deleted_at_broker back: a deletion doesn't count as a write, so one from the same place is from before it.
+	// run and revision are the record's place in the broker's order; NULL keeps what the connection has.
 	ConnectionReported(ctx context.Context, arg ConnectionReportedParams) error
 	// The account a credential action pinned (put, rotate, oauth.complete, check), as the broker returned it, until its
 	// next report carries the record. A label the broker didn't return keeps the stored one. The broker probed the
@@ -499,7 +498,8 @@ type Querier interface {
 	ConnectionsEnding(ctx context.Context, workspaceID string, ids []string) error
 	ConnectionsOfBroker(ctx context.Context, workspaceID string, brokerID string) ([]Connection, error)
 	// The connections whose brokers are still to be told of the gateway's last stop, one by @before at the latest (whoever made
-	// a newer one is telling the broker): disabled or removed, not confirmed, and not held back (KeptHoldsStop). In pages by id
+	// a newer one is telling the broker): disabled or removed, not confirmed, not deleted at the broker, and not held back
+	// (KeptHoldsStop). In pages by id
 	// (@after), and only of @brokers, those that can be told: however many wait for another broker, they hide none of these.
 	ConnectionsOwed(ctx context.Context, arg ConnectionsOwedParams) ([]ConnectionsOwedRow, error)
 	// approved → consumed, once, recording the family issued for it.

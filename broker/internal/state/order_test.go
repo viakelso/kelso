@@ -126,8 +126,8 @@ func TestAPinsOutcomeIsOrdered(t *testing.T) {
 	}
 }
 
-// A connection deleted on the host is refused with a code of its own, and with its place: the gateway takes that for the
-// confirmation of a disabling. A malformed or widening change isn't refused with it, whether or not there is a connection.
+// A connection deleted on the host is refused with a code of its own, and with its place: the gateway then stops asking for
+// the disabling. A malformed or widening change isn't refused with it, whether or not there is a connection.
 func TestADeletedConnectionIsNamed(t *testing.T) {
 	e := newEnv(t)
 	var recs []brokerlocal.ConnectionRecord
@@ -171,4 +171,20 @@ func TestADeletedConnectionIsNamed(t *testing.T) {
 		}
 	}
 	expectOutcome(t, e.narrow(kept), brokerlocal.OutcomeApplied, "")
+}
+
+// The broker says the same of an id it never had, whose creation may still be on its way: the record that is created then
+// has a later place, which tells the gateway that its word doesn't hold any more.
+func TestACreationAfterTheAbsenceHasALaterPlace(t *testing.T) {
+	e := newEnv(t)
+	rec := e.githubRecord(conA, brokerlocal.DefaultCreationCap())
+	off := rec
+	off.Status = brokerlocal.StatusDisabled
+	out := e.narrow(off)
+	expectOutcome(t, out, brokerlocal.OutcomeRefused, brokerlocal.CodeConnectionUnknown)
+	created := e.create(rec)
+	expectOutcome(t, created, brokerlocal.OutcomeApplied, "")
+	if out.GetRecordRevision() == 0 || created.GetRecordRevision() <= out.GetRecordRevision() {
+		t.Errorf("absent up to %d, created at %d", out.GetRecordRevision(), created.GetRecordRevision())
+	}
 }

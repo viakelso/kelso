@@ -409,7 +409,7 @@ func (s *State) refresh(p *brokerv1.ChangeProposal) (int64, error) {
 // narrow handles NARROW: the record exists and the proposal narrows it in every field (manifest.RecordNarrowing).
 // The account pin and allow_shared_account are broker-set; a proposal may omit them (the stored values are kept)
 // but not change them. A connection the broker doesn't have is refused with connection_unknown and the revision up to which
-// that holds: the gateway takes it for the confirmation of a disabling, so nothing else is refused with that code.
+// that holds: the gateway then stops asking for the disabling, so nothing else is refused with that code.
 func (s *State) narrow(p *brokerv1.ChangeProposal) (int64, error) {
 	if len(p.GetSealed()) != 0 || p.GetSlot() != "" || len(p.GetStatement()) != 0 || len(p.GetEvidence()) != 0 {
 		return 0, refuse(brokerlocal.CodeInvalidObject, "narrow carries credential fields")

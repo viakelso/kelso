@@ -4838,7 +4838,7 @@ export interface components {
             status: components["schemas"]["ConnectionStatus"];
             /** @description Whether the broker has the connection disabled too, so that nothing can use its credential there. Only when status is disabled or removed. While false, the gateway refuses every call and goes on telling the broker: once it is connected, and for a removed connection once the drafts made with it are deleted. Also true when the broker has no such connection any more (deleted_at_broker). */
             disabled_at_broker?: boolean;
-            /** @description True once the broker has said that it has no such connection, because it was deleted on the broker's host. The gateway asks only when it changes the connection, so its absence doesn't say that the broker has it. The local_ commands are left out then: the broker has nothing they could change. */
+            /** @description True while the broker has no such connection by its own word, because it was deleted on the broker's host. The gateway asks only when it changes the connection, so its absence doesn't say that the broker has it. A record the broker reports later, as from a restored store, ends it. The local_ commands are left out then: the broker has nothing they could change. */
             deleted_at_broker?: boolean;
             /**
              * @description What the broker's last identity probe of the credential said: ok, failing (health_code says why), offline (the broker could not be reached), unknown (never checked: no credential yet, or none since the connection was created or adopted).

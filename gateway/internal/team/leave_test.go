@@ -374,8 +374,8 @@ func TestLeavingWithAConnectionDeletedOnTheHost(t *testing.T) {
 	if err != nil || !slices.Equal(left.Told, []core.ConnectionID{personal}) {
 		t.Fatalf("told %v, %v", left.Told, err)
 	}
-	if !e.scalar(`SELECT deleted_at_broker AND stops > 0 AND stops_confirmed = stops FROM connections WHERE id = $1`, string(personal)).(bool) {
-		t.Error("the stop isn't confirmed")
+	if !e.scalar(`SELECT kelso_deleted_at_broker(absent_run, absent_revision, record_run, record_revision) AND stops > stops_confirmed FROM connections WHERE id = $1`, string(personal)).(bool) {
+		t.Error("the deletion isn't noted, or it confirmed the stop")
 	}
 	if ev := e.events(routing.EventDeletedAtBroker); len(ev) != 1 || ev[0].Fields["connection"] != string(personal) {
 		t.Errorf("entries %+v", ev)

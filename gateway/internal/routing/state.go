@@ -165,13 +165,18 @@ func order(p core.RecordPlace, c store.Connection) int {
 	return cmp.Or(cmp.Compare(p.Run, c.RecordRun), cmp.Compare(p.Revision, c.RecordRevision))
 }
 
-// stopPending reports whether the gateway disabled c and the broker hasn't confirmed the last time it did.
+// stopPending reports whether the gateway disabled c and the broker hasn't confirmed the last time it did. What the broker
+// sends of c's record is judged by this alone, also when it had said before that it has no such connection.
 func stopPending(c store.Connection) bool { return c.Stops > c.StopsConfirmed }
+
+// StopOwed reports whether c's broker is still to be told of the gateway's last stop: it hasn't confirmed it, and has the
+// connection as far as the gateway knows. ConnectionsOwed is the same for many.
+func StopOwed(c store.Connection) bool { return stopPending(c) && !c.DeletedAtBroker() }
 
 // DisabledAtBroker reports whether nothing can use c at its broker, as far as the gateway knows: it confirmed the gateway's
 // last stop, and its record says so, or it has no such connection any more.
 func DisabledAtBroker(c store.Connection) bool {
-	if c.DeletedAtBroker {
+	if c.DeletedAtBroker() {
 		return true
 	}
 	rec, err := brokerlocal.DecodeRecord(c.Record)
@@ -339,7 +344,7 @@ func disabling(c store.Connection, record []byte) (brokerlocal.ConnectionRecord,
 }
 
 // Disabling returns the proposal that disables con at brk, or nil when there is nothing to send by now: con isn't disabled
-// here any more, the broker has confirmed it, or its kept items are still being ended (KeptHoldsStop). stop is the disabling it is for, which its outcome confirms
+// here any more, the broker has confirmed it or has no such connection, or its kept items are still being ended (KeptHoldsStop). stop is the disabling it is for, which its outcome confirms
 // (BrokerDisabled). later: it can't be made yet, because the broker's record isn't known; a caller whose change the broker
 // just made may be about to store it.
 func (s *State) Disabling(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) (p *brokerv1.ChangeProposal, stop int64, later bool, err error) {
@@ -350,6 +355,9 @@ func (s *State) Disabling(ctx context.Context, wsp core.WorkspaceID, brk core.Br
 			return err
 		}
 		c := rows[0]
+		if c.DeletedAtBroker() {
+			return nil
+		}
 		if d := sha256.Sum256(c.Record); !bytes.Equal(d[:], c.RecordDigest) {
 			later = c.Status == brokerlocal.StatusDisabled || removedUntold(c)
 			return nil
@@ -527,9 +535,9 @@ func (s *State) BrokerDisabled(ctx context.Context, wsp core.WorkspaceID, brk co
 }
 
 // DeletedAtBroker records that con's broker has no such connection, as it said at that place in its order
-// (core.ChangeOutcome.NoConnection, RecordAnswer.no_connection), audits it the first time, and confirms every stop: an id is
-// never used again, so there is nothing left to disable. It reports whether that counts: not from another broker than the
-// connection's, and not from before what the gateway knows. log may be nil.
+// (core.ChangeOutcome.NoConnection, RecordAnswer.no_connection), and audits it the first time. The broker is owed no
+// stop while that holds (store.Connection.DeletedAtBroker), but it confirms none. It reports whether it counts: not from
+// another broker than the connection's, and not from before what the gateway knows. log may be nil.
 func DeletedAtBroker(ctx context.Context, q *store.Queries, log core.AuditLog, wsp core.WorkspaceID, brk core.BrokerID,
 	con string, at core.RecordPlace, now time.Time) (bool, error) {
 	rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), con)
@@ -544,7 +552,7 @@ func DeletedAtBroker(ctx context.Context, q *store.Queries, log core.AuditLog, w
 		WorkspaceID: string(wsp), ID: c.ID, BrokerID: string(brk)}); err != nil {
 		return false, err
 	}
-	if c.DeletedAtBroker || log == nil {
+	if c.DeletedAtBroker() || log == nil {
 		return true, nil
 	}
 	return true, log.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditAdmin, Event: EventDeletedAtBroker, Time: now,

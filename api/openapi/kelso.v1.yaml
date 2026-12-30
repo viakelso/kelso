@@ -7265,8 +7265,9 @@ components:
         deleted_at_broker:
           type: boolean
           description: >-
-            True once the broker has said that it has no such connection, because it was deleted on the broker's host.
+            True while the broker has no such connection by its own word, because it was deleted on the broker's host.
             The gateway asks only when it changes the connection, so its absence doesn't say that the broker has it.
+            A record the broker reports later, as from a restored store, ends it.
             The local_ commands are left out then: the broker has nothing they could change.
         health:
           type: string

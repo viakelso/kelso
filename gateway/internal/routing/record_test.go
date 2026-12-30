@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1013,15 +1014,15 @@ func (w *recordWorld) deletedAt(run, revision int64) {
 	}
 }
 
-// The host deleted the connection before the broker was told of its removal: its word that it has none confirms the stop, is
-// audited once, and holds against a report from before the deletion, which has the same place.
-func TestADeletedConnectionConfirmsItsStop(t *testing.T) {
+// The host deleted the connection before the broker was told of its removal: its word that it has none ends the wait for
+// it, is audited once, and holds against a report from before the deletion, which has the same place.
+func TestADeletedConnectionIsOwedNothing(t *testing.T) {
 	w := newRecordWorld(t)
 	w.report(holds(w.con, w.original)) // so that there is a place before the last one
 	w.q(w.end)
 	before := w.row()
-	if routing.DisabledAtBroker(before) {
-		t.Fatal("confirmed before the broker said anything")
+	if routing.DisabledAtBroker(before) || len(w.owed()) != 1 {
+		t.Fatal("nothing is owed before the broker said anything")
 	}
 	w.deletedAt(1, w.last-1) // from before what the gateway knows
 	w.deletedAt(1, 0)        // without a place
@@ -1031,19 +1032,135 @@ func TestADeletedConnectionConfirmsItsStop(t *testing.T) {
 	if after := w.row(); !reflect.DeepEqual(before, after) {
 		t.Fatalf("before %+v, after %+v", before, after)
 	}
-	w.deletedAt(1, w.last)
-	w.deletedAt(1, w.last)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if err := w.st.BrokerDisabled(w.ctx, w.wsp, w.brk, w.con, core.Disabled{Deleted: true, Place: core.PlaceOf(1, w.last)}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
 	w.report(at(w.last, holds(w.con, w.original)))
-	c := w.row()
-	if !c.DeletedAtBroker || c.StopsConfirmed != c.Stops || c.Status != "removed" || !routing.DisabledAtBroker(c) {
-		t.Errorf("deleted %v, stops %d of %d confirmed, status %s", c.DeletedAtBroker, c.StopsConfirmed, c.Stops, c.Status)
+	if c := w.row(); !c.DeletedAtBroker() || routing.StopOwed(c) || c.Status != "removed" || !routing.DisabledAtBroker(c) || len(w.owed()) != 0 || w.disabling() != nil {
+		t.Errorf("deleted %v, owed %v and %v, status %s, to send %v", c.DeletedAtBroker(), routing.StopOwed(c), w.owed(), c.Status, w.disabling())
 	}
 	if got := w.events(); !slices.Equal(got, []string{routing.EventDeletedAtBroker}) {
 		t.Errorf("entries %v", got)
 	}
-	// A store restored from before the deletion has it again: the gateway no longer says that it is gone.
-	w.report(at(w.last+1, holds(w.con, w.original)))
-	if c := w.row(); c.DeletedAtBroker || routing.DisabledAtBroker(c) {
-		t.Errorf("reported again: deleted %v, disabled at the broker %v", c.DeletedAtBroker, routing.DisabledAtBroker(c))
+}
+
+// owed are the connections the background work tells the broker of.
+func (w *recordWorld) owed() (out []store.ConnectionsOwedRow) {
+	w.t.Helper()
+	w.q(func(q *store.Queries) (err error) {
+		out, err = q.ConnectionsOwed(w.ctx, store.ConnectionsOwedParams{WorkspaceID: string(w.wsp), Before: time.Now().Add(time.Hour),
+			Brokers: []string{string(w.brk)}, Lim: 10})
+		return err
+	})
+	return out
+}
+
+// restored is a report of the broker's next run, whose store came back from a backup.
+func (w *recordWorld) restored(revision int64, r *brokerv1.StateReport) core.RecordFollowUp {
+	w.t.Helper()
+	todo, err := w.st.BrokerState(w.ctx, w.wsp, w.brk, 2, ordered(at(revision, r)))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return todo
+}
+
+// wantOwed checks that the gateway's last stop is owed to the broker, which has the connection.
+func (w *recordWorld) wantOwed(status string) {
+	w.t.Helper()
+	if c := w.row(); c.DeletedAtBroker() || !routing.StopOwed(c) || routing.DisabledAtBroker(c) || c.Status != status || len(w.owed()) != 1 {
+		w.t.Errorf("deleted %v, stops %d of %d confirmed, disabled at the broker %v, status %s, owed %v",
+			c.DeletedAtBroker(), c.StopsConfirmed, c.Stops, routing.DisabledAtBroker(c), c.Status, w.owed())
+	}
+}
+
+// An admin disabled the connection and its broker had none; then its store is restored, where the connection is active. An
+// edit on the host doesn't enable it, in the first report or a later one, as if the broker had never said that it had none.
+func TestAnEditAfterARestoreEnablesNothing(t *testing.T) {
+	for _, gone := range []bool{true, false} {
+		for _, first := range []bool{true, false} {
+			t.Run(fmt.Sprintf("deleted %v, in the first report %v", gone, first), func(t *testing.T) {
+				w := newRecordWorld(t)
+				w.stop()
+				if gone {
+					w.deletedAt(1, w.last)
+				}
+				if !first {
+					w.wantDisabling(w.restored(1, holds(w.con, w.original)), w.original)
+				}
+				narrow := w.edited(narrower)
+				todo := w.restored(2, change("applied_locally", w.con, narrow))
+				w.wantOwed("disabled")
+				w.wantDisabling(todo, narrow)
+				if got := w.events(); slices.Contains(got, routing.EventEnabledAtBroker) || !slices.Contains(got, routing.EventKeptDisabled) {
+					t.Errorf("entries %v", got)
+				}
+			})
+		}
+	}
+}
+
+// A removed connection its broker didn't have is there after all: a restored store has it, or its creation was still on
+// its way when the broker was asked. However the gateway learns of the record, the broker is sent the disabling.
+func TestARecordAfterADeletionIsStopped(t *testing.T) {
+	for name, back := range map[string]func(w *recordWorld) core.RecordFollowUp{
+		"a restored store": func(w *recordWorld) core.RecordFollowUp { return w.restored(1, holds(w.con, w.original)) },
+		"a late creation":  func(w *recordWorld) core.RecordFollowUp { return w.report(change("applied", w.con, w.original)) },
+		"its digest":       func(w *recordWorld) core.RecordFollowUp { return w.report(holds(w.con, w.original)) },
+		"an answer":        func(w *recordWorld) core.RecordFollowUp { return w.answerAt(w.last+1, w.original) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRecordWorld(t)
+			w.q(w.end)
+			w.deletedAt(1, w.last)
+			todo := back(w)
+			w.wantOwed("removed")
+			w.wantDisabling(todo, w.original)
+		})
+	}
+}
+
+// The record the gateway kept was disabled, and the one that is there again is active: the old one doesn't stand for it.
+func TestAnOldDisabledRecordDoesNotStandForALaterOne(t *testing.T) {
+	w := newRecordWorld(t)
+	w.report(change("applied_locally", w.con, w.edited(disabled)))
+	w.q(w.end)
+	w.deletedAt(1, w.last)
+	todo := w.report(holds(w.con, w.original))
+	w.wantOwed("removed")
+	if len(todo.Unknown) != 1 {
+		t.Errorf("the record isn't asked for: %+v", todo)
+	}
+	w.wantDisabling(w.answer(w.original), w.original)
+}
+
+// During an update, a gateway from before absent_run stores the record that is there again, by statements that say nothing
+// of it (ConnectionRecordDigest, ConnectionReported): the deletion holds no longer, and the stop is owed.
+func TestAnOlderGatewayEndsADeletion(t *testing.T) {
+	digest := func(w *recordWorld) []byte { d := sha256.Sum256(w.original); return d[:] }
+	for name, stmt := range map[string]func(w *recordWorld, q *store.Queries) error{
+		"digest": func(w *recordWorld, q *store.Queries) error {
+			return q.ConnectionRecordDigest(w.ctx, store.ConnectionRecordDigestParams{BrokerID: string(w.brk), RecordDigest: digest(w),
+				Run: 2, Revision: 1, Now: time.Now(), WorkspaceID: string(w.wsp), ID: w.con})
+		},
+		"record": func(w *recordWorld, q *store.Queries) error {
+			run, revision := int64(2), int64(1)
+			return q.ConnectionReported(w.ctx, store.ConnectionReportedParams{BrokerID: string(w.brk), Record: w.original, RecordDigest: digest(w),
+				Run: &run, Revision: &revision, Now: time.Now(), WorkspaceID: string(w.wsp), ID: w.con})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRecordWorld(t)
+			w.q(w.end)
+			w.deletedAt(1, w.last)
+			w.q(func(q *store.Queries) error { return stmt(w, q) })
+			w.wantOwed("removed")
+		})
 	}
 }

@@ -982,13 +982,17 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
   `record_revision`, and refuses nothing else that way: a malformed proposal is `invalid_object`, whether or not there is
   a connection. It answers a `RecordRequest` for one with `no_connection`, so a gateway that doesn't know the record, and
   so can't propose the disabling, hears it too.
-  - **What it means.** An id is never used again, so either of them confirms every disabling of the connection so far: the
-    gateway stops asking, notes that the connection was deleted, and audits it once as `connection.deleted_at_broker`.
+  - **What it means.** For as long as it holds, no disabling is owed: the gateway stops asking, notes that the connection was
+    deleted, and audits it as `connection.deleted_at_broker`, once for each deletion. It confirms no disabling, because a
+    record can still come. The broker never uses the id of a connection it had again, but its store can be restored from a
+    backup. And it answers the same for an id it never had, whose creation may still be on its way.
   - **What doesn't count.** Any other refusal, an answer that is only empty (the broker may have a record this gateway
     can't read), one without a place in the broker's order or from before what the gateway knows, and one from another
     broker than the connection's.
-  - **Taken back** by a report of the record from a later place, as from a store restored from a backup. A deletion doesn't
-    count as a write, so a report from the same place is from before it.
+  - **How long it holds.** The gateway keeps the place of the broker's word, and it holds only while that is the place of
+    what the gateway knows last. A record from a later place ends it, whichever gateway stores it, also one that doesn't know
+    of the deletion. An unconfirmed disabling is then owed as before: the broker is sent it, and until it has made it no edit
+    on its host enables the connection. A deletion doesn't count as a write, so a record from the same place is from before it.
   - **A broker before this** answers `invalid_object` or an empty record. The gateway then goes on asking, ever later.
 - **Enabling** is a change on the broker's host. It enables the connection at the gateway, audited as
   `connection.enabled_at_broker`, unless a disabling waits for its confirmation. Then the connection stays disabled

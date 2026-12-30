@@ -272,7 +272,8 @@ message RecordAnswer {
   // Up to which write of a connection record this is the record, or there is none: as StateReport.record_revision, as of
   // object. The gateway refuses an object or no_connection without it.
   int64 record_revision = 3;
-  // The broker has no such connection. An empty object without it, from a broker before this field too, says nothing.
+  // The broker has no such connection as of record_revision. A later record can still come: from a restored store, or by a
+  // creation on its way. An empty object without it, from a broker before this field too, says nothing.
   bool no_connection = 4;
 }
 
@@ -577,7 +578,7 @@ message ChangeOutcome {
   // account_mismatch, account_renamed, account_pinned_elsewhere, account_probe_failed, app_secret_local_only, invalid_object,
   // seal_mismatch, mode_local, ceiling_locked, confirmation_required, connection_unknown.
   // connection_unknown for a NARROW: the broker has no such connection (06 Change proposals, Deleted on the host). It comes
-  // with record_revision and never for another reason, so the gateway counts it as the confirmation of a disabling.
+  // with record_revision and never for another reason, so the gateway stops asking for the disabling until a later record.
   string code = 3;
   ChangeProposal.Kind kind = 4;
   string id = 5; // connection id, or "settings"

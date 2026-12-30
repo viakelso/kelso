@@ -118,7 +118,7 @@ func TestDraftsEnd(t *testing.T) {
 	h.cmd("", "connection", "enable", personal.ID)
 	w.waitConnection(member, personal.ID, "enabled again", func(c connection) bool { return c.Status == "active" })
 
-	step("removing a connection the broker's host has deleted is confirmed too")
+	step("removing a connection the broker's host has deleted leaves nothing to tell it")
 	var early connection
 	owner.must(http.StatusCreated, request{method: "POST", route: "/v1/admin/connections", stepUp: true,
 		body: map[string]any{"connector": "slack", "label": "early-slack", "broker_group": w.brokerGroup(owner),
