@@ -898,9 +898,10 @@ or in `changes`, which then names the word in a thin event too. So **an id is ma
 of what every event with it shows**, whatever a data rule or `content: none` leaves out.
 
 The gateway doesn't deliver an event it can't check: a type, item or variant the kind doesn't declare, a variant or a
-version the event wouldn't show. It is no silent loss: the subscriptions of the source's owners that added the type
-`subscription.gap` to their `system_types` get one for the time since its last batch, without what was refused, and `last_gap_at` of the watch says it. The batch's other events are
-delivered and the batch is accepted, since sending it again would end the same way.
+version the event wouldn't show. It is no silent loss: the subscriptions the source feeds get a
+[`subscription.gap`](#subscriptions-and-delivery) for the time since its last batch, without what was refused, and
+`last_gap_at` of the watch says it. The batch's other events are delivered and the batch is accepted, since sending it
+again would end the same way.
 
 | Variant | Kinds | Shown by |
 |---|---|---|
@@ -1173,6 +1174,10 @@ empty poll is not reported as `poll_unlogged`.
   same way as withheld items ([11](11-data-model-and-keys.md#tables)).
 - **Revoking an app** (the user's consent, or an admin disabling it) deletes the subscriptions of its chains with
   their watches and destroys their keys; queued content doesn't wait for the TTL.
+- **`subscription.gap` comes unasked.** A gap of a source (a reconnect, an overflow at the broker, an event the gateway
+  refused) reaches every subscription the source feeds, whether or not `system_types` names the type, and the other
+  subscriptions of the same owner that do name it. A subscription's own losses (below) always reach it. So every client
+  must expect this type, and must ignore a system type it doesn't know.
 - **Limits per subscription:** 10 000 unacked events or 50 MB; beyond that the oldest events are dropped and one
   `subscription.gap` event says which sources lost what time range. The app then reads the current state through
   ordinary read ops. An overflow that lasts over many batches is one gap: until a reader is given it, later drops

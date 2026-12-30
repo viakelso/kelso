@@ -8754,7 +8754,9 @@ type Subscription struct {
 	Owner *string `json:"owner,omitempty"`
 
 	// Streaming An SSE stream is open.
-	Streaming   *bool    `json:"streaming,omitempty"`
+	Streaming *bool `json:"streaming,omitempty"`
+
+	// SystemTypes The types added. subscription.gap comes without being added.
 	SystemTypes []string `json:"system_types"`
 	TtlS        int      `json:"ttl_s"`
 	Unacked     *int     `json:"unacked,omitempty"`
@@ -8772,7 +8774,9 @@ type SubscriptionCreate struct {
 	Content *SubscriptionCreateContent `json:"content,omitempty"`
 	Name    *string                    `json:"name,omitempty"`
 
-	// SystemTypes System event types (13 Events) added by type, filtered by what the principal may see.
+	// SystemTypes System event types (13 Events) added by type, filtered by what the principal may see. subscription.gap comes
+	// without being added, whenever the subscription lost events or a source that feeds it missed changes: every
+	// client must expect it, and must ignore a system type it doesn't know.
 	SystemTypes *[]string `json:"system_types,omitempty"`
 
 	// TtlS How long an unacked event is kept.

@@ -352,6 +352,88 @@ func TestIntakeGap(t *testing.T) {
 	}
 }
 
+// A gap reaches every subscription the source feeds, whether or not it asked for the type, thin ones too, and a
+// subscription of the same owner that did ask for it. Another owner's isn't told.
+func TestIntakeGapReachesEverySubscriptionFed(t *testing.T) {
+	f := newFed(t)
+	quiet := func(p core.Principal, content core.SubscriptionContent, types ...string) core.SubscriptionID {
+		t.Helper()
+		ap := p
+		ap.Scopes = append(slices.Clone(p.Scopes), core.ScopeAdminConnections)
+		s, err := f.sink.Create(f.ctx, ap, core.SubscriptionRequest{Content: content, SystemTypes: types})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	full, thin := quiet(f.p, core.ContentFull), quiet(f.p, core.ContentNone)
+	for _, s := range []core.SubscriptionID{full, thin} {
+		if w := f.mustCreate(f.p, s, project42, "issue.updated"); w.Source != f.wt.Source {
+			t.Fatal("the watches don't share a source")
+		}
+	}
+	asked, unfed := quiet(f.p, core.ContentFull, TypeGap), quiet(f.p, core.ContentFull)
+	q := f.user(f.newUser(), "")
+	other := quiet(q, core.ContentFull, TypeGap)
+	f.sync()
+	f.send(batch(f.wt.Source, 1, 1, true))
+	for name, c := range map[string]struct {
+		p    core.Principal
+		sub  core.SubscriptionID
+		want int
+	}{"fed": {f.p, full, 1}, "fed, thin": {f.p, thin, 1}, "asked for it": {f.p, asked, 1}, "neither": {f.p, unfed, 0},
+		"another owner's": {q, other, 0}} {
+		evs := f.readRaw(c.p, c.sub)
+		if len(evs) != c.want {
+			t.Errorf("%s: %d events, want %d", name, len(evs), c.want)
+			continue
+		}
+		for _, e := range evs {
+			data, _ := e["data"].(map[string]any)
+			if srcs, _ := data["sources"].([]any); e["type"] != TypeGap || len(srcs) != 1 {
+				t.Errorf("%s: %+v", name, e)
+			}
+		}
+	}
+}
+
+// Two sources that feed the same subscriptions at the same time don't wait for each other's locks in a circle: every batch
+// is accepted, with its event and its gap in both queues.
+func TestIntakeTwoSourcesOfOneSubscription(t *testing.T) {
+	const rounds = 8
+	f := newFed(t)
+	second := f.subscription(f.p, "full")
+	// The watches are made in another order for the second source, so the order of the watches is no lock order.
+	b2 := f.mustCreate(f.p, second, map[string]any{"project": 43}, "issue.updated")
+	f.mustCreate(f.p, f.sub, map[string]any{"project": 43}, "issue.updated")
+	f.mustCreate(f.p, second, project42, "issue.updated")
+	f.sync()
+	if b2.Source == f.wt.Source {
+		t.Fatal("two projects share a source")
+	}
+	for seq := uint64(1); seq <= rounds; seq++ {
+		var met, done sync.WaitGroup
+		met.Add(2)
+		f.intake.cfg.Screen = meetingScreener{Screener: f.pl, met: &met}
+		for i, src := range []core.SourceID{f.wt.Source, b2.Source} {
+			b := batch(src, 1, seq, true, page(issue(100*(i+1)+int(seq), "2026-12-01T10:00:00Z", "", nil)))
+			done.Go(func() {
+				if ack, err := f.intake.Batch(f.ctx, f.wsp, "brk_test", b); err != nil || ack.GetRejected() {
+					t.Errorf("batch %d of %s: %+v, %v", seq, src, ack, err)
+				}
+			})
+		}
+		done.Wait()
+	}
+	for _, sub := range []core.SubscriptionID{f.sub, second} {
+		g := f
+		g.sub = sub
+		if ids, n := g.gaps(); len(ids) != 2*rounds || n != 2*rounds {
+			t.Errorf("%d gaps and %d events, want %d of each", len(ids), n, 2*rounds)
+		}
+	}
+}
+
 // An event the checks refuse is no silent loss: the batch's other events are queued, the subscription gets a gap that
 // doesn't say what was refused, the source shows it, and the batch is accepted, so the broker doesn't send it again.
 func TestIntakeRefusedEventIsAGap(t *testing.T) {

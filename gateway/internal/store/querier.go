@@ -1368,6 +1368,12 @@ type Querier interface {
 	// subscription before its source, in the order subscription delete takes them (no deadlock), and a create that loses
 	// the race to a delete sees not_found, not a foreign key error.
 	WatchSubscriptionOwner(ctx context.Context, workspaceID string, iD string) ([]WatchSubscriptionOwnerRow, error)
+	// The owning chain and content of the subscriptions a source feeds, without a lock: it is taken by
+	// WatchSubscriptionsLock, over all of them at once.
+	WatchSubscriptionOwners(ctx context.Context, workspaceID string, ids []string) ([]WatchSubscriptionOwnersRow, error)
+	// Locks the subscriptions a batch may be queued for, in id order, as every path that locks several does. FOR UPDATE from
+	// the start: a weaker lock made stronger by the enqueue would deadlock two sources that feed one subscription.
+	WatchSubscriptionsLock(ctx context.Context, workspaceID string, ids []string) ([]WatchSubscriptionsLockRow, error)
 	// A watch's events, subscription, source, cap and accepted latency after an update, with the principal and decision
 	// it was evaluated under.
 	WatchUpdate(ctx context.Context, arg WatchUpdateParams) error

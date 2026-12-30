@@ -379,7 +379,7 @@
         },
         "data": {
           "type": "object",
-          "description": "Ids and masked summaries only (13 Events). subscription.gap: {sources: [{source, kind, from, to}], dropped}. watch.paused and watch.resumed: {watch, reason}."
+          "description": "Ids and masked summaries only (13 Events). subscription.gap: {sources: [{source, kind, from, to}], dropped}; it reaches a subscription that lost events or whose source missed changes without being asked for in system_types, so every client must expect it, and must ignore a type it does not know. watch.paused and watch.resumed: {watch, reason}."
         }
       }
     }
