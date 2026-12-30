@@ -829,26 +829,32 @@ func (q *Queries) JoinTokenInsert(ctx context.Context, arg JoinTokenInsertParams
 }
 
 const joinTokensInUse = `-- name: JoinTokensInUse :many
-SELECT id FROM broker_join_tokens WHERE workspace_id = $1 AND used_at IS NULL
+SELECT id, used_by_broker_id, expires_at FROM broker_join_tokens WHERE workspace_id = $1 AND used_at IS NULL
   AND (used_by_broker_id IS NOT NULL OR expires_at > $2::timestamptz)
 ORDER BY id
 `
 
+type JoinTokensInUseRow struct {
+	ID             string
+	UsedByBrokerID *string
+	ExpiresAt      time.Time
+}
+
 // The tokens a broker can still join with: unused ones until they expire, and one that is bound to a broker waiting for
 // its approval for as long as that takes.
-func (q *Queries) JoinTokensInUse(ctx context.Context, workspaceID string, now time.Time) ([]string, error) {
+func (q *Queries) JoinTokensInUse(ctx context.Context, workspaceID string, now time.Time) ([]JoinTokensInUseRow, error) {
 	rows, err := q.db.Query(ctx, joinTokensInUse, workspaceID, now)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []JoinTokensInUseRow{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var i JoinTokensInUseRow
+		if err := rows.Scan(&i.ID, &i.UsedByBrokerID, &i.ExpiresAt); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

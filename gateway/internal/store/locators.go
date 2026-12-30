@@ -78,6 +78,14 @@ func (i *Identity) Located(ctx context.Context, kind LocatorKind) (out []string,
 	return out, err
 }
 
+// KeepLocator takes the expiry off the locator of a credential that is now used past its own. A missing locator is not an
+// error.
+func (i *Identity) KeepLocator(ctx context.Context, kind LocatorKind, publicID string) error {
+	return i.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		return q.KeepCredentialLocator(ctx, string(kind), publicID)
+	})
+}
+
 // DropLocator removes the locator of a credential that was spent or revoked. A missing one is not an error.
 func (i *Identity) DropLocator(ctx context.Context, kind LocatorKind, publicID string) error {
 	return i.WithIdentity(ctx, func(q *identitydb.Queries) error {

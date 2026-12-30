@@ -140,6 +140,11 @@ func TestDisabledUserOfAnotherWorkspace(t *testing.T) {
 			t.Errorf("%s: %+v", what, err)
 		}
 	}
+	// Enabling them wouldn't help a request with another fault, so that is what it is told.
+	if _, err := e.svc.Token(e.ctx, e.wsp, e.tokenReq(k, core.TokenRequest{GrantType: tokens.GrantRefreshToken, ClientID: "kelso-cli",
+		RefreshToken: tok.RefreshToken, Resource: issuer + "/mcp"})); oauthCode(err) != "invalid_target" {
+		t.Errorf("refresh for another resource: %v", err)
+	}
 	if len(loc.rows) != before {
 		t.Errorf("the refusals wrote %d locators", len(loc.rows)-before)
 	}

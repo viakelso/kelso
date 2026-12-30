@@ -128,11 +128,11 @@ func (s *Store) Close() { s.pool.p.Close() }
 
 // Ping checks that the database is reachable.
 func (s *Store) Ping(ctx context.Context) error {
-	c, err := s.pool.acquire(ctx)
+	c, done, err := s.pool.acquire(ctx, "")
 	if err != nil {
 		return err
 	}
-	defer c.Release()
+	defer done()
 	return c.Ping(ctx)
 }
 
@@ -153,7 +153,7 @@ func (s *Store) WithWorkspace(ctx context.Context, wsp ids.WorkspaceID, fn func(
 		}
 		return t.savepoint(ctx, fn)
 	}
-	tx, done, err := s.pool.begin(ctx)
+	tx, done, err := s.pool.begin(ctx, string(wsp))
 	if err != nil {
 		return fmt.Errorf("store: begin: %w", err)
 	}

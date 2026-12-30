@@ -115,6 +115,10 @@ func TestHealthReport(t *testing.T) {
 			failed("rate_limited", tunnelhub.InflightLimitDetail, "")(in)
 			in.activity.RateLimitedUntil = &later
 		}, "attention", []string{"rate_limited/wait"}},
+		{"the gateway's response memory", func(in *healthInput) {
+			failed("rate_limited", tunnelhub.ResponseMemoryDetail, "")(in)
+			in.activity.RateLimitedUntil = &later
+		}, "ok", nil},
 		{"service error", failed("transient", "", ""), "attention", []string{"calls_failing/check_now"}},
 		{"not found is the caller's", failed("not_found", "", ""), "ok", nil},
 		{"error before the last success", func(in *healthInput) {

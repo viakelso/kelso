@@ -26,13 +26,14 @@ var ErrBusy = errors.New("store: no database connection came free in time")
 
 // connPool is a pgx pool whose every acquisition is bounded: the pool itself stays out of reach of the store's code.
 type connPool struct {
-	p    *pgxpool.Pool
-	wait time.Duration
-	log  *slog.Logger
+	p     *pgxpool.Pool
+	turns *turns
+	wait  time.Duration
+	log   *slog.Logger
 }
 
 func newConnPool(p *pgxpool.Pool, opts Options) connPool {
-	c := connPool{p: p, wait: opts.AcquireTimeout, log: opts.Log}
+	c := connPool{p: p, turns: newTurns(p.Config().MaxConns), wait: opts.AcquireTimeout, log: opts.Log}
 	if c.wait <= 0 {
 		c.wait = DefaultAcquireTimeout
 	}
@@ -42,39 +43,42 @@ func newConnPool(p *pgxpool.Pool, opts Options) connPool {
 	return c
 }
 
-// acquire takes a connection, or returns ErrBusy after the pool's wait and logs which code waited. A caller's context
-// that ends first gives its own error.
-func (p connPool) acquire(ctx context.Context) (*pgxpool.Conn, error) {
+// acquire takes a connection for wsp ("": for no workspace) when it is its turn, or returns ErrBusy after the pool's
+// wait and logs which code waited. A caller's context that ends first gives its own error. done returns the connection,
+// and must run once.
+func (p connPool) acquire(ctx context.Context, wsp string) (c *pgxpool.Conn, done func(), err error) {
 	wctx, cancel := context.WithTimeout(ctx, p.wait)
 	defer cancel()
-	c, err := p.p.Acquire(wctx)
-	if err == nil {
-		return c, nil
+	if err = p.turns.take(wctx, wsp); err == nil {
+		if c, err = p.p.Acquire(wctx); err == nil {
+			return c, func() { c.Release(); p.turns.give(wsp) }, nil
+		}
+		p.turns.give(wsp)
 	}
 	if ctx.Err() == nil && wctx.Err() != nil {
 		st := p.p.Stat()
 		p.log.WarnContext(ctx, "store: no database connection came free", "waited", p.wait.String(), "at", callers(8),
 			"in_use", st.AcquiredConns(), "max", st.MaxConns())
-		return nil, ErrBusy
+		return nil, nil, ErrBusy
 	}
-	return nil, redact(err)
+	return nil, nil, redact(err)
 }
 
 // begin opens a transaction on a connection of its own. done returns the connection and must run after the
 // transaction ended.
-func (p connPool) begin(ctx context.Context) (tx pgx.Tx, done func(), err error) {
+func (p connPool) begin(ctx context.Context, wsp string) (tx pgx.Tx, done func(), err error) {
 	ended := opening(callers)
-	c, err := p.acquire(ctx)
+	c, release, err := p.acquire(ctx, wsp)
 	if err != nil {
 		ended()
 		return nil, nil, err
 	}
 	if tx, err = c.BeginTx(ctx, pgx.TxOptions{}); err != nil {
-		c.Release()
+		release()
 		ended()
 		return nil, nil, redact(err)
 	}
-	return tx, func() { c.Release(); ended() }, nil
+	return tx, func() { release(); ended() }, nil
 }
 
 const modulePrefix = "viakelso.com/kelso/"

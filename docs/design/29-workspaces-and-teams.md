@@ -462,7 +462,10 @@ An instance with one workspace and one provider shows "Sign in with <provider>" 
   started without a workspace (`kelso login` with no `--workspace`) is held on the identity side until the approval page
   names the workspace, and its family is created there. Enrol codes, invites, join tokens and refresh tokens have
   locators today; the others follow with several workspaces. A broker CA has one too, by its key id: it is how the
-  tunnel finds the CA of a client certificate. A locator whose credential expired a day ago is deleted.
+  tunnel finds the CA of a client certificate. A locator whose credential expired a day ago is deleted,
+  and a join token's when its broker has joined; while a broker waits for its approval, its token's doesn't expire. A
+  used refresh token of a workspace other than the gateway's own is unknown after that day, so its reuse is refused as
+  ever but no longer ends the family.
 - The **API paths don't change.** Putting the workspace in every path (`/v1/w/{ws}/…`) would double the OpenAPI
   document and the generated CLI and SDKs, and gain nothing for token callers, whose workspace is in the token.
 - **New routes** are listed under [API changes](#api-changes).
@@ -709,7 +712,7 @@ Comments in the code name the slices.
 |---|---|---|
 | **W0, W1: accounts** | built | the identity schema, accounts, memberships, invitations that attach a membership to an account, leaving and the last-owner rule, passkey provenance, the credential locators' table (used for enrol codes, invites, join tokens, refresh tokens and broker CAs so far), `Kelso-Workspace` checked against the caller's workspace, one provider per workspace, a workspace class on every route, the setup of a workspace apart from its first owner (nothing offers it yet) |
 | **WN: the rename** | built | "tenant" became "workspace" in ids, claims, code and schema |
-| **W2a: many workspaces, runtime** | planned | the workspace resolved per request for tokens, locators for the remaining credentials, the tunnel and background work for many workspaces, `kelso-gateway workspace create`, every operation closed to other workspaces until it is converted |
+| **W2a: many workspaces, runtime** | planned | the workspace resolved per request for tokens, locators for the remaining credentials, the tunnel and background work for many workspaces, `kelso-gateway workspace create`, every operation closed to other workspaces until it is converted. A second workspace can be active only once the identity side's connections are shared out and responses count until their client has them ([16](16-operations.md#fair-parts-of-several-workspaces)) |
 | **W2b: many workspaces, people** | planned | sign-in without a configured workspace, several session grants, the switcher and `/w/<slug>` URLs, the workspace choice in device flow and consent, the inbox across workspaces; opening an account without an invite and creating a workspace, both only when an instance setting allows it (off by default) |
 | **W3: identity per workspace** | planned | several providers per workspace, the instance default IdP, `require_sso` with the owner bypass, account linking by verified e-mail, discovery by slug, `connections.personal` |
 | **W4: domains and provisioning** | planned | verified domains, discovery by domain, request-to-join and auto-join, then the group-mapped roles and back-channel logout of [14](14-team-mode.md#later-provisioning-from-the-identity-provider) |

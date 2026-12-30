@@ -74,6 +74,8 @@ type Locators interface {
 	AddLocator(ctx context.Context, kind store.LocatorKind, publicID string, wsp ids.WorkspaceID, expires *time.Time) error
 	Locate(ctx context.Context, kind store.LocatorKind, publicID string) (ids.WorkspaceID, error)
 	Located(ctx context.Context, kind store.LocatorKind) ([]string, error)
+	KeepLocator(ctx context.Context, kind store.LocatorKind, publicID string) error
+	DropLocator(ctx context.Context, kind store.LocatorKind, publicID string) error
 }
 
 // StateSink is told what a broker reports about its local state: every StateReport (object digests and change
@@ -126,6 +128,11 @@ type Config struct {
 	// AskAgain is how long the hub waits before it asks a broker again for a record it could not store. 0:
 	// DefaultAskAgain.
 	AskAgain time.Duration
+	// MaxSessions is how many broker sessions the hub holds. 0: DefaultMaxSessions.
+	MaxSessions int
+	// ResponseMemory is the memory for responses on their way through the hub, in bytes: past it, a workspace that has
+	// its part gets no new call through. 0: eight of a session's windows, at least 320 MiB.
+	ResponseMemory uint64
 	// OAuthCallback is the gateway's OAuth callback URL (its public origin + "/oauth/callback"), told to every
 	// broker in Welcome: the redirect URI its authorization requests name. Empty: Welcome names none.
 	OAuthCallback string
@@ -140,8 +147,9 @@ type Config struct {
 
 // Hub is the tunnel hub. It is safe for concurrent use.
 type Hub struct {
-	cfg   Config
-	trust *trust
+	cfg       Config
+	trust     *trust
+	responses *memory
 
 	mu        sync.Mutex
 	sessions  map[sessionKey]*session
@@ -294,7 +302,13 @@ func New(cfg Config) (*Hub, error) {
 	if err := tunnelwire.CheckMaxHeaders(cfg.MaxHeaders); err != nil {
 		return nil, fmt.Errorf("tunnelhub: MaxHeaders: %w", err)
 	}
-	h := &Hub{cfg: cfg, sessions: map[sessionKey]*session{}}
+	if cfg.MaxSessions <= 0 {
+		cfg.MaxSessions = DefaultMaxSessions
+	}
+	if cfg.ResponseMemory == 0 {
+		cfg.ResponseMemory = responseMemory(cfg.MaxResponse)
+	}
+	h := &Hub{cfg: cfg, responses: newMemory(cfg.ResponseMemory), sessions: map[sessionKey]*session{}}
 	h.trust = newTrust(cfg)
 	return h, nil
 }
@@ -510,15 +524,28 @@ func (h *Hub) Offer(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID
 	return nil
 }
 
-func (h *Hub) add(s *session) {
+// add makes s its broker's session, and reports whether there was room for it.
+func (h *Hub) add(s *session) bool {
 	h.mu.Lock()
 	old := h.sessions[s.key()]
+	if old == nil {
+		out, ok := h.makeRoom(s.wsp)
+		if !ok {
+			h.mu.Unlock()
+			return false
+		}
+		if out != nil {
+			delete(h.sessions, out.key())
+			old = out
+		}
+	}
 	h.sessions[s.key()] = s
 	h.mu.Unlock()
 	if old != nil {
 		// A broker has one session per gateway instance; the newer one wins (the old one is half-dead).
 		old.close()
 	}
+	return true
 }
 
 func (h *Hub) remove(s *session) {

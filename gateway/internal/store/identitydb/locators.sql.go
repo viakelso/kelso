@@ -58,6 +58,16 @@ func (q *Queries) InsertCredentialLocator(ctx context.Context, kind string, publ
 	return err
 }
 
+const keepCredentialLocator = `-- name: KeepCredentialLocator :exec
+UPDATE credential_locators SET expires_at = NULL
+WHERE kind = $1 AND public_id = $2 AND expires_at IS NOT NULL
+`
+
+func (q *Queries) KeepCredentialLocator(ctx context.Context, kind string, publicID string) error {
+	_, err := q.db.Exec(ctx, keepCredentialLocator, kind, publicID)
+	return err
+}
+
 const listCredentialLocatorIDs = `-- name: ListCredentialLocatorIDs :many
 SELECT public_id FROM credential_locators WHERE kind = $1 ORDER BY public_id
 `

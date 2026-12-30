@@ -50,11 +50,11 @@ func IdentitySchemaFor(workspaceSchema string) string { return workspaceSchema +
 
 // IdentitySchema returns the identity schema next to the schema this store's queries run in.
 func (s *Store) IdentitySchema(ctx context.Context) (string, error) {
-	c, err := s.pool.acquire(ctx)
+	c, done, err := s.pool.acquire(ctx, "")
 	if err != nil {
 		return "", fmt.Errorf("store: current schema: %w", err)
 	}
-	defer c.Release()
+	defer done()
 	var sch string
 	if err := c.QueryRow(ctx, `SELECT current_schema()`).Scan(&sch); err != nil {
 		return "", fmt.Errorf("store: current schema: %w", redact(err))
@@ -142,7 +142,7 @@ func (i *Identity) Close() { i.pool.p.Close() }
 // identity-side change that the workspace logs record writes its entries to the audit outbox in its own
 // transaction, and they are appended to each workspace's log after it commits (authn's outbox).
 func (i *Identity) WithIdentity(ctx context.Context, fn func(q *identitydb.Queries) error) (err error) {
-	tx, done, err := i.pool.begin(ctx)
+	tx, done, err := i.pool.begin(ctx, "")
 	if err != nil {
 		return fmt.Errorf("store: begin identity: %w", err)
 	}
