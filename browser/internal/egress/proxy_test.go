@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -111,6 +112,20 @@ func listen(t *testing.T) net.Listener {
 // ask sends a request as a browser does and returns the proxy's reply.
 func (w *world) ask(t *testing.T, command byte, host string, port uint16) (net.Conn, byte) {
 	t.Helper()
+	c, err := w.send(t, command, host, port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b [12]byte
+	if _, err := io.ReadFull(c, b[:]); err != nil {
+		t.Fatalf("no reply: %v", err)
+	}
+	return c, b[3]
+}
+
+// send sends a request without waiting for the reply.
+func (w *world) send(t *testing.T, command byte, host string, port uint16) (net.Conn, error) {
+	t.Helper()
 	c, err := net.Dial("tcp", w.addr)
 	if err != nil {
 		t.Fatal(err)
@@ -125,14 +140,8 @@ func (w *world) ask(t *testing.T, command byte, host string, port uint16) (net.C
 	} else {
 		msg = append(append(msg, 3, byte(len(host))), host...)
 	}
-	if _, err := c.Write(binary.BigEndian.AppendUint16(msg, port)); err != nil {
-		t.Fatal(err)
-	}
-	var b [12]byte
-	if _, err := io.ReadFull(c, b[:]); err != nil {
-		t.Fatalf("no reply: %v", err)
-	}
-	return c, b[3]
+	_, err = c.Write(binary.BigEndian.AppendUint16(msg, port))
+	return c, err
 }
 
 var public = netip.MustParseAddr("104.192.141.1")
@@ -213,6 +222,55 @@ func TestProxyRefuses(t *testing.T) {
 type slept struct{ Lease }
 
 func (slept) Held() bool { return false }
+
+// A browser can't use up the proxy's memory with connections: one too many is closed without an answer, and gets in
+// once another one has ended.
+func TestTooManyConnections(t *testing.T) {
+	w := start(t, deadline.Now()+time.Minute, netguard.StaticResolver{"a.test": {public}, "slow.test": addrs("104.192.141.9")})
+	first, code := w.ask(t, 1, "a.test", 443)
+	if code != granted {
+		t.Fatalf("the first one: %d", code)
+	}
+	for range maxConns - 1 {
+		if _, err := w.send(t, 1, "slow.test", 443); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dialed := func() int {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return len(w.dialed)
+	}
+	for end := time.Now().Add(20 * time.Second); dialed() < maxConns; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("only %d of %d connections were let in", dialed(), maxConns)
+		}
+	}
+
+	// try reports whether one more gets in. The proxy may close it before the request is sent.
+	try := func() bool {
+		c, err := w.send(t, 1, "a.test", 443)
+		if err != nil {
+			return false
+		}
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		n, err := c.Read(make([]byte, 1))
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatal("one too many is left waiting")
+		}
+		return n > 0
+	}
+	if try() || dialed() != maxConns {
+		t.Fatalf("connection %d is let in", maxConns+1)
+	}
+	_ = first.Close()
+	_ = (<-w.remotes).Close()
+	for end := time.Now().Add(5 * time.Second); !try(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("nobody gets in although a connection has ended")
+		}
+	}
+}
 
 // The first thing to run after a sleep may be a connection with data that was waiting, before the timer that cuts it.
 func TestNothingPassesOnceTheLeaseIsOver(t *testing.T) {
