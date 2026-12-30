@@ -633,6 +633,9 @@ type Querier interface {
 	GetDeviceAuthorizationByUserCode(ctx context.Context, workspaceID string, userCode string) (DeviceAuthorization, error)
 	GetKeyMaterial(ctx context.Context, workspaceID string, purpose string, version int32) (WorkspaceKeyMaterial, error)
 	GetLatestAuditCheckpoint(ctx context.Context, workspaceID string) (AuditCheckpoint, error)
+	// The workspace side of the live check without a token (37): the database's history, and the app that runs the workspace
+	// ('' for none).
+	GetManagedSide(ctx context.Context, workspaceID string) (GetManagedSideRow, error)
 	GetReaderSession(ctx context.Context, workspaceID string, familyID string) (string, error)
 	GetRefreshToken(ctx context.Context, workspaceID string, iD string) (RefreshToken, error)
 	GetRoleByName(ctx context.Context, workspaceID string, name string) (Role, error)
@@ -642,7 +645,7 @@ type Querier interface {
 	GetTokenFamily(ctx context.Context, workspaceID string, iD string) (TokenFamily, error)
 	// A family and its ancestors, leaf first (hop 0), each with the status of its principal and of the chain root. The
 	// walk stops after 16 hops, so a corrupted parent cycle can't loop; callers fail closed when the chain doesn't end
-	// at a root family.
+	// at a root family. history and manager are this side's part of the live check (37), the same in every row.
 	GetTokenFamilyChain(ctx context.Context, workspaceID string, iD string) ([]GetTokenFamilyChainRow, error)
 	GetUser(ctx context.Context, workspaceID string, iD string) (User, error)
 	GetUserByHandle(ctx context.Context, workspaceID string, handle string) (User, error)
@@ -711,6 +714,7 @@ type Querier interface {
 	// filters by workspace_id explicitly; row-level security is the second line of defence.
 	// status is 'active' (provisioning) or 'next' (a staged rotation).
 	InsertWorkspaceKey(ctx context.Context, arg InsertWorkspaceKeyParams) (WorkspaceKey, error)
+	InsertWorkspaceManager(ctx context.Context, workspaceID string, appID string) error
 	// The first Register binds the token to its broker (identity key); used_at is set when the broker becomes active.
 	JoinTokenBind(ctx context.Context, brokerID string, workspaceID string, iD string) error
 	JoinTokenConsume(ctx context.Context, now time.Time, workspaceID string, iD string) error

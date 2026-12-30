@@ -140,7 +140,7 @@ func (s *Service) parseAccess(ctx context.Context, token string) (accessClaims, 
 		if errors.Is(err, errJWSSig) {
 			return accessClaims{}, errAccess
 		}
-		return accessClaims{}, kelso.Wrap(problem.Internal, err, "")
+		return accessClaims{}, s.fault(ctx, wsp, kelso.Wrap(problem.Internal, err, ""))
 	}
 	if err := j.verify(key); err != nil {
 		return accessClaims{}, errAccess
@@ -213,9 +213,7 @@ func (l *lineage) familyIDs() []string {
 
 var (
 	errRevoked = kelso.New(problem.Unauthenticated, "revoked")
-	// errUserDisabled is a lineage that is whole but for its root user being disabled: enabling them brings it back.
-	// Only a caller that proved the token is theirs learns it: by the family's DPoP key, or as its authenticated client.
-	// Anyone else gets the answer of a revoked family, before any other check.
+	// errUserDisabled is always a lateRefusal: enabling the user brings the lineage back.
 	errUserDisabled = kelso.New(problem.UserDisabled, "")
 	errExpired      = kelso.New(problem.Unauthenticated, "expired")
 	// errNothingLeft is a lineage whose effective constraints allow nothing.
@@ -225,18 +223,18 @@ var (
 // loadLineage reads a family and its ancestors and checks every member: not revoked, not past its idle expiry or
 // its ceiling, its principal and the root user active, one root throughout, and a chain that ends at a root family.
 // A missing ancestor, a parent cycle or an over-long chain fails closed (revoked). A lineage whose only fault is a
-// disabled root user is returned with errUserDisabled; every other fault comes first, so that error says the lineage
-// can come back.
+// disabled root user, or a refusal of the live check (st, read before the transaction), is returned with a lateRefusal;
+// every other fault comes first.
 //
 // A family exchanged from another one of the same principal (05 Resource exchange) stands for the use of it: its own idle
 // expiry is checked, and that of the one above isn't, so a client that renews only the exchanged token keeps its access.
 // An agent's family has another principal and doesn't stand for its parent's.
-func (s *Service) loadLineage(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, fam string) (*lineage, error) {
-	return s.lineageOf(ctx, q, wsp, fam, false)
+func (s *Service) loadLineage(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, fam string, st core.Standing) (*lineage, error) {
+	return s.lineageOf(ctx, q, wsp, fam, st, false)
 }
 
 // lineageOf is loadLineage; with idleLeaf the family itself may be past its idle expiry.
-func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, fam string, idleLeaf bool) (*lineage, error) {
+func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, fam string, st core.Standing, idleLeaf bool) (*lineage, error) {
 	rows, err := q.GetTokenFamilyChain(ctx, string(wsp), fam)
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
@@ -250,7 +248,7 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 		return nil, errRevoked
 	}
 	l := &lineage{wsp: wsp, fams: rows, root: core.UserID(root)}
-	disabled := false
+	disabled, noUser := false, false
 	for i, f := range rows {
 		if int(f.Hop) != i || deref(f.RootPrincipalID) != root {
 			return nil, errRevoked
@@ -261,11 +259,14 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 		}
 		if f.RootStatus == core.UserDisabled {
 			disabled = true
+		} else if f.RootStatus != core.UserActive && (f.Manager != "" || st.App != "" || st.Refusal != nil) {
+			noUser = true // the live check refuses it, and says why
 		} else if f.RootStatus != core.UserActive {
 			return nil, errRevoked
 		}
-		// The root user's own family has their status as its principal's.
-		if f.RevokedAt != nil || f.PrincipalStatus != "active" && (f.PrincipalID != root || !disabled) {
+		// The root user's own family has their status as its principal's. Removing a user revokes their families too: of the
+		// two, the live check names the removal.
+		if !noUser && (f.RevokedAt != nil || f.PrincipalStatus != "active" && (f.PrincipalID != root || !disabled)) {
 			return nil, errRevoked
 		}
 		idle := !now.Before(f.ExpiresAt)
@@ -311,8 +312,18 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 	if l.eff.empty() {
 		return nil, errNothingLeft
 	}
-	if disabled {
-		return l, errUserDisabled
+	first := rows[len(rows)-1] // the key a token was issued with counts for all that was derived from it
+	revoked, refusal := st.Check(core.ManagedSide{App: core.AppID(first.Manager), History: first.History,
+		Kid: deref(first.ManagedKid), NoUser: noUser})
+	switch {
+	case revoked:
+		return nil, errRevoked
+	case refusal != nil:
+		return l, &lateRefusal{refusal}
+	case noUser: // Check refuses it; if it ever didn't, the family is still over
+		return nil, errRevoked
+	case disabled:
+		return l, &lateRefusal{errUserDisabled}
 	}
 	return l, nil
 }
@@ -434,10 +445,13 @@ func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (cor
 		pr, err := s.verifyProof(ctx, proofInput{wsp: wsp, proof: req.DPoP, method: req.Method, url: req.URL, accessToken: req.Token})
 		if err != nil {
 			if errors.Is(err, errUseNonce) {
+				if _, err := s.DPoPNonce(ctx, wsp); err != nil { // there is none to tell the client to use
+					return core.Principal{}, err
+				}
 				return core.Principal{}, &kelso.Error{Code: problem.InvalidDPoP, Detail: "use_dpop_nonce",
 					Err: &core.NonceWanted{Workspace: wsp}}
 			}
-			return core.Principal{}, dpopKelsoErr(err)
+			return core.Principal{}, s.fault(ctx, wsp, dpopKelsoErr(err))
 		}
 		if pr.jkt != c.Cnf.JKT {
 			return core.Principal{}, kelso.New(problem.InvalidDPoP, "key mismatch")
@@ -449,14 +463,15 @@ func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (cor
 		return core.Principal{}, kelso.New(problem.InvalidDPoP, "token is not DPoP-bound")
 	}
 	var p core.Principal
+	st := s.standing(ctx, wsp)
 	err = s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
-		l, err := s.loadLineage(ctx, q, wsp, c.Kelso.Fam)
-		disabled := errors.Is(err, errUserDisabled) // answered last: it says that enabling the user is enough
-		if err != nil && !disabled {
+		l, err := s.loadLineage(ctx, q, wsp, c.Kelso.Fam, st)
+		refused := late(err) // answered last
+		if err != nil && refused == nil {
 			return err
 		}
-		if disabled && c.Cnf == nil { // a bearer token proves nobody: no other fault may tell this from a revoked one
-			return errRevoked
+		if refused != nil && c.Cnf == nil { // a bearer token proves nobody: no other fault may tell this from a revoked one
+			return refused.unproven()
 		}
 		ws, err := s.enterSession(ctx, q, l)
 		if err != nil {
@@ -474,20 +489,20 @@ func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (cor
 		if err != nil {
 			return err
 		}
-		p.TokenExpiresAt = time.Unix(c.Exp, 0)
+		p.TokenExpiresAt, p.ManagedEpoch, p.ManagedNarrowings = time.Unix(c.Exp, 0), st.Epoch, st.Narrowings
 		// The token's scope can be narrower than the family's (refresh with a narrower scope), never wider.
 		p.Scopes = intersectScopes(p.Scopes, strings.Fields(c.Scope))
 		// ip_allow: an unknown address never passes a restricted family.
 		if len(p.Constraints.IPAllow) > 0 && (!req.ClientAddr.IsValid() || !IPAllowed(p.Constraints, req.ClientAddr)) {
 			return kelso.New(problem.PolicyDenied, "client address outside ip_allow")
 		}
-		if disabled {
-			return errUserDisabled
+		if refused != nil {
+			return refused
 		}
 		return nil
 	})
 	if err != nil {
-		return core.Principal{}, asKelso(err)
+		return core.Principal{}, st.Fault(asKelso(err), c.Cnf != nil)
 	}
 	return p, nil
 }
@@ -509,7 +524,7 @@ func (s *Service) useSession(ctx context.Context, q *store.Queries, ws *store.Wo
 
 // Current answers p, a principal VerifyAccess returned, as its family stands now, for a response that outlives its
 // request: the token's own expiry, then the family chain, the work session and the user as VerifyAccess reads them, and
-// never a scope p didn't have.
+// never a scope p didn't have. A stop since p was admitted ends it, also when the app was started again.
 // It counts as use of the work session, as the requests of a client that polls do.
 func (s *Service) Current(ctx context.Context, p core.Principal) (core.Principal, error) {
 	if p.Family == "" {
@@ -519,13 +534,17 @@ func (s *Service) Current(ctx context.Context, p core.Principal) (core.Principal
 		return core.Principal{}, errExpired
 	}
 	var now core.Principal
+	st := s.standing(ctx, p.Workspace)
 	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		l, err := s.loadLineage(ctx, q, p.Workspace, string(p.Family))
-		if errors.Is(err, errUserDisabled) && !p.DPoP {
-			return errRevoked // as VerifyAccess tells a bearer token
+		l, err := s.loadLineage(ctx, q, p.Workspace, string(p.Family), st)
+		if refused := late(err); refused != nil && !p.DPoP {
+			return refused.unproven() // as VerifyAccess tells a bearer token
 		}
 		if err != nil {
 			return err
+		}
+		if st.Epoch != p.ManagedEpoch {
+			return errRevoked
 		}
 		ws, err := s.enterSession(ctx, q, l)
 		if err != nil {
@@ -536,10 +555,11 @@ func (s *Service) Current(ctx context.Context, p core.Principal) (core.Principal
 		}
 		now, err = s.principalOf(ctx, q, l)
 		now.Scopes, now.TokenExpiresAt = intersectScopes(now.Scopes, p.Scopes), p.TokenExpiresAt
+		now.ManagedEpoch, now.ManagedNarrowings = st.Epoch, st.Narrowings
 		return err
 	})
 	if err != nil {
-		return core.Principal{}, asKelso(err)
+		return core.Principal{}, st.Fault(asKelso(err), p.DPoP)
 	}
 	return now, nil
 }
@@ -592,8 +612,9 @@ func scopeFor(d core.Descriptor) string {
 // returns the requester with the session's current taint (read by the caller through the descriptor).
 func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family core.FamilyID, d core.Descriptor) (core.Principal, error) {
 	var p core.Principal
+	st := s.standing(ctx, wsp)
 	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
-		l, err := s.loadLineage(ctx, q, wsp, string(family))
+		l, err := s.loadLineage(ctx, q, wsp, string(family), st)
 		if err != nil {
 			return err
 		}
@@ -605,6 +626,7 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		if err != nil {
 			return err
 		}
+		p.ManagedEpoch, p.ManagedNarrowings = st.Epoch, st.Narrowings
 		if !ConnectionAllowed(p.Constraints, d.Connection.ID, d.Connection.Label) {
 			return kelso.New(problem.PolicyDenied, "constraints: connection")
 		}
@@ -629,7 +651,7 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		return nil
 	})
 	if err != nil {
-		return core.Principal{}, asKelso(err)
+		return core.Principal{}, st.Fault(asKelso(err), true) // no caller: a stop is said to whoever reads the approval
 	}
 	return p, nil
 }
@@ -684,6 +706,7 @@ func (s *Service) NarrowFamily(ctx context.Context, wsp core.WorkspaceID, family
 	if ids.Check(ids.PrefixFamily, string(family)) != nil {
 		return kelso.New(problem.NotFound, "family")
 	}
+	st := s.standing(ctx, wsp)
 	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		f, err := q.GetTokenFamily(ctx, string(wsp), string(family))
 		if err != nil {
@@ -702,7 +725,7 @@ func (s *Service) NarrowFamily(ctx context.Context, wsp core.WorkspaceID, family
 		}
 		// Narrowing to nothing along the chain is a revocation in disguise: refuse it, the caller revokes instead.
 		// An idle family can still be narrowed: one exchanged from it may live on.
-		l, err := s.lineageOf(ctx, q, wsp, f.ID, true)
+		l, err := s.lineageOf(ctx, q, wsp, f.ID, st, true)
 		if err != nil {
 			return err
 		}

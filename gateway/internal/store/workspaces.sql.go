@@ -179,6 +179,25 @@ func (q *Queries) DeleteUserRoleBindings(ctx context.Context, workspaceID string
 	return result.RowsAffected(), nil
 }
 
+const getManagedSide = `-- name: GetManagedSide :one
+SELECT kelso_history()::text AS history,
+       coalesce((SELECT m.app_id FROM workspace_manager m WHERE m.workspace_id = $1), '')::text AS manager
+`
+
+type GetManagedSideRow struct {
+	History string
+	Manager string
+}
+
+// The workspace side of the live check without a token (37): the database's history, and the app that runs the workspace
+// (” for none).
+func (q *Queries) GetManagedSide(ctx context.Context, workspaceID string) (GetManagedSideRow, error) {
+	row := q.db.QueryRow(ctx, getManagedSide, workspaceID)
+	var i GetManagedSideRow
+	err := row.Scan(&i.History, &i.Manager)
+	return i, err
+}
+
 const getRoleByName = `-- name: GetRoleByName :one
 SELECT workspace_id, id, name, builtin, permissions, created_at FROM roles WHERE workspace_id = $1 AND name = $2
 `
@@ -269,6 +288,15 @@ func (q *Queries) GetWorkspace(ctx context.Context, workspaceID string) (Workspa
 		&i.JoinersPerApproval,
 	)
 	return i, err
+}
+
+const insertWorkspaceManager = `-- name: InsertWorkspaceManager :exec
+INSERT INTO workspace_manager (workspace_id, app_id) VALUES ($1, $2)
+`
+
+func (q *Queries) InsertWorkspaceManager(ctx context.Context, workspaceID string, appID string) error {
+	_, err := q.db.Exec(ctx, insertWorkspaceManager, workspaceID, appID)
+	return err
 }
 
 const listRoles = `-- name: ListRoles :many

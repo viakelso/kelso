@@ -23,7 +23,7 @@ SELECT * FROM token_families WHERE workspace_id = @workspace_id AND id = @id;
 -- name: GetTokenFamilyChain :many
 -- A family and its ancestors, leaf first (hop 0), each with the status of its principal and of the chain root. The
 -- walk stops after 16 hops, so a corrupted parent cycle can't loop; callers fail closed when the chain doesn't end
--- at a root family.
+-- at a root family. history and manager are this side's part of the live check (37), the same in every row.
 WITH RECURSIVE chain AS (
   SELECT f.workspace_id, f.id, f.parent_family_id, 0 AS hop
   FROM token_families f
@@ -36,7 +36,8 @@ WITH RECURSIVE chain AS (
 )
 SELECT f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f.scopes, f.constraints,
        f.constraints_version, f.wsid, f.dpop_jkt, f.client_id, f.depth, f.created_at, f.expires_at, f.not_after,
-       f.auth_time, f.refreshable, f.resource, f.revoked_at, f.app_id, c.hop::integer AS hop,
+       f.auth_time, f.refreshable, f.resource, f.revoked_at, f.app_id, f.managed_kid, c.hop::integer AS hop,
+       kelso_history()::text AS history, coalesce(m.app_id, '')::text AS manager,
        coalesce(u.status, d.status, a.status, '')::text AS principal_status,
        coalesce(ru.status, '')::text AS root_status
 FROM chain c
@@ -45,6 +46,7 @@ LEFT JOIN users u ON u.workspace_id = f.workspace_id AND u.id = f.principal_id
 LEFT JOIN devices d ON d.workspace_id = f.workspace_id AND d.id = f.principal_id
 LEFT JOIN agents a ON a.workspace_id = f.workspace_id AND a.id = f.principal_id
 LEFT JOIN users ru ON ru.workspace_id = f.workspace_id AND ru.id = f.root_principal_id
+LEFT JOIN workspace_manager m ON m.workspace_id = f.workspace_id
 ORDER BY c.hop;
 
 -- name: SlideTokenFamily :exec

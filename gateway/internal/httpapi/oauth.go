@@ -160,6 +160,10 @@ func (s *Server) OauthToken(ctx context.Context, req gen.OauthTokenRequestObject
 			switch {
 			case status == http.StatusUnauthorized:
 				return gen.OauthToken401JSONResponse(oe), nil
+			case status == http.StatusTooManyRequests:
+				return gen.OauthToken429JSONResponse(oe), nil
+			case status == http.StatusServiceUnavailable:
+				return gen.OauthToken503JSONResponse(oe), nil
 			case status >= http.StatusInternalServerError:
 				return gen.OauthToken500JSONResponse(oe), nil
 			}

@@ -233,6 +233,10 @@ func TestEveryCodeHasALine(t *testing.T) {
 	if p := problemOf(kelso.New(problem.UserDisabled, "")); p.CanPass == nil || !*p.CanPass {
 		t.Errorf("a disabled user's token: can_pass %v", p.CanPass)
 	}
+	if p := problemOf(&kelso.Error{Code: problem.UserUnknown, History: "hst_a"}); p.History == nil || *p.History != "hst_a" ||
+		p.CanPass == nil || *p.CanPass {
+		t.Errorf("a removed user's token: %+v", p)
+	}
 	for _, e := range []kelso.Error{{Call: "call_x"}, {Approval: "apr_x"}} {
 		e.Code = problem.UserDisabled
 		if p := problemOf(&e); p.CanPass != nil {

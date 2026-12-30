@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/keys"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 	"viakelso.com/kelso/pkg/keywrap"
@@ -900,6 +901,36 @@ func TestRefreshGrace(t *testing.T) {
 		}
 		if !found {
 			t.Fatal("no token.refresh_retried entry")
+		}
+	})
+	// With only the old refresh token the client would be taken for a thief once the user is enabled.
+	t.Run("user disabled", func(t *testing.T) {
+		e := setup(t)
+		u, dk := e.addUser("ann", "member"), tokenstest.NewES256()
+		dev := e.login(u, dk, "ops:read")
+		r1, err := refresh(e, dev.RefreshToken, "kelso-cli", dk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status := func(to string) {
+			if err := e.st.WithWorkspace(e.ctx, e.wsp, func(q *store.Queries) error {
+				_, err := q.TeamSetUserStatus(e.ctx, to, e.clock.Now(), string(e.wsp), string(u))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		status("disabled")
+		again, err := refresh(e, dev.RefreshToken, "kelso-cli", dk)
+		if err != nil || again.RefreshToken != r1.RefreshToken {
+			t.Fatalf("retry: %v", err)
+		}
+		if _, err := e.verify(again.AccessToken, dk, "/v1"); code2(err) != problem.UserDisabled {
+			t.Fatalf("the token of the answer: %v", err)
+		}
+		status("active")
+		if _, err := refresh(e, again.RefreshToken, "kelso-cli", dk); err != nil {
+			t.Fatalf("the successor, once enabled: %v", err)
 		}
 	})
 	for _, c := range []struct {

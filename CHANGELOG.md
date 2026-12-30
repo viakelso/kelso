@@ -139,7 +139,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
   document. No gateway serves it yet: these operations answer 501 `not_implemented`. A fake gateway and a suite
   (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
-  the apps that may run such workspaces, with their keys and what they are allowed; nothing uses it yet.
+  the apps that may run such workspaces, with their keys and what they are allowed. The gateway already checks an app's
+  stop and keys at every request of a workspace it runs, but nothing can make such a workspace yet.
 
 ### Operating it
 

@@ -26,6 +26,7 @@ type Problem struct {
 	// ReachedService is "no" or "unknown": whether a request of the call may have reached the service.
 	ReachedService *string `json:"reached_service,omitempty"`
 	CanPass        *bool   `json:"can_pass,omitempty"` // whether the same request may succeed later as it is
+	History        *string `json:"history,omitempty"`  // of the database the refusal was read from (37)
 	// Choices are the accounts that could run the op (account_ambiguous, account_unknown, outside_focus).
 	Choices []Choice `json:"choices,omitempty"`
 }
@@ -52,7 +53,7 @@ func problemOf(err error) Problem {
 	if code != problem.Internal {
 		p.Detail, p.Refusal = nonEmpty(ke.Detail), nonEmpty(ke.Refusal)
 	}
-	p.CanPass = ke.CanPass()
+	p.CanPass, p.History = ke.CanPass(), nonEmpty(ke.History)
 	p.Call, p.Approval = nonEmpty(ke.Call), nonEmpty(ke.Approval)
 	p.ReachedService = nonEmpty(string(ke.ReachedService()))
 	for _, c := range ke.Choices {

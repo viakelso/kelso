@@ -176,9 +176,23 @@ func (r *refreshIDs) take(expires time.Time) (string, error) {
 // fn runs more than once: what it does outside the transaction must stand a repetition, and what can refuse the grant
 // comes before the id.
 func (s *Service) withRefreshIDs(ctx context.Context, wsp ids.WorkspaceID, fn func(q *store.Queries, r *refreshIDs) error) error {
+	return s.refreshRounds(ctx, wsp, func() {}, fn)
+}
+
+// withLiveRefreshIDs is withRefreshIDs for a grant that asks the live check. Each round gets a standing of its own: a stop may
+// have come while the locator was written. It returns the last one.
+func (s *Service) withLiveRefreshIDs(ctx context.Context, wsp ids.WorkspaceID,
+	fn func(q *store.Queries, st core.Standing, r *refreshIDs) error) (st core.Standing, err error) {
+	err = s.refreshRounds(ctx, wsp, func() { st = s.standing(ctx, wsp) },
+		func(q *store.Queries, r *refreshIDs) error { return fn(q, st, r) })
+	return st, err
+}
+
+func (s *Service) refreshRounds(ctx context.Context, wsp ids.WorkspaceID, before func(), fn func(q *store.Queries, r *refreshIDs) error) error {
 	r := &refreshIDs{}
 	for {
 		r.next = 0
+		before()
 		err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error { return fn(q, r) })
 		if !errors.Is(err, errNoRefreshID) {
 			return err
@@ -240,8 +254,17 @@ func (s *Service) Token(ctx context.Context, home core.WorkspaceID, req core.Tok
 	}
 	wsp, err := s.grantWorkspace(ctx, home, req)
 	if err != nil {
-		return core.TokenResult{}, oauthInternal(err)
+		return core.TokenResult{}, asOAuth(err)
 	}
+	r, err := s.grant(ctx, wsp, req)
+	if oauthFault(err) { // what the grant's own transactions answered already is none: this is a key, a nonce or a client
+		return core.TokenResult{}, faultOAuth(s.standing(ctx, wsp), err, false)
+	}
+	return r, err
+}
+
+// grant is Token in the workspace the request is for.
+func (s *Service) grant(ctx context.Context, wsp core.WorkspaceID, req core.TokenRequest) (core.TokenResult, error) {
 	if req.ClientAssertion != "" || req.ClientAssertionType != "" {
 		if s.apps == nil {
 			// private_key_jwt belongs to registered apps (AppRegistry); refuse rather than ignore it.
@@ -292,7 +315,11 @@ func (s *Service) grantWorkspace(ctx context.Context, home core.WorkspaceID, req
 		if err != nil {
 			return home, nil //nolint:nilerr // the grant refuses it
 		}
-		return s.refreshWorkspace(ctx, home, id)
+		wsp, err := s.refreshWorkspace(ctx, home, id)
+		if err != nil { // nobody can say whose it is, so it may be a managed workspace's
+			return "", core.CheckUnavailable(err)
+		}
+		return wsp, nil
 	case GrantTokenExchange:
 		c, err := s.parseAccess(ctx, req.SubjectToken)
 		if errors.Is(err, errAccess) {
@@ -457,12 +484,13 @@ func (s *Service) recheckFamily(ctx context.Context, wsp ids.WorkspaceID, id, se
 		return nil
 	}
 	var root core.UserID
+	st := s.standing(ctx, wsp)
 	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		rt, err := q.GetRefreshToken(ctx, string(wsp), id)
 		if err != nil || !SecretMatches(secret, rt.SecretHash) || rt.UsedAt != nil {
 			return nil //nolint:nilerr // the refresh itself refuses it
 		}
-		l, err := s.loadLineage(ctx, q, wsp, rt.FamilyID)
+		l, err := s.loadLineage(ctx, q, wsp, rt.FamilyID, st)
 		if err != nil {
 			return nil //nolint:nilerr // the refresh itself refuses it
 		}
@@ -470,7 +498,7 @@ func (s *Service) recheckFamily(ctx context.Context, wsp ids.WorkspaceID, id, se
 		return nil
 	})
 	if err != nil || root == "" {
-		return asOAuth(err)
+		return faultOAuth(st, err, false)
 	}
 	_, err = s.upstream.Recheck(ctx, wsp, root)
 	switch {
@@ -510,7 +538,7 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		retry  *graceEntry // reused within the grace window of a rotation this instance did
 		rotate *graceEntry // this rotation, for its retries
 	)
-	err = s.withRefreshIDs(ctx, wsp, func(q *store.Queries, fresh *refreshIDs) error {
+	st, err := s.withLiveRefreshIDs(ctx, wsp, func(q *store.Queries, st core.Standing, fresh *refreshIDs) error {
 		rt, err := q.GetRefreshToken(ctx, string(wsp), id)
 		if err != nil {
 			if store.IsNotFound(err) {
@@ -553,14 +581,14 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		if !now.Before(rt.ExpiresAt) {
 			return oauthErr("invalid_grant", "expired")
 		}
-		l, err := s.loadLineage(ctx, q, wsp, rt.FamilyID)
-		disabled := errors.Is(err, errUserDisabled) // answered below, once the client has proven who it is
-		if err != nil && !disabled {
+		l, err := s.loadLineage(ctx, q, wsp, rt.FamilyID, st)
+		refused := late(err) // answered below, once the client has proven who it is
+		if err != nil && refused == nil {
 			return asOAuth(err)
 		}
 		leaf := l.leaf()
-		if disabled && leaf.DpopJkt == nil && !clientAuthenticated(ctx, deref(leaf.ClientID)) {
-			return asOAuth(errRevoked) // a bearer token proves nobody: no other fault may tell this from a revoked one
+		if refused != nil && leaf.DpopJkt == nil && !clientAuthenticated(ctx, deref(leaf.ClientID)) {
+			return asOAuth(refused.unproven()) // a bearer token proves nobody: no other fault may tell this from a revoked one
 		}
 		if err := l.withinRoles(ctx, q); err != nil {
 			return asOAuth(err)
@@ -622,8 +650,8 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		if err := s.checkRenewalSession(ctx, q, l); err != nil {
 			return asOAuth(err)
 		}
-		if disabled { // the transaction rolls back: the refresh token stays unused, for when the user is enabled
-			return asOAuth(errUserDisabled)
+		if refused != nil { // the transaction rolls back: the refresh token stays unused, for when the access is back
+			return asOAuth(refused)
 		}
 		expires := minTime(now.Add(s.refreshIdle(leaf.DpopJkt != nil)), l.notAfter)
 		if err := q.SlideTokenFamily(ctx, expires, string(wsp), leaf.ID); err != nil {
@@ -651,7 +679,7 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 	})
 	if err != nil {
 		s.grace.settle(wsp, id, rotate, "", nil)
-		return core.TokenResult{}, asOAuth(err)
+		return core.TokenResult{}, faultOAuth(st, err, false)
 	}
 	if retry != nil {
 		res, ok, err := s.graceRetry(ctx, wsp, req, pr, family, id, retry)

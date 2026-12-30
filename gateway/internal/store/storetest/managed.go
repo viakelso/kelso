@@ -1,0 +1,84 @@
+package storetest
+
+import (
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"viakelso.com/kelso/conformance/testkit"
+)
+
+// Manage makes the managing app app run the workspace, on both sides, as an active one.
+func Manage(t testing.TB, db *testkit.DB, wsp, app string) {
+	t.Helper()
+	execAdmin(t, db, `INSERT INTO workspace_manager (workspace_id, app_id) VALUES ($1, $2)`, wsp, app)
+	execAdmin(t, db, `INSERT INTO `+identityTable(db, "managed_workspaces")+` (workspace_id, app_id, external_id, state, created_at, changed_at)
+		VALUES ($1, $2, 'customer-' || $1, 'active', now(), now())`, wsp, app)
+}
+
+// SetManaged changes the identity side's row of a managed workspace; set is what stands after SET.
+func SetManaged(t testing.TB, db *testkit.DB, wsp, set string) {
+	t.Helper()
+	execAdmin(t, db, `UPDATE `+identityTable(db, "managed_workspaces")+` SET `+set+` WHERE workspace_id = $1`, wsp)
+}
+
+// LoseManager removes what one side knows of who runs the workspace, and returns the statement's undoing.
+func LoseManager(t testing.TB, db *testkit.DB, wsp string, identity bool) (undo func()) {
+	t.Helper()
+	table := "workspace_manager"
+	if identity {
+		table = identityTable(db, "managed_workspaces")
+	}
+	execAdmin(t, db, `CREATE TEMP TABLE lost_manager AS SELECT * FROM `+table+` WHERE workspace_id = '`+wsp+`'`)
+	execAdmin(t, db, `DELETE FROM `+table+` WHERE workspace_id = $1`, wsp)
+	return func() {
+		t.Helper()
+		execAdmin(t, db, `INSERT INTO `+table+` SELECT * FROM lost_manager`)
+		execAdmin(t, db, `DROP TABLE lost_manager`)
+	}
+}
+
+// HideManaged takes the managed workspaces from the gateway's identity role; everything else there can still be read.
+func HideManaged(t testing.TB, db *testkit.DB) (undo func()) {
+	t.Helper()
+	of := identityTable(db, "managed_workspaces")
+	role := pgx.Identifier{db.IdentitySchema}.Sanitize()
+	execAdmin(t, db, `REVOKE SELECT ON `+of+` FROM `+role)
+	return func() { t.Helper(); execAdmin(t, db, `GRANT SELECT ON `+of+` TO `+role) }
+}
+
+// SetAppStatus puts every managing app in a state that this version of the schema may not know.
+func SetAppStatus(t testing.TB, db *testkit.DB, status string) {
+	t.Helper()
+	apps := identityTable(db, "managing_apps")
+	execAdmin(t, db, `ALTER TABLE `+apps+` DROP CONSTRAINT managing_apps_status_check`)
+	execAdmin(t, db, `UPDATE `+apps+` SET status = $1`, status)
+}
+
+// SetFamilyKey says which act key the workspace's first families were issued with.
+func SetFamilyKey(t testing.TB, db *testkit.DB, wsp, kid string) {
+	t.Helper()
+	execAdmin(t, db, `UPDATE token_families SET managed_kid = $2 WHERE workspace_id = $1 AND parent_family_id IS NULL`, wsp, kid)
+}
+
+// SetHistory gives one side of the database another history, as a restore of that side alone does.
+func SetHistory(t testing.TB, db *testkit.DB, identity bool, history string) {
+	t.Helper()
+	schema := db.Schema
+	if identity {
+		schema = db.IdentitySchema
+	}
+	execAdmin(t, db, `CREATE OR REPLACE FUNCTION `+pgx.Identifier{schema, "kelso_history"}.Sanitize()+
+		`() RETURNS text LANGUAGE sql STABLE AS $q$SELECT '`+history+`'::text$q$`)
+}
+
+func identityTable(db *testkit.DB, name string) string {
+	return pgx.Identifier{db.IdentitySchema, name}.Sanitize()
+}
+
+func execAdmin(t testing.TB, db *testkit.DB, sql string, args ...any) {
+	t.Helper()
+	if _, err := db.Admin.Exec(t.Context(), sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}

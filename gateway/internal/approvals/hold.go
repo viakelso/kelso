@@ -243,7 +243,8 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 			if err != nil {
 				return internal("decode", err)
 			}
-			if !joinable(cand, sess, rc, spec, quorum) {
+			// One from before a stop never runs (redecide), so nothing joins it.
+			if cand.row.ManagedEpoch != d.Principal.ManagedEpoch || !joinable(cand, sess, rc, spec, quorum) {
 				continue
 			}
 			if !cand.joinedBy(chain) {
@@ -279,7 +280,8 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 			N: int32(n), Effects: effects, Critical: critical, Summary: h.Summary, Preview: prevJ, Context: ctxJ, //nolint:gosec // n ≤ 1000
 			InputEnc: ct, InputWdek: w.DEK, InputKref: &kref, Rules: nonNil(h.Decision.Rules),
 			PolicyVersion: h.Decision.PolicyVersion[:], Approvers: specJ, Quorum: int32(quorum), //nolint:gosec // 1..100
-			Now: now, ExpiresAt: now.Add(expiry(h.Decision.ExpiresIn)),
+			Now: now, ExpiresAt: now.Add(expiry(h.Decision.ExpiresIn)), ManagedEpoch: d.Principal.ManagedEpoch,
+			ManagedNarrowings: d.Principal.ManagedNarrowings,
 		})
 		if err != nil {
 			return internal("insert", err)

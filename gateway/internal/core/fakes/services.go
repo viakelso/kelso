@@ -127,6 +127,7 @@ type TokenService struct {
 	mu      sync.Mutex
 	Tokens  map[string]core.Principal
 	Revoked map[core.FamilyID]bool
+	Epoch   int64 // Principal.ManagedEpoch as CheckLineage answers it
 }
 
 // Issue registers a token for a principal.
@@ -161,6 +162,7 @@ func (t *TokenService) CheckLineage(_ context.Context, _ core.WorkspaceID, fam c
 	if t.Revoked[fam] {
 		return core.Principal{}, kelso.New(problem.Unauthenticated, "family revoked")
 	}
+	d.Principal.ManagedEpoch = t.Epoch
 	return d.Principal, nil
 }
 

@@ -2,12 +2,13 @@ package tokens
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
@@ -99,13 +100,15 @@ func (e *graceEntry) wait(ctx context.Context) (*core.TokenResult, string) {
 // graceRetry answers a retry of the refresh token id, used at usedAt and rotated in this instance (e), with the
 // rotation's answer, if: it is within the grace window, the family is still live and DPoP-bound, the request comes
 // from the family's client (authenticated, for an app's own family) with a fresh proof by the family's key, and
-// the successor is unused. ok false: the caller treats it as reuse.
+// the successor is unused. ok false: the caller treats it as reuse. What the live check refuses is refused here too, once
+// client and proof are good; the answer stays kept, for a retry after the refusal has passed.
 func (s *Service) graceRetry(ctx context.Context, wsp ids.WorkspaceID, req core.TokenRequest, pr *proof, family, id string, e *graceEntry) (core.TokenResult, bool, error) {
 	res, successor := e.wait(ctx)
 	if res == nil || pr == nil {
 		return core.TokenResult{}, false, nil
 	}
 	ok := false
+	st := s.standing(ctx, wsp)
 	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		rt, err := q.GetRefreshToken(ctx, string(wsp), id)
 		if err != nil || rt.UsedAt == nil || s.now().Sub(*rt.UsedAt) > s.cfg.RefreshGrace {
@@ -115,15 +118,25 @@ func (s *Service) graceRetry(ctx context.Context, wsp ids.WorkspaceID, req core.
 		if err != nil || next.UsedAt != nil || next.FamilyID != family {
 			return nil
 		}
-		l, err := s.loadLineage(ctx, q, wsp, family)
-		// A disabled user's client gets its answer too: with only the old refresh token it would be taken for reuse once
-		// they are enabled. The tokens in it are refused until then.
-		if err != nil && !errors.Is(err, errUserDisabled) {
+		l, err := s.loadLineage(ctx, q, wsp, family, st)
+		refused := late(err)
+		if err != nil && refused == nil {
+			if kelso.CodeOf(err) == problem.Internal { // not read, which is no reuse
+				return err
+			}
 			return nil
 		}
 		leaf := l.leaf()
 		if leaf.DpopJkt == nil || pr.jkt != *leaf.DpopJkt || req.ClientID != deref(leaf.ClientID) || appClient(ctx, l) != nil {
 			return nil
+		}
+		// Where no app runs the workspace, a disabled user's client gets its answer too: with only the old refresh token it
+		// would be taken for reuse once they are enabled. The tokens in it are refused until then.
+		if refused != nil && (st.App != "" || refused.why.Code != problem.UserDisabled) {
+			if err := s.spendOAuth(pr); err != nil {
+				return err
+			}
+			return refused
 		}
 		// The rotation's tokens are of no use once the session was closed. A refusal, not reuse: the client did nothing wrong.
 		if err := s.checkRenewalSession(ctx, q, l); err != nil {
@@ -132,8 +145,11 @@ func (s *Service) graceRetry(ctx context.Context, wsp ids.WorkspaceID, req core.
 		ok = true
 		return s.appendAudit(ctx, q, wsp, "token.refresh_retried", map[string]any{"family": family, "refresh_token": id})
 	})
-	if err != nil || !ok {
-		return core.TokenResult{}, false, err
+	if err != nil {
+		return core.TokenResult{}, false, faultOAuth(st, err, false)
+	}
+	if !ok {
+		return core.TokenResult{}, false, nil
 	}
 	// A proof is good for one request: a replayed one is refused as a proof, without ending the family.
 	if err := s.spendOAuth(pr); err != nil {

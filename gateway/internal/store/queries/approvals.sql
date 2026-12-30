@@ -26,11 +26,11 @@ WHERE workspace_id = @workspace_id AND requester_leaf = @requester_leaf AND stat
 INSERT INTO approvals (workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id,
                        session_id, connection_id, op, tier, action, dh, rh, bind, bh, n, effects, critical, summary,
                        preview, context, input_enc, input_wdek, input_kref, rules, policy_version, approvers, quorum,
-                       status, created_at, expires_at)
+                       status, created_at, expires_at, managed_epoch, managed_narrowings)
 VALUES (@workspace_id, @id, @call_id, @requester_leaf, @requester_root, @chain, @chain_hash, @family_id,
         sqlc.narg(session_id), NULLIF(@connection_id::text, ''), @op, @tier, @action, @dh, sqlc.narg(rh), @bind, @bh, @n, @effects,
         @critical, @summary, @preview, @context, @input_enc, @input_wdek, @input_kref, @rules, @policy_version,
-        @approvers, @quorum, 'pending', @now, @expires_at)
+        @approvers, @quorum, 'pending', @now, @expires_at, @managed_epoch, @managed_narrowings)
 RETURNING *;
 
 -- name: ApprovalGet :many

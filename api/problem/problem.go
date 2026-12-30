@@ -146,7 +146,7 @@ const (
 	// NotImplemented is a route this gateway doesn't implement. It is stable: a client shows the feature as not
 	// available yet.
 	NotImplemented Code = "not_implemented" // 501: this gateway doesn't offer the route yet
-	// Managed workspaces (37 Refusals; not built yet): why a managing app was refused, the same at the token endpoint and
+	// Managed workspaces (37 Refusals): why a managing app was refused, the same at the token endpoint and
 	// on every request. Only WorkspaceDeleted and UserUnknown end an access.
 	AssertionInvalid   Code = "assertion_invalid"    // 400, token endpoint only: the user assertion is wrong, expired or used; detail names the claim
 	AppStopped         Code = "app_stopped"          // 403: the operator stopped the app
@@ -307,8 +307,11 @@ func Codes() []Code {
 // CanPass says whether a request refused with c may succeed later as it is, nil for a code that doesn't say.
 func CanPass(c Code) *bool {
 	switch c {
-	case UserDisabled:
+	case UserDisabled, AppStopped, WorkspaceCreating, WorkspaceSuspended, CeilingDenied, AppLimitReached, CheckUnavailable:
 		can := true
+		return &can
+	case WorkspaceDeleted, UserUnknown:
+		can := false
 		return &can
 	}
 	return nil

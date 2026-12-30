@@ -136,6 +136,15 @@ func TestManagedRefusalSchema(t *testing.T) {
 	if n < 10 {
 		t.Fatalf("read %d refusals", n)
 	}
+	// A problem says null where no time is known (13 Errors); an OAuth error leaves the member out.
+	stopped := map[string]any{"code": "app_stopped", "can_pass": true, "retry_after": json.RawMessage("null")}
+	problem := but(but(but(stopped, "type", "https://viakelso.com/errors/app_stopped"), "title", "Refused"), "status", 403)
+	if err := request(problem); err != nil {
+		t.Errorf("a problem without a time to retry: %v", err)
+	}
+	if request(but(problem, "retry_after", -1)) == nil || token(but(stopped, "error", "unauthorized_client")) == nil {
+		t.Error("a retry_after that isn't a time is accepted")
+	}
 	if err := token(map[string]any{"error": "use_dpop_nonce"}); err != nil {
 		t.Errorf("an error without a cause: %v", err)
 	}

@@ -165,10 +165,16 @@ func TestFamilylessRequester(t *testing.T) {
 		}
 		return a.ID
 	}
-	ok, revoked, disabled := fromUI("one"), fromUI("two"), fromUI("three")
+	ok, revoked, disabled, managed := fromUI("one"), fromUI("two"), fromUI("three"), fromUI("four")
 	if _, err := w.svc.Claim(w.ctx, w.wsp, ok); err != nil {
 		t.Fatalf("claim with a live session: %v", err)
 	}
+	// Without a token nothing asks whether the managing app may still act.
+	w.exec(fmt.Sprintf(`INSERT INTO workspace_manager (workspace_id, app_id) VALUES ('%s', 'app_board00000000000000000000')`, w.wsp))
+	_, err = w.svc.Claim(w.ctx, w.wsp, managed)
+	wantCode(t, err, problem.Unauthenticated)
+	w.sealedGone(managed)
+	w.exec(`DELETE FROM workspace_manager`)
 	w.sessions.EndUser(w.wsp, w.ownerID)
 	_, err = w.svc.Claim(w.ctx, w.wsp, revoked)
 	wantCode(t, err, problem.Unauthenticated)

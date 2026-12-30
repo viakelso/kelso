@@ -1,0 +1,24 @@
+-- Managed workspaces (37 The ceiling and the stop): what the live check asks this side.
+
+-- name: GetManagedStanding :one
+-- Everything the live check needs from this side, in one statement: app, stop and state are of one moment, and so is the
+-- sum of the stops. Always one row; app_id is empty when no app runs the workspace. act_kids are the act keys that work.
+SELECT kelso_history()::text AS history,
+       coalesce(w.app_id, '')::text AS app_id,
+       coalesce(a.status, '')::text AS app_status,
+       coalesce(w.state, '')::text AS state,
+       coalesce(w.suspended_by_app, false)::boolean AS suspended_by_app,
+       coalesce(w.suspended_by_operator, false)::boolean AS suspended_by_operator,
+       coalesce(w.deleted_by, '')::text AS deleted_by,
+       w.restorable_until,
+       (coalesce(a.stops, 0) + coalesce(w.stops, 0))::bigint AS epoch,
+       coalesce(a.narrowings, 0)::bigint AS narrowings,
+       ARRAY(SELECT k.kid FROM managing_app_keys k
+             WHERE k.app_id = w.app_id AND k.key_set = 'act' AND k.retired_at IS NULL ORDER BY k.kid)::text[] AS act_kids
+FROM (SELECT @workspace_id::text AS id) asked
+LEFT JOIN managed_workspaces w ON w.workspace_id = asked.id
+LEFT JOIN managing_apps a ON a.id = w.app_id;
+
+-- name: GetIdentityHistory :one
+-- The database's history by this side.
+SELECT kelso_history()::text AS history;
