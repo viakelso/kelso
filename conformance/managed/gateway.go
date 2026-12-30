@@ -56,7 +56,9 @@ var GatewayCases = []Case{
 	{"hourly limits", caseLimits}, {"a call and its outcome", caseCall}, {"events", caseEvents}, {"connecting", caseConnecting},
 	{"the link", caseLink}, {"a stranger's browser", caseStranger}, {"another person completes", caseOtherPerson},
 	{"the code's deadline", caseCodeDeadline}, {"a sign-in that fails", caseSignInFails}, {"reconnecting", caseReconnecting},
-	{"two sign-ins to one account", caseTwoSignIns}, {"catalog and watch kinds", caseCatalog},
+	{"two sign-ins to one account", caseTwoSignIns}, {"a newer sign-in", caseNewerSignIn},
+	{"two sign-ins while the broker is away", caseTwoSignInsWait}, {"disconnecting while a sign-in waits", caseDisconnectWhileWaiting},
+	{"catalog and watch kinds", caseCatalog},
 	{"broker away", caseBrokerAway}, {"a suspension ends open work", caseOpenWork}, {"retiring a key", caseRetire},
 	{"a restored backup", caseRestored},
 }
@@ -678,8 +680,7 @@ func caseTwoSignIns(r *run) {
 		return a.object("connection")["id"]
 	}
 	one := func(ws string, con any) {
-		k := r.is(r.manage(get, "/"+ws+"/connections", nil), http.StatusOK).items()
-		r.check(len(k) == 1 && k[0]["id"] == con, "%d connections to one account, want the first", len(k))
+		r.check(r.oneActive(ws) == con, "the one connection isn't the first")
 	}
 
 	ws := r.workspace()
@@ -699,14 +700,10 @@ func caseTwoSignIns(r *run) {
 
 	// The older one is still at the service when the newer one is connected.
 	ws = r.workspace()
-	slow, b := r.session(ws, "u1"), r.browser()
-	b.open(slow.text("url"))
-	b.press("start")
+	slow, b := r.atService(ws)
 	con = r.connected(ws, "u1", octocat)
-	r.order(Order{Do: NextSignIn, SignIn: &octocat})
-	b.open(b.at.String())
-	r.check(!b.returned().Has("code"), "a sign-in that was superseded brings a code")
-	r.ended(r.read(ws, slow.text("id")), "cancelled", "superseded")
+	r.check(!b.signInLate(octocat).Has("code"), "a sign-in that was superseded brings a code")
+	r.ended(r.read(ws, slow), "cancelled", "superseded")
 	one(ws, con)
 
 	ws = r.workspace()
@@ -715,6 +712,103 @@ func caseTwoSignIns(r *run) {
 	con = completed(r.complete(ws, first, back1.Get("code"), "u1"), false)
 	r.ended(r.is(r.complete(ws, second, back2.Get("code"), "u2"), http.StatusOK), "failed", "already_connected")
 	one(ws, con)
+}
+
+// oneActive returns the only connection of a workspace that isn't disconnected.
+func (r *run) oneActive(ws string) (con any) {
+	n := 0
+	for _, k := range r.is(r.manage(get, "/"+ws+"/connections", nil), http.StatusOK).items() {
+		if k["state"] == "active" {
+			con = k["id"]
+			n++
+		}
+	}
+	r.check(n == 1, "%d active connections to one account, want one", n)
+	return con
+}
+
+// A newer sign-in keeps an older, slower one out while it waits, and also after it has ended.
+func caseNewerSignIn(r *run) {
+	for _, ends := range []bool{false, true} {
+		ws := r.workspace()
+		con := r.connected(ws, "u1", octocat)
+		slow, b := r.atService(ws)
+		newer, back := r.browser().connect(ws, "u1", octocat)
+		if ends {
+			r.ended(r.is(r.manage(del, "/"+ws+"/connect-sessions/"+newer, nil), http.StatusOK), "cancelled", "by_app")
+		}
+		r.check(!b.signInLate(octocat).Has("code"), "a sign-in brings a code though a newer one was made")
+		r.ended(r.read(ws, slow), "cancelled", "superseded")
+		if !ends {
+			a := r.is(r.complete(ws, newer, back.Get("code"), "u1"), http.StatusOK)
+			r.ended(a, "completed", "")
+			r.check(a.object("connection")["id"] == con, "the newer sign-in made another connection")
+		}
+		r.check(r.oneActive(ws) == con, "the connection didn't keep its id")
+	}
+}
+
+// The account is compared when a credential goes live, not when the product's call is accepted.
+func caseTwoSignInsWait(r *run) {
+	ws := r.workspace()
+	first, back1 := r.browser().connect(ws, "u1", octocat)
+	second, back2 := r.browser().connect(ws, "u1", octocat)
+	r.operator(BrokerOff)
+	r.ended(r.is(r.complete(ws, first, back1.Get("code"), "u1"), http.StatusAccepted), "completing", "")
+	r.ended(r.is(r.complete(ws, second, back2.Get("code"), "u1"), http.StatusAccepted), "completing", "")
+	r.operator(BrokerOn)
+	a := r.read(ws, second)
+	r.ended(a, "completed", "")
+	con := r.oneActive(ws)
+	r.check(a.object("connection")["id"] == con, "the newer sign-in isn't in the connection")
+	// The order of the two is open. The older one may have made the connection, or come too late.
+	if a = r.read(ws, first); a.text("state") == "completed" {
+		r.check(a.object("connection")["id"] == con, "the older sign-in has another connection")
+	} else {
+		r.ended(a, "cancelled", "superseded")
+	}
+}
+
+// No open tab brings a disconnected account back, whether the broker is there or not. Signing in afterwards does.
+func caseDisconnectWhileWaiting(r *run) {
+	for _, away := range []bool{false, true} {
+		ws := r.workspace()
+		first, back1 := r.browser().connect(ws, "u1", octocat)
+		waiting, back2 := r.browser().connect(ws, "u1", octocat) // staged before the connection exists
+		con, _ := r.is(r.complete(ws, first, back1.Get("code"), "u1"), http.StatusOK).object("connection")["id"].(string)
+		named := r.session(ws, "u1", con)
+		open, b := r.atService(ws)
+		status := http.StatusOK
+		if away {
+			r.operator(BrokerOff)
+			status = http.StatusAccepted
+		}
+		r.is(r.manage(del, "/"+ws+"/connections/"+con, nil), status)
+		r.ended(r.read(ws, waiting), "cancelled", "access_ended")
+		r.ended(r.is(r.complete(ws, waiting, back2.Get("code"), "u1"), http.StatusOK), "cancelled", "access_ended")
+		r.ended(r.read(ws, named.text("id")), "cancelled", "access_ended")
+		if away {
+			r.operator(BrokerOn)
+		}
+		for _, k := range r.is(r.manage(get, "/"+ws+"/connections", nil), http.StatusOK).items() {
+			r.check(k["state"] != "active", "a disconnected account is back")
+		}
+		a := r.is(r.complete(ws, open, b.signInLate(octocat).Get("code"), "u1"), http.StatusOK)
+		r.ended(a, "completed", "")
+		r.check(a.body["reconnected"] == false && a.object("connection")["id"] != con, "a new sign-in revived the old connection")
+
+		// A repeated order is about the old connection only.
+		id, _ := r.browser().connect(ws, "u1", octocat)
+		r.is(r.manage(del, "/"+ws+"/connections/"+con, nil), http.StatusOK)
+		r.ended(r.read(ws, id), "awaiting_completion", "")
+	}
+
+	// A sign-in for a named connection, signed in when the connection goes.
+	ws := r.workspace()
+	con := r.connected(ws, "u1", octocat)
+	id, back := r.browser().connect(ws, "u1", octocat, con)
+	r.is(r.manage(del, "/"+ws+"/connections/"+con, nil), http.StatusOK)
+	r.ended(r.is(r.complete(ws, id, back.Get("code"), "u1"), http.StatusOK), "cancelled", "access_ended")
 }
 
 func caseCatalog(r *run) {

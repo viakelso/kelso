@@ -124,7 +124,8 @@ var Checks = []string{
 	"operator suspension", "operator deletion", "history", "new history", "tokens after a restore",
 	"link once", "link deadline", "cookie", "origin", "return address", "code hidden", "code", "code deadline", "other person",
 	"accepted user", "final state", "account hidden", "other account", "other user's account", "same account", "superseded",
-	"account at activation", "newer sign-in",
+	"account at activation", "account after a wait", "newer sign-in", "newer sign-in that waits", "newer sign-in that ended",
+	"disconnect ends sign-ins", "named connection",
 	"cancelled by suspension", "destroy order", "backup days", "outcome while suspended", "outcome of another", "idempotency",
 	"key of another request", "ack",
 }

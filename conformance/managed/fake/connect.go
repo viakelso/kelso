@@ -23,6 +23,7 @@ type session struct {
 	Target                                string // the connection the account belongs to already
 	Generation                            int    // counts the clicks: the newer sign-in to an account wins
 	Accepted                              bool
+	Waited                                bool // its activation waited for the broker
 	AcceptedUser                          string
 	Connection                            string
 	Reconnected                           bool
@@ -32,7 +33,7 @@ type connection struct {
 	ID, UserID, User, Connector string
 	State                       string // as ManagedConnection.state
 	Account, Label              string
-	Generation                  int // of the sign-in in use
+	Generation, Newest          int // of the sign-in in use, and the newest ever staged for it
 	Created, Destroyed          time.Time
 }
 
@@ -73,22 +74,31 @@ func (g *Gateway) tickSession(w *workspace, s *session, now time.Time) {
 // activate makes the staged account a connection, or gives an old one its new sign-in.
 func (g *Gateway) activate(w *workspace, s *session) {
 	c := w.connection(s.Target)
-	if g.has("account at activation") { // another session may have connected it since
+	if g.has("account at activation") && (g.has("account after a wait") || !s.Waited) { // another session may have connected it since
 		var phase, reason string
 		if c, phase, reason = g.holder(w, s, s.Account); phase != "" {
 			g.end(s, phase, reason)
 			return
 		}
 	}
-	if c != nil && c.State == "active" {
+	switch {
+	case c != nil && c.State == "active":
 		s.Connection, s.Reconnected, c.Generation = c.ID, true, s.Generation
-	} else {
+	case s.Wanted != "" && g.has("named connection"):
+		g.end(s, "cancelled", "access_ended")
+		return
+	default:
 		id := ""
 		if u := w.user(s.User); u != nil {
 			id = u.ID
 		}
 		n := &connection{ID: "con_" + managed.Random(26), UserID: id, User: s.User, Connector: s.Connector, State: "active",
-			Account: s.Account, Label: s.Label, Generation: s.Generation, Created: g.now()}
+			Account: s.Account, Label: s.Label, Generation: s.Generation, Newest: s.Generation, Created: g.now()}
+		for _, o := range w.Sessions { // what is staged for the account already counts as staged for the connection
+			if o.staged() && o.User == s.User && o.Connector == s.Connector && o.Account == s.Account {
+				n.Newest = max(n.Newest, o.Generation)
+			}
+		}
 		w.Connections = append(w.Connections, n)
 		s.Connection = n.ID
 	}
@@ -108,7 +118,8 @@ func (g *Gateway) holder(w *workspace, s *session, account string) (k *connectio
 			}
 		case k.State != "active":
 			return nil, "failed", "account_busy"
-		case k.Generation > s.Generation && g.has("newer sign-in"), w.newerStaged(s, k):
+		case k.Generation > s.Generation && g.has("newer sign-in"), w.newerStaged(s, k) && g.has("newer sign-in that waits"),
+			k.Newest > s.Generation && k.Generation < s.Generation && !w.newerStaged(s, k) && g.has("newer sign-in that ended"):
 			return nil, "cancelled", "superseded"
 		case g.has("same account"):
 			return k, "", ""
@@ -117,11 +128,30 @@ func (g *Gateway) holder(w *workspace, s *session, account string) (k *connectio
 	return nil, "", ""
 }
 
-// newerStaged says whether a newer sign-in waits to be activated in the connection.
+// staged says whether the session holds a credential that isn't in use yet.
+func (s *session) staged() bool { return s.Phase == "awaiting_completion" || s.Phase == "completing" }
+
+// newerStaged says whether a newer sign-in to the account of a connection waits to be activated.
 func (w *workspace) newerStaged(s *session, k *connection) bool {
 	return slices.ContainsFunc(w.Sessions, func(o *session) bool {
-		return o.Target == k.ID && o.Generation > s.Generation && (o.Phase == "awaiting_completion" || o.Phase == "completing")
+		return o.staged() && o.User == k.User && o.Connector == k.Connector && o.Account == k.Account && o.Generation > s.Generation
 	})
+}
+
+// endSignIns ends the open sessions that could bring a disconnected account back.
+func (g *Gateway) endSignIns(w *workspace, k *connection) {
+	for _, s := range w.Sessions {
+		if s.final() {
+			continue
+		}
+		if s.Wanted != "" {
+			if s.Wanted == k.ID && g.has("named connection") {
+				g.end(s, "cancelled", "access_ended")
+			}
+		} else if s.staged() && s.User == k.User && s.Connector == k.Connector && s.Account == k.Account && g.has("disconnect ends sign-ins") {
+			g.end(s, "cancelled", "access_ended")
+		}
+	}
 }
 
 func (w *workspace) connection(id string) *connection {
@@ -267,7 +297,7 @@ func (g *Gateway) complete(c *call) (int, any, *refusal) {
 			g.end(s, "failed", "other_person")
 			break
 		}
-		s.Phase = "completing"
+		s.Phase, s.Waited = "completing", g.offline
 		g.tickSession(c.w, s, g.now())
 	case user != s.User:
 		return 0, nil, refused
@@ -443,6 +473,9 @@ func (g *Gateway) callback(w http.ResponseWriter, r *http.Request) {
 // stage keeps the account until the product completes the session. It returns how the session ends when it can't.
 func (g *Gateway) stage(w *workspace, s *session, account, label string) (phase, reason string) {
 	if k := w.connection(s.Wanted); k != nil {
+		if k.State != "active" && g.has("named connection") {
+			return "cancelled", "access_ended"
+		}
 		if k.Account != account && g.has("other account") {
 			return "failed", "other_account"
 		}
@@ -453,11 +486,11 @@ func (g *Gateway) stage(w *workspace, s *session, account, label string) (phase,
 		return phase, reason
 	}
 	if k != nil {
-		s.Target = k.ID
+		s.Target, k.Newest = k.ID, max(k.Newest, s.Generation)
 	}
 	if s.Target != "" && g.has("superseded") {
 		for _, o := range w.Sessions {
-			if o != s && o.User == s.User && o.Connector == s.Connector && o.Account == account && (o.Phase == "awaiting_completion" || o.Phase == "completing") {
+			if o != s && o.User == s.User && o.Connector == s.Connector && o.Account == account && o.staged() {
 				g.end(o, "cancelled", "superseded")
 			}
 		}

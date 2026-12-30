@@ -431,6 +431,21 @@ func (b *browser) signIn(in SignIn) url.Values {
 	return b.returned()
 }
 
+// atService creates a session for u1 and clicks: the browser waits at the service.
+func (r *run) atService(ws string) (id string, b *browser) {
+	s, b := r.session(ws, "u1"), r.browser()
+	b.open(s.text("url"))
+	b.press("start") // no sign-in was prepared: the service asks
+	return s.text("id"), b
+}
+
+// signInLate goes on from atService.
+func (b *browser) signInLate(in SignIn) url.Values {
+	b.r.order(Order{Do: NextSignIn, SignIn: &in})
+	b.open(b.at.String())
+	return b.returned()
+}
+
 func (b *browser) returned() url.Values {
 	b.r.check(b.left != nil, "the browser doesn't return to the product: status %d", b.code)
 	base := *b.left

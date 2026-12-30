@@ -413,6 +413,9 @@ func (g *Gateway) disconnect(c *call) (int, any, *refusal) {
 		return 0, nil, bad
 	}
 	c.e.User = k.User
+	if k.State == "active" { // a repeated order leaves later sessions alone
+		g.endSignIns(c.w, k)
+	}
 	g.destroy(k)
 	g.tickDestruction(c.w, g.now())
 	if k.State != "destroyed" {
