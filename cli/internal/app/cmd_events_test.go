@@ -478,8 +478,11 @@ func TestAppCommands(t *testing.T) {
 	if r := h.run("apps", "revoke", app); r.code != 0 {
 		t.Fatalf("revoke: %d %s", r.code, r.err)
 	}
-	if got, _ := ev.Watch(w.Id); got.Status != "paused" {
-		t.Fatalf("the revoked app's watch is %s", got.Status)
+	if got, ok := ev.Watch(w.Id); ok { // it goes with the app's subscription
+		t.Fatalf("the revoked app's watch is still there, %s", got.Status)
+	}
+	if r := h.run("watches", "show", w.Id); r.code != 3 || r.errJSON(t)["code"] != "not_found" {
+		t.Fatalf("show the revoked app's watch: exit %d %s", r.code, r.err)
 	}
 	if r := h.run("apps", "revoke", app); r.code != 3 {
 		t.Fatalf("revoke again: exit %d", r.code)

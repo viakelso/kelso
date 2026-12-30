@@ -290,7 +290,8 @@ func TestConsentsAreTheUsers(t *testing.T) {
 }
 
 // TestRevocation: revoking the consent ends the app's families for that user at once (and the agents it minted),
-// pauses its watches and deletes its subscriptions (no queued event readable afterwards); another user's stay.
+// pauses its watches and deletes its subscriptions (no queued event readable afterwards); another user's stay. The fakes
+// here don't delete a subscription's watches with it; TestSubscriptionDeleteLeavesNoWatch in events covers that.
 func TestRevocation(t *testing.T) {
 	e := setup(t)
 	reg := registration(tokenstest.NewES256(), core.ScopeOpsRead, core.ScopeEventsRead, core.ScopeEventsWatch, core.ScopeAgentsMint)
@@ -712,7 +713,7 @@ func (f *failingSubscriptions) DeleteForChain(ctx context.Context, wsp core.Work
 }
 
 // TestDisableRetry: a disable whose cleanup fails has still ended the families; disabling again repeats the cleanup,
-// so the subscriptions go and the watches pause.
+// so the subscriptions go and the watches pause (with the fakes here, which leave them).
 func TestDisableRetry(t *testing.T) {
 	e := setup(t)
 	reg := registration(tokenstest.NewES256(), core.ScopeOpsRead, core.ScopeEventsRead, core.ScopeEventsWatch)

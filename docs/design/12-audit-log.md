@@ -379,7 +379,7 @@ releases shows (use `--since` the upgrade to compare only what later releases lo
   the store closed. The summary whose range spans it is `summary_mismatch` (one receipt more than its poll count;
   its hash is that of the others), the range's last receipt shows as `poll_unlogged`, and the broker's receipts
   stop there until it restarted;
-- a poll without pages that ended after its source's removal (a consent revoked, watches paused): `poll_unlogged`
+- a poll without pages that ended after its source's removal (a consent revoked, watches paused or deleted): `poll_unlogged`
   within a second of the source's last summary;
 - an execution whose caller went away while it ran (a client timeout as long as the service's): the gateway's write
   of its entry failed on the caller's ended context (logged as `audit append`), leaving its receipt

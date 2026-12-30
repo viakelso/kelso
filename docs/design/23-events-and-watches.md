@@ -91,6 +91,7 @@ A watch is created through the API (`POST /v1/watches`) by an app acting for a u
   login of the same owner reads the same subscriptions), narrowing it so it no longer carries `events:watch`,
   disabling the connection or removing the owner's membership pauses it, within one enforcement interval (15 s by
   default): these changes don't call the watch service; the gateway's per-workspace enforcement run finds them.
+  Where the subscription goes too (an app revoked or disabled, a user removed), its watches are deleted with it.
   Until then the source may poll and enqueue, but the queued events can only be read with a live token of the same
   owner. In team mode a watch on a personal connection can only belong to the connection's owner
   ([14](14-team-mode.md#shared-and-personal-connections)).

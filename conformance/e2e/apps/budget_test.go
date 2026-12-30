@@ -42,8 +42,8 @@ import (
 //   - Retry-After is honoured: a 429 with a Retry-After longer than any backoff the broker picks on its own holds the
 //     source's next poll back that long;
 //   - a revoked app's watches stop: once the user revokes the app, its jira source polls no more, while another
-//     app's jira source on the same connection keeps polling (a positive control), and the admin sees the revoked
-//     app's watch paused.
+//     app's jira source on the same connection keeps polling (a positive control), and the admin no longer sees the
+//     revoked app's watch.
 
 // request is one request a fake received, and when the fake received it.
 type request struct {
@@ -693,13 +693,8 @@ func TestPollBudgets(t *testing.T) {
 		}) bool {
 			return x.ID == w
 		})
-		switch {
-		case i < 0:
-			t.Logf("the revoked app's watch %s is gone from the admin's list", w)
-		case page.Items[i].Status == "active":
-			t.Errorf("the revoked app's watch %s is still active", w)
-		default:
-			t.Logf("the revoked app's watch %s is %s", w, page.Items[i].Status)
+		if i >= 0 {
+			t.Errorf("the revoked app's watch %s is still there, %s", w, page.Items[i].Status)
 		}
 	})
 }

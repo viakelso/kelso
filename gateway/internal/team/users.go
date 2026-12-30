@@ -69,7 +69,7 @@ type Config struct {
 	// TwoPerson holds the member changes the two-person rule covers (twoperson.go); optional.
 	TwoPerson Gate
 	// Watches and Subscriptions take a leaving member's watches and subscriptions; optional (without Watches the
-	// watch service's own loop pauses them within its interval).
+	// watch service's own loop pauses them within its interval). Deleting a subscription deletes its watches.
 	Watches       WatchEnforcer
 	Subscriptions SubscriptionDropper
 	// Origin is the web origin invite links point to (https://gateway.example, no trailing slash).

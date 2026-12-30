@@ -471,7 +471,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if g.rewrap, err = newRewrapRunner(st, km, alog, pins, true, clock, log); err != nil {
 		return err
 	}
-	// The app registry pauses an app's watches and deletes its subscriptions; the taint tracker and the queue ask it
+	// The app registry pauses an app's watches and deletes its subscriptions, and the watches with them; the taint tracker and the queue ask it
 	// whether an app is interactive. It needs the queue, and the watches are built late (they need the catalog and the
 	// runtime), so the tracker and the queue reach it, and it reaches the watches, through refs set below, before
 	// anything is served.

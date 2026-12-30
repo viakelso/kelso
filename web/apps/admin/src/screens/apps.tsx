@@ -1,7 +1,7 @@
 // Apps (ADR-0031 registered app clients; 22 Screens; 23 Taint). Two parts:
 //   - every user's connected apps: what each may do, on which connections and by which grant rules, each of which
 //     the user adds (a passkey) or takes away without a new consent (27), with revoke, which ends the app's
-//     tokens for the user, pauses its watches and deletes its subscriptions with their queued events;
+//     tokens for the user, deletes its watches and its subscriptions with their queued events;
 //   - the admin's registrations: register an app (always with a passkey step-up), change it (a step-up exactly when
 //     the change widens it, as the gateway decides: automated to interactive, a lower agent taint floor, more scopes,
 //     grants or redirect URIs, new keys, re-enabling), and disable it.

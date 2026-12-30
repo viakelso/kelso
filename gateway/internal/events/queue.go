@@ -139,7 +139,7 @@ type QueueConfig struct {
 	// Apps, optional: tells an interactive app from an automated one at creation (core.AppClient.Automation). Without
 	// it, or when the lookup fails, an app counts as automated (fails closed: its own session is the reader).
 	Apps core.AppRegistry
-	// Sources, optional: deleting a subscription releases the sources of the watches it pauses (a *Sources, which
+	// Sources, optional: deleting a subscription releases the sources of the watches it deletes (a *Sources, which
 	// also syncs them with the brokers after the commit). Without it the sources stay held until their next release.
 	Sources core.SourceManager
 	// Approvals, optional: at delivery, whether an app reader still sees an approval whose event reached its
