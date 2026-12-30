@@ -329,7 +329,9 @@ func TestOneDisablingHasOneEntry(t *testing.T) {
 		p := w.proposed()
 		w.learn("one")
 		w.outcome("refused", p)
-		<-done
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
 		w.outcome("applied", w.proposedDisabling())
 		take(t, w.sink.disabled, "con_a")
 	})
