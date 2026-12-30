@@ -136,6 +136,8 @@ func (w *world) start(opts ...func(*tunnelhub.Config)) {
 		Certificates: own.TLS.Certificates}
 	w.hub.VerifyClients(w.srv.TLS)
 	w.srv.StartTLS()
+	// The first Clone writes to the client's TLS config, which tests read from several goroutines.
+	_ = w.srv.Client().Transport.(*http.Transport).Clone()
 	w.t.Cleanup(w.srv.Close)
 	w.t.Cleanup(w.srv.CloseClientConnections) // runs first: open tunnel streams don't hold Close
 }
