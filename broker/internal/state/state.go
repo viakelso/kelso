@@ -366,7 +366,7 @@ func grantRefusal(err error) string {
 	case brokerlocal.CodeAppSecretLocalOnly:
 		return grant.RefusalLocalOnly
 	case grant.RefusalChangeRequired, grant.RefusalStoreUnavailable, grant.RefusalConnectionUnknown,
-		grant.RefusalRequestMismatch, grant.RefusalCredentialMoved:
+		grant.RefusalRequestMismatch, grant.RefusalCredentialMoved, grant.RefusalGenerationRetired, grant.RefusalLocalOnly:
 		return Code(err)
 	}
 	return grant.RefusalStoreUnavailable

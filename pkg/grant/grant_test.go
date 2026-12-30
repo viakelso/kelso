@@ -211,6 +211,21 @@ func TestValidate(t *testing.T) {
 		"credential oauth.begin without slot": {func(g *Grant) {
 			g.Act = Action{K: ActionCredential, Op: "oauth.begin"}
 		}, false},
+		"credential destroy": {func(g *Grant) {
+			g.Act = Action{K: ActionCredential, Op: "destroy", Slot: "default", Gen: 7}
+		}, true},
+		"credential destroy without a generation": {func(g *Grant) {
+			g.Act = Action{K: ActionCredential, Op: "destroy", Slot: "default"}
+		}, false},
+		"credential destroy without slot": {func(g *Grant) {
+			g.Act = Action{K: ActionCredential, Op: "destroy", Gen: 7}
+		}, false},
+		"credential check with a generation": {func(g *Grant) {
+			g.Act = Action{K: ActionCredential, Op: "check", Gen: 7}
+		}, false},
+		"stream with a generation": {func(g *Grant) {
+			g.Act = Action{K: ActionStream, Op: "start", Kind: "socket", Gen: 7}
+		}, false},
 		"credential delete":     {func(g *Grant) { g.Act = Action{K: ActionCredential, Op: "delete"} }, true},
 		"credential unknown op": {func(g *Grant) { g.Act = Action{K: ActionCredential, Op: "export"} }, false},
 		"stream":                {func(g *Grant) { g.Act = Action{K: ActionStream, Op: "start", Kind: "gmail.watch"} }, true},

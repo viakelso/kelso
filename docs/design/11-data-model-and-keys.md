@@ -244,6 +244,10 @@ type KeyWrapper interface {
 }
 ```
 
+A [broker pool](37-managed-workspaces.md#destroying-a-credential) needs one thing more of its store's backend: to destroy
+the older versions of one key at once (`keywrap.VersionDestroyer`). `localfile` can. A KMS that only schedules a deletion
+can't, so a pool's store doesn't open with it.
+
 - Unwrapped DEKs, and unwrapped workspace keys, are cached per workspace in memory for ≤ 5 min (fewer KMS calls);
   every call still reads the key's record, so a disabled or destroyed key stops at once. The cache is zeroed on
   eviction as far as Go allows; the [threat model](04-threat-model.md) does not rely on zeroing.
@@ -261,7 +265,7 @@ type KeyWrapper interface {
 | Token-signing key | 90 days, 1-hour overlap | the gateway rotates on schedule; `kelso-gateway keys rotate-signing --purpose token-sign` on demand; the new key is active at once and JWKS publishes both while the old one overlaps (tokens live ≤ 15 min) | `--revoke-previous`: old tokens stop verifying within 30 s; clients refresh |
 | Grant-signing key | 30 days, 7-day overlap | as above (`--purpose grant-sign`); the keyset carrying the new key is signed by the previous key while it overlaps, so brokers follow on the first unknown `kid` ([06](06-broker-protocol-and-grants.md#gateway-keys)) | brokers offline > overlap re-pin locally; after `--revoke-previous` every broker does |
 | Audit-log key | yearly | the log's origin line stays; `--purpose log-sign` stages the new key, the next checkpoint is signed by both keys and activates it; witnesses update | verifiers learn the new key from the dual-signed checkpoint; the old key's pinned window closes there |
-| Broker store KEK | planned | re-wrapped locally on the broker host | — |
+| Broker store KEK | planned; in a [broker pool](37-managed-workspaces.md#destroying-a-credential)'s store, whenever a credential is destroyed, replaced or deleted | re-wrapped locally on the broker host; the pool's store then destroys the old version | — |
 | Broker identity key | planned | the old key signs the new one; until then, join a new broker ([03](03-deployment-and-topology.md#rotation-and-lifecycle)) | — |
 
 ## Deletion and crypto-shredding

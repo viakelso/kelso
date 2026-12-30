@@ -90,6 +90,7 @@ type Manager struct {
 type pendingAuth struct {
 	con, slot, source string
 	rec               brokerlocal.ConnectionRecord // as Begin read it: the sign-in is for this destination only
+	generation        uint64                       // in a broker pool's store (state.NewGeneration), else 0
 	verifier          string
 	scopes            []string
 	expires           time.Time
@@ -159,6 +160,7 @@ type Begun struct {
 	State        string
 	ClientID     string
 	Scopes       []string
+	Generation   uint64 // the sign-in's number in a broker pool's store, else 0
 }
 
 func refusal(code, reason string) error { return &grant.Error{Code: code, Reason: reason} }
@@ -261,11 +263,15 @@ func (m *Manager) Begin(ctx context.Context, con, slot string, scopes []string, 
 		q.Set(k, v)
 	}
 	au.RawQuery = q.Encode()
+	gen, err := m.c.State.NewGeneration()
+	if err != nil {
+		return Begun{}, refusal(grantCode(err), "")
+	}
 	if err := m.addPending(st, pendingAuth{con: con, slot: slot, source: source, verifier: verifier, scopes: scopes,
-		variant: variant, redirect: redirect, rec: rec}, nil); err != nil {
+		variant: variant, redirect: redirect, rec: rec, generation: gen}, nil); err != nil {
 		return Begun{}, err
 	}
-	return Begun{AuthorizeURL: au.String(), State: st, ClientID: clientID, Scopes: scopes}, nil
+	return Begun{AuthorizeURL: au.String(), State: st, ClientID: clientID, Scopes: scopes, Generation: gen}, nil
 }
 
 // addPending keeps an authorization for its callback, until StateTTL, within MaxPending and MaxPendingPerConnection.
@@ -394,6 +400,12 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 		}
 		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "code")
 	}
+	if err := m.c.State.SignInOpen(con, slot, p.generation); err != nil {
+		if p.client != nil {
+			clear(p.client.Secret)
+		}
+		return state.Committed{}, refusal(grantCode(err), "")
+	}
 	if p.client != nil {
 		// RFC 9207: the answer names the authorization server it came from; one that isn't the server this sign-in
 		// discovered (a mix-up) is refused before the code goes anywhere.
@@ -452,7 +464,8 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 		scopes = p.scopes
 	}
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
-		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source, Destination: m.c.State.Destination(p.rec)})
+		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source, Destination: m.c.State.Destination(p.rec),
+		Generation: p.generation})
 	if err != nil {
 		return state.Committed{}, refusal(grantCode(err), "")
 	}
@@ -506,7 +519,7 @@ func grantCode(err error) string {
 	case brokerlocal.CodeAppSecretLocalOnly:
 		return grant.RefusalLocalOnly
 	case grant.RefusalConnectionUnknown, grant.RefusalStoreUnavailable, grant.RefusalChangeRequired,
-		grant.RefusalRequestMismatch, grant.RefusalCredentialMoved:
+		grant.RefusalRequestMismatch, grant.RefusalCredentialMoved, grant.RefusalGenerationRetired:
 		return c
 	}
 	return grant.RefusalStoreUnavailable
@@ -578,7 +591,7 @@ func (m *Manager) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1
 			return nil, err
 		}
 		return &brokerv1.CredentialResult{AuthorizeUrl: b.AuthorizeURL, State: b.State, ClientId: b.ClientID,
-			Scopes: b.Scopes}, nil
+			Scopes: b.Scopes, Generation: b.Generation}, nil
 	case state.OpOAuthComplete:
 		c, err := m.Complete(ctx, g.Con, a.GetSlot(), a.GetOauthState(), a.GetOauthCode(), a.GetOauthIss())
 		if err != nil {
@@ -586,7 +599,7 @@ func (m *Manager) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1
 		}
 		r := &brokerv1.CredentialResult{AccountId: c.Account.ID, AccountLabel: c.Account.Label, AccountKind: c.Account.Kind,
 			AccountContext: c.Account.Context, AccountAdmin: c.Account.Admin, Scopes: c.Scopes,
-			ClientId: c.ClientID}
+			ClientId: c.ClientID, Generation: c.Generation}
 		if !c.Expires.IsZero() {
 			r.ExpiresAtUnix = c.Expires.Unix()
 		}

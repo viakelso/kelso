@@ -218,7 +218,8 @@ func (s *State) signInMoved(tx *store.Tx, prev, next brokerlocal.ConnectionRecor
 // LocalUpgradeConnection moves a connection to another major of its connector (`connection upgrade`), re-deriving
 // fence and slots. Credentials and the account pin stay; account moves the pin ("" removes it) and is needed when the
 // new major puts the account on another instance (accountStays).
-func (s *State) LocalUpgradeConnection(_ context.Context, id string, major uint, account *string) (brokerlocal.ConnectionRecord, error) {
+func (s *State) LocalUpgradeConnection(ctx context.Context, id string, major uint, account *string) (brokerlocal.ConnectionRecord, error) {
+	defer s.destroyRetired(ctx) // after the unlock: the key backend may be slow
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var next brokerlocal.ConnectionRecord
@@ -270,7 +271,8 @@ func (s *State) LocalUpgradeConnection(_ context.Context, id string, major uint,
 
 // LocalDeleteConnection deletes a connection record, its credentials and its account index entry. Its id is never
 // reused. The gateway sees it disappear from the next StateReport.
-func (s *State) LocalDeleteConnection(_ context.Context, id string) error {
+func (s *State) LocalDeleteConnection(ctx context.Context, id string) error {
+	defer s.destroyRetired(ctx) // after the unlock: the key backend may be slow
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	err := s.update(func(tx *store.Tx) error {
@@ -354,7 +356,8 @@ func (s *State) LocalSetCredential(ctx context.Context, c Commit) (Committed, er
 }
 
 // LocalDeleteCredential destroys the secret in a slot (`credential delete`). The account pin stays.
-func (s *State) LocalDeleteCredential(_ context.Context, con, slot string) error {
+func (s *State) LocalDeleteCredential(ctx context.Context, con, slot string) error {
+	defer s.destroyRetired(ctx) // after the unlock: the key backend may be slow
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var existed bool

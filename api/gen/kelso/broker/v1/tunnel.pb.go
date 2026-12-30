@@ -1116,9 +1116,12 @@ type Hello struct {
 	// connections), 1 = xfer grants, ExecResult.stream, ExecTrailer, BodyCredit and receipt v3 as in this file.
 	// 2 = also upload steps: grants with xfer upload, request bodies streamed under BrokerFrame.upload_credit.
 	// A gateway honours 1 only while every live gateway instance of the deployment supports files (25 Receipt v3).
-	FileProtocol  uint32 `protobuf:"varint,11,opt,name=file_protocol,json=fileProtocol,proto3" json:"file_protocol,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	FileProtocol uint32 `protobuf:"varint,11,opt,name=file_protocol,json=fileProtocol,proto3" json:"file_protocol,omitempty"`
+	// 0 = the broker destroys no credential on the gateway's order, which is every broker that isn't a pool's. 1 = its
+	// stores number their sign-ins and take CredentialAction "destroy" (37 Destroying a credential).
+	DestroyProtocol uint32 `protobuf:"varint,12,opt,name=destroy_protocol,json=destroyProtocol,proto3" json:"destroy_protocol,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Hello) Reset() {
@@ -1224,6 +1227,13 @@ func (x *Hello) GetWatchProtocol() uint32 {
 func (x *Hello) GetFileProtocol() uint32 {
 	if x != nil {
 		return x.FileProtocol
+	}
+	return 0
+}
+
+func (x *Hello) GetDestroyProtocol() uint32 {
+	if x != nil {
+		return x.DestroyProtocol
 	}
 	return 0
 }
@@ -2576,7 +2586,7 @@ func (x *StreamControl) GetKind() string {
 // sealed secret travels in the ChangeProposal named by change_id, never here. The connection is the grant's con.
 type CredentialAction struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// "put" | "rotate" | "delete" | "disable" | "check" | "oauth.begin" | "oauth.complete".
+	// "put" | "rotate" | "delete" | "disable" | "check" | "oauth.begin" | "oauth.complete" | "destroy".
 	// delete is refused over the tunnel (local operator only); put/rotate into slot "app" is refused
 	// (app_secret_local_only). The gateway disables a connection with a NARROW ChangeProposal setting
 	// status "disabled" (recorded in the change log); a broker treats op "disable" the same way, but the gateway
@@ -2593,7 +2603,12 @@ type CredentialAction struct {
 	// oauth.complete: the authorization response's iss (RFC 9207), as the callback received it; empty if none. A
 	// sign-in whose authorization server the broker discovered (a vendor MCP server's) refuses a code whose iss names
 	// another issuer, and one without iss when that server says it always sends it.
-	OauthIss      string `protobuf:"bytes,8,opt,name=oauth_iss,json=oauthIss,proto3" json:"oauth_iss,omitempty"`
+	OauthIss string `protobuf:"bytes,8,opt,name=oauth_iss,json=oauthIss,proto3" json:"oauth_iss,omitempty"`
+	// destroy: every sign-in of the slot up to this number is retired for good, and the credential of one is destroyed;
+	// equals the grant's gen. OK means that it can no longer be read through the store and its key backend; it is no promise
+	// about a call that already runs, memory, old blocks and snapshots of the disk, or copies of keys (37). Any failure
+	// leaves it retired: order again, with a new grant. Refused local_only unless Hello.destroy_protocol is 1.
+	Generation    uint64 `protobuf:"varint,9,opt,name=generation,proto3" json:"generation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2684,6 +2699,13 @@ func (x *CredentialAction) GetOauthIss() string {
 	return ""
 }
 
+func (x *CredentialAction) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
 // CredentialResult carries metadata only. It deliberately has no field that could hold a secret: no token, no
 // refresh token, no client secret, no PKCE verifier. The canary test covers it.
 type CredentialResult struct {
@@ -2701,7 +2723,10 @@ type CredentialResult struct {
 	AccountContext string `protobuf:"bytes,9,opt,name=account_context,json=accountContext,proto3" json:"account_context,omitempty"`
 	// The probe found the account to be the service's administrator (a Mattermost system admin; manifest
 	// account.admin): the gateway shows a warning on the connection, nothing more.
-	AccountAdmin  bool `protobuf:"varint,10,opt,name=account_admin,json=accountAdmin,proto3" json:"account_admin,omitempty"`
+	AccountAdmin bool `protobuf:"varint,10,opt,name=account_admin,json=accountAdmin,proto3" json:"account_admin,omitempty"`
+	// With Hello.destroy_protocol 1, the sign-in's number: the one oauth.begin gave, the one now stored (oauth.complete,
+	// check), or the one destroyed up to. Otherwise 0.
+	Generation    uint64 `protobuf:"varint,11,opt,name=generation,proto3" json:"generation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2804,6 +2829,13 @@ func (x *CredentialResult) GetAccountAdmin() bool {
 		return x.AccountAdmin
 	}
 	return false
+}
+
+func (x *CredentialResult) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
 }
 
 type ExecResult struct {
@@ -4580,7 +4612,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x0eapprover_offer\x18\x0f \x01(\v2\x1e.kelso.broker.v1.ApproverOfferH\x00R\rapproverOffer\x12G\n" +
 	"\x0erecord_request\x18\x10 \x01(\v2\x1e.kelso.broker.v1.RecordRequestH\x00R\rrecordRequestB\a\n" +
 	"\x05frameJ\x04\b\t\x10\n" +
-	"J\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\x0eapproval_offerR\bpoll_nowR\x0ewebhook_verify\"\xa0\x03\n" +
+	"J\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\x0eapproval_offerR\bpoll_nowR\x0ewebhook_verify\"\xcb\x03\n" +
 	"\x05Hello\x12\x1b\n" +
 	"\tbroker_id\x18\x01 \x01(\tR\bbrokerId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12+\n" +
@@ -4594,7 +4626,8 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x0eboot_time_unix\x18\t \x01(\x03R\fbootTimeUnix\x12%\n" +
 	"\x0ewatch_protocol\x18\n" +
 	" \x01(\rR\rwatchProtocol\x12#\n" +
-	"\rfile_protocol\x18\v \x01(\rR\ffileProtocol\"O\n" +
+	"\rfile_protocol\x18\v \x01(\rR\ffileProtocol\x12)\n" +
+	"\x10destroy_protocol\x18\f \x01(\rR\x0fdestroyProtocol\"O\n" +
 	"\vManifestRef\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x16\n" +
@@ -4690,7 +4723,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x06egress\x18\x05 \x01(\tR\x06egress\"3\n" +
 	"\rStreamControl\x12\x0e\n" +
 	"\x02op\x18\x01 \x01(\tR\x02op\x12\x12\n" +
-	"\x04kind\x18\x02 \x01(\tR\x04kind\"\xe2\x01\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\"\x82\x02\n" +
 	"\x10CredentialAction\x12\x0e\n" +
 	"\x02op\x18\x01 \x01(\tR\x02op\x12\x12\n" +
 	"\x04slot\x18\x02 \x01(\tR\x04slot\x12\x1b\n" +
@@ -4701,7 +4734,10 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"oauth_code\x18\x05 \x01(\tR\toauthCode\x12\x16\n" +
 	"\x06scopes\x18\x06 \x03(\tR\x06scopes\x12\x18\n" +
 	"\avariant\x18\a \x01(\tR\avariant\x12\x1b\n" +
-	"\toauth_iss\x18\b \x01(\tR\boauthIss\"\xdf\x02\n" +
+	"\toauth_iss\x18\b \x01(\tR\boauthIss\x12\x1e\n" +
+	"\n" +
+	"generation\x18\t \x01(\x04R\n" +
+	"generation\"\xff\x02\n" +
 	"\x10CredentialResult\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12#\n" +
@@ -4714,7 +4750,10 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\faccount_kind\x18\b \x01(\tR\vaccountKind\x12'\n" +
 	"\x0faccount_context\x18\t \x01(\tR\x0eaccountContext\x12#\n" +
 	"\raccount_admin\x18\n" +
-	" \x01(\bR\faccountAdmin\"\x91\x04\n" +
+	" \x01(\bR\faccountAdmin\x12\x1e\n" +
+	"\n" +
+	"generation\x18\v \x01(\x04R\n" +
+	"generation\"\x91\x04\n" +
 	"\n" +
 	"ExecResult\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12:\n" +

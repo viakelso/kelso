@@ -351,6 +351,7 @@ message Hello {
   string store_mode = 7;                    // "local" | "gateway-sealed"
   uint32 max_inflight = 8;
   int64 boot_time_unix = 9;
+  uint32 destroy_protocol = 12;             // 1: a pool's store, which takes "destroy"; 0: every other broker
 }
 
 message ExecRequest {
@@ -381,6 +382,7 @@ message CredentialAction {
   string oauth_state = 4;      // oauth.complete; SHA-256 of it equals the grant's sh
   string oauth_code = 5;       // oauth.complete
   repeated string scopes = 6;  // oauth.begin: requested scopes, within the manifest's list
+  uint64 generation = 9;       // destroy: equals the grant's gen
 }
 
 message CredentialResult {     // metadata only; the canary test covers it
@@ -393,6 +395,7 @@ message CredentialResult {     // metadata only; the canary test covers it
   string client_id = 7;
   string account_kind = 8;     // "person", "bot", or empty when the manifest doesn't say
   string account_context = 9;  // where the account is, display only (Slack: the workspace name)
+  uint64 generation = 11;      // only from a pool's store: the sign-in's number
 }
 
 message ExecResult {
@@ -458,10 +461,11 @@ mcp-action = {
 
 credential-action = {
   k: "credential",
-  op: "put" / "rotate" / "delete" / "disable" / "check" / "oauth.begin" / "oauth.complete",
-  ? slot: tstr,                  ; credential slot ("default", "app"); default "default"
+  op: "put" / "rotate" / "delete" / "disable" / "check" / "oauth.begin" / "oauth.complete" / "destroy",
+  ? slot: tstr,                  ; credential slot ("default", "app"); default "default"; required for destroy
   ? change: tstr,                ; change id of the ChangeProposal that carries the sealed blob (put/rotate)
-  ? sh: bstr .size 32            ; oauth.complete: SHA-256 of the state the code belongs to
+  ? sh: bstr .size 32,           ; oauth.complete: SHA-256 of the state the code belongs to
+  ? gen: uint .gt 0              ; destroy: every sign-in of the slot up to this number (only a pool's store)
 }
 
 stream-action = { k: "stream", op: "start" / "stop", kind: tstr }
@@ -625,7 +629,7 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 | `oauth.complete`, `check`, refresh | yes (a grant) | — |
 | Move the account pin, or pin an account already pinned to another connection | no | `connection set --account`, `connection add --allow-shared-account` |
 | `disable` a connection | yes (narrowing) | yes |
-| `credential.delete` (destroy the secret), delete a connection record | no; planned for managed workspaces in a broker pool ([below](#planned-managed-workspaces)) | `credential delete`, `connection delete` |
+| `credential.delete` (destroy the secret), delete a connection record | no, except `destroy` in a broker pool's store ([below](#planned-managed-workspaces)) | `credential delete`, `connection delete` |
 
 - **Narrowing** applies as soon as the gateway sends it. The worst a compromised gateway can do with narrowing is deny
   service, and both sides log it.
@@ -691,13 +695,22 @@ account up to the cap, which needs the user to complete a consent flow for an ac
 only for stores that a [broker pool](37-managed-workspaces.md#broker-pool) enrolled as managed. A gateway sends them
 only to a broker that says it supports them. Every other broker keeps the rules above.
 
+**Built at the broker:** generations, their durable retirement and `destroy`. A credential action `destroy` names the
+grant's connection, slot and generation, and is answered `OK` only when it is `destroyed`. A sign-in that is retired
+is refused with `generation_retired`, before its code is exchanged where that is known by then. If the key store
+fails, the answer is `store_unavailable`: the sign-in is retired already, and the order comes again with a new grant.
+An order for a connection or slot the pool's store doesn't know is carried out like any other (no
+`connection_unknown`), and the connection's status, ceiling and rate don't apply to it. A broker whose store isn't a
+pool's announces `destroy_protocol` 0 and refuses with `local_only`. No command opens a pool's store yet, and no
+gateway sends the order. The rest of the table is planned.
+
 | Addition | Rule at the broker |
 |---|---|
 | Stage, activate, drop, destroy | the transitions in [37 Staged credentials](37-managed-workspaces.md#staged-credentials), each one transaction and safe to repeat |
 | Generation | a number per sign-in that only grows within the store, unlike the store's version, which restarts after a delete |
 | Retired generations | kept durably; a delayed *stage* or *activate* never brings one back ([37](37-managed-workspaces.md#staged-credentials)) |
 | Opening a store | only after the gateway said what was destroyed ([37](37-managed-workspaces.md#after-a-restore)) |
-| `destroyed` | confirmed only when no kept key can open the credential ([37](37-managed-workspaces.md#destroying-a-credential)) |
+| `destroyed` | confirmed only when nobody can read the credential through the store and its key backend any more ([37](37-managed-workspaces.md#destroying-a-credential)) |
 | Account index | the key also holds the server, for a connector that takes one (as it does in every store today). A sign-in of the same user to an account that a connection holds goes to that connection instead of being refused, if no newer one was staged for it; another user's is refused ([37](37-managed-workspaces.md#two-sign-ins-to-one-account)) |
 | Account limit | kept for the account, not the connection, and applied at every execution ([37](37-managed-workspaces.md#the-account-keeps-its-limit)) |
 | Enrolment record | the workspace, its managing app and the allowed OAuth apps, written once by the pool |

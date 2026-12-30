@@ -217,7 +217,7 @@ func newEnv(t testing.TB, opts ...func(*state.Config)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{t: t, st: s, store: st, prober: p, sealing: sk, clock: clock, ms: ms}
+	return &env{t: t, st: s, store: cfg.Store, prober: p, sealing: sk, clock: clock, ms: ms}
 }
 
 // githubRecord is a CREATE proposal for a github connection with the derived fence and slots.

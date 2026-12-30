@@ -315,8 +315,14 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 	if err != nil {
 		return ck, refusedCode(5, grant.RefusalStoreUnavailable)
 	}
+	// A pool carries out a destruction also for a connection or slot it doesn't know, after a restore or a deletion on its
+	// host: the number must be retired all the same, and the gateway would wait for the confirmation for ever.
+	destroying := g.Act.K == grant.ActionCredential && g.Act.Op == ceiling.OpDestroy && e.c.State.Store().Managed()
 	if !ok {
-		return ck, refusedCode(5, grant.RefusalConnectionUnknown)
+		if !destroying {
+			return ck, refusedCode(5, grant.RefusalConnectionUnknown)
+		}
+		rec = brokerlocal.ConnectionRecord{ID: g.Con}
 	}
 	ck.rec = rec
 	ck.m, _ = e.c.State.Manifests().Get(rec.Connector, rec.Major)
@@ -346,7 +352,11 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 		return ck, r
 	}
 	hold := e.holdBudget(req, g)
-	release, lh, err := e.c.Limiter.AcquireWithin(rec.ID, rec.Ceiling.Rate, hold)
+	bucket, rate := rec.ID, rec.Ceiling.Rate
+	if destroying {
+		bucket, rate = ceiling.DestroyBucket(string(e.c.State.Store().KeySpace())), ceiling.DestroyRate
+	}
+	release, lh, err := e.c.Limiter.AcquireWithin(bucket, rate, hold)
 	if err != nil {
 		return ck, refusedHeld(6, err, hold)
 	}
@@ -548,7 +558,10 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 			return mismatch
 		}
 		slot := slotOf(c.GetSlot())
-		if !slices.Contains(ck.rec.Slots, slot) {
+		if c.GetGeneration() != g.Act.Gen {
+			return mismatch
+		}
+		if !slices.Contains(ck.rec.Slots, slot) && (c.GetOp() != state.OpDestroy || !e.c.State.Store().Managed()) {
 			return mismatch
 		}
 		// The OAuth app's client secret is used by the broker only, for the code exchange and refresh, never as a
@@ -568,6 +581,10 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 		}
 		switch c.GetOp() {
 		case state.OpPut, state.OpRotate:
+			if e.c.State.Store().Managed() {
+				// Its sender knows no generation, so one that arrives after a destruction would look like a new sign-in.
+				return refusedCode(7, grant.RefusalLocalOnly)
+			}
 			if c.GetChangeId() == "" || c.GetChangeId() != g.Act.Change || !e.c.State.PendingChange(c.GetChangeId(), g.Con, slot) {
 				return refusedCode(7, grant.RefusalChangeRequired)
 			}
@@ -577,6 +594,11 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 				return refusedCode(7, grant.RefusalStateMismatch)
 			}
 		case state.OpCheck, state.OpOAuthBegin:
+		case state.OpDestroy:
+			// Only a pool's store: nobody but its owner destroys a credential of a broker people run themselves.
+			if !e.c.State.Store().Managed() {
+				return refusedCode(7, grant.RefusalLocalOnly)
+			}
 		default: // delete, disable: local operator only (06 Who can change it)
 			return refusedCode(7, grant.RefusalLocalOnly)
 		}

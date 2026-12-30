@@ -161,6 +161,12 @@ func validateCeiling(field string, c Ceiling) error {
 	return validateFiles(field, c)
 }
 
+// ValidConnectionID reports whether s has the form of a connection id.
+func ValidConnectionID(s string) bool { return validID(s, "con_") }
+
+// ValidSlot reports whether s has the form of a slot name.
+func ValidSlot(s string) bool { return validName(s) }
+
 // ValidateRecord checks a connection record's shape (06 Object formats): version, ids, the fence, slots, scope
 // with its owner (a personal connection has a "usr_" owner, a shared one none), status and ceiling. It does not
 // check the fence against a manifest; the broker derives the fence itself.

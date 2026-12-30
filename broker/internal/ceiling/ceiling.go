@@ -25,6 +25,17 @@ const (
 // OpOAuthComplete is the credential op a locally begun flow completes with.
 const OpOAuthComplete = "oauth.complete"
 
+// OpDestroy destroys a credential in a broker pool's store (37 Destroying a credential).
+const OpDestroy = "destroy"
+
+// DestroyBucket is the Limiter's name for all destructions of one store, by the name of its keys (store.KeySpace), and
+// DestroyRate their rate. Stores that share a Limiter don't use up each other's. A connection's own rate may be 0 or used
+// up by a slow call, and must not keep its credential from being destroyed. No connection id has this form.
+func DestroyBucket(keySpace string) string { return "\x00destroy\x00" + keySpace }
+
+// DestroyRate lets a whole workspace be destroyed quickly, and bounds a flood of orders: each makes a new store key.
+var DestroyRate = brokerlocal.Rate{RPS: 10, Burst: 50, Concurrency: 4}
+
 func denied(reason string) error {
 	return &grant.Error{Code: grant.RefusalCeilingDenied, Reason: reason}
 }
@@ -60,10 +71,14 @@ func tierAllows(tier, kind string) bool {
 //   - mail: the op id must be covered by an ops pattern, and a read connection runs reads only; the owner's held
 //     mail verbs (mailwire.OwnerOp) are not bound by either.
 //   - credential and stream actions have no op or tier; the status and root checks apply.
+//   - destroying a credential is bound by nothing here: it only takes access away, and the connection is disabled first.
 //
 // The grant's class is not trusted here for writes: step 8 checks it is not weaker than the manifest's class.
 func Check(rec brokerlocal.ConnectionRecord, g grant.Grant, localFlow bool) error {
 	c := rec.Ceiling
+	if g.Act.K == grant.ActionCredential && g.Act.Op == OpDestroy {
+		return nil
+	}
 	if rec.Status != brokerlocal.StatusActive {
 		return denied("connection disabled")
 	}

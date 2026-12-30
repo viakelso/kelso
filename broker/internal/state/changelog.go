@@ -95,10 +95,12 @@ func (s *State) logChange(tx *store.Tx, e brokerlocal.ChangeLogEntry) error {
 func (s *State) update(fn func(*store.Tx) error) error {
 	err := s.st.Update(fn)
 	if err == nil {
-		_ = s.chain.Maintain(context.Background()) // retried after the next change
+		s.maintain()
 	}
 	return err
 }
+
+func (s *State) maintain() { _ = s.chain.Maintain(context.Background()) } // retried after the next change
 
 // logRefused appends a refused change unless it repeats a recent refusal or the refusal budget is spent.
 func (s *State) logRefused(e brokerlocal.ChangeLogEntry, digest func(*store.Tx) []byte) {

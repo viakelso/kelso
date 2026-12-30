@@ -99,9 +99,18 @@ func TestCredentialRoundTripAndAADBinding(t *testing.T) {
 }
 
 func TestTamperedCredentialDoesNotOpen(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) { s, _ := open(t); tamper(t, s, 0) })
+	t.Run("managed", func(t *testing.T) {
+		s, _, _ := managed(t)
+		generation(t, s) // the first flips to 0, which isn't a row's number in any case
+		tamper(t, s, generation(t, s))
+	})
+}
+
+func tamper(t *testing.T, s *store.Store, gen uint64) {
+	t.Helper()
 	ctx := context.Background()
-	s, _ := open(t)
-	if _, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "default", Kind: store.KindToken,
+	if _, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "default", Kind: store.KindToken, Generation: gen,
 		Secret: store.NewSecret([]byte(canary.New("tamper"))), ExpiresAt: time.Unix(1900000000, 0), Scopes: []string{"repo"},
 		Servers: []string{"https://api.github.com"}}, 0); err != nil {
 		t.Fatal(err)
@@ -123,9 +132,17 @@ func TestTamperedCredentialDoesNotOpen(t *testing.T) {
 		// reference or an AAD field must fail.
 		c, err := s.Credential(ctx, con1, "default")
 		if err == nil && (!bytes.Equal(c.SecretUnsent(), want.SecretUnsent()) || c.Version != want.Version || c.Kind != want.Kind ||
-			!c.ExpiresAt.Equal(want.ExpiresAt) || c.ClientID != want.ClientID || len(c.Scopes) != len(want.Scopes) || !slices.Equal(c.Servers, want.Servers)) {
+			c.Generation != want.Generation || !c.ExpiresAt.Equal(want.ExpiresAt) || c.ClientID != want.ClientID ||
+			len(c.Scopes) != len(want.Scopes) || !slices.Equal(c.Servers, want.Servers)) {
 			t.Fatalf("byte %d flipped and the credential opened with other content", i)
 		}
+		// An order to destroy goes by the row's number, so a credential with a changed one must not stay in use.
+		_ = s.View(func(tx *store.Tx) error {
+			if m, _, merr := tx.CredentialMeta(con1, "default"); err == nil && merr == nil && m.Generation != gen {
+				t.Fatalf("byte %d flipped and the credential opened under generation %d", i, m.Generation)
+			}
+			return nil
+		})
 	}
 }
 
