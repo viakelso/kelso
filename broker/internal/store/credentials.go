@@ -460,9 +460,13 @@ func (s *Store) SealAndPut(ctx context.Context, c Credential, expect uint32, fn 
 			return 0, err
 		}
 		if errors.Is(err, keywrap.ErrNotFound) && !recovered {
-			if s.replaceLostKey(ctx) == nil {
+			kerr := s.replaceLostKey(ctx)
+			if kerr == nil {
 				recovered = true // the new key can have the lost one's name, so the look below doesn't tell
 				continue
+			}
+			if errors.Is(kerr, ErrKeyUnknown) {
+				return 0, kerr
 			}
 		}
 		if now, kerr := s.storeKey(ctx); kerr != nil || now == before {

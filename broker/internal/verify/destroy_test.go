@@ -272,3 +272,19 @@ func TestDestroyWithoutReadableLimits(t *testing.T) {
 		t.Fatalf("%v %s", r.GetStatus(), r.GetRefusal())
 	}
 }
+
+// A pool also holds ordinary workspaces' stores. The gateway destroys nothing there, as with a broker people run themselves.
+func TestDestroyIsRefusedInAnOrdinaryWorkspace(t *testing.T) {
+	h := newHarnessWith(t, func(o *store.Options) {
+		o.Managed = true
+		o.Enrolment = &store.Enrolment{ID: "enr_1", Pool: "brk_pool", Broker: "brk_store", Ordinary: true, KeySpace: store.NewKeySpace()}
+		o.Create = true
+	})
+	n := h.generation(h.con)
+	if r := h.destroy(n); r.GetStatus() != brokerv1.ExecResult_REFUSED || r.GetRefusal() != grant.RefusalLocalOnly {
+		t.Errorf("%v %s, want %s", r.GetStatus(), r.GetRefusal(), grant.RefusalLocalOnly)
+	}
+	if n == 0 || h.generation(h.con) != n {
+		t.Error("the credential went")
+	}
+}

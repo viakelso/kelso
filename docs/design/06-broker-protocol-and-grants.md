@@ -706,8 +706,9 @@ is refused with `generation_retired`, before its code is exchanged where that is
 fails, the answer is `store_unavailable`: the sign-in is retired already, and the order comes again with a new grant.
 An order for a connection or slot the pool's store doesn't know is carried out like any other (no
 `connection_unknown`), and the connection's status, ceiling and rate don't apply to it. A broker whose store isn't a
-pool's announces `destroy_protocol` 0 and refuses with `local_only`. No command opens a pool's store yet, and no
-gateway sends the order. The account limit is built there too. It changes the [account
+pool's, or is an ordinary workspace's in a pool, announces `destroy_protocol` 0 and refuses with `local_only`. A store
+with an enrolment record can't be used before it [caught up](37-managed-workspaces.md#after-a-restore). No command opens
+a pool's store yet, and no gateway sends the order. The account limit is built there too. It changes the [account
 index](#account-pin-and-the-account-index) in a pool's store only: a connection without a credential doesn't hold its
 account any more, because the limit now does what holding it was for. The rest of the table is planned.
 

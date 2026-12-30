@@ -313,7 +313,7 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 	}
 	// A pool carries out a destruction also for a connection or slot it doesn't know, after a restore or a deletion on its
 	// host: the number must be retired all the same, and the gateway would wait for the confirmation for ever.
-	destroying := g.Act.K == grant.ActionCredential && g.Act.Op == ceiling.OpDestroy && e.c.State.Store().Managed()
+	destroying := g.Act.K == grant.ActionCredential && g.Act.Op == ceiling.OpDestroy && e.c.State.Store().TakesOrders()
 	record := e.c.State.Record
 	if destroying {
 		record = e.c.State.StoredRecord // it doesn't wait for the account's limits to be readable either
@@ -565,7 +565,7 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 		if c.GetGeneration() != g.Act.Gen {
 			return mismatch
 		}
-		if !slices.Contains(ck.rec.Slots, slot) && (c.GetOp() != state.OpDestroy || !e.c.State.Store().Managed()) {
+		if !slices.Contains(ck.rec.Slots, slot) && (c.GetOp() != state.OpDestroy || !e.c.State.Store().TakesOrders()) {
 			return mismatch
 		}
 		// The OAuth app's client secret is used by the broker only, for the code exchange and refresh, never as a
@@ -599,8 +599,8 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 			}
 		case state.OpCheck, state.OpOAuthBegin:
 		case state.OpDestroy:
-			// Only a pool's store: nobody but its owner destroys a credential of a broker people run themselves.
-			if !e.c.State.Store().Managed() {
+			// Only a managed workspace's store: nobody but its owner destroys a credential of a broker people run themselves.
+			if !e.c.State.Store().TakesOrders() {
 				return refusedCode(7, grant.RefusalLocalOnly)
 			}
 		default: // delete, disable: local operator only (06 Who can change it)

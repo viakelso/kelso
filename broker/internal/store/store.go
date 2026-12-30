@@ -18,9 +18,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -89,6 +91,12 @@ type Options struct {
 	// Managed opens a broker pool's store (destroy.go): a new file, or one made with it. It needs a KeyWrapper that is a
 	// keywrap.VersionDestroyer.
 	Managed bool
+	// Enrolment is what the pool's host fixed for this workspace. A store with one opens held: CatchUp makes it usable
+	// (held.go).
+	Enrolment *Enrolment
+	// Create makes the file of a new enrolment. Without it a missing or empty file is refused: a new one in the place of a
+	// lost one would take over its keys. It is refused for a store that has a key.
+	Create bool
 	// Now is the clock for timestamps (default time.Now).
 	Now func() time.Time
 }
@@ -105,6 +113,8 @@ type Store struct {
 	keyChange sync.Mutex // one ReplaceKey at a time
 	macKey    sync.Mutex // one macRef at a time
 	keySpace  string     // managed: the name of this store's own keys (destroy.go)
+	enrolment *Enrolment // managed: what the pool enrolled it as
+	held      atomic.Bool
 
 	hearMu sync.Mutex
 	hear   []func(con string)
@@ -120,8 +130,26 @@ func Open(ctx context.Context, o Options) (*Store, error) {
 	if _, ok := o.KeyWrapper.(keywrap.VersionDestroyer); o.Managed && !ok {
 		return nil, fmt.Errorf("store: a broker pool's key backend must destroy a key version at once: %w", keywrap.ErrUnsupported)
 	}
+	if o.Create && o.Enrolment == nil {
+		return nil, fmt.Errorf("%w: only an enrolment creates a store by request", ErrInvalid)
+	}
+	if o.Enrolment != nil {
+		if !o.Managed {
+			return nil, fmt.Errorf("%w: only a broker pool's store is enrolled", ErrInvalid)
+		}
+		if err := o.Enrolment.check(); err != nil {
+			return nil, err
+		}
+		e := *o.Enrolment
+		o.Enrolment = &e
+	}
 	if err := checkDir(filepath.Dir(o.Path)); err != nil {
 		return nil, err
+	}
+	if o.Enrolment != nil && !o.Create { // bbolt would make a file of either
+		if fi, err := os.Lstat(o.Path); errors.Is(err, os.ErrNotExist) || err == nil && fi.Size() == 0 {
+			return nil, ErrNoStore
+		}
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -137,16 +165,29 @@ func Open(ctx context.Context, o Options) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open state file: %w", err)
 	}
-	s := &Store{db: db, kw: o.KeyWrapper, workspace: o.Workspace, group: o.BrokerGroup, now: o.Now, managed: o.Managed}
-	if err := s.init(ctx); err != nil {
+	s := &Store{db: db, kw: o.KeyWrapper, workspace: o.Workspace, group: o.BrokerGroup, now: o.Now, managed: o.Managed,
+		enrolment: o.Enrolment}
+	s.held.Store(o.Enrolment != nil)
+	if err := s.init(ctx, o.Create); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *Store) init(ctx context.Context) error {
+func (s *Store) init(ctx context.Context, create bool) error {
 	err := s.db.Update(func(tx *bolt.Tx) error {
+		// Only a file without anything is new. One that merely lost something is damaged.
+		first, _ := tx.Cursor().First()
+		isNew := first == nil
+		if s.managed && !isNew {
+			if err := complete(tx); err != nil {
+				return err
+			}
+		}
+		if s.enrolment != nil && isNew && !create {
+			return ErrNoStore
+		}
 		for _, b := range [][]byte{bucketMeta, bucketRecords, bucketIDs, bucketSettings, bucketAccounts, bucketEarlier, bucketCreds, bucketLogs} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
@@ -156,16 +197,34 @@ func (s *Store) init(ctx context.Context) error {
 		want := []byte{FormatVersion}
 		if s.managed {
 			want[0] = FormatManaged
-			if meta.Get([]byte("format")) == nil {
-				if err := meta.Put(keyKeySpace, []byte(newKeySpace())); err != nil {
+			if isNew {
+				space := NewKeySpace()
+				if s.enrolment != nil {
+					space = s.enrolment.KeySpace
+				}
+				if err := meta.Put(keyKeySpace, []byte(space)); err != nil {
 					return err
 				}
+			}
+			if err := s.enrol(meta, isNew); err != nil {
+				return err
 			}
 			for _, b := range [][]byte{bucketGenerations, bucketLimits} {
 				if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 					return err
 				}
 			}
+			t := &Tx{tx: tx, s: s}
+			if isNew {
+				if err := t.start(); err != nil {
+					return err
+				}
+			}
+			if create && meta.Get(keyNew) == nil {
+				return fmt.Errorf("%w: the store exists already", ErrInvalid)
+			}
+		} else if meta.Get(keyKeySpace) != nil && meta.Get([]byte("format")) == nil {
+			return fmt.Errorf("%w: a broker pool's store without its format", ErrCorrupt)
 		}
 		switch got := meta.Get([]byte("format")); {
 		case got == nil:
@@ -267,13 +326,20 @@ func (s *Store) Close() error {
 }
 
 // Available reports whether the store can serve reads (06 Verification order step 5, store_unavailable).
-func (s *Store) Available() bool { return !s.closed.Load() }
+func (s *Store) Available() bool { return !s.closed.Load() && !s.held.Load() }
 
 // Workspace returns the broker's workspace id.
 func (s *Store) Workspace() string { return s.workspace }
 
 // View runs fn in a read-only transaction.
 func (s *Store) View(fn func(*Tx) error) error {
+	if s.held.Load() {
+		return ErrHeld
+	}
+	return s.view(fn)
+}
+
+func (s *Store) view(fn func(*Tx) error) error {
 	if s.closed.Load() {
 		return ErrClosed
 	}
@@ -282,20 +348,35 @@ func (s *Store) View(fn func(*Tx) error) error {
 
 // Update runs fn in a read-write transaction, committed only if fn returns nil.
 func (s *Store) Update(fn func(*Tx) error) error {
+	if s.held.Load() {
+		return ErrHeld
+	}
+	return s.update(fn)
+}
+
+func (s *Store) update(fn func(*Tx) error) error {
 	if s.closed.Load() {
 		return ErrClosed
 	}
 	var gone []string
 	if err := s.db.Update(func(tx *bolt.Tx) error {
 		t := &Tx{tx: tx, s: s}
+		if s.managed && !bytes.Equal(tx.Bucket(bucketMeta).Get(keySum), t.sum()) {
+			return s.holdIf(errChecksum) // or the new checksum would make the damage look right
+		}
 		if err := fn(t); err != nil {
 			return err
 		}
 		gone = t.gone
-		if !t.unpinned {
-			return nil
+		if t.unpinned {
+			if err := t.forgetEarlier(); err != nil { // only now: a pin that moves is gone for a moment
+				return err
+			}
 		}
-		return t.forgetEarlier() // only now: a pin that moves is gone for a moment
+		if t.unsummed {
+			return t.putSum()
+		}
+		return nil
 	}); err != nil {
 		return err
 	}

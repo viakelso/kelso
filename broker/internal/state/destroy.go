@@ -55,7 +55,7 @@ func (s *State) destroyRetired(ctx context.Context) {
 // and the connection stay. A connection or slot that the store doesn't know has nothing left to destroy; its number is
 // never given again.
 func (s *State) destroy(ctx context.Context, con, slot string, upTo uint64) error {
-	if !s.st.Managed() {
+	if !s.st.TakesOrders() {
 		return refuse(grant.RefusalLocalOnly, "")
 	}
 	if !brokerlocal.ValidConnectionID(con) || !brokerlocal.ValidSlot(slot) {

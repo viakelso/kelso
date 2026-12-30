@@ -11,6 +11,7 @@ import (
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/tunnel"
 	"viakelso.com/kelso/broker/internal/tunnel/tunneltest"
 	"viakelso.com/kelso/broker/internal/verify"
@@ -153,17 +154,24 @@ func TestHelloAnnouncesFileProtocol(t *testing.T) {
 }
 
 // The gateway orders a destruction only from a broker that says it can carry one out. A broker people run themselves must
-// never say so.
+// never say so, and neither must an ordinary workspace's store in a pool.
 func TestHelloAnnouncesDestruction(t *testing.T) {
-	for _, managed := range []bool{false, true} {
+	for name, tc := range map[string]struct {
+		edit func(*store.Options)
+		want uint32
+	}{
+		"a broker of its own": {nil, 0},
+		"a managed workspace": {func(o *store.Options) { o.Managed = true }, 1},
+		"an ordinary workspace in a pool": {func(o *store.Options) {
+			o.Managed = true
+			o.Enrolment = &store.Enrolment{ID: "enr_1", Pool: "brk_pool", Broker: "brk_store", Ordinary: true, KeySpace: store.NewKeySpace()}
+			o.Create = true
+		}, 0},
+	} {
 		gw := tunneltest.Start(t)
-		newBrokerStore(t, gw, managed)
-		want := uint32(0)
-		if managed {
-			want = 1
-		}
-		if got := gw.Session(t).Hello.GetDestroyProtocol(); got != want {
-			t.Errorf("managed %t: destroy_protocol %d, want %d", managed, got, want)
+		newBrokerStore(t, gw, tc.edit)
+		if got := gw.Session(t).Hello.GetDestroyProtocol(); got != tc.want {
+			t.Errorf("%s: destroy_protocol %d, want %d", name, got, tc.want)
 		}
 	}
 }

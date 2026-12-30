@@ -115,11 +115,11 @@ type brokerOpt func(*tunnel.Config)
 // newBroker joins and starts the tunnel client.
 func newBroker(t *testing.T, gw *tunneltest.Gateway, opts ...brokerOpt) *broker {
 	t.Helper()
-	return newBrokerStore(t, gw, false, opts...)
+	return newBrokerStore(t, gw, nil, opts...)
 }
 
-// newBrokerStore is newBroker with the store of a broker pool, if managed.
-func newBrokerStore(t *testing.T, gw *tunneltest.Gateway, managed bool, opts ...brokerOpt) *broker {
+// newBrokerStore lets a test change how the store is opened.
+func newBrokerStore(t *testing.T, gw *tunneltest.Gateway, edit func(*store.Options), opts ...brokerOpt) *broker {
 	t.Helper()
 	ctx := context.Background()
 	id, joined := join(t, gw)
@@ -132,12 +132,20 @@ func newBrokerStore(t *testing.T, gw *tunneltest.Gateway, managed bool, opts ...
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: kr,
-		Workspace: joined.Workspace, BrokerGroup: joined.Group, Managed: managed})
+	so := store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: kr, Workspace: joined.Workspace, BrokerGroup: joined.Group}
+	if edit != nil {
+		edit(&so)
+	}
+	st, err := store.Open(ctx, so)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	if so.Enrolment != nil {
+		if err := st.CatchUp(ctx, store.Standing{}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ms, err := state.EmbeddedManifests()
 	if err != nil {
 		t.Fatal(err)

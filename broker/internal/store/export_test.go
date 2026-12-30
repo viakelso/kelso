@@ -1,6 +1,13 @@
 package store
 
-import "viakelso.com/kelso/pkg/keywrap"
+import (
+	"context"
+
+	bolt "go.etcd.io/bbolt"
+
+	"viakelso.com/kelso/pkg/grant/dcbor"
+	"viakelso.com/kelso/pkg/keywrap"
+)
 
 // RawCredential returns the stored bytes of a credential row (tests only).
 func (t *Tx) RawCredential(con, slot string) []byte {
@@ -60,4 +67,47 @@ func (c *Chain) Size() int64 { return c.size.Load() }
 // PutRawLimit stores bytes in place of an account's limit (tests only).
 func PutRawLimit(tx *Tx, k AccountKeys, raw []byte) error {
 	return tx.tx.Bucket(bucketLimits).Put(k.Workspace[0], raw)
+}
+
+// Damage changes the file of a store behind its back (tests only). With agree the checksum is made to fit the change, so
+// that only the comparison of the values with each other can notice it.
+func (s *Store) Damage(agree bool, fn func(*bolt.Tx) error) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		if err := fn(tx); err != nil || !agree {
+			return err
+		}
+		return (&Tx{tx: tx, s: s}).putSum()
+	})
+}
+
+// KeyVersions returns the version of the store's key and the one that an open key change planned, 0 for none (tests only).
+func (s *Store) KeyVersions() (present, planned uint64) {
+	_ = s.view(func(t *Tx) error {
+		if ref, err := s.ownKey(string(t.tx.Bucket(bucketMeta).Get(keyStoreKey))); err == nil {
+			present = uint64(ref.Version)
+		}
+		p, _ := t.plan()
+		planned = p.Version
+		return nil
+	})
+	return present, planned
+}
+
+// PlanIsApart reports whether an open key change says that its version doesn't follow on the store's key (tests only).
+func (s *Store) PlanIsApart() (apart bool) {
+	_ = s.view(func(t *Tx) error { p, _ := t.plan(); apart = p.Apart; return nil })
+	return apart
+}
+
+// Opens reports whether the key backend still has the key that wrapped the credential in a raw row (tests only).
+func (s *Store) Opens(ctx context.Context, con, slot string, raw []byte) (bool, error) {
+	var r credRow
+	if err := dcbor.Unmarshal(raw, &r); err != nil {
+		return false, err
+	}
+	ref, err := s.ownKey(r.KRef)
+	if err != nil {
+		return false, err
+	}
+	return s.unwraps(ctx, keywrap.WrappedKey{Ref: ref, Ciphertext: r.WDEK}, s.aad(con, slot, r.Kind, r.Version))
 }

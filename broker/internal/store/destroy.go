@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -12,6 +13,7 @@ import (
 	"sync"
 
 	"viakelso.com/kelso/pkg/aead"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant/dcbor"
 	"viakelso.com/kelso/pkg/keywrap"
 )
@@ -46,15 +48,18 @@ var (
 	keyStoreKey  = []byte("store_key")  // the reference of the key every credential is wrapped with
 	keyGiven     = []byte("generation") // the newest number given or named by an order
 	keyRetired   = []byte("retired")    // counts retirements
+	keyReplaced  = []byte("replaced")   // the value of retired whose credentials the store key never wrapped
 	keyDestroyed = []byte("destroyed")  // the value of retired whose old keys are destroyed
+	keyNextKey   = []byte("next_key")   // the version a key change is about to make or made (keyPlan)
+	keyStrangers = []byte("strangers")  // digest of the orders without a row in the last CatchUp that had any
 )
 
 // keySpacePrefix begins the name of a pool store's keys. No workspace id begins like this.
 const keySpacePrefix = "store_"
 
-// newKeySpace names the keys of a new pool's store. A destruction destroys every other key under the name, so no two
+// NewKeySpace names the keys of a new pool's store. A destruction destroys every other key under the name, so no two
 // stores may share one: an ordinary store's keys are under its workspace, and each pool's store has its own random name.
-func newKeySpace() string {
+func NewKeySpace() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails (Go 1.24+)
 	return keySpacePrefix + hex.EncodeToString(b[:])
@@ -107,6 +112,7 @@ func (t *Tx) number(key []byte) uint64 {
 }
 
 func (t *Tx) putNumber(key []byte, n uint64) error {
+	t.unsummed = true
 	return t.tx.Bucket(bucketMeta).Put(key, binary.BigEndian.AppendUint64(nil, n))
 }
 
@@ -127,6 +133,7 @@ func (t *Tx) putSlotRow(r slotRow) error {
 	if err != nil {
 		return err
 	}
+	t.unsummed = true
 	return t.tx.Bucket(bucketGenerations).Put(credKey(r.Con, r.Slot), b)
 }
 
@@ -198,90 +205,237 @@ func (t *Tx) retire() (uint64, error) {
 
 // RetireUpTo retires every sign-in of the slot up to a number and deletes the credential of one. Nothing brings one
 // back. An order may name anything, so a name the store doesn't know leaves no row of its own: its number is never given
-// again, and that is enough for a connection without a record, because ids are never reused. The credential is destroyed once ReplaceKey has returned for the order number this returns, also when there was
-// nothing left to delete: after a restore a copy with a kept key may exist again.
+// again, and that is enough for a connection without a record, because ids are never reused. The credential is destroyed
+// once ReplaceKey has returned for the order number this returns.
+//
+// An order changes the key also when there is nothing to delete: a newer file, or a copy of it, may hold the credential
+// under the same key. Only one that an enrolled store recorded before asks for nothing but the end of an open change: the
+// key was or will be changed after that, and another change would take the key from a newer file. A store that isn't
+// enrolled has no CatchUp to destroy the keys that a restore brought back, so there it always changes the key.
 func (t *Tx) RetireUpTo(con, slot string, upTo uint64) (uint64, error) {
+	seen, err := t.retireUpTo(con, slot, upTo)
+	if err != nil {
+		return 0, err
+	}
+	if seen == orderRecorded && t.s.enrolment != nil {
+		return t.number(keyRetired), nil
+	}
+	return t.retire()
+}
+
+type orderSeen int
+
+const (
+	orderNew      orderSeen = iota // the key must change after it
+	orderRecorded                  // the slot's row had it already
+	orderStranger                  // the store keeps no row for it, so it can't tell
+)
+
+// retireUpTo is RetireUpTo without asking for a key change.
+func (t *Tx) retireUpTo(con, slot string, upTo uint64) (orderSeen, error) {
 	if !t.s.managed {
-		return 0, ErrNotManaged
+		return orderNew, ErrNotManaged
+	}
+	if !t.s.TakesOrders() {
+		return orderNew, ErrNoOrders
 	}
 	given := t.number(keyGiven)
-	if con == "" || slot == "" || strings.ContainsRune(con+slot, 0) || upTo == 0 || upTo > MaxGeneration || upTo > given+maxAhead {
-		return 0, fmt.Errorf("%w: connection, slot or generation", ErrInvalid)
+	if con == "" || slot == "" || slot == brokerlocal.SlotApp || strings.ContainsRune(con+slot, 0) || upTo == 0 || upTo > MaxGeneration || upTo > given+maxAhead {
+		return orderNew, fmt.Errorf("%w: connection, slot or generation", ErrInvalid)
 	}
 	if upTo > given { // an older copy of this store gave them: they mustn't be given again
 		if err := t.putNumber(keyGiven, upTo); err != nil {
-			return 0, err
+			return orderNew, err
 		}
 	}
 	row, stored, err := t.credRow(con, slot)
 	if err != nil {
-		return 0, err
+		return orderNew, err
 	}
 	rec, known, err := t.Record(con)
 	if err != nil {
-		return 0, err
+		return orderNew, err
 	}
 	name := slot
 	if !stored && !slices.Contains(rec.Slots, slot) && t.tx.Bucket(bucketGenerations).Get(credKey(con, slot)) == nil {
 		name = otherSlots
 	}
-	if known || name == slot {
-		r, err := t.slotRow(con, name)
-		if err != nil {
-			return 0, err
-		}
-		if upTo > r.Retired {
-			r.Retired = upTo
-			if err := t.putSlotRow(r); err != nil {
-				return 0, err
-			}
-		}
+	if !known && name != slot {
+		return orderStranger, nil
 	}
-	if stored && row.Gen <= upTo {
-		t.goes(con)
-		if err := t.tx.Bucket(bucketCreds).Delete(credKey(con, slot)); err != nil {
-			return 0, err
-		}
+	r, err := t.slotRow(con, name)
+	if err != nil {
+		return orderNew, err
 	}
-	return t.retire()
+	if upTo <= r.Retired {
+		return orderRecorded, nil // and its credential went then
+	}
+	r.Retired = upTo
+	if err := t.putSlotRow(r); err != nil {
+		return orderNew, err
+	}
+	if !stored || row.Gen > upTo {
+		return orderNew, nil
+	}
+	t.goes(con)
+	return orderNew, t.tx.Bucket(bucketCreds).Delete(credKey(con, slot))
+}
+
+// keyPlan is what the file says about a key before the backend makes it. Without it, a key that a newer copy of the file
+// uses would look like one that an interrupted change of this file left.
+type keyPlan struct {
+	Version uint64 // of the key
+	Retired uint64 // the value of retired then: the key never wraps what went before
+	Apart   bool   // the backend's newest key wasn't the store's then; else Version is the store key's plus one
+}
+
+func (t *Tx) plan() (p keyPlan, ok bool) {
+	b := t.tx.Bucket(bucketMeta).Get(keyNextKey)
+	if len(b) != 17 || b[16] > 1 {
+		return p, false
+	}
+	return keyPlan{binary.BigEndian.Uint64(b), binary.BigEndian.Uint64(b[8:]), b[16] == 1}, true
+}
+
+func (t *Tx) putPlan(p keyPlan) error {
+	t.unsummed = true
+	b := binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(nil, p.Version), p.Retired)
+	if p.Apart {
+		b = append(b, 1)
+	} else {
+		b = append(b, 0)
+	}
+	return t.tx.Bucket(bucketMeta).Put(keyNextKey, b)
 }
 
 // ReplaceKey destroys what was retired up to order (RetireUpTo): it makes a new store key, wraps the data keys of all
 // credentials that are left with it, and destroys every other version. When it returns nil, no key the backend keeps
 // opens a credential that was gone before it began. It may be repeated after any failure, and Open does so. One change
 // serves all orders before it.
+//
+// An enrolled store refuses with ErrKeyUnknown, and is held again, when the backend lost its key or has one that the file
+// doesn't explain. A damaged file changes no key (ErrCorrupt) and is held.
 func (s *Store) ReplaceKey(ctx context.Context, order uint64) error {
+	if s.held.Load() {
+		return ErrHeld
+	}
+	if s.enrolment != nil && s.keyChangeOpen(order) {
+		if err := s.checkKeys(ctx, 0); err != nil {
+			return s.holdIf(err)
+		}
+	}
+	return s.replaceKey(ctx, order)
+}
+
+func (s *Store) keyChangeOpen(order uint64) (open bool) {
+	_ = s.view(func(t *Tx) error { open = t.number(keyDestroyed) < order; return nil })
+	return open
+}
+
+// replaceKey also gives a new store its first key. Its caller made sure that the file explains every key of the backend,
+// or the host gave up those that it doesn't.
+func (s *Store) replaceKey(ctx context.Context, order uint64) error {
 	if !s.managed {
 		return ErrNotManaged
 	}
 	s.keyChange.Lock()
 	defer s.keyChange.Unlock()
-	var retired, destroyed uint64
-	if err := s.View(func(t *Tx) error {
-		retired, destroyed = t.number(keyRetired), t.number(keyDestroyed)
-		return nil
+	var replaced uint64
+	var isNew, done bool
+	var plan keyPlan
+	var present keywrap.KeyRef
+	var sum []byte
+	if err := s.view(func(t *Tx) error {
+		if err := t.check(); err != nil {
+			return err
+		}
+		m := t.tx.Bucket(bucketMeta)
+		replaced, isNew = t.number(keyReplaced), t.isNew()
+		done = t.number(keyDestroyed) >= order && !isNew
+		plan, _ = t.plan()
+		sum = bytes.Clone(m.Get(keyKeyCheck))
+		if isNew {
+			return nil
+		}
+		var err error
+		present, err = t.s.ownKey(string(m.Get(keyStoreKey)))
+		return err
 	}); err != nil {
-		return err
+		return s.holdIf(err)
 	}
-	if destroyed >= order {
+	if done {
 		return nil
 	}
-	// Always a new key, never one an interrupted change left: after a restore that one may open a newer copy of the file.
-	next, err := s.kw.Rotate(ctx, keywrap.WorkspaceID(s.keySpace), keywrap.PurposeCredential)
-	if err != nil {
-		return fmt.Errorf("store: new store key: %w", err)
+	have := s.versions()
+	if plan.Apart && !isNew && plan.Version <= uint64(present.Version) {
+		// Made while the backend didn't have the store's key. If that is back, the planned version is an older key or this
+		// one, and neither can take its place.
+		back, err := s.unwraps(ctx, keywrap.WrappedKey{Ref: present, Ciphertext: sum}, []byte(keyCheckAAD))
+		if err != nil {
+			return err
+		}
+		if back {
+			plan = keyPlan{}
+		}
 	}
-	if err := s.Update(func(t *Tx) error { return t.rewrap(ctx, next) }); err != nil {
+	// A key that an interrupted change made is taken, not passed over: if this file is a copy from the middle of that
+	// change, the newer file uses it.
+	if i := slices.IndexFunc(have, func(r keywrap.KeyRef) bool { return uint64(r.Version) == plan.Version }); i >= 0 {
+		if err := s.update(func(t *Tx) error { return t.rewrap(ctx, have[i], plan.Retired) }); err != nil {
+			return err
+		}
+		replaced, isNew, present = plan.Retired, false, have[i]
+	}
+	if replaced < order || isNew {
+		plan = keyPlan{Version: 1}
+		if len(have) > 0 {
+			plan.Version = uint64(have[len(have)-1].Version) + 1
+		}
+		plan.Apart = !isNew && plan.Version != uint64(present.Version)+1
+		if err := s.update(func(t *Tx) error { plan.Retired = t.number(keyRetired); return t.putPlan(plan) }); err != nil {
+			return err
+		}
+		next, err := s.kw.Rotate(ctx, keywrap.WorkspaceID(s.keySpace), keywrap.PurposeCredential)
+		if err != nil {
+			return fmt.Errorf("store: new store key: %w", err)
+		}
+		if uint64(next.Version) != plan.Version {
+			return fmt.Errorf("store: the key backend made version %d of the store key, not %d", next.Version, plan.Version)
+		}
+		if err := s.update(func(t *Tx) error { return t.rewrap(ctx, next, plan.Retired) }); err != nil {
+			return err
+		}
+		replaced = plan.Retired
+	}
+	if err := s.destroyOtherKeys(ctx); err != nil {
 		return err
 	}
-	if err := s.kw.(keywrap.VersionDestroyer).DestroyOthers(ctx, next); err != nil { // checked by Open
-		return fmt.Errorf("store: destroy the old store key: %w", err)
-	}
-	return s.Update(func(t *Tx) error { return t.putNumber(keyDestroyed, retired) })
+	return s.update(func(t *Tx) error { return t.putNumber(keyDestroyed, replaced) })
 }
 
-// rewrap wraps the data key of every credential with next, which becomes the store key.
-func (t *Tx) rewrap(ctx context.Context, next keywrap.KeyRef) error {
+// versions returns every key the backend has under the store's key space, oldest first.
+func (s *Store) versions() []keywrap.KeyRef {
+	return s.kw.(keywrap.VersionDestroyer).Versions(keywrap.WorkspaceID(s.keySpace), keywrap.PurposeCredential) // checked by Open
+}
+
+// destroyOtherKeys destroys every version of the store's key but the present one. Called with keyChange held.
+func (s *Store) destroyOtherKeys(ctx context.Context) error {
+	if err := s.view((*Tx).check); err != nil { // damaged since the change began
+		return s.holdIf(err)
+	}
+	ref, err := s.storeKey(ctx)
+	if err != nil {
+		return err
+	}
+	if err := s.kw.(keywrap.VersionDestroyer).DestroyOthers(ctx, ref); err != nil { // checked by Open
+		return fmt.Errorf("store: destroy older store keys: %w", err)
+	}
+	return nil
+}
+
+// rewrap wraps the data key of every credential with next, which becomes the store key and ends its plan. next never
+// wrapped anything that went up to retired.
+func (t *Tx) rewrap(ctx context.Context, next keywrap.KeyRef, retired uint64) error {
 	kref, err := aead.MarshalKeyRef(next)
 	if err != nil {
 		return err
@@ -319,51 +473,45 @@ func (t *Tx) rewrap(ctx context.Context, next keywrap.KeyRef) error {
 			return err
 		}
 	}
-	return t.tx.Bucket(bucketMeta).Put(keyStoreKey, []byte(kref))
+	if err := errors.Join(t.putNumber(keyReplaced, retired), t.tx.Bucket(bucketMeta).Delete(keyNextKey),
+		t.tx.Bucket(bucketMeta).Delete(keyNew)); err != nil {
+		return err
+	}
+	return t.putStoreKey(ctx, next)
 }
 
 // openManaged finishes Open for a pool's store. It changes no key before it knows that the store's keys are its own.
 func (s *Store) openManaged(ctx context.Context) error {
-	var space, kref string
-	if err := s.View(func(t *Tx) error {
-		m := t.tx.Bucket(bucketMeta)
-		space, kref = string(m.Get(keyKeySpace)), string(m.Get(keyStoreKey))
-		return nil
+	var space string
+	if err := s.view(func(t *Tx) error {
+		space = string(t.tx.Bucket(bucketMeta).Get(keyKeySpace))
+		if !validKeySpace(space) || s.enrolment != nil && s.enrolment.KeySpace != space {
+			return fmt.Errorf("%w: key space", ErrCorrupt)
+		}
+		s.keySpace = space
+		if s.enrolment != nil {
+			return nil // Standing and CatchUp say what is wrong
+		}
+		return t.check()
 	}); err != nil {
 		return err
-	}
-	id, ok := strings.CutPrefix(space, keySpacePrefix)
-	if b, err := hex.DecodeString(id); !ok || err != nil || len(b) != 16 {
-		return fmt.Errorf("%w: key space", ErrCorrupt)
-	}
-	if kref != "" {
-		ref, err := aead.ParseKeyRef(kref)
-		if err != nil || ref.Workspace != keywrap.WorkspaceID(space) || ref.Purpose != keywrap.PurposeCredential {
-			return fmt.Errorf("%w: the store key isn't this store's own", ErrCorrupt)
-		}
 	}
 	if _, used := openKeySpaces.LoadOrStore(space, true); used {
 		return fmt.Errorf("%w: a copy of this store is open", ErrLocked)
 	}
-	s.keySpace = space
-	if err := s.prepareKey(ctx, kref != ""); err != nil {
+	if s.held.Load() {
+		return nil // CatchUp does the rest
+	}
+	var isNew bool
+	if err := s.view(func(t *Tx) error { isNew = t.isNew(); return nil }); err != nil {
 		openKeySpaces.Delete(space)
 		return err
 	}
-	return nil
-}
-
-func (s *Store) prepareKey(ctx context.Context, has bool) error {
-	if !has {
-		ref, err := s.kekRef(ctx)
-		if err != nil {
+	if isNew {
+		if err := s.replaceKey(ctx, 0); err != nil {
+			openKeySpaces.Delete(space)
 			return err
 		}
-		kref, err := aead.MarshalKeyRef(ref)
-		if err != nil {
-			return err
-		}
-		return s.Update(func(t *Tx) error { return t.tx.Bucket(bucketMeta).Put(keyStoreKey, []byte(kref)) })
 	}
 	// A failure isn't the caller's: the other credentials work, and whoever waits for a confirmation orders again.
 	_ = s.DestroyRetired(ctx)
@@ -373,7 +521,8 @@ func (s *Store) prepareKey(ctx context.Context, has bool) error {
 // replaceLostKey makes a new store key when the backend doesn't have the present one: the store or the backend came from
 // another backup. Without it the store could take no sign-in any more. What the lost key wrapped is lost already. A
 // sign-in or renewal that needs the key calls it; opening doesn't, so that a store opened with the wrong backend by
-// mistake changes nothing there, unless a destruction was still open.
+// mistake changes nothing there, unless a destruction was still open. In an enrolled store ReplaceKey
+// refuses, because its host decides.
 func (s *Store) replaceLostKey(ctx context.Context) error {
 	ref, err := s.storeKey(ctx)
 	if err != nil {
@@ -383,7 +532,7 @@ func (s *Store) replaceLostKey(ctx context.Context) error {
 		return err
 	}
 	var order uint64
-	if err := s.Update(func(t *Tx) error { order, err = t.retire(); return err }); err != nil {
+	if err := s.update(func(t *Tx) error { order, err = t.retire(); return err }); err != nil {
 		return err
 	}
 	return s.ReplaceKey(ctx, order)
@@ -396,7 +545,7 @@ func (t *Tx) DestructionPending() bool { return t.number(keyRetired) > t.number(
 // whose order didn't end.
 func (s *Store) DestroyRetired(ctx context.Context) error {
 	var retired uint64
-	if err := s.View(func(t *Tx) error { retired = t.number(keyRetired); return nil }); err != nil {
+	if err := s.view(func(t *Tx) error { retired = t.number(keyRetired); return nil }); err != nil {
 		return err
 	}
 	return s.ReplaceKey(ctx, retired)
@@ -409,7 +558,7 @@ func (s *Store) storeKey(ctx context.Context) (keywrap.KeyRef, error) {
 		return s.kekRef(ctx)
 	}
 	var kref string
-	if err := s.View(func(t *Tx) error { kref = string(t.tx.Bucket(bucketMeta).Get(keyStoreKey)); return nil }); err != nil {
+	if err := s.view(func(t *Tx) error { kref = string(t.tx.Bucket(bucketMeta).Get(keyStoreKey)); return nil }); err != nil {
 		return keywrap.KeyRef{}, err
 	}
 	ref, err := aead.ParseKeyRef(kref)
