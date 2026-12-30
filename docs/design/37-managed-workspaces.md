@@ -909,7 +909,7 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   gateway disables first, and the connection's own rate doesn't limit it; all orders of a store share a rate of their
   own. An order for a connection or slot the store doesn't know is carried out too: its number is never given
   again, and no record of the name is kept, so that invented names can't fill the store. A store that isn't a pool's
-  refuses it (`local_only`). The OAuth app's slot can't be named.
+  refuses it (`local_only`), and so does the store of an ordinary workspace in a pool. The OAuth app's slot can't be named.
 - **Repeating an order carries it out again,** also when it was confirmed before. After a [restore](#after-a-restore)
   that is how a product makes sure. The broker's change log has one entry, with the number, for what went. Each order
   has its receipt.
@@ -1099,6 +1099,15 @@ credentials that were destroyed since.
   has to notice a restore. The gateway keeps the newest destroyed generation of each connection and the removal of each
   workspace for as long as the operator keeps backups. The pool carries out what it missed and then opens the store. A
   store the gateway doesn't know stays closed and is reported, never deleted.
+- **Until then the store is held:** it opens without changing a key, says which sign-ins it has retired, and refuses
+  everything else. An old copy that is only looked at therefore destroys nothing the newer file needs.
+- **Catching up** counts as a whole or not at all: no number up to the gateway's highest is given again, every order is
+  carried out, and only the store's present key stays in the key backend, also when no order was new. After a failure
+  the store stays held, and the pool tries again.
+- **If the key backend doesn't have the store's key,** the store or the backend is older than the other. The store stays
+  held, because a new key would make the newer file unreadable for good. Only the host can decide to go on. What the
+  missing key opened is lost then, and those accounts must be connected again. Another key with the same name is
+  noticed too.
 - The gateway in turn takes over what the pool has retired since, so an old database makes no destroyed credential look
   alive.
 
@@ -1106,6 +1115,9 @@ credentials that were destroyed since.
 command before the gateway serves anyone; the instructions for restoring must say so first. A compromised gateway can
 also hide a destruction from a restored pool. So a pool's key backend must not be part of the same backup as its stores:
 a store key destroyed there stays destroyed.
+
+**Built at the broker:** the held store, catching up, and the enrolment record that a store is made with and never opens
+without. No command and no message uses them yet.
 
 ## OAuth apps
 

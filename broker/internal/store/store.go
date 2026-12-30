@@ -89,6 +89,9 @@ type Options struct {
 	// Managed opens a broker pool's store (destroy.go): a new file, or one made with it. It needs a KeyWrapper that is a
 	// keywrap.VersionDestroyer.
 	Managed bool
+	// Enrolment is what the pool's host fixed for this workspace. A store with one opens held: CatchUp makes it usable
+	// (held.go).
+	Enrolment *Enrolment
 	// Now is the clock for timestamps (default time.Now).
 	Now func() time.Time
 }
@@ -105,6 +108,8 @@ type Store struct {
 	keyChange sync.Mutex // one ReplaceKey at a time
 	macKey    sync.Mutex // one macRef at a time
 	keySpace  string     // managed: the name of this store's own keys (destroy.go)
+	enrolment *Enrolment // managed: what the pool enrolled it as
+	held      atomic.Bool
 
 	hearMu sync.Mutex
 	hear   []func(con string)
@@ -119,6 +124,16 @@ func Open(ctx context.Context, o Options) (*Store, error) {
 	}
 	if _, ok := o.KeyWrapper.(keywrap.VersionDestroyer); o.Managed && !ok {
 		return nil, fmt.Errorf("store: a broker pool's key backend must destroy a key version at once: %w", keywrap.ErrUnsupported)
+	}
+	if o.Enrolment != nil {
+		if !o.Managed {
+			return nil, fmt.Errorf("%w: only a broker pool's store is enrolled", ErrInvalid)
+		}
+		if err := o.Enrolment.check(); err != nil {
+			return nil, err
+		}
+		e := *o.Enrolment
+		o.Enrolment = &e
 	}
 	if err := checkDir(filepath.Dir(o.Path)); err != nil {
 		return nil, err
@@ -137,7 +152,9 @@ func Open(ctx context.Context, o Options) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open state file: %w", err)
 	}
-	s := &Store{db: db, kw: o.KeyWrapper, workspace: o.Workspace, group: o.BrokerGroup, now: o.Now, managed: o.Managed}
+	s := &Store{db: db, kw: o.KeyWrapper, workspace: o.Workspace, group: o.BrokerGroup, now: o.Now, managed: o.Managed,
+		enrolment: o.Enrolment}
+	s.held.Store(o.Enrolment != nil)
 	if err := s.init(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -156,10 +173,18 @@ func (s *Store) init(ctx context.Context) error {
 		want := []byte{FormatVersion}
 		if s.managed {
 			want[0] = FormatManaged
-			if meta.Get([]byte("format")) == nil {
-				if err := meta.Put(keyKeySpace, []byte(newKeySpace())); err != nil {
+			isNew := meta.Get([]byte("format")) == nil
+			if isNew {
+				space := NewKeySpace()
+				if s.enrolment != nil {
+					space = s.enrolment.KeySpace
+				}
+				if err := meta.Put(keyKeySpace, []byte(space)); err != nil {
 					return err
 				}
+			}
+			if err := s.enrol(meta, isNew); err != nil {
+				return err
 			}
 			for _, b := range [][]byte{bucketGenerations, bucketLimits} {
 				if _, err := tx.CreateBucketIfNotExists(b); err != nil {
@@ -267,13 +292,20 @@ func (s *Store) Close() error {
 }
 
 // Available reports whether the store can serve reads (06 Verification order step 5, store_unavailable).
-func (s *Store) Available() bool { return !s.closed.Load() }
+func (s *Store) Available() bool { return !s.closed.Load() && !s.held.Load() }
 
 // Workspace returns the broker's workspace id.
 func (s *Store) Workspace() string { return s.workspace }
 
 // View runs fn in a read-only transaction.
 func (s *Store) View(fn func(*Tx) error) error {
+	if s.held.Load() {
+		return ErrHeld
+	}
+	return s.view(fn)
+}
+
+func (s *Store) view(fn func(*Tx) error) error {
 	if s.closed.Load() {
 		return ErrClosed
 	}
@@ -282,6 +314,13 @@ func (s *Store) View(fn func(*Tx) error) error {
 
 // Update runs fn in a read-write transaction, committed only if fn returns nil.
 func (s *Store) Update(fn func(*Tx) error) error {
+	if s.held.Load() {
+		return ErrHeld
+	}
+	return s.update(fn)
+}
+
+func (s *Store) update(fn func(*Tx) error) error {
 	if s.closed.Load() {
 		return ErrClosed
 	}

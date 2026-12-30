@@ -263,7 +263,8 @@ connection's account. And a pool's store takes the order to
 [destroy a credential](37-managed-workspaces.md#destroying-a-credential), which a compromised gateway could give for
 every credential there, and nothing brings them back. A grant is no protection against it, because the gateway signs the
 grants; it only keeps an order from another workspace or broker out. A broker that people run themselves refuses the
-order, its keys are out of reach of a pool's store, and no command opens a pool's store yet.
+order, and so does the store of an ordinary workspace in a pool. Such a broker's keys are out of reach of a pool's store,
+and no command opens a pool's store yet.
 
 ### Compromised broker
 

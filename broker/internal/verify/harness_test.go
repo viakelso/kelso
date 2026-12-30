@@ -261,6 +261,11 @@ func newHarnessWith(t testing.TB, edit func(*store.Options)) *harness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	if so.Enrolment != nil {
+		if err := st.CatchUp(ctx, store.Standing{}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
 	idSigner, idPub := newSigner(t, "")
 	sk, err := hpke.GenerateKey()
 	if err != nil {
