@@ -1,0 +1,262 @@
+// The link between the gateway and a browser host.
+//
+// DRAFT. Not a contract yet (docs/design/36-contracts.md): it may change in any way until a small piece of the real
+// gateway has passed conformance/browserhost. Nothing serves or calls it.
+//
+// Spec: docs/design/38-browser-sessions.md (Between the gateway and the browser host, Leases, Viewers).
+//
+// Invariant: no message carries what a page shows, what is typed into it, a command of the agent, or profile data.
+
+syntax = "proto3";
+
+package kelso.browserhost.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "viakelso.com/kelso/api/gen/kelso/browserhost/v1;browserhostv1";
+
+// Link is served by the gateway. The browser host dials out. Enrolment and certificates are still to come.
+service Link {
+  // Connect lasts as long as the host is connected. A new connection of a host ends its older one, and nothing that
+  // still arrives on the older one counts. Each side handles the frames of one connection in their order.
+  rpc Connect(stream HostFrame) returns (stream GatewayFrame);
+}
+
+message HostFrame {
+  oneof frame {
+    Hello hello = 1; // the first frame, and only the first
+    Reached reached = 2;
+    Renew renew = 3;
+    TokenResult token = 4;
+    ViewResult view = 5;
+    Events events = 6;
+  }
+}
+
+message GatewayFrame {
+  oneof frame {
+    Want want = 1;
+    RenewResult renewed = 2;
+    TokenRequest token = 3;
+    ViewRequest view = 4;
+    EndView end_view = 5;
+    EventsStored events_stored = 6;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Wanted state
+// ---------------------------------------------------------------------------------------------------------------
+
+// Want is the wanted state of one profile. The gateway sends it when it changes and, for every profile, after a Hello:
+// also where the host has the same number, because after a restore from a backup that number can stand for something else.
+message Want {
+  string profile_id = 1;
+  // Rises with every change of the content, and never falls. The host keeps the highest one it has seen on disk, with
+  // its content. It ignores a lower one and answers the same one again with the same result. The same one with another
+  // content it refuses (FAILURE_CONFLICT) and stops the profile's browser at once. What was given out for a number ends when it rises: the agent's token, its connection
+  // and its file transfers. Answers to renewals for an earlier number no longer count. The deadline they had set stays
+  // until the first answer for the new one.
+  uint64 number = 2;
+  oneof state {
+    Stopped stopped = 3;
+    Running running = 4;
+  }
+}
+
+// Stopped: no browser runs for the profile.
+message Stopped {}
+
+// Running: a browser runs for this session and no other. The host stops the browser of another session first. It
+// starts one only once for a session, ever: it keeps the id of every session it has started a browser for on disk, not
+// only the last one, and answers FAILURE_GONE. So nothing continues after a crash, and a gateway restored from a backup
+// can't bring back a session that ended since.
+message Running {
+  string session_id = 1;
+  // Who may act in the browser. None: nobody.
+  oneof control {
+    Agent agent = 2;
+    string viewer_id = 3;
+  }
+  // The profile's allowed hosts, as in "example.com", "*.example.com" or "example.com:8443".
+  repeated string hosts = 4;
+  // Where the browser starts. Empty: a blank page.
+  string start_url = 5;
+  // The largest file that may be sent or fetched, in bytes.
+  int64 max_file_bytes = 6;
+  // Deletes the profile's data before the browser starts: New sign-in.
+  bool empty_profile = 7;
+}
+
+message Agent {}
+
+// Reached answers a Want once the profile is in the wanted state. For Stopped, and for a new session, that includes that
+// the browser before is gone. The host also sends one with FAILURE_GONE for the number it has reached when the browser
+// ends without being told to.
+message Reached {
+  string profile_id = 1;
+  uint64 number = 2;
+  // Unspecified: reached.
+  Failure failure = 3;
+}
+
+enum Failure {
+  FAILURE_UNSPECIFIED = 0;
+  FAILURE_CONFLICT = 1; // the same number came with another content; no browser runs now
+  FAILURE_GONE = 2; // the session's browser is gone and doesn't come back
+  FAILURE_NO_SLOT = 3; // as many browsers run as the host allows
+  FAILURE_START = 4; // the browser doesn't start
+  FAILURE_NUMBER = 5; // not the number the host has reached
+  FAILURE_UNKNOWN = 6; // no such viewer or profile, or it has ended
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Leases
+// ---------------------------------------------------------------------------------------------------------------
+
+// Renew asks whether a browser may go on running, or a viewer go on watching. A browser gets no way out before the first
+// answer.
+message Renew {
+  // Names the question. Never used twice between two starts of the host.
+  uint64 request_id = 1;
+  oneof subject {
+    Held profile = 2;
+    string viewer_id = 3;
+  }
+  // How long nobody has used the browser.
+  google.protobuf.Duration idle = 4;
+}
+
+// Held is a profile at the number the host has reached.
+message Held {
+  string profile_id = 1;
+  uint64 number = 2;
+}
+
+// RenewResult answers a Renew. The host counts the lease from when it asked, and ignores an answer to a question it didn't
+// ask, that is answered already, or that was asked for an earlier number or on an earlier connection.
+message RenewResult {
+  uint64 request_id = 1;
+  // At most 2 minutes. None: refused, and the browser is stopped, or the viewer ended, at once. The gateway stores the
+  // end of the lease before it answers.
+  google.protobuf.Duration lease = 2;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Tokens and viewers
+// ---------------------------------------------------------------------------------------------------------------
+
+// TokenRequest asks for a new token for the agent in control. It replaces the one before.
+message TokenRequest {
+  // Rises with every TokenRequest and ViewRequest on a connection. The host ignores one that doesn't, because a repeated
+  // request would replace the token the agent was just given.
+  uint64 request_id = 1;
+  Held profile = 2;
+}
+
+message TokenResult {
+  uint64 request_id = 1;
+  oneof result {
+    // Made by the host, which keeps only its hash. The gateway hands it to the agent and doesn't store it.
+    string token = 2;
+    Failure failure = 3;
+  }
+}
+
+// ViewRequest asks for a link for a new viewer. The gateway has checked who that is; whoever opens the link is that
+// viewer.
+message ViewRequest {
+  uint64 request_id = 1; // see TokenRequest
+  string viewer_id = 2;
+  string profile_id = 3;
+}
+
+message ViewResult {
+  uint64 request_id = 1;
+  oneof result {
+    // Works once, within a minute. The gateway hands it to the person and doesn't store it.
+    string link = 2;
+    Failure failure = 3;
+  }
+}
+
+// EndView ends one viewer with its picture, sound and input. An ended viewer never comes back.
+message EndView {
+  string viewer_id = 1;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------------------------------------------
+
+// Events are on the host's disk before they are sent, and are sent again after a Hello until they are stored.
+message Events {
+  repeated Event events = 1;
+}
+
+// EventsStored: every event up to this one is stored, together with its audit entry.
+message EventsStored {
+  uint64 sequence = 1;
+}
+
+message Event {
+  // Rises by one per event of the host, also over restarts. The gateway drops one it has.
+  uint64 sequence = 1;
+  google.protobuf.Timestamp time = 2;
+  string profile_id = 3;
+  string session_id = 4;
+  oneof event {
+    AgentConnected agent_connected = 5;
+    AgentDisconnected agent_disconnected = 6;
+    FileMoved file_moved = 7;
+    ViewerGone viewer_gone = 8;
+  }
+}
+
+message AgentConnected {}
+
+message AgentDisconnected {}
+
+message FileMoved {
+  enum Direction {
+    DIRECTION_UNSPECIFIED = 0;
+    DIRECTION_UPLOAD = 1;
+    DIRECTION_DOWNLOAD = 2;
+  }
+  Direction direction = 1;
+  int64 size = 2;
+  bytes sha256 = 3;
+  // Scheme, host and port of the page. Never a path or the file's name.
+  string origin = 4;
+  // The transfer ended early. Size and hash are of what was moved.
+  bool broken_off = 5;
+}
+
+message ViewerGone {
+  string viewer_id = 1;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Hello
+// ---------------------------------------------------------------------------------------------------------------
+
+// Hello says what the host has. Where its number is higher than the gateway's, the gateway was restored from a backup and
+// has lost what happened since. It then ends the profile's session and those that wait for it, because their approvals may
+// be used up, and goes on with Stopped above the host's number. For the lease it may have given since, it waits 2 minutes
+// or for the host's word.
+message Hello {
+  // Semver of kelso-browserd.
+  string version = 1;
+  // How many more browsers may run.
+  uint32 free_slots = 2;
+  // Every profile the host has a number for.
+  repeated ProfileState profiles = 3;
+}
+
+message ProfileState {
+  string profile_id = 1;
+  uint64 number = 2;
+  // The session whose browser runs now, empty for none. A session that had started and isn't here has ended.
+  string session_id = 3;
+}

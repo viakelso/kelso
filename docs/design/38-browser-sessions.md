@@ -202,7 +202,8 @@ misuse, use New sign-in and sign out everywhere at the service.
 
 ## Between the gateway and the browser host
 
-The contract is one protobuf service of its own, `kelso.browserhost.v1`, over the transport the broker tunnel uses
+The contract is one protobuf service of its own, `kelso.browserhost.v1` (`api/proto/kelso/browserhost/v1/link.proto`,
+a draft that may still change in any way), over the transport the broker tunnel uses
 ([06](06-broker-protocol-and-grants.md#transport)): the host dials out, HTTP/2, mutual TLS. It isn't added to the
 broker's service. Browser hosts get **their own certificate authority and id prefix** (`brh_`). Each side refuses the
 other kind, and tests try both ways.
@@ -216,14 +217,26 @@ session. It sends the **wanted state** of a profile, with a number that only eve
 
 The host brings the profile there and answers with the number it has reached.
 
-- **The number goes up with every change of control or session.** The gateway keeps it with the profile, the host too.
+- **The number goes up with every change of what is wanted.** The gateway keeps it with the profile, the host too, both
+  together with the content.
 - The host ignores a lower number and answers the same number again with the same result. So a delayed answer or
   retry can't bring back an earlier holder or an ended session.
-- **Everything given out belongs to one number:** the agent's token, CDP connection, file transfers and leases. When the
-  number rises, they end. Nothing is carried over a hand-over.
+- The same number with another content is refused. The host stops the profile's browser at once, and the gateway ends the
+  session. It must not happen, except after a restore from a backup.
+- **Everything given out belongs to one number:** the agent's token, CDP connection and file transfers. When the
+  number rises, they end. Nothing is carried over a hand-over. An answer to a renewal counts only for the number it was
+  asked for. The deadline already set stays until the first answer for the new number, so that a hand-over doesn't cut
+  the page's connections.
+- **A session's browser starts once, ever.** The host remembers on disk every session it has started one for, not only
+  the last one, and refuses to start another for any of them. Otherwise a hand-over that was on its way during a crash
+  would start the session anew, or a gateway restored from a backup one that ended since. The gateway ends a session that had a browser when the host's `Hello` no longer names it.
 - If the session changes, the host stops the old browser and confirms that before it starts the new one.
-- What to send is the gateway's row for the profile. It is sent until confirmed, and again when the host reconnects, so
-  a lost message costs time and nothing else.
+- What to send is the gateway's row for the profile. It is sent until confirmed, and again every time the host connects,
+  so a lost message costs time and nothing else. That the host names the same number proves nothing about the content.
+- **A gateway restored from a backup** has forgotten numbers, sessions and leases. If the host's number is higher than its
+  own, it ends the profile's session and those that wait for it, because their approvals may be used up, and goes on above
+  the host's number. If both have the same number for different things, the host refuses as above. In both cases the
+  gateway counts on a lease of 2 minutes that it doesn't remember. Agents open anew.
 
 | Direction | Message | Content |
 |---|---|---|
@@ -235,9 +248,13 @@ The host brings the profile there and answers with the number it has reached.
 | gateway → host | `View`, `EndView` | viewer → a link the host makes |
 | host → gateway | `Events` | file sent or received, agent connected or disconnected |
 
+- Requests carry a rising number on each connection, and the host ignores a repeated one. Otherwise it would replace the
+  token the agent was just given.
 - Every answer names the request it belongs to. The gateway refuses an answer or event it didn't ask for or that names a
   profile, session or viewer of another host.
 - A new connection of a host replaces the older one, and answers from the older one no longer count.
+- A connection belongs to one run of `kelso-browserd`. Its `Hello` says what that run has, so the connection never outlives
+  it, and whatever loses the host's state ends the connection.
 - An event is on the host's disk before the host reports success to the agent. It is sent until the gateway confirms
   it. The gateway stores it together with its audit entry and drops duplicates.
 - The host has limits of its own that the gateway can't raise: private addresses, sessions at once, memory, file size.
@@ -251,10 +268,11 @@ can't change it later on its own. The certificate lasts 24 hours and renews itse
 
 ### Testing both sides apart
 
-One list of cases, played by a fake host against the real gateway service and by a fake gateway against the real
-`kelso-browserd`: lost and repeated answers, a restart on either side, two opens at once, a hand-over that crosses an
-end, a refused renewal, a second connection with the same certificate. Two fakes that agree prove nothing, so the
-contract isn't frozen before a small piece of the real gateway (approve, create, revoke, refuse a renewal) has passed.
+One list of cases (`conformance/browserhost`), played by a fake host against the real gateway service and by a fake
+gateway against the real `kelso-browserd`, over a link that holds messages back, repeats them, breaks and adds forged
+ones: lost and repeated answers, a restart on either side, two opens at once, a hand-over that crosses an end, a
+refused renewal, a second connection with the same certificate. Two fakes that agree prove nothing, so the contract
+isn't frozen before a small piece of the real gateway (approve, create, revoke, refuse a renewal) has passed.
 
 ## The browser host
 

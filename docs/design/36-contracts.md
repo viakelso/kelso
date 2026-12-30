@@ -25,6 +25,9 @@ break](#a-reviewed-break). In particular:
 Two forms keep an old word because it is bound into signatures and hashes: the CBOR key `ten` of the signed broker
 structures, and the member `tenant` of an audit entry. Both hold the workspace id.
 
+`api/proto/kelso/browserhost` is **not a contract yet**: it is a draft and may change in any way until
+[38](38-browser-sessions.md#testing-both-sides-apart) says otherwise. Nothing uses it.
+
 ### Before the first release
 
 Nothing is released yet, so a contract may still change where that makes it better. Such a change:
