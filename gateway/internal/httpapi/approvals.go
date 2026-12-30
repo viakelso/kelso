@@ -35,16 +35,22 @@ func (s *Server) genApprovalView(ctx context.Context, p core.Principal, v core.A
 // (core.DeciderBinds) only of an approval it may decide, whose statement it signs and compares. When that can't be
 // checked the hash is left out: a may be the answer to a decision that stands.
 func (s *Server) genApprovalFor(ctx context.Context, p core.Principal, a core.Approval, canDecide *bool) gen.Approval {
+	return genApproval(boundFor(p, a, func() bool {
+		ok, err := s.cfg.Approvals.MayDecide(ctx, p, a.ID)
+		return err == nil && ok
+	}), canDecide)
+}
+
+// boundFor is a with the part of its bind that p may see; decides, asked only when it matters, whether p may decide it.
+func boundFor(p core.Principal, a core.Approval, decides func() bool) core.Approval {
 	person := (p.Kind == ids.KindUser || p.Kind == ids.KindDevice) && p.App == ""
-	if hidden := core.DeciderBinds(a.Op, a.Bind); len(hidden) > 0 && !person {
-		if ok, err := s.cfg.Approvals.MayDecide(ctx, p, a.ID); err != nil || !ok {
-			a.Bind = maps.Clone(a.Bind)
-			for _, f := range hidden {
-				delete(a.Bind, f)
-			}
+	if hidden := core.DeciderBinds(a.Op, a.Bind); len(hidden) > 0 && !person && !decides() {
+		a.Bind = maps.Clone(a.Bind)
+		for _, f := range hidden {
+			delete(a.Bind, f)
 		}
 	}
-	return genApproval(a, canDecide)
+	return a
 }
 
 func genApproval(a core.Approval, canDecide *bool) gen.Approval {
@@ -519,8 +525,8 @@ func (s *Server) WaitApproval(ctx context.Context, req gen.WaitApprovalRequestOb
 // waited prepares the answer to a wait (pipeline.AnswerWait). The op output belongs to the principal that made the call and
 // the user it acts for (pipeline Results.Look): a decider (or the web inbox of the chain's root) waiting on the same approval
 // sees its status only. An internal op's result (a released value) goes only to the session the release raised, once.
-func (s *Server) waited(ctx context.Context, w pipeline.Waited) (gen.ApprovalWait, error) {
-	out := gen.ApprovalWait{Approval: s.genApprovalFor(ctx, w.Principal, w.Approval, nil)}
+func (s *Server) waited(_ context.Context, w pipeline.Waited) (gen.ApprovalWait, error) {
+	out := gen.ApprovalWait{Approval: genApproval(boundFor(w.Principal, w.Approval, func() bool { return w.Decides }), nil)}
 	switch in := w.Response.Internal; {
 	case !w.HasResult:
 	case w.Err != nil:

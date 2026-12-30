@@ -357,7 +357,7 @@ func (sess *session) waited(ctx context.Context, w pipeline.Waited) *mcp.CallToo
 			return sess.errorResult(ctx, w.Err)
 		}
 		// a held download's approval has its file block
-		return sess.callResult(ctx, w.Response, ap.File != nil, sess.approvalAccount(ctx, ap))
+		return sess.callResult(ctx, w.Response, ap.File != nil, sess.approvalAccount(ctx, w))
 	}
 	if ap.Status == core.ApprovalUnknown {
 		return sess.errorResult(ctx, &kelso.Error{Code: problem.UnknownOutcome, Approval: string(ap.ID), Call: string(ap.Call)})
@@ -382,11 +382,11 @@ func (sess *session) waited(ctx context.Context, w pipeline.Waited) *mcp.CallToo
 
 // approvalAccount is the account of an approved call's result: the connection the approval binds, without
 // chosen_by (reported when the call was held). nil when it can't be described.
-func (sess *session) approvalAccount(ctx context.Context, ap core.Approval) map[string]any {
-	if ap.Connection == "" {
+func (sess *session) approvalAccount(ctx context.Context, w pipeline.Waited) map[string]any {
+	if w.Approval.Connection == "" || !w.Connection {
 		return nil
 	}
-	ref, err := sess.s.cfg.Catalog.Connection(ctx, sess.p, string(ap.Connection))
+	ref, err := sess.s.cfg.Catalog.Connection(ctx, sess.p, string(w.Approval.Connection))
 	if err != nil {
 		return nil
 	}

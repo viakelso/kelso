@@ -932,9 +932,29 @@ func TestWaitAnswersTheAccessItJudgedBy(t *testing.T) {
 		Current: func(_ context.Context, p core.Principal) (core.Principal, error) { p.Roles = nil; return p, nil }}})
 	a := w.hold(w.comment("waited"))
 	for _, timeout := range []time.Duration{0, 30 * time.Millisecond} {
-		got, p, err := w.svc.Wait(w.ctx, w.agent, a.ID, timeout)
+		got, access, err := w.svc.Wait(w.ctx, w.agent, a.ID, timeout)
+		p := access.Principal
 		if err != nil || got.ID != a.ID || p.ID != w.agent.ID || len(p.Roles) != 0 {
 			t.Fatalf("%v: %+v %+v %v", timeout, got, p, err)
+		}
+	}
+}
+
+// A wait says whether its caller sees the approval's connection by then: that can end while the caller's token stays as it is.
+func TestWaitSaysWhetherTheConnectionIsSeen(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	a := w.hold(w.comment("waited"))
+	shared := true
+	w.svc = w.service(approvals.Config{Connection: func(_ context.Context, p core.Principal, con string) (core.ConnectionRef, error) {
+		if !shared || p.ID != w.agent.ID || con != string(a.Connection) {
+			return core.ConnectionRef{}, kelso.New(problem.NotFound, "connection")
+		}
+		return core.ConnectionRef{}, nil
+	}})
+	for _, shared = range []bool{true, false} {
+		if _, access, err := w.svc.Wait(w.ctx, w.agent, a.ID, 0); err != nil || access.Connection != shared || access.Preview || access.Decides {
+			t.Errorf("shared %v: %+v %v", shared, access, err)
 		}
 	}
 }

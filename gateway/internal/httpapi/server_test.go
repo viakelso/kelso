@@ -114,8 +114,8 @@ type refusingWait struct {
 	err error
 }
 
-func (a refusingWait) Wait(context.Context, core.Principal, core.ApprovalID, time.Duration) (core.Approval, core.Principal, error) {
-	return core.Approval{}, core.Principal{}, a.err
+func (a refusingWait) Wait(context.Context, core.Principal, core.ApprovalID, time.Duration) (core.Approval, core.ApprovalAccess, error) {
+	return core.Approval{}, core.ApprovalAccess{}, a.err
 }
 
 func TestBrowserWritesNeedTheClientHeader(t *testing.T) {
@@ -718,9 +718,9 @@ type endingAccess struct {
 	waits int
 }
 
-func (a *endingAccess) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, d time.Duration) (core.Approval, core.Principal, error) {
+func (a *endingAccess) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, d time.Duration) (core.Approval, core.ApprovalAccess, error) {
 	if a.waits++; a.waits == 2 {
-		return core.Approval{}, core.Principal{}, kelso.New(problem.Unauthenticated, "")
+		return core.Approval{}, core.ApprovalAccess{}, kelso.New(problem.Unauthenticated, "")
 	}
 	return a.ApprovalService.Wait(ctx, p, id, d)
 }

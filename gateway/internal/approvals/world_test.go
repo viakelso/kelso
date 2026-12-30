@@ -145,6 +145,10 @@ func TestRecordingIsRequired(t *testing.T) {
 	}
 }
 
+func anyConnection(context.Context, core.Principal, string) (core.ConnectionRef, error) {
+	return core.ConnectionRef{}, nil
+}
+
 func notRecording(core.WorkspaceID, core.ApprovalID) bool { return false }
 
 // service returns an approval service over the world with cfg's overrides, as another gateway process has it unless cfg
@@ -161,6 +165,9 @@ func (w *world) service(cfg approvals.Config) *approvals.Service {
 	}
 	if cfg.Recording == nil {
 		cfg.Recording = notRecording
+	}
+	if cfg.Connection == nil {
+		cfg.Connection = anyConnection
 	}
 	if cfg.Access == nil {
 		cfg.Access = &fakes.AccessWatcher{}

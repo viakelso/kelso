@@ -555,6 +555,21 @@ func SameAccess(a, b Principal) bool {
 		slices.Equal(a.Constraints.IPAllow, b.Constraints.IPAllow)
 }
 
+// ApprovalAccess is all that decides what a caller is told of an approval and its call, as it stood when a wait for it ended:
+// the caller itself, and the rights that live elsewhere and change without it, such as its app's grant. Whoever prepares an
+// answer goes by it and asks for none of them again.
+type ApprovalAccess struct {
+	Principal  Principal
+	Preview    bool // sees the approval as one who may decide it: with its preview
+	Decides    bool // may decide it (ApprovalService.MayDecide)
+	Connection bool // sees its connection
+}
+
+// Same reports whether a and b, of the same caller and approval at two times, allow the same.
+func (a ApprovalAccess) Same(b ApprovalAccess) bool {
+	return SameAccess(a.Principal, b.Principal) && a.Preview == b.Preview && a.Decides == b.Decides && a.Connection == b.Connection
+}
+
 // WithPrincipal returns ctx carrying the authenticated principal.
 func WithPrincipal(ctx context.Context, p Principal) context.Context {
 	return context.WithValue(ctx, principalKey, p)

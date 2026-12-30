@@ -62,39 +62,45 @@ func (m mayDecide) MayDecide(context.Context, core.Principal, core.ApprovalID) (
 // The answer to a wait shows the hash by the access it leaves with: not by the one the request came with, and not by one
 // that ended while the answer was prepared.
 func TestWaitedApprovalFollowsTheAccessByThen(t *testing.T) {
-	came := core.Principal{Kind: ids.KindUser, App: "app_x", Roles: []string{"approver"}}
-	now := came
-	now.Roles = nil
-	for lostAt := range 3 { // the Wait that finds the role gone; the second is the check after the preparation
-		s := &Server{cfg: Config{Approvals: &waited{came: came, now: now, lostAt: lostAt + 1}}}
-		res, err := s.WaitApproval(core.WithPrincipal(t.Context(), came), gen.WaitApprovalRequestObject{Approval: "apr_x"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		out := res.(gen.WaitApproval200JSONResponse)
-		if out.Approval.Bind == nil || ((*out.Approval.Bind)["sha"] != "") != (lostAt == 2) {
-			t.Errorf("lost at wait %d: bind %v", lostAt+1, out.Approval.Bind)
+	p := core.Principal{Kind: ids.KindUser, App: "app_x", Roles: []string{"approver"}}
+	came := core.ApprovalAccess{Principal: p, Preview: true, Decides: true}
+	without := p
+	without.Roles = nil
+	for name, now := range map[string]core.ApprovalAccess{
+		"the role":        {Principal: without},
+		"the app's grant": {Principal: p}, // the caller stays the same
+	} {
+		for lostAt := range 3 { // the Wait that finds it gone; the second is the check after the preparation
+			s := &Server{cfg: Config{Approvals: &waited{came: came, now: now, lostAt: lostAt + 1}}}
+			res, err := s.WaitApproval(core.WithPrincipal(t.Context(), p), gen.WaitApprovalRequestObject{Approval: "apr_x"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := res.(gen.WaitApproval200JSONResponse)
+			if out.Approval.Bind == nil || ((*out.Approval.Bind)["sha"] != "") != (lostAt == 2) || (out.Approval.Preview != nil) != (lostAt == 2) {
+				t.Errorf("%s lost at wait %d: bind %v, preview %v", name, lostAt+1, out.Approval.Bind, out.Approval.Preview)
+			}
 		}
 	}
 }
 
-// waited is an approval service whose Wait number lostAt and those after it end with the principal now, those before it with
-// came, and where approvers decide.
+// waited is an approval service whose Wait number lostAt and those after it end with the access now, those before it with
+// came.
 type waited struct {
 	core.ApprovalService
-	came, now     core.Principal
+	came, now     core.ApprovalAccess
 	waits, lostAt int
 }
 
-func (w *waited) Wait(context.Context, core.Principal, core.ApprovalID, time.Duration) (core.Approval, core.Principal, error) {
-	p := w.came
+func (w *waited) Wait(context.Context, core.Principal, core.ApprovalID, time.Duration) (core.Approval, core.ApprovalAccess, error) {
+	access := w.came
 	if w.waits++; w.waits >= w.lostAt {
-		p = w.now
+		access = w.now
 	}
-	return core.Approval{Op: "github.file.download@1", Status: core.ApprovalPending,
-		Bind: map[string]string{"owner": "acme", "sha": "2fd4e1c67a2d28fced849ee1bb76e7391b93eb12"}}, p, nil
-}
-
-func (w *waited) MayDecide(_ context.Context, p core.Principal, _ core.ApprovalID) (bool, error) {
-	return len(p.Roles) > 0, nil
+	a := core.Approval{Op: "github.file.download@1", Status: core.ApprovalPending,
+		Bind: map[string]string{"owner": "acme", "sha": "2fd4e1c67a2d28fced849ee1bb76e7391b93eb12"}}
+	if access.Preview {
+		a.Preview.Text = "what it does"
+	}
+	return a, access, nil
 }

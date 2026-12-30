@@ -655,8 +655,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Directory: an.Directory(), Sessions: an, // account passkeys, web sessions on the identity side
 		Confirmer: conf, Verifier: conf,
 		Access:    g.events,
-		Recording: results.Recording,
-		Clients:   appReg}) // 35 Client approvals
+		Recording: results.Recording, Connection: cat.Connection,
+		Clients: appReg}) // 35 Client approvals
 	if err != nil {
 		return err
 	}

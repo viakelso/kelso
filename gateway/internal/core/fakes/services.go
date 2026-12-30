@@ -475,16 +475,17 @@ func (s *ApprovalService) cancel(id core.ApprovalID) (*fakeApproval, error) {
 }
 
 // Wait implements core.ApprovalService by polling every 10 ms.
-func (s *ApprovalService) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, timeout time.Duration) (core.Approval, core.Principal, error) {
+func (s *ApprovalService) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, timeout time.Duration) (core.Approval, core.ApprovalAccess, error) {
 	deadline := time.Now().Add(timeout)
 	for {
 		a, err := s.Get(ctx, p.Workspace, id)
 		if err != nil || (a.Status != core.ApprovalPending && a.Status != core.ApprovalApproved && a.Status != core.ApprovalExecuting) || time.Now().After(deadline) {
-			return a, p, err
+			decides, _ := s.MayDecide(ctx, p, id)
+			return a, core.ApprovalAccess{Principal: p, Preview: true, Decides: decides, Connection: true}, err
 		}
 		select {
 		case <-ctx.Done():
-			return a, p, ctx.Err()
+			return a, core.ApprovalAccess{Principal: p}, ctx.Err()
 		case <-time.After(10 * time.Millisecond):
 		}
 	}

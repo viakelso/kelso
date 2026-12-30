@@ -10,11 +10,11 @@ import (
 )
 
 // Waited is what the answer to a wait for an approval is prepared from. Whoever renders it or fetches something for it
-// does so with Principal, which is also the one in the context it gets.
+// does so by its access, whose Principal is also the one in the context it gets.
 type Waited struct {
-	Principal core.Principal // the caller, as its access stood when the preparation began
-	Approval  core.Approval
-	HasResult bool // Principal may have the result of the approved call (Results.Look), which is then set
+	core.ApprovalAccess // the caller's, as it stood when the preparation began
+	Approval            core.Approval
+	HasResult           bool // Principal may have the result of the approved call (Results.Look), which is then set
 	Result
 }
 
@@ -43,12 +43,13 @@ func AnswerWait[T any](ctx context.Context, approvals core.ApprovalService, resu
 	timeout time.Duration, prepare func(context.Context, Waited) (T, error)) (T, error) {
 	var none T
 	deadline := time.Now().Add(timeout)
-	a, p, err := approvals.Wait(ctx, p, id, timeout)
+	a, access, err := approvals.Wait(ctx, p, id, timeout)
 	if err != nil {
 		return none, err
 	}
 	for try := 1; ; try++ {
-		w := Waited{Principal: p, Approval: a}
+		p = access.Principal
+		w := Waited{ApprovalAccess: access, Approval: a}
 		pctx := core.WithPrincipal(ctx, p)
 		switch a.Status {
 		case core.ApprovalExecuted, core.ApprovalFailed, core.ApprovalUnknown:
@@ -57,12 +58,12 @@ func AnswerWait[T any](ctx context.Context, approvals core.ApprovalService, resu
 			}
 		}
 		out, perr := prepare(pctx, w)
-		var now core.Principal
+		var now core.ApprovalAccess
 		if a, now, err = approvals.Wait(ctx, p, id, 0); err != nil {
 			return none, err
 		}
-		same := core.SameAccess(p, now)
-		p = now
+		same := access.Same(now)
+		access = now
 		switch {
 		case same && perr != nil:
 			return none, perr

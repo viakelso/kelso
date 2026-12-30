@@ -178,9 +178,9 @@ type endingAccess struct {
 	waits, endsAt int
 }
 
-func (a *endingAccess) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, d time.Duration) (core.Approval, core.Principal, error) {
+func (a *endingAccess) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, d time.Duration) (core.Approval, core.ApprovalAccess, error) {
 	if a.waits++; a.waits == a.endsAt {
-		return core.Approval{}, core.Principal{}, kelso.New(problem.Unauthenticated, "")
+		return core.Approval{}, core.ApprovalAccess{}, kelso.New(problem.Unauthenticated, "")
 	}
 	return a.ApprovalService.Wait(ctx, p, id, d)
 }

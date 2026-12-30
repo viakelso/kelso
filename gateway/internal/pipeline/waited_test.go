@@ -22,14 +22,14 @@ type accessByWait struct {
 	waits  int
 }
 
-func (a *accessByWait) Wait(_ context.Context, p core.Principal, id core.ApprovalID, _ time.Duration) (core.Approval, core.Principal, error) {
+func (a *accessByWait) Wait(_ context.Context, p core.Principal, id core.ApprovalID, _ time.Duration) (core.Approval, core.ApprovalAccess, error) {
 	a.waits++
 	s := a.scopes(a.waits)
 	if s == "" {
-		return core.Approval{}, core.Principal{}, kelso.New(problem.Unauthenticated, "")
+		return core.Approval{}, core.ApprovalAccess{}, kelso.New(problem.Unauthenticated, "")
 	}
 	p.Scopes = []string{s}
-	return core.Approval{ID: id, Status: core.ApprovalExecuted}, p, nil
+	return core.Approval{ID: id, Status: core.ApprovalExecuted}, core.ApprovalAccess{Principal: p}, nil
 }
 
 // onceStore holds one result that is handed out once.
@@ -112,5 +112,37 @@ func TestAnswersFollowTheAccessTheyLeaveWith(t *testing.T) {
 				t.Errorf("the result is there: %v, want %v", store.there, c.left)
 			}
 		})
+	}
+}
+
+// accesses is an approval service whose n-th Wait ends with the n-th of them, the last one from then on.
+type accesses struct {
+	core.ApprovalService
+	list  []core.ApprovalAccess
+	waits int
+}
+
+func (a *accesses) Wait(_ context.Context, _ core.Principal, id core.ApprovalID, _ time.Duration) (core.Approval, core.ApprovalAccess, error) {
+	a.waits++
+	return core.Approval{ID: id}, a.list[min(a.waits, len(a.list))-1], nil
+}
+
+// Rights that don't belong to the caller count as well: with the same principal, an answer that was prepared for more than
+// the last check finds never leaves.
+func TestAnswersFollowTheRightsBesideThePrincipal(t *testing.T) {
+	p := core.Principal{Workspace: "wsp_a", ID: "usr_a"}
+	all := core.ApprovalAccess{Principal: p, Preview: true, Decides: true, Connection: true}
+	for name, lose := range map[string]func(*core.ApprovalAccess){
+		"the preview":    func(a *core.ApprovalAccess) { a.Preview = false },
+		"the decision":   func(a *core.ApprovalAccess) { a.Decides = false },
+		"the connection": func(a *core.ApprovalAccess) { a.Connection = false },
+	} {
+		less := all
+		lose(&less)
+		out, err := pipeline.AnswerWait(t.Context(), &accesses{list: []core.ApprovalAccess{all, less}}, nil, p, "apr_a", time.Minute,
+			func(_ context.Context, w pipeline.Waited) (core.ApprovalAccess, error) { return w.ApprovalAccess, nil })
+		if err != nil || !out.Same(less) || out.Same(all) {
+			t.Errorf("%s lost: answered with %+v, %v", name, out, err)
+		}
 	}
 }

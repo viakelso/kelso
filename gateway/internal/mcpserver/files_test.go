@@ -147,7 +147,7 @@ func TestWaitedImageIsFetchedWithTheAccessByThen(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var fetched, asked []core.Principal
 			w := newWorld(t, func(c *mcpserver.Config) {
-				c.Approvals = waitedDownload{c.Approvals, narrow}
+				c.Approvals = waitedDownload{ApprovalService: c.Approvals, narrow: narrow}
 				c.Results = imageResult(func(p core.Principal) { asked = append(asked, p) })
 				c.Files = fetchSpy(func(p core.Principal) { fetched = append(fetched, p) })
 			})
@@ -177,7 +177,7 @@ func TestWaitedImageIsFetchedWithTheAccessByThen(t *testing.T) {
 func TestWaitedImageNeedsTheAccessToTheEnd(t *testing.T) {
 	access := &endingAccess{}
 	w := newWorld(t, func(c *mcpserver.Config) {
-		access.ApprovalService = waitedDownload{c.Approvals, func(*core.Principal) {}}
+		access.ApprovalService = waitedDownload{ApprovalService: c.Approvals, narrow: func(*core.Principal) {}}
 		c.Approvals, c.Results = access, imageResult(func(core.Principal) {})
 		c.Files = fetchSpy(func(core.Principal) { access.endsAt = access.waits + 1 })
 	})
@@ -204,7 +204,7 @@ func TestWaitedAnswerFollowsTheAccessItLeavesWith(t *testing.T) {
 			}
 			waits := 0
 			w = newWorld(t, func(c *mcpserver.Config) {
-				c.Approvals = waitedDownload{c.Approvals, func(p *core.Principal) {
+				c.Approvals = waitedDownload{ApprovalService: c.Approvals, narrow: func(p *core.Principal) {
 					if waits++; waits > 1 {
 						narrow(p)
 					}
@@ -237,6 +237,54 @@ func TestWaitedAnswerFollowsTheAccessItLeavesWith(t *testing.T) {
 	}
 }
 
+// Who loses sight of the connection while the answer is prepared, with nothing else changed, isn't told its account. The image
+// that the first preparation used up isn't offered again.
+func TestWaitedAccountNeedsItsConnectionToTheEnd(t *testing.T) {
+	for name, lost := range map[string]bool{"seen throughout": false, "lost": true} {
+		t.Run(name, func(t *testing.T) {
+			waits, fetches := 0, 0
+			w := newWorld(t, func(c *mcpserver.Config) {
+				c.Approvals = waitedDownload{ApprovalService: c.Approvals, narrow: func(*core.Principal) { waits++ },
+					unshared: func() bool { return lost && waits > 1 }}
+				c.Results = imageResult(func(core.Principal) {})
+				c.Files = onceFetched{&fetches}
+			})
+			p := w.principal()
+			p.Roles = []string{"owner"}
+			res, err := w.client(p, mcpserver.Revision, nil).CallTool(t.Context(), &mcp.CallToolParams{Name: mcpserver.ToolApprovalWait,
+				Arguments: map[string]any{"approval_id": "apr_x", "timeout_s": 5}})
+			if err != nil || res.IsError {
+				t.Fatalf("%v %+v", err, res)
+			}
+			if _, told := res.StructuredContent.(map[string]any)["account"]; told == lost {
+				t.Errorf("the account is told: %v", told)
+			}
+			var image, link bool
+			for _, c := range res.Content {
+				switch c.(type) {
+				case *mcp.ImageContent:
+					image = true
+				case *mcp.ResourceLink:
+					link = true
+				}
+			}
+			if said := strings.Contains(strings.Join(texts(res), " "), "could not be delivered"); image == lost || link || said != lost {
+				t.Errorf("image %v, link %v, said that it is gone: %v", image, link, said)
+			}
+		})
+	}
+}
+
+// onceFetched serves an image once, as a handle does.
+type onceFetched struct{ n *int }
+
+func (f onceFetched) Blob(context.Context, core.Principal, core.FileHandleID, int64) (files.Blob, error) {
+	if *f.n++; *f.n > 1 {
+		return files.Blob{}, kelso.New(problem.FileHandleGone, "")
+	}
+	return files.Blob{Data: []byte("\x89PNG"), Type: "image/png", Name: "a.png"}, nil
+}
+
 // connectionSpy says who asks for a connection.
 type connectionSpy struct {
 	core.Catalog
@@ -262,12 +310,14 @@ func (f imageSpy) Blob(_ context.Context, p core.Principal, _ core.FileHandleID,
 // waitedDownload is an approval service whose wait ends with an executed download and a caller with less access.
 type waitedDownload struct {
 	core.ApprovalService
-	narrow func(*core.Principal)
+	narrow   func(*core.Principal)
+	unshared func() bool // the connection is
 }
 
-func (a waitedDownload) Wait(_ context.Context, p core.Principal, id core.ApprovalID, _ time.Duration) (core.Approval, core.Principal, error) {
+func (a waitedDownload) Wait(_ context.Context, p core.Principal, id core.ApprovalID, _ time.Duration) (core.Approval, core.ApprovalAccess, error) {
 	a.narrow(&p)
-	return core.Approval{ID: id, Connection: "work-github", Status: core.ApprovalExecuted, File: &core.ApprovalFile{Deliver: "inline"}}, p, nil
+	return core.Approval{ID: id, Connection: "work-github", Status: core.ApprovalExecuted, File: &core.ApprovalFile{Deliver: "inline"}},
+		core.ApprovalAccess{Principal: p, Connection: a.unshared == nil || !a.unshared()}, nil
 }
 
 // imageResult keeps the result of a download of an image, and says who asked for it.
