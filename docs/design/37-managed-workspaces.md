@@ -3,6 +3,14 @@
 > **State:** proposed; not built ([ADR-0061](../adr/0061-managed-workspaces.md)). Everything below is a requirement for
 > building it, except where a sentence says what holds today. It needs the runtime part of several workspaces per
 > gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which isn't built either.
+>
+> **The contract exists before the server:** the routes, fields and codes are in the
+> [OpenAPI document](../../api/openapi/kelso.v1.yaml), tag `managed`, and the assertion has a
+> [schema](../../api/schemas/user-assertion.v1.json) and
+> [vectors](../../api/testvectors/user-assertion.json). The refusals have a
+> [schema](../../api/schemas/managed-answers.v1.json) too. A gateway has none of these routes yet and answers each with
+> `501 not_implemented`. A [small product](../../web/packages/sdk-ts/examples/managed-product.ts) shows how they fit
+> together.
 
 A product built on kelso gives each of its customers, a person or a team, a workspace. Their people connect accounts on
 a short page in the product's style and never sign up for kelso. The product then calls operations for them, through the
@@ -76,6 +84,10 @@ carries this class.
 that of [13](13-public-api-and-integrations.md#looking-up-a-key), without content. So a suspension never hides whether a
 request sent just before took effect.
 
+A key belongs to the principal that used it, so the lookup takes the user's kelso id and finds the requests the app sent
+with that user's own tokens. An agent's keys are its own. For an id the workspace never had the answer is `not_found`,
+not `user_unknown`, so that a wrong id never looks like the end of an access.
+
 **The check also runs before every grant is signed,** with the class of that grant. Today every path that signs a grant
 gets its signer from one place, so queued work, approved calls and an agent's child tokens can't go round it.
 
@@ -125,22 +137,34 @@ grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer
 assertion=<JWT>
 ```
 
+The management routes take a token of their own, with the scope `workspaces:manage` and nothing else:
+
+```
+POST /oauth2/token        client authentication: private_key_jwt; DPoP proof
+grant_type=client_credentials
+scope=workspaces:manage
+```
+
+Which set the client authentication's key is in decides: a **manage** key gets only the second token, an **act** key
+only the first. The other one is `invalid_client`.
+
 **Profile v1.** The version is in `typ`, so a different profile is a different format and never a silent change:
 
 | Part | Rule |
 |---|---|
 | `typ` | `kelso-user-assertion-v1+jwt`; anything else is refused |
-| `alg` | `ES256` or `EdDSA`; `kid` names a key of the app's **act** set |
+| `alg`, `kid` | `ES256` or `EdDSA` (Ed25519); `kid` is required and names a key of the app's **act** set |
 | `iss` | the app's client id, equal to the authenticated client |
-| `sub` | the product's own id for the user (`external_id`), compared exactly; an unknown one is refused |
+| `sub` | the product's own id for the user (`external_id`), compared exactly; an unknown one is refused as `user_unknown` |
 | `aud` | kelso's issuer identifier, as the only value |
-| `wsp` | the workspace id; the workspace must be managed by this app |
-| `scope` | what the token may do, within the ceiling |
-| `iat`, `exp`, `jti` | `iat` not in the future, `exp` after `iat` by at most 5 minutes, with the 5 s clock allowance used for every proof; used once, also across restarts |
+| `wsp` | the workspace id; the workspace must be managed by this app, else `workspace_unknown` |
+| `scope` | what the token may do, within the ceiling: scope names with one space between them, at least one. The request has no `scope` beside it |
+| `iat`, `exp`, `jti` | `iat` not in the future, `exp` after `iat` by at most 5 minutes, with the 5 s clock allowance used for every proof; used once, also across restarts; `jti` has 16 to 256 characters |
 
-Unknown claims are refused. Client authentication stays a separate JWT with its own rules
-([ADR-0031](../adr/0031-registered-app-clients.md) §2). Assertions, client authentication and approval decisions keep
-separate replay records, and none is accepted in another's place.
+Every part is required; unknown claims and header members are refused. `assertion_invalid` names the part in `detail`:
+the header member or claim, `signature`, or `claims` for one that is unknown or can't be read. Client authentication
+stays a separate JWT with its own rules ([ADR-0031](../adr/0031-registered-app-clients.md) §2). Assertions, client
+authentication and approval decisions keep separate replay records, and none is accepted in another's place.
 
 [RFC 10070](https://www.rfc-editor.org/rfc/rfc10070.html#section-4) lets an authorization grant name the issuer or the
 token endpoint, and client authentication only the issuer. The profile takes the issuer for both. The idea of such an
@@ -156,14 +180,15 @@ from the app's assertion, not from a consent on kelso's page.
 
 **The acting user is named, as the product's statement.** Every call, approval and audit entry made with such a token
 names the user it was made for: kelso's `usr_…` id, the product's `external_id`, and the app that stated it
-(`stated_by`). The API and the log mark this apart from a user who signed in to kelso, so nobody reads it as an identity
-kelso checked. An agent's calls name the user at the root of its chain in the same way.
+(`stated_by`), together as `acting_user`. The API and the log mark this apart from a user who signed in to kelso, so
+nobody reads it as an identity kelso checked. An agent's calls name the user at the root of its chain in the same way.
 
 ## Refusals
 
 This section is the only definition of the refusal codes. A product must react differently to a stop, a suspension, a
 removed user and a failure of kelso. So each cause has one stable `code`, the same at the token endpoint and on every
-request, together with `can_pass`: whether the same request may succeed later as it is.
+request. `can_pass` stands beside it and says whether the same request may succeed later as it is; only
+`unauthenticated`, which names no cause, goes without.
 
 | `code` | Cause | `can_pass` | Token endpoint | Request |
 |---|---|---|---|---|
@@ -174,13 +199,19 @@ request, together with `can_pass`: whether the same request may succeed later as
 | `app_stopped` | the operator stopped the app | yes | 400 `unauthorized_client` | 403 |
 | `workspace_creating` | not ready yet | yes | 400 `unauthorized_client` | 403 |
 | `workspace_suspended` | `detail`: `by_app` or `by_operator` | yes | 400 `unauthorized_client` | 403 |
-| `workspace_deleting` | in deletion | while it can be restored | 400 `unauthorized_client` | 403 |
+| `workspace_deleting` | in deletion; `detail`: `by_app` or `by_operator` | while it can be restored | 400 `unauthorized_client` | 403 |
 | `workspace_deleted` | gone for good | no | 400 `invalid_grant` | 403 |
-| `user_unknown` | the workspace has no such active user | no | 400 `invalid_grant` | 403 |
-| `ceiling_denied` | outside the ceiling; `detail` names the scope, connector or operation | yes | 400 `invalid_scope` | 403 |
+| `user_unknown` | the workspace never had such a user, or removed them | no | 400 `invalid_grant` | 403 |
+| `user_disabled` | the user is there but disabled; the same code and answer as for [every other token](05-identity-and-tokens.md) | yes | 400 `unauthorized_client` | 403 |
+| `ceiling_denied` | outside the ceiling, or a connector that [isn't offered](#oauth-apps); `detail` names the scope, connector, operation or permission, or `grace` | yes | 400 `invalid_scope` | 403 |
 | `app_limit_reached` | an hourly limit; `detail`: `users` or `destructions` | yes | 429 `temporarily_unavailable` | 429 |
 | `check_unavailable` | the live check can't read what it needs | yes | 503 `temporarily_unavailable` | 503 |
 | `internal` | an error of kelso | yes | 500 `server_error` | 500 |
+
+One more code belongs to a single route: [`connect_code_invalid`](#the-session-object), 403, `can_pass` no. A
+request can also fail as any other request does ([13](13-public-api-and-integrations.md#errors)): `invalid_input`, or
+`not_found` for a connection, a connect session, a key or an `Idempotency-Key`. None of these says anything about the
+workspace or the user.
 
 **The order of the checks.** The first one that fails gives the code:
 
@@ -188,7 +219,8 @@ request, together with `can_pass`: whether the same request may succeed later as
 2. at the token endpoint, the assertion;
 3. **ownership**: the workspace belongs to this app. For a workspace of another app the answer is `workspace_unknown`,
    whatever its state, its users or its ceiling are;
-4. the app's stop, the workspace's state, the user, the ceiling, the limits, in this order.
+4. the app's stop, the workspace's state, the user (first whether there is one, then whether they are disabled), the
+   ceiling, the limits, in this order.
 
 A check that can't be made ends with `check_unavailable`; nothing after it is named.
 
@@ -221,7 +253,7 @@ HTTP/1.1 400 Bad Request
 Content-Type: application/json
 Cache-Control: no-store
 
-{"error": "invalid_grant", "error_description": "No active user has this id.",
+{"error": "invalid_grant", "error_description": "The workspace has no user with this id.",
  "code": "user_unknown", "can_pass": false, "history": "hst_…"}
 ```
 
@@ -237,8 +269,8 @@ Retry-After: 5
 
 **What a client may conclude**
 
-- **Only `workspace_deleted` and `user_unknown` end an access,** and only with the client's current `history`
-  ([below](#when-the-history-changes)). A client treats every other code, an unknown code, a body it can't read and no
+- **Only `workspace_deleted` and `user_unknown` can end an access,** and only by
+  [the rule below](#when-the-history-changes). A client treats every other code, an unknown code, a body it can't read and no
   answer as "not now", and deletes nothing.
 - **`unauthenticated` names no cause.** The token may have expired or ended, or the proof, its key or the clock may be
   wrong. A client tries once more with a new assertion, whose answer may name a cause. If the new token is refused in
@@ -254,30 +286,44 @@ can only be equal or different. These answers carry the one they were read from,
 - the refusals `workspace_deleted`, `workspace_unknown` and `user_unknown`;
 - reading and listing workspaces, and the outcome of a request, `not_found` included.
 
-A client keeps one current history, at first the one `/.well-known/kelso` gives. It compares every answer above with it
-before it concludes anything:
+**The rule.** A client keeps one record that all its processes share: the `history` it knows, whether it has
+**reconciled** with it, and a `generation`, a random value that is new with every change of the other two.
 
-| The answer's `history` | The client |
-|---|---|
-| the current one | may act on the answer |
-| missing where it belongs | concludes nothing |
-| another one | concludes nothing yet, and reads `/.well-known/kelso` with a request **sent after** this answer arrived. If that gives the current history, the answer was late and changes nothing. Otherwise the history it gives becomes the current one, and the client reconciles |
+1. A request remembers the record as it was before the request was sent.
+2. An answer with another `history` than the remembered one ends nothing: it may be late, or the first after a restore.
+   The client then reads `/.well-known/kelso`. If that also gives another history, it becomes the known one, not
+   reconciled. Only the first history a new client learns counts as reconciled.
+3. `workspace_deleted` and `user_unknown` end an access in **one step of the client's store**, and only if the answer has
+   the remembered history, the record still has the remembered generation, and it is reconciled. The step names kelso's
+   ids, `wsp_…` or `usr_…`: a user made again since has another one.
 
-Only one such read runs at a time, so an older one can't overwrite a newer one. **To reconcile** means:
+Every change of the record has the same condition, that its generation is still the remembered one. When a condition
+fails or the store can't write, nothing has happened, and the next request decides. So nothing rests on what one process
+remembers.
+
+**To reconcile** means, once `/.well-known/kelso` gives the known history:
 
 1. Keep all local ids, and the record of what the client ordered to be deleted or destroyed. Delete nothing locally.
 2. List the workspaces and repeat those deletions. They are carried out again, also when they were confirmed before.
 3. A workspace or user that is missing now, but that the client still wants, is lost with the backup and not ended:
    create it again, and let the person connect again.
 4. Take no missing `Idempotency-Key` from before as proof that nothing was sent.
+5. Mark the record reconciled, if it still has the generation it had before step 1. Otherwise start again.
 
-Until this is done, no refusal ends an access.
+When a client restores a backup **of its own**, it gives the record a new generation and marks it not reconciled before
+it serves anybody.
+
+**What this can't do.** kelso doesn't know what a client meant to delete. If the client loses its own list of deletions,
+kelso can't give it back, and what a restore brought back to life stays alive until somebody deletes it again. And until
+the first answer after a restore, nobody at the client knows of it: a refusal from just before still ends the access.
 
 ## Policy within the ceiling
 
 The product sets a workspace's policy as the four permissions of [30](30-agent-permissions.md#rules) (`read`, `write`,
-`outward`, `high_risk`) or as the name of a shortcut. A value looser than the ceiling is refused when it is set. At
-every decision the strictest of the policy and the ceiling counts, so a lowered ceiling works at once.
+`outward`, `high_risk`) or as the name of a shortcut, which sets these four and nothing else. What it leaves out at
+creation is what `trusted-writes` sets, or the ceiling where that is stricter. A value looser than the ceiling is
+refused when it is set. At every decision the strictest of the policy and the ceiling counts, so a lowered ceiling works
+at once.
 
 A product that shows a person the exact message and lets them confirm it can so send it without a second question. An
 agent must not get that by inheritance. Therefore:
@@ -298,10 +344,14 @@ product must do the same. A direct call isn't proof that a person confirmed anyt
 ## Connecting an account
 
 ```
-product server → POST …/connect-sessions {user, connector, return_url, state}   → a session, with its url
+product server → POST …/connect-sessions {user, connector, return_url, state[, connection]} → a session, with its url
 browser        → url → page in the product's style → provider → kelso's callback → return_url?session&state[&code]
 product server → POST …/connect-sessions/{id}/complete {code, user}             → the session, completed
 ```
+
+`connection` names the connection to sign in to again; then only the same account will do. Without it any account is
+taken, and one the user has connected already is [reconnected](#two-sign-ins-to-one-account). `state` is the product's own random
+value for this browser and has nothing to do with the session's `state`, which says how far it is.
 
 ### What each side must do
 
@@ -343,7 +393,7 @@ stranger's browser. kelso itself:
 | `completed`, `failed`, `expired`, `cancelled` | — | final; readable for 7 days, or until the workspace's rows are removed |
 
 Suspending or deleting the workspace, removing the user or stopping the app cancels its open sessions, `completing`
-ones too. **A final state never changes.**
+ones too. So does [disconnecting an account](#disconnecting-while-a-sign-in-waits) for the sessions it is about. **A final state never changes.**
 
 ### The session object
 
@@ -358,7 +408,7 @@ completing a session all answer with the same object:
 | `deadline` | in `created`, `started`, `awaiting_completion` | when this state expires |
 | `url` | only in the answer that creates the session | the link for the browser. It is given once; a lost one means a new session |
 | `reason` | in `failed`, `cancelled` | from the list below |
-| `connection` | only in `completed` | `id`, `account_id` (the service's own, stable id), `account_label` (text from the service, to be escaped), `limited` |
+| `connection` | only in `completed` | `id`, `account_id` and, for some services, `account_host` ([which account it is](#knowing-an-account-again)), `account_label` (text from the service, to be escaped), `limited` |
 | `reconnected` | only in `completed` | whether the account already belonged to a connection of this user, which then kept its id |
 
 ```
@@ -401,8 +451,8 @@ read names it: no session, list of connections, event, log entry or error.
 | `failed` | `kelso_error` | an error of kelso |
 | `cancelled` | `by_person` | "Back" on kelso's page |
 | `cancelled` | `by_app` | the product cancelled it |
-| `cancelled` | `superseded` | a later reconnect of the same connection took its place |
-| `cancelled` | `access_ended` | the workspace, the user or the app no longer allows it |
+| `cancelled` | `superseded` | a newer sign-in of the same user to the same account [took its place](#two-sign-ins-to-one-account) |
+| `cancelled` | `access_ended` | the workspace, the user or the app no longer allows it, or the account was [disconnected](#disconnecting-while-a-sign-in-waits) meanwhile |
 
 The provider's own error is mapped to this list and never passed on, as on the setup page
 ([06](06-broker-protocol-and-grants.md#errors-the-setup-wizard-explains)).
@@ -427,6 +477,9 @@ is **accepted**: in one transaction it fixes the code and the user of that call 
 - With `other_person` the staged credential can't be used from that moment, and its destruction is ordered. The state
   doesn't say that the broker has confirmed it.
 
+**Cancelling** answers with the session too: `200` in its final state, which may be one it had before, or `202` while
+the broker decides whether an activation came first.
+
 ### Staged credentials
 
 Each sign-in gets a **generation**, a number that only grows within a workspace's store and never repeats. The broker
@@ -437,9 +490,9 @@ one staged credential, and only these transitions, each one transaction at the b
 | Order | Effect | Otherwise |
 |---|---|---|
 | **Stage N** | after the exchange and the identity probe: if N isn't retired and is newer than every generation the slot ever staged, stores it as staged, with a deadline, and retires an earlier staged one | N was staged before: the first answer again, nothing changes; else refused |
-| **Activate N** | if N is staged and its deadline hasn't passed: checks pin, account index and limits again, makes N live and destroys the old live one | N was activated before, even if it has been replaced since: the same answer again; else refused |
+| **Activate N** | if N is staged and its deadline hasn't passed: checks pin, account index and limits again, makes N live and destroys the old live one. If the same user has the account connected by now, N goes to [that connection](#two-sign-ins-to-one-account) | N was activated before, even if it has been replaced since: the same answer again; else refused |
 | **Drop N** | retires N and destroys it if it is staged. If N isn't staged yet, it can't be any more | N was activated: says so, and changes nothing |
-| **Destroy up to N** | retires every generation up to N and destroys the live and the staged credential among them | nothing left: the same answer again |
+| **Destroy up to N** | retires every generation up to N and destroys the live and the staged credential among them, and [this user's other staged sign-ins](#disconnecting-while-a-sign-in-waits) to the account | nothing left: the same answer again |
 
 - **A retired generation never comes back.** The broker keeps, per slot, the newest generation ever staged, the retired
   ones and the outcome of each order, durably and in the transaction of the order itself. A generation is retired when
@@ -452,8 +505,7 @@ one staged credential, and only these transitions, each one transaction at the b
 - **Races end at the broker.** Cancelling sends *drop*. If a signed activation arrived first, the session ends
   `completed`; if not, the activation is refused and the session ends `cancelled`. Until the broker answers, the session
   stays `completing`. A suspended or stopped product can't use the connection in either case.
-- **Two reconnects at once:** the later one drops the earlier staged credential, so an old session can't replace a newer
-  sign-in. A refresh that ends after its generation is gone is thrown away.
+- A refresh that ends after its generation is gone is thrown away.
 - A lost answer is harmless: every order can be sent again.
 
 **Reconnecting** stages the new credential next to the live one, which keeps working until activation. A session for a
@@ -462,6 +514,86 @@ after a lost sign-in or in a second tab, and shouldn't have to agree twice. The 
 policy, and the session says `reconnected`. If the account's old credential is still to be destroyed, the broker does
 that first; if it can't, the session fails with `account_busy`. Another user's account is refused, before the credential
 is stored and again at activation, without naming the connection.
+
+#### Two sign-ins to one account
+
+**The newer sign-in always wins**, for new connections and reconnects alike. Newer means the higher generation, which
+the broker gives when the person clicks on kelso's page, not the later `complete`. The broker compares the account with
+the user's connections twice, when it stages a credential and, in the transaction that makes it live, when it activates
+one, because another session may have connected the account in between:
+
+| The same user's connection to the account | At staging | At activation |
+|---|---|---|
+| none | staged for a new connection | a new connection; `reconnected: false` |
+| one, for which no newer sign-in was ever staged | staged for that connection. Every older sign-in to the account that is still staged is dropped, and its session ends `cancelled` with `superseded` | goes live in that connection, which keeps its id; `reconnected: true` |
+| one, for which a newer sign-in was staged: live, waiting, or ended by now (cancelled, expired) | not staged: `cancelled` with `superseded` | dropped: `cancelled` with `superseded`; the connection keeps the credential it has |
+| one that is being destroyed | `failed` with `account_busy`, unless that can be finished first | the same |
+
+So of two sessions for a new connection, both signed in to the same account, the older one completed first makes the
+connection and the newer one reconnects it. Completed the other way round, the newer one makes the connection and the
+older one is superseded. Both orders leave one connection, with the newer credential. If both activations wait for the
+broker, their order is open: the older session may end either way, and one connection stays, with the newer credential.
+If the newer one is cancelled or runs out before there is any connection, the older one still makes it.
+If the connection belongs to another user, the session ends `failed` with `already_connected`, at staging or at
+activation.
+
+A sign-in may have been staged before the connection existed, in a slot of its own. When an activation makes the
+connection, sign-ins of the same user to the same account that are still staged count as staged for it: the broker
+takes the highest of their generations over as the newest one of the connection's slot.
+
+#### Disconnecting while a sign-in waits
+
+Disconnecting an account is the person's newer decision, so no open tab brings it back. The order to destroy a
+connection ends the user's open sessions that
+
+- name this connection, in whatever state, or
+- are signed in to its account already (`awaiting_completion`, `completing`), also in a slot of their own.
+
+They end `cancelled` with `access_ended`, and the gateway sends *drop* for what is staged before it orders the
+destruction. If an activation reached the broker first, its credential is live in the connection, and the destruction
+covers it: the order names the highest generation given so far. The result is the same whether the broker is there or
+away.
+
+- **One transaction at the gateway** records the state `disabled`, the end of the sessions, the drops and the order. So
+  repeating the request ends no sessions, and doesn't have to: by then another connection may have the account.
+- **The broker's order to destroy also retires every staged sign-in of the same user to that account,** in whatever slot,
+  up to the number it names, in the same transaction. The gateway may not know yet that a sign-in was staged, and a drop
+  can be late. A session whose sign-in was retired that way ends `cancelled` with `access_ended` too.
+- A repeated order names the number of the first one, so it touches no later sign-in. A sign-in that was only clicked
+  isn't retired.
+- **A session that names a connection never makes another one.** If that connection isn't there any more, it ends
+  `cancelled` with `access_ended`.
+- A session that isn't signed in yet and names no connection stays open. Signing in after the disconnect is a new
+  decision.
+
+#### Knowing an account again
+
+A product may want to know an account again after it was disconnected, to keep old links alive. Two connections have the
+same account if `connector`, `account_host` and `account_id` are all equal, as strings. `account_label` is for people and
+may change. `account_host` is the server, and is present only where an `account_id` is unique within one server; absent
+on both sides counts as equal. `account_id` is opaque: what it is made of differs, and a product must not take it apart.
+
+| Connector | `account_id` | Unique with | With another OAuth app |
+|---|---|---|---|
+| github | the numeric user id | the connector | the same |
+| gitlab | the numeric user id | also `account_host` | the same |
+| google | the account's `sub`; not built, see below | the connector | the same |
+| slack | team and user id | the connector | the same for a person; a bot is the app's own user, so another one |
+| linear | organization and user id | the connector | the same for a person |
+| notion | the workspace and the person; not built, see below | the connector | the same |
+| atlassian | the user's address in the API: it holds the site, and the user name on Data Center | the connector | tokens only |
+| mattermost | the server's user id | also `account_host` | tokens only |
+| telegram | the bot's numeric id | the connector | tokens only |
+| mail | the login and the IMAP server | the connector | passwords only |
+
+- **What changes an id anyway:** a Slack workspace that joins an Enterprise organization can give its people new ids; an
+  Atlassian site or a user name on Data Center can be renamed. The account then counts as another one: connecting it
+  again makes a second connection, and a session that names the old one ends with `other_account`.
+- **Google and Notion** have another id today. Google's is the mail address, which can change and can later belong to
+  somebody else; its `sub` comes from the userinfo endpoint and needs the `openid` scope. Notion's is the integration's
+  bot, so another OAuth app gives another one, and Notion doesn't say whether signing in again keeps it
+  ([06](06-broker-protocol-and-grants.md#identity-probe)). Neither is offered through a connect session before the broker
+  takes the id in the table; until then `GET …/connectors` says `unsupported`.
 
 A compromised gateway can activate without the product. It gains the use of an account a person has just connected,
 within the cap, as it could today ([04](04-threat-model.md#compromised-gateway)).
@@ -476,16 +608,25 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
 | `destruction_pending` | the broker hasn't confirmed, for example because it is offline or its key store failed; the order is repeated |
 | `destroyed` | the broker confirmed it |
 
-- **What `destroyed` means:** no key that is still kept can open the credential. Its ciphertext may stay in the file
-  until the space is reused. The same holds for a replaced credential and for a staged one that was dropped.
+- **What `destroyed` means:** the credential can no longer be read through the store and its key backend, by anybody.
+  The same holds for a replaced credential and for a staged one that was dropped. It is **no** promise about
+  - a call that already runs, which ends with the credential it has read, or what is left of one in the broker's memory;
+  - old blocks and snapshots of the disk. The ciphertext may stay there, and with a key file the old key too;
+  - copies of keys that the operator made.
+- **What the operator must do:** back up the store keys apart from the stores, or not at all, and keep neither longer
+  than the days stated as `backup_days`. Whoever has a copy of both from before can still read the credential.
 - **How:** each credential has its own data key, wrapped with the workspace's store key, as today. The broker makes a
   new store key, wraps the remaining data keys with it, and destroys the old store key. Only then it confirms. After a
   crash it goes on from there. One such change can serve several orders. A pool needs a key backend that can destroy one
   key at once; today's interface can't.
 - **Repeating an order carries it out again,** also when it was confirmed before. After a [restore](#after-a-restore)
   that is how a product makes sure.
-- Copies in the operator's backups last as long as those backups do. The operator states how long that is
-  (`backup_days`), and the API passes it on.
+- Copies in the operator's backups last as long as those backups do. The operator states how long that is, in days, and
+  the API passes it on as `backup_days`. It covers backups of the stores and of their keys, whichever last longer. It
+  stands with a connection that is `destroyed`, counted from `destroyed_at`, and with a workspace in deletion once all
+  its credentials are destroyed, counted from `credentials_destroyed_at`. It is absent when the operator states
+  nothing, and 0 when none is kept. Until when a backup may still hold a deleted workspace's rows is another fact,
+  `backups_until`.
 - **At the service.** kelso doesn't revoke the token there in the first version, and says so in the answer
   (`provider_revocation: not_attempted`). At Google, for example, revoking can end other grants of the same user and
   project, so each connector needs its own analysis first.
@@ -683,10 +824,30 @@ sign-in therefore uses another app.
 
 ## Lifecycle
 
-`creating` → `active` ⇄ `suspended` → `deleting` → `deleted`
+| State | Next | When |
+|---|---|---|
+| `creating` | `active`, `deleting` | it becomes `active` when its broker is enrolled and its background jobs run |
+| `active` | `suspended`, `deleting` | the app or the operator suspends or deletes it |
+| `suspended` | `active`, `deleting` | nobody's suspension stands any more: the app and the operator each lift their own |
+| `deleting` | `creating`, `active`, `suspended`, `deleted` | restored within the grace period, it returns to the state it had before; else its rows are removed |
+| `deleted` | — | final; only the proof is left |
 
-- **Creating** answers `202`. The workspace becomes `active` when its broker is enrolled and its background jobs run.
-  `external_id` is unique per managing app: the same request again returns the same workspace. Users and connect
+A request for the state a workspace is already in changes nothing and answers with the workspace. One its state doesn't
+allow is refused with that state's code:
+
+| Request | Allowed in |
+|---|---|
+| read or list workspaces; delete | every state |
+| change the policy, add a user | `creating`, `active`, `suspended` |
+| start a connect session | `creating`, `active` |
+| suspend, resume | `active`, `suspended` |
+| restore | all but `deleted` |
+| look up an outcome | `active`, `suspended`, `deleting` |
+| read or cancel a connect session, repeat `complete`; read or remove a user; read connections, disconnect | all but `deleted` |
+
+- **Creating** answers `202`. `external_id` is unique among the app's workspaces that aren't `deleted`, and decides
+  alone: a repeat returns the workspace as it is (`200`) and changes nothing, also when it asks for another policy.
+  After `deleted` the id is free, and a new workspace gets a new kelso id. Users and connect
   sessions can be made at once; a workspace that isn't ready within 10 minutes says so (`creation_delayed`) and kelso
   goes on trying.
 - **Suspending** applies from the next [live check](#the-ceiling-and-the-stop). It releases watches, cancels open
@@ -694,7 +855,8 @@ sign-in therefore uses another app.
 - **Deleting** is the product's right as long as it manages the workspace. It suspends, orders the destruction of all
   credentials at once, and starts a grace period of 7 days. Within it the workspace can be restored, without
   credentials. Then its rows, keys and stores are removed. If the operator allows it, the product can skip the grace
-  period (`grace: none`), for one that already gave its customer time to reconsider.
+  period (`grace=none`), for one that already gave its customer time to reconsider. A repeated delete carries the
+  destruction out again and never starts a new grace period; with `grace=none` it ends a running one.
 - **The proof.** A record remains, together with limits set on the pool host, and the app can read it: `deleted`, when
   the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data.
   Deletions are also logged for the operator outside the workspace, because its own log goes with it.
@@ -703,13 +865,15 @@ sign-in therefore uses another app.
 - **What the operator suspended or deleted, only the operator brings back.** The app resumes and restores only what it
   suspended or deleted itself.
 - **Removing a user** runs the [leave procedure](14-team-mode.md#members-leaving) and destroys the credentials of
-  their personal connections. The same `external_id` later makes a new user, with a new `usr_…` id and without the old
-  one's connections, approvals or tokens.
+  their personal connections. Removing them again repeats the destruction. The same `external_id` later makes a new
+  user, with a new `usr_…` id and without the old one's connections, approvals or tokens.
 
 ## API
 
-Under `/v1/managed-workspaces`, with a token of the app's **manage** key. Another app's workspace is
-`workspace_unknown`. A workspace has no name: the operator sees the app and the `external_id`.
+Under `/v1/managed-workspaces`, with a token of the app's **manage** key (scope `workspaces:manage`). Another app's
+workspace is `workspace_unknown`. A workspace has no name: the operator sees the app and the `external_id`. An
+`external_id`, of a workspace or a user, has 1 to 128 characters of `A-Z a-z 0-9 . _ ~ : | -` and doesn't start with one
+of `. ~ : |`; there is no `@`, so an e-mail address isn't taken.
 
 | Route | Purpose |
 |---|---|
@@ -719,7 +883,7 @@ Under `/v1/managed-workspaces`, with a token of the app's **manage** key. Anothe
 | `GET /{ws}/outcome?user=usr_…` with `Idempotency-Key` | [what became of a request](#the-ceiling-and-the-stop) |
 | `POST /{ws}/connect-sessions`, `GET`, `DELETE /{ws}/connect-sessions/{id}` | start, read, cancel |
 | `POST /{ws}/connect-sessions/{id}/complete` | activate |
-| `GET /{ws}/connections`, `DELETE /{ws}/connections/{id}` | read, disconnect with destruction |
+| `GET /{ws}/connections`, `DELETE /{ws}/connections/{id}` | read, with their health and the [state of a destruction](#destroying-a-credential) (`active` before one); disconnect with destruction |
 | `GET /connectors` | what can be offered, with whose OAuth app, and what the service asks for |
 | `GET /v1/managing-app/keys`, `DELETE /v1/managing-app/keys/{kid}` | the app's own keys; retire one |
 
@@ -730,9 +894,9 @@ A product with many workspaces will need to learn in one call where something wa
 instead of asking in each. The route and its form stay open until a load test shows that asking has become the larger
 cost.
 
-This API may still change until it is built and released. `/.well-known/kelso`
-lists the parts a gateway supports. Clients ignore unknown fields and treat an
-unknown state as "not usable".
+This API may still change until it is built and released. `features` in `/.well-known/kelso` lists the parts a gateway
+serves in full: `managed_workspaces`, `connect_sessions` and `user_assertion_v1`. Clients ignore unknown fields and
+treat an unknown state as "not usable".
 
 ## Branding
 

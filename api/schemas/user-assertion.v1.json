@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://viakelso.com/schemas/user-assertion-v1.json",
+  "title": "kelso user assertion, profile v1",
+  "description": "What a managing app signs to act for one user of one managed workspace (docs/design/37-managed-workspaces.md, Acting for a user), as {header, claims} of the compact JWS. Not built yet. Public contract (docs/design/36-contracts.md): a profile never changes; a new one gets a new typ. What a schema can't state and the gateway checks: the signature under the kid's key of the app's act set; iss is the authenticated client; aud is this gateway's issuer; exp after iat by at most 300 seconds; iat and exp against the clock with 5 seconds allowance; jti used once.",
+  "type": "object",
+  "required": ["header", "claims"],
+  "additionalProperties": false,
+  "properties": {
+    "header": {
+      "type": "object",
+      "required": ["typ", "alg", "kid"],
+      "additionalProperties": false,
+      "properties": {
+        "typ": { "const": "kelso-user-assertion-v1+jwt" },
+        "alg": { "enum": ["ES256", "EdDSA"] },
+        "kid": { "type": "string", "pattern": "^[!-~]{1,256}$" }
+      }
+    },
+    "claims": {
+      "type": "object",
+      "required": ["iss", "sub", "aud", "wsp", "scope", "iat", "exp", "jti"],
+      "additionalProperties": false,
+      "properties": {
+        "iss": { "type": "string", "pattern": "^app_[a-z2-7]{26}$" },
+        "sub": { "type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._~:|-]{0,127}$" },
+        "aud": { "type": "string", "format": "uri" },
+        "wsp": { "type": "string", "pattern": "^wsp_[a-z2-7]{26}$" },
+        "scope": { "type": "string", "maxLength": 2048, "pattern": "^[a-z_]+:[a-z_]+( [a-z_]+:[a-z_]+)*$" },
+        "iat": { "type": "integer", "minimum": 0 },
+        "exp": { "type": "integer", "minimum": 0 },
+        "jti": { "type": "string", "pattern": "^[!-~]{16,256}$" }
+      }
+    }
+  }
+}

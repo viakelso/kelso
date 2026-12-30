@@ -52,6 +52,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
   profiles.
 - A public REST API and a Go SDK.
+- The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
+  document. No gateway serves it yet: these operations answer 501 `not_implemented`.
 
 ### Operating it
 

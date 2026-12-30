@@ -138,6 +138,7 @@ const (
 	WorkspaceMismatch          Code = "workspace_mismatch"           // 403: Kelso-Workspace names another workspace than the token's
 	WorkspaceUnknown           Code = "workspace_unknown"            // 404: no workspace of the caller has this id or slug (also when another has)
 	MembershipInconsistent     Code = "membership_inconsistent"      // 403: the membership index and the workspace disagree; logged
+	UserDisabled               Code = "user_disabled"                // 403: the token's user is disabled; the token works again once they are enabled
 	// Client approvals (35): a registered app's signed decision on a held call.
 	ClientApprovalDisabled Code = "client_approval_disabled" // 403: the app's signed_approval_decisions is off, or the app is disabled
 	ClientDecisionInvalid  Code = "client_decision_invalid"  // 401: the signed decision fails a check; detail names it (signature, claims, expired, step_up_stale, replayed)
@@ -145,6 +146,19 @@ const (
 	// NotImplemented is a route this gateway doesn't implement. It is stable: a client shows the feature as not
 	// available yet.
 	NotImplemented Code = "not_implemented" // 501: this gateway doesn't offer the route yet
+	// Managed workspaces (37 Refusals; not built yet): why a managing app was refused, the same at the token endpoint and
+	// on every request. Only WorkspaceDeleted and UserUnknown end an access.
+	AssertionInvalid   Code = "assertion_invalid"    // 400, token endpoint only: the user assertion is wrong, expired or used; detail names the claim
+	AppStopped         Code = "app_stopped"          // 403: the operator stopped the app
+	WorkspaceCreating  Code = "workspace_creating"   // 403: not ready yet
+	WorkspaceSuspended Code = "workspace_suspended"  // 403: detail by_app or by_operator
+	WorkspaceDeleting  Code = "workspace_deleting"   // 403: detail by_app or by_operator
+	WorkspaceDeleted   Code = "workspace_deleted"    // 403: gone for good
+	UserUnknown        Code = "user_unknown"         // 403: the workspace has no such user, or removed them
+	CeilingDenied      Code = "ceiling_denied"       // 403: outside the app's ceiling, or not offered; detail names the scope, connector, operation or permission
+	AppLimitReached    Code = "app_limit_reached"    // 429: an hourly limit; detail users or destructions
+	CheckUnavailable   Code = "check_unavailable"    // 503: the live check can't read what it needs
+	ConnectCodeInvalid Code = "connect_code_invalid" // 403: a connect session's code can't be used so; nothing changed
 )
 
 // Limits named in the detail of limit_exceeded (23 Watches, The queue). Watches and subscriptions are counted against
@@ -258,6 +272,18 @@ var registry = map[Code]Info{
 	WorkspaceUnknown:           {http.StatusNotFound, "Unknown workspace", 3},
 	NotImplemented:             {http.StatusNotImplemented, "Not available yet", 1},
 	MembershipInconsistent:     {http.StatusForbidden, "Membership inconsistent", 4},
+	UserDisabled:               {http.StatusForbidden, "User disabled", 4},
+	AssertionInvalid:           {http.StatusBadRequest, "User assertion refused", 4},
+	AppStopped:                 {http.StatusForbidden, "App stopped", 4},
+	WorkspaceCreating:          {http.StatusForbidden, "Workspace not ready yet", 7},
+	WorkspaceSuspended:         {http.StatusForbidden, "Workspace suspended", 4},
+	WorkspaceDeleting:          {http.StatusForbidden, "Workspace in deletion", 4},
+	WorkspaceDeleted:           {http.StatusForbidden, "Workspace deleted", 4},
+	UserUnknown:                {http.StatusForbidden, "Unknown user", 4},
+	CeilingDenied:              {http.StatusForbidden, "Outside the app's ceiling", 4},
+	AppLimitReached:            {http.StatusTooManyRequests, "Hourly limit reached", 7},
+	CheckUnavailable:           {http.StatusServiceUnavailable, "Check not possible now", 7},
+	ConnectCodeInvalid:         {http.StatusForbidden, "Connect code refused", 4},
 	ClientApprovalDisabled:     {http.StatusForbidden, "Client approvals not enabled for this app", 4},
 	ClientDecisionInvalid:      {http.StatusUnauthorized, "Signed decision refused", 4},
 	ClientApprovalRefused:      {http.StatusForbidden, "Approve this on kelso's approval page", 4},

@@ -4,14 +4,15 @@ package kelso
 
 // writeOnlyPaths are the write-only paths of each operation's JSON request body, by "METHOD /route": the properties its schema marks writeOnly, by position, with "*" for an array's items. A step-up binds the values at these paths by digest, and no other value.
 var writeOnlyPaths = map[string][][]string{
-	"POST /v1/admin/identity-providers":      {{"client_key"}, {"client_secret"}, {"events_secret"}},
-	"POST /v1/auth/enrol/options":            {{"enrol_code"}},
-	"POST /v1/auth/upstream/begin":           {{"enrol_code"}},
-	"POST /v1/invites/accept":                {{"token"}},
-	"POST /v1/invites/lookup":                {{"token"}},
-	"POST /v1/invites/register":              {{"token"}},
-	"POST /v1/invites/register/options":      {{"token"}},
-	"POST /v1/me/notifications/destinations": {{"ntfy", "token"}, {"ntfy", "topic"}, {"telegram", "bot_token"}, {"webhook", "secret"}, {"webhook", "url"}},
-	"PUT /v1/admin/identity-providers/{idp}": {{"client_key"}, {"client_secret"}, {"events_secret"}},
-	"PUT /v1/admin/settings/confirmations":   {{"acknowledged"}},
+	"POST /v1/admin/identity-providers":                                    {{"client_key"}, {"client_secret"}, {"events_secret"}},
+	"POST /v1/auth/enrol/options":                                          {{"enrol_code"}},
+	"POST /v1/auth/upstream/begin":                                         {{"enrol_code"}},
+	"POST /v1/invites/accept":                                              {{"token"}},
+	"POST /v1/invites/lookup":                                              {{"token"}},
+	"POST /v1/invites/register":                                            {{"token"}},
+	"POST /v1/invites/register/options":                                    {{"token"}},
+	"POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete": {{"code"}},
+	"POST /v1/me/notifications/destinations":                               {{"ntfy", "token"}, {"ntfy", "topic"}, {"telegram", "bot_token"}, {"webhook", "secret"}, {"webhook", "url"}},
+	"PUT /v1/admin/identity-providers/{idp}":                               {{"client_key"}, {"client_secret"}, {"events_secret"}},
+	"PUT /v1/admin/settings/confirmations":                                 {{"acknowledged"}},
 }

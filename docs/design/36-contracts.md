@@ -83,7 +83,7 @@ with another meaning.
 | `pkg/hpke`, `pkg/keywrap`, `pkg/aead` | sealing suite and its `info` binding, the key interface and purposes, AAD framing | [11](11-data-model-and-keys.md) |
 | `pkg/watchwire`, `pkg/eventref`, `pkg/latency` | [watch batches](#watch-batches-on-the-wire), [event and item references](#event-ids-and-item-references), latency classes and event types | [23](23-events-and-watches.md) |
 | `api/openapi/kelso.v1.yaml`, `api/problem` | the REST API and the error-code registry (code, status, title, CLI exit code). The API's `ErrorCode` enum equals the registry | [13](13-public-api-and-integrations.md) |
-| `api/schemas` | the delivered event, latency classes, the `Kelso-View` object, the CLI's `config.toml` and profile directory | [23](23-events-and-watches.md), [24](24-agent-interface.md) |
+| `api/schemas` | the delivered event, latency classes, the `Kelso-View` object, the CLI's `config.toml` and profile directory, the user assertion of a managing app and the answers it gets (planned) | [23](23-events-and-watches.md), [24](24-agent-interface.md), [37](37-managed-workspaces.md#acting-for-a-user) |
 | `pkg/manifest`, `api/manifests`, `connectors/kit` | the manifest schema, the first-party manifests, the connector kit's types | [09](09-connectors.md) |
 | `gateway/internal/core`, `screen/types.go` | the gateway's internal ports and types, the content filter's types | [02](02-architecture.md), [10](10-content-pipeline.md) |
 | `kelso-release.txt` | the release manifest and its signatures | [`scripts/release/build.md`](../../scripts/release/build.md), [`signing.md`](../../scripts/release/signing.md) |

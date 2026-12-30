@@ -18,6 +18,18 @@ var EventV1 []byte
 //go:embed latency-classes.json
 var LatencyClasses []byte
 
+// UserAssertionV1 is the JSON Schema of the assertion a managing app signs for a user, as {header, claims}
+// (docs/design/37-managed-workspaces.md, Acting for a user; not built yet).
+//
+//go:embed user-assertion.v1.json
+var UserAssertionV1 []byte
+
+// ManagedAnswersV1 is the JSON Schema of what a managing app is answered, by kind of answer in $defs: the form of each
+// refusal, and where can_pass and history must be (docs/design/37-managed-workspaces.md, Refusals; not built yet).
+//
+//go:embed managed-answers.v1.json
+var ManagedAnswersV1 []byte
+
 // The agent interface (docs/design/24-agent-interface.md).
 
 // KelsoViewV1 is the JSON Schema of the Kelso-View header's document (sdk/go/view).

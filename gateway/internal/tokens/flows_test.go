@@ -653,7 +653,7 @@ func TestCheckLineage(t *testing.T) {
 // Tokens of one workspace don't authenticate in another (keys and rows are per workspace).
 func TestTokenUnsupportedGrants(t *testing.T) {
 	e := setup(t)
-	for _, g := range []string{"", "password", "implicit", tokens.GrantClientCredentials} {
+	for _, g := range []string{"", "password", "implicit", tokens.GrantClientCredentials, "urn:ietf:params:oauth:grant-type:jwt-bearer"} {
 		if _, err := e.svc.Token(e.ctx, e.wsp, core.TokenRequest{GrantType: g}); oauthCode(err) != "unsupported_grant_type" {
 			t.Fatalf("%q: %v", g, err)
 		}

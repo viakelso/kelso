@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -62,30 +63,13 @@ func TestEveryStepUpRouteHasMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var doc struct {
-		Paths map[string]map[string]struct {
-			Parameters []struct {
-				Ref string `yaml:"$ref"`
-			} `yaml:"parameters"`
-		} `yaml:"paths"`
-	}
-	if err := yaml.Unmarshal(openapi.Spec, &doc); err != nil {
-		t.Fatal(err)
-	}
 	n := 0
-	for route, ops := range doc.Paths {
-		for method, op := range ops {
-			takes := false
-			for _, p := range op.Parameters {
-				takes = takes || p.Ref == "#/components/parameters/StepUpHeader"
-			}
-			_, has := routes[strings.ToUpper(method)+" "+route]
-			if takes != has {
-				t.Errorf("%s %s: Kelso-Step-Up %v, x-kelso-step-up %v", method, route, takes, has)
-			}
-			if takes {
-				n++
-			}
+	for op, takes := range takesStepUp(t, openapi.Spec) {
+		if _, has := routes[op]; takes != has {
+			t.Errorf("%s: Kelso-Step-Up %v, x-kelso-step-up %v", op, takes, has)
+		}
+		if takes {
+			n++
 		}
 	}
 	if n < 10 || len(routes) != n {
@@ -93,6 +77,74 @@ func TestEveryStepUpRouteHasMetadata(t *testing.T) {
 	}
 	if _, err := parseStepUpRoutes([]byte("paths:\n  /v1/x/{a}:\n    post:\n      x-kelso-step-up: {summary: \"X {b}\"}\n")); err == nil {
 		t.Fatal("a template naming an unknown parameter was accepted")
+	}
+}
+
+// takesStepUp says for each operation of an OpenAPI document ("POST /v1/x") whether it takes the Kelso-Step-Up header, on
+// its own or with every operation of its path.
+func takesStepUp(t *testing.T, spec []byte) map[string]bool {
+	t.Helper()
+	type params []struct {
+		Ref string `yaml:"$ref"`
+	}
+	has := func(ps params) bool {
+		for _, p := range ps {
+			if p.Ref == "#/components/parameters/StepUpHeader" {
+				return true
+			}
+		}
+		return false
+	}
+	var doc struct {
+		Paths map[string]map[string]yaml.Node `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(spec, &doc); err != nil {
+		t.Fatal(err)
+	}
+	decode := func(where string, n yaml.Node, into any) {
+		if err := n.Decode(into); err != nil {
+			t.Fatalf("%s: %v", where, err)
+		}
+	}
+	ops := map[string]bool{}
+	for route, item := range doc.Paths {
+		var shared params
+		if n, ok := item["parameters"]; ok {
+			decode(route, n, &shared)
+		}
+		for key, n := range item {
+			switch key {
+			case "parameters":
+			case "get", "put", "post", "delete", "options", "head", "patch", "trace":
+				var op struct {
+					Parameters params `yaml:"parameters"`
+				}
+				decode(key+" "+route, n, &op)
+				ops[strings.ToUpper(key)+" "+route] = has(shared) || has(op.Parameters)
+			default:
+				t.Errorf("%s: %q is neither a method nor parameters; does it matter for the step-up?", route, key)
+			}
+		}
+	}
+	return ops
+}
+
+// A header that stands at the path counts for each of its operations, so none slips past
+// TestEveryStepUpRouteHasMetadata.
+func TestStepUpHeaderAtThePath(t *testing.T) {
+	got := takesStepUp(t, []byte(`paths:
+  /v1/shared:
+    parameters: [{$ref: "#/components/parameters/Limit"}, {$ref: "#/components/parameters/StepUpHeader"}]
+    get: {summary: x}
+    post: {parameters: [{$ref: "#/components/parameters/Limit"}]}
+  /v1/own:
+    parameters: [{$ref: "#/components/parameters/Limit"}]
+    get: {summary: x}
+    delete: {parameters: [{$ref: "#/components/parameters/StepUpHeader"}]}
+`))
+	want := map[string]bool{"GET /v1/shared": true, "POST /v1/shared": true, "GET /v1/own": false, "DELETE /v1/own": true}
+	if !maps.Equal(got, want) {
+		t.Fatalf("%v, want %v", got, want)
 	}
 }
 
