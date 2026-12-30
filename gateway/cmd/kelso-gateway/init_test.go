@@ -87,7 +87,7 @@ func TestSecretEnvFile(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, s string) string {
 		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil { // #nosec G703 -- a test temp dir
 			t.Fatal(err)
 		}
 		return p
