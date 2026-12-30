@@ -487,6 +487,7 @@ function BrokersBody({ s, lang }: { s: ReturnType<typeof brokerSummary>; lang: L
                   <PlainText text={brokerName(b)} max={64} />
                 </Link>
                 <span className={b.connected ? "text-muted-foreground" : "font-medium text-destructive"}>{b.connected ? t.online : t.offline}</span>
+                {!b.connected && b.refused ? <span className="text-xs [overflow-wrap:anywhere]">{t.refused(b.refused)}</span> : null}
                 {!b.connected && b.last_seen ? <span className="text-xs text-muted-foreground">{t.lastSeen(rel(b.last_seen))}</span> : null}
               </div>
               <p className="text-xs text-muted-foreground" data-testid="home-broker-facts">

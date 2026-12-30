@@ -55,6 +55,12 @@ func TestConnectionsStatus(t *testing.T) {
 		Probe:      gen.ConnectionHealthProbe{Health: gen.ConnectionHealthProbeHealthOk},
 		Credential: gen.ConnectionHealthCredential{State: gen.ConnectionHealthCredentialStateOk, Source: gen.ConnectionHealthCredentialSourceOauth},
 		Broker:     gen.ConnectionHealthBroker{Online: true}, Issues: []gen.ConnectionHealthIssue{}}
+	why := "this kelso-broker is too old\x1b[2J"
+	refused := gen.ConnectionHealthReport{Connection: "con_dddddddddddddddddddddddddd", Label: "wiki", Connector: "notion",
+		Status: gen.ConnectionStatusActive, State: gen.ConnectionHealthReportStateFailing,
+		Probe:      gen.ConnectionHealthProbe{Health: gen.ConnectionHealthProbeHealthOk},
+		Credential: gen.ConnectionHealthCredential{State: gen.ConnectionHealthCredentialStateOk, Source: gen.ConnectionHealthCredentialSourceOauth},
+		Broker:     gen.ConnectionHealthBroker{Refused: &why}, Issues: []gen.ConnectionHealthIssue{}}
 	reauth, help := "kelso connections oauth mail", "While the app's publishing status is Testing, Google ends every sign-in 7 days after it began.\x1b[2J"
 	expired := gen.ConnectionHealthReport{Connection: "con_cccccccccccccccccccccccccc", Label: "mail", Connector: "google",
 		Status: gen.ConnectionStatusActive, State: gen.ConnectionHealthReportStateFailing,
@@ -64,7 +70,7 @@ func TestConnectionsStatus(t *testing.T) {
 		Issues: []gen.ConnectionHealthIssue{{Code: gen.ConnectionHealthIssueCodeSignInExpired, Severity: gen.Error,
 			Summary: "The service no longer renews this connection's sign-in.", Help: &help,
 			Fix: gen.ConnectionHealthFix{Action: gen.ConnectionHealthFixActionReauth, Label: "Sign in to the service again", Command: &reauth}}}}
-	h.g.StrictServerInterface = healthGateway{items: []gen.ConnectionHealthReport{failing, ok, expired}}
+	h.g.StrictServerInterface = healthGateway{items: []gen.ConnectionHealthReport{failing, ok, expired, refused}}
 
 	h.tty = true
 	r := h.run("connections", "status")
@@ -72,7 +78,7 @@ func TestConnectionsStatus(t *testing.T) {
 		t.Fatalf("list: %d %s", r.code, r.err)
 	}
 	lines := strings.Split(strings.TrimSpace(r.out), "\n")
-	if len(lines) != 4 || !strings.Contains(lines[1], "work") || !strings.Contains(lines[1], "failing") ||
+	if len(lines) != 5 || !strings.Contains(lines[1], "work") || !strings.Contains(lines[1], "failing") ||
 		!strings.Contains(lines[1], cmd) || !strings.Contains(lines[2], "chat") || !strings.Contains(lines[2], "ok") {
 		t.Fatalf("list:\n%s", r.out)
 	}
@@ -96,6 +102,11 @@ func TestConnectionsStatus(t *testing.T) {
 	}
 	if strings.Contains(r.out, "\x1b") {
 		t.Fatalf("an escape in the help reached the terminal:\n%q", r.out)
+	}
+	// A broker the gateway refuses says why.
+	r = h.run("connections", "status", "wiki")
+	if r.code != 0 || !strings.Contains(r.out, "refused: this kelso-broker is too old") || strings.Contains(r.out, "\x1b") {
+		t.Fatalf("show: %d\n%q%s", r.code, r.out, r.err)
 	}
 	h.tty = false
 

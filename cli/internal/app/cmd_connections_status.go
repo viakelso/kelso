@@ -110,6 +110,9 @@ func writeHealth(w io.Writer, h api.ConnectionHealthReport) {
 	} else if h.Broker.Id != nil {
 		brk = c(*h.Broker.Id) + " " + brk
 	}
+	if h.Broker.Refused != nil {
+		brk += ", refused: " + c(*h.Broker.Refused)
+	}
 	if h.Broker.LastSeen != nil {
 		brk += ", last seen " + stamp(h.Broker.LastSeen)
 	}

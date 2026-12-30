@@ -5010,6 +5010,9 @@ type Broker struct {
 	// Name A name for people (brokers rename); empty when none was given.
 	Name *string `json:"name,omitempty"`
 
+	// Refused Why this gateway refused the last tunnel of an active broker, for people. Absent while it is connected.
+	Refused *string `json:"refused,omitempty"`
+
 	// RegisteredFrom The TCP peer address of the broker's first registration, as the gateway saw it (a NAT, a load balancer or a container proxy shows its own address); absent when unknown.
 	RegisteredFrom *string `json:"registered_from,omitempty"`
 
@@ -6077,6 +6080,9 @@ type ConnectionHealthBroker struct {
 
 	// Online The broker holds an open tunnel to this gateway now.
 	Online bool `json:"online"`
+
+	// Refused Why this gateway refused the broker's last tunnel, for people. Absent while it is online.
+	Refused *string `json:"refused,omitempty"`
 }
 
 // ConnectionHealthCalls defines model for ConnectionHealthCalls.

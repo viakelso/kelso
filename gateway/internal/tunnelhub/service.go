@@ -324,11 +324,17 @@ func brokerRun(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk 
 
 // Connect runs one tunnel session.
 func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
-	h := s.h
-	p, err := h.peerBroker(ctx)
+	p, err := s.h.peerBroker(ctx)
 	if err != nil {
 		return err
 	}
+	err = s.connect(ctx, stream, p)
+	s.h.noteRefusal(ctx, p, err)
+	return err
+}
+
+func (s *service) connect(ctx context.Context, stream *tunnelStream, p peer) error {
+	h := s.h
 	wsp, brk := p.wsp, p.brk
 	hello, err := receiveHello(ctx, stream)
 	if err != nil {
@@ -344,7 +350,10 @@ func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
 		return connect.NewError(connect.CodeFailedPrecondition, tooOld("run in its hello"))
 	}
 	row, err := h.brokerRow(ctx, wsp, brk)
-	if err != nil || row.Status != "active" {
+	switch {
+	case err != nil && kelso.CodeOf(err) != problem.NotFound:
+		return errStore // says nothing of the broker
+	case err != nil || row.Status != "active":
 		return connect.NewError(connect.CodePermissionDenied, errors.New("broker not active"))
 	}
 	reqbody.Stream(ctx) // an active broker with its certificate: from here on the session has no end
@@ -526,7 +535,8 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 			if err := ss.onTrailer(fr.Trailer); err != nil {
 				return connect.NewError(connect.CodeInvalidArgument, err)
 			}
-		case *brokerv1.BrokerFrame_State:
+		case *brokerv1.BrokerFrame_State: // the first after Hello, and the first a broker can be refused for (checkRevisions)
+			h.accepted(ss)
 			ss.setApproverCreds(fr.State.GetApproverCreds())
 			ss.setManagement(fr.State.GetManagementMode(), fr.State.GetLocks(), fr.State.GetCredentials())
 			now := h.cfg.Clock.Now()

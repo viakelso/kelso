@@ -7731,6 +7731,7 @@ components:
         id: { type: string }
         name: { type: string }
         online: { type: boolean, description: The broker holds an open tunnel to this gateway now. }
+        refused: { type: string, description: "Why this gateway refused the broker's last tunnel, for people. Absent while it is online." }
         last_seen: { $ref: "#/components/schemas/Time" }
     ConnectionHealthCalls:
       type: object
@@ -9140,6 +9141,9 @@ components:
           type: string
           description: What the broker host runs to change (raise) the broker settings. Raising is local only.
         connected: { type: boolean }
+        refused:
+          type: string
+          description: Why this gateway refused the last tunnel of an active broker, for people. Absent while it is connected.
         last_seen: { $ref: "#/components/schemas/Time" }
         manifests:
           type: array

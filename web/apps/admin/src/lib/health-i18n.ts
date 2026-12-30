@@ -44,6 +44,7 @@ const en = {
   neverChecked: "never checked",
   online: "online",
   offline: "offline",
+  refused: (why: string) => `the gateway refuses it: ${why}`,
   lastSeen: (rel: string) => `last seen ${rel}`,
   noneYet: "none yet",
   limitedUntil: (t: string) => `calls are limited until ${t}`,

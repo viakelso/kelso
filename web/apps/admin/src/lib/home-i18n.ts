@@ -50,6 +50,7 @@ const en = {
     list: "Brokers",
     online: "online",
     offline: "offline",
+    refused: (why: string) => `the gateway refuses it: ${why}`,
     lastSeen: (rel: string) => `last seen ${rel}`,
     maxInflight: (n: number) => `at most ${n} calls at once (set on the host)`,
     version: "version",

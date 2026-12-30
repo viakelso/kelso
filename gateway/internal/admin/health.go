@@ -187,6 +187,7 @@ type healthInput struct {
 	watches  *store.ConnectionWatchSummaryRow
 	broker   *store.Broker
 	online   bool
+	refused  string // why the gateway refuses the broker, which isn't online
 	// personShared: the catalog refuses the connection as a shared one holding a person's token
 	// (catalog.PersonShared).
 	personShared bool
@@ -220,7 +221,9 @@ func (hs healthSources) input(a *Admin, c store.Connection, now time.Time) healt
 		if b, ok := hs.brokers[*c.BrokerID]; ok {
 			in.broker = &b
 		}
-		in.online = hs.online[core.BrokerID(*c.BrokerID)]
+		if in.online = hs.online[core.BrokerID(*c.BrokerID)]; !in.online {
+			in.refused = a.cfg.Hub.Refused(a.cfg.Workspace, core.BrokerID(*c.BrokerID))
+		}
 		if mcp := a.ownMCPSlot(c); mcp != "" {
 			mgmt, _ := a.cfg.Hub.Management(a.cfg.Workspace, core.BrokerID(*c.BrokerID))
 			holds := func(slot string) bool {
@@ -283,7 +286,7 @@ func report(in healthInput) gen.ConnectionHealthReport {
 		Status: gen.ConnectionStatus(c.Status), Issues: []gen.ConnectionHealthIssue{},
 		Probe:      gen.ConnectionHealthProbe{Health: gen.ConnectionHealthProbeHealth(c.Health)},
 		Credential: gen.ConnectionHealthCredential{Source: gen.ConnectionHealthCredentialSourceUnknown, State: gen.ConnectionHealthCredentialStateUnknown, AccountLabel: displayLine(c.AccountLabel)},
-		Broker:     gen.ConnectionHealthBroker{Online: in.online},
+		Broker:     gen.ConnectionHealthBroker{Online: in.online, Refused: nonEmpty(in.refused)},
 	}
 	if c.HealthCheckedAt != nil {
 		r.Probe.CheckedAt = ptr(c.HealthCheckedAt.UTC())
@@ -344,6 +347,10 @@ func report(in healthInput) gen.ConnectionHealthReport {
 		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeBrokerUnassigned, gen.Error,
 			t.unassigned,
 			gen.ConnectionHealthFixActionBrokerOnline, t.startBroker, "kelso-broker status"))
+	case in.refused != "":
+		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeBrokerOffline, gen.Error,
+			t.refused(in.refused),
+			gen.ConnectionHealthFixActionBrokerOnline, t.endRefusal, "kelso-broker status"))
 	case !in.online:
 		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeBrokerOffline, gen.Error,
 			t.offline,

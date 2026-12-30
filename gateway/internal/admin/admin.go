@@ -41,6 +41,8 @@ type Hub interface {
 	AskRecord(wsp core.WorkspaceID, brk core.BrokerID, con string) error
 	Execute(ctx context.Context, req core.ExecRequest) (core.ExecResult, error)
 	Connected(wsp core.WorkspaceID) []core.BrokerID
+	// Refused returns why the gateway refuses a broker that isn't connected, or "".
+	Refused(wsp core.WorkspaceID, brk core.BrokerID) string
 	Disconnect(wsp core.WorkspaceID, brk core.BrokerID)
 	// ApproverCreds returns the credential ids a connected broker reported pinned (26 Pinned approvers).
 	ApproverCreds(wsp core.WorkspaceID, brk core.BrokerID) ([][]byte, bool)
