@@ -24,7 +24,7 @@ func (q *Queries) ConnectionAbandon(ctx context.Context, now time.Time, workspac
 }
 
 const connectionAccountHolders = `-- name: ConnectionAccountHolders :many
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin FROM connections WHERE workspace_id = $1 AND broker_id = $2::text AND connector = $3
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision FROM connections WHERE workspace_id = $1 AND broker_id = $2::text AND connector = $3
   AND account_id IS NOT NULL ORDER BY label, id LIMIT 100
 `
 
@@ -75,6 +75,9 @@ func (q *Queries) ConnectionAccountHolders(ctx context.Context, workspaceID stri
 			&i.AccountKind,
 			&i.AccountContext,
 			&i.AccountAdmin,
+			&i.CredentialScopes,
+			&i.ScopesRun,
+			&i.ScopesRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -117,7 +120,7 @@ func (q *Queries) ConnectionAdopt(ctx context.Context, arg ConnectionAdoptParams
 }
 
 const connectionGet = `-- name: ConnectionGet :many
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin FROM connections WHERE workspace_id = $1 AND (id = $2 OR label = $2)
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision FROM connections WHERE workspace_id = $1 AND (id = $2 OR label = $2)
 `
 
 // A connection by id or label.
@@ -166,6 +169,9 @@ func (q *Queries) ConnectionGet(ctx context.Context, workspaceID string, ref str
 			&i.AccountKind,
 			&i.AccountContext,
 			&i.AccountAdmin,
+			&i.CredentialScopes,
+			&i.ScopesRun,
+			&i.ScopesRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -178,7 +184,7 @@ func (q *Queries) ConnectionGet(ctx context.Context, workspaceID string, ref str
 }
 
 const connectionGetForUpdate = `-- name: ConnectionGetForUpdate :many
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin FROM connections WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision FROM connections WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 func (q *Queries) ConnectionGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Connection, error) {
@@ -226,6 +232,9 @@ func (q *Queries) ConnectionGetForUpdate(ctx context.Context, workspaceID string
 			&i.AccountKind,
 			&i.AccountContext,
 			&i.AccountAdmin,
+			&i.CredentialScopes,
+			&i.ScopesRun,
+			&i.ScopesRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -260,7 +269,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
         $9, $10, $11, $12, $13, $14, $15,
         $16, $17, $18, $19,
         $20, $21, $21)
-RETURNING workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin
+RETURNING workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision
 `
 
 type ConnectionInsertParams struct {
@@ -348,12 +357,15 @@ func (q *Queries) ConnectionInsert(ctx context.Context, arg ConnectionInsertPara
 		&i.AccountKind,
 		&i.AccountContext,
 		&i.AccountAdmin,
+		&i.CredentialScopes,
+		&i.ScopesRun,
+		&i.ScopesRevision,
 	)
 	return i, err
 }
 
 const connectionLabelRetired = `-- name: ConnectionLabelRetired :many
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin FROM connections WHERE workspace_id = $1 AND $2::text = ANY(former_labels) LIMIT 1
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision FROM connections WHERE workspace_id = $1 AND $2::text = ANY(former_labels) LIMIT 1
 `
 
 // The connection that held a label before a rename (zero or one row).
@@ -402,6 +414,9 @@ func (q *Queries) ConnectionLabelRetired(ctx context.Context, workspaceID string
 			&i.AccountKind,
 			&i.AccountContext,
 			&i.AccountAdmin,
+			&i.CredentialScopes,
+			&i.ScopesRun,
+			&i.ScopesRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -415,7 +430,7 @@ func (q *Queries) ConnectionLabelRetired(ctx context.Context, workspaceID string
 
 const connectionList = `-- name: ConnectionList :many
 
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin FROM connections WHERE workspace_id = $1 AND status <> 'removed' ORDER BY label, id LIMIT 5000
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision FROM connections WHERE workspace_id = $1 AND status <> 'removed' ORDER BY label, id LIMIT 5000
 `
 
 // Connections (gateway/internal/{catalog,routing,admin}; docs/design/06-broker-protocol-and-grants.md Broker-local
@@ -467,6 +482,9 @@ func (q *Queries) ConnectionList(ctx context.Context, workspaceID string) ([]Con
 			&i.AccountKind,
 			&i.AccountContext,
 			&i.AccountAdmin,
+			&i.CredentialScopes,
+			&i.ScopesRun,
+			&i.ScopesRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -479,7 +497,7 @@ func (q *Queries) ConnectionList(ctx context.Context, workspaceID string) ([]Con
 }
 
 const connectionListWithRemoved = `-- name: ConnectionListWithRemoved :many
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin FROM connections WHERE workspace_id = $1 ORDER BY label, id LIMIT 5000
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision FROM connections WHERE workspace_id = $1 ORDER BY label, id LIMIT 5000
 `
 
 // Every connection, removed ones too, by label (GET /v1/connections?include_removed, the state sweep).
@@ -528,6 +546,9 @@ func (q *Queries) ConnectionListWithRemoved(ctx context.Context, workspaceID str
 			&i.AccountKind,
 			&i.AccountContext,
 			&i.AccountAdmin,
+			&i.CredentialScopes,
+			&i.ScopesRun,
+			&i.ScopesRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -639,6 +660,41 @@ func (q *Queries) ConnectionRename(ctx context.Context, arg ConnectionRenamePara
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const connectionReportScopes = `-- name: ConnectionReportScopes :exec
+UPDATE connections SET credential_scopes = $1::text[],
+                       scopes_run = $2::bigint, scopes_revision = $3::bigint,
+                       updated_at = CASE WHEN credential_scopes IS NOT DISTINCT FROM $1::text[]
+                         THEN updated_at ELSE $4::timestamptz END
+WHERE workspace_id = $5 AND id = $6 AND broker_id = $7::text
+  AND $2::bigint > 0 AND $3::bigint > 0
+  AND (scopes_run, scopes_revision) < ($2::bigint, $3::bigint)
+`
+
+type ConnectionReportScopesParams struct {
+	Scopes      []string
+	Run         int64
+	Revision    int64
+	Now         time.Time
+	WorkspaceID string
+	ID          string
+	BrokerID    string
+}
+
+// The same from a state report, which the broker sends after a renewal or a change on its host too: only for its own
+// connections.
+func (q *Queries) ConnectionReportScopes(ctx context.Context, arg ConnectionReportScopesParams) error {
+	_, err := q.db.Exec(ctx, connectionReportScopes,
+		arg.Scopes,
+		arg.Run,
+		arg.Revision,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.BrokerID,
+	)
+	return err
 }
 
 const connectionReported = `-- name: ConnectionReported :exec
@@ -867,6 +923,41 @@ func (q *Queries) ConnectionSetHealth(ctx context.Context, arg ConnectionSetHeal
 	return err
 }
 
+const connectionSetScopes = `-- name: ConnectionSetScopes :exec
+UPDATE connections SET credential_scopes = $1::text[],
+                       scopes_run = $2::bigint, scopes_revision = $3::bigint,
+                       updated_at = CASE WHEN credential_scopes IS NOT DISTINCT FROM $1::text[]
+                         THEN updated_at ELSE $4::timestamptz END
+WHERE workspace_id = $5 AND id = $6
+  AND $2::bigint > 0 AND $3::bigint > 0
+  AND (scopes_run, scopes_revision) < ($2::bigint, $3::bigint)
+`
+
+type ConnectionSetScopesParams struct {
+	Scopes      []string
+	Run         int64
+	Revision    int64
+	Now         time.Time
+	WorkspaceID string
+	ID          string
+}
+
+// The scopes of the default slot's credential, as the broker returned them: NULL when they aren't known (a pasted
+// token), empty when the service granted none. An answer can be stored after the report of a newer credential: only
+// a later run of the broker, or a higher revision in the same one, replaces the stored scopes. Run 0 or revision 0 can't
+// be ordered and changes nothing.
+func (q *Queries) ConnectionSetScopes(ctx context.Context, arg ConnectionSetScopesParams) error {
+	_, err := q.db.Exec(ctx, connectionSetScopes,
+		arg.Scopes,
+		arg.Run,
+		arg.Revision,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	return err
+}
+
 const connectionSetStatus = `-- name: ConnectionSetStatus :exec
 UPDATE connections SET status = $1, updated_at = $2 WHERE workspace_id = $3 AND id = $4
 `
@@ -882,7 +973,7 @@ func (q *Queries) ConnectionSetStatus(ctx context.Context, status string, now ti
 }
 
 const connectionsOfBroker = `-- name: ConnectionsOfBroker :many
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin FROM connections WHERE workspace_id = $1 AND broker_id = $2::text AND status <> 'removed' ORDER BY id
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision FROM connections WHERE workspace_id = $1 AND broker_id = $2::text AND status <> 'removed' ORDER BY id
 `
 
 func (q *Queries) ConnectionsOfBroker(ctx context.Context, workspaceID string, brokerID string) ([]Connection, error) {
@@ -930,6 +1021,9 @@ func (q *Queries) ConnectionsOfBroker(ctx context.Context, workspaceID string, b
 			&i.AccountKind,
 			&i.AccountContext,
 			&i.AccountAdmin,
+			&i.CredentialScopes,
+			&i.ScopesRun,
+			&i.ScopesRevision,
 		); err != nil {
 			return nil, err
 		}

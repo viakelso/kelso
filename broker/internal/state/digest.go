@@ -206,7 +206,7 @@ func (s *State) RecordObject(id string) ([]byte, error) {
 }
 
 // CredentialStates is the metadata of every stored credential, by connection and slot, for the report: what fills a
-// slot and until when, never the secret.
+// slot, until when and with which scopes, never the secret.
 func (s *State) CredentialStates() []*brokerv1.CredentialSlotState {
 	var out []*brokerv1.CredentialSlotState
 	_ = s.st.View(func(tx *store.Tx) error {
@@ -216,7 +216,8 @@ func (s *State) CredentialStates() []*brokerv1.CredentialSlotState {
 		}
 		for _, r := range recs {
 			for _, m := range tx.Credentials(r.ID) {
-				st := &brokerv1.CredentialSlotState{ConnectionId: r.ID, Slot: m.Slot, Kind: m.Kind, StoredAtUnix: m.StoredAt.Unix()}
+				st := &brokerv1.CredentialSlotState{ConnectionId: r.ID, Slot: m.Slot, Kind: m.Kind, StoredAtUnix: m.StoredAt.Unix(),
+					Scopes: m.Scopes, NoScopes: brokerlocal.NoScopes(m.Scopes), Revision: m.Revision}
 				if !m.ExpiresAt.IsZero() {
 					st.ExpiresAtUnix = m.ExpiresAt.Unix()
 				}

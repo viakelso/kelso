@@ -71,6 +71,7 @@ type fakeBroker struct {
 	wsp      core.WorkspaceID
 	brk      core.BrokerID
 	ks       grant.Keyset
+	now      func() time.Time // the gateway's clock, which dates the grants
 
 	mu           sync.Mutex
 	online       bool
@@ -86,6 +87,9 @@ type fakeBroker struct {
 	checkRefusal string                   // check answers this refusal when set
 	checkHangs   bool                     // check never answers: Execute waits for its context
 	waits        []time.Duration          // how long each Execute's context had left when it came
+	checkScopes  []string                 // check reports a sign-in with these scopes
+	revision     int64                    // of the credential check reports
+	run          int64                    // the number of the run that answers
 	checkAdmin   bool                     // check reports an administrator's account
 	checkKind    string                   // check reports this account kind ("" for bot)
 	pins         *brokerlocal.ApproverSet // pinned approvers; a CREATE with a statement is verified against them
@@ -285,8 +289,8 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 	if err != nil {
 		return refused(grant.RefusalCode(err))
 	}
-	if err := grant.CheckClaims(g, grant.Expect{Audience: string(f.brk), Workspace: string(f.wsp), Now: time.Now(),
-		Boot: time.Now().Add(-time.Hour)}); err != nil {
+	if err := grant.CheckClaims(g, grant.Expect{Audience: string(f.brk), Workspace: string(f.wsp), Now: f.now(),
+		Boot: f.now().Add(-time.Hour)}); err != nil {
 		return refused(grant.RefusalCode(err))
 	}
 	a := req.Exec.GetCredential()
@@ -326,7 +330,8 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 			break
 		}
 		res.AccountId, res.AccountLabel, res.AccountKind, res.AccountContext = "1234", "octocat", "bot", "Acme"
-		res.AccountAdmin = f.checkAdmin
+		res.AccountAdmin, res.Scopes, res.NoScopes = f.checkAdmin, f.checkScopes, brokerlocal.NoScopes(f.checkScopes)
+		res.Revision = f.revision
 		if f.checkKind != "" {
 			res.AccountKind = f.checkKind
 		}
@@ -360,7 +365,7 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 		}
 		res.AccountId = "5678"
 	}
-	return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_OK,
+	return core.ExecResult{Run: f.run, Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_OK,
 		Credential: res, Receipt: []byte("receipt of " + req.Exec.GetExecId())}}, nil
 }
 
@@ -436,11 +441,11 @@ func newWorldWith(t *testing.T, change func(*admin.Config)) *world {
 		return err
 	})
 	brk := w.addBroker("active")
-	w.broker = &fakeBroker{t: t, wsp: wsp, brk: brk, online: true, records: map[string]brokerlocal.ConnectionRecord{},
+	w.clock = fakes.NewClock(time.Now())
+	w.broker = &fakeBroker{t: t, wsp: wsp, brk: brk, now: w.clock.Now, online: true, records: map[string]brokerlocal.ConnectionRecord{},
 		held: map[string]*brokerv1.ChangeProposal{}, states: map[string]string{},
 		ks: grant.Keyset{V: 1, Wsp: string(wsp), Seq: 1, Keys: []grant.KeysetKey{{Kid: "key_g", Alg: -8, Pub: gpub}}}}
 	gid := sha256.Sum256([]byte("gateway identity"))
-	w.clock = fakes.NewClock(time.Now())
 	cfg := admin.Config{Workspace: wsp, Tx: st.WithWorkspace, Hub: w.broker, Registry: githubRegistry(t),
 		Policy: w.policy, Audit: w.audit, Grants: signer{"key_g", gpriv}, Origin: "https://gw.test", GID: gid[:],
 		CatalogChanged: func() { w.changed++ }, Clock: w.clock}
@@ -1039,6 +1044,34 @@ func TestCredentialActionsAreAuditedWhenTheCallerIsGone(t *testing.T) {
 			t.Errorf("%s: the account isn't stored: %v, checked %v, now %v", c.event, row.AccountID, row.HealthCheckedAt, w.clock.Now())
 		}
 		leave()
+	}
+}
+
+// The scopes the broker returns for the default slot's credential decide which ops agents are offered, so each check and
+// sign-in of a newer credential replaces the stored ones, and a pasted token, which has none, clears them.
+func TestCheckConnectionRecordsScopes(t *testing.T) {
+	w := newWorld(t)
+	w.create("work", gen.ShortcutReadOnly, nil)
+	w.broker.run = 1
+	for i, want := range [][]string{{"read"}, {"read", "write"}, {}, nil, {"read"}} {
+		w.broker.mu.Lock()
+		w.broker.checkScopes = want
+		w.broker.revision++
+		if i == 4 { // the broker was restored from a backup and connected again
+			w.broker.run, w.broker.revision = 2, 1
+		}
+		w.broker.mu.Unlock()
+		if _, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "work"}); err != nil {
+			t.Fatal(err)
+		}
+		w.clock.Advance(admin.CheckInterval)
+		c, err := routing.NewConnections(w.st.WithWorkspace).Get(w.ctx, w.wsp, "work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (c.Scopes == nil) != (want == nil) || !slices.Equal(c.Scopes, want) {
+			t.Fatalf("the catalog sees %#v, want %#v", c.Scopes, want)
+		}
 	}
 }
 
@@ -1868,7 +1901,7 @@ func TestAdoptALocallyCreatedConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: con, Object: obj,
 			Label: "local-gh"}}}); err != nil {
 		t.Fatal(err)
@@ -1894,7 +1927,7 @@ func TestAdoptALocallyCreatedConnection(t *testing.T) {
 	prec := rec
 	prec.ID, prec.Account = person, "1234"
 	pobj, _ := brokerlocal.Marshal(prec)
-	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: person, Object: pobj,
 			Label: "local-me", AccountKind: "person", AccountLabel: "alex"}}}); err != nil {
 		t.Fatal(err)
@@ -1933,7 +1966,7 @@ func TestAdoptALocallyCreatedConnection(t *testing.T) {
 	// The local operator disables it: the gateway mirrors that and keeps the new record.
 	rec.Status = brokerlocal.StatusDisabled
 	obj, _ = brokerlocal.Marshal(rec)
-	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_NARROW, Id: con, Object: obj}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -2371,7 +2404,7 @@ func upgradedWorld(t *testing.T, second func(*manifest.Manifest)) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: con.Id, Object: obj,
 			Label: "work"}}}); err != nil {
 		t.Fatal(err)

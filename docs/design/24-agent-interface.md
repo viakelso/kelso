@@ -277,7 +277,7 @@ stable `code` in the JSON tells them apart:
 | `profile_workspace_changed` | 2 | a login would land in another workspace or account than the profile pinned ([29](29-workspaces-and-teams.md#cli-profiles)) |
 | `account_ambiguous` | 2 | several accounts of the service are visible and nothing chose one |
 | `account_unknown` | 3 | an explicit account or a configured default names no visible account (never falls back) |
-| `actor_mismatch` | 2 | the named account is a bot and the op needs a person's account, or the other way round ([09](09-connectors.md#manifest), op actors); `choices` lists the accounts that can |
+| `actor_mismatch` | 2 | the named account is a bot and the op needs a person's account, or the other way round, or its sign-in lacks the scopes the op needs ([09](09-connectors.md#manifest), op actors and op scopes); `choices` lists the accounts that can |
 | `outside_focus` | 2 | the op or account is outside the folder's focus |
 | `person_token_shared` | 4 | the connection is shared but holds a person's token, which the workspace's `shared_person_accounts` setting doesn't allow; its calls and events are refused until it is the person's own connection, holds a bot's token, or the setting is on |
 | `folder_ambiguous` | 2 | the working directory as given and as resolved select different folder entries |
@@ -544,9 +544,9 @@ order, so there is one implementation of it.
   outside the focus, the call fails (`account_unknown` or `outside_focus`), even when another account would work.
 - **Rule 5 counts accounts by visibility, never by policy.** An account counts when the token can see it, its
   constraints allow the op on it, its kind can run the op (an op's `actors`: a person-only op doesn't count a bot's
-  account, so with a person and a bot `slack.search.messages` resolves to the person), and it is in the focus. When
-  only accounts of the wrong kind are left, or one is named, the call is `actor_mismatch`. Policy outcomes don't
-  count: if they did, an admin who denied the op on one account and allowed it on another would move the same
+  account, so with a person and a bot `slack.search.messages` resolves to the person), its sign-in holds the op's
+  scopes as far as they are known, and it is in the focus. When only accounts that can't run the op are left, or one is
+  named, the call is `actor_mismatch`. Policy outcomes don't count: if they did, an admin who denied the op on one account and allowed it on another would move the same
   command to a different account with no error, and with rules that match on input the account would depend on the
   arguments. A second account that policy denies therefore makes the call `account_ambiguous`; the agent names one,
   and the denied one is refused visibly.

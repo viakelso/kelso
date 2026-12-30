@@ -87,6 +87,7 @@ func Lint(m Manifest) []Finding {
 	l.config()
 	l.fence()
 	l.auth()
+	l.opScopes()
 	l.account()
 	l.tiers()
 	l.patterns() // patterns.go

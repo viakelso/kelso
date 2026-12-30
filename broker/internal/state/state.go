@@ -200,6 +200,7 @@ type State struct {
 	now       func() time.Time
 	chain     *store.Chain
 	sources   SourceStore
+	run       string // Run
 
 	mu       sync.Mutex // serialises changes (but no network call) and guards the fields below
 	pending  map[string]pendingCredential
@@ -262,7 +263,7 @@ func New(_ context.Context, c Config) (*State, error) {
 		return nil, err
 	}
 	s := &State{st: c.Store, ms: c.Manifests, workspace: c.Workspace, broker: c.BrokerID, sealing: c.Sealing,
-		prober: c.Prober, now: c.Now, chain: chain, sources: c.Sources, pending: map[string]pendingCredential{},
+		prober: c.Prober, now: c.Now, chain: chain, sources: c.Sources, run: rand.Text(), pending: map[string]pendingCredential{},
 		refSeen: map[string]time.Time{}, refBucket: bucket{rate: RefusalLogRate, burst: RefusalLogBurst}}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -290,6 +291,10 @@ func New(_ context.Context, c Config) (*State, error) {
 	}
 	return s, nil
 }
+
+// Run is a random id of this start of the broker, the same for every tunnel (Hello.run). A store restored from a backup is
+// opened by a new start, so it always comes with another one.
+func (s *State) Run() string { return s.run }
 
 // Store returns the underlying store.
 func (s *State) Store() *store.Store { return s.st }

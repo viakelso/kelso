@@ -285,6 +285,9 @@ func (m *Manager) addPending(st string, p pendingAuth, r *reservation) error {
 	} else if err := m.capacityLocked(p.con); err != nil {
 		return err
 	}
+	if len(p.scopes) == 0 {
+		p.scopes = nil // none asked for: what an answer that names none grants isn't known
+	}
 	p.expires = m.c.Now().Add(StateTTL)
 	m.pending[st] = p
 	return nil
@@ -459,12 +462,8 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 		return state.Committed{}, refusal(grant.RefusalUpstreamError, "token answer")
 	}
 	defer clear(secret)
-	scopes := is.scopes
-	if scopes == nil {
-		scopes = p.scopes
-	}
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
-		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source, Destination: m.c.State.Destination(p.rec),
+		Secret: secret, ExpiresAt: is.expires, Scopes: is.grantedOr(p.scopes), Source: p.source, Destination: m.c.State.Destination(p.rec),
 		Generation: p.generation})
 	if err != nil {
 		return state.Committed{}, refusal(grantCode(err), "")
@@ -598,8 +597,8 @@ func (m *Manager) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1
 			return nil, err
 		}
 		r := &brokerv1.CredentialResult{AccountId: c.Account.ID, AccountLabel: c.Account.Label, AccountKind: c.Account.Kind,
-			AccountContext: c.Account.Context, AccountAdmin: c.Account.Admin, Scopes: c.Scopes,
-			ClientId: c.ClientID, Generation: c.Generation}
+			AccountContext: c.Account.Context, AccountAdmin: c.Account.Admin, Scopes: c.Scopes, NoScopes: brokerlocal.NoScopes(c.Scopes),
+			ClientId: c.ClientID, Revision: c.Revision, Generation: c.Generation}
 		if !c.Expires.IsZero() {
 			r.ExpiresAtUnix = c.Expires.Unix()
 		}

@@ -98,6 +98,28 @@ func TestCredentialRoundTripAndAADBinding(t *testing.T) {
 	}
 }
 
+// Not known (nil) and none granted (empty) both read back as they were stored, in the credential and its metadata.
+func TestCredentialScopesUnknownOrNone(t *testing.T) {
+	ctx := context.Background()
+	s, _ := open(t)
+	for i, want := range [][]string{nil, {}, {"repo"}} {
+		got, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: "default", Kind: store.KindOAuth2,
+			Secret: store.NewSecret([]byte(canary.New("scopes"))), Scopes: want}, uint32(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var meta store.CredentialMeta
+		if err := s.View(func(tx *store.Tx) error { meta, _, err = tx.CredentialMeta(con1, "default"); return err }); err != nil {
+			t.Fatal(err)
+		}
+		for _, sc := range [][]string{got.Scopes, meta.Scopes, got.Meta().Scopes} {
+			if (sc == nil) != (want == nil) || !slices.Equal(sc, want) {
+				t.Errorf("stored %#v, read %#v", want, sc)
+			}
+		}
+	}
+}
+
 func TestTamperedCredentialDoesNotOpen(t *testing.T) {
 	t.Run("ordinary", func(t *testing.T) { s, _ := open(t); tamper(t, s, 0) })
 	t.Run("managed", func(t *testing.T) {
@@ -461,4 +483,76 @@ func TestOpenLocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = again.Close()
+}
+
+// TestCredentialRevisions: every stored credential has a higher revision than the ones before it, or the gateway would
+// take a new sign-in for an old one: within one instant, after the slot was emptied, after the clock went back and after
+// a restart. A store restored from a backup goes on from the backup's: the gateway tells by the run (Hello.run) that it is
+// newer.
+func TestCredentialRevisions(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	path, kw := filepath.Join(dir, "state.db"), keyring(t, dir)
+	now := time.Unix(1_900_000_000, 0)
+	reopen := func(path string) *store.Store {
+		t.Helper()
+		s, err := store.Open(ctx, store.Options{Path: path, KeyWrapper: kw, Workspace: workspace, BrokerGroup: group,
+			Now: func() time.Time { return now }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		return s
+	}
+	var last int64
+	put := func(step string, s *store.Store, slot string, expect uint32) {
+		t.Helper()
+		c, err := s.CommitRotated(ctx, store.Credential{Connection: con1, Slot: slot, Kind: store.KindToken,
+			Secret: store.NewSecret([]byte(canary.GitHubPAT("revisions")))}, expect)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Revision <= last {
+			t.Errorf("%s: revision %d after %d", step, c.Revision, last)
+		}
+		last = c.Revision
+		if err := s.View(func(tx *store.Tx) error {
+			m, _, err := tx.CredentialMeta(con1, slot)
+			if m.Revision != c.Revision {
+				t.Errorf("%s: listed with revision %d, want %d", step, m.Revision, c.Revision)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := reopen(path)
+	put("first", s, "default", 0)
+	put("same instant", s, "default", 1)
+	put("another slot", s, "mcp", 0)
+	if err := s.Update(func(tx *store.Tx) error {
+		_, err := tx.DeleteCredential(con1, "default")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	put("emptied and filled again", s, "default", 0)
+	now = now.Add(-time.Hour)
+	put("clock back", s, "default", 1)
+	saved := last
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = reopen(path)
+	put("restarted", s, "default", 2)
+	put("and again", s, "default", 3)
+	restored := filepath.Join(dir, "restored.db")
+	if err := os.WriteFile(restored, backup, 0o600); err != nil { //nolint:gosec // G703: a file of this test
+		t.Fatal(err)
+	}
+	last = saved
+	put("restored from a backup", reopen(restored), "default", 2)
 }

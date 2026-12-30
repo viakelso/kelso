@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +109,45 @@ func TestUserTokenAt(t *testing.T) {
 		url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"r"}})
 	if err != nil || string(is.tokens.Access) != user {
 		t.Fatalf("refresh: %v", err)
+	}
+}
+
+// An answer that names no scope is not one that says nothing about them (RFC 6749 5.1: then they are the requested
+// ones, and at a renewal the previous ones). null says nothing, as in the broker protocol's JSON form.
+func TestAnswerScopes(t *testing.T) {
+	asked := []string{"repo"}
+	for body, want := range map[string][]string{
+		``:                      asked,
+		`,"scope":null`:         asked,
+		`,"scope":""`:           {},
+		`,"scope":" "`:          {},
+		`,"scope":"read,write"`: {"read", "write"},
+	} {
+		m, rec, tu := tokenEndpoint(t, func(url.Values) string {
+			return `{"access_token":"` + canary.GitHubOAuth("a") + `"` + body + `}`
+		})
+		top := *userVariant(tu)
+		top.ScopeParam, top.TokenAt = "", ""
+		is, err := m.tokenRequest(context.Background(), rec, &top, nil, testApp("a", []byte("s")), exchange)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := is.grantedOr(asked); got == nil || !slices.Equal(got, want) {
+			t.Errorf("%s: %#v, want %#v", body, got, want)
+		}
+	}
+	for _, scope := range []string{`7`, `["repo"]`, `{}`} { // malformed: not taken for an answer that says nothing
+		m, rec, tu := tokenEndpoint(t, func(url.Values) string {
+			return `{"access_token":"` + canary.GitHubOAuth("a") + `","scope":` + scope + `}`
+		})
+		top := *userVariant(tu)
+		top.ScopeParam, top.TokenAt = "", ""
+		if _, err := m.tokenRequest(context.Background(), rec, &top, nil, testApp("a", []byte("s")), exchange); !errors.Is(err, ErrTransport) {
+			t.Errorf("scope %s: %v", scope, err)
+		}
+	}
+	if got := (issued{}).grantedOr([]string{}); got == nil {
+		t.Error("a renewal that names no scopes forgets that none were granted")
 	}
 }
 

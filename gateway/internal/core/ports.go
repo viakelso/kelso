@@ -1088,6 +1088,8 @@ type ExecResult struct {
 	// nil when unknown. A route_mismatch on a declared read is version skew only when the broker's version of the
 	// connector is older than the gateway's.
 	Manifests map[string]string
+	// Run is the number of the broker's run that answered (brokers.runs), higher for a later one; 0 when it isn't known.
+	Run int64
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -54,6 +54,7 @@ func TestCompatAllowed(t *testing.T) {
 			m.Account.Admin = &AccountAdmin{Pointer: "/roles", Word: "admin"}
 		}},
 		{"op actors", func(m *Manifest) { m.Ops[0].Actors = []string{ActorPerson} }},
+		{"op scopes", func(m *Manifest) { m.Ops[0].Scopes = []string{"repo"} }},
 		// A raw request that matches a route with pinned documents is refused (Class.Pinned), so the route
 		// reclassifies nothing the raw tier could send.
 		{"read_post route with pinned documents", func(m *Manifest) {

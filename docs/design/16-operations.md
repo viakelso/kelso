@@ -174,6 +174,8 @@ database and the state directory hold only ciphertext and public values, and the
    - binary install: `pg_dump -Fc` with a superuser of your Postgres, or its own PITR. As root through the
      `postgres` user, let root's shell write the file: `runuser -u postgres -- pg_dump -Fc -d kelso > kelso.dump`.
 
+   Stop every gateway process first, on every host, and start none before the restore is done: work still in flight in one
+   would write what it learned after the backup into the restored database, whose counters stand at the backup's again.
    Restore into an empty database whose roles exist (`kelso_owner`, `kelso_app`, `kelso_audit_ro`, created as
    `deploy/compose/initdb/10-kelso-roles.sh` does), before the gateway first starts on it:
    - compose: start only Postgres on a new volume (`docker compose up -d postgres`; its init script creates the

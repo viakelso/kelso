@@ -86,7 +86,10 @@ func FuzzTokenAnswer(f *testing.F) {
 			return
 		}
 		_, _ = expiresIn(a.ExpiresIn)
-		for _, s := range splitScopes(a.Scope) {
+		if a.Scope == nil {
+			return
+		}
+		for _, s := range splitScopes(*a.Scope) {
 			if s == "" || len(s) > 256 {
 				t.Fatal("bad scope")
 			}

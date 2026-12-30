@@ -280,6 +280,7 @@ type Broker struct {
 	DisconnectedAt *time.Time
 	RegisteredFrom string
 	Name           string
+	Runs           int64
 }
 
 type BrokerCa struct {
@@ -321,6 +322,14 @@ type BrokerKeyset struct {
 	Document    []byte
 	DocHash     []byte
 	CreatedAt   time.Time
+}
+
+type BrokerRun struct {
+	WorkspaceID string
+	BrokerID    string
+	RunID       string
+	Run         int64
+	SeenAt      time.Time
 }
 
 type BrokerSession struct {
@@ -450,6 +459,9 @@ type Connection struct {
 	AccountKind      *string
 	AccountContext   *string
 	AccountAdmin     bool
+	CredentialScopes []string
+	ScopesRun        int64
+	ScopesRevision   int64
 }
 
 type ConnectionActivity struct {

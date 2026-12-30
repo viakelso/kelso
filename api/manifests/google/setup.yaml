@@ -4,62 +4,145 @@
 connector: google
 variants:
   - variant: oauth_app
-    title: Sign in with your own Google OAuth client
-    secret:
+    title: "Mail, calendar and files: sign in with your own Google OAuth client"
+    secret: &secret
       asks: "the client secret of your Google OAuth client (its Client ID goes in --client-id)"
       where: "Google Auth Platform > Clients > your client"
       link: { label: "console.cloud.google.com/auth/clients", url: "https://console.cloud.google.com/auth/clients" }
     steps:
-      - text: In the Google Cloud console, create a project for this (or pick one).
+      - &project
+        text: In the Google Cloud console, create a project for this (or pick one).
         link: { label: "console.cloud.google.com/projectcreate", url: "https://console.cloud.google.com/projectcreate" }
-      - text: Enable the Gmail API in that project.
+      - &gmail_api
+        text: Enable the Gmail API in that project.
         link: { label: "Gmail API", url: "https://console.cloud.google.com/apis/library/gmail.googleapis.com" }
-      - text: Enable the Google Calendar API in the same project; without it every calendar op fails.
+      - &calendar_api
+        text: Enable the Google Calendar API in the same project; without it every calendar op fails.
         link: { label: "Google Calendar API", url: "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" }
       - text: "Enable the Google Drive API too if agents should reach Drive (raw requests only; kelso has no Drive ops). Without it Drive requests fail and the rest works."
         link: { label: "Google Drive API", url: "https://console.cloud.google.com/apis/library/drive.googleapis.com" }
-      - text: "Open Google Auth Platform and choose Get started. Give the app a name and support email. For Audience choose Internal if the account to connect belongs to your Google Workspace organization (no test users, no 7-day limit); otherwise External. If Google also offers Personal and the account to connect is the one that created the app, Personal avoids the verification warning and the 7-day limit, but only that account can sign in and the choice can't be changed later. An External app starts with publishing status Testing: under Audience > Test users, add the Google account to connect (checked 2026-12)."
+      - &consent
+        text: "Open Google Auth Platform and choose Get started. Give the app a name and support email. For Audience choose Internal if the account to connect belongs to your Google Workspace organization (no test users, no 7-day limit); otherwise External. If Google also offers Personal and the account to connect is the one that created the app, Personal avoids the verification warning and the 7-day limit, but only that account can sign in and the choice can't be changed later. An External app starts with publishing status Testing: under Audience > Test users, add the Google account to connect (checked 2026-12)."
         link: { label: "Google Auth Platform", url: "https://console.cloud.google.com/auth/overview" }
       - text: "Under Data Access choose Add or remove scopes and add each of these. Google lists the Gmail and Drive scopes as restricted and the Calendar scopes as sensitive; an app only you and people you know use needs no verification for them, and Google shows its unverified-app warning at sign-in instead."
         show: scopes
-      - text: "So the sign-in lasts: while an External app's publishing status is Testing, Google ends every sign-in after 7 days and the connection's health says sign_in_expired. To keep it, open Audience and choose Publish app (In production). The app stays unverified, so the warning stays and at most 100 people can ever sign in with it; Google's request to verify the Gmail scopes applies to apps offered to the public. Or stay in Testing and sign in again each week."
+      - &publish
+        text: "So the sign-in lasts: while an External app's publishing status is Testing, Google ends every sign-in after 7 days and the connection's health says sign_in_expired. To keep it, open Audience and choose Publish app (In production). The app stays unverified, so the warning stays and at most 100 people can ever sign in with it; Google's request to verify the Gmail scopes applies to apps offered to the public. Or stay in Testing and sign in again each week."
         link: { label: "Google Auth Platform > Audience", url: "https://console.cloud.google.com/auth/audience" }
-      - text: "Under Clients choose Create client, Application type Web application. Under Authorized redirect URIs choose Add URI and paste this gateway's callback URL exactly: https, the gateway's origin with its port if it has one (https://kelso.example.org:8443/oauth/callback), no trailing slash. It is the gateway's public origin even when brokers reach the gateway at another port (a tunnel listener). Google accepts only https addresses on a public domain name (or localhost), not an IP address or a .local name."
+      - &client
+        text: "Under Clients choose Create client, Application type Web application. Under Authorized redirect URIs choose Add URI and paste this gateway's callback URL exactly: https, the gateway's origin with its port if it has one (https://kelso.example.org:8443/oauth/callback), no trailing slash. It is the gateway's public origin even when brokers reach the gateway at another port (a tunnel listener). Google accepts only https addresses on a public domain name (or localhost), not an IP address or a .local name."
         show: callback
-      - text: Choose Create, then copy the Client ID and the Client secret it shows.
-      - text: Enter the Client ID and the client secret in the form below, which seals them in this browser to the broker. Or set them on the broker host with this command, putting the Client ID in place of CLIENT_ID and pasting the secret when it asks; that is stricter, because the secret never passes through this page.
+      - &copy
+        text: Choose Create, then copy the Client ID and the Client secret it shows.
+      - &app_secret
+        text: Enter the Client ID and the client secret in the form below, which seals them in this browser to the broker. Or set them on the broker host with this command, putting the Client ID in place of CLIENT_ID and pasting the secret when it asks; that is stricter, because the secret never passes through this page.
         show: app_secret_command
-      - text: Choose Test the sign-in below and sign in with a test user's account.
-      - text: "Mail attachments: google.mail.attachment.download needs no further scope (the mail read scope covers attachments) and is off until the broker host's operator turns downloads on for this connection (kelso-broker ceiling apply with files: read). Attachments are fetched from the Gmail API itself (users.messages.attachments.get, checked 2026-12), named by the message id and the attachment's MIME part id; Gmail's attachment ids may change between reads, so an approval names the message and the part, and the connector reads the message again right before each download to find the current attachment id. Attachments of sign-in and security mail are withheld by the gateway's mail filter, which screens that read before any byte is fetched."
+      - &sign_in
+        text: Choose Test the sign-in below and sign in with a test user's account.
+      - &attachments
+        text: "Mail attachments: google.mail.attachment.download needs no further scope (the mail read scope covers attachments) and is off until the broker host's operator turns downloads on for this connection (kelso-broker ceiling apply with files: read). Attachments are fetched from the Gmail API itself (users.messages.attachments.get, checked 2026-12), named by the message id and the attachment's MIME part id; Gmail's attachment ids may change between reads, so an approval names the message and the part, and the connector reads the message again right before each download to find the current attachment id. Attachments of sign-in and security mail are withheld by the gateway's mail filter, which screens that read before any byte is fetched."
     after: "Google warns that it hasn't verified the app (it is yours, so choose Advanced, then Go to the app), lists the Gmail, Calendar and Drive permissions with a box for each (read, send and label mail; see and edit calendar events; see the calendar list; see, and edit, your Drive files: tick the ones the connection should have; Drive is used by raw requests only), and returns here. The connection then shows the Gmail address as its account and its health turns ok. While the app's publishing status is Testing, Google ends the sign-in after 7 days: the connection's health then says sign_in_expired, and you sign in again or publish the app."
     troubleshooting:
-      - when: no_return
+      - &t_no_return
+        when: no_return
         text: "Google showed its own error page and never came back here. Error 400: redirect_uri_mismatch means the client's Authorized redirect URIs don't hold this gateway's callback URL exactly: add it to the client (step 1) and wait a minute for Google to apply it. Error 401: invalid_client means the Client ID is wrong. Access blocked: the app has not completed the Google verification process means the account is not a test user: add it under Audience > Test users."
         link: { label: "console.cloud.google.com/auth/clients", url: "https://console.cloud.google.com/auth/clients" }
-      - when: redirect_uri_mismatch
+      - &t_redirect_uri_mismatch
+        when: redirect_uri_mismatch
         text: "Google says the redirect URI is not one of the client's Authorized redirect URIs. Add this gateway's callback URL (step 1) to the client exactly, https and no trailing slash, save, wait a minute, and start the sign-in again."
         link: { label: "console.cloud.google.com/auth/clients", url: "https://console.cloud.google.com/auth/clients" }
-      - when: oauth_redirect_mismatch
+      - &t_oauth_redirect_mismatch
+        when: oauth_redirect_mismatch
         text: "Google refused the code because it was issued for another redirect URI. Keep only this gateway's callback URL (step 1) for this connection, and use the address shown there to open the admin."
         link: { label: "console.cloud.google.com/auth/clients", url: "https://console.cloud.google.com/auth/clients" }
-      - when: oauth_client_rejected
+      - &t_oauth_client_rejected
+        when: oauth_client_rejected
         text: "Google refused the client credentials: the client secret doesn't belong to this Client ID, or it was reset or deleted. Copy the client's current secret (or add a new one) and enter the Client ID and secret again in step 2."
         link: { label: "console.cloud.google.com/auth/clients", url: "https://console.cloud.google.com/auth/clients" }
-      - when: oauth_code_rejected
+      - &t_oauth_code_rejected
+        when: oauth_code_rejected
         text: "The service did not accept the authorization code: it expired (sign-in answers are good for a few minutes), it was used already, or it was issued to another sign-in. Start the sign-in again and finish it in one go."
-      - when: access_denied
+      - &t_access_denied
+        when: access_denied
         text: "Google says access was not allowed. Either you chose Cancel, or the app's publishing status is Testing and the account is not one of its test users: add it under Audience > Test users, then start the sign-in again."
         link: { label: "Google Auth Platform > Audience", url: "https://console.cloud.google.com/auth/audience" }
-      - when: app_blocked
+      - &t_app_blocked
+        when: app_blocked
         text: "Google blocked the app for this account: the app's Audience is Internal and the account is outside the organization (org_internal), or a Google Workspace administrator restricts third-party apps (admin_policy_enforced). Choose External under Audience, or ask the administrator to trust the app's Client ID (Admin console > Security > API controls)."
         link: { label: "Google Auth Platform > Audience", url: "https://console.cloud.google.com/auth/audience" }
-      - when: invalid_scope
+      - &t_invalid_scope
+        when: invalid_scope
         text: "Google refused a scope the connector asks for. Check that the Gmail API and the Google Calendar API are enabled in the project (steps 2 and 3), and that Data Access lists the scopes shown in step 1."
-      - when: scopes_missing
+      - &t_scopes_missing
+        when: scopes_missing
         text: "Google's consent screen lets you untick permissions, and some were left out, so the operations that need them will fail. Remove the app's access at myaccount.google.com/connections, then start the sign-in again and tick every permission."
         link: { label: "myaccount.google.com/connections", url: "https://myaccount.google.com/connections" }
-      - when: oauth_refresh_rejected
+      - &t_oauth_refresh_rejected
+        when: oauth_refresh_rejected
         text: "Google no longer renews the sign-in (invalid_grant). Most often the app's publishing status is Testing, where Google ends every sign-in 7 days after it began: sign in again, and to stop it recurring open Audience and choose Publish app (In production; the app may stay unverified for your own use). Otherwise the access was removed at myaccount.google.com/connections, the account's password changed (for Gmail scopes), or the sign-in went unused for 6 months: sign in again."
         link: { label: "Google Auth Platform > Audience", url: "https://console.cloud.google.com/auth/audience" }
-      - when: account_probe_failed
+      - &t_account_probe_failed
+        when: account_probe_failed
         text: "The broker could not read the account's address with the new token. Make sure the Gmail API is enabled in the project, then sign in again."
+  - variant: oauth_calendar_send
+    title: "Calendar and sending mail only: sign in with your own Google OAuth client"
+    secret: *secret
+    steps:
+      - text: "This sign-in reads and changes calendar events and sends mail. It can't read, label or draft mail, or reach Drive: agents aren't offered those operations. Google restricts none of its scopes, so an app offered to the public needs Google's verification for it, but no yearly security assessment. To read mail or reach files as well, use the full sign-in, or a second connection with the mail and files sign-in. If one broker holds both, it refuses the second sign-in (account_pinned_elsewhere) unless its operator first runs this on the broker host, with the second connection's id for SECOND_ID: kelso-broker connection set SECOND_ID --allow-shared-account=true. That gives up the broker's protection against the gateway binding this account to a second connection with a wider ceiling, so give each connection's ceiling only what its part needs."
+      - *project
+      - *gmail_api
+      - *calendar_api
+      - *consent
+      - text: "Under Data Access choose Add or remove scopes and add each of these, and no others: one restricted scope on the app would put all of it under Google's yearly assessment. An app only you and people you know use needs no verification, and Google shows its unverified-app warning at sign-in instead."
+        show: scopes
+      - *publish
+      - *client
+      - *copy
+      - *app_secret
+      - *sign_in
+    after: "Google may warn that it hasn't verified the app (it is yours, so choose Advanced, then Go to the app), lists the permissions with a box for each (send email; see and edit calendar events; see the calendar list: tick the ones the connection should have), and returns here. The connection then shows your Google address as its account and its health turns ok."
+    troubleshooting:
+      - *t_no_return
+      - *t_redirect_uri_mismatch
+      - *t_oauth_redirect_mismatch
+      - *t_oauth_client_rejected
+      - *t_oauth_code_rejected
+      - *t_access_denied
+      - *t_app_blocked
+      - *t_invalid_scope
+      - *t_scopes_missing
+      - *t_oauth_refresh_rejected
+      - when: account_probe_failed
+        text: "The broker could not read the account's address with the new token. This sign-in reads it with the openid and email scopes: check that Data Access lists both, then sign in again."
+  - variant: oauth_mail_files
+    title: "Mail and files only: sign in with your own Google OAuth client"
+    secret: *secret
+    steps:
+      - text: "This sign-in reads, labels, drafts and sends mail, and reaches Drive (raw requests only; kelso has no Drive ops). It can't reach the calendar: agents aren't offered calendar operations. Google restricts its Gmail and Drive scopes, so an app offered to the public needs Google's verification and a yearly security assessment. For the calendar as well, use the full sign-in, or a second connection with the calendar and sending sign-in. If one broker holds both, it refuses the second sign-in (account_pinned_elsewhere) unless its operator first runs this on the broker host, with the second connection's id for SECOND_ID: kelso-broker connection set SECOND_ID --allow-shared-account=true. That gives up the broker's protection against the gateway binding this account to a second connection with a wider ceiling, so give each connection's ceiling only what its part needs."
+      - *project
+      - *gmail_api
+      - text: "Enable the Google Drive API too if agents should reach Drive. Without it Drive requests fail and the rest works."
+        link: { label: "Google Drive API", url: "https://console.cloud.google.com/apis/library/drive.googleapis.com" }
+      - *consent
+      - text: "Under Data Access choose Add or remove scopes and add each of these. Google lists the Gmail and Drive scopes as restricted; an app only you and people you know use needs no verification for them, and Google shows its unverified-app warning at sign-in instead."
+        show: scopes
+      - *publish
+      - *client
+      - *copy
+      - *app_secret
+      - *sign_in
+      - *attachments
+    after: "Google may warn that it hasn't verified the app (it is yours, so choose Advanced, then Go to the app), lists the permissions with a box for each (read and label mail; see, and edit, your Drive files: tick the ones the connection should have; label mail also covers drafts and sending), and returns here. The connection then shows the Gmail address as its account and its health turns ok."
+    troubleshooting:
+      - *t_no_return
+      - *t_redirect_uri_mismatch
+      - *t_oauth_redirect_mismatch
+      - *t_oauth_client_rejected
+      - *t_oauth_code_rejected
+      - *t_access_denied
+      - *t_app_blocked
+      - when: invalid_scope
+        text: "Google refused a scope the connector asks for. Check that the Gmail API is enabled in the project, and the Google Drive API if the connection should reach Drive, and that Data Access lists the scopes shown in step 1."
+      - *t_scopes_missing
+      - *t_oauth_refresh_rejected
+      - *t_account_probe_failed

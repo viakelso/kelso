@@ -28,6 +28,7 @@ type session struct {
 	group string
 	ca    *x509.Certificate // the broker CA that verified the chain the session was opened with
 	hello *brokerv1.Hello
+	run   int64 // the number of the broker's run (broker_runs), 0 when its Hello names none
 	// manifests are the connector manifest versions the broker announced in its Hello (id → version).
 	manifests map[string]string
 

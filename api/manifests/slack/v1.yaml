@@ -26,6 +26,7 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.27.0 Op scopes (09 Op scopes): the ops name the scopes they need, so the gateway doesn't offer one the sign-in lacks.
 #   1.26.0 Edits, deletions and reactions, over the stream only: slack.message.changed and slack.message.reacted (one
 #          conversation), slack.message.account_changed and slack.message.account_reacted (every conversation of the
 #          person). oauth_app also needs the scope reactions:read: an existing connection reinstalls the app (signs in
@@ -68,7 +69,7 @@
 #   1.1.0  Item identities, users, common writes and the stream, as above.
 #   1.0.0  Conversations and messages: list, read, post.
 id: slack
-version: 1.26.0
+version: 1.27.0
 contract: 1
 title: "Slack"
 auth:
@@ -404,6 +405,7 @@ ops:
   - id: slack.channel.list
     version: 1
     kind: read
+    scopes: [channels:read, groups:read, im:read, mpim:read]
     risk: 1
     effects: []
     flow: [untrusted_content, private_data]
@@ -421,6 +423,7 @@ ops:
   - id: slack.channel.get
     version: 1
     kind: read
+    scopes: [channels:read, groups:read, im:read, mpim:read]
     risk: 1
     effects: []
     flow: [untrusted_content, private_data]
@@ -436,6 +439,7 @@ ops:
   - id: slack.message.list
     version: 1
     kind: read
+    scopes: [channels:history, groups:history, im:history, mpim:history]
     risk: 1
     effects: []
     flow: [untrusted_content, private_data]
@@ -457,6 +461,7 @@ ops:
   - id: slack.message.post
     version: 1
     kind: write
+    scopes: [chat:write]
     risk: 3
     effects: [outward]
     # A post makes text readable by everyone in the channel: an outward sink, so the taint gate (07) asks before
@@ -477,6 +482,7 @@ ops:
   - id: slack.user.list
     version: 1
     kind: read
+    scopes: [users:read]
     risk: 1
     effects: []
     flow: [untrusted_content, private_data]
@@ -491,6 +497,7 @@ ops:
   - id: slack.user.get
     version: 1
     kind: read
+    scopes: [users:read]
     risk: 1
     effects: []
     flow: [untrusted_content, private_data]
@@ -509,6 +516,7 @@ ops:
   - id: slack.message.update
     version: 1
     kind: write
+    scopes: [chat:write]
     risk: 3
     effects: [outward]
     flow: [public_sink]
@@ -525,6 +533,7 @@ ops:
   - id: slack.reaction.add
     version: 1
     kind: write
+    scopes: [reactions:write]
     risk: 2
     effects: [outward]
     flow: [public_sink]
@@ -554,6 +563,7 @@ ops:
   - id: slack.search.messages
     version: 1
     kind: read
+    scopes: [search:read]
     risk: 1
     effects: []
     # search:read is a user-token scope: a bot token can't search (1.12.0). Calls draw from the search group, which
@@ -573,6 +583,7 @@ ops:
   - id: slack.reaction.list
     version: 1
     kind: read
+    scopes: [reactions:read]
     risk: 1
     effects: []
     flow: [untrusted_content, private_data]
@@ -589,6 +600,7 @@ ops:
   - id: slack.reaction.remove
     version: 1
     kind: write
+    scopes: [reactions:write]
     risk: 2
     effects: [outward]
     flow: [public_sink]
@@ -602,6 +614,7 @@ ops:
   - id: slack.conversation.mark
     version: 1
     kind: write
+    scopes: [im:write, mpim:write]
     risk: 2
     effects: []
     flow: []
@@ -617,6 +630,7 @@ ops:
     version: 1
     rate_group: history
     kind: read
+    scopes: [im:history, mpim:history]
     risk: 1
     effects: []
     flow: [untrusted_content, private_data]
@@ -639,6 +653,7 @@ ops:
   - id: slack.dm.get
     version: 1
     kind: read
+    scopes: [im:read, mpim:read]
     risk: 1
     effects: []
     flow: [private_data]
@@ -654,6 +669,7 @@ ops:
   - id: slack.dm.open
     version: 1
     kind: write
+    scopes: [im:write, mpim:write]
     risk: 2
     effects: []
     flow: []
@@ -671,6 +687,7 @@ ops:
   - id: slack.dm.message.post
     version: 1
     kind: write
+    scopes: [chat:write]
     risk: 3
     effects: [outward]
     flow: [public_sink]
@@ -687,6 +704,7 @@ ops:
     version: 1
     rate_group: replies
     kind: read
+    scopes: [channels:history, groups:history, im:history, mpim:history]
     risk: 1
     effects: []
     flow: [untrusted_content, private_data]
@@ -708,6 +726,7 @@ ops:
   - id: slack.file.info
     version: 1
     kind: read
+    scopes: [files:read]
     risk: 1
     effects: []
     flow: [untrusted_content, private_data]
@@ -724,6 +743,7 @@ ops:
   - id: slack.file.download
     version: 1
     kind: read
+    scopes: [files:read]
     risk: 1
     effects: []
     flow: [untrusted_content, private_data]
@@ -755,6 +775,7 @@ ops:
   - id: slack.file.upload
     version: 1
     kind: write
+    scopes: [files:write]
     risk: 3
     effects: [outward]
     flow: [public_sink]
@@ -775,6 +796,7 @@ ops:
   - id: slack.files.upload
     version: 1
     kind: write
+    scopes: [files:write]
     risk: 3
     effects: [outward]
     flow: [public_sink]
@@ -798,6 +820,7 @@ ops:
   - id: slack.draft.create
     version: 1
     kind: write
+    scopes: [chat:write]
     risk: 2
     effects: [outward]
     flow: [public_sink]
@@ -844,6 +867,7 @@ ops:
   - id: slack.draft.delete
     version: 1
     kind: write
+    scopes: [chat:write]
     risk: 2
     effects: [destructive]
     wire: multi
@@ -860,6 +884,7 @@ ops:
   - id: slack.draft.send
     version: 1
     kind: write
+    scopes: [chat:write]
     risk: 3
     effects: [outward]
     flow: [public_sink]
@@ -881,6 +906,7 @@ ops:
   - id: slack.draft.renew
     version: 1
     kind: write
+    scopes: [chat:write]
     risk: 2
     effects: [outward]
     flow: [public_sink]

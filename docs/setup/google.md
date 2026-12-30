@@ -1,14 +1,14 @@
 # Connecting Google (Gmail, Calendar and Drive)
 
-This guide connects a Google account through your own Google OAuth client, the `oauth_app` variant of the `google`
-connector (manifest [`api/manifests/google/v1.yaml`](../../api/manifests/google/v1.yaml)). The web admin's setup
-wizard on the connection's page and `kelso oauth-app setup google` show the same steps from the connector's setup
+This guide connects a Google account through your own Google OAuth client, with one of the `google` connector's
+[three sign-ins](#three-sign-ins) (manifest
+[`api/manifests/google/v1.yaml`](../../api/manifests/google/v1.yaml)). The web admin's setup wizard on the connection's page and `kelso oauth-app setup google` show the same steps from the connector's setup
 guide ([`setup.yaml`](../../api/manifests/google/setup.yaml)), with this gateway's exact callback URL filled in. This
 page adds why each setting is what it is. Google's console and rules were checked in 2026-12.
 
 ## What the connection can do, and the scopes it asks for
 
-The connector asks for these scopes, and no wider ones (no `https://mail.google.com/`, no full `calendar`):
+The full sign-in (`oauth_app`) asks for these scopes, and no wider ones (no `https://mail.google.com/`, no full `calendar`):
 
 | Scope | Google's category | Used by |
 | --- | --- | --- |
@@ -31,6 +31,38 @@ and signs in again with the Drive permissions.
 `gmail.modify` covers `gmail.readonly` and `gmail.send`. The narrower scopes are still asked for because Google's
 consent screen has a box for each permission: someone who unticks "label mail" keeps reading and sending, and the
 sign-in reports `scopes_missing` for the label op only.
+
+### Three sign-ins
+
+The scopes above are the full sign-in's. Two narrower ones ask for a part of them. Choose one in the setup wizard, or
+with `kelso connections oauth <connection> --variant <variant>`:
+
+| Variant | Scopes | Can't do | Google's demands on an app offered to the public |
+| --- | --- | --- | --- |
+| `oauth_app` | all of the above | | verification and a yearly security assessment |
+| `oauth_calendar_send` | `gmail.send`, `calendar.events`, `calendar.calendarlist.readonly`, `openid`, `email` | read, label or draft mail, Drive | verification |
+| `oauth_mail_files` | `gmail.readonly`, `gmail.modify`, `drive.readonly`, `drive`, `openid`, `email` | the calendar | verification and a yearly security assessment |
+
+One restricted scope puts the whole Google app under the assessment, so give `oauth_calendar_send` an app (a Google
+Cloud project) of its own whose Data Access lists only its scopes. An app that only you and people you know use needs
+neither, and `oauth_app` is the simplest there. kelso doesn't offer agents an operation the sign-in has no scope for, and
+refuses a call that names one (`actor_mismatch`); a raw request outside the scopes fails with Google's 403
+(`source_forbidden`). A sign-in that names no variant runs the full one.
+
+**Both parts through two apps** take two connections to one Google account. A broker lets only one of its connections
+hold an account and refuses the second sign-in with `account_pinned_elsewhere`. Its operator can allow the second one,
+on the broker host and before that sign-in, with the second connection's id (`con_…`, from
+`kelso-broker connection list`) in place of `SECOND_ID`:
+
+```sh
+kelso-broker connection set SECOND_ID --allow-shared-account=true
+```
+
+This gives up a protection for that connection: the refusal keeps a gateway from binding an account you already
+connected to another connection with a wider ceiling. With the setting on, the account can be used within the ceilings
+of both connections, so give each ceiling only what its part needs
+([06 Account pin and the account index](../design/06-broker-protocol-and-grants.md#account-pin-and-the-account-index)).
+If you don't need two apps, the full sign-in on one connection avoids it.
 
 **What an app that shows mail and calendars needs.** It reads them and acts through approvals:
 

@@ -21,7 +21,7 @@ import (
 const GmailMaxUpload = 36700160
 
 func (g *Gmail) registerUploads(mux *http.ServeMux) {
-	mux.HandleFunc("POST /upload/gmail/v1/users/{user}/messages/send", g.auth([]string{ScopeGmailSend, "https://mail.google.com/"}, g.uploadSend))
+	mux.HandleFunc("POST /upload/gmail/v1/users/{user}/messages/send", g.auth(gmailSendScopes, g.uploadSend))
 	mux.HandleFunc("POST /upload/gmail/v1/users/{user}/drafts", g.auth(gmailDraftWriteScopes, g.uploadDraft))
 }
 

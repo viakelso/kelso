@@ -23,7 +23,8 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | | `pats` | principal_id, secret_hash, constraints, expires_at | — |
 | | `work_sessions` | root principal, creator_family_id (the family that created it; joining checks lineage against it), taint, conf_max, expires_at | — |
 | Brokers | `broker_groups` | name, labels, auto_approve, required assurance | — |
-| | `brokers` | group_id, identity_pub, sealing_pub, status (pending/active/revoked), assurance, version, last_seen | — |
+| | `brokers` | group_id, identity_pub, sealing_pub, status (pending/active/revoked), assurance, version, last_seen, runs (the number of its newest run) | — |
+| | `broker_runs` | broker_id, run_id (what the run named itself), run (its number), seen_at; the newest 100 per broker, and older ones while they are connected | — |
 | | `broker_join_tokens` | group_id, secret_hash, expires_at, used_at | — |
 | | `broker_sessions` | broker_id, gateway_instance, connected_at, heartbeat_at | — |
 | Connections | `connections` | label (unique per workspace), connector, connector_version, scope (shared/personal), owner_user_id, broker_group_id, config (jsonb, non-secret), fence (jsonb), env, status | — |

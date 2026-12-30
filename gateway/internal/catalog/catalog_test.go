@@ -50,6 +50,17 @@ func registryKind(t *testing.T, actors map[string][]string, kinds bool) *catalog
 // registryAccountKind is registryWith with the identity probe's account kind set to kind.
 func registryAccountKind(t *testing.T, actors map[string][]string, kind *manifest.AccountKind) *catalog.Registry {
 	t.Helper()
+	return registryEdit(t, func(m *manifest.Manifest) {
+		for i := range m.Ops {
+			m.Ops[i].Actors = actors[m.Ops[i].ID]
+		}
+		m.Account.Kind = kind
+	})
+}
+
+// registryEdit is the github connector's registry with its manifest changed by edit.
+func registryEdit(t *testing.T, edit func(*manifest.Manifest)) *catalog.Registry {
+	t.Helper()
 	mf, err := manifests.Get("github", 1)
 	if err != nil {
 		t.Fatal(err)
@@ -58,10 +69,7 @@ func registryAccountKind(t *testing.T, actors map[string][]string, kind *manifes
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range m.Ops {
-		m.Ops[i].Actors = actors[m.Ops[i].ID]
-	}
-	m.Account.Kind = kind
+	edit(&m)
 	r, err := catalog.NewRegistry(catalog.Source{Connector: github.Connector(), Manifest: m, Digest: mf.Digest})
 	if err != nil {
 		t.Fatal(err)
@@ -229,6 +237,60 @@ func TestOpActors(t *testing.T) {
 	}
 	if _, _, err := c.Resolve(context.Background(), p, "old", "github.repo.get", 0); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An op outside the scopes a sign-in was granted isn't offered on its connection, doesn't count it as an account, and is
+// refused by name before any grant is signed. Where the scopes aren't known, or the op declares none, nothing changes.
+func TestOpScopes(t *testing.T) {
+	reads, writes, comma, pasted := conn("con_reads", "reads", "shared", "", catalog.StatusActive),
+		conn("con_writes", "writes", "shared", "", catalog.StatusActive), conn("con_comma", "comma", "shared", "", catalog.StatusActive),
+		conn("con_pasted", "pasted", "shared", "", catalog.StatusActive)
+	reads.Scopes, writes.Scopes, comma.Scopes = []string{"read"}, []string{"read", "write"}, []string{"read,write"}
+	r := registryEdit(t, func(m *manifest.Manifest) {
+		for i := range m.Ops {
+			switch m.Ops[i].ID {
+			case "github.issue.create":
+				m.Ops[i].Scopes = []string{"admin", "read write"}
+			case "github.issue.get":
+				m.Ops[i].Scopes = []string{"read"}
+			}
+		}
+	})
+	c := catalog.New(r, conns{reads, writes, comma, pasted}, nil)
+	p := core.Principal{Workspace: "wsp_x", ID: "usr_a", Chain: core.Chain{IDs: []core.PrincipalID{"usr_a"}},
+		Constraints: core.Constraints{Ops: []string{"github.repo.get", "github.issue.get", "github.issue.create"}}}
+	ops, err := c.Ops(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, o := range ops {
+		if o.Op.ID == "github.issue.create" {
+			got = append(got, o.Connection.Label)
+		}
+	}
+	slices.Sort(got)
+	if want := []string{"comma", "pasted", "writes"}; !slices.Equal(got, want) {
+		t.Errorf("the write is offered on %v, want %v", got, want)
+	}
+	if n := len(ops) - len(got); n != 8 {
+		t.Errorf("%d other ops offered, want the two reads on each of 4 connections", n)
+	}
+	_, _, err = c.Resolve(context.Background(), p, "reads", "github.issue.create", 0)
+	if kelso.CodeOf(err) != problem.ActorMismatch || !strings.Contains(err.Error(), "admin or read write") {
+		t.Errorf("by name: %v", err)
+	}
+	if fit, _ := c.Fit(context.Background(), p, reads, "github.issue.create", 0); fit != catalog.FitWrongActor {
+		t.Errorf("fit %v", fit)
+	}
+	if err := c.Refusal(reads, "github.issue.create", 0); kelso.CodeOf(err) != problem.ActorMismatch {
+		t.Errorf("refusal %v", err)
+	}
+	for _, label := range []string{"writes", "comma", "pasted"} {
+		if _, _, err := c.Resolve(context.Background(), p, label, "github.issue.create", 0); err != nil {
+			t.Errorf("%s: %v", label, err)
+		}
 	}
 }
 

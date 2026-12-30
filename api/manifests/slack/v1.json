@@ -260,6 +260,12 @@
           "path": "/conversations.list"
         }
       ],
+      "scopes": [
+        "channels:read",
+        "groups:read",
+        "im:read",
+        "mpim:read"
+      ],
       "version": 1
     },
     {
@@ -295,6 +301,12 @@
           "method": "GET",
           "path": "/conversations.info"
         }
+      ],
+      "scopes": [
+        "channels:read",
+        "groups:read",
+        "im:read",
+        "mpim:read"
       ],
       "version": 1
     },
@@ -344,6 +356,12 @@
           "rate_group": "replies"
         }
       ],
+      "scopes": [
+        "channels:history",
+        "groups:history",
+        "im:history",
+        "mpim:history"
+      ],
       "version": 1
     },
     {
@@ -365,6 +383,9 @@
           "method": "POST",
           "path": "/chat.postMessage"
         }
+      ],
+      "scopes": [
+        "chat:write"
       ],
       "version": 1,
       "wire": "single"
@@ -405,6 +426,9 @@
           "path": "/users.list"
         }
       ],
+      "scopes": [
+        "users:read"
+      ],
       "version": 1
     },
     {
@@ -444,6 +468,9 @@
           "path": "/users.info"
         }
       ],
+      "scopes": [
+        "users:read"
+      ],
       "version": 1
     },
     {
@@ -466,6 +493,9 @@
           "method": "POST",
           "path": "/chat.update"
         }
+      ],
+      "scopes": [
+        "chat:write"
       ],
       "version": 1,
       "wire": "single"
@@ -490,6 +520,9 @@
           "method": "POST",
           "path": "/reactions.add"
         }
+      ],
+      "scopes": [
+        "reactions:write"
       ],
       "version": 1,
       "wire": "single"
@@ -560,6 +593,9 @@
           "path": "/search.messages"
         }
       ],
+      "scopes": [
+        "search:read"
+      ],
       "version": 1
     },
     {
@@ -599,6 +635,9 @@
           "path": "/reactions.list"
         }
       ],
+      "scopes": [
+        "reactions:read"
+      ],
       "version": 1
     },
     {
@@ -622,6 +661,9 @@
           "path": "/reactions.remove"
         }
       ],
+      "scopes": [
+        "reactions:write"
+      ],
       "version": 1,
       "wire": "single"
     },
@@ -641,6 +683,10 @@
           "method": "POST",
           "path": "/conversations.mark"
         }
+      ],
+      "scopes": [
+        "im:write",
+        "mpim:write"
       ],
       "version": 1,
       "wire": "single"
@@ -688,6 +734,10 @@
           "path": "/conversations.history"
         }
       ],
+      "scopes": [
+        "im:history",
+        "mpim:history"
+      ],
       "version": 1
     },
     {
@@ -714,6 +764,10 @@
           "rate_group": "lists"
         }
       ],
+      "scopes": [
+        "im:read",
+        "mpim:read"
+      ],
       "version": 1
     },
     {
@@ -733,6 +787,10 @@
           "method": "POST",
           "path": "/conversations.open"
         }
+      ],
+      "scopes": [
+        "im:write",
+        "mpim:write"
       ],
       "version": 1,
       "wire": "single"
@@ -759,6 +817,9 @@
           "method": "POST",
           "path": "/chat.postMessage"
         }
+      ],
+      "scopes": [
+        "chat:write"
       ],
       "version": 1,
       "wire": "single"
@@ -804,6 +865,12 @@
           "path": "/conversations.replies"
         }
       ],
+      "scopes": [
+        "channels:history",
+        "groups:history",
+        "im:history",
+        "mpim:history"
+      ],
       "version": 1
     },
     {
@@ -841,6 +908,9 @@
           "method": "GET",
           "path": "/files.info"
         }
+      ],
+      "scopes": [
+        "files:read"
       ],
       "version": 1
     },
@@ -893,6 +963,9 @@
           "path": "/files-pri/{file_ref}/download/{name+}"
         }
       ],
+      "scopes": [
+        "files:read"
+      ],
       "transfer": "download",
       "version": 1
     },
@@ -934,6 +1007,9 @@
           "method": "POST",
           "path": "/files.completeUploadExternal"
         }
+      ],
+      "scopes": [
+        "files:write"
       ],
       "transfer": "upload",
       "version": 1,
@@ -978,6 +1054,9 @@
           "path": "/files.completeUploadExternal"
         }
       ],
+      "scopes": [
+        "files:write"
+      ],
       "transfer": "upload",
       "version": 1,
       "wire": "multi"
@@ -1017,6 +1096,9 @@
           "method": "POST",
           "path": "/chat.scheduleMessage"
         }
+      ],
+      "scopes": [
+        "chat:write"
       ],
       "typed_only": true,
       "version": 1,
@@ -1101,6 +1183,9 @@
           "path": "/chat.deleteScheduledMessage"
         }
       ],
+      "scopes": [
+        "chat:write"
+      ],
       "typed_only": true,
       "unkeep": "slack.draft.renew",
       "version": 1,
@@ -1135,6 +1220,9 @@
           "method": "POST",
           "path": "/chat.postMessage"
         }
+      ],
+      "scopes": [
+        "chat:write"
       ],
       "unkeep": "slack.draft.renew",
       "version": 1,
@@ -1179,6 +1267,9 @@
           "method": "POST",
           "path": "/chat.deleteScheduledMessage"
         }
+      ],
+      "scopes": [
+        "chat:write"
       ],
       "typed_only": true,
       "unkeep": "slack.draft.renew",
@@ -2050,7 +2141,7 @@
     }
   ],
   "title": "Slack",
-  "version": "1.26.0",
+  "version": "1.27.0",
   "watches": {
     "slack.dm.message.created": {
       "cadence": {

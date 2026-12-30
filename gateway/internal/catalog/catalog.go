@@ -52,6 +52,9 @@ type Connection struct {
 	// AccountKind is the pinned account's kind from the identity probe: "person", "bot", or "" when unknown (counted
 	// as a person). An op's actors (manifest.Op.Actors) decide which kinds run it.
 	AccountKind string
+	// Scopes are the scopes the service granted the connection's sign-in, as the broker last reported them: nil when
+	// unknown (a pasted token), empty when it granted none. An op's scopes (manifest.Op.Scopes) decide whether the sign-in can run it.
+	Scopes []string
 	// SharedPersonAllowed is the workspace's setting that a shared connection may hold a person's token
 	// (14 Shared and personal connections); without it such a connection is refused (PersonShared).
 	SharedPersonAllowed bool
@@ -215,7 +218,7 @@ func (c *Catalog) Resolve(ctx context.Context, p core.Principal, con, opID strin
 	if !ok || !tokens.OpAllowed(p.Constraints, op.def.Op.ID, op.def.Op.Version) || keeperOnly(op.def) && !core.IsRenewal(ctx) {
 		return core.OpDef{}, nil, kelso.New(problem.NotFound, "op")
 	}
-	if !op.mop.RunsAs(conn.AccountKind) {
+	if !runs(op.mop, conn) {
 		return core.OpDef{}, nil, actorMismatch(op.mop, conn)
 	}
 	if refused(entry, conn) {
@@ -263,7 +266,7 @@ func (c *Catalog) Ops(ctx context.Context, p core.Principal) ([]core.OpDef, erro
 			continue
 		}
 		for _, op := range entry.ops {
-			if keeperOnly(op.def) || !tokens.OpAllowed(p.Constraints, op.def.Op.ID, op.def.Op.Version) || !op.mop.RunsAs(conn.AccountKind) {
+			if keeperOnly(op.def) || !tokens.OpAllowed(p.Constraints, op.def.Op.ID, op.def.Op.Version) || !runs(op.mop, conn) {
 				continue
 			}
 			if c.support != nil && !c.support.Supports(ctx, p.Workspace, conn, op.mop) {
@@ -346,7 +349,13 @@ func (c *Catalog) OpCategories(ctx context.Context, wsp core.WorkspaceID) (map[s
 	return out, nil
 }
 
-// actorMismatch refuses an op on a connection whose account kind its actors exclude (09 Manifest):
+// runs reports whether the connection's account can run op: its kind is among the op's actors, and its sign-in holds the
+// op's scopes as far as they are known. The service has the last word on both.
+func runs(op manifest.Op, conn Connection) bool {
+	return op.RunsAs(conn.AccountKind) && op.HeldBy(conn.Scopes)
+}
+
+// actorMismatch refuses an op on a connection whose account can't run it (09 Manifest), for its kind or its scopes:
 // "slack.search.messages needs a person's account; slack@bot is a bot".
 func actorMismatch(op manifest.Op, conn Connection) error {
 	kind := conn.AccountKind
@@ -356,6 +365,10 @@ func actorMismatch(op manifest.Op, conn Connection) error {
 	ref := conn.Ref.Connector + "@" + conn.Ref.Label
 	if conn.Ref.Label == "" {
 		ref = conn.Ref.Connector + "@" + string(conn.Ref.ID)
+	}
+	if op.RunsAs(conn.AccountKind) {
+		return kelso.New(problem.ActorMismatch, op.ID+" needs the scope "+strings.Join(op.Scopes, " or ")+", which "+ref+
+			"'s sign-in doesn't have; sign the connection in again with it")
 	}
 	need := "a person's account"
 	if len(op.Actors) == 1 && op.Actors[0] == manifest.ActorBot {

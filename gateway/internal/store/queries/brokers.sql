@@ -72,10 +72,36 @@ UPDATE brokers SET status = 'revoked' WHERE workspace_id = @workspace_id AND id 
 UPDATE brokers SET cert_not_after = @cert_not_after::timestamptz WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: BrokerHello :exec
--- A tunnel session opened: what the broker reported in Hello (06 Messages).
+-- A tunnel session opened: what the broker reported in Hello (06 Messages). It locks the broker's row for the queries of
+-- its run that follow in the same transaction.
 UPDATE brokers SET version = @version, state_digest = @state_digest::bytea, manifests = @manifests, store_mode = @store_mode,
                    last_seen = @now::timestamptz, disconnected_at = NULL
 WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrokerRunKnown :many
+-- The number of a run that connected before (zero or one row). Runs after BrokerHello. seen_at is always the database's
+-- time, here and in the queries below: gateways whose clocks differ would drop each other's connected runs.
+UPDATE broker_runs SET seen_at = clock_timestamp()
+WHERE workspace_id = @workspace_id AND broker_id = @broker_id AND run_id = @run_id
+RETURNING run;
+
+-- name: BrokerRunNew :one
+-- Gives a run the next number. Runs after BrokerHello and BrokerRunKnown, under their lock on the broker's row.
+WITH b AS (UPDATE brokers SET runs = runs + 1 WHERE workspace_id = @workspace_id AND id = @broker_id RETURNING runs)
+INSERT INTO broker_runs (workspace_id, broker_id, run_id, run, seen_at)
+SELECT @workspace_id, @broker_id, @run_id, b.runs, clock_timestamp() FROM b
+RETURNING run;
+
+-- name: BrokerRunsPrune :exec
+-- Keeps the newest runs of a broker (keep), and an older one until its tunnel has been silent for silent_secs. One that
+-- was dropped counts as a new run if it ever connects again.
+DELETE FROM broker_runs r USING brokers b
+WHERE b.workspace_id = @workspace_id AND b.id = @broker_id AND r.workspace_id = b.workspace_id AND r.broker_id = b.id
+  AND r.run <= b.runs - @keep::bigint AND r.seen_at < clock_timestamp() - make_interval(secs => @silent_secs::float8);
+
+-- name: BrokerRunSeen :exec
+-- A tunnel of the run was heard of, so it isn't pruned.
+UPDATE broker_runs SET seen_at = clock_timestamp() WHERE workspace_id = @workspace_id AND broker_id = @broker_id AND run = @run;
 
 -- name: BrokerStateDigest :exec
 UPDATE brokers SET state_digest = @state_digest::bytea, last_seen = @now::timestamptz WHERE workspace_id = @workspace_id AND id = @id;

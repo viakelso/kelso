@@ -1788,6 +1788,16 @@
             "minItems": 1,
             "uniqueItems": true
           },
+          "scopes": {
+            "description": "The service's scopes the op needs (pkg/manifest.Op.Scopes): each entry is one alternative, names separated by spaces; absent: not declared.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[^\\s,]+( [^\\s,]+)*$"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
           "explicit": {
             "description": "no preset rule matches the op; only a rule the admin writes allows it (pkg/manifest.Op.Explicit).",
             "type": "boolean"
