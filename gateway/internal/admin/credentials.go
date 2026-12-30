@@ -795,7 +795,7 @@ func (a *Admin) auditPersonShared(ctx context.Context, q *store.Queries, by core
 	if err != nil || c.Scope != "shared" {
 		return err
 	}
-	allowed, err := a.sharedPersonAllowed(ctx, q)
+	allowed, err := a.sharedPersonAllowed(ctx, q, a.cfg.Workspace)
 	if err != nil || !a.personShared(c, allowed) {
 		return err
 	}
@@ -1258,10 +1258,10 @@ func (a *Admin) flowScopes(ctx context.Context, sh []byte, con string) []string 
 
 // SweepOAuthFlows deletes the flows whose outcome was kept OAuthStateTTL after their state expired (the periodic
 // sweep; beginning a flow sweeps too).
-func (a *Admin) SweepOAuthFlows(ctx context.Context) (int64, error) {
+func (a *Admin) SweepOAuthFlows(ctx context.Context, wsp core.WorkspaceID) (int64, error) {
 	var n int64
-	err := a.tx(ctx, func(q *store.Queries) (err error) {
-		n, err = q.OAuthFlowSweep(ctx, string(a.cfg.Workspace), a.cfg.Clock.Now().Add(-OAuthStateTTL))
+	err := a.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
+		n, err = q.OAuthFlowSweep(ctx, string(wsp), a.cfg.Clock.Now().Add(-OAuthStateTTL))
 		return err
 	})
 	return n, err

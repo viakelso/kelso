@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -170,6 +171,55 @@ func TestWakeAndDue(t *testing.T) {
 		want("woken", 5)
 		time.Sleep(9*time.Second + 50*time.Millisecond)
 		want("when due", 6)
+	})
+}
+
+// Something that happened in a workspace runs its active jobs, there only. What is still due after a round is tried again
+// after growing pauses that start over once it is done, and isn't a failure.
+func TestHappenedAndStillDue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const other = ids.WorkspaceID("wsp_other")
+		var next atomic.Int64 // what a round returns
+		active := &rounds{do: func(_ context.Context, wsp ids.WorkspaceID) (time.Duration, error) {
+			if wsp == other {
+				return 0, nil
+			}
+			return time.Duration(next.Load()), nil
+		}}
+		quiet := &rounds{}
+		r := start(t, &directory{listed: []ids.WorkspaceID{home, other}}, nil,
+			jobs.Job{Name: "active", Active: true, Delay: time.Second, MaxPause: 5 * time.Second, Run: active.run},
+			jobs.Job{Name: "quiet", Delay: time.Second, Run: quiet.run})
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		want := func(what string, n int) {
+			t.Helper()
+			synctest.Wait()
+			if got := active.of(home); got != n || active.of(other) != 1 || quiet.of(home) != 1 {
+				t.Fatalf("%s: %d rounds, want %d; %d in the other workspace, %d of the other job", what, got, n, active.of(other), quiet.of(home))
+			}
+		}
+		want("at the start", 1)
+		next.Store(-1)
+		r.Happened(home)
+		time.Sleep(time.Second)
+		want("after it happened", 2)
+		for i, pause := range []time.Duration{1, 2, 4, 5, 5} {
+			time.Sleep(pause*time.Second - time.Millisecond)
+			want("before the pause is over", 2+i)
+			if i == 4 {
+				next.Store(0)
+			}
+			time.Sleep(time.Millisecond)
+			want("after the pause", 3+i)
+		}
+		if f := r.Failing(); len(f) != 0 {
+			t.Fatalf("failing: %+v", f)
+		}
+		next.Store(-1)
+		r.Happened(home)
+		time.Sleep(2 * time.Second)
+		want("the pauses start over", 9)
 	})
 }
 
@@ -368,7 +418,8 @@ func TestFind(t *testing.T) {
 		d := &directory{}
 		d.set("wsp_a", "wsp_b")
 		w := &rounds{}
-		start(t, d, nil, jobs.Job{Name: "a", Run: w.run, FindEvery: 5 * time.Second,
+		active := &rounds{}
+		start(t, d, nil, jobs.Job{Name: "active", Active: true, Run: active.run}, jobs.Job{Name: "a", Run: w.run, FindEvery: 5 * time.Second,
 			Find: func(_ context.Context, all []ids.WorkspaceID) ([]ids.WorkspaceID, error) {
 				if len(all) != 3 {
 					t.Errorf("asked for %v", all)
@@ -379,6 +430,9 @@ func TestFind(t *testing.T) {
 		synctest.Wait()
 		if w.of("wsp_b") != 2 || w.of("wsp_a") != 1 {
 			t.Errorf("rounds: a %d, b %d", w.of("wsp_a"), w.of("wsp_b"))
+		}
+		if n := active.of("wsp_b"); n != 1 { // it may find the same again and again, so it doesn't count as happened
+			t.Errorf("%d rounds of an active job", n)
 		}
 	})
 }

@@ -58,8 +58,8 @@ stateDiagram-v2
 Rules:
 
 1. **Exactly once.** `approved → executing` is a compare-and-set in one transaction. Two concurrent approvals, a
-   double tap or a replayed link can't execute twice. After a gateway restart, an approval left in `executing` becomes
-   `unknown`. It is never re-run.
+   double tap or a replayed link can't execute twice. An approval left in `executing` by a gateway that ended
+   becomes `unknown` ([16](16-operations.md#background-work)). It is never re-run.
 2. **Execute the stored input, not a new one.** The requester cannot change the request after asking. The gateway
    re-validates the stored input against the op version in the approval.
 3. **Re-decide at execution.** Steps 2–5 of the [pipeline](02-architecture.md#the-call-path) run again with the

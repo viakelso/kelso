@@ -134,7 +134,7 @@ func newWorld(t *testing.T, c *clock.Fake) *world {
 	engine := policy.NewEngine(w.policy)
 	w.hub, err = tunnelhub.New(tunnelhub.Config{Tx: w.st.WithWorkspace, Locators: idn, Data: km, Grant: km, GID: make([]byte, 32), Clock: c})
 	must(err)
-	w.apr, err = approvals.New(approvals.Config{Store: w.st, Keys: km, Passkeys: w.authn, Policy: engine, Tokens: w.tokens, Brokers: w.hub,
+	w.apr, err = approvals.New(approvals.Config{Lease: idn.NewLease(), Store: w.st, Keys: km, Passkeys: w.authn, Policy: engine, Tokens: w.tokens, Brokers: w.hub,
 		Audit: w.audit, Clock: c, InternalOps: []string{core.OpBrowserOpenName}, Approvers: approvals.NewResolver(w.st),
 		Taint: w.taint.Current, Taints: w.taint, Poll: 20 * time.Millisecond})
 	must(err)

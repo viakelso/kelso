@@ -104,9 +104,12 @@ func TestScheduledSigningRotation(t *testing.T) {
 	g := &gateway{cfg: h.cfg, st: h.db, log: slog.New(slog.DiscardHandler), keys: km, audit: h.alog,
 		clock: nowClock(func() time.Time { return later })}
 	before := unsequencedAudit(t, h)
-	g.rotateDueSigningKeys(ctx)
-	g.rotateDueSigningKeys(ctx)
 	wsp := h.cfg.Workspace
+	for range 2 {
+		if err := g.rotateDueSigningKeys(ctx, wsp); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for p, want := range map[keywrap.Purpose]uint32{keywrap.PurposeTokenSign: 2, keywrap.PurposeGrantSign: 2, keywrap.PurposeLogSign: 1} {
 		if k, err := km.Current(ctx, wsp, p); err != nil || k.Version != want {
 			t.Errorf("%s active: v%d, %v; want v%d", p, k.Version, err, want)

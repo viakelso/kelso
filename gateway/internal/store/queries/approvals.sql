@@ -83,9 +83,11 @@ RETURNING *;
 
 -- name: ApprovalClaim :execrows
 -- approved → executing, exactly once (08 rule 1). The sealed input is deleted in the same statement: whoever wins
--- the compare-and-set has already read it under the row lock, and nobody can run it again.
-UPDATE approvals SET status = 'executing', input_enc = NULL, input_wdek = NULL, input_kref = NULL
-WHERE workspace_id = @workspace_id AND id = @id AND status = 'approved' AND expires_at > @now;
+-- the compare-and-set has already read it under the row lock, and nobody can run it again. @executor is the gateway
+-- process that executes it, and holds its lease at this moment.
+UPDATE approvals SET status = 'executing', executor = @executor::text, input_enc = NULL, input_wdek = NULL, input_kref = NULL
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'approved' AND expires_at > @now
+  AND kelso_lease_live(@executor::text);
 
 -- name: ApprovalDueExpiry :many
 -- Open approvals past their expiry (sweeps).
@@ -105,8 +107,10 @@ ORDER BY created_at
 LIMIT 1;
 
 -- name: ApprovalExecuting :many
--- Approvals left executing (a restart turns them into unknown; they are never re-run).
-SELECT id FROM approvals WHERE workspace_id = @workspace_id AND status = 'executing' ORDER BY created_at LIMIT @lim;
+-- Approvals that execute, with who executes them, by id after @after.
+SELECT id, executor FROM approvals
+WHERE workspace_id = @workspace_id AND status = 'executing' AND id > @after
+ORDER BY id LIMIT @lim;
 
 -- name: ApprovalInsertStatement :exec
 INSERT INTO approval_statements (workspace_id, approval_id, nonce, statement, batch_index, broker_id, iat, exp, n,

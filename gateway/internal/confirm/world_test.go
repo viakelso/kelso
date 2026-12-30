@@ -177,7 +177,7 @@ func newWorld(t *testing.T, o opts) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	acfg := approvals.Config{Store: st, Keys: km, Passkeys: w.authn, Policy: &corefakes.PolicyEngine{},
+	acfg := approvals.Config{Lease: idn.NewLease(), Store: st, Keys: km, Passkeys: w.authn, Policy: &corefakes.PolicyEngine{},
 		Tokens: &corefakes.TokenService{}, Brokers: &corefakes.BrokerRouter{Broker: broker}, Audit: sink, Clock: clock,
 		Directory: w.authn.Directory(), Sessions: w.authn, Confirmer: w.conf, Verifier: w.conf, Poll: 20 * time.Millisecond}
 	if o.team {

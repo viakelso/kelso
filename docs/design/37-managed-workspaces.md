@@ -119,6 +119,22 @@ out before the stop works again after the start: the stop is the operator's emer
 Suspending and resuming a workspace has such a number too, and so has every change that takes something out of the ceiling.
 A late clean-up touches only what is older than the number it was written for.
 
+### Background work while suspended
+
+kelso's own [background work](16-operations.md#background-work) asks the same check before it uses a workspace, and an
+error counts as no.
+
+| While the workspace is suspended or its app stopped | Work |
+|---|---|
+| goes on, as cleaning up | removing what has ended, pausing watches, taking sources back from their brokers, dropping kept items of removed connections, signing out devices without a live sign-in |
+| goes on, because it uses nothing | the audit log with its checkpoints, the care of the keys (rotation, moving data to a new key), and working out and reporting the state of connections |
+| rests | proposing and renewing sources, resuming watches, renewing kept items at their service, notifications |
+
+- **Notifications** aren't kept for later. What waits may reach its own end meanwhile, and after resuming a person gets one
+  message about what is still open, not one for each that was missed.
+- **Credentials aren't renewed.** Renewing calls the service, so it is use. After a long suspension a service may have
+  ended a sign-in, and the person has to connect again.
+
 ## Keys
 
 The app has two key sets. A key works only for its own purpose, and each set can hold two keys during a rotation.
@@ -1275,7 +1291,8 @@ open and aren't stored.
   configured one. Every operation therefore gets a class in the OpenAPI document: *any workspace*, *home only*, or
   *finds its workspace from a credential*. An operation without a class stops the gateway from starting. Routes outside
   the document, such as `/mcp` and downloads, are listed the same way. The old check goes only when this is in place.
-- **Background work** covers every active workspace before a second one can become active.
+- **Background work** covers every active workspace. A new workspace becomes `active` only once every job has done a first
+  round for it without a failure, which the runner is asked for.
 - **Token keys.** The keys of managed workspaces aren't in the public key set. Only kelso verifies these tokens.
 
 ## Not in the first version

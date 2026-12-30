@@ -66,11 +66,13 @@ type SourceConfig struct {
 	Log    *slog.Logger
 	// PerConnection is the most live sources on one connection; 0 means DefaultSourcesPerConnection.
 	PerConnection int
+	// MayUse says whether sources may be proposed and renewed; removals go out whatever it says.
+	MayUse core.MayUse
 }
 
 // Sources implements core.SourceManager (23 Sources and the broker). The database is the truth: Ensure and
 // Release change rows in the caller's transaction and mark what the brokers must be told; Sync tells them (a
-// ChangeProposal SOURCE to the broker holding the connection's record), after the commit and again from Run until
+// ChangeProposal SOURCE to the broker holding the connection's record), after the commit and again from Round until
 // it lands. So a watch whose transaction fails leaves no source at any broker, and a broker that was away hears
 // about everything when it comes back.
 type Sources struct {
@@ -98,8 +100,8 @@ var _ core.SourceManager = (*Sources)(nil)
 
 // NewSources returns a source manager.
 func NewSources(cfg SourceConfig) (*Sources, error) {
-	if cfg.Tx == nil || cfg.Kinds == nil {
-		return nil, errors.New("events: Sources needs Tx and Kinds")
+	if cfg.Tx == nil || cfg.Kinds == nil || cfg.MayUse == nil {
+		return nil, errors.New("events: Sources needs Tx, Kinds and MayUse")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
@@ -135,7 +137,7 @@ func (s *Sources) workspace(wsp core.WorkspaceID) *workspaceSync {
 
 // Kick runs Sync for a workspace in the background, after a commit that marked sources: a slow or absent broker
 // never holds up the caller. Kicks that come while one runs make it run once more. A failure leaves the marks for
-// Run.
+// Round.
 func (s *Sources) Kick(wsp core.WorkspaceID) {
 	if s.tun() == nil || s.base.Err() != nil {
 		return
@@ -478,7 +480,7 @@ func record(r store.Source, exp time.Time, remove bool) brokerlocal.SourceRecord
 // Sync tells the brokers about every source still marked: a SOURCE proposal of the record (exp now + 24 h) to the
 // broker holding the connection's record, or a removal (exp 0) to the broker that accepted it. A broker that isn't
 // connected keeps the mark for the next Sync. A refused proposal fails the source with the broker's code
-// (source.failing). It returns how many sources it settled.
+// (source.failing). In a workspace that may not be used only the removals go out. It returns how many sources it settled.
 func (s *Sources) Sync(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	t := s.tun()
 	if t == nil {
@@ -489,12 +491,13 @@ func (s *Sources) Sync(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	s.mu.Unlock()
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
+	may, merr := s.cfg.MayUse.Allows(ctx, wsp)
 	var rows []store.Source
 	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
-		rows, err = q.SourcesToSync(ctx, string(wsp), syncBatch)
+		rows, err = q.SourcesToSync(ctx, string(wsp), may, syncBatch)
 		return err
 	}); err != nil {
-		return 0, err
+		return 0, errors.Join(merr, err)
 	}
 	done := 0
 	for _, r := range rows {
@@ -507,7 +510,7 @@ func (s *Sources) Sync(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 			done++
 		}
 	}
-	return done, nil
+	return done, merr
 }
 
 func (s *Sources) syncOne(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r store.Source) (bool, error) {
@@ -609,27 +612,31 @@ func trimCode(c string) string {
 	return b.String()
 }
 
-// Renew implements core.SourceManager: a SourceRenew (exp now + 24 h) for every live source a broker holds. A
+// Renew implements core.SourceManager: a SourceRenew (exp now + 24 h) for every live source a broker holds that wasn't
+// renewed for RenewEvery. It does nothing in a workspace that may not be used. A
 // source whose exp already passed has lapsed at its broker, which ignores renewals of it; it is proposed again.
 // A source a broker refused more than RetryFailingAfter ago is proposed again too (its ceiling or broker may have
 // changed); its watches pause after SourceFailingGrace (Watches.Enforce).
 func (s *Sources) Renew(ctx context.Context, wsp core.WorkspaceID) error {
+	if may, err := s.cfg.MayUse.Allows(ctx, wsp); !may {
+		return err
+	}
 	now := s.cfg.Clock.Now()
 	rerr := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		_, err := q.SourcesRetryFailing(ctx, now, string(wsp), now.Add(-RetryFailingAfter))
 		return err
 	})
-	return errors.Join(rerr, s.renew(ctx, wsp, ""))
+	return errors.Join(rerr, s.renew(ctx, wsp, "", now.Add(SourceLifetime-RenewEvery)))
 }
 
-func (s *Sources) renew(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID) error {
+func (s *Sources) renew(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, before time.Time) error {
 	t := s.tun()
 	if t == nil {
 		return nil
 	}
 	var rows []store.Source
 	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
-		rows, err = q.SourcesToRenew(ctx, string(wsp), string(brk))
+		rows, err = q.SourcesToRenew(ctx, string(wsp), string(brk), before)
 		return err
 	}); err != nil {
 		return err
@@ -662,10 +669,15 @@ func (s *Sources) renew(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 
 // BrokerUp implements core.SourceManager: when a broker that speaks the watch protocol connects, sources on the
 // connections whose record it holds and that no broker accepted yet are proposed to it, and its own sources are
-// renewed (lapsed ones proposed again). A broker without the watch protocol gets nothing.
+// renewed (lapsed ones proposed again). A broker without the watch protocol gets nothing, and one of a workspace that may
+// not be used only the removals.
 func (s *Sources) BrokerUp(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, watchProtocol uint32) error {
 	if watchProtocol == 0 {
 		return nil
+	}
+	if may, err := s.cfg.MayUse.Allows(ctx, wsp); !may {
+		_, serr := s.Sync(ctx, wsp)
+		return errors.Join(err, serr)
 	}
 	b := string(brk)
 	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
@@ -673,34 +685,13 @@ func (s *Sources) BrokerUp(ctx context.Context, wsp core.WorkspaceID, brk core.B
 	}); err != nil {
 		return err
 	}
-	err := s.renew(ctx, wsp, brk)
+	err := s.renew(ctx, wsp, brk, s.cfg.Clock.Now().Add(2*SourceLifetime)) // all of them
 	_, serr := s.Sync(ctx, wsp)
 	return errors.Join(err, serr)
 }
 
-// Run syncs and renews the workspace's sources until ctx ends: Sync every interval (pending proposals, removals),
-// Renew every RenewEvery.
-func (s *Sources) Run(ctx context.Context, wsp core.WorkspaceID, interval time.Duration) {
-	if interval <= 0 {
-		interval = 30 * time.Second
-	}
-	tick := time.NewTicker(interval)
-	defer tick.Stop()
-	last := time.Time{}
-	for {
-		if _, err := s.Sync(ctx, wsp); err != nil && ctx.Err() == nil {
-			s.cfg.Log.WarnContext(ctx, "source sync", "err", err.Error())
-		}
-		if now := s.cfg.Clock.Now(); now.Sub(last) >= RenewEvery {
-			if err := s.Renew(ctx, wsp); err != nil && ctx.Err() == nil {
-				s.cfg.Log.WarnContext(ctx, "source renew", "err", err.Error())
-			}
-			last = now
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-	}
+// Round syncs the workspace's sources and renews those that are due. The gateway's background work runs it.
+func (s *Sources) Round(ctx context.Context, wsp core.WorkspaceID) error {
+	_, err := s.Sync(ctx, wsp)
+	return errors.Join(err, s.Renew(ctx, wsp))
 }

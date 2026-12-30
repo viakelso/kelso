@@ -406,10 +406,12 @@ func (s *service) connect(ctx context.Context, stream *tunnelStream, p peer, att
 		_ = h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 			return q.BrokerDisconnected(ctx, h.cfg.Clock.Now(), string(wsp), string(brk))
 		})
+		h.presence(wsp)
 	}()
 	if !h.add(ss) { // the last place went since the check above
 		return errNoRoom
 	}
+	h.presence(wsp)
 	go ss.askRecords(ctx)
 	go ss.disableConnections(ctx)
 	// A revocation or a move since the check above found no session to end (Disconnect): look again now that there is

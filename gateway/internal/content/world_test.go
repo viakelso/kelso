@@ -173,7 +173,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	w.previews = &previews{}
-	if w.apr, err = approvals.New(approvals.Config{Store: st, Keys: km, Passkeys: an, Policy: engine, Tokens: tokens,
+	if w.apr, err = approvals.New(approvals.Config{Lease: idn.NewLease(), Store: st, Keys: km, Passkeys: an, Policy: engine, Tokens: tokens,
 		Brokers: hub, Audit: w.audit, Clock: clock, Previews: w.previews, InternalOps: []string{content.OpName},
 		Taint: w.tracker.Current, Taints: w.tracker, Poll: 20 * time.Millisecond}); err != nil {
 		t.Fatal(err)

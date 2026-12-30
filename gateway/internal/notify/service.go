@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -26,7 +25,6 @@ import (
 const (
 	DefaultCoalesce    = 5 * time.Second // a burst of new requests within this window is one message
 	DefaultMinInterval = time.Minute     // never two messages to one user closer than this
-	DefaultEvery       = time.Minute     // Run's safety rescan; events and due times wake it before
 	MinReminder        = 5 * time.Minute
 	MaxReminder        = 24 * time.Hour
 	leaseFor           = 30 * time.Second // > SendTimeout × the two sends of one dispatch, with slack
@@ -62,16 +60,16 @@ type Config struct {
 	Origin   string        // the gateway's public origin; the link is Origin + "/approvals"
 	Clock    core.Clock    // default: the system clock
 	Log      *slog.Logger  // optional
-	// Coalesce, MinInterval and Every override the defaults (0: the default).
-	Coalesce, MinInterval, Every time.Duration
+	// Coalesce and MinInterval override the defaults (0: the default).
+	Coalesce, MinInterval time.Duration
+	// Wake, optional: told that Dispatch may have something to do in a workspace now, because settings changed or a
+	// failing destination works again. It must not block.
+	Wake func(core.WorkspaceID)
 }
 
 // Service keeps the users' notification settings and dispatches their notifications.
 type Service struct {
-	cfg  Config
-	wake chan struct{}
-	mu   sync.Mutex // serialises Dispatch in this instance; the lease serialises instances
-	next time.Time  // the earliest time the last Dispatch found work falling due (under mu); zero: none
+	cfg Config
 }
 
 // New checks cfg and returns a Service.
@@ -94,11 +92,8 @@ func New(cfg Config) (*Service, error) {
 	if cfg.MinInterval <= 0 {
 		cfg.MinInterval = DefaultMinInterval
 	}
-	if cfg.Every <= 0 {
-		cfg.Every = DefaultEvery
-	}
 	cfg.Origin = strings.TrimSuffix(cfg.Origin, "/")
-	return &Service{cfg: cfg, wake: make(chan struct{}, 1)}, nil
+	return &Service{cfg: cfg}, nil
 }
 
 func (s *Service) now() time.Time { return s.cfg.Clock.Now().UTC().Truncate(time.Microsecond) }
@@ -265,7 +260,7 @@ func (s *Service) Put(ctx context.Context, wsp core.WorkspaceID, u core.UserID, 
 	if err != nil {
 		return Settings{}, "", err
 	}
-	s.Wake()
+	s.wake(wsp)
 	return out, secret, nil
 }
 
@@ -408,7 +403,7 @@ func (s *Service) Test(ctx context.Context, wsp core.WorkspaceID, u core.UserID)
 		return kelso.New(problem.UpstreamError, "the test notification failed: "+code)
 	}
 	if row.Failing {
-		s.Wake() // it works again: what waits goes out now
+		s.wake(wsp) // it works again: what waits goes out now
 	}
 	return nil
 }
@@ -505,87 +500,51 @@ func (s *Service) unseal(ctx context.Context, wsp core.WorkspaceID, aad, ct []by
 
 // --- the dispatcher (ADR-0054 §4) ---
 
-// Wake makes Run look for work now (an approval was requested or ended in this instance).
-func (s *Service) Wake() {
-	select {
-	case s.wake <- struct{}{}:
-	default:
+func (s *Service) wake(wsp core.WorkspaceID) {
+	if s.cfg.Wake != nil {
+		s.cfg.Wake(wsp)
 	}
 }
 
-// Run dispatches wsp's notifications until ctx ends, driven by events: at each Wake (an approval was requested,
-// decided or ended in this instance; settings changed), and when the last pass said work falls due (a coalescing
-// window or the minimum interval ends, a reminder or a retry is due). Every Config.Every it rescans anyway, for what
-// no event here announced (an approval another instance held, an expiry).
-func (s *Service) Run(ctx context.Context, wsp core.WorkspaceID) {
-	t := time.NewTimer(0)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		case <-s.wake:
-		}
-		if _, err := s.Dispatch(ctx, wsp); err != nil && ctx.Err() == nil {
-			s.cfg.Log.Warn("notification dispatch", "err", err.Error())
-		}
-		t.Stop()
-		t.Reset(s.wait())
+// pass is what one Dispatch learns: the earliest time work falls due (a coalescing window or the minimum interval ending, a
+// reminder, a retry); zero when none does.
+type pass struct{ next time.Time }
+
+func (p *pass) due(t time.Time) {
+	if p.next.IsZero() || t.Before(p.next) {
+		p.next = t
 	}
 }
 
-// NextDue is the earliest time the last Dispatch found work falling due in this instance (a coalescing window or the
-// minimum interval ending, a reminder, a retry); zero when none. Run looks again then, or at Config.Every.
-func (s *Service) NextDue() time.Time {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.next
-}
-
-// wait is how long Run sleeps after a pass: until the earliest due time it found, at most Config.Every.
-func (s *Service) wait() time.Duration {
-	next := s.NextDue()
-	d := s.cfg.Every
-	if !next.IsZero() {
-		d = min(d, max(next.Sub(s.now()), 0))
-	}
-	return d
-}
-
-// due notes that work falls due at t (under mu, during a Dispatch).
-func (s *Service) due(t time.Time) {
-	if s.next.IsZero() || t.Before(s.next) {
-		s.next = t
-	}
-}
-
-// Dispatch runs one pass over wsp's users with notifications on and returns how many messages it sent.
-func (s *Service) Dispatch(ctx context.Context, wsp core.WorkspaceID) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.next = time.Time{}
+// Dispatch runs one pass over wsp's users with notifications on. It returns how many messages it sent and when work falls
+// due next in what it looked at, zero when nothing does. Dispatches may run side by side: each user has a lease.
+func (s *Service) Dispatch(ctx context.Context, wsp core.WorkspaceID) (int, time.Time, error) {
 	var users []string
 	if err := s.tx(ctx, wsp, func(q *store.Queries) (err error) {
 		users, err = q.NotifyDue(ctx, string(wsp), s.now())
 		return err
 	}); err != nil {
-		return 0, err
+		return 0, time.Time{}, err
 	}
-	sent := 0
+	sent, ps := 0, &pass{}
 	var errs []error
 	for _, u := range users {
-		n, err := s.dispatchUser(ctx, wsp, core.UserID(u))
+		n, err := s.dispatchUser(ctx, wsp, core.UserID(u), ps)
 		sent += n
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", u, err))
 		}
 	}
-	return sent, errors.Join(errs...)
+	return sent, ps.next, errors.Join(errs...)
+}
+
+// Waiting returns those of wsps where Dispatch has something to do that nobody may have told this gateway of.
+func (s *Service) Waiting(ctx context.Context, wsps []core.WorkspaceID) ([]core.WorkspaceID, error) {
+	return s.cfg.Store.NotifyWork(ctx, wsps, s.now())
 }
 
 // dispatchUser takes u's lease, decides what to send, sends it and records the outcome.
-func (s *Service) dispatchUser(ctx context.Context, wsp core.WorkspaceID, u core.UserID) (int, error) {
+func (s *Service) dispatchUser(ctx context.Context, wsp core.WorkspaceID, u core.UserID, ps *pass) (int, error) {
 	now := s.now()
 	var row store.NotifySetting
 	var roles []string
@@ -613,7 +572,7 @@ func (s *Service) dispatchUser(ctx context.Context, wsp core.WorkspaceID, u core
 		return 0, err
 	}
 	st := recordOf(row)
-	sent, err := s.decide(ctx, wsp, u, roles, row, &st, now)
+	sent, err := s.decide(ctx, wsp, u, roles, row, &st, ps, now)
 	if rerr := s.tx(ctx, wsp, func(q *store.Queries) error {
 		st.WorkspaceID, st.UserID, st.Lease, st.DestEnc = string(wsp), string(u), *row.LeaseUntil, row.DestEnc
 		n, err := q.NotifyRecord(ctx, st)
@@ -638,7 +597,7 @@ func recordOf(r store.NotifySetting) store.NotifyRecordParams {
 func ptr(t time.Time) *time.Time { return &t }
 
 // decide computes and sends what u should get now, updating st. It returns the messages sent.
-func (s *Service) decide(ctx context.Context, wsp core.WorkspaceID, u core.UserID, roles []string, row store.NotifySetting, st *store.NotifyRecordParams, now time.Time) (int, error) {
+func (s *Service) decide(ctx context.Context, wsp core.WorkspaceID, u core.UserID, roles []string, row store.NotifySetting, st *store.NotifyRecordParams, ps *pass, now time.Time) (int, error) {
 	pend, err := s.cfg.Pending.PendingFor(ctx, wsp, u, roles)
 	if err != nil {
 		return 0, err
@@ -667,7 +626,7 @@ func (s *Service) decide(ctx context.Context, wsp core.WorkspaceID, u core.UserI
 		}
 		dest, err := s.open(ctx, wsp, u, row)
 		if err != nil {
-			return 0, s.failed(st, now, err)
+			return 0, s.failed(st, ps, now, err)
 		}
 		sctx, cancel := context.WithTimeout(ctx, SendTimeout)
 		defer cancel()
@@ -695,7 +654,7 @@ func (s *Service) decide(ctx context.Context, wsp core.WorkspaceID, u core.UserI
 			due = row.LastSentAt.Add(s.cfg.MinInterval)
 		}
 		if now.Before(due) {
-			s.due(due)
+			ps.due(due)
 			return 0, nil // coalescing a burst, or inside the minimum interval
 		}
 		kind = KindPending
@@ -703,14 +662,14 @@ func (s *Service) decide(ctx context.Context, wsp core.WorkspaceID, u core.UserI
 		kind = KindReminder
 	default:
 		if row.ReminderDue != nil {
-			s.due(*row.ReminderDue)
+			ps.due(*row.ReminderDue)
 		}
 		return 0, nil
 	}
 
 	dest, err := s.open(ctx, wsp, u, row)
 	if err != nil {
-		return 0, s.failed(st, now, err)
+		return 0, s.failed(st, ps, now, err)
 	}
 	n := Notification{Workspace: wsp, User: u, Kind: kind, Count: len(pend), More: len(pend) >= approvals.MaxPendingScan,
 		Link: s.Link(), Time: now, Dest: dest}
@@ -724,7 +683,7 @@ func (s *Service) decide(ctx context.Context, wsp core.WorkspaceID, u core.UserI
 	defer cancel()
 	id, err := s.cfg.Notifier.Notify(sctx, n)
 	if err != nil {
-		return 0, s.failed(st, now, err)
+		return 0, s.failed(st, ps, now, err)
 	}
 	ids := make([]string, 0, len(pend))
 	for _, p := range pend {
@@ -738,7 +697,7 @@ func (s *Service) decide(ctx context.Context, wsp core.WorkspaceID, u core.UserI
 	st.ReminderDue = nil
 	if kind == KindPending && row.ReminderSecs > 0 {
 		st.ReminderDue = ptr(now.Add(time.Duration(row.ReminderSecs) * time.Second))
-		s.due(*st.ReminderDue)
+		ps.due(*st.ReminderDue)
 	}
 	return 1, nil
 }
@@ -747,7 +706,7 @@ func (s *Service) decide(ctx context.Context, wsp core.WorkspaceID, u core.UserI
 // The same refusal twice in a row (unauthorized: the token was revoked; not_found: the bot, chat or topic is gone)
 // won't heal by retrying: the destination is failing, and the dispatcher stops sending to it until the user changes
 // it or a test gets through.
-func (s *Service) failed(st *store.NotifyRecordParams, now time.Time, err error) error {
+func (s *Service) failed(st *store.NotifyRecordParams, ps *pass, now time.Time, err error) error {
 	code := CodeOf(err)
 	if (code == CodeUnauthorized || code == CodeNotFound) && st.LastError == code && st.Failures > 0 {
 		st.Failing = true
@@ -761,7 +720,7 @@ func (s *Service) failed(st *store.NotifyRecordParams, now time.Time, err error)
 	if st.Failing {
 		st.RetryAt = nil // nothing is retried until the user changes the destination or a test gets through
 	} else {
-		s.due(*st.RetryAt)
+		ps.due(*st.RetryAt)
 	}
 	return &Error{Code: code, err: err}
 }

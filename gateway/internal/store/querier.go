@@ -88,8 +88,9 @@ type Querier interface {
 	// pending → approved once the quorum is reached; names the broker of the statement that completed it.
 	ApprovalApprove(ctx context.Context, now time.Time, brokerID *string, workspaceID string, iD string) (int64, error)
 	// approved → executing, exactly once (08 rule 1). The sealed input is deleted in the same statement: whoever wins
-	// the compare-and-set has already read it under the row lock, and nobody can run it again.
-	ApprovalClaim(ctx context.Context, workspaceID string, iD string, now time.Time) (int64, error)
+	// the compare-and-set has already read it under the row lock, and nobody can run it again. @executor is the gateway
+	// process that executes it, and holds its lease at this moment.
+	ApprovalClaim(ctx context.Context, executor string, workspaceID string, iD string, now time.Time) (int64, error)
 	// A connection's scope and owner, for the approver resolver (a personal connection's approvals go to its owner).
 	ApprovalConnectionOwner(ctx context.Context, workspaceID string, iD string) ([]ApprovalConnectionOwnerRow, error)
 	// (aid, nonce) is consumed once, before exp (06 Consumption at the gateway).
@@ -101,8 +102,8 @@ type Querier interface {
 	// Moves an approval from one of @from to a terminal status and deletes its sealed input (08 rule 6). Returns the
 	// row when the transition happened, nothing otherwise (compare-and-set).
 	ApprovalEnd(ctx context.Context, arg ApprovalEndParams) ([]Approval, error)
-	// Approvals left executing (a restart turns them into unknown; they are never re-run).
-	ApprovalExecuting(ctx context.Context, workspaceID string, lim int32) ([]string, error)
+	// Approvals that execute, with who executes them, by id after @after.
+	ApprovalExecuting(ctx context.Context, workspaceID string, after string, lim int32) ([]ApprovalExecutingRow, error)
 	// Identical pending requests (same chain root and descriptor hash) that haven't expired (08 rule 4), oldest first.
 	// The caller joins the first whose session, taint and approver requirements match the new call's.
 	ApprovalFindPending(ctx context.Context, workspaceID string, requesterRoot string, dh []byte, now time.Time) ([]Approval, error)
@@ -519,7 +520,7 @@ type Querier interface {
 	CurrentWorkspace(ctx context.Context) (string, error)
 	DeadLetterExpire(ctx context.Context, workspaceID string, now time.Time) (int64, error)
 	DeadLetterInsert(ctx context.Context, arg DeadLetterInsertParams) error
-	DeadLetterList(ctx context.Context, workspaceID string, subscriptionID string, after string, lim int32) ([]EventDeadLetter, error)
+	DeadLetterList(ctx context.Context, arg DeadLetterListParams) ([]EventDeadLetter, error)
 	// pending → approved or denied, once: of two concurrent decisions only one gets the row back. A non-null @scopes
 	// narrows what the device asked for (the caller checked it is a subset).
 	DecideDeviceAuthorization(ctx context.Context, arg DecideDeviceAuthorizationParams) (DeviceAuthorization, error)
@@ -855,6 +856,11 @@ type Querier interface {
 	// Replaces a family's own constraints and scopes (the caller checked they only narrow) and bumps the constraints
 	// version, so tokens carrying the old cv are recognisable.
 	NarrowTokenFamily(ctx context.Context, constraints json.RawMessage, scopes []string, workspaceID string, iD string) (int64, error)
+	// The earliest value of each column of @columns ("table.column") in the workspace, over the rows a background job still has
+	// something to do for: when that job is due next (16 Background work). Columns not named cost nothing. The job adds what
+	// its rule adds, such as how long a tombstone stays. Every column with a time is either here or listed in due_test.go
+	// with the reason why it isn't.
+	NextDue(ctx context.Context, columns []string, workspaceID string, now time.Time) ([]NextDueRow, error)
 	NotifyDelete(ctx context.Context, workspaceID string, userID string) (int64, error)
 	// The users whose dispatch may run now: notifications on, a destination that isn't failing, no live lease, no
 	// backoff.
@@ -1098,10 +1104,10 @@ type Querier interface {
 	SourcesOfBrokerConnections(ctx context.Context, now time.Time, workspaceID string, brokerID *string) error
 	// Sources a broker refused before @before are proposed again (the ceiling or the broker may have changed).
 	SourcesRetryFailing(ctx context.Context, now time.Time, workspaceID string, before time.Time) (int64, error)
-	// Live sources a broker holds, for SourceRenew.
-	SourcesToRenew(ctx context.Context, workspaceID string, brokerID string) ([]Source, error)
-	// Sources the brokers still have to be told about.
-	SourcesToSync(ctx context.Context, workspaceID string, lim int32) ([]Source, error)
+	// Live sources a broker holds that end before @before, for SourceRenew.
+	SourcesToRenew(ctx context.Context, workspaceID string, brokerID string, before time.Time) ([]Source, error)
+	// Sources the brokers still have to be told about: the removed ones and, with @propose, the others.
+	SourcesToSync(ctx context.Context, workspaceID string, propose bool, lim int32) ([]Source, error)
 	// Records an actor token's jti; no row means it was used before. Two exchanges with one token at the same time take
 	// turns on the row, and the second is refused once the first commits. It returns the database's time, read once the row
 	// is there: the caller checks the token's expiry and prunes by it, so the gateways' own clocks don't matter.
@@ -1382,9 +1388,9 @@ type Querier interface {
 	// Deletes the watches feeding a subscription about to be deleted, paused ones too, and returns them with their sources,
 	// so the sources can be released (its foreign key would delete them, but release and audit nothing).
 	WatchesDeleteForSubscription(ctx context.Context, workspaceID string, subscriptionID string) ([]WatchesDeleteForSubscriptionRow, error)
-	// Active watches and those paused by policy that were last evaluated under another policy version than @hash
+	// Active watches and, with @resume, those paused by policy that were last evaluated under another policy version than @hash
 	// (NULL: no active policy), by id, after a cursor. The stored version, not a scan position, says what is left.
-	WatchesForReevaluation(ctx context.Context, workspaceID string, after string, hash []byte, lim int32) ([]Watch, error)
+	WatchesForReevaluation(ctx context.Context, arg WatchesForReevaluationParams) ([]Watch, error)
 	// The active watches of a chain; an empty client matches every client of the root, no connections every connection.
 	WatchesOfChain(ctx context.Context, workspaceID string, rootPrincipalID string, client string, connections []string) ([]Watch, error)
 	// Active watches whose owner no longer stands: the root user is gone or not active, or the owner's (live) token

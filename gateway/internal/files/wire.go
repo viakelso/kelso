@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"strconv"
-	"time"
 
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -96,31 +95,19 @@ func Wire(cfg WireConfig) (*Wired, error) {
 		Stager: StageService{Stages: st, Handles: h, Rules: cfg.Rules, OnStaged: cfg.OnStaged}}, nil
 }
 
-// Run records this instance at once, then keeps its fleet row fresh and sweeps expired handles until ctx ends.
-// Errors go to onErr (may be nil).
-func (w *Wired) Run(ctx context.Context, wsp core.WorkspaceID, onErr func(error)) {
-	report := func(err error) {
-		if err != nil && ctx.Err() == nil && onErr != nil {
-			onErr(err)
-		}
+// Run records this instance at once, then keeps its fleet row fresh until ctx ends. Errors go to onErr (may be nil).
+func (w *Wired) Run(ctx context.Context, onErr func(error)) {
+	if err := w.Fleet.Beat(ctx); err != nil && ctx.Err() == nil && onErr != nil {
+		onErr(err)
 	}
-	report(w.Fleet.Beat(ctx))
-	done := make(chan struct{})
-	go func() { defer close(done); w.Fleet.Run(ctx, onErr) }()
-	defer func() { <-done }()
-	tick := time.NewTicker(FleetHeartbeat)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-			_, err := w.Handles.Sweep(ctx, wsp)
-			report(err)
-			_, err = w.Stages.Sweep(ctx, wsp)
-			report(err)
-		}
-	}
+	w.Fleet.Run(ctx, onErr)
+}
+
+// Sweep deletes the workspace's handles and stages past their expiry.
+func (w *Wired) Sweep(ctx context.Context, wsp core.WorkspaceID) error {
+	_, err := w.Handles.Sweep(ctx, wsp)
+	_, serr := w.Stages.Sweep(ctx, wsp)
+	return errors.Join(err, serr)
 }
 
 // InstanceName names this gateway process for the fleet table: host name and process id, at most 128 bytes.

@@ -26,6 +26,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/manifest"
@@ -264,6 +265,7 @@ type world struct {
 	sources *Sources
 	watches *Watches
 	intake  *Intake
+	mayUse  core.MayUse // nil: always
 	pl      *pipeline.Pipeline
 	subs    map[core.SubscriptionID]core.Principal // every subscription made, with its owner
 }
@@ -301,18 +303,8 @@ func newWorldWith(t *testing.T, opts store.Options, wrapper func(*store.Store) k
 		Access: func(_ context.Context, p core.Principal) (core.Principal, error) { return p, nil }}); err != nil {
 		t.Fatal(err)
 	}
-	group := ids.New(ids.PrefixBrokerGroup)
 	w.con = core.ConnectionID(ids.New(ids.PrefixConnection))
-	w.q(func(q *store.Queries) error {
-		if _, err := q.BrokerGroupInsert(ctx, store.BrokerGroupInsertParams{WorkspaceID: string(w.wsp), ID: group,
-			Name: "default", Labels: json.RawMessage(`{}`), RequiredAssurance: "none", Now: w.clock.Now()}); err != nil {
-			return err
-		}
-		_, err := q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: string(w.con),
-			Label: "code", Connector: "gitlab", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: &group,
-			Config: json.RawMessage(`{}`), Status: "active", Health: "ok", Origin: "tunnel", Now: w.clock.Now()})
-		return err
-	})
+	w.connect()
 	ref := core.ConnectionRef{ID: w.con, Label: "code", Connector: "gitlab", Scope: "shared"}
 	w.cat = &testCatalog{Catalog: fakes.Catalog{Defs: []core.OpDef{{Connection: ref,
 		Op: core.OpRef{ID: testOp, Version: 1, Kind: "read"}, Title: "List issues"}}}, Hide: map[core.PrincipalID]bool{}}
@@ -320,14 +312,20 @@ func newWorldWith(t *testing.T, opts store.Options, wrapper func(*store.Store) k
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.sources, err = NewSources(SourceConfig{Tx: st.WithWorkspace, Kinds: w.kinds, Tunnel: w.tunnel, Audit: w.audit, Clock: w.clock})
+	mayUse := func(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
+		if w.mayUse == nil {
+			return true, nil
+		}
+		return w.mayUse(ctx, wsp)
+	}
+	w.sources, err = NewSources(SourceConfig{Tx: st.WithWorkspace, Kinds: w.kinds, Tunnel: w.tunnel, Audit: w.audit, Clock: w.clock, MayUse: mayUse})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(w.sources.Wait) // before the store closes
 
 	w.watches, err = NewWatches(WatchConfig{Tx: st.WithWorkspace, Kinds: w.kinds, Catalog: w.cat, Describer: &fakes.OpRuntime{},
-		Policy: w.policy, Sources: w.sources, Audit: w.audit, Events: w.sink, Clock: w.clock})
+		Policy: w.policy, Sources: w.sources, Audit: w.audit, Events: w.sink, Clock: w.clock, MayUse: mayUse})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,6 +341,44 @@ func newWorldWith(t *testing.T, opts store.Options, wrapper func(*store.Store) k
 		t.Fatal(err)
 	}
 	return w
+}
+
+// connect adds the connection w.con to the workspace.
+func (w *world) connect() {
+	w.t.Helper()
+	group := ids.New(ids.PrefixBrokerGroup)
+	w.q(func(q *store.Queries) error {
+		if _, err := q.BrokerGroupInsert(w.ctx, store.BrokerGroupInsertParams{WorkspaceID: string(w.wsp), ID: group,
+			Name: "default", Labels: json.RawMessage(`{}`), RequiredAssurance: "none", Now: w.clock.Now()}); err != nil {
+			return err
+		}
+		_, err := q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: string(w.con),
+			Label: "code", Connector: "gitlab", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: &group,
+			Config: json.RawMessage(`{}`), Status: "active", Health: "ok", Origin: "tunnel", Now: w.clock.Now()})
+		return err
+	})
+}
+
+// second is another workspace of the same gateway, with a connection and a broker of the same ids.
+func (w *world) second() *world {
+	w.t.Helper()
+	made := storetest.NewWorkspace(w.t, w.db, w.st, "second", func(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) error {
+		return errors.Join(w.km.Backend(ctx, wsp), w.km.Provision(ctx, q, wsp))
+	})
+	o := *w
+	o.wsp, o.owner, o.subs = made.ID, made.Owner, nil
+	o.connect()
+	return &o
+}
+
+// round runs what the gateway's job for watches does. A test that breaks something expects its error.
+func (w *world) round() time.Duration {
+	w.t.Helper()
+	next, err := w.watches.Round(w.ctx, w.wsp)
+	if err != nil {
+		w.t.Logf("round: %v", err)
+	}
+	return next
 }
 
 // q runs fn in the workspace's scope.

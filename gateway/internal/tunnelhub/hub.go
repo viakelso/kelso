@@ -143,6 +143,8 @@ type Config struct {
 	// proposals to it are refused here with "unsupported".
 	Intake  core.WatchIntake
 	Sources core.SourceManager
+	// Presence is told the workspace of a broker that connected or went. It must not block.
+	Presence func(core.WorkspaceID)
 
 	// expiryTimer makes the timer that fires when a session's certificate expires. Only tests set it. nil: time.NewTimer.
 	expiryTimer func(time.Duration) *time.Timer
@@ -571,4 +573,10 @@ func (h *Hub) remove(s *session) {
 		delete(h.sessions, s.key())
 	}
 	h.mu.Unlock()
+}
+
+func (h *Hub) presence(wsp core.WorkspaceID) {
+	if h.cfg.Presence != nil {
+		h.cfg.Presence(wsp)
+	}
 }

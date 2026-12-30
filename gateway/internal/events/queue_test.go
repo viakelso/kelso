@@ -222,6 +222,10 @@ func TestAtLeastOnceWithCumulativeAcks(t *testing.T) {
 	if got := w.auditEvents(core.EventSubscriptionAcked); len(got) != 1 {
 		t.Fatalf("the second ack within a minute was written: %d", len(got))
 	}
+	// Nothing else tells the runner of it, and it is nobody else's.
+	if due, others := w.q.AcksDue(w.wsp), w.q.AcksDue("wsp_other"); due <= 0 || due > time.Minute || others != 0 {
+		t.Fatalf("due in %s, for another workspace in %s", due, others)
+	}
 	w.clock.Advance(2 * time.Minute)
 	if _, err := w.q.Sweep(w.ctx, w.wsp); err != nil {
 		t.Fatal(err)
@@ -229,6 +233,27 @@ func TestAtLeastOnceWithCumulativeAcks(t *testing.T) {
 	got := w.auditEvents(core.EventSubscriptionAcked)
 	if len(got) != 2 || got[1].Fields["acks"] != 1 {
 		t.Fatalf("after the sweep: %+v", got)
+	}
+}
+
+// The job that keeps a workspace's queues within their limits hears of events once they are committed, and only then.
+func TestQueuedIsToldAfterTheCommit(t *testing.T) {
+	var told []core.WorkspaceID
+	w := newWorld(t, func(c *events.QueueConfig) { c.Queued = func(wsp core.WorkspaceID) { told = append(told, wsp) } })
+	sub := w.create(w.appX, core.SubscriptionRequest{})
+	told = nil
+	ev, undo := w.event(newSource(), "1", "v1", "one", core.TaintNone), errors.New("undo")
+	if err := w.store.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+		if err := w.q.Enqueue(w.ctx, q, w.wsp, sub.ID, []core.QueuedEvent{ev}); err != nil {
+			return err
+		}
+		return undo
+	}); !errors.Is(err, undo) || len(told) != 0 {
+		t.Fatalf("told %v of events that were undone: %v", told, err)
+	}
+	w.enqueue(sub.ID, ev)
+	if !slices.Equal(told, []core.WorkspaceID{w.wsp}) {
+		t.Fatalf("told %v", told)
 	}
 }
 

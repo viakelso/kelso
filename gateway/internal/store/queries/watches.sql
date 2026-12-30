@@ -74,10 +74,10 @@ SELECT * FROM watches WHERE workspace_id = @workspace_id AND source_id = @source
 ORDER BY created_at, id LIMIT 64;
 
 -- name: WatchesForReevaluation :many
--- Active watches and those paused by policy that were last evaluated under another policy version than @hash
+-- Active watches and, with @resume, those paused by policy that were last evaluated under another policy version than @hash
 -- (NULL: no active policy), by id, after a cursor. The stored version, not a scan position, says what is left.
 SELECT * FROM watches
-WHERE workspace_id = @workspace_id AND id > @after AND (status = 'active' OR paused_reason = 'policy')
+WHERE workspace_id = @workspace_id AND id > @after AND (status = 'active' OR @resume::boolean AND paused_reason = 'policy')
   AND policy_version IS DISTINCT FROM sqlc.narg(hash)::bytea
 ORDER BY id LIMIT @lim;
 
@@ -231,8 +231,9 @@ WHERE workspace_id = @workspace_id AND id = @id;
 UPDATE sources SET status = 'removed', sync = 'remove', updated_at = @now WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: SourcesToSync :many
--- Sources the brokers still have to be told about.
-SELECT * FROM sources WHERE workspace_id = @workspace_id AND sync <> 'none' ORDER BY updated_at, id LIMIT @lim;
+-- Sources the brokers still have to be told about: the removed ones and, with @propose, the others.
+SELECT * FROM sources WHERE workspace_id = @workspace_id AND (sync = 'remove' OR @propose::boolean AND sync <> 'none')
+ORDER BY updated_at, id LIMIT @lim;
 
 -- name: SourceSynced :exec
 -- A broker applied a proposal: who holds the source, its exp, and the status it has now. A row changed since it was
@@ -249,10 +250,10 @@ UPDATE sources SET sync = 'none', status = 'failing', state_reason = @reason,
 WHERE workspace_id = @workspace_id AND id = @id AND updated_at = @was AND sync = @was_sync AND status = @was_status;
 
 -- name: SourcesToRenew :many
--- Live sources a broker holds, for SourceRenew.
+-- Live sources a broker holds that end before @before, for SourceRenew.
 SELECT * FROM sources
 WHERE workspace_id = @workspace_id AND status <> 'removed' AND sync = 'none' AND broker_id IS NOT NULL
-  AND (@broker_id::text = '' OR broker_id = @broker_id::text)
+  AND (@broker_id::text = '' OR broker_id = @broker_id::text) AND exp <= @before::timestamptz
 ORDER BY id LIMIT 5000;
 
 -- name: SourcesRetryFailing :execrows

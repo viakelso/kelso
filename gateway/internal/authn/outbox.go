@@ -168,8 +168,7 @@ func decodeEntry(raw []byte) (core.AuditEntry, error) {
 }
 
 // DeliverAudit delivers every pending outbox entry, oldest first, logs and returns the failures. A workspace whose
-// entry fails gets no later one in this pass but its passkey.registered entries (Order, above). It then prunes the
-// gateway workspace's delivery markers that no outbox row can need again.
+// entry fails gets no later one in this pass but its passkey.registered entries (Order, above).
 func (s *Service) DeliverAudit(ctx context.Context) error {
 	var errs []error
 	failed := map[string]bool{}
@@ -202,9 +201,6 @@ func (s *Service) DeliverAudit(ctx context.Context) error {
 		if len(rows) < outboxPage {
 			break
 		}
-	}
-	if err := s.pruneMarkers(ctx); err != nil {
-		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
@@ -355,9 +351,9 @@ func (s *Service) DropOutbox(ctx context.Context, id int64, by string) (OutboxEn
 	return e, err
 }
 
-// pruneMarkers deletes the gateway workspace's delivery markers whose entries left the outbox (below the oldest pending
-// id) more than markerRetention ago. One workspace per instance: the others' markers are pruned by their gateways.
-func (s *Service) pruneMarkers(ctx context.Context) error {
+// PruneMarkers deletes wsp's delivery markers whose entries left the outbox (below the oldest pending id) more than
+// markerRetention ago.
+func (s *Service) PruneMarkers(ctx context.Context, wsp core.WorkspaceID) error {
 	var below int64
 	if err := s.itx(ctx, func(q *identitydb.Queries) error {
 		var err error
@@ -367,8 +363,8 @@ func (s *Service) pruneMarkers(ctx context.Context) error {
 		return fmt.Errorf("authn: oldest audit outbox entry: %w", err)
 	}
 	before := s.now().Add(-markerRetention)
-	if err := s.tx(ctx, func(q *store.Queries) error {
-		_, err := q.PruneAuditOutboxDelivered(ctx, s.wsp(), below, before)
+	if err := s.cfg.Store.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		_, err := q.PruneAuditOutboxDelivered(ctx, string(wsp), below, before)
 		return err
 	}); err != nil {
 		return fmt.Errorf("authn: prune audit outbox markers: %w", err)

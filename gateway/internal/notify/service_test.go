@@ -85,6 +85,7 @@ func (r *recorder) all() []notify.Notification {
 }
 
 type env struct {
+	next  time.Time // of the last dispatch
 	t     *testing.T
 	ctx   context.Context
 	db    *testkit.DB
@@ -139,10 +140,11 @@ func (e *env) put(up notify.Update) notify.Settings {
 
 func (e *env) dispatch() int {
 	e.t.Helper()
-	n, err := e.svc.Dispatch(e.ctx, e.wsp)
+	n, next, err := e.svc.Dispatch(e.ctx, e.wsp)
 	if err != nil {
 		e.t.Fatal(err)
 	}
+	e.next = next
 	return n
 }
 
@@ -352,7 +354,7 @@ func TestFailureBackoff(t *testing.T) {
 	e.put(notify.Update{Dest: e.telegram()})
 	e.pend.set(e.approval(time.Minute))
 	e.rec.fail = &notify.Error{Code: notify.CodeUnauthorized}
-	if _, err := e.svc.Dispatch(e.ctx, e.wsp); notify.CodeOf(err) != notify.CodeUnauthorized {
+	if _, _, err := e.svc.Dispatch(e.ctx, e.wsp); notify.CodeOf(err) != notify.CodeUnauthorized {
 		t.Fatalf("dispatch: %v", err)
 	}
 	s, _, _ := e.svc.Get(e.ctx, e.wsp, e.owner)
@@ -506,7 +508,7 @@ func TestFailingChannel(t *testing.T) {
 			e.pend.set(e.approval(time.Minute))
 			e.rec.fail = &notify.Error{Code: code}
 			for i := range 2 {
-				if _, err := e.svc.Dispatch(e.ctx, e.wsp); notify.CodeOf(err) != code {
+				if _, _, err := e.svc.Dispatch(e.ctx, e.wsp); notify.CodeOf(err) != code {
 					t.Fatalf("dispatch %d: %v", i, err)
 				}
 				s, _, _ := e.svc.Get(e.ctx, e.wsp, e.owner)
@@ -539,7 +541,7 @@ func TestFailingChannel(t *testing.T) {
 		e.pend.set(e.approval(time.Minute))
 		e.rec.fail = &notify.Error{Code: notify.CodeUnauthorized}
 		for range 2 {
-			_, _ = e.svc.Dispatch(e.ctx, e.wsp)
+			_, e.next, _ = e.svc.Dispatch(e.ctx, e.wsp)
 			e.clock.Advance(time.Hour)
 		}
 		if s, _, _ := e.svc.Get(e.ctx, e.wsp, e.owner); !s.Failing {
@@ -559,7 +561,7 @@ func TestFailingChannel(t *testing.T) {
 		e.pend.set(e.approval(time.Minute))
 		e.rec.fail = &notify.Error{Code: notify.CodeUnavailable}
 		for range 3 {
-			_, _ = e.svc.Dispatch(e.ctx, e.wsp)
+			_, e.next, _ = e.svc.Dispatch(e.ctx, e.wsp)
 			e.clock.Advance(time.Hour)
 		}
 		if s, _, _ := e.svc.Get(e.ctx, e.wsp, e.owner); s.Failing || s.Failures != 3 {
@@ -568,48 +570,28 @@ func TestFailingChannel(t *testing.T) {
 	})
 }
 
-// TestDueTimes: Dispatch says when work falls due next, so Run sleeps until then rather than polling: the end of a
+// TestDueTimes: Dispatch says when work falls due next, so its job sleeps until then: the end of a
 // coalescing window, a reminder, a retry; nothing when nothing waits.
 func TestDueTimes(t *testing.T) {
 	e := newEnv(t)
 	e.put(notify.Update{Dest: e.telegram(), Reminder: ptr(10 * time.Minute)})
-	if e.dispatch(); !e.svc.NextDue().IsZero() {
-		t.Fatalf("due %v with nothing waiting", e.svc.NextDue())
+	if e.dispatch(); !e.next.IsZero() {
+		t.Fatalf("due %v with nothing waiting", e.next)
 	}
 	a := e.approval(0)
 	e.pend.set(a)
-	if e.dispatch(); !e.svc.NextDue().Equal(a.CreatedAt.Add(notify.DefaultCoalesce)) {
-		t.Fatalf("due %v, want the end of the coalescing window", e.svc.NextDue())
+	if e.dispatch(); !e.next.Equal(a.CreatedAt.Add(notify.DefaultCoalesce)) {
+		t.Fatalf("due %v, want the end of the coalescing window", e.next)
 	}
 	e.clock.Advance(notify.DefaultCoalesce)
-	if e.dispatch() != 1 || !e.svc.NextDue().Equal(e.clock.Now().Add(10*time.Minute)) {
-		t.Fatalf("due %v, want the reminder", e.svc.NextDue())
+	if e.dispatch() != 1 || !e.next.Equal(e.clock.Now().Add(10*time.Minute)) {
+		t.Fatalf("due %v, want the reminder", e.next)
 	}
 	e.clock.Advance(10 * time.Minute)
 	e.rec.fail = &notify.Error{Code: notify.CodeUnavailable}
-	_, _ = e.svc.Dispatch(e.ctx, e.wsp)
-	if !e.svc.NextDue().Equal(e.clock.Now().Add(5 * time.Second)) {
-		t.Fatalf("due %v, want the retry after the first backoff", e.svc.NextDue())
-	}
-}
-
-// TestRunWakes: Run sends when woken, without waiting for its slow safety rescan (DefaultEvery, a minute).
-func TestRunWakes(t *testing.T) {
-	e := newEnv(t)
-	svc := e.svc
-	e.put(notify.Update{Dest: e.telegram()})
-	ctx, cancel := context.WithCancel(e.ctx)
-	defer cancel()
-	go svc.Run(ctx, e.wsp)
-	time.Sleep(100 * time.Millisecond) // the first pass finds nothing
-	e.pend.set(e.approval(time.Minute))
-	svc.Wake()
-	deadline := time.Now().Add(5 * time.Second)
-	for len(e.rec.all()) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("Run didn't send when woken")
-		}
-		time.Sleep(10 * time.Millisecond)
+	_, e.next, _ = e.svc.Dispatch(e.ctx, e.wsp)
+	if !e.next.Equal(e.clock.Now().Add(5 * time.Second)) {
+		t.Fatalf("due %v, want the retry after the first backoff", e.next)
 	}
 }
 

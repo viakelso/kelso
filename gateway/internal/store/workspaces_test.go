@@ -102,7 +102,7 @@ func TestWorkspaceDirectory(t *testing.T) {
 	}
 }
 
-// The search for entries without a number answers for the workspaces it is asked about with ids only, and leaves no
+// The search for entries without a number answers for the workspaces it is asked about with ids only. No search leaves a
 // workspace set in its transaction, neither after it returned nor after it failed.
 func TestAuditWork(t *testing.T) {
 	ctx := context.Background()
@@ -154,7 +154,7 @@ func TestAuditWork(t *testing.T) {
 		}
 	}
 
-	const call = `SELECT kelso_audit_work($1, now())`
+	calls := []string{`SELECT kelso_audit_work($1, now())`, `SELECT kelso_notify_work($1, now())`, `SELECT kelso_open_executions($1)`}
 	asked := []string{string(a.ID), string(b.ID)}
 	inTx := func(when string, do func(tx pgx.Tx)) {
 		t.Helper()
@@ -170,26 +170,32 @@ func TestAuditWork(t *testing.T) {
 			t.Errorf("%s: workspace %q is set and %d are visible: %v", when, set, seen, err)
 		}
 	}
-	inTx("after it returned", func(tx pgx.Tx) {
-		if _, err := tx.Exec(ctx, call, asked); err != nil {
-			t.Fatal(err)
-		}
-	})
-	if _, err := db.Admin.Exec(ctx, `ALTER TABLE audit_entries RENAME TO gone`); err != nil { // fails once a workspace is set
+	for _, call := range calls {
+		inTx("after "+call, func(tx pgx.Tx) {
+			if _, err := tx.Exec(ctx, call, asked); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	// Each fails once a workspace is set.
+	if _, err := db.Admin.Exec(ctx, `ALTER TABLE audit_entries RENAME TO gone; ALTER TABLE approvals RENAME TO gone_too;
+		ALTER TABLE notify_settings RENAME TO gone_as_well`); err != nil {
 		t.Fatal(err)
 	}
-	inTx("after it failed", func(tx pgx.Tx) {
-		sp, err := tx.Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := sp.Exec(ctx, call, asked); err == nil {
-			t.Fatal("it ran without its table")
-		}
-		if err := sp.Rollback(ctx); err != nil {
-			t.Fatal(err)
-		}
-	})
+	for _, call := range calls {
+		inTx("after a failed "+call, func(tx pgx.Tx) {
+			sp, err := tx.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := sp.Exec(ctx, call, asked); err == nil {
+				t.Fatal("it ran without its table")
+			}
+			if err := sp.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
 
 // With several workspaces in the database, the application role still sees none until it names one, and then that one.

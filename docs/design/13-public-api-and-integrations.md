@@ -80,7 +80,8 @@ frees the key, so a retry runs the call again and re-decides it against the curr
 sent (an op of several requests may have written before a later one was refused), the outcome is unknown, or an approval
 names the call, the key is kept with that outcome, whatever its code. Only the problem's code, call and approval ids,
 rule and broker refusal are kept, and a replay carries a generic detail. The work session is not part of the request:
-the same principal retrying from another session replays. Expired keys are swept every minute.
+the same principal retrying from another session replays. Expired keys are removed by the
+[background work](16-operations.md#background-work).
 
 #### A repeat of a held call
 

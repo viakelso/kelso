@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
-	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -13,25 +12,24 @@ import (
 	"viakelso.com/kelso/gateway/internal/notify"
 )
 
-// notifyTuning overrides the notification dispatcher's client and timing; only tests set it (no flag).
+// notifyTuning overrides the notification dispatcher's client and clock; only tests set it (no flag).
 type notifyTuning struct {
-	client                       *http.Client
-	telegramAPI                  string
-	clock                        core.Clock // nil: the gateway's
-	coalesce, minInterval, every time.Duration
+	client      *http.Client
+	telegramAPI string
+	clock       core.Clock // nil: the gateway's
 }
 
 // wakingSink passes every event on and wakes the notification dispatcher when an approval's lifecycle moved
 // (ADR-0054 §4), so a new request is noticed at once in this instance; other instances find it at their next look.
 type wakingSink struct {
 	core.EventSink
-	wake func()
+	wake func(core.WorkspaceID)
 }
 
 func (s wakingSink) System(ctx context.Context, wsp core.WorkspaceID, aud core.Audience, typ, subject string, data map[string]any) error {
 	err := s.EventSink.System(ctx, wsp, aud, typ, subject, data)
 	if strings.HasPrefix(typ, "approval.") && s.wake != nil {
-		s.wake()
+		s.wake(wsp)
 	}
 	return err
 }

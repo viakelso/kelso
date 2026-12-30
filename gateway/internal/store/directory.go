@@ -61,9 +61,31 @@ func (s *Store) WorkspaceExists(ctx context.Context, wsp ids.WorkspaceID) (bool,
 }
 
 // AuditWork returns those of wsps whose audit log has entries without a number, or that no checkpoint covers although the
-// last one is from signedBefore or earlier (12 Write path), in one transaction that belongs to no workspace:
-// kelso_audit_work looks into each under row-level security.
-func (s *Store) AuditWork(ctx context.Context, wsps []ids.WorkspaceID, signedBefore time.Time) (out []ids.WorkspaceID, err error) {
+// last one is from signedBefore or earlier (12 Write path).
+func (s *Store) AuditWork(ctx context.Context, wsps []ids.WorkspaceID, signedBefore time.Time) ([]ids.WorkspaceID, error) {
+	return search(ctx, s, "audit work", pgx.RowTo[ids.WorkspaceID], `SELECT kelso_audit_work($1, $2)`, wsps, signedBefore)
+}
+
+// NotifyWork returns those of wsps where a notification is due at now, or may be: whether a user may decide an approval
+// that waits is for the dispatch to say.
+func (s *Store) NotifyWork(ctx context.Context, wsps []ids.WorkspaceID, now time.Time) ([]ids.WorkspaceID, error) {
+	return search(ctx, s, "notify work", pgx.RowTo[ids.WorkspaceID], `SELECT kelso_notify_work($1, $2)`, wsps, now)
+}
+
+// Execution says that Executor executes approvals in Workspace: a gateway's Lease, or nil from before there were leases.
+type Execution struct {
+	Workspace ids.WorkspaceID
+	Executor  *string
+}
+
+// OpenExecutions returns who executes approvals in wsps.
+func (s *Store) OpenExecutions(ctx context.Context, wsps []ids.WorkspaceID) ([]Execution, error) {
+	return search(ctx, s, "open executions", pgx.RowToStructByPos[Execution], `SELECT * FROM kelso_open_executions($1)`, wsps)
+}
+
+// search asks one of the functions that look into many workspaces, each under row-level security, in one transaction that
+// belongs to none.
+func search[T any](ctx context.Context, s *Store, what string, row pgx.RowToFunc[T], sql string, wsps []ids.WorkspaceID, args ...any) (out []T, err error) {
 	if len(wsps) == 0 {
 		return nil, nil
 	}
@@ -73,19 +95,19 @@ func (s *Store) AuditWork(ctx context.Context, wsps []ids.WorkspaceID, signedBef
 	}
 	tx, done, err := s.pool.begin(ctx, "")
 	if err != nil {
-		return nil, fmt.Errorf("store: audit work: %w", err)
+		return nil, fmt.Errorf("store: %s: %w", what, err)
 	}
 	defer done()
-	err = finish(ctx, tx, "audit work", func() error {
-		rows, err := tx.Query(ctx, `SELECT kelso_audit_work($1, $2)`, arg, signedBefore)
+	err = finish(ctx, tx, what, func() error {
+		rows, err := tx.Query(ctx, sql, append([]any{arg}, args...)...)
 		if err != nil {
 			return err
 		}
-		out, err = pgx.CollectRows(rows, pgx.RowTo[ids.WorkspaceID])
+		out, err = pgx.CollectRows(rows, row)
 		return err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("store: audit work: %w", redact(err))
+		return nil, fmt.Errorf("store: %s: %w", what, redact(err))
 	}
 	return out, nil
 }

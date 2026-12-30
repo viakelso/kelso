@@ -49,6 +49,7 @@ type world struct {
 	authn *authn.Service
 	// sessions holds the web sessions a family-less request came from (identity-side rows).
 	sessions *fakes.WebSessions
+	idn      *store.Identity
 	audit    *fakes.AuditLog
 	tokens   *fakes.TokenService
 	policy   *fakes.PolicyEngine
@@ -96,6 +97,7 @@ func newWorld(t *testing.T) *world {
 		ownerKey: webauthntest.New(origin, rpID, webauthntest.ES256),
 		aliceKey: webauthntest.New(origin, rpID, webauthntest.Ed25519),
 		sessions: &fakes.WebSessions{},
+		idn:      idn,
 	}
 	w.authn, err = authn.New(authn.Config{Workspace: w.wsp, Store: st, Identity: idn, Audit: w.audit, Keys: km,
 		Clock: clock, AllowUnboundSessions: true})
@@ -131,13 +133,17 @@ func newWorld(t *testing.T) *world {
 	return w
 }
 
-// service returns an approval service over the world with cfg's overrides.
+// service returns an approval service over the world with cfg's overrides, as another gateway process has it unless cfg
+// brings a lease.
 func (w *world) service(cfg approvals.Config) *approvals.Service {
 	w.t.Helper()
 	cfg.Store, cfg.Keys, cfg.Passkeys, cfg.Policy, cfg.Tokens = w.store, w.keys, w.authn, w.policy, w.tokens
 	cfg.Brokers, cfg.Audit, cfg.Clock = w.broker, w.audit, w.clock
 	if cfg.Sessions == nil {
 		cfg.Sessions = w.sessions
+	}
+	if cfg.Lease == nil {
+		cfg.Lease = w.idn.NewLease()
 	}
 	if cfg.Poll == 0 {
 		cfg.Poll = 20 * time.Millisecond

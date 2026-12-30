@@ -358,6 +358,30 @@ func TestDeadLettersAfterMaxDeliveries(t *testing.T) {
 	}
 }
 
+// A dead letter whose time is over isn't shown, whether or not its sweep has run: the sweep may come an hour later.
+func TestEndedDeadLettersAreNotListed(t *testing.T) {
+	w := newWorld(t, func(c *events.QueueConfig) { c.Limits.MaxDeliveries = 1 })
+	sub := w.create(w.appX, core.SubscriptionRequest{})
+	w.enqueue(sub.ID, w.event(newSource(), "1", "v1", "x", core.TaintNone))
+	w.read(w.appX, sub.ID, "", 10)
+	w.read(w.appX, sub.ID, "", 10)
+	listed := func() int {
+		t.Helper()
+		dl, err := w.q.DeadLetters(w.ctx, w.appX, sub.ID, 10, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(dl.Items)
+	}
+	if n := listed(); n != 1 {
+		t.Fatalf("%d dead letters", n)
+	}
+	w.clock.Advance(365 * 24 * time.Hour)
+	if n := listed(); n != 0 {
+		t.Fatalf("%d dead letters after their time", n)
+	}
+}
+
 // Who sees what (23): an event of a source the reader's policy denies now is dropped and counted, never
 // delivered; without a delivery policy source events stay queued, undelivered.
 func TestDeliveryTimePolicy(t *testing.T) {

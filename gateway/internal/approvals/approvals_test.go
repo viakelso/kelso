@@ -613,6 +613,7 @@ func TestRecoverMarksUnknown(t *testing.T) {
 	if _, err := w.svc.Claim(w.ctx, w.wsp, a.ID); err != nil {
 		t.Fatal(err)
 	}
+	w.leasesEnd()
 	fresh := w.service(approvals.Config{})
 	n, err := fresh.Recover(w.ctx, w.wsp)
 	if err != nil || n != 1 {

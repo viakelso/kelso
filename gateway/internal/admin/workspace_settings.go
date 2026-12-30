@@ -313,8 +313,8 @@ func workspaceAdmin(p core.Principal) error {
 }
 
 // sharedPersonAllowed reads the workspace's shared_person_accounts in the caller's transaction.
-func (a *Admin) sharedPersonAllowed(ctx context.Context, q *store.Queries) (bool, error) {
-	on, err := q.WorkspaceSharedPersonAccounts(ctx, string(a.cfg.Workspace))
+func (a *Admin) sharedPersonAllowed(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) (bool, error) {
+	on, err := q.WorkspaceSharedPersonAccounts(ctx, string(wsp))
 	return on, internal(err)
 }
 
@@ -359,7 +359,7 @@ func (a *Admin) withPersonShared(ctx context.Context, rows []store.Connection, i
 	}
 	var allowed bool
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		allowed, err = a.sharedPersonAllowed(ctx, q)
+		allowed, err = a.sharedPersonAllowed(ctx, q, a.cfg.Workspace)
 		return err
 	}); err != nil {
 		return err

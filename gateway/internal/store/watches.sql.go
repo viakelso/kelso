@@ -605,13 +605,13 @@ func (q *Queries) SourcesRetryFailing(ctx context.Context, now time.Time, worksp
 const sourcesToRenew = `-- name: SourcesToRenew :many
 SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at FROM sources
 WHERE workspace_id = $1 AND status <> 'removed' AND sync = 'none' AND broker_id IS NOT NULL
-  AND ($2::text = '' OR broker_id = $2::text)
+  AND ($2::text = '' OR broker_id = $2::text) AND exp <= $3::timestamptz
 ORDER BY id LIMIT 5000
 `
 
-// Live sources a broker holds, for SourceRenew.
-func (q *Queries) SourcesToRenew(ctx context.Context, workspaceID string, brokerID string) ([]Source, error) {
-	rows, err := q.db.Query(ctx, sourcesToRenew, workspaceID, brokerID)
+// Live sources a broker holds that end before @before, for SourceRenew.
+func (q *Queries) SourcesToRenew(ctx context.Context, workspaceID string, brokerID string, before time.Time) ([]Source, error) {
+	rows, err := q.db.Query(ctx, sourcesToRenew, workspaceID, brokerID, before)
 	if err != nil {
 		return nil, err
 	}
@@ -657,12 +657,13 @@ func (q *Queries) SourcesToRenew(ctx context.Context, workspaceID string, broker
 }
 
 const sourcesToSync = `-- name: SourcesToSync :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at FROM sources WHERE workspace_id = $1 AND sync <> 'none' ORDER BY updated_at, id LIMIT $2
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at FROM sources WHERE workspace_id = $1 AND (sync = 'remove' OR $2::boolean AND sync <> 'none')
+ORDER BY updated_at, id LIMIT $3
 `
 
-// Sources the brokers still have to be told about.
-func (q *Queries) SourcesToSync(ctx context.Context, workspaceID string, lim int32) ([]Source, error) {
-	rows, err := q.db.Query(ctx, sourcesToSync, workspaceID, lim)
+// Sources the brokers still have to be told about: the removed ones and, with @propose, the others.
+func (q *Queries) SourcesToSync(ctx context.Context, workspaceID string, propose bool, lim int32) ([]Source, error) {
+	rows, err := q.db.Query(ctx, sourcesToSync, workspaceID, propose, lim)
 	if err != nil {
 		return nil, err
 	}
@@ -1600,19 +1601,28 @@ func (q *Queries) WatchesDeleteForSubscription(ctx context.Context, workspaceID 
 
 const watchesForReevaluation = `-- name: WatchesForReevaluation :many
 SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s FROM watches
-WHERE workspace_id = $1 AND id > $2 AND (status = 'active' OR paused_reason = 'policy')
-  AND policy_version IS DISTINCT FROM $3::bytea
-ORDER BY id LIMIT $4
+WHERE workspace_id = $1 AND id > $2 AND (status = 'active' OR $3::boolean AND paused_reason = 'policy')
+  AND policy_version IS DISTINCT FROM $4::bytea
+ORDER BY id LIMIT $5
 `
 
-// Active watches and those paused by policy that were last evaluated under another policy version than @hash
+type WatchesForReevaluationParams struct {
+	WorkspaceID string
+	After       string
+	Resume      bool
+	Hash        []byte
+	Lim         int32
+}
+
+// Active watches and, with @resume, those paused by policy that were last evaluated under another policy version than @hash
 // (NULL: no active policy), by id, after a cursor. The stored version, not a scan position, says what is left.
-func (q *Queries) WatchesForReevaluation(ctx context.Context, workspaceID string, after string, hash []byte, lim int32) ([]Watch, error) {
+func (q *Queries) WatchesForReevaluation(ctx context.Context, arg WatchesForReevaluationParams) ([]Watch, error) {
 	rows, err := q.db.Query(ctx, watchesForReevaluation,
-		workspaceID,
-		after,
-		hash,
-		lim,
+		arg.WorkspaceID,
+		arg.After,
+		arg.Resume,
+		arg.Hash,
+		arg.Lim,
 	)
 	if err != nil {
 		return nil, err

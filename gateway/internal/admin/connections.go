@@ -599,7 +599,7 @@ func (a *Admin) GetConnection(ctx context.Context, req gen.GetConnectionRequestO
 	c := rows[0]
 	var hs healthSources
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		hs, err = a.healthSources(ctx, q, &c)
+		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, &c)
 		return err
 	}); err != nil {
 		return nil, err
@@ -1148,7 +1148,7 @@ func (a *Admin) AdoptConnection(ctx context.Context, req gen.AdoptConnectionRequ
 		if body.Scope == gen.ConnectionAdoptScopeShared {
 			// A person's token (the broker's report of the local connection's probe) is the person's own: adopted
 			// as shared only when the workspace allows shared person accounts (14 Shared and personal connections).
-			allowed, err := a.sharedPersonAllowed(ctx, q)
+			allowed, err := a.sharedPersonAllowed(ctx, q, a.cfg.Workspace)
 			if err != nil {
 				return err
 			}

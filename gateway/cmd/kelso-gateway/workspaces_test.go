@@ -46,6 +46,7 @@ type side struct {
 	ownerID core.UserID
 	account string
 	db      *testkit.DB
+	missing string // a member the identity side doesn't know
 }
 
 // newSides returns the instance's own workspace and a second one.
@@ -595,7 +596,7 @@ func TestBackgroundWorkOfEveryWorkspace(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); home.jobs.Run(ctx) }()
 	defer func() { stop(); <-done }()
-	numbered := func(by *side, wsp core.WorkspaceID) {
+	numbered := func(by *side, wsp core.WorkspaceID, ready func(core.WorkspaceID) error) {
 		t.Helper()
 		if err := by.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 			return by.audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditSystem, Event: "test.entry", Time: time.Now()})
@@ -603,9 +604,9 @@ func TestBackgroundWorkOfEveryWorkspace(t *testing.T) {
 			t.Fatal(err)
 		}
 		left := int64(1)
-		for deadline := time.Now().Add(30 * time.Second); left > 0 || home.jobs.Ready(wsp) != nil; time.Sleep(20 * time.Millisecond) {
+		for deadline := time.Now().Add(30 * time.Second); left > 0 || ready(wsp) != nil; time.Sleep(20 * time.Millisecond) {
 			if time.Now().After(deadline) {
-				t.Fatalf("%s: %d entries without a number, %v", wsp, left, home.jobs.Ready(wsp))
+				t.Fatalf("%s: %d entries without a number, %v, failing: %+v", wsp, left, ready(wsp), home.jobs.Failing())
 			}
 			if err := home.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
 				left, err = q.CountUnsequencedAuditEntries(ctx, string(wsp))
@@ -615,14 +616,15 @@ func TestBackgroundWorkOfEveryWorkspace(t *testing.T) {
 			}
 		}
 	}
-	numbered(home, home.cfg.Workspace)
-	numbered(home, other.cfg.Workspace)
-	numbered(other, other.cfg.Workspace) // its own runner doesn't run
+	spread := func(core.WorkspaceID) error { return nil } // its first rounds are spread over a minute
+	numbered(home, home.cfg.Workspace, home.jobs.Ready)
+	numbered(home, other.cfg.Workspace, spread)
+	numbered(other, other.cfg.Workspace, spread) // its own runner doesn't run
 	made := storetest.NewWorkspace(t, home.db, home.st, "carol", func(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID) error {
 		return errors.Join(home.keys.Backend(ctx, wsp), home.keys.Provision(ctx, q, wsp))
 	})
 	home.jobs.Created()
-	numbered(home, made.ID)
+	numbered(home, made.ID, home.jobs.Ready)
 	if f := home.jobs.Failing(); len(f) != 0 {
 		t.Errorf("failing: %+v", f)
 	}
