@@ -321,6 +321,7 @@ message StateReport {
   bytes state_digest = 1;               // over all broker-local state
   repeated ObjectDigest objects = 2;    // per connection record, and the broker settings
   repeated ChangeOutcome changes = 3;
+  int64 record_revision = 8;            // writes to connection records so far; orders the reports (below), 0 = no order
 }
 
 message GatewayFrame {
@@ -891,23 +892,41 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
     asks again. Every answer that changes the record is audited ([12](12-audit-log.md)).
   - **The broker** sends no more than it does after a change on its host, and a record holds no secret. A broker before
     this frame ignores it, and the connection stays refused until that broker reports the record for another reason,
-    such as a change on its host.
+    such as a change on its host. After a change whose report was lost (*Order*) that isn't enough: the broker must be
+    updated.
   - **Known gap.** If another report comes after a caller got the outcome of a change and before the gateway stored it,
     the gateway asks although nothing was lost, and the change can have two entries: the caller's and the answer's.
-- **Disabled at the gateway only.** A connection can be disabled at the gateway while the broker can't be told, because
-  it is away or its record isn't known. An answer never enables it, and a report with an active record doesn't enable it
-  either. Once the gateway has the record, it sends the broker the disabling (`NARROW`), once per session until the broker
-  has made it. It checks just before sending that the disabling is still wanted.
-- **Enabling** is a change on the broker's host. It enables the connection at the gateway only if the gateway knew the
-  broker's record as disabled, and is then audited as `connection.enabled_at_broker`. Otherwise it can't be told from an
-  old state: the connection stays disabled (`connection.kept_disabled`), the broker is sent the disabling, and the
-  operator enables the connection again after that. The connection's page says so.
-- **Known gap: records have no order.** The gateway can't tell a late report from a new one. Reports that arrive late and
-  in separate parts can therefore enable a connection that was disabled only at the gateway. One gateway takes a
-  broker's reports in order; with several gateway instances, one of them can be behind. An order of the records closes
-  this, and is needed before several instances serve one broker.
-- **Shown as active for a moment.** If only an old active record arrives after the broker made the disabling, the gateway
-  shows the connection as active until the broker's next report and its answer; the broker refuses its calls meanwhile.
+- **Order.** A state report carries `record_revision`, how many writes to connection records the broker's store has
+  counted. With the number of the broker's run (`Hello.run`) it orders the reports, whichever tunnel brings them. The
+  gateway stores with each connection the place of the last report it took, and takes nothing about records from an
+  earlier one. There is one exception: an outcome goes out on one tunnel only, and the digest of its record can come
+  first on another. Such an outcome still counts if its record is the newest. A broker without the field has no order, and
+  its reports count as they come: it must not serve several gateway instances.
+  - **A repeated report** is from the place the gateway knows already. Of its outcomes only one with the newest record
+    counts. The place is compared once per report, so several outcomes of one connection in a report all count.
+  - **A change whose report was lost.** The gateway stores a change it proposed when the broker's outcome says that it was
+    applied. If the report with that outcome couldn't be stored, the change's place isn't known, only that it comes after
+    the stored one. Until it is known, a report from the stored place changes nothing. Of a later report the gateway can't
+    tell whether it comes before the change or after it, so it keeps its record and asks the broker for the one it holds
+    (*Lost outcomes*). The record counts when the broker answers with it. A broker from before that frame doesn't answer
+    and must be updated. If such a report says that the host enabled the connection, this doesn't enable it at the
+    gateway, and there is no entry: the operator enables it again.
+  - **Known gap.** An answer, and the outcome of a change, don't say where in the order their record stands, and a
+    disabling the gateway sent later stores no record when it is confirmed. If a report was lost and another gateway
+    instance is behind, the gateway can therefore show an older record, or an enabled connection, or refuse to change
+    the connection, until the broker's next report. The broker enforces its own record all the time. This must be closed
+    before several gateway instances serve one broker.
+- **Disabled at the gateway only.** When the gateway disables a connection, it waits for the broker to confirm that, by
+  the outcome of a change that disables it. The gateway counts its disablings, and an outcome confirms the one it was
+  proposed for: a late confirmation doesn't stand for a later disabling. Until then nothing the broker sends enables the
+  connection, neither an answer nor a report, and also not after the host itself disabled it. If the broker couldn't be
+  told, because it was away or its record wasn't known, the gateway sends it the disabling (`NARROW`) once it has the
+  record, once per session until the broker has made it. It checks just before sending that the disabling is still
+  wanted.
+- **Enabling** is a change on the broker's host. It enables the connection at the gateway, audited as
+  `connection.enabled_at_broker`, unless a disabling waits for its confirmation. Then the connection stays disabled
+  (`connection.kept_disabled`, once per disabling), the broker is sent the disabling, and the operator enables the
+  connection again after that. The connection's page says so.
 - **Change log.** `kelso-broker state log` prints the broker's hash-chained change log, the same structure as the
   receipt log ([12](12-audit-log.md#broker-receipt-log)). An entry is `{seq, at, source: "tunnel" | "local",
   change_id?, kind, id, prev_digest, new_digest, outcome}`. Changes made locally are also reported to the gateway in

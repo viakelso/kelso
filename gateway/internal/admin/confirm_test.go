@@ -124,7 +124,9 @@ func (w *confirmWorld) createJira(body *gen.ConnectionCreate) (gen.Connection, e
 	if err != nil {
 		return gen.Connection{}, err
 	}
-	return gen.Connection(res.(gen.CreateConnection201JSONResponse)), nil
+	c := gen.Connection(res.(gen.CreateConnection201JSONResponse))
+	w.holds(c.Id)
+	return c, nil
 }
 
 func refusal(err error) string {

@@ -3618,9 +3618,14 @@ type StateReport struct {
 	// What fills each connection's credential slots: metadata only, never a secret, and not in the state digest. The
 	// admin shows whether a slot is filled, by what and until when (a vendor MCP server's own sign-in). Empty: a broker
 	// before this field, or one with no credentials.
-	Credentials   []*CredentialSlotState `protobuf:"bytes,7,rep,name=credentials,proto3" json:"credentials,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Credentials []*CredentialSlotState `protobuf:"bytes,7,rep,name=credentials,proto3" json:"credentials,omitempty"`
+	// How many writes to its connection records the broker's store has counted, as of objects. It orders the reports of one
+	// run of the broker (Hello.run), whichever tunnel brings them, and a later run comes after an earlier one: of a report
+	// from before what the gateway knows, it takes nothing about records. A broker restored from a backup counts on from the
+	// backup's, in a new run. 0: a broker from before this field, whose reports count as they come.
+	RecordRevision int64 `protobuf:"varint,8,opt,name=record_revision,json=recordRevision,proto3" json:"record_revision,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *StateReport) Reset() {
@@ -3700,6 +3705,13 @@ func (x *StateReport) GetCredentials() []*CredentialSlotState {
 		return x.Credentials
 	}
 	return nil
+}
+
+func (x *StateReport) GetRecordRevision() int64 {
+	if x != nil {
+		return x.RecordRevision
+	}
+	return 0
 }
 
 // CredentialSlotState is the stored credential of one slot of a connection (metadata only).
@@ -4896,7 +4908,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	" \x01(\tR\faccountLabel\x12!\n" +
 	"\faccount_kind\x18\v \x01(\tR\vaccountKind\x12'\n" +
 	"\x0faccount_context\x18\f \x01(\tR\x0eaccountContext\x12#\n" +
-	"\raccount_admin\x18\r \x01(\bR\faccountAdmin\"\xf2\x02\n" +
+	"\raccount_admin\x18\r \x01(\bR\faccountAdmin\"\x9b\x03\n" +
 	"\vStateReport\x12!\n" +
 	"\fstate_digest\x18\x01 \x01(\fR\vstateDigest\x127\n" +
 	"\aobjects\x18\x02 \x03(\v2\x1d.kelso.broker.v1.ObjectDigestR\aobjects\x128\n" +
@@ -4904,7 +4916,8 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x0eapprover_creds\x18\x04 \x03(\fR\rapproverCreds\x12'\n" +
 	"\x0fmanagement_mode\x18\x05 \x01(\tR\x0emanagementMode\x125\n" +
 	"\x05locks\x18\x06 \x03(\v2\x1f.kelso.broker.v1.ConnectionLockR\x05locks\x12F\n" +
-	"\vcredentials\x18\a \x03(\v2$.kelso.broker.v1.CredentialSlotStateR\vcredentials\"\x81\x02\n" +
+	"\vcredentials\x18\a \x03(\v2$.kelso.broker.v1.CredentialSlotStateR\vcredentials\x12'\n" +
+	"\x0frecord_revision\x18\b \x01(\x03R\x0erecordRevision\"\x81\x02\n" +
 	"\x13CredentialSlotState\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x12\n" +
 	"\x04slot\x18\x02 \x01(\tR\x04slot\x12\x12\n" +

@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io/fs"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/pkg/brokerlocal"
 )
 
 // emptyDB is a fresh schema with no migrations applied and no history table.
@@ -426,5 +428,81 @@ func TestMigrateListsTheWorkspacesThereAre(t *testing.T) {
 	var visible int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM workspaces`).Scan(&visible); err != nil || visible != 0 {
 		t.Errorf("the owner role sees %d workspaces without naming one: %v", visible, err)
+	}
+}
+
+// 0008 has the connections that are disabled wait for their broker's confirmation, as the owner under forced row-level
+// security, whatever their records say.
+func TestMigrateMarksUnconfirmedDisablings(t *testing.T) {
+	ctx := context.Background()
+	db := emptyDB(t)
+	owner := ownerPool(t, db)
+	before := fstest.MapFS{}
+	files, err := migrations.FS.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if b, err := migrations.FS.ReadFile(f.Name()); err != nil {
+			t.Fatal(err)
+		} else if f.Name() < "0008" && strings.HasSuffix(f.Name(), ".sql") {
+			before[f.Name()] = &fstest.MapFile{Data: b}
+		}
+	}
+	if _, err := store.Migrate(ctx, owner, before); err != nil {
+		t.Fatal(err)
+	}
+	record := func(status, account string) []byte {
+		b, err := brokerlocal.Marshal(brokerlocal.ConnectionRecord{V: 1, ID: "con_a", Connector: "github", Major: 1, Scope: "shared", Status: status, Account: account})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	active, disabled := record("active", ""), record("disabled", "")
+	named := record("active", "person@fstatushdisabled.example") // holds the encoded pair "status": "disabled"
+	want := map[string]bool{}
+	for _, c := range []struct {
+		id, status       string
+		record, reported []byte
+		pending          bool
+	}{
+		{"con_active", "active", active, active, false},
+		{"con_known", "disabled", disabled, disabled, true},
+		{"con_untold", "disabled", active, active, true},
+		{"con_outdated", "disabled", disabled, active, true},
+		{"con_unknown", "disabled", nil, nil, true},
+		{"con_named", "disabled", named, named, true},
+	} {
+		want[c.id] = c.pending
+		var digest []byte
+		if c.reported != nil {
+			d := sha256.Sum256(c.reported)
+			digest = d[:]
+		}
+		tx, err := db.Admin.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err == nil { // without the rows it refers to
+			_, err = tx.Exec(ctx, `INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin,
+				record, record_digest) VALUES ('wsp_a', $1, $1, 'github', 1, 'bgr_a', $2, 'tunnel', $3, $4)`, c.id, c.status, c.record, digest)
+		}
+		if err == nil {
+			err = tx.Commit(ctx)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.Migrate(ctx, owner, migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	for id, pending := range want {
+		var got, forced bool
+		if err := db.Admin.QueryRow(ctx, `SELECT stops > stops_confirmed, (SELECT relforcerowsecurity FROM pg_class WHERE oid = 'connections'::regclass)
+			FROM connections WHERE id = $1`, id).Scan(&got, &forced); err != nil || got != pending || !forced {
+			t.Errorf("%s: pending %v, want %v (row-level security forced: %v, %v)", id, got, pending, forced, err)
+		}
 	}
 }

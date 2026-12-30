@@ -135,16 +135,17 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, r
 		if conns, err = q.MemberPersonalConnections(ctx, wsp, user); err != nil {
 			return err
 		}
-		for _, cn := range conns {
+		for i, cn := range conns {
 			out.Connections = append(out.Connections, core.ConnectionID(cn.ID))
 			if !slices.Contains(out.RevokeAt, cn.Connector) {
 				out.RevokeAt = append(out.RevokeAt, cn.Connector)
 			}
-			n, err := q.MemberDisableConnection(ctx, now, wsp, cn.ID)
+			stops, err := q.MemberDisableConnection(ctx, now, wsp, cn.ID)
 			if err != nil {
 				return err
 			}
-			if n == 1 {
+			if len(stops) == 1 {
+				conns[i].Stops = stops[0] // for disableAtBroker
 				if err := s.audit(ctx, q, p, core.AuditAdmin, "connection.disabled",
 					map[string]any{"connection": cn.ID, "label": cn.Label, "reason": "member_left", "user": user}); err != nil {
 					return err

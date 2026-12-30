@@ -523,7 +523,25 @@ func (w *world) create(label string, preset gen.Shortcut, ceiling *gen.Ceiling) 
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return gen.Connection(res.(gen.CreateConnection201JSONResponse))
+	c := gen.Connection(res.(gen.CreateConnection201JSONResponse))
+	w.holds(c.Id)
+	return c
+}
+
+// holds has the broker report which record it holds for a connection, as a broker does with the outcome of every change. The
+// fake broker answers without it, as if that report had been lost.
+func (w *world) holds(id string) {
+	w.t.Helper()
+	w.broker.mu.Lock()
+	d, err := brokerlocal.RecordDigest(w.broker.records[id])
+	w.broker.mu.Unlock()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if _, err := routing.NewState(w.st.WithWorkspace, w.clock).BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
+		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: id, Sha256: d.SHA256[:]}}}); err != nil {
+		w.t.Fatal(err)
+	}
 }
 
 func TestCreateConnectionIsClippedAndRecorded(t *testing.T) {
@@ -2422,6 +2440,7 @@ func TestCheckOfASlotOfAnUnknownMajor(t *testing.T) {
 		t.Fatal(err)
 	}
 	con := gen.Connection(res.(gen.CreateConnection201JSONResponse))
+	w.holds(con.Id)
 	rec := w.broker.records[con.Id]
 	rec.Major = 99
 	obj, err := brokerlocal.Marshal(rec)
@@ -2492,6 +2511,7 @@ func upgradedWorld(t *testing.T, second func(*manifest.Manifest)) *world {
 	if con.ConnectorMajor != 1 {
 		t.Fatalf("made with major %d", con.ConnectorMajor)
 	}
+	w.holds(con.Id)
 	rec := w.broker.records[con.Id]
 	rec.Major = 2
 	obj, err := brokerlocal.Marshal(rec)

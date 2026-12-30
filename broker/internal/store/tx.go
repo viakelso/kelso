@@ -65,7 +65,18 @@ func (t *Tx) PutRecord(r brokerlocal.ConnectionRecord) error {
 	if err := t.tx.Bucket(bucketIDs).Put([]byte(r.ID), []byte{1}); err != nil {
 		return err
 	}
-	return t.tx.Bucket(bucketRecords).Put([]byte(r.ID), b)
+	recs := t.tx.Bucket(bucketRecords)
+	if _, err := recs.NextSequence(); err != nil { // RecordRevision
+		return err
+	}
+	return recs.Put([]byte(r.ID), b)
+}
+
+// RecordRevision says up to which write of a connection record this transaction sees the store: a later write has a higher
+// one. It is never 0. A store restored from a backup counts on from the backup's, so it orders only within one run of the
+// broker (Hello.run).
+func (t *Tx) RecordRevision() int64 {
+	return int64(t.tx.Bucket(bucketRecords).Sequence()) + 1 //nolint:gosec // G115: a count
 }
 
 // IDUsed reports whether a connection id exists or existed (06 Who can change it: ids are never reused).

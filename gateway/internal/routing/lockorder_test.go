@@ -318,6 +318,30 @@ func TestAReportEndedByADeadlockIsStoredAgain(t *testing.T) {
 	}
 }
 
+// whileTaken has st store r while another broker's new connection takes the label that r waits for.
+func (w *recordWorld) whileTaken(ctx context.Context, label string, st *routing.State, r *brokerv1.StateReport) {
+	w.t.Helper()
+	locks, other, stored := storetest.Open(w.t, w.db.AppDSN), string(w.broker()), make(chan error, 1)
+	if err := w.world.st.WithWorkspace(ctx, w.wsp, func(q *store.Queries) error {
+		if err := w.takes(ctx, q, other, label); err != nil {
+			return err
+		}
+		go func() {
+			_, err := st.BrokerState(ctx, w.wsp, w.brk, 1, r)
+			stored <- err
+		}()
+		if !locks.WaitBlocked(ctx) {
+			w.t.Error("the report didn't wait")
+		}
+		return nil
+	}); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := <-stored; err != nil {
+		w.t.Fatalf("the report: %v", err)
+	}
+}
+
 // Another broker's connection takes the label of a report's first new connection after the report looked: the report is
 // stored once more, and that connection gets its id for a label.
 func TestAReportWhoseLabelIsTakenIsStoredAgain(t *testing.T) {
@@ -326,27 +350,8 @@ func TestAReportWhoseLabelIsTakenIsStoredAgain(t *testing.T) {
 	defer cancel()
 	var tries atomic.Int32
 	st := w.countingState(&tries)
-	locks, other := storetest.Open(t, w.db.AppDSN), string(w.broker())
 	r, cons := addition(t, "taken", "second", "third")
-	stored := make(chan error, 1)
-	if err := w.world.st.WithWorkspace(ctx, w.wsp, func(q *store.Queries) error {
-		if err := w.takes(ctx, q, other, "taken"); err != nil {
-			return err
-		}
-		go func() {
-			_, err := st.BrokerState(ctx, w.wsp, w.brk, 1, r)
-			stored <- err
-		}()
-		if !locks.WaitBlocked(ctx) {
-			t.Error("the report didn't wait")
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-stored; err != nil {
-		t.Fatalf("the report: %v", err)
-	}
+	w.whileTaken(ctx, "taken", st, r)
 	if n := tries.Load(); n != 2 {
 		t.Errorf("%d transactions, want 2", n)
 	}
@@ -357,4 +362,33 @@ func TestAReportWhoseLabelIsTakenIsStoredAgain(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// Another gateway stores a newer report between the two tries of an older one: the second try leaves its record alone.
+func TestASecondTryDoesNotUndoANewerReport(t *testing.T) {
+	w := newRecordWorld(t)
+	ctx, cancel := context.WithTimeout(w.ctx, time.Minute)
+	defer cancel()
+	narrow := narrowed(t, w.con)
+	var tries atomic.Int32
+	st := routing.NewState(func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
+		if tries.Add(1) == 2 {
+			if _, err := w.st.BrokerState(ctx, wsp, w.brk, 1, at(7, change("applied_locally", w.con, narrow))); err != nil {
+				return err
+			}
+		}
+		return w.world.st.WithWorkspace(ctx, wsp, fn)
+	}, nil)
+	r, cons := addition(t, "taken")
+	older := change("applied_locally", w.con, w.original)
+	r.Changes, r.Objects = append(r.Changes, older.GetChanges()...), older.GetObjects()
+	w.whileTaken(ctx, "taken", st, at(6, r))
+	if n := tries.Load(); n != 2 {
+		t.Errorf("%d transactions, want 2", n)
+	}
+	w.wantAll(cons)
+	w.wantRecord("after the second try", narrow)
+	if n := w.row().RecordRevision; n != 7 {
+		t.Errorf("revision %d, want 7", n)
+	}
 }

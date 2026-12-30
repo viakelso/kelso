@@ -205,7 +205,8 @@ func (s *Service) setMembers(ctx context.Context, p core.Principal, con core.Con
 }
 
 // disableAtBroker narrows a connection's record at its broker to disabled (14 Members leaving: a narrowing change
-// brokers apply at once) and records what the broker applied. It reports whether the broker applied it.
+// brokers apply at once) and records what the broker applied. It reports whether the broker applied it. A record that is
+// disabled already is sent too: only the broker's outcome confirms the stop, which is c.Stops.
 func (s *Service) disableAtBroker(ctx context.Context, wsp core.WorkspaceID, c store.Connection) bool {
 	d := sha256.Sum256(c.Record)
 	if s.cfg.Hub == nil || len(c.Record) == 0 || c.BrokerID == nil || !bytes.Equal(d[:], c.RecordDigest) {
@@ -215,9 +216,6 @@ func (s *Service) disableAtBroker(ctx context.Context, wsp core.WorkspaceID, c s
 	if err != nil || rec.ID != c.ID {
 		s.cfg.Log.Warn("disable at the broker: the stored record", "connection", c.ID, "err", fmt.Sprint(err))
 		return false
-	}
-	if rec.Status == brokerlocal.StatusDisabled {
-		return true
 	}
 	rec.Status = brokerlocal.StatusDisabled
 	obj, err := brokerlocal.Marshal(rec)
@@ -232,8 +230,10 @@ func (s *Service) disableAtBroker(ctx context.Context, wsp core.WorkspaceID, c s
 		return false
 	}
 	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
-		_, err := routing.Applied(ctx, q, wsp, brk, c, rec, obj, s.now())
-		return err
+		if _, err := routing.Applied(ctx, q, wsp, brk, c, rec, obj, s.now()); err != nil {
+			return err
+		}
+		return q.ConnectionStopConfirmed(ctx, c.Stops, string(wsp), c.ID, *c.BrokerID)
 	}); err != nil {
 		s.cfg.Log.Warn("disable at the broker: record", "connection", c.ID, "err", err.Error())
 	}

@@ -598,6 +598,11 @@ message StateReport {
   // admin shows whether a slot is filled, by what and until when (a vendor MCP server's own sign-in). Empty: a broker
   // before this field, or one with no credentials.
   repeated CredentialSlotState credentials = 7;
+  // How many writes to its connection records the broker's store has counted, as of objects. It orders the reports of one
+  // run of the broker (Hello.run), whichever tunnel brings them, and a later run comes after an earlier one: of a report
+  // from before what the gateway knows, it takes nothing about records. A broker restored from a backup counts on from the
+  // backup's, in a new run. 0: a broker from before this field, whose reports count as they come.
+  int64 record_revision = 8;
 }
 
 // CredentialSlotState is the stored credential of one slot of a connection (metadata only).

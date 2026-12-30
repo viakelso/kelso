@@ -268,13 +268,39 @@ func TestAnAnswerDoesNotUndoADisabling(t *testing.T) {
 	if len(todo.Disable) != 1 {
 		t.Fatalf("to disable %v", todo.Disable)
 	}
-	p, err := st.Disabling(w.ctx, w.wsp, w.broker.brk, con.Id)
+	p, _, _, err := st.Disabling(w.ctx, w.wsp, w.broker.brk, con.Id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out, err := w.broker.Propose(w.ctx, w.wsp, w.broker.brk, p); err != nil || out.GetStatus() != "applied" ||
 		w.broker.records[con.Id].Status != "disabled" {
 		t.Errorf("the broker: %v, %v", out, err)
+	}
+}
+
+// The broker's host disabled a connection and enables it again. An admin disables it before that enabling arrives, and the
+// broker is away: what the gateway knows of the record isn't the broker's confirmation, so the enabling doesn't undo it.
+func TestAKnownRecordDoesNotConfirmADisabling(t *testing.T) {
+	w := newConfirmWorld(t)
+	con, err := w.createJira(jiraBody("jira", cloudHost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := w.broker.records[con.Id]
+	rec.Status = "disabled"
+	w.reported(con.Id, rec)
+	w.broker.Disconnect(w.wsp, w.broker.brk)
+	if _, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: con.Id}); err != nil {
+		t.Fatal(err)
+	}
+	es := w.audit.Entries()
+	if last := es[len(es)-1]; last.Event != "connection.disabled" || last.Fields["broker_told"] != false {
+		t.Errorf("logged %+v", last)
+	}
+	rec.Status = "active"
+	w.reported(con.Id, rec)
+	if st := w.row(con.Id).Status; st != "disabled" {
+		t.Errorf("status %s after the host's enabling", st)
 	}
 }
 
