@@ -766,14 +766,15 @@ func TestAuditReconcileUndecidedEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := h.run("audit", "reconcile", "--broker", b.ID, "--receipts", file)
-	if r.code != int(clierr.ExitRetry) || r.errJSON(t)["code"] != "reconcile_incomplete" || !strings.Contains(r.err, "undecided_entries") {
+	if r.code != int(clierr.ExitRetry) || r.errJSON(t)["code"] != "reconcile_incomplete" || !strings.Contains(r.err, "undecided_entries") ||
+		!strings.Contains(r.err, "with --since 1970-01-01T00:00:00.001Z or earlier") { // the export's only entry
 		t.Fatalf("%d %s %s", r.code, r.out, r.err)
 	}
 	if seqs, _ := r.json(t)["undecided_entries"].([]any); len(seqs) != 1 || seqs[0] != float64(e.Seq) {
 		t.Fatalf("undecided_entries %v, want %d", seqs, e.Seq)
 	}
 	r = h.run("audit", "reconcile", "--broker", b.ID, "--receipts", file, "--grace", "0s")
-	if r.code != 1 || r.errJSON(t)["code"] != "reconcile_mismatch" {
+	if r.code != 1 || r.errJSON(t)["code"] != "reconcile_mismatch" || !strings.Contains(r.err, "a broker older than this kelso") {
 		t.Fatalf("without grace: %d %s %s", r.code, r.out, r.err)
 	}
 }

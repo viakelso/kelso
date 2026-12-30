@@ -283,11 +283,25 @@ receipt the export lacks was appended before then, however long the reading take
 the export is judged by its own time:
 
 - logged after the export's end (and not dated past the present): counted as `after_export`, not compared, however short
-  the time between them. A receipt that is really missing there is found with the next export;
+  the time between them. A receipt that is really missing there is found with the next export, if the two overlap (below);
 - logged within the grace before the end: counted as `undecided`, with its sequence number in `undecided_entries`, and the
   result is `incomplete`. A gateway clock behind the broker's puts a call from after the export there, so the logs can't
-  tell it from a missing receipt. An export taken later than the grace decides it;
-- logged earlier: `entry_without_receipt`.
+  tell it from a missing receipt. A new export taken later than the grace decides it, if it overlaps (below); the same
+  file gives the same answer each time. If every new export has other undecided entries, compare the two hosts' clocks;
+- logged earlier: `entry_without_receipt`. Shortly before the end this can also come from a broker older than this rule,
+  which dated the end after reading its log: a call that finished while it read looks like a loss. Update the broker, or
+  compare a newer export, or use a `--grace` longer than the export took. An entry that a later export reaching back before
+  it still lacks is a real one.
+
+**Successive exports overlap by at least the grace.** Each must begin with a receipt logged at least the grace before the
+previous export's end. If the next one starts later (`--from` the next receipt, or a daily `--since 24h`), an entry at the
+seam whose receipt is missing is `undecided` or `after_export` in the first comparison and `not_in_export` in the second,
+which is then `ok`. The result's `next_since` is the latest `--since` that leaves nothing out, for the export and for
+`reconcile`: the time of a receipt at least the grace before the export's end and before every undecided entry, and not
+after a receipt that still waits for its entry. It is a receipt's time because an export begins with the first receipt
+after its `--since`, on a quiet broker much later. After an undecided `watch.batch` entry it is the export's first entry,
+since a partial export doesn't compare batches without a receipt; compare a whole export now and then for the same
+reason. An export without entries has none: the next must be a whole one.
 
 An export without entries has no signed end, so every entry that needs a receipt is `undecided`: a broker that lost its
 log doesn't pass. With `--since`, a receipt in the export from before the window still counts as there: an entry logged
@@ -441,7 +455,8 @@ queues (delivering its events) and logs it as rejected is not detected. The gate
 nothing about the poll is hidden; the log's statement of which events reached the queues rests on the gateway.
 
 Receipts newer than the gateway log's last checkpointed entry are pending and not compared. The result is then
-`incomplete` and exits non-zero (`reconcile_incomplete`, retry), never `ok`, and lists the pending grant ids: which
+`incomplete` and exits non-zero (`reconcile_incomplete`, exit 7), never `ok`. For `pending` receipts the same command
+works again after the next checkpoint; for `undecided` entries only a new export helps. It lists the pending grant ids: which
 receipts are pending is judged against the gateway's own log, so a gateway that stops logging or checkpointing must
 not pass. The gateway checkpoints within about a minute of its next append; receipts still pending after 10 minutes
 are called out, and a result that stays `incomplete` across checkpoints means the gateway does not log what the

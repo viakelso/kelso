@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"time"
 
 	"viakelso.com/kelso/pkg/brokerlog"
@@ -38,12 +39,14 @@ type pollWindow struct {
 	// export's end, and the set of those near it.
 	tooOld    func(t uint64) bool
 	end       exportEnd
-	undecided map[uint64]bool
+	undecided map[uint64]uint64 // seq to time (ms)
 }
 
 // reconcilePolls compares the export's poll receipts with the gateway's watch entries and adds the result to res.
-// all holds every receipt in the export, in log order.
-func reconcilePolls(res *ReconcileResult, all []brokerlog.Receipt, batches []tlog.BatchEntry, summaries []tlog.PollsEntry, hidden redactedEntries, w pollWindow) {
+// all holds every receipt in the export, in log order. It returns the time (ms) the next export
+// must reach back to: that of the oldest poll still waiting for its batch's or summary's entry, 0 for the whole log.
+func reconcilePolls(res *ReconcileResult, all []brokerlog.Receipt, batches []tlog.BatchEntry, summaries []tlog.PollsEntry, hidden redactedEntries, w pollWindow) uint64 {
+	waiting := uint64(math.MaxUint64)
 	graceMs := uint64(max(w.grace.Milliseconds(), 0))
 	var polls []tlog.PollReceipt
 	inExport := map[string]bool{} // poll receipt hashes in the export, compared or not
@@ -76,7 +79,7 @@ func reconcilePolls(res *ReconcileResult, all []brokerlog.Receipt, batches []tlo
 				res.AfterExport++
 				continue
 			case nearEnd:
-				w.undecided[b.Seq] = true
+				w.undecided[b.Seq] = b.At
 			}
 		}
 		kept = append(kept, b)
@@ -94,6 +97,9 @@ func reconcilePolls(res *ReconcileResult, all []brokerlog.Receipt, batches []tlo
 	}
 	f, left := tlog.ReconcilePolls(polls, kept, summaries, tlog.PollOptions{Grace: w.grace})
 	f = res.setAside(f, w.undecided)
+	if len(res.UndecidedEntries) > 0 {
+		waiting = 0 // only an export from the broker's first receipt on compares a batch without its receipt
+	}
 	res.Polls, res.Batches, res.Summaries = len(polls), len(kept)-len(res.UndecidedEntries), len(summaries)
 	res.Findings = append(res.Findings, f...)
 	const summaryMs = uint64(tlog.PollSummaryEvery / time.Millisecond)
@@ -105,14 +111,17 @@ func reconcilePolls(res *ReconcileResult, all []brokerlog.Receipt, batches []tlo
 			// A batch is logged when the gateway commits it; this one may not be yet.
 			res.Pending++
 			res.PendingGrants = append(res.PendingGrants, hex.EncodeToString(p.Poll))
+			waiting = min(waiting, p.At)
 		case !p.SentBatch && p.At+summaryMs+graceMs > w.head && p.At+summaryMs+graceMs < w.last:
 			// Its summary was due before the broker's last receipt, but the gateway's log stops before then: the
 			// gateway hasn't caught up (or stopped logging), so the result can't be ok.
 			res.Pending++
 			res.PendingGrants = append(res.PendingGrants, hex.EncodeToString(p.Poll))
+			waiting = min(waiting, p.At)
 		case !p.SentBatch && p.At+summaryMs+graceMs > w.head:
 			// A poll without a batch waits up to PollSummaryEvery for its summary.
 			res.OpenPolls++
+			waiting = min(waiting, p.At)
 		default:
 			res.Findings = append(res.Findings, tlog.PollUnlogged(p))
 		}
@@ -123,4 +132,5 @@ func reconcilePolls(res *ReconcileResult, all []brokerlog.Receipt, batches []tlo
 	if res.SummariesOutside > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d poll summary(ies) reach outside the export: their polls were counted but their hashes not checked", res.SummariesOutside))
 	}
+	return waiting
 }

@@ -6,14 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"viakelso.com/kelso/cli/cmd/audit"
 	"viakelso.com/kelso/cli/cmd/audit/audittest"
 	"viakelso.com/kelso/cli/internal/config"
+	"viakelso.com/kelso/pkg/brokerlog"
 	"viakelso.com/kelso/pkg/brokerlog/brokerlogtest"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/grant/dcbor"
 	"viakelso.com/kelso/pkg/tlog"
 )
 
@@ -345,6 +348,161 @@ func TestReconcileUndecidedAtTheExportsEnd(t *testing.T) {
 	}
 }
 
+// reconcilePartial reconciles with an export from since (RFC 3339) on, as the broker's --since cuts it.
+func (w *recWorld) reconcilePartial(t *testing.T, since string, opts audit.ReconcileOptions) audit.ReconcileResult {
+	t.Helper()
+	ex := w.b.Export()
+	from, err := time.Parse(time.RFC3339, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drop := 0
+	for ; drop < len(ex.Entries)-1; drop++ { // as the broker does for --since: the last entry always stays
+		e, err := brokerlog.DecodeReceiptEntry(ex.Entries[drop])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.At >= uint64(from.UnixMilli()) {
+			break
+		}
+	}
+	if drop > 0 {
+		ex.From, ex.Entries = uint64(drop+1), ex.Entries[drop:]
+	}
+	b, err := dcbor.Marshal(ex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.l.Append(map[string]any{"event": "other"})
+	w.l.Checkpoint()
+	opts.Broker = w.b.ID
+	res, err := audit.Reconcile(context.Background(), audittest.NewServer(w.l).Source(), pinned(t, w.l), &config.AuditState{}, b, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func (w *recWorld) idle(d time.Duration) {
+	for range d / (1500 * time.Millisecond) { // the log's clock moves this far with each entry
+		w.l.Append(map[string]any{"event": "other"})
+	}
+}
+
+// A receipt missing at the seam of two exports is found when the second starts at the first result's next_since, and is
+// only counted when it starts later: the reason the result names a time. The broker is quiet for longer than the grace
+// before the entry, so the entry's time less the grace would not do: the export would begin after it.
+func TestReconcileNextSince(t *testing.T) {
+	const grace = 30 * time.Second
+	for _, c := range []struct {
+		name string
+		end  uint64 // the first export's end after the entry, ms
+		neg  bool   // before it instead
+		want string
+	}{
+		{"undecided in the first", 25_000, false, audit.ReconcileIncomplete},
+		{"after the first", 1000, true, audit.ReconcileOK},
+	} {
+		w := newRecWorld(t)
+		w.call("ok", true)
+		w.idle(time.Minute)
+		w.call("ok", true) // next_since: the last receipt the grace before the entry
+		want := w.l.Records()[len(w.l.Records())-2].Time.UnixMilli() + 1
+		w.idle(2 * time.Minute)
+		w.call("ok", true) // the grace before the first case's end, but not before the entry
+		w.idle(10 * time.Second)
+		seq, at := w.unmatched("ok")
+		w.b.ExportAt = at + c.end
+		if c.neg {
+			w.b.ExportAt = at - c.end
+		}
+		first, err := w.reconcile(t, audit.ReconcileOptions{Grace: grace})
+		if err != nil || first.Status != c.want {
+			t.Fatalf("%s: %+v %v", c.name, first, err)
+		}
+		if got, err := time.Parse(time.RFC3339, first.NextSince); err != nil || got.UnixMilli() != want {
+			t.Fatalf("%s: next_since %q, want %d ms", c.name, first.NextSince, want)
+		}
+		w.idle(10 * time.Second)
+		w.call("ok", true)
+		w.idle(time.Minute)
+		w.b.ExportAt = uint64(w.l.Records()[len(w.l.Records())-1].Time.UnixMilli())
+		res := w.reconcilePartial(t, first.NextSince, audit.ReconcileOptions{Grace: grace})
+		if res.Status != audit.ReconcileMismatch || len(res.Findings) != 1 || res.Findings[0].Seq != seq {
+			t.Fatalf("%s: from next_since: %+v", c.name, res)
+		}
+		res = w.reconcilePartial(t, time.UnixMilli(want+1).UTC().Format(time.RFC3339Nano), audit.ReconcileOptions{Grace: grace})
+		if !res.OK || res.NotInExport == 0 {
+			t.Fatalf("%s: from later: %+v", c.name, res)
+		}
+	}
+}
+
+// A receipt that waits for its entry must be in the next export too: next_since is not after it.
+func TestReconcileNextSincePending(t *testing.T) {
+	w := newRecWorld(t)
+	w.call("ok", true)
+	w.idle(time.Minute)
+	w.call("ok", false) // the gateway has not logged it yet
+	want := w.l.Records()[len(w.l.Records())-1].Time.UnixMilli() + 1
+	w.b.ReceiptFor(brokerlogtest.Grant(), "call_later", "ok", "", uint64(want+60_000))
+	w.b.ExportAt = uint64(want + 120_000)
+	res, err := w.reconcile(t, audit.ReconcileOptions{Grace: 30 * time.Second})
+	if err != nil || res.Status != audit.ReconcileIncomplete || res.Pending != 2 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if got, err := time.Parse(time.RFC3339, res.NextSince); err != nil || got.UnixMilli() != want {
+		t.Fatalf("next_since %q, want %d ms", res.NextSince, want)
+	}
+}
+
+// Only the missing receipt of an entry near the export's end is undecided: any other finding of it stands.
+func TestReconcileUndecidedKeepsOtherFindings(t *testing.T) {
+	w := newRecWorld(t)
+	w.call("ok", true)
+	g := brokerlogtest.Grant()
+	var seqs []uint64
+	for range 2 {
+		r := w.l.Append(map[string]any{"event": "call.completed", "call": callOf(g), "broker": w.b.ID,
+			"grant": hex.EncodeToString(g), "receipt": "aa", "result": map[string]any{"status": "ok"}})
+		seqs = append(seqs, r.Seq)
+		w.b.ExportAt = uint64(r.Time.UnixMilli()) + 1
+	}
+	res, err := w.reconcile(t, audit.ReconcileOptions{Grace: 30 * time.Second})
+	if err != nil || res.Status != audit.ReconcileMismatch || !slices.Equal(kinds(res.Findings), []string{tlog.FindingDuplicateGrant}) ||
+		res.Findings[0].Seq != seqs[1] || !slices.Equal(res.UndecidedEntries, seqs[:1]) {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+// Where a partial export starts, an entry may be logged up to the grace after a receipt the export no longer holds.
+func TestReconcilePartialExportStart(t *testing.T) {
+	const grace = 30 * time.Second
+	for _, c := range []struct {
+		name  string
+		first int64 // the export's first receipt before the entry, ms
+		found bool
+	}{
+		{"within the grace", grace.Milliseconds() - 1, false},
+		{"the grace after it", grace.Milliseconds(), true},
+	} {
+		w := newRecWorld(t)
+		w.b.Tally("grant_expired", 1, 1) // rotated out of the export
+		seq, at := w.unmatched("ok")
+		first := int64(at) - c.first
+		w.b.Tally("grant_expired", 1, uint64(first))
+		w.b.ExportAt = at + uint64(time.Hour.Milliseconds())
+		res := w.reconcilePartial(t, time.UnixMilli(first).UTC().Format(time.RFC3339Nano), audit.ReconcileOptions{Grace: grace})
+		if c.found != (len(res.Findings) == 1 && res.Findings[0].Seq == seq) || c.found == (res.NotInExport == 1) || c.found == res.OK {
+			t.Fatalf("%s: %+v", c.name, res)
+		}
+		// The finding has a cause that is no loss, and the result names it.
+		if c.found != slices.ContainsFunc(res.Notes, func(n string) bool { return strings.Contains(n, "older broker") }) {
+			t.Fatalf("%s: notes %q", c.name, res.Notes)
+		}
+	}
+}
+
 // An export without entries has no signed end, so nothing says when it was taken: a gateway entry that needs a receipt is
 // undecided. A broker whose log was lost must not pass as ok.
 func TestReconcileAnEmptyExport(t *testing.T) {
@@ -353,6 +511,10 @@ func TestReconcileAnEmptyExport(t *testing.T) {
 	res, err := w.reconcile(t, audit.ReconcileOptions{})
 	if err != nil || res.Status != audit.ReconcileIncomplete || res.Undecided != 1 || res.AfterExport != 0 {
 		t.Fatalf("%+v %v", res, err)
+	}
+	// Waiting doesn't help here, and there is no time to start from: the note says what it means.
+	if res.NextSince != "" || len(res.Notes) != 1 || !strings.Contains(res.Notes[0], "lost its receipt log") {
+		t.Fatalf("next_since %q, notes %q", res.NextSince, res.Notes)
 	}
 	w = newRecWorld(t) // a broker that has done nothing yet
 	if res, err := w.reconcile(t, audit.ReconcileOptions{}); err != nil || !res.OK {

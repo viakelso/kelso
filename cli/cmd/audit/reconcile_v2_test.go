@@ -360,6 +360,10 @@ func TestReconcileBatchesAtTheExportsEnd(t *testing.T) {
 	} {
 		w := newV2World(t)
 		w.call(grant.ReceiptV2, "x.get@1", "con_a", "x.get@1", "con_a")
+		w.call(grant.ReceiptV2, "x.get@1", "con_a", "x.get@1", "con_a")
+		for range 60 {
+			w.now() // 1.5 s apart: both receipts are older than the grace
+		}
 		e := w.l.Append(map[string]any{"event": "watch.batch", "source": "src_a", "connection": "con_src_a", "broker": w.b.id,
 			"receipt": hex.EncodeToString(make([]byte, 32))})
 		w.b.exportAt = uint64(e.Time.UnixMilli() + c.end)
@@ -376,7 +380,42 @@ func TestReconcileBatchesAtTheExportsEnd(t *testing.T) {
 			if !slices.Equal(res.UndecidedEntries, []uint64{e.Seq}) || res.Batches != 0 {
 				t.Fatalf("%s: %+v", c.name, res)
 			}
+			// Only an export from the first receipt on compares the batch.
+			first, err := brokerlog.DecodeReceiptEntry(w.b.entries[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := time.Parse(time.RFC3339, res.NextSince); err != nil || uint64(got.UnixMilli()) != first.At {
+				t.Fatalf("%s: next_since %q, want %d ms", c.name, res.NextSince, first.At)
+			}
 		}
+	}
+}
+
+// A batch without its receipt is outside the comparison when it is from before --since, and with a partial export
+// however late it was logged: a batch sent again after an outage can be long after its poll.
+func TestReconcileBatchesOutsideTheWindow(t *testing.T) {
+	world := func() (*v2World, time.Time) {
+		w := newV2World(t)
+		w.call(grant.ReceiptV2, "x.get@1", "con_a", "x.get@1", "con_a")
+		w.call(grant.ReceiptV2, "x.get@1", "con_a", "x.get@1", "con_a")
+		w.now()
+		e := w.l.Append(map[string]any{"event": "watch.batch", "source": "src_a", "connection": "con_src_a", "broker": w.b.id,
+			"receipt": hex.EncodeToString(make([]byte, 32))})
+		w.b.exportAt = uint64(e.Time.UnixMilli()) + 1000
+		return w, e.Time
+	}
+	w, at := world()
+	if res := w.reconcile(audit.ReconcileOptions{Since: at.Add(time.Millisecond)}); !res.OK || res.NotInExport < 1 || res.Batches != 0 {
+		t.Fatalf("before --since: %+v", res)
+	}
+	if res := w.reconcile(audit.ReconcileOptions{Since: at}); !slices.Equal(kinds(res.Findings), []string{tlog.FindingBatchWithoutReceipt}) {
+		t.Fatalf("at --since: %+v", res)
+	}
+	w, _ = world()
+	w.b.entries, w.b.from = w.b.entries[1:], 2
+	if res := w.reconcile(audit.ReconcileOptions{}); !res.OK || res.Batches != 0 || res.NotInExport != 2 {
+		t.Fatalf("a partial export: %+v", res)
 	}
 }
 

@@ -90,9 +90,14 @@ type ReconcileResult struct {
 	// Undecided counts entries (their log sequence numbers in UndecidedEntries) that name a receipt the export doesn't
 	// hold and that were logged within the grace before its end, or beside an export without entries, which has no signed
 	// end: the two clocks can't tell a missing receipt from one appended after the export. The status is incomplete; an
-	// export taken more than the grace later decides them.
+	// export taken more than the grace later decides them, if it reaches back to NextSince.
 	Undecided        int      `json:"undecided"`
 	UndecidedEntries []uint64 `json:"undecided_entries,omitempty"`
+	// NextSince is the latest --since (RFC 3339, for the export and for reconcile) with which the next comparison leaves
+	// nothing out between the two: a receipt's time, at least the grace before this export's end and before every
+	// undecided entry, and not after a receipt still waiting for its entry. An export that starts later counts a missing
+	// receipt there as NotInExport and can be ok. Empty for an export without entries: the next must be a whole one.
+	NextSince string `json:"next_since,omitempty"`
 	// SummariesOutside counts watch.polls entries whose range reaches outside the export: their polls are covered
 	// as far as they can count, but their hashes aren't checked.
 	SummariesOutside int `json:"summaries_outside"`
@@ -161,11 +166,24 @@ func (e exportEnd) place(t uint64) place {
 	return beforeEnd
 }
 
+// nextSince is the time of the last receipt in the export from start (ms) or before, as NextSince says it. The time of a
+// receipt and not start itself: an export begins with the first receipt after its --since, which on a quiet broker is
+// much later, and says nothing of the time before it. Without such a receipt it is the export's first entry.
+func nextSince(rs brokerlog.Receipts, start uint64) string {
+	at := rs.First
+	for _, r := range rs.Receipts {
+		if r.At <= start {
+			at = max(at, r.At)
+		}
+	}
+	return time.UnixMilli(int64(at)).UTC().Format("2006-01-02T15:04:05.000Z07:00") //nolint:gosec // G115: ms timestamps
+}
+
 // setAside takes the findings of a missing receipt out of f whose entry is undecided, and records those entries.
 // Every other finding of such an entry stands. It runs after the comparison, which knows whether an entry needs a receipt.
-func (res *ReconcileResult) setAside(f []tlog.Finding, undecided map[uint64]bool) []tlog.Finding {
+func (res *ReconcileResult) setAside(f []tlog.Finding, undecided map[uint64]uint64) []tlog.Finding {
 	return slices.DeleteFunc(f, func(f tlog.Finding) bool {
-		if !undecided[f.Seq] || f.Kind != tlog.FindingEntryWithoutReceipt && f.Kind != tlog.FindingBatchWithoutReceipt {
+		if _, near := undecided[f.Seq]; !near || f.Kind != tlog.FindingEntryWithoutReceipt && f.Kind != tlog.FindingBatchWithoutReceipt {
 			return false
 		}
 		res.UndecidedEntries = append(res.UndecidedEntries, f.Seq)
@@ -235,7 +253,7 @@ func Reconcile(ctx context.Context, src Source, log Log, st *config.AuditState, 
 			end.at, end.signed = max(end.at, cp.At), true
 		}
 	}
-	undecided := map[uint64]bool{} // entries near the export's end, by seq: without their receipt they are no finding
+	undecided := map[uint64]uint64{} // entries near the export's end, seq to time: without their receipt they are no finding
 	// An entry whose receipt isn't in the export: older than the window when it is from before --since, or when the
 	// export starts later and its receipt may be from before that.
 	sinceMs := uint64(max(opts.Since.UnixMilli(), 0))
@@ -332,7 +350,7 @@ func Reconcile(ctx context.Context, src Source, log Log, st *config.AuditState, 
 					res.AfterExport++
 					continue
 				case nearEnd:
-					undecided[r.Seq] = true
+					undecided[r.Seq] = t
 				}
 			}
 			calls = append(calls, c)
@@ -345,6 +363,7 @@ func Reconcile(ctx context.Context, src Source, log Log, st *config.AuditState, 
 	}
 	kept := receipts[:0]
 	stale := 0
+	waiting := uint64(math.MaxUint64) // ms: the oldest receipt still waiting for its entry, for NextSince
 	const staleMs = uint64(staleAfter / time.Millisecond)
 	for _, r := range receipts {
 		switch {
@@ -358,6 +377,7 @@ func Reconcile(ctx context.Context, src Source, log Log, st *config.AuditState, 
 		case at[string(r.Grant)]+graceMs > head:
 			res.Pending++
 			res.PendingGrants = append(res.PendingGrants, hex.EncodeToString(r.Grant))
+			waiting = min(waiting, at[string(r.Grant)])
 			if at[string(r.Grant)]+staleMs < nowMs {
 				stale++
 			}
@@ -370,7 +390,7 @@ func Reconcile(ctx context.Context, src Source, log Log, st *config.AuditState, 
 			res.ReceiptsV1++
 		}
 	}
-	reconcilePolls(&res, rs.Receipts, batches, summaries, hidden, pw)
+	waiting = min(waiting, reconcilePolls(&res, rs.Receipts, batches, summaries, hidden, pw))
 	if res.Pending > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d receipt(s) are newer than the gateway log's last checkpointed entry and were not compared: run again after the next checkpoint", res.Pending))
 	}
@@ -391,13 +411,25 @@ func Reconcile(ctx context.Context, src Source, log Log, st *config.AuditState, 
 	if len(learned) > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d execution(s) the gateway logged with outcome unknown were settled by the broker: see learned", len(learned)))
 	}
+	if end.signed {
+		start := min(waiting, end.at-min(graceMs, end.at))
+		for _, seq := range res.UndecidedEntries {
+			start = min(start, undecided[seq]-min(graceMs, undecided[seq]))
+		}
+		res.NextSince = nextSince(rs, start)
+	}
 	if res.Undecided = len(res.UndecidedEntries); res.Undecided > 0 {
 		slices.Sort(res.UndecidedEntries)
 		if end.signed {
-			res.Notes = append(res.Notes, fmt.Sprintf("%d gateway entry(ies) without a receipt are from the last %s before the export was taken and were not compared: their receipts may be newer than the export. Export the receipts again and compare them", res.Undecided, grace))
+			res.Notes = append(res.Notes, fmt.Sprintf("%d gateway entry(ies) without a receipt are from the last %s before the export was taken and were not compared: their receipts may be newer than the export. Compare a new export that starts no later than %s", res.Undecided, grace, res.NextSince))
 		} else {
 			res.Notes = append(res.Notes, fmt.Sprintf("the export holds no receipts and does not say when it was taken: %d gateway entry(ies) that need one were not compared. Export the receipts again without --from; if the export stays empty, the broker has lost its receipt log", res.Undecided))
 		}
+	}
+	if slices.ContainsFunc(res.Findings, func(f tlog.Finding) bool {
+		return f.Kind == tlog.FindingEntryWithoutReceipt || f.Kind == tlog.FindingBatchWithoutReceipt
+	}) {
+		res.Notes = append(res.Notes, "an entry without a receipt from shortly before the export was taken may be no loss: an older broker dates a long export late, after reading it. Update the broker, or compare a newer export that reaches back before the entry, or use a --grace longer than the export took. If such an export still lacks the receipt, it is a real loss")
 	}
 	switch {
 	case len(res.Findings) > 0:
