@@ -35,6 +35,9 @@ var cases = []struct {
 	{"the host restarts", hostRestarts},
 	{"the host restarts during a hand-over", hostRestartsDuringHandOver},
 	{"the gateway restarts", gatewayRestarts},
+	{"a restored gateway has the same number", restoredWithSameNumber},
+	{"a restored gateway is behind", restoredBehind},
+	{"a session starts once", sessionStartsOnce},
 	{"a second connection of the host", secondConnection},
 	{"the host confirms what isn't so", forgedAnswers},
 	{"events are stored once", eventsStoredOnce},
@@ -124,15 +127,20 @@ func oneNumberTwoContents(w *world) {
 	s := w.open("p")
 	other := proto.CloneOf(w.link.toHost.last(w, wanted(s)))
 	other.GetWant().GetRunning().SessionId = "other"
+	tok := w.token(s)
+	w.link.toGateway.stop()
 	w.link.toHost.forge(w, other)
+	w.until("the browser stops before the gateway knows", func() bool { return w.host.Running("p") == "" })
+	if w.host.Accepts("p", tok) {
+		w.Error("the token still works")
+	}
 	conflict := w.link.toGateway.last(w, func(f *v1.HostFrame) bool { return f.GetReached().GetFailure() != 0 })
 	if got := conflict.GetReached().GetFailure(); got != v1.Failure_FAILURE_CONFLICT {
 		w.Errorf("answered %v", got)
 	}
-	if got := w.host.Running("p"); got == "other" {
-		w.Error("the second content was carried out")
-	}
+	w.link.toGateway.free()
 	w.state(s, Ended)
+	w.open("p")
 }
 
 func handOverCrossesEnd(w *world) {
@@ -310,15 +318,88 @@ func hostRestartsDuringHandOver(w *world) {
 	w.host.Restart()
 	w.link.restore()
 	w.state(s, Ended)
+	w.gone(s, 5)
+}
+
+// gone checks that the host starts no browser for a session, wanted this far above the last number of the gateway.
+func (w *world) gone(session string, above uint64) {
+	w.Helper()
 	want := proto.CloneOf(w.link.toHost.last(w, wanted("")))
-	want.GetWant().Number += 5
-	want.GetWant().State = &v1.Want_Running{Running: forAgent(s)}
+	want.GetWant().Number += above
+	want.GetWant().State = &v1.Want_Running{Running: forAgent(session)}
 	w.link.toHost.forge(w, want)
 	// The first answer: one that starts a browser is refused its lease and says "gone" a moment later.
 	got := w.link.toGateway.all(w, func(f *v1.HostFrame) bool { return f.GetReached().GetNumber() == want.GetWant().GetNumber() })[0]
 	if got.GetReached().GetFailure() != v1.Failure_FAILURE_GONE || w.host.Running("p") != "" {
-		w.Errorf("a session went on after a crash: %v", got)
+		w.Errorf("%s started again: %v", session, got)
 	}
+}
+
+// Not only the last session is remembered, and a crash changes nothing about that.
+func sessionStartsOnce(w *world) {
+	var had []string
+	for range 3 {
+		s := w.open("p")
+		w.gw.End(s)
+		w.state(s, Ended)
+		had = append(had, s)
+	}
+	w.link.drop()
+	w.host.Restart()
+	w.link.restore()
+	w.heard()
+	for i, s := range had {
+		w.gone(s, uint64(5+i))
+	}
+}
+
+// The gateway comes back from a backup and, before the host connects, gets to the number the host has, with something
+// else: another person in control of "p", another session for "q". Nobody may go on in either.
+func restoredWithSameNumber(w *world) {
+	a := w.open("p")
+	restore := w.gw.Backup()
+	w.gw.TakeOver(a, "before")
+	w.state(a, Person)
+	w.open("q")
+	w.link.drop()
+	restore()
+	w.gw.TakeOver(a, "after")
+	b := w.gw.Open("q")
+	w.link.restore()
+	w.state(a, Ended)
+	w.state(b, Ended)
+	if p, q := w.host.Running("p"), w.host.Running("q"); p != "" || q != "" {
+		w.Errorf("%q and %q run", p, q)
+	}
+	w.open("p")
+	w.open("q")
+}
+
+// The gateway comes back from a backup and the host is further than it. What the backup has of sessions is over, also of
+// the one that waits, and the browser may still have a lease from after the backup.
+func restoredBehind(w *world) {
+	a := w.open("p")
+	b := w.gw.Open("p")
+	restore := w.gw.Backup()
+	w.advance(renewEvery)
+	w.gw.TakeOver(a, "viewer")
+	w.state(a, Person)
+	w.leased("p")
+	w.link.drop()
+	restore()
+	w.link.toHost.stop()
+	w.link.restore()
+	w.state(b, Ended)
+	w.advance(Lease - 10*time.Second) // past the lease in the backup
+	if got := w.gw.State(a); got != Ending || w.host.Running("p") != a {
+		w.Errorf("%s while %q runs", got, w.host.Running("p"))
+	}
+	w.link.toHost.free()
+	w.state(a, Ended)
+	if got := w.host.Running("p"); got != "" {
+		w.Errorf("%q runs", got)
+	}
+	w.open("p")
 }
 
 func gatewayRestarts(w *world) {

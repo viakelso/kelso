@@ -36,7 +36,7 @@ type Failure int32
 
 const (
 	Failure_FAILURE_UNSPECIFIED Failure = 0
-	Failure_FAILURE_CONFLICT    Failure = 1 // the same number came with another content; the first one stands
+	Failure_FAILURE_CONFLICT    Failure = 1 // the same number came with another content; no browser runs now
 	Failure_FAILURE_GONE        Failure = 2 // the session's browser is gone and doesn't come back
 	Failure_FAILURE_NO_SLOT     Failure = 3 // as many browsers run as the host allows
 	Failure_FAILURE_START       Failure = 4 // the browser doesn't start
@@ -434,14 +434,14 @@ func (*GatewayFrame_EndView) isGatewayFrame_Frame() {}
 
 func (*GatewayFrame_EventsStored) isGatewayFrame_Frame() {}
 
-// Want is the wanted state of one profile. The gateway sends it when it changes and, for every profile whose number
-// the host hasn't reached, after a Hello.
+// Want is the wanted state of one profile. The gateway sends it when it changes and, for every profile, after a Hello:
+// also where the host has the same number, because after a restore from a backup that number can stand for something else.
 type Want struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	ProfileId string                 `protobuf:"bytes,1,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
-	// Rises with every change of session or control, and never falls. The host keeps the highest one it has seen on disk.
-	// It ignores a lower one, answers the same one again with the same result, and refuses the same one with another
-	// content (FAILURE_CONFLICT). What was given out for a number ends when it rises: the agent's token, its connection
+	// Rises with every change of the content, and never falls. The host keeps the highest one it has seen on disk, with
+	// its content. It ignores a lower one and answers the same one again with the same result. The same one with another
+	// content it refuses (FAILURE_CONFLICT) and stops the profile's browser at once. What was given out for a number ends when it rises: the agent's token, its connection
 	// and its file transfers. Answers to renewals for an earlier number no longer count. The deadline they had set stays
 	// until the first answer for the new one.
 	Number uint64 `protobuf:"varint,2,opt,name=number,proto3" json:"number,omitempty"`
@@ -577,7 +577,9 @@ func (*Stopped) Descriptor() ([]byte, []int) {
 }
 
 // Running: a browser runs for this session and no other. The host stops the browser of another session first. It
-// starts one only for a session it hasn't had before: after a crash nothing continues (FAILURE_GONE).
+// starts one only once for a session, ever: it keeps the id of every session it has started a browser for on disk, not
+// only the last one, and answers FAILURE_GONE. So nothing continues after a crash, and a gateway restored from a backup
+// can't bring back a session that ended since.
 type Running struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
@@ -1792,6 +1794,10 @@ func (x *ViewerGone) GetViewerId() string {
 	return ""
 }
 
+// Hello says what the host has. Where its number is higher than the gateway's, the gateway was restored from a backup and
+// has lost what happened since. It then ends the profile's session and those that wait for it, because their approvals may
+// be used up, and goes on with Stopped above the host's number. For the lease it may have given since, it waits 2 minutes
+// or for the host's word.
 type Hello struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Semver of kelso-browserd.

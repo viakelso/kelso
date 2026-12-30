@@ -217,20 +217,26 @@ session. It sends the **wanted state** of a profile, with a number that only eve
 
 The host brings the profile there and answers with the number it has reached.
 
-- **The number goes up with every change of control or session.** The gateway keeps it with the profile, the host too.
+- **The number goes up with every change of what is wanted.** The gateway keeps it with the profile, the host too, both
+  together with the content.
 - The host ignores a lower number and answers the same number again with the same result. So a delayed answer or
   retry can't bring back an earlier holder or an ended session.
-- The same number with another content is refused, and the gateway then ends the session.
+- The same number with another content is refused. The host stops the profile's browser at once, and the gateway ends the
+  session. It must not happen, except after a restore from a backup.
 - **Everything given out belongs to one number:** the agent's token, CDP connection and file transfers. When the
   number rises, they end. Nothing is carried over a hand-over. An answer to a renewal counts only for the number it was
   asked for. The deadline already set stays until the first answer for the new number, so that a hand-over doesn't cut
   the page's connections.
-- **A session's browser starts once.** The host remembers on disk which session it last started one for and refuses to
-  start another for the same session. Otherwise a hand-over that was on its way during a crash would start the session
-  anew. The gateway ends a session that had a browser when the host's `Hello` no longer names it.
+- **A session's browser starts once, ever.** The host remembers on disk every session it has started one for, not only
+  the last one, and refuses to start another for any of them. Otherwise a hand-over that was on its way during a crash
+  would start the session anew, or a gateway restored from a backup one that ended since. The gateway ends a session that had a browser when the host's `Hello` no longer names it.
 - If the session changes, the host stops the old browser and confirms that before it starts the new one.
-- What to send is the gateway's row for the profile. It is sent until confirmed, and again when the host reconnects, so
-  a lost message costs time and nothing else.
+- What to send is the gateway's row for the profile. It is sent until confirmed, and again every time the host connects,
+  so a lost message costs time and nothing else. That the host names the same number proves nothing about the content.
+- **A gateway restored from a backup** has forgotten numbers, sessions and leases. If the host's number is higher than its
+  own, it ends the profile's session and those that wait for it, because their approvals may be used up, and goes on above
+  the host's number. If both have the same number for different things, the host refuses as above. In both cases the
+  gateway counts on a lease of 2 minutes that it doesn't remember. Agents open anew.
 
 | Direction | Message | Content |
 |---|---|---|

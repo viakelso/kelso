@@ -27,7 +27,8 @@ type FakeHost struct {
 
 	// On disk.
 	profiles map[string]*hostProfile
-	events   []*v1.Event // not stored by the gateway yet
+	started  map[string]bool // every session a browser was started for
+	events   []*v1.Event     // not stored by the gateway yet
 	sequence uint64
 
 	// Lost in a crash.
@@ -36,12 +37,13 @@ type FakeHost struct {
 	tokens   map[string]string // by profile
 	asked    map[uint64]question
 	question uint64
+
+	wrong string // the rule it breaks, in TestWrongFakes
 }
 
 type hostProfile struct {
 	want    *v1.Want
 	failure v1.Failure // how it went
-	session string     // the last one a browser was started for
 }
 
 type lease struct {
@@ -57,7 +59,11 @@ type question struct {
 
 // NewFakeHost starts a host that keeps connecting to url until the test ends.
 func NewFakeHost(t *testing.T, c *clock.Fake, url string, client *http.Client) *FakeHost {
-	h := &FakeHost{clock: c, profiles: map[string]*hostProfile{}}
+	return newFakeHost(t, c, url, client, "")
+}
+
+func newFakeHost(t *testing.T, c *clock.Fake, url string, client *http.Client, wrong string) *FakeHost {
+	h := &FakeHost{clock: c, wrong: wrong, profiles: map[string]*hostProfile{}, started: map[string]bool{}}
 	h.forget()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -185,11 +191,13 @@ func (h *FakeHost) want(w *v1.Want) {
 	case w.GetNumber() < have:
 		return
 	case w.GetNumber() == have:
-		failure := p.failure
 		if !proto.Equal(w, p.want) {
-			failure = v1.Failure_FAILURE_CONFLICT
+			p.failure = v1.Failure_FAILURE_CONFLICT
+			if h.wrong != runsOnAfterConflict {
+				h.stop(id)
+			}
 		}
-		h.reached(id, w.GetNumber(), failure)
+		h.reached(id, w.GetNumber(), p.failure)
 		return
 	}
 	p.want, p.failure = w, 0
@@ -199,11 +207,14 @@ func (h *FakeHost) want(w *v1.Want) {
 		h.stop(id)
 	}
 	if run != nil && h.browsers[id] == nil {
-		if p.session == run.GetSessionId() {
+		if s := run.GetSessionId(); h.started[s] {
 			p.failure = v1.Failure_FAILURE_GONE
 		} else {
-			p.session = run.GetSessionId()
-			h.browsers[id] = &lease{profile: id, session: p.session}
+			if h.wrong == knowsOnlyLastSession {
+				clear(h.started)
+			}
+			h.started[s] = true
+			h.browsers[id] = &lease{profile: id, session: s}
 		}
 	}
 	h.reached(id, w.GetNumber(), p.failure)

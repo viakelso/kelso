@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -35,6 +36,9 @@ type FakeGateway struct {
 	// Lost in a restart.
 	pending  map[uint64]*pending
 	question uint64
+
+	opened int    // for ids that are never used twice, also after a restore
+	wrong  string // the rule it breaks, in TestWrongFakes
 }
 
 type hostConn struct {
@@ -144,9 +148,16 @@ func (g *FakeGateway) hello(h *v1.Hello) {
 	for id, p := range g.profiles {
 		have := on[id]
 		switch s := p.current; {
+		case have.GetNumber() > p.want.GetNumber() && g.wrong != staysBehind:
+			// Restored from a backup. The approvals of those that wait may be used up.
+			for _, s := range p.queue {
+				s.state = Ended
+			}
+			p.queue = nil
+			g.stop(p, have.GetNumber())
 		case s != nil && s.started && have.GetSessionId() != s.id:
 			g.finish(p) // it had a browser and has none now
-		case have.GetNumber() == p.want.GetNumber():
+		case have.GetNumber() == p.want.GetNumber() && g.wrong == trustsEqualNumber:
 			g.reached(p, 0)
 		default:
 			g.say(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Want{Want: p.want}})
@@ -234,11 +245,11 @@ func forAgent(session string) *v1.Running {
 func (g *FakeGateway) reached(p *gatewayProfile, failure v1.Failure) {
 	run := p.want.GetRunning()
 	switch {
+	case failure == v1.Failure_FAILURE_CONFLICT:
+		g.stop(p, p.want.GetNumber()) // two contents for one number: whatever ran, nothing goes on
 	case p.current == nil:
 	case run == nil && failure == 0:
 		g.finish(p)
-	case failure == v1.Failure_FAILURE_CONFLICT:
-		g.end(p.current) // two contents for one number: stop, whichever runs
 	case failure != 0:
 		g.finish(p)
 	case run.GetAgent() != nil:
@@ -246,6 +257,17 @@ func (g *FakeGateway) reached(p *gatewayProfile, failure v1.Failure) {
 	default:
 		p.current.started, p.current.state = true, Person
 	}
+}
+
+// stop is for a host that has something else than the gateway knows of. It ends the current session with a state above
+// the host's number. The host may have a lease that the gateway doesn't remember.
+func (g *FakeGateway) stop(p *gatewayProfile, above uint64) {
+	if p.current != nil {
+		p.current.state = Ending
+		p.leaseEnd = g.clock.Now().Add(Lease)
+	}
+	p.want = &v1.Want{ProfileId: p.want.GetProfileId(), Number: above}
+	g.change(p, nil)
 }
 
 // end asks for the browser to be stopped. The session has ended when that is certain.
@@ -292,7 +314,8 @@ func (g *FakeGateway) Tick() {
 func (g *FakeGateway) Open(profile string) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	s := &session{id: fmt.Sprintf("session-%d", len(g.sessions)+1), profile: profile, state: Waiting}
+	g.opened++
+	s := &session{id: fmt.Sprintf("session-%d", g.opened), profile: profile, state: Waiting}
 	g.sessions[s.id] = s
 	p := g.profiles[profile]
 	p.queue = append(p.queue, s)
@@ -404,4 +427,33 @@ func (g *FakeGateway) Restart() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.disconnect()
+}
+
+// Backup implements Gateway.
+func (g *FakeGateway) Backup() (restore func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	sessions := map[string]*session{}
+	for id, s := range g.sessions {
+		c := *s
+		sessions[id] = &c
+	}
+	profiles := map[string]*gatewayProfile{}
+	for id, p := range g.profiles {
+		c := &gatewayProfile{want: p.want, leaseEnd: p.leaseEnd}
+		if p.current != nil {
+			c.current = sessions[p.current.id]
+		}
+		for _, s := range p.queue {
+			c.queue = append(c.queue, sessions[s.id])
+		}
+		profiles[id] = c
+	}
+	viewers, stored := maps.Clone(g.viewers), slices.Clone(g.stored)
+	return func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.disconnect()
+		g.profiles, g.sessions, g.viewers, g.stored = profiles, sessions, viewers, stored
+	}
 }

@@ -52,6 +52,8 @@ type Gateway interface {
 	Stored() []uint64
 	// Restart loses everything that isn't in the database.
 	Restart()
+	// Backup copies the database. The function it returns puts the copy in place of what is there then, and restarts.
+	Backup() (restore func())
 	// Tick is called after the clock has moved.
 	Tick()
 }
@@ -86,6 +88,14 @@ var Fakes = Sides{
 	},
 }
 
+// Rules that a fake can break, for TestWrongFakes.
+const (
+	trustsEqualNumber    = "gateway trusts an equal number"
+	staysBehind          = "gateway stays behind the host"
+	runsOnAfterConflict  = "host runs on after a conflict"
+	knowsOnlyLastSession = "host knows only the last session"
+)
+
 // Run plays every case. Replace one side of Fakes by the real one.
 func Run(t *testing.T, s Sides) {
 	for _, c := range cases {
@@ -114,10 +124,13 @@ func (w *world) advance(d time.Duration) {
 	w.host.Tick()
 }
 
+// patience is how long a case waits for something that has to happen.
+var patience = 15 * time.Second
+
 // until waits for something that has to happen.
 func (w *world) until(what string, ok func() bool) {
 	w.Helper()
-	for end := time.Now().Add(15 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(patience); !ok(); time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
 			w.Fatalf("never happened: %s", what)
 		}
