@@ -36,6 +36,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/routes"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/sas"
@@ -46,6 +47,7 @@ type world struct {
 	ctx   context.Context
 	db    *testkit.DB
 	st    *store.Store
+	idn   *store.Identity
 	wsp   core.WorkspaceID
 	owner core.PrincipalID
 	hub   *tunnelhub.Hub
@@ -77,14 +79,19 @@ func newWorldBodies(t *testing.T, limits reqbody.Limits, opts ...func(*tunnelhub
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
+	idn, err := store.OpenIdentity(ctx, db.IdentityDSN, db.IdentitySchema, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(idn.Close)
 	km := keys.New(st, fakes.NewKeyWrapper())
 	res, err := st.Bootstrap(ctx, store.BootstrapParams{WorkspaceName: "Test", OwnerHandle: "owner", Provision: km.Provision})
 	if err != nil {
 		t.Fatal(err)
 	}
 	gid := sha256.Sum256([]byte("gateway identity"))
-	w := &world{t: t, ctx: ctx, db: db, st: st, wsp: res.WorkspaceID, owner: core.PrincipalID(res.OwnerID), gid: gid[:], km: km}
-	cfg := tunnelhub.Config{Workspace: w.wsp, Tx: st.WithWorkspace, Data: km, Grant: km, GID: w.gid,
+	w := &world{t: t, ctx: ctx, db: db, st: st, wsp: res.WorkspaceID, owner: core.PrincipalID(res.OwnerID), gid: gid[:], km: km, idn: idn}
+	cfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: idn, Data: km, Grant: km, GID: w.gid,
 		OAuthCallback: testOAuthCallback}
 	for _, o := range opts {
 		o(&cfg)
@@ -93,14 +100,9 @@ func newWorldBodies(t *testing.T, limits reqbody.Limits, opts ...func(*tunnelhub
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.group = ids.New(ids.PrefixBrokerGroup)
-	w.q(func(q *store.Queries) error {
-		_, err := q.BrokerGroupInsert(w.ctx, store.BrokerGroupInsertParams{WorkspaceID: string(w.wsp), ID: w.group, Name: "default",
-			Labels: json.RawMessage(`{}`), RequiredAssurance: "none", Now: time.Now()})
-		return err
-	})
+	w.addGroup()
 
-	ca, err := w.hub.CA(ctx)
+	ca, err := w.hub.CA(ctx, w.wsp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,11 +116,33 @@ func newWorldBodies(t *testing.T, limits reqbody.Limits, opts ...func(*tunnelhub
 	w.srv.EnableHTTP2 = true
 	pool := x509.NewCertPool()
 	pool.AddCert(ca)
-	w.srv.TLS = &tls.Config{ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: pool, MinVersion: tls.VersionTLS13}
+	w.srv.TLS = &tls.Config{ClientAuth: tls.RequestClientCert, ClientCAs: pool, VerifyConnection: w.hub.VerifyClient,
+		MinVersion: tls.VersionTLS13}
 	w.srv.StartTLS()
 	t.Cleanup(w.srv.Close)
 	t.Cleanup(w.srv.CloseClientConnections) // runs first: open tunnel streams don't hold Close
 	return w
+}
+
+// addGroup gives the workspace its default broker group.
+func (w *world) addGroup() {
+	w.t.Helper()
+	w.group = ids.New(ids.PrefixBrokerGroup)
+	w.q(func(q *store.Queries) error {
+		_, err := q.BrokerGroupInsert(w.ctx, store.BrokerGroupInsertParams{WorkspaceID: string(w.wsp), ID: w.group, Name: "default",
+			Labels: json.RawMessage(`{}`), RequiredAssurance: "none", Now: time.Now()})
+		return err
+	})
+}
+
+// second is another workspace on the same hub and server, whose broker CA doesn't exist yet.
+func (w *world) second() *world {
+	w.t.Helper()
+	ws := storetest.NewWorkspace(w.t, w.db, w.st, "second", w.km.Provision)
+	o := *w
+	o.wsp, o.owner = ws.ID, core.PrincipalID(ws.Owner)
+	o.addGroup()
+	return &o
 }
 
 // q runs fn in the workspace's scope; the fixtures go through the store's queries like the code under test.
@@ -162,11 +186,16 @@ func (b *fakeBroker) registerRequest(t *testing.T, token string) *brokerv1.Regis
 		Csr: b.csr(t), Version: "1.0.0", SealingPubSig: ed25519.Sign(b.idKey, sas.SealingKeyMessage(sp))}
 }
 
+// present makes the client send its certificate as a broker does: whatever CAs the server names.
+func present(cfg *tls.Config, cert *tls.Certificate) {
+	cfg.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return cert, nil }
+}
+
 func (w *world) client(cert *tls.Certificate) brokerv1connect.TunnelClient {
 	tr := w.srv.Client().Transport.(*http.Transport).Clone()
 	tr.ForceAttemptHTTP2 = true
 	if cert != nil {
-		tr.TLSClientConfig.Certificates = []tls.Certificate{*cert}
+		present(tr.TLSClientConfig, cert)
 	}
 	return brokerv1connect.NewTunnelClient(&http.Client{Transport: tr}, w.srv.URL, connect.WithGRPC())
 }
@@ -179,7 +208,7 @@ func (b *fakeBroker) tlsCert() *tls.Certificate {
 // join registers b with a new token, approving it when the group doesn't auto-approve.
 func (w *world) join(b *fakeBroker) {
 	w.t.Helper()
-	jt, err := w.hub.NewJoinToken(w.ctx, "default", w.owner, time.Hour)
+	jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -204,7 +233,7 @@ func (w *world) join(b *fakeBroker) {
 func TestRegisterBindsTheTokenAndIssuesACertificate(t *testing.T) {
 	w := newWorld(t)
 	b := newBroker(t)
-	jt, err := w.hub.NewJoinToken(w.ctx, "default", w.owner, time.Hour)
+	jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +278,7 @@ func TestRegisterBindsTheTokenAndIssuesACertificate(t *testing.T) {
 	if err != nil || leaf.Subject.CommonName != string(b.id) {
 		t.Fatalf("certificate %v", err)
 	}
-	ca, _ := w.hub.CA(w.ctx)
+	ca, _ := w.hub.CA(w.ctx, w.wsp)
 	pool := x509.NewCertPool()
 	pool.AddCert(ca)
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
@@ -267,14 +296,14 @@ func TestRegisterTellsARevokedIdentity(t *testing.T) {
 	w := newWorld(t)
 	b := newBroker(t)
 	c := w.client(nil)
-	first, err := w.hub.NewJoinToken(w.ctx, "default", w.owner, time.Hour)
+	first, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Register(w.ctx, connect.NewRequest(b.registerRequest(t, first.Token))); err != nil {
 		t.Fatal(err)
 	}
-	second, err := w.hub.NewJoinToken(w.ctx, "default", w.owner, time.Hour)
+	second, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +358,7 @@ func (w *world) sessionWith(b *fakeBroker, watchProtocol uint32) *connect.BidiSt
 		w.t.Fatalf("welcome %v %v", f, err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	for len(w.hub.Connected()) == 0 && time.Now().Before(deadline) {
+	for len(w.hub.Connected(w.wsp)) == 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	return s
@@ -486,7 +515,7 @@ func TestSessionOutlivesTheBodyTimeout(t *testing.T) {
 		t.Fatalf("the session ended: %v", err)
 	case <-time.After(timeout / 4):
 	}
-	if !slices.Contains(w.hub.Connected(), b.id) {
+	if !slices.Contains(w.hub.Connected(w.wsp), b.id) {
 		t.Fatal("the broker isn't connected")
 	}
 }

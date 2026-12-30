@@ -168,7 +168,7 @@ func newWorld(t *testing.T) *world {
 	}
 	// The real tunnel hub, with no broker connected: an internal op's statement names no broker.
 	gid := make([]byte, 32)
-	hub, err := tunnelhub.New(tunnelhub.Config{Workspace: w.wsp, Tx: st.WithWorkspace, Data: km, Grant: km, GID: gid, Clock: clock})
+	hub, err := tunnelhub.New(tunnelhub.Config{Tx: st.WithWorkspace, Locators: idn, Data: km, Grant: km, GID: gid, Clock: clock})
 	if err != nil {
 		t.Fatal(err)
 	}

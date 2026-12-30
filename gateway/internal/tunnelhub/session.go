@@ -2,6 +2,7 @@ package tunnelhub
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"slices"
 	"strings"
@@ -25,6 +26,7 @@ type session struct {
 	wsp   core.WorkspaceID
 	brk   core.BrokerID
 	group string
+	ca    *x509.Certificate // the broker CA that verified the chain the session was opened with
 	hello *brokerv1.Hello
 	// manifests are the connector manifest versions the broker announced in its Hello (id → version).
 	manifests map[string]string
@@ -58,17 +60,19 @@ type pending struct {
 	held   uint64               // the body size counted in session.assembling until the body is done
 }
 
-func newSession(h *Hub, wsp core.WorkspaceID, brk core.BrokerID, group string, hello *brokerv1.Hello) *session {
+func newSession(h *Hub, p peer, group string, hello *brokerv1.Hello) *session {
 	manifests := map[string]string{}
 	for _, m := range manifestRefs(hello.GetManifests()) {
 		if m.ID != "" {
 			manifests[m.ID] = m.Version
 		}
 	}
-	return &session{h: h, wsp: wsp, brk: brk, group: group, hello: hello, manifests: manifests,
+	return &session{h: h, wsp: p.wsp, brk: p.brk, ca: p.ca, group: group, hello: hello, manifests: manifests,
 		send: make(chan *brokerv1.GatewayFrame, sendBuffer), done: make(chan struct{}),
 		execs: map[string]*pending{}, changes: map[string]chan *brokerv1.ChangeOutcome{}}
 }
+
+func (s *session) key() sessionKey { return sessionKey{s.wsp, s.brk} }
 
 func (s *session) close() { s.once.Do(func() { close(s.done) }) }
 

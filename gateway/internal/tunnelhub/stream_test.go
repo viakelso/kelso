@@ -27,7 +27,7 @@ type streamPeer struct {
 
 func newStreamPeer(t *testing.T, hello *brokerv1.Hello) *streamPeer {
 	t.Helper()
-	s := newSession(nil, "wsp_01", "brk_aaaa", "grp", hello)
+	s := newSession(nil, peer{wsp: "wsp_01", brk: "brk_aaaa"}, "grp", hello)
 	t.Cleanup(s.close)
 	return &streamPeer{t: t, s: s}
 }
@@ -333,9 +333,9 @@ func TestStreamHeadTimeout(t *testing.T) {
 }
 
 func TestExecuteStreamRefusesOldBroker(t *testing.T) {
-	h := &Hub{cfg: Config{Workspace: "wsp_01"}, sessions: map[core.BrokerID]*session{}}
-	s := newSession(h, "wsp_01", "brk_aaaa", "grp", &brokerv1.Hello{FileProtocol: 0})
-	h.sessions["brk_aaaa"] = s
+	h := &Hub{sessions: map[sessionKey]*session{}}
+	s := newSession(h, peer{wsp: "wsp_01", brk: "brk_aaaa"}, "grp", &brokerv1.Hello{FileProtocol: 0})
+	h.sessions[s.key()] = s
 	_, err := h.ExecuteStream(context.Background(), core.ExecRequest{Workspace: "wsp_01", Broker: "brk_aaaa",
 		Exec: &brokerv1.ExecRequest{ExecId: "c.f1", Grant: signedGrant(t, grant.XferBody)}})
 	if kelso.CodeOf(err) != problem.BrokerUpgradeNeeded {

@@ -3,7 +3,6 @@ package tunnelhub_test
 import (
 	"context"
 	"crypto/rand"
-	"crypto/tls"
 	"crypto/x509"
 	"io"
 	"net/http"
@@ -58,7 +57,7 @@ func eventually(t *testing.T, d time.Duration, ok func() bool) {
 // gone waits until no broker is connected.
 func (w *world) gone() {
 	w.t.Helper()
-	eventually(w.t, 10*time.Second, func() bool { return len(w.hub.Connected()) == 0 })
+	eventually(w.t, 10*time.Second, func() bool { return len(w.hub.Connected(w.wsp)) == 0 })
 }
 
 // hello opens a Connect stream as b with a receive window of 1 MiB, and sends its Hello without waiting for the
@@ -68,7 +67,7 @@ func (w *world) hello(b *fakeBroker) stream {
 	tr := w.srv.Client().Transport.(*http.Transport).Clone()
 	tr.ForceAttemptHTTP2 = true
 	tr.HTTP2 = &http.HTTP2Config{MaxReceiveBufferPerStream: 1 << 20}
-	tr.TLSClientConfig.Certificates = []tls.Certificate{*b.tlsCert()}
+	present(tr.TLSClientConfig, b.tlsCert())
 	s := brokerv1connect.NewTunnelClient(&http.Client{Transport: tr}, w.srv.URL, connect.WithGRPC()).Connect(w.ctx)
 	w.t.Cleanup(func() { _ = s.CloseRequest(); _ = s.CloseResponse() })
 	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
@@ -100,10 +99,10 @@ func TestChangeDuringTheHandshakeEndsTheSession(t *testing.T) {
 			w.join(b)
 			var once sync.Once
 			// The approver set is read for the Welcome: after the status check, before the session is registered.
-			w.hub.SetApprovers(func(context.Context) (brokerlocal.ApproverSet, error) {
+			w.hub.SetApprovers(func(context.Context, core.WorkspaceID) (brokerlocal.ApproverSet, error) {
 				once.Do(func() {
 					w.q(func(q *store.Queries) error { return change(w, q, b) })
-					w.hub.Disconnect(b.id)
+					w.hub.Disconnect(w.wsp, b.id)
 				})
 				return brokerlocal.ApproverSet{}, nil
 			})
@@ -126,7 +125,7 @@ func TestBrokerThatStopsReadingLosesTheSession(t *testing.T) {
 	if _, err := s.Receive(); err != nil { // the Welcome; nothing after it
 		t.Fatal(err)
 	}
-	eventually(t, 10*time.Second, func() bool { return len(w.hub.Connected()) == 1 })
+	eventually(t, 10*time.Second, func() bool { return len(w.hub.Connected(w.wsp)) == 1 })
 	body := make([]byte, tunnelwire.DefaultMaxRequest)
 	_, _ = rand.Read(body) // frames are compressed: random bytes fill the window
 	ctx, cancel := context.WithTimeout(w.ctx, 20*time.Second)
@@ -194,7 +193,7 @@ func TestSessionEndsWithTheCertificate(t *testing.T) {
 				t.Fatal(err)
 			}
 			time.Sleep(left + time.Second)
-			if len(w.hub.Connected()) != 1 {
+			if len(w.hub.Connected(w.wsp)) != 1 {
 				t.Fatal("the session of a broker that renewed its certificate ended")
 			}
 			continue
@@ -222,7 +221,7 @@ func TestCancelledUploadsReleaseTheWindow(t *testing.T) {
 	if _, err := s.Receive(); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, 5*time.Second, func() bool { return len(w.hub.Connected()) == 1 })
+	eventually(t, 5*time.Second, func() bool { return len(w.hub.Connected(w.wsp)) == 1 })
 	announce := func(id string) *brokerv1.BrokerFrame {
 		return &brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Result{Result: &brokerv1.ExecResult{ExecId: id,
 			Status: brokerv1.ExecResult_OK, Http: &brokerv1.HttpResponse{Status: 200, BodySize: maxr}}}}

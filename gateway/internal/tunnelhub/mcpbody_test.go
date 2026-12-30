@@ -98,7 +98,7 @@ func TestLargeMCPAnswersFollowInChunks(t *testing.T) {
 	if sm.err != nil || !bytes.Equal(sm.res.Result.GetMcp().GetResult(), small) {
 		t.Fatalf("small: %v %v", sm.res.Result, sm.err)
 	}
-	if len(w.hub.Connected()) != 1 {
+	if len(w.hub.Connected(w.wsp)) != 1 {
 		t.Fatal("the session ended")
 	}
 }

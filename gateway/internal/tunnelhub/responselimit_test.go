@@ -22,7 +22,7 @@ func TestResponseSizeIsOneSetting(t *testing.T) {
 		t.Fatalf("default %d", w.hub.MaxResponse())
 	}
 	for _, n := range []uint64{tunnelwire.MinMaxResponse - 1, tunnelwire.MaxMaxResponse + 1} {
-		cfg := tunnelhub.Config{Workspace: w.wsp, Tx: w.st.WithWorkspace, Data: w.km, Grant: w.km, GID: w.gid, MaxResponse: n}
+		cfg := tunnelhub.Config{Tx: w.st.WithWorkspace, Locators: w.idn, Data: w.km, Grant: w.km, GID: w.gid, MaxResponse: n}
 		if _, err := tunnelhub.New(cfg); err == nil {
 			t.Fatalf("MaxResponse %d accepted", n)
 		}
@@ -41,7 +41,7 @@ func TestRequestSizesAreTheGateways(t *testing.T) {
 		func(c *tunnelhub.Config) { c.MaxHeaders = tunnelwire.MinMaxHeaders - 1 },
 		func(c *tunnelhub.Config) { c.MaxHeaders = tunnelwire.MaxMaxHeaders + 1 },
 	} {
-		cfg := tunnelhub.Config{Workspace: w.wsp, Tx: w.st.WithWorkspace, Data: w.km, Grant: w.km, GID: w.gid}
+		cfg := tunnelhub.Config{Tx: w.st.WithWorkspace, Locators: w.idn, Data: w.km, Grant: w.km, GID: w.gid}
 		set(&cfg)
 		if _, err := tunnelhub.New(cfg); err == nil {
 			t.Fatalf("%d %d accepted", cfg.MaxRequest, cfg.MaxHeaders)
@@ -180,7 +180,7 @@ func TestResponseBodiesKeepToTheWindow(t *testing.T) {
 	send(bc[3:]...)
 	whole("b", bb, full)
 	whole("d", d, full)
-	if len(w.hub.Connected()) != 1 {
+	if len(w.hub.Connected(w.wsp)) != 1 {
 		t.Fatal("the session ended")
 	}
 }

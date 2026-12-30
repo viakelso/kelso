@@ -456,16 +456,31 @@ An instance with one workspace and one provider shows "Sign in with <provider>" 
   PAT authenticator, the join and invite routes read the locator, then verify the secret inside `WithWorkspace` of
   that workspace only. A device authorization started without a workspace (`kelso login` with no `--workspace`) is
   held on the identity side until the approval page names the workspace, and its family is created there. Enrol
-  codes and invites have locators today; the others follow with several workspaces.
+  codes, invites and join tokens have locators today; the others follow with several workspaces. A broker CA has one
+  too, by its key id: it is how the tunnel finds the CA of a client certificate.
 - The **API paths don't change.** Putting the workspace in every path (`/v1/w/{ws}/…`) would double the OpenAPI
   document and the generated CLI and SDKs, and gain nothing for token callers, whose workspace is in the token.
 - **New routes** are listed under [API changes](#api-changes).
 
 Today the gateway takes its one workspace from its configuration. With several, the authenticator resolves the
-workspace per request, and every component takes it per call. The broker tunnel authenticates a broker under
-one workspace's CA, so a tunnel resolves its workspace from **the CA that verified the client chain**, then requires the
-broker row to exist in that workspace; a workspace named in a certificate field is never trusted on its own, and no
-CA pool may let one workspace's CA verify a certificate that names another.
+workspace per request, and every component takes it per call. The broker tunnel does so already: it authenticates a
+broker under one workspace's CA, so a tunnel resolves its workspace from **the CA that verified the client
+certificate**, then requires the broker row to exist in that workspace:
+
+- **The gateway verifies the certificate itself**, inside the TLS handshake and in a resumed session too
+  (`VerifyConnection`), and again at each request. A TLS library given a pool of every workspace's CA would accept a
+  certificate without saying whose it is, and would send the names of those CAs, which hold workspace ids, to anyone who
+  connects. The certificate's authority key id only selects the CA to verify against, and that CA is the only root. The
+  workspace is the one the CA is registered for; what a name, a header or a message says is never used for it.
+- **A CA is registered once**, as a locator with its key id, and is used only while its workspace's own record
+  (`broker_cas`) holds the same CA. A new or a removed CA counts from the next handshake or request, without a restart.
+- **A refusal doesn't say why**: an unknown CA, a removed one and a wrong signature get the same alert. A stranger's
+  certificate is bounded in size and costs at most one lookup.
+- **Removing a CA ends its open sessions within a minute**, when each session's admission is next read
+  ([06](06-broker-protocol-and-grants.md)), unless whatever removes it also disconnects them. Nothing in the product
+  removes a CA yet.
+- A client without a certificate can only join. Sessions, lookups and renewals use the pair of workspace and broker: a
+  broker id is the hash of a key, which may be registered in several workspaces.
 
 **Every route says where its workspace comes from**, so that a handler that still uses the configured workspace is never
 open to a caller of another one:
@@ -484,8 +499,8 @@ static files, one written by hand) names it where it is registered. A route or a
 start. A route becomes `any` in the change that makes its handler use the caller's workspace, with a test of the
 refusals.
 
-Today the classes open nothing: the gateway also refuses every token of another workspace, and looks a credential up in
-its own workspace only.
+Today the classes open nothing but the tunnel, which serves the brokers of every workspace in the database. The gateway
+also refuses every token of another workspace, and looks any other credential up in its own workspace only.
 
 ### Tokens are bound to one workspace
 
@@ -666,7 +681,7 @@ Comments in the code name the slices.
 
 | Slice | State | Delivers |
 |---|---|---|
-| **W0, W1: accounts** | built | the identity schema, accounts, memberships, invitations that attach a membership to an account, leaving and the last-owner rule, passkey provenance, the credential locators' table (used for enrol codes and invites so far), `Kelso-Workspace` checked against the caller's workspace, one provider per workspace, a workspace class on every route, the setup of a workspace apart from its first owner (nothing offers it yet) |
+| **W0, W1: accounts** | built | the identity schema, accounts, memberships, invitations that attach a membership to an account, leaving and the last-owner rule, passkey provenance, the credential locators' table (used for enrol codes, invites, join tokens and broker CAs so far), `Kelso-Workspace` checked against the caller's workspace, one provider per workspace, a workspace class on every route, the setup of a workspace apart from its first owner (nothing offers it yet) |
 | **WN: the rename** | built | "tenant" became "workspace" in ids, claims, code and schema |
 | **W2a: many workspaces, runtime** | planned | the workspace resolved per request for tokens, locators for the remaining credentials, the tunnel and background work for many workspaces, `kelso-gateway workspace create`, every operation closed to other workspaces until it is converted |
 | **W2b: many workspaces, people** | planned | sign-in without a configured workspace, several session grants, the switcher and `/w/<slug>` URLs, the workspace choice in device flow and consent, the inbox across workspaces; opening an account without an invite and creating a workspace, both only when an instance setting allows it (off by default) |

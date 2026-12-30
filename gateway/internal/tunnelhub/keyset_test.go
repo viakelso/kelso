@@ -16,7 +16,7 @@ import (
 func TestKeysetChainsThroughAGrantKeyRotation(t *testing.T) {
 	w := newWorld(t)
 	ctx, now := w.ctx, time.Now()
-	doc, err := w.hub.Keyset(ctx)
+	doc, err := w.hub.Keyset(ctx, w.wsp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestKeysetChainsThroughAGrantKeyRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc, err = w.hub.Keyset(ctx); err != nil {
+	if doc, err = w.hub.Keyset(ctx, w.wsp); err != nil {
 		t.Fatal(err)
 	}
 	moved, err := grant.VerifyKeyset(doc, atJoin, now)
@@ -43,7 +43,7 @@ func TestKeysetChainsThroughAGrantKeyRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc, err = w.hub.Keyset(ctx); err != nil {
+	if doc, err = w.hub.Keyset(ctx, w.wsp); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := grant.VerifyKeyset(doc, atJoin, now); err == nil {

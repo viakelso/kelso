@@ -13,12 +13,12 @@ import (
 // request options verifies the way the broker checks it (26 Owner-confirmed connections).
 func TestApproversAndConfirmationOptions(t *testing.T) {
 	w := newWorld(t)
-	set, err := w.svc.Approvers(w.ctx)
+	set, err := w.svc.Approvers(w.ctx, w.wsp)
 	if err != nil || len(set.Approvers) != 0 || set.RPID != "" {
 		t.Fatalf("before enrolment: %+v %v", set, err)
 	}
 	w.mustEnrol()
-	set, err = w.svc.Approvers(w.ctx)
+	set, err = w.svc.Approvers(w.ctx, w.wsp)
 	if err != nil || len(set.Approvers) != 1 || set.RPID != rpID || set.Origin != origin ||
 		set.Approvers[0].User != string(w.owner) || set.Approvers[0].Name != "mac" {
 		t.Fatalf("after enrolment: %+v %v", set, err)

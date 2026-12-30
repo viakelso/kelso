@@ -24,6 +24,7 @@ const (
 	LocatorEnrolCode         LocatorKind = "enrol_code"
 	LocatorAppClient         LocatorKind = "app_client"
 	LocatorOAuthFlow         LocatorKind = "oauth_flow"
+	LocatorBrokerCA          LocatorKind = "broker_ca" // by the CA's subject key id, in hex
 )
 
 // ErrNoLocator is returned by Locate when no workspace is known for the credential.

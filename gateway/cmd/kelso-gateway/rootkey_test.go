@@ -72,7 +72,7 @@ func TestInitKeepsWorkspaceKeysWrappedAndRotateRootRewraps(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(g.close)
-	if _, _, err := g.hub.TrustBundle(ctx); err != nil {
+	if _, _, err := g.hub.TrustBundle(ctx, g.cfg.Workspace); err != nil {
 		t.Fatal(err)
 	}
 }

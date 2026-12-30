@@ -161,7 +161,7 @@ func (a *Admin) healthSources(ctx context.Context, q *store.Queries, one *store.
 	for _, b := range bs {
 		hs.brokers[b.ID] = b
 	}
-	for _, id := range a.cfg.Hub.Connected() {
+	for _, id := range a.cfg.Hub.Connected(a.cfg.Workspace) {
 		hs.online[id] = true
 	}
 	if hs.sharedPerson, err = a.sharedPersonAllowed(ctx, q); err != nil {

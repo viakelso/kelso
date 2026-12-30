@@ -350,7 +350,7 @@ func TestWebSessionState(t *testing.T) {
 func TestOwnerPasskeysThroughTheDirectory(t *testing.T) {
 	w := newWorld(t)
 	w.mustEnrol()
-	set, err := w.svc.Approvers(w.ctx)
+	set, err := w.svc.Approvers(w.ctx, w.wsp)
 	if err != nil || len(set.Approvers) != 1 || set.Approvers[0].User != string(w.owner) || set.RPID != rpID {
 		t.Fatalf("approvers %+v %v", set, err)
 	}
@@ -359,12 +359,23 @@ func TestOwnerPasskeysThroughTheDirectory(t *testing.T) {
 	acc := core.AccountID(f.Account("eve"))
 	eve := core.UserID(f.WorkspaceOnly(string(w.wsp), string(acc), "eve", "owner"))
 	w.insertPasskey(acc, webauthntest.New(origin, rpID, webauthntest.ES256), "account", nil)
-	if set, err = w.svc.Approvers(w.ctx); err != nil || len(set.Approvers) != 1 {
+	if set, err = w.svc.Approvers(w.ctx, w.wsp); err != nil || len(set.Approvers) != 1 {
 		t.Fatalf("one-sided owner: %+v %v", set, err)
 	}
 	f.IndexOnly(string(w.wsp), string(acc), string(eve))
-	if set, err = w.svc.Approvers(w.ctx); err != nil || len(set.Approvers) != 2 {
+	if set, err = w.svc.Approvers(w.ctx, w.wsp); err != nil || len(set.Approvers) != 2 {
 		t.Fatalf("both sides: %+v %v", set, err)
+	}
+	// Another workspace's brokers pin that workspace's owners, not the configured one's.
+	other := f.Workspace("other")
+	mallory := f.Account("mallory")
+	owner := f.Member(other, mallory, "mallory", "owner")
+	if set, err = w.svc.Approvers(w.ctx, core.WorkspaceID(other)); err != nil || len(set.Approvers) != 0 {
+		t.Fatalf("another workspace without a passkey: %+v %v", set, err)
+	}
+	w.insertPasskey(core.AccountID(mallory), webauthntest.New(origin, rpID, webauthntest.ES256), "account", nil)
+	if set, err = w.svc.Approvers(w.ctx, core.WorkspaceID(other)); err != nil || len(set.Approvers) != 1 || set.Approvers[0].User != owner {
+		t.Fatalf("another workspace: %+v %v", set, err)
 	}
 }
 

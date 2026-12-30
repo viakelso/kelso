@@ -99,7 +99,7 @@ func TestLocate(t *testing.T) {
 	}
 	kinds := []store.LocatorKind{store.LocatorRefreshToken, store.LocatorPAT, store.LocatorDeviceCode, store.LocatorUserCode,
 		store.LocatorAuthorizationCode, store.LocatorJoinToken, store.LocatorInvite, store.LocatorEnrolCode,
-		store.LocatorAppClient, store.LocatorOAuthFlow}
+		store.LocatorAppClient, store.LocatorOAuthFlow, store.LocatorBrokerCA}
 	for i, k := range kinds { // one public id under every kind, in alternating workspaces
 		w := []storetest.Workspace{a, b}[i%2]
 		if err := idn.AddLocator(ctx, k, "same", w.ID, &exp); err != nil {

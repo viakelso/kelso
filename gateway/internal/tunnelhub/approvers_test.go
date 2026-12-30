@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/passkey"
@@ -27,14 +28,14 @@ func TestApproversAtJoinWelcomeAndState(t *testing.T) {
 		{User: string(w.owner), Cred: key.CredentialID(), Key: key.COSEKey(), Name: "laptop"}}}
 	var cur atomic.Pointer[brokerlocal.ApproverSet]
 	cur.Store(&set)
-	w.hub.SetApprovers(func(context.Context) (brokerlocal.ApproverSet, error) { return *cur.Load(), nil })
+	w.hub.SetApprovers(func(context.Context, core.WorkspaceID) (brokerlocal.ApproverSet, error) { return *cur.Load(), nil })
 	want, err := brokerlocal.MarshalApproverSet(set)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	b := newBroker(t)
-	jt, err := w.hub.NewJoinToken(w.ctx, "default", w.owner, time.Hour)
+	jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

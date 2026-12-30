@@ -146,7 +146,7 @@ func TestConnectionHealth(t *testing.T) {
 	at = at.Add(2 * time.Minute)
 	fail(string(problem.RateLimited), "", "rate_limited", &until)
 
-	w.broker.Disconnect(w.broker.brk)
+	w.broker.Disconnect(w.wsp, w.broker.brk)
 	r = w.health("work")
 	wantIssues(t, r, gen.ConnectionHealthReportStateFailing, "broker_offline/broker_online", "rate_limited/wait")
 

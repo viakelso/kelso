@@ -261,7 +261,7 @@ func (a *Admin) RenameBroker(ctx context.Context, req gen.RenameBrokerRequestObj
 	if err != nil {
 		return nil, err
 	}
-	return gen.RenameBroker200JSONResponse(a.brokerView(b, slices.Contains(a.cfg.Hub.Connected(), core.BrokerID(b.ID)))), nil
+	return gen.RenameBroker200JSONResponse(a.brokerView(b, slices.Contains(a.cfg.Hub.Connected(a.cfg.Workspace), core.BrokerID(b.ID)))), nil
 }
 
 // MoveBroker moves a broker to another group (step-up, checked by the caller; 03 Broker groups and binding). The
@@ -315,10 +315,10 @@ func (a *Admin) MoveBroker(ctx context.Context, req gen.MoveBrokerRequestObject)
 		moved = []string{}
 	}
 	if from != b.GroupID || len(moved) > 0 {
-		a.cfg.Hub.Disconnect(core.BrokerID(b.ID))
+		a.cfg.Hub.Disconnect(a.cfg.Workspace, core.BrokerID(b.ID))
 		a.changed(ctx, brokerStates(b.ID))
 	}
-	return gen.MoveBroker200JSONResponse{Broker: a.brokerView(b, slices.Contains(a.cfg.Hub.Connected(), core.BrokerID(b.ID))), From: from, Connections: moved}, nil
+	return gen.MoveBroker200JSONResponse{Broker: a.brokerView(b, slices.Contains(a.cfg.Hub.Connected(a.cfg.Workspace), core.BrokerID(b.ID))), From: from, Connections: moved}, nil
 }
 
 // CreateJoinToken issues a single-use join token for a group (06 Registration). The command it returns names the
@@ -335,7 +335,7 @@ func (a *Admin) CreateJoinToken(ctx context.Context, req gen.CreateJoinTokenRequ
 			return nil, kelso.New(problem.InvalidInput, "ttl: a Go duration up to 1h")
 		}
 	}
-	tok, err := a.cfg.Hub.NewJoinToken(ctx, req.Group, p.ID, ttl)
+	tok, err := a.cfg.Hub.NewJoinToken(ctx, a.cfg.Workspace, req.Group, p.ID, ttl)
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +367,7 @@ func (a *Admin) ListBrokers(ctx context.Context, req gen.ListBrokersRequestObjec
 	if req.Params.Status != nil && !req.Params.Status.Valid() {
 		return nil, kelso.New(problem.InvalidInput, "status")
 	}
-	conn := connected(a.cfg.Hub)
+	conn := connected(a.cfg.Hub, a.cfg.Workspace)
 	out := []gen.Broker{}
 	err := a.tx(ctx, func(q *store.Queries) error {
 		after := ""
@@ -478,7 +478,7 @@ func (a *Admin) GetBroker(ctx context.Context, req gen.GetBrokerRequestObject) (
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetBroker200JSONResponse(a.brokerView(b, slices.Contains(a.cfg.Hub.Connected(), core.BrokerID(b.ID)))), nil
+	return gen.GetBroker200JSONResponse(a.brokerView(b, slices.Contains(a.cfg.Hub.Connected(a.cfg.Workspace), core.BrokerID(b.ID)))), nil
 }
 
 // ApproveBroker approves a pending broker whose SAS the admin compared with what `kelso-broker join` printed. The
@@ -563,7 +563,7 @@ func (a *Admin) RevokeBroker(ctx context.Context, req gen.RevokeBrokerRequestObj
 	if err != nil {
 		return nil, err
 	}
-	a.cfg.Hub.Disconnect(core.BrokerID(b.ID))
+	a.cfg.Hub.Disconnect(a.cfg.Workspace, core.BrokerID(b.ID))
 	a.changed(ctx, brokerStates(b.ID))
 	return gen.RevokeBroker200JSONResponse(a.brokerView(b, false)), nil
 }

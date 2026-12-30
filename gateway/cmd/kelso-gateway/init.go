@@ -234,7 +234,7 @@ func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	res.Workspace, res.Bootstrapped, res.Owner = string(cfg.Workspace), true, *owner
 	res.EnrolURL, res.EnrolCode, res.EnrolExpiresAt = strings.TrimSuffix(o, "/")+"/enrol", code, exp.UTC().Format(time.RFC3339)
 	// The first broker's join token (16 Install, step 4): the installer joins the broker on this host with it.
-	tok, err := mintJoinToken(ctx, db, h.km, h.alog, cfg, h.gid, joinGW, tunnelhub.MaxJoinTokenTTL)
+	tok, err := mintJoinToken(ctx, db, idn, h.km, h.alog, cfg, h.gid, joinGW, tunnelhub.MaxJoinTokenTTL)
 	if err != nil {
 		return fmt.Errorf("join token: %w (kelso-gateway admin join-token makes one later)", err)
 	}
