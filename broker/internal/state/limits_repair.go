@@ -1,7 +1,6 @@
 package state
 
 import (
-	"context"
 	"errors"
 	"maps"
 	"slices"
@@ -97,7 +96,7 @@ func (s *State) resetLimits(drop func(*store.Tx) ([]store.AccountLimit, func(nam
 			if rec.Account == "" {
 				continue
 			}
-			k, err := s.accountKeys(context.Background(), rec)
+			k, err := s.accountKeys(tx, rec)
 			if err != nil {
 				return err
 			}

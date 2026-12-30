@@ -65,14 +65,16 @@ func (s signer) GrantSigner(context.Context, core.WorkspaceID) (grant.Signer, er
 // fakeBroker is the hub with one broker behind it: it keeps the records the gateway proposes (clipped to the
 // default creation cap, narrowing only), holds credential proposals, and verifies every grant it receives.
 type fakeBroker struct {
-	answered func()   // runs as the broker answers
-	lost     bool     // the broker makes a change, and its answer never comes
-	asked    []string // the connections whose records were asked for
-	t        *testing.T
-	wsp      core.WorkspaceID
-	brk      core.BrokerID
-	ks       grant.Keyset
-	now      func() time.Time // the gateway's clock, which dates the grants
+	// accountWas and actsAs are of a check's answer: the account id it moved the pin from, and account_acts_as.
+	accountWas, actsAs string
+	answered           func()   // runs as the broker answers
+	lost               bool     // the broker makes a change, and its answer never comes
+	asked              []string // the connections whose records were asked for
+	t                  *testing.T
+	wsp                core.WorkspaceID
+	brk                core.BrokerID
+	ks                 grant.Keyset
+	now                func() time.Time // the gateway's clock, which dates the grants
 
 	mu           sync.Mutex
 	online       bool
@@ -333,6 +335,7 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 		res.AccountId, res.AccountLabel, res.AccountKind, res.AccountContext = "1234", "octocat", "bot", "Acme"
 		res.AccountAdmin, res.Scopes, res.NoScopes = f.checkAdmin, f.checkScopes, brokerlocal.NoScopes(f.checkScopes)
 		res.Revision = f.revision
+		res.AccountWas, res.AccountActsAs = f.accountWas, f.actsAs
 		if f.checkKind != "" {
 			res.AccountKind = f.checkKind
 		}
@@ -965,6 +968,38 @@ func TestPinnedAccountRefusalNamesTheHolder(t *testing.T) {
 	if v := got.(gen.GetConnection200JSONResponse).Body; v.Status != gen.ConnectionStatusRemoved || v.LocalDeleteCommand == nil ||
 		*v.LocalDeleteCommand != free {
 		t.Fatalf("removed connection: %+v", v)
+	}
+}
+
+// A check that finds the account on another connection says in the health view which one, to whom that one is visible.
+func TestCheckNamesWhoHoldsTheAccount(t *testing.T) {
+	w := newWorld(t)
+	first := w.create("work", gen.ShortcutReadOnly, nil)
+	w.create("work-2", gen.ShortcutReadOnly, nil)
+	check := func(label string) {
+		t.Helper()
+		if _, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: label}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("work")
+	w.broker.mu.Lock()
+	w.broker.checkRefusal = grant.RefusalAccountPinnedElsewhere
+	w.broker.mu.Unlock()
+	check("work-2")
+	r := w.health("work-2")
+	if len(r.Issues) != 1 || r.Issues[0].Help == nil || !strings.Contains(*r.Issues[0].Help, "Held by work ("+first.Id+")") {
+		t.Fatalf("%+v", r.Issues)
+	}
+	// Somebody who sees only the connection itself learns that there is another one, not which.
+	p, _ := core.PrincipalFrom(w.as())
+	p.Constraints.Connections = []string{"work-2"}
+	res, err := w.admin.GetConnectionHealth(core.WithPrincipal(w.ctx, p), gen.GetConnectionHealthRequestObject{Connection: "work-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := res.(gen.GetConnectionHealth200JSONResponse).Issues[0].Help; h == nil || strings.Contains(*h, first.Id) || strings.Contains(*h, "Held by work") {
+		t.Fatalf("to somebody who may not see it: %v", h)
 	}
 }
 

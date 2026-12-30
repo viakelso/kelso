@@ -1,5 +1,6 @@
 {
   "account": {
+    "acts_as": "/id",
     "id": "/id",
     "label": "/bot/workspace_name",
     "ok": {
@@ -9,7 +10,11 @@
     "probe": {
       "method": "GET",
       "path": "/users/me"
-    }
+    },
+    "stable_id": [
+      "/bot/workspace_id",
+      "/bot/owner/user/id"
+    ]
   },
   "auth": {
     "variants": [
@@ -862,7 +867,7 @@
     ]
   },
   "title": "Notion",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "watches": {
     "notion.page.changed": {
       "cadence": {

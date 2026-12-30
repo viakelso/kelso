@@ -15,6 +15,7 @@ import (
 
 	"viakelso.com/kelso/broker/internal/leakscan"
 	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/manifest"
@@ -83,6 +84,21 @@ func (o *Outbound) Probe(ctx context.Context, req state.ProbeRequest) (state.Acc
 		return state.Account{}, ErrProbe
 	}
 	out := state.Account{ID: id}
+	if len(acct.StableID) > 0 {
+		if stable, ok := verify.AccountID(body, acct.StableID, false); ok {
+			if leaks(stable, injected) {
+				return state.Account{}, ErrProbe
+			}
+			out.ID, out.Earlier = stable, id
+		} else if req.Credential.Kind == store.KindOAuth2 {
+			return state.Account{}, ErrProbe // a sign-in is a person's: the earlier id is no answer to who it is
+		}
+	}
+	if acct.ActsAs != "" {
+		if as, ok := verify.AccountID(body, []string{acct.ActsAs}, acct.Lower); ok && len(as) <= state.MaxAccountIDLen && !leaks(as, injected) {
+			out.ActsAs = as
+		}
+	}
 	if label != "" {
 		if l := labelAt(body, label); !leaks(l, injected) {
 			out.Label = l

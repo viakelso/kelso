@@ -384,6 +384,7 @@ func (l *linter) account() {
 		}
 	}
 	l.probe("account", a.Probe, a.OK, a.ID, a.Label)
+	l.stableID(a)
 	if a.Alt != nil {
 		l.probe("account.alt", a.Alt.Probe, a.Alt.OK, a.Alt.ID, a.Alt.Label)
 		if len(a.Alt.WhenScopesLack) == 0 {
@@ -398,6 +399,42 @@ func (l *linter) account() {
 			l.add("account.kind.bot_when", "account_kind", "bot_when is a JSON pointer")
 		case k.Constant != "" && k.Constant != ActorBot && k.Constant != ActorPerson:
 			l.add("account.kind.constant", "account_kind", "constant is %s or %s", ActorBot, ActorPerson)
+		}
+	}
+}
+
+// stableID: what else is compared with the pin reads only account.id, and would never match a pin of stable_id.
+func (l *linter) stableID(a *Account) {
+	if a.ActsAs != "" && !validPointer(a.ActsAs) {
+		l.add("account.acts_as", "account_acts_as", "a JSON pointer")
+	}
+	if len(a.StableID) == 0 {
+		return
+	}
+	for _, ptr := range a.StableID {
+		if ptr == "" || !validPointer(ptr) {
+			l.add("account.stable_id", "account_stable_id", "non-empty JSON pointers")
+		}
+	}
+	if slices.Equal(a.StableID, a.ID) {
+		l.add("account.stable_id", "account_stable_id", "the same as id")
+	}
+	if a.ActsAs == "" {
+		l.add("account.acts_as", "account_stable_id", "say which id the service's answers use for the account")
+	}
+	if a.Alt != nil || l.m.MCP != nil && len(l.m.MCP.Identity) > 0 {
+		l.add("account.stable_id", "account_stable_id", "not together with account.alt or mcp.identity, which name the account by account.id")
+	}
+	for _, op := range l.m.Ops {
+		for _, r := range op.Routes {
+			if r.Account != "" {
+				l.add("ops."+op.ID, "account_stable_id", "a route can't check a pin made with account.stable_id")
+			}
+		}
+	}
+	for name, w := range l.m.Watches {
+		if w.StreamMatch != nil && w.StreamMatch.Account != "" {
+			l.add("watches."+name, "account_stable_id", "a stream can't check a pin made with account.stable_id")
 		}
 	}
 }

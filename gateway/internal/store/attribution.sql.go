@@ -12,17 +12,19 @@ import (
 )
 
 const connectionAccount = `-- name: ConnectionAccount :many
-SELECT account_id, account_label, config FROM connections WHERE workspace_id = $1 AND id = $2
+SELECT account_id, account_acts_as, account_label, config FROM connections WHERE workspace_id = $1 AND id = $2
 `
 
 type ConnectionAccountRow struct {
-	AccountID    *string
-	AccountLabel *string
-	Config       json.RawMessage
+	AccountID     *string
+	AccountActsAs *string
+	AccountLabel  *string
+	Config        json.RawMessage
 }
 
 // The account the broker pinned for a connection (NULL until reported), its display label (the identity probe's:
-// Mattermost's username, which a mention watch matches) and its config (settings a watch's normaliser applies).
+// Mattermost's username, which a mention watch matches), its config (settings a watch's normaliser applies) and the id the
+// service's answers use for it where that is another one (account.acts_as).
 func (q *Queries) ConnectionAccount(ctx context.Context, workspaceID string, iD string) ([]ConnectionAccountRow, error) {
 	rows, err := q.db.Query(ctx, connectionAccount, workspaceID, iD)
 	if err != nil {
@@ -32,7 +34,12 @@ func (q *Queries) ConnectionAccount(ctx context.Context, workspaceID string, iD 
 	items := []ConnectionAccountRow{}
 	for rows.Next() {
 		var i ConnectionAccountRow
-		if err := rows.Scan(&i.AccountID, &i.AccountLabel, &i.Config); err != nil {
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.AccountActsAs,
+			&i.AccountLabel,
+			&i.Config,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

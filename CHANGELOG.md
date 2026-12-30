@@ -12,7 +12,10 @@ This will be the first public release. **There is no upgrade path from an instal
 
 - Connectors for Atlassian (Jira and Confluence Cloud), GitHub, GitLab, Google (Gmail and Calendar), Linear, mail over
   IMAP and SMTP, Mattermost, Notion, Slack and Telegram.
-- Notion connects with a sign-in (your own Notion OAuth integration) as well as with a pasted integration secret.
+- Notion connects with a sign-in (your own Notion OAuth integration) as well as with a pasted integration secret. After a
+  sign-in, or with a personal access token, `account_id` is the workspace and the person, so it stays the same with
+  another integration. A connection made before gets this id at its next check: after the update, check each Notion
+  connection once, while its credential works. A sign-in at Notion that names no person is refused.
 - GitLab.com connects with a sign-in (your own GitLab.com application) as well as with an access token. A self-managed
   instance takes an access token.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
@@ -93,6 +96,9 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Operating it
 
+- Upgrade all gateways before the first broker this time. Once a Notion connection has its new account id, an older
+  gateway takes kelso's own writes at Notion for somebody else's. Don't go back to an older broker after that: it would
+  refuse every check and sign-in of the connection (`account_mismatch`), though calls go on.
 - Install with Docker Compose or as binaries with systemd; limits, retention, request and response sizes are settings.
 - A Postgres on another host must present a verified certificate (`sslmode=verify-full`), unless
   `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true` says the network is private.

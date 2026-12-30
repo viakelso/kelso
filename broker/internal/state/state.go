@@ -116,6 +116,11 @@ func probeRefusal(err error) *ChangeError {
 type Account struct {
 	ID    string // compared with the pin; joined with ":" when the manifest names several pointers
 	Label string // display only; never compared
+	// Earlier is the id the account had before the manifest's account.stable_id, where that made ID; else empty. A pin
+	// equal to it is the same account and moves to ID.
+	Earlier string
+	// ActsAs is the id the service's answers use for the account, where the manifest says it is another (account.acts_as).
+	ActsAs string
 	// Kind is "person" or "bot" when the manifest declares how to tell (account.kind), else empty; display and the
 	// gateway's choice of account for an op's actors, never compared with the pin.
 	Kind string

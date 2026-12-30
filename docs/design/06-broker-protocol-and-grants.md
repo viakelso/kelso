@@ -760,6 +760,7 @@ server. kelso neither refuses nor loosens anything because of it, and a missing 
 | github | `GET https://api.github.com/user` | `/id` (numeric user id). GitHub App installation tokens can't call `/user`; they come later with their own probe |
 | slack | `POST https://slack.com/api/auth.test`, success only when `/ok` is `true` (Slack answers HTTP 200 on errors) | `/team_id` + `/user_id` (for a bot token, `user_id` is the bot user, so bot and user tokens differ); label `/user`, context `/team`, a bot when `/bot_id` is set |
 | mattermost | `GET <server>/api/v4/users/me` | `/id`; label `/username`, a bot when `/is_bot` is true |
+| notion | `GET https://api.notion.com/v1/users/me`, success only when `/type` is `bot` | `/bot/workspace_id` + `/bot/owner/user/id` (`stable_id`); `/id`, the bot, for an internal integration, which has no person |
 | google (Gmail) | `GET https://gmail.googleapis.com/gmail/v1/users/me/profile`; for credentials without a read scope (send-only), the OIDC userinfo endpoint instead, which needs the `openid email` scopes | `/emailAddress`, lower-cased; or userinfo `/email`, lower-cased |
 
 - **When.** The broker runs the probe with the new secret before it commits a put, rotate or `oauth.complete`, and on
@@ -775,6 +776,32 @@ server. kelso neither refuses nor loosens anything because of it, and a missing 
   it within a major. The gateway stores both with the label and drops them when the account changes. The alternative
   probe reports neither.
 - **Same account** means equal id strings. A Slack bot token and a user token of one workspace are different accounts.
+- **A better id later.** Where `account.id` can change while the account stays the same, the manifest names a better one
+  in `account.stable_id`. The account id is that one when the answer has all its parts. If it hasn't, a pasted credential
+  has `account.id`, and a sign-in is refused (`account_probe_failed`), because a sign-in is always a person's. A minor
+  version may add `stable_id`; changing it needs a new major.
+- **A pin made with `account.id` moves once.** It moves when an answer has the pinned id as `account.id` and the better
+  one beside it. A check with the credential the connection has asks for just that. A new sign-in or token moves the pin
+  only if the service still answers with the pinned id, which Notion doesn't promise: with another one it is
+  `account_mismatch`, for the same person too. So check a connection while its credential works. If the credential is
+  dead, the way out is on the broker's host: `kelso-broker connection set <id> --account ''` takes the pin off, and the
+  next sign-in sets it anew.
+  - The record, the account index, the change log and the account's
+    [limits and locks](37-managed-workspaces.md#the-account-keeps-its-limit) move in one transaction. The gateway gets the
+    new record, and its audit entry has the id before and after (`account_id`). A pin that has moved never goes back: an
+    answer without the better id is another account. Nor does it move again: the broker keeps beside the pin that it is
+    the better id, so another account whose `account.id` is the same text can't take it.
+  - While some connections haven't moved, both ids count when the broker looks for other connections of the account. If
+    another one has taken the better id by then (the same person through another OAuth app), the move is refused with
+    `account_pinned_elsewhere` until the operator allows sharing or removes one. Until then the connection's checks fail
+    and its calls go on. The health view names the other connection to whoever may see it.
+- **The id in the service's answers** can be another one still: Notion names the bot as the author of its writes. The
+  manifest's `account.acts_as` points to it; the broker reports it with the account, and the gateway compares the
+  author of an event with it. It is never a pin. It belongs to the credential: the same person has another bot through
+  another integration. So the gateway orders it by the broker's run and the credential's revision, as the scopes, and an
+  answer or a report that comes late doesn't replace a newer one. The broker's report of a change isn't kept across its
+  restart: if one is lost right after a move, the gateway gets the new record without this id, and takes kelso's own
+  writes for somebody else's until the next check.
 - **App-level tokens.** A socket-mode stream's own slot (Slack's `stream` slot) holds a token of the service app,
   which names no account: the identity probe can't run with it. The broker checks it with the stream's connect call
   instead (Slack's `apps.connections.open`: a 2xx answer with a `wss://` URL at `connect.url_pointer`, whose

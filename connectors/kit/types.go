@@ -84,7 +84,7 @@ type Connection struct {
 	Connector string
 	Config    map[string]string // config values: fence-shaping ones (base URLs) and settings (max_items); never secrets
 	// Account is the service account the broker pinned for the connection, as the broker reported
-	// it (the manifest's account id: a mailbox address, lower-cased); empty until reported and when canonicalising
+	// it (the manifest's account.acts_as or else its account id: a mailbox address, lower-cased); empty until reported and when canonicalising
 	// policy rules offline. A canonicaliser may resolve an alias of the account ("primary") with it; without it the
 	// alias is unresolved, never guessed.
 	Account string

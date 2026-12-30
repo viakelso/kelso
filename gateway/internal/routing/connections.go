@@ -130,6 +130,9 @@ func ConnectionOf(r store.Connection, g *store.BrokerGroup) catalog.Connection {
 		Scopes: r.CredentialScopes}
 	if r.AccountID != nil {
 		c.AccountID = *r.AccountID
+		if r.AccountActsAs != nil {
+			c.AccountID = *r.AccountActsAs
+		}
 	}
 	if r.AccountKind != nil {
 		c.AccountKind, c.Ref.AccountKind = *r.AccountKind, *r.AccountKind

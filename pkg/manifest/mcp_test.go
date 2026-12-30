@@ -250,6 +250,12 @@ func TestLintMCPSignInClient(t *testing.T) {
 	if fs := Lint(m); len(fs) != 0 {
 		t.Fatalf("an identity: %v", fs)
 	}
+	// The MCP sign-in names the account by account.id, which is no pin beside a stable_id. The fixture's routes that check
+	// the account have the same code, so the test looks for the field.
+	m.Account.Alt, m.Account.StableID, m.Account.ActsAs = nil, Pointers{"/node_id"}, "/login"
+	if fs := Lint(m); !slices.ContainsFunc(fs, func(f Finding) bool { return f.Path == "account.stable_id" && f.Code == "account_stable_id" }) {
+		t.Errorf("a stable id beside mcp.identity: %v", fs)
+	}
 	plain := withMCP(t)
 	if !m.MCPAsPerson() || plain.MCPAsPerson() {
 		t.Error("MCPAsPerson follows mcp.actor")

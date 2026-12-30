@@ -72,6 +72,8 @@ type execution struct {
 	status  string // ok | refused | failed | unknown
 	refusal string // the broker's refusal code
 	run     int64  // core.ExecResult.Run of the answer
+	// The account's id before and after, when the action moved the pin to the connector's stable id: the same account.
+	accountWas, accountNow string
 }
 
 // fields adds the execution to an audit entry, as the call pipeline records one.
@@ -87,6 +89,9 @@ func (e execution) fields(f map[string]any) {
 	f["result"] = map[string]any{"status": e.status}
 	if e.refusal != "" {
 		f["refusal"] = map[string]any{"broker": e.refusal}
+	}
+	if e.accountWas != "" {
+		f["account_id"] = map[string]any{"from": e.accountWas, "to": e.accountNow}
 	}
 }
 
@@ -132,6 +137,7 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 	switch r.GetStatus() {
 	case brokerv1.ExecResult_OK:
 		ex.status = "ok"
+		ex.accountWas, ex.accountNow = r.GetCredential().GetAccountWas(), r.GetCredential().GetAccountId()
 		return r.GetCredential(), ex, nil
 	case brokerv1.ExecResult_REFUSED:
 		code := r.GetRefusal()
@@ -327,7 +333,7 @@ func (a *Admin) PutConnectionCredential(ctx context.Context, req gen.PutConnecti
 	if body.Slot == brokerlocal.SlotApp {
 		a.recordAppClient(ctx, c.ID, r.GetClientId())
 	} else {
-		a.recordAccount(ctx, p.ID, c.ID, c.RecordDigest, r)
+		a.recordAccount(ctx, p.ID, c.ID, c.RecordDigest, ex.run, r)
 		a.recordCredential(ctx, c.ID, body.Slot, credentialPasted, ex.run, r)
 		a.forgetSlotCheck(c.ID, body.Slot)
 	}
@@ -420,7 +426,7 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 	}
 	switch {
 	case err == nil && r.GetAccountId() != "":
-		a.recordAccount(ctx, p.ID, c.ID, c.RecordDigest, r)
+		a.recordAccount(ctx, p.ID, c.ID, c.RecordDigest, run, r)
 		a.recordCredential(ctx, c.ID, slot, "", run, r)
 	case err == nil:
 		a.recordHealth(ctx, c.ID, "ok", "")
@@ -660,6 +666,14 @@ func (a *Admin) explainPinned(ctx context.Context, p core.Principal, c store.Con
 	return &out
 }
 
+// heldElsewhere is explainPinned's detail for a connection whose last check found its account on another connection, else "".
+func (a *Admin) heldElsewhere(ctx context.Context, p core.Principal, c store.Connection) string {
+	if c.Health != "failing" || c.HealthCode != grant.RefusalAccountPinnedElsewhere || c.BrokerID == nil {
+		return ""
+	}
+	return a.pinnedHint(ctx, p, c)
+}
+
 func (a *Admin) pinnedHint(ctx context.Context, p core.Principal, c store.Connection) string {
 	var rows []store.Connection
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
@@ -715,8 +729,9 @@ func (a *Admin) pinnedHint(ctx context.Context, p core.Principal, c store.Connec
 // it) before the broker's next report carries the record. The credential is in place either way: a failure here is
 // logged, not returned.
 // by is the principal whose credential action pinned it (the OAuth flow's starter at the callback, which has no
-// signed-in caller), for the audit. seen is the digest of the connection's record from before the action.
-func (a *Admin) recordAccount(ctx context.Context, by core.PrincipalID, con string, seen []byte, r *brokerv1.CredentialResult) {
+// signed-in caller), for the audit. seen is the digest of the connection's record from before the action. run is
+// the broker's run that answered.
+func (a *Admin) recordAccount(ctx context.Context, by core.PrincipalID, con string, seen []byte, run int64, r *brokerv1.CredentialResult) {
 	acct := r.GetAccountId()
 	if acct == "" {
 		return
@@ -724,9 +739,14 @@ func (a *Admin) recordAccount(ctx context.Context, by core.PrincipalID, con stri
 	// The service's text, relayed by the broker: cleaned and bounded as an identity before it is stored; the kind
 	// is one of two words or nothing; the admin mark is a warning only.
 	label, place := view.OptionalIdentity(r.GetAccountLabel()), view.OptionalIdentity(r.GetAccountContext())
+	var actsAs *string
+	if as := r.GetAccountActsAs(); as != "" {
+		actsAs = &as
+	}
 	if err := a.recordRan(ctx, func(ctx context.Context, q *store.Queries) error {
 		n, err := q.ConnectionSetAccount(ctx, store.ConnectionSetAccountParams{AccountID: acct, AccountLabel: label,
 			AccountKind: view.AccountKind(r.GetAccountKind()), AccountContext: place, AccountAdmin: r.GetAccountAdmin(),
+			AccountActsAs: actsAs, Run: run, Revision: r.GetRevision(),
 			Now: a.now(), WorkspaceID: string(a.cfg.Workspace), ID: con, SeenDigest: seen})
 		if err != nil {
 			return err
@@ -1026,7 +1046,7 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 		done(httpapi.OAuthError, string(kelso.CodeOf(err)))
 		return nil, err
 	}
-	a.recordAccount(ctx, f.who.id, f.con, before.RecordDigest, r)
+	a.recordAccount(ctx, f.who.id, f.con, before.RecordDigest, ex.run, r)
 	a.recordCredential(ctx, f.con, f.slot, credentialOAuth, ex.run, r)
 	a.forgetSlotCheck(f.con, f.slot)
 	if missingScopes(f.scopes, brokerlocal.ScopesOf(r.GetScopes(), r.GetNoScopes())) {

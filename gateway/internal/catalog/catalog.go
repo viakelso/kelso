@@ -47,7 +47,8 @@ type Connection struct {
 	Config map[string]string // non-secret, fence-shaping config
 	Status string            // StatusPending, StatusActive, StatusDisabled or StatusRemoved
 	// AccountID is the service account the broker pinned, as it reported it (the mailbox of a mail connection);
-	// empty until reported. Display and content-filter partitions only; the broker enforces the pin.
+	// empty until reported. Where the service's own answers use another id for the account (manifest.Account.ActsAs), it is
+	// that one. Display and content-filter partitions only; the broker enforces the pin.
 	AccountID string
 	// AccountKind is the pinned account's kind from the identity probe: "person", "bot", or "" when unknown (counted
 	// as a person). An op's actors (manifest.Op.Actors) decide which kinds run it.

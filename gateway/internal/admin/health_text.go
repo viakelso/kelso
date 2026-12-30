@@ -16,6 +16,7 @@ type healthWords struct {
 	missing, addCredential     string
 	mcpOnly                    string
 	mismatch                   string
+	heldElsewhere, freeAccount string
 	forPinned                  func(label string) string
 	rejected, pasteNew         string
 	unchecked, checkNow        string
@@ -64,11 +65,14 @@ var healthEn = healthWords{ //nolint:gosec // G101: words for people, not a cred
 		"service's own operations can't.",
 	addCredential: "Add a credential",
 	mismatch:      "The credential belongs to another account than the one the connection is pinned to.",
-	forPinned:     func(label string) string { return label + " for the pinned account" },
-	rejected:      "The service refused the credential: it expired, was revoked, or lost access.",
-	pasteNew:      "Paste a new credential",
-	unchecked:     "The credential hasn't been checked through the gateway yet.",
-	checkNow:      "Check it now",
+	heldElsewhere: "Another connection of this broker holds this connection's account, so its account id can't be brought up to date. " +
+		"Calls go on.",
+	freeAccount: "Remove one of the two connections, or let this one share the account",
+	forPinned:   func(label string) string { return label + " for the pinned account" },
+	rejected:    "The service refused the credential: it expired, was revoked, or lost access.",
+	pasteNew:    "Paste a new credential",
+	unchecked:   "The credential hasn't been checked through the gateway yet.",
+	checkNow:    "Check it now",
 	watchFailing: func(n int) string {
 		return plural(n, "event source", "event sources") + " can't poll the service; their watches pause if it lasts."
 	},

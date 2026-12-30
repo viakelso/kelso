@@ -10,6 +10,8 @@ const (
 	NotionReadBotID  = "b0710000-0000-4000-8000-000000000002" // NotionReadToken's bot user
 	NotionOtherBotID = "b0710000-0000-4000-8000-000000000003" // NotionOtherToken's, in another workspace
 
+	NotionWorkspaceID = "5bace000-0000-4000-8000-000000000001"
+
 	NotionAlice = "a11ce000-0000-4000-8000-000000000001"
 	NotionBob   = "b0b00000-0000-4000-8000-000000000002"
 

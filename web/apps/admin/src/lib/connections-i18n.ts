@@ -57,6 +57,7 @@ const en = {
       change_required: "no credential is stored in the slot yet",
       credential_moved: "the connection now goes to a server its credential wasn't entered for: check the server, then enter the credential again",
       account_mismatch: "the credential belongs to another account than the one this connection is pinned to",
+      account_pinned_elsewhere: "another connection of this broker holds the account; Health shows which one",
       account_probe_failed: "the service did not answer the account check: the token may be revoked or expired, or lack the scope the check needs",
       endpoint_unreachable: "the broker couldn't connect to the connection's server (no address, connection refused or no answer): check the host, the port and the broker host's network",
       upstream_error: "the service refused the credential",

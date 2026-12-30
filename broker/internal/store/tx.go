@@ -18,6 +18,8 @@ import (
 type Tx struct {
 	tx *bolt.Tx
 	s  *Store
+	// unpinned says that an account index entry was removed, so an account may be without a pin (forgetEarlier).
+	unpinned bool
 }
 
 // Writable reports whether the transaction may write.
@@ -209,7 +211,100 @@ func (t *Tx) UnindexAccount(connector, account, con string) error {
 
 // UnindexAccountAt removes the index entry of con for (connector, instance, account).
 func (t *Tx) UnindexAccountAt(connector, instance, account, con string) error {
+	t.unpinned = true
 	return t.tx.Bucket(bucketAccounts).Delete(append(accountPrefix(connector, instance, account), con...))
+}
+
+// stablePin is an index entry's value once a service's answer showed that the pin is the manifest's account.stable_id.
+var stablePin = []byte{2}
+
+// SetPinStable records that con's pin has the form of the manifest's account.stable_id. It is said beside the pin, not in
+// the connection's record, which an older gateway refuses with a field it doesn't know.
+func (t *Tx) SetPinStable(con string) error {
+	b := t.tx.Bucket(bucketAccounts)
+	for _, k := range t.pins(con) {
+		if err := b.Put(k, stablePin); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PinIsStable reports whether SetPinStable was called for con's pin. The two forms of an id are strings the service
+// chooses, so a pin that is one can't be told from its text.
+func (t *Tx) PinIsStable(con string) bool {
+	b := t.tx.Bucket(bucketAccounts)
+	return slices.ContainsFunc(t.pins(con), func(k []byte) bool { return bytes.Equal(b.Get(k), stablePin) })
+}
+
+// pins returns the index entries of a connection, whatever its connector, instance and account.
+func (t *Tx) pins(con string) (keys [][]byte) {
+	suffix := []byte("\x00" + con)
+	c := t.tx.Bucket(bucketAccounts).Cursor()
+	for k, _ := c.First(); k != nil; k, _ = c.Next() {
+		if bytes.HasSuffix(k, suffix) {
+			keys = append(keys, bytes.Clone(k))
+		}
+	}
+	return keys
+}
+
+// SetEarlierAccount records that earlier and stable are ids of one account, as one answer of the service said. It is kept
+// while a connection is pinned to any id of the account.
+func (t *Tx) SetEarlierAccount(connector, instance, earlier, stable string) error {
+	return t.tx.Bucket(bucketEarlier).Put(accountPrefix(connector, instance, earlier), []byte(stable))
+}
+
+// StableAccount returns the stable id of an account that is known to have one, or the id itself.
+func (t *Tx) StableAccount(connector, instance, account string) string {
+	if v := t.tx.Bucket(bucketEarlier).Get(accountPrefix(connector, instance, account)); v != nil {
+		return string(v)
+	}
+	return account
+}
+
+// AccountIDs returns every id an account is known under, the stable one first.
+func (t *Tx) AccountIDs(connector, instance, account string) []string {
+	ids := []string{t.StableAccount(connector, instance, account)}
+	p := accountPrefix(connector, instance, "")
+	p = p[:len(p)-1]
+	c := t.tx.Bucket(bucketEarlier).Cursor()
+	for k, v := c.Seek(p); k != nil && bytes.HasPrefix(k, p); k, v = c.Next() {
+		if string(v) == ids[0] {
+			ids = append(ids, string(k[len(p):len(k)-1]))
+		}
+	}
+	return ids
+}
+
+// forgetEarlier removes the ids of SetEarlierAccount of every account that no connection is pinned to any more, by any of
+// its ids. While one is, all of them stay: a limit under an id that only a deleted connection had still holds for it.
+func (t *Tx) forgetEarlier() error {
+	b, pins := t.tx.Bucket(bucketEarlier), t.tx.Bucket(bucketAccounts)
+	held := func(p []byte) bool {
+		k, _ := pins.Cursor().Seek(p)
+		return bytes.HasPrefix(k, p)
+	}
+	ids, pinned := map[string][][]byte{}, map[string]bool{} // by the entry of the stable id, which has the instance too
+	if err := b.ForEach(func(k, v []byte) error {
+		stable := string(slices.Concat(k[:bytes.IndexByte(k, 0)+1], v, []byte{0}))
+		ids[stable] = append(ids[stable], bytes.Clone(k))
+		pinned[stable] = pinned[stable] || held(k) || held([]byte(stable))
+		return nil
+	}); err != nil {
+		return err
+	}
+	for stable, keys := range ids {
+		if pinned[stable] {
+			continue
+		}
+		for _, k := range keys {
+			if err := b.Delete(k); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // UnindexConnection removes every account index entry of connection con, whatever its connector, instance and
@@ -219,19 +314,12 @@ func (t *Tx) UnindexConnection(con string) error {
 		return nil
 	}
 	b := t.tx.Bucket(bucketAccounts)
-	var stale [][]byte
-	suffix := []byte("\x00" + con)
-	c := b.Cursor()
-	for k, _ := c.First(); k != nil; k, _ = c.Next() {
-		if bytes.HasSuffix(k, suffix) {
-			stale = append(stale, bytes.Clone(k))
-		}
-	}
-	for _, k := range stale {
+	for _, k := range t.pins(con) {
 		if err := b.Delete(k); err != nil {
 			return err
 		}
 	}
+	t.unpinned = true
 	return nil
 }
 

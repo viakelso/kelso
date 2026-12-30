@@ -61,6 +61,7 @@ var (
 	bucketIDs      = []byte("ids") // every connection id ever stored; ids are never reused (06 Who can change it)
 	bucketSettings = []byte("settings")
 	bucketAccounts = []byte("accounts")
+	bucketEarlier  = []byte("earlier_accounts") // accountPrefix of an account's earlier id → its stable id
 	bucketCreds    = []byte("credentials")
 	bucketLogs     = []byte("logs") // one nested bucket per Log
 )
@@ -141,7 +142,7 @@ func Open(ctx context.Context, o Options) (*Store, error) {
 
 func (s *Store) init(ctx context.Context) error {
 	err := s.db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bucketMeta, bucketRecords, bucketIDs, bucketSettings, bucketAccounts, bucketCreds, bucketLogs} {
+		for _, b := range [][]byte{bucketMeta, bucketRecords, bucketIDs, bucketSettings, bucketAccounts, bucketEarlier, bucketCreds, bucketLogs} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -248,7 +249,13 @@ func (s *Store) Update(fn func(*Tx) error) error {
 	if s.closed.Load() {
 		return ErrClosed
 	}
-	return s.db.Update(func(tx *bolt.Tx) error { return fn(&Tx{tx: tx, s: s}) })
+	return s.db.Update(func(tx *bolt.Tx) error {
+		t := &Tx{tx: tx, s: s}
+		if err := fn(t); err != nil || !t.unpinned {
+			return err
+		}
+		return t.forgetEarlier() // only now: a pin that moves is gone for a moment
+	})
 }
 
 // Path returns the file path of the store.

@@ -82,6 +82,8 @@ type Committed struct {
 	Expires    time.Time
 	ClientID   string
 	Generation uint64 // Commit.Generation
+	// AccountWas is the earlier account id when this action moved the pin to the manifest's account.stable_id.
+	AccountWas string
 	// Record is the stored dCBOR record when the commit changed it (the first credential pins the account), so the
 	// outcome carries it and the gateway's copy stays current; nil otherwise.
 	Record []byte
@@ -245,7 +247,7 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 	expect := *c.Expect
 	var record []byte
 	var written int64 // the revision of that write
-	var account store.AccountKeys
+	was := ""
 	// Whose credential it is. In a pool, one in a slot that names no account counts as the connection's account's, whose
 	// limits, lock and other connections it would pass by otherwise.
 	id := acct.ID
@@ -254,16 +256,18 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 	}
 	pool := s.st.Managed() && id != ""
 	if pool {
-		at := rec
-		at.Account = id
-		var err error
-		if account, err = s.accountKeys(ctx, at); err != nil { // here, because it may ask the key backend
+		instance, err := s.accountInstance(rec)
+		if err != nil {
+			return Committed{}, err
+		}
+		if _, err := s.accountNames(ctx, rec.Connector, instance, id); err != nil { // here, because it may ask the key backend
 			return Committed{}, err
 		}
 	}
 	revision, err := s.st.SealAndPut(ctx, store.Credential{Connection: rec.ID, Slot: c.Slot, Kind: c.Kind, Secret: store.NewSecret(c.Secret),
 		ExpiresAt: c.ExpiresAt, Scopes: c.Scopes, ClientID: c.ClientID, Local: c.Source == SourceLocal,
 		Servers: rec.Servers(c.Slot, s.files(rec)), Generation: c.Generation}, expect, func(tx *store.Tx, put func() error) error {
+		record, was = nil, "" // it may run again
 		cur, ok, err := tx.Record(rec.ID)
 		if err == nil && ok && s.st.Managed() && acct.ID == "" && c.Slot != brokerlocal.SlotApp && c.Source != SourceLocal && cur.Account == "" {
 			// Nothing says whose credential it is, so no limit of its account would hold.
@@ -286,7 +290,17 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 		}
 		next := cur
 		if id != "" {
-			if cur.Account != "" && cur.Account != id {
+			switch cur.Account {
+			case "", id:
+			case acct.Earlier:
+				if err := s.mayMove(tx, cur, acct); err != nil {
+					return err
+				}
+				if next, err = s.moveToStableID(tx, cur, acct); err != nil {
+					return err
+				}
+				was = cur.Account
+			default:
 				return refuse(brokerlocal.CodeAccountMismatch, "")
 			}
 			instance := ""
@@ -308,7 +322,15 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 				if pool && cur.Account != "" && tx.DestructionPending() {
 					return errStillKept // its own, for all that is known
 				}
-				for _, h := range tx.AccountHoldersAt(cur.Connector, instance, id) {
+				ids := tx.AccountIDs(cur.Connector, instance, id)
+				if acct.Earlier != "" { // a holder that hasn't moved to the stable id yet
+					ids = append(ids, acct.Earlier)
+				}
+				var holders []string
+				for _, one := range ids {
+					holders = append(holders, tx.AccountHoldersAt(cur.Connector, instance, one)...)
+				}
+				for _, h := range holders {
 					if h == cur.ID || shared {
 						continue
 					}
@@ -326,7 +348,16 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 					return err
 				}
 			}
+			if acct.ID != "" {
+				if err := s.knowAccount(tx, next, acct.Earlier); err != nil {
+					return err
+				}
+			}
 			if pool {
+				account, err := s.accountKeys(tx, next)
+				if err != nil {
+					return err
+				}
 				if next, err = s.activate(tx, next, c.Source, account); err != nil {
 					return err
 				}
@@ -370,14 +401,54 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 	s.maintain()
 	s.destroyRetired(ctx) // the credential this one replaced
 	return Committed{Account: acct, Version: expect + 1, Revision: revision, Scopes: slices.Clone(c.Scopes), Expires: c.ExpiresAt,
-		ClientID: c.ClientID, Record: record, RecordRevision: written, Generation: c.Generation}, nil
+		ClientID: c.ClientID, Record: record, RecordRevision: written, Generation: c.Generation, AccountWas: was}, nil
+}
+
+// mayMove refuses to move a pin that only has the same text as the answer's earlier id: it is a stable id already, or
+// known as the earlier one of another account. So a pin moves once.
+func (s *State) mayMove(tx *store.Tx, cur brokerlocal.ConnectionRecord, acct Account) error {
+	instance, err := s.accountInstance(cur)
+	if err != nil {
+		return err
+	}
+	known := tx.StableAccount(cur.Connector, instance, acct.Earlier)
+	if tx.PinIsStable(cur.ID) || known != acct.Earlier && known != acct.ID {
+		return refuse(brokerlocal.CodeAccountMismatch, "")
+	}
+	return nil
+}
+
+// moveToStableID moves a pin made with the manifest's account.id to the account.stable_id of the same answer
+// (acct.Earlier is the pin) in the account index, and returns the record with it. The caller tells of the pair
+// (knowAccount) and stores the record.
+func (s *State) moveToStableID(tx *store.Tx, cur brokerlocal.ConnectionRecord, acct Account) (brokerlocal.ConnectionRecord, error) {
+	next := cur
+	next.Account = acct.ID
+	free := next
+	if s.st.Managed() && (next.AllowSharedAccount == nil || !*next.AllowSharedAccount) {
+		// As at a sign-in to a pool: a holder whose credential is gone frees the account.
+		instance, err := s.accountInstance(next)
+		if err != nil {
+			return cur, err
+		}
+		for _, h := range tx.AccountHoldersAt(next.Connector, instance, next.Account) {
+			if h != next.ID && (inUse(tx, h) || tx.DestructionPending()) {
+				return cur, refuse(brokerlocal.CodeAccountPinnedElsewhere, h)
+			}
+		}
+		yes := true
+		free.AllowSharedAccount = &yes // reindexAccount's own look at the holders is done
+	}
+	_, err := s.reindexAccount(tx, cur, free)
+	return next, err
 }
 
 // reportCredential queues the outcome of a credential change and logs a refusal. Callers don't hold s.mu.
 func (s *State) reportCredential(c Commit, res Committed, err error) {
 	out := &brokerv1.ChangeOutcome{ChangeId: c.ChangeID, Kind: KindCredential, Id: c.Connection,
 		AppClientId: res.ClientID, Object: res.Record, RecordRevision: res.RecordRevision, AccountLabel: res.Account.Label,
-		AccountKind: res.Account.Kind, AccountContext: res.Account.Context, AccountAdmin: res.Account.Admin}
+		AccountKind: res.Account.Kind, AccountContext: res.Account.Context, AccountAdmin: res.Account.Admin,
+		AccountActsAs: res.Account.ActsAs, CredentialRevision: res.Revision}
 	switch {
 	case err != nil:
 		out.Status, out.Code = brokerlocal.OutcomeRefused, changeCode(err)
@@ -495,6 +566,7 @@ func slotOf(slot string) string {
 func (s *State) result(con string, c Committed) *brokerv1.CredentialResult {
 	r := &brokerv1.CredentialResult{AccountId: c.Account.ID, AccountLabel: c.Account.Label, AccountKind: c.Account.Kind,
 		AccountContext: c.Account.Context, AccountAdmin: c.Account.Admin, Scopes: c.Scopes, NoScopes: brokerlocal.NoScopes(c.Scopes),
+		AccountActsAs: c.Account.ActsAs, AccountWas: c.AccountWas,
 		ClientId: c.ClientID, Revision: c.Revision, Generation: c.Generation}
 	if !c.Expires.IsZero() {
 		r.ExpiresAtUnix = c.Expires.Unix()
@@ -584,8 +656,16 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 	if acct.ID == "" {
 		return Committed{}, refuse(brokerlocal.CodeAccountProbeFailed, "")
 	}
-	if rec.Account != "" && acct.ID != rec.Account {
+	if rec.Account != "" && acct.ID != rec.Account && acct.Earlier != rec.Account {
 		return Committed{}, refuse(brokerlocal.CodeAccountMismatch, "")
+	}
+	res := Committed{Account: acct, Version: cred.Version, Revision: cred.Revision, Scopes: cred.Scopes,
+		Expires: cred.ExpiresAt, ClientID: cred.ClientID, Generation: cred.Generation}
+	if acct.Earlier != "" && rec.Account == acct.Earlier {
+		if err := s.checkMovesPin(rec, acct, &res); err != nil {
+			return Committed{}, err
+		}
+		return res, nil
 	}
 	// The answer is about the server and the account of before the probe: beside those of now, the gateway would show
 	// another person's account.
@@ -596,8 +676,77 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 	case !ok || !SameDestination(rec, now):
 		return Committed{}, destinationChanged()
 	case now.Account != rec.Account && now.Account != acct.ID:
-		return Committed{}, refuse(grant.RefusalRequestMismatch, "the connection's account changed meanwhile: check again")
+		return Committed{}, accountChanged()
 	}
-	return Committed{Account: acct, Version: cred.Version, Revision: cred.Revision, Scopes: cred.Scopes, Expires: cred.ExpiresAt,
-		ClientID: cred.ClientID, Generation: cred.Generation}, nil
+	return res, nil
+}
+
+func accountChanged() *ChangeError {
+	return refuse(grant.RefusalRequestMismatch, "the connection's account changed meanwhile: check again")
+}
+
+// checkMovesPin is the one change a check makes: the pin of the account it has just found moves to the manifest's
+// account.stable_id, and the gateway is told of the new record.
+func (s *State) checkMovesPin(rec brokerlocal.ConnectionRecord, acct Account, res *Committed) error {
+	err := s.update(func(tx *store.Tx) error {
+		cur, ok, err := tx.Record(rec.ID)
+		if err != nil {
+			return err
+		}
+		if !ok || !SameDestination(rec, cur) {
+			return destinationChanged()
+		}
+		switch cur.Account {
+		case acct.ID: // a sign-in moved it meanwhile
+			return nil
+		case acct.Earlier:
+			if err := s.mayMove(tx, cur, acct); err != nil {
+				return err
+			}
+		default:
+			return accountChanged()
+		}
+		next, err := s.moveToStableID(tx, cur, acct)
+		if err != nil {
+			return err
+		}
+		if err := s.knowAccount(tx, next, acct.Earlier); err != nil {
+			return err
+		}
+		if s.st.Managed() {
+			k, err := s.accountKeys(tx, next)
+			if err != nil {
+				return err
+			}
+			// The credential is in place already, so a full lock on the account doesn't refuse it.
+			if next, err = s.activate(tx, next, SourceLocal, k); err != nil {
+				return err
+			}
+		}
+		if err := tx.PutRecord(next); err != nil {
+			return err
+		}
+		if res.Record, err = brokerlocal.Marshal(next); err != nil {
+			return err
+		}
+		res.RecordRevision = tx.RecordRevision()
+		res.AccountWas = cur.Account
+		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceTunnel, Kind: brokerlocal.KindConnection, ID: cur.ID,
+			PrevDigest: recordDigest(cur), NewDigest: recordDigest(next), Outcome: brokerlocal.OutcomeApplied})
+	})
+	if err != nil {
+		if Code(err) != "" {
+			return err
+		}
+		return refuse(grant.RefusalStoreUnavailable, "")
+	}
+	if res.Record == nil {
+		return nil
+	}
+	s.mu.Lock()
+	s.queue(&brokerv1.ChangeOutcome{Status: brokerlocal.OutcomeApplied, Kind: KindCredential, Id: rec.ID, Object: res.Record,
+		RecordRevision: res.RecordRevision, AccountLabel: acct.Label, AccountKind: acct.Kind, AccountContext: acct.Context, AccountAdmin: acct.Admin,
+		AccountActsAs: acct.ActsAs, CredentialRevision: res.Revision})
+	s.mu.Unlock()
+	return nil
 }

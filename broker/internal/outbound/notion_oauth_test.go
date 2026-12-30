@@ -7,8 +7,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	apimanifests "viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
@@ -16,6 +18,7 @@ import (
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // notionOAuthWorld is a broker with the first-party manifests and a Notion connection that has an OAuth app.
@@ -30,6 +33,9 @@ func notionOAuthWorld(t *testing.T) (*world, string) {
 	w.app(con, fakes.NotionClient)
 	return w, con
 }
+
+// notionPerson is the account of a sign-in at the fake: the workspace and the person.
+const notionPerson = fakes.NotionWorkspaceID + ":" + fakes.NotionAlice
 
 func (w *world) notionPage(con string) verify.Result {
 	return w.call(con, "notion.page.get@1", httpReq{method: http.MethodGet,
@@ -65,7 +71,7 @@ func TestNotionOAuthSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Account.ID != fakes.NotionBotID || c.Account.Label != fakes.NotionWorkspace || len(c.Scopes) != 0 {
+	if c.Account.ID != notionPerson || c.Account.ActsAs != fakes.NotionBotID || c.Account.Label != fakes.NotionWorkspace || len(c.Scopes) != 0 {
 		t.Fatalf("committed %+v", c)
 	}
 	reqs := w.notionTokenRequests()
@@ -276,5 +282,112 @@ func TestNotionOAuthOldFence(t *testing.T) {
 	}
 	if n := len(w.notionTokenRequests()); n != 0 {
 		t.Fatalf("%d token requests", n)
+	}
+}
+
+// Another app, or a token made anew, answers with another bot: the account is still the person's in that workspace, and
+// the connection learns the new bot. An internal integration belongs to no person: its account is its bot, another one.
+func TestNotionAccountIsThePerson(t *testing.T) {
+	// Every integration has a bot of its own, so these are none of the fixtures' internal ones.
+	const bot1, bot2 = "b0710000-0000-4000-8000-0000000000a1", "b0710000-0000-4000-8000-0000000000a2"
+	w, con := notionOAuthWorld(t)
+	person := func(label, bot string) string {
+		tk := canary.New(label)
+		w.env.Tokens.Add(tk, fakes.Grant{Service: fakes.ServiceNotion, Account: bot, Client: label,
+			Scopes: []string{fakes.NotionReadContent}, Expires: time.Now().Add(time.Hour)})
+		return tk
+	}
+	if c, err := w.token(con, person("app-1", bot1)); err != nil || c.Account.ID != notionPerson {
+		t.Fatalf("account %q, %v", c.Account.ID, err)
+	}
+	c, err := w.token(con, person("app-2", bot2))
+	if err != nil || c.Account.ID != notionPerson || c.Account.ActsAs != bot2 {
+		t.Errorf("another app: account %q as %q, %v", c.Account.ID, c.Account.ActsAs, err)
+	}
+	if _, err := w.token(con, fakes.NotionToken); state.Code(err) != brokerlocal.CodeAccountMismatch {
+		t.Errorf("an internal integration's token: %v", err)
+	}
+	if c, err := w.token(w.connection("notion", false), fakes.NotionToken); err != nil || c.Account.ID != fakes.NotionBotID {
+		t.Errorf("an internal integration: account %q, %v", c.Account.ID, err)
+	}
+}
+
+// A connection from before is pinned to the bot. The next check finds the bot and the person in one answer and moves it.
+func TestNotionConnectionMovesToThePerson(t *testing.T) {
+	w, con := notionOAuthWorld(t)
+	w.connectOAuth(con)
+	bot := fakes.NotionBotID
+	if _, err := w.state.LocalEditConnection(w.ctx, con, state.LocalEdit{Account: &bot}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := w.state.Check(w.ctx, con, brokerlocal.SlotDefault)
+	if err != nil || c.Account.ID != notionPerson || c.AccountWas != bot {
+		t.Fatalf("account %q, was %q, %v", c.Account.ID, c.AccountWas, err)
+	}
+	if rec, _, err := w.state.Record(con); err != nil || rec.Account != notionPerson {
+		t.Fatalf("pinned to %q, %v", rec.Account, err)
+	}
+}
+
+// A sign-in is a person's. If Notion's answer names none, the bot must not become the account: another app or sign-in
+// would give another one. A pasted secret of an internal integration has no person, and its account is the bot.
+func TestNotionSignInNeedsAPerson(t *testing.T) {
+	w, con := notionOAuthWorld(t)
+	b, err := w.oauth.Begin(w.ctx, con, "", nil, "", state.SourceLocal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, st := w.consent(b.AuthorizeURL)
+	w.env.Inject(fakes.HostNotion,
+		fakes.Fault{Status: http.StatusOK, Body: `{"access_token":"` + canary.New("no-person") + `","token_type":"bearer"}`},
+		fakes.Fault{Status: http.StatusOK, Body: `{"object":"user","id":"` + fakes.NotionBotID + `","type":"bot","bot":{"owner":{"type":"workspace","workspace":true},"workspace_id":"` +
+			fakes.NotionWorkspaceID + `"}}`})
+	if _, err := w.oauth.Complete(w.ctx, con, "", st, code, ""); refusal(err) != brokerlocal.CodeAccountProbeFailed {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := w.st.Credential(w.ctx, con, brokerlocal.SlotDefault); err == nil {
+		t.Fatal("a credential was stored")
+	}
+	if rec, _, err := w.state.Record(con); err != nil || rec.Account != "" {
+		t.Fatalf("pinned to %q, %v", rec.Account, err)
+	}
+}
+
+// A service's answer that repeats the credential must not carry it into the record or to the gateway, by whichever id.
+func TestNoAccountIDRepeatsTheCredential(t *testing.T) {
+	mf, err := apimanifests.Get("notion", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Decode(mf.JSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Account.ActsAs = "/name" // apart from the id, whose own check would come first
+	doc, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := state.NewManifests([]state.ManifestSource{{JSON: doc}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorldManifests(t, ms)
+	me := func(name, workspace string) {
+		w.env.Inject(fakes.HostNotion, fakes.Fault{Status: http.StatusOK, Body: `{"id":"` + fakes.NotionBotID + `","name":"` + name +
+			`","type":"bot","bot":{"owner":{"type":"user","user":{"id":"` + fakes.NotionAlice + `"}},"workspace_id":"` + workspace + `"}}`})
+	}
+	con := w.connection("notion", false)
+	me("kelso", fakes.NotionToken)
+	if _, err := w.token(con, fakes.NotionToken); state.Code(err) != brokerlocal.CodeAccountProbeFailed {
+		t.Errorf("in the steady id: %v", err)
+	}
+	me(fakes.NotionToken, fakes.NotionWorkspaceID)
+	if c, err := w.token(con, fakes.NotionToken); err != nil || c.Account.ActsAs != "" {
+		t.Errorf("in the id it acts as: %q, %v", c.Account.ActsAs, err)
+	}
+	me("kelso", fakes.NotionWorkspaceID)
+	if c, err := w.token(con, fakes.NotionToken); err != nil || c.Account.ActsAs != "kelso" {
+		t.Errorf("an ordinary answer: %q, %v", c.Account.ActsAs, err)
 	}
 }

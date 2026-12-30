@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"log/slog"
+	"reflect"
 	"testing"
 	"time"
 
@@ -518,4 +519,54 @@ func str(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// A connection pinned with its connector's earlier account id moves to the stable one at a check. The audit names both,
+// and the op code and the events get the id the service's answers use.
+func TestCheckMovesTheAccountID(t *testing.T) {
+	w := newWorld(t)
+	con := w.create("work", gen.ShortcutReadOnly, nil)
+	w.broker.accountWas, w.broker.actsAs = "bot", "bot"
+	before := len(w.audit.Entries())
+	if _, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: con.Id}); err != nil {
+		t.Fatal(err)
+	}
+	entries := w.audit.Entries()[before:]
+	if len(entries) != 1 || !reflect.DeepEqual(entries[0].Fields["account_id"], map[string]any{"from": "bot", "to": "1234"}) {
+		t.Errorf("logged %+v", entries)
+	}
+	c, err := routing.NewConnections(w.st.WithWorkspace).Get(w.ctx, w.wsp, "work")
+	if err != nil || c.AccountID != "bot" {
+		t.Errorf("ops act as %q, %v", c.AccountID, err)
+	}
+	if v := w.get(con.Id); str(v.AccountId) != "1234" {
+		t.Errorf("the API shows %q", str(v.AccountId))
+	}
+}
+
+// The same person signs in through another integration, so the service's answers name another bot. An answer to the old
+// credential that comes late doesn't put the old bot back, or kelso would take its own writes for somebody else's.
+func TestALateAnswerKeepsTheNewerActsAs(t *testing.T) {
+	w := newWorld(t)
+	con := w.create("work", gen.ShortcutReadOnly, nil)
+	check := func(revision int64, bot, want string) {
+		t.Helper()
+		w.clock.Advance(admin.CheckInterval)
+		w.broker.mu.Lock()
+		w.broker.run, w.broker.revision, w.broker.actsAs = 1, revision, bot
+		w.broker.mu.Unlock()
+		if _, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: con.Id}); err != nil {
+			t.Fatal(err)
+		}
+		c, err := routing.NewConnections(w.st.WithWorkspace).Get(w.ctx, w.wsp, "work")
+		if err != nil || c.AccountID != want {
+			t.Errorf("after revision %d with %q ops act as %q, %v; want %q", revision, bot, c.AccountID, err, want)
+		}
+	}
+	check(1, "bot-old", "bot-old")
+	check(2, "bot-new", "bot-new")
+	check(1, "bot-old", "bot-new")
+	check(2, "bot-new", "bot-new")
+	check(3, "", "bot-new") // it says nothing of it
+	check(3, "bot-3", "bot-3")
 }

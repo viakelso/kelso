@@ -334,3 +334,22 @@ func TestIntakeNormalizeGetsAccount(t *testing.T) {
 		t.Fatalf("without an account the normaliser saw %q", none.seen)
 	}
 }
+
+// TestIntakeKnowsTheAccountByTheIDItActsAs: Notion names the integration's bot as the author of kelso's own writes, not
+// the workspace and person the account id is. Compared with the account id, they would all look like somebody else's.
+func TestIntakeKnowsTheAccountByTheIDItActsAs(t *testing.T) {
+	w, _ := attributedWorld(t)
+	if err := testkit.Seed(w.ctx, w.db.Admin, fstest.MapFS{"acts.sql": {Data: []byte(
+		"-- +goose Up\nUPDATE connections SET account_id = 'workspace:person', account_acts_as = 'u-self' WHERE id = '" + string(w.con) + "';\n")}}); err != nil {
+		t.Fatal(err)
+	}
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	wt := w.mustCreate(p, sub, project42, "issue.updated")
+	w.sync()
+	f := fed{world: w}
+	f.send(batch(wt.Source, 1, 1, false, page(issue(1, "2026-12-06T09:00:30Z", "", map[string]any{"author": "u-self"}))))
+	if evs := w.read(p, sub); len(evs) != 1 || evs[0].Actor == nil || !evs[0].Actor.Self {
+		t.Fatalf("the connection's own change: %+v", evs)
+	}
+}

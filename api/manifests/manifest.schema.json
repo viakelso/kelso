@@ -302,6 +302,20 @@
             }
           ]
         },
+        "stable_id": {
+          "description": "A better id than id, for a service whose id can change while the account stays the same: the account id where the answer has all of these pointers, id where it doesn't. A connection pinned with id moves to it once (06 Identity probe).",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^/"
+          },
+          "minItems": 1
+        },
+        "acts_as": {
+          "description": "The id the service's own answers use for the account, where the account id is another one; an event's author is compared with it.",
+          "type": "string",
+          "pattern": "^/"
+        },
         "label": {
           "type": "string",
           "pattern": "^/"
