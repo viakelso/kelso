@@ -36,6 +36,7 @@
 package keys
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -1151,7 +1152,13 @@ func (m *Manager) openDEK(ctx context.Context, wsp ids.WorkspaceID, ref keywrap.
 	if err != nil {
 		return nil, fmt.Errorf("keys: unwrap with data v%d: %w", ref.Version, err)
 	}
-	m.cache.put(ck, wsp, gen, dek, m.now())
+	// Inside a caller's transaction the key version may be one it made, which a rollback takes back; the next version
+	// then gets the same reference, and an entry of the first would open what no stored key can.
+	kept := bytes.Clone(dek)
+	store.AfterCommit(ctx, func(context.Context) {
+		m.cache.put(ck, wsp, gen, kept, m.now())
+		clear(kept)
+	})
 	return dek, nil
 }
 

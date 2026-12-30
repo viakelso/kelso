@@ -321,16 +321,31 @@ func (s *Service) hasPasskey(ctx context.Context, user core.UserID) (bool, error
 	return len(pks) > 0, nil
 }
 
-// settingsOp runs an approved kelso.settings.confirmations@1 in the execution's transaction, as its requester: only
+// settingsOp runs an approved kelso.settings.confirmations@1 in one transaction, as its requester: only
 // while the requester is still an active owner, while the settings it replaces are still in place (otherwise conflict, and the requester asks again), and a switch
 // to passkey only while the requester still has a passkey.
 type settingsOp struct{ s *Service }
 
-func (o settingsOp) Execute(ctx context.Context, q *store.Queries, a core.Approval) ([]byte, error) {
+// OwnTransactions implements core.OwnTxOp: a switch to passkey asks the identity side for the requester's first.
+func (settingsOp) OwnTransactions() {}
+
+func (o settingsOp) Execute(ctx context.Context, _ *store.Queries, a core.Approval) (out []byte, err error) {
+	var noPasskey error // refused below, once the requester and the settings are found as they were
+	if core.ConfirmMethod(a.Bind["method"]) == core.ConfirmPasskey {
+		noPasskey = o.s.needPasskey(ctx, core.UserID(a.Requester.Root()))
+	}
+	err = o.s.tx(ctx, func(q *store.Queries) error {
+		out, err = o.change(ctx, q, a, noPasskey)
+		return err
+	})
+	return out, err
+}
+
+func (o settingsOp) change(ctx context.Context, q *store.Queries, a core.Approval, noPasskey error) ([]byte, error) {
 	s := o.s
 	next := Settings{Method: core.ConfirmMethod(a.Bind["method"]), FloorPasskey: a.Bind["floor_passkey"] == "on",
 		AllowPasswordOnly: a.Bind["allow_password_only"] == "true", PasswordOnlyAck: a.Bind["password_only_ack"]}
-	if a.Connection != "" || q == nil || a.Workspace != s.cfg.Workspace || (next.AllowPasswordOnly && next.PasswordOnlyAck == "") {
+	if a.Connection != "" || a.Workspace != s.cfg.Workspace || (next.AllowPasswordOnly && next.PasswordOnlyAck == "") {
 		return nil, kelso.New(problem.Conflict, "the settings change does not match its approval")
 	}
 	switch next.Method {
@@ -356,8 +371,8 @@ func (o settingsOp) Execute(ctx context.Context, q *store.Queries, a core.Approv
 		return nil, kelso.New(problem.LevelRequired, "the requester is no longer an owner; an owner asks again")
 	}
 	if next.Method == core.ConfirmPasskey && cur.Method != core.ConfirmPasskey {
-		if err := s.needPasskey(ctx, core.UserID(by)); err != nil {
-			return nil, err
+		if noPasskey != nil {
+			return nil, noPasskey
 		}
 	}
 	if err := s.write(ctx, q, cur, next, by, a.ID, "api"); err != nil {

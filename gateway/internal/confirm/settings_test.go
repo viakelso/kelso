@@ -14,7 +14,6 @@ import (
 	"viakelso.com/kelso/gateway/internal/confirm"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
-	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/webauthn/webauthntest"
 	"viakelso.com/kelso/pkg/evidence"
 )
@@ -76,10 +75,7 @@ func (w *world) execute(id core.ApprovalID) error {
 	if op == nil || cl.Decision.Outcome != core.OutcomeAllow {
 		w.t.Fatalf("claimed %s: %+v", cl.Approval.Op, cl.Decision)
 	}
-	err = w.store.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
-		_, err := op.Execute(w.ctx, q, cl.Approval)
-		return err
-	})
+	_, err = core.ExecuteInternal(w.ctx, w.store.WithWorkspace, w.wsp, op, cl.Approval)
 	res := core.ExecutionResult{Status: core.ApprovalExecuted}
 	if err != nil {
 		res = core.ExecutionResult{Status: core.ApprovalFailed, Code: string(kelso.CodeOf(err))}

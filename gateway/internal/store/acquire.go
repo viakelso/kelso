@@ -100,8 +100,9 @@ func callers(n int) string {
 // openTx is a transaction as its Queries hold it: with the store and workspace it belongs to, so Join can hand it on.
 type openTx struct {
 	pgx.Tx
-	st  *Store
-	wsp string
+	st    *Store
+	wsp   string
+	after *[]func() // what AfterCommit was given, shared with every savepoint of the transaction
 }
 
 type joinKey struct{}
@@ -129,13 +130,35 @@ func Join(ctx context.Context, q *Queries) context.Context {
 	return ctx
 }
 
+// AfterCommit runs fn once the transaction ctx joined has committed, and never if it rolled back, or the savepoint fn
+// was given in did; without a joined transaction it runs fn at once. It is for what only this process sees of a change
+// (a wake-up, a dropped cache): run inside the transaction, it would act on what isn't there yet. fn gets ctx without
+// the transaction.
+func AfterCommit(ctx context.Context, fn func(ctx context.Context)) {
+	t, _ := ctx.Value(joinKey{}).(*openTx)
+	if t == nil {
+		fn(ctx)
+		return
+	}
+	out := context.WithValue(ctx, joinKey{}, (*openTx)(nil))
+	*t.after = append(*t.after, func() { fn(out) })
+}
+
 // savepoint runs fn in a savepoint of t.
 func (t *openTx) savepoint(ctx context.Context, fn func(q *Queries) error) error {
 	sp, err := t.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("store: savepoint: %w", redact(err))
 	}
-	return finish(ctx, sp, "savepoint", func() error { return fn(New(&openTx{Tx: sp, st: t.st, wsp: t.wsp})) })
+	committed, before := false, len(*t.after)
+	defer func() {
+		if !committed {
+			*t.after = (*t.after)[:before]
+		}
+	}()
+	err = finish(ctx, sp, "savepoint", func() error { return fn(New(&openTx{Tx: sp, st: t.st, wsp: t.wsp, after: t.after})) })
+	committed = err == nil
+	return err
 }
 
 // finish commits tx when fn returns nil and rolls it back otherwise, also when fn panics.

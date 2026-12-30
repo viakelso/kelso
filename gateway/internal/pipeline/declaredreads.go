@@ -100,7 +100,7 @@ func (p *Pipeline) AuthorizeWriteRead(ctx context.Context, pr core.Principal, co
 	case core.OutcomeAllow, core.OutcomeAsk, core.OutcomeAskJudge:
 		return opruntime.BoundToWrite(desc.Targets, writeTargets), nil
 	default:
-		return false, denial(d)
+		return false, core.Denial(d)
 	}
 }
 
@@ -156,6 +156,6 @@ func (p *Pipeline) decideRead(ctx context.Context, pr core.Principal, con core.C
 		}
 		return e
 	default:
-		return denial(d)
+		return core.Denial(d)
 	}
 }

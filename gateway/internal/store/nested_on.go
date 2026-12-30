@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"strings"
 	"sync"
 )
 
@@ -18,44 +17,10 @@ import (
 
 var openByGoroutine sync.Map // goroutine id → where it opened its transaction
 
-// known are the functions that still open a transaction inside another. They are rare next to reading events or
-// checking a key, and each is to be changed and removed from here; nothing is added.
-var known = []string{
-	"apps.(*Registry).applied",
-	"approvals.(*Service).DecideUpstream",
-	"confirm.(*Service).Spend",
-	"confirm.settingsOp.Execute",
-	"notify.(*Service).seal",
-	"notify.(*Service).unseal",
-	"rewrap.(*Runner).batch",
-	"rewrap.(*Runner).localsCurrent",
-	"tokens.(*ChildSessions).Mint",
-	"tokens.(*Service).clientAuth",
-	"twoperson.activateOp.Execute",
-	"twoperson.memberOp.Execute",
-	"upstream.(*Service).refuseStranding",
-	"upstream.(*Service).setEventsSecret",
-	"upstream.idpOp.Execute",
-}
-
-func isKnown(stack string) bool {
-	for f := range strings.SplitSeq(stack, " < ") {
-		for _, k := range known {
-			if rest, ok := strings.CutPrefix(f, k); ok && (rest[0] == ':' || rest[0] == '.') {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func opening(at func(n int) string) (ended func()) {
 	id := goroutineID()
-	here := at(32) // as deep as a known function may be
+	here := at(16)
 	if outer, nested := openByGoroutine.Load(id); nested {
-		if isKnown(here) {
-			return func() {} // the outer one stays recorded
-		}
 		msg := fmt.Sprintf("store: a transaction is opened while this goroutine holds one; pass store.Join(ctx, q)\n"+
 			"  opened: %s\n  held:   %s", here, outer)
 		// Also on stderr: a recover on the way up would hide the panic's text.

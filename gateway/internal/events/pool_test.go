@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/apps"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
@@ -138,6 +139,98 @@ func TestFailedRotationLeavesNoKeyBehind(t *testing.T) {
 	}
 }
 
+// A data key opened in a transaction that made its key version is cached only if the transaction commits. After a
+// rollback the next version gets the same reference with other key material, and a cached entry would open what no
+// stored key can.
+func TestRolledBackKeyIsNotCached(t *testing.T) {
+	kr := newKeyring(t)
+	w := newWorldWith(t, store.Options{}, func(st *store.Store) keywrap.KeyWrapper { return keys.Envelope(kr, st) })
+	aad, boom := []byte("aad"), errors.New("boom")
+	var wrapped keys.Wrapped
+	seal := func(open func(context.Context, *store.Queries) error, then error) error {
+		return w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+			if _, err := w.km.Rotate(store.Join(w.ctx, q), w.wsp, keywrap.PurposeData); err != nil {
+				return err
+			}
+			dek, wr, err := w.km.NewDEKIn(w.ctx, q, w.wsp, aad)
+			if err != nil {
+				return err
+			}
+			clear(dek)
+			wrapped = wr
+			if err := open(w.ctx, q); err != nil {
+				return err
+			}
+			return then
+		})
+	}
+	for name, open := range map[string]func(context.Context, *store.Queries) error{
+		"OpenDEKIn": func(ctx context.Context, q *store.Queries) error {
+			_, err := w.km.OpenDEKIn(ctx, q, w.wsp, wrapped, aad)
+			return err
+		},
+		"OpenDEK": func(ctx context.Context, q *store.Queries) error {
+			_, err := w.km.OpenDEK(store.Join(ctx, q), w.wsp, wrapped, aad)
+			return err
+		},
+	} {
+		if err := seal(open, boom); !errors.Is(err, boom) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		k, err := w.km.Rotate(w.ctx, w.wsp, keywrap.PurposeData)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ref := keys.FormatRef(k.Ref); ref != wrapped.KeyRef {
+			t.Fatalf("%s: the next version is %s, not %s again", name, ref, wrapped.KeyRef)
+		}
+		if _, err := w.km.OpenDEK(w.ctx, w.wsp, wrapped, aad); err == nil {
+			t.Errorf("%s: a data key of the rolled-back version opened", name)
+		}
+		if err := seal(open, nil); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := w.km.OpenDEK(w.ctx, w.wsp, wrapped, aad); err != nil {
+			t.Errorf("%s: after the commit: %v", name, err)
+		}
+	}
+}
+
+// A read that can't load the policy because the database is busy fails as something to try again, and the event stays
+// queued.
+func TestBusyPolicyReadIsWorthRepeating(t *testing.T) {
+	w := newWorldWith(t, store.Options{}, func(*store.Store) keywrap.KeyWrapper { return fakes.NewKeyWrapper() })
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	wt := w.mustCreate(p, sub, project42, "issue.updated")
+	w.sync()
+	if _, err := w.intake.Batch(w.ctx, w.wsp, "brk_test", batch(wt.Source, 1, 1, false,
+		page(issue(1, "2026-12-06T09:00:00Z", "updated", nil)))); err != nil {
+		t.Fatal(err)
+	}
+	was := w.watches.cfg.Policy
+	w.watches.cfg.Policy = policy.NewEngine(busyPolicies{})
+	_, err := w.sink.Read(w.ctx, p, sub, "", 10, 0)
+	if a := core.AnswerOf(err); err == nil || a.Code != problem.Transient || a.RetryAfter != core.BusyRetryAfter {
+		t.Fatalf("read: %v, answered %+v", err, a)
+	}
+	w.watches.cfg.Policy = was
+	if pg, err := w.sink.Read(w.ctx, p, sub, "", 10, 0); err != nil || len(pg.Events) != 1 {
+		t.Fatalf("the next read: %d events, %v", len(pg.Events), err)
+	}
+}
+
+// busyPolicies is a policy source whose database has no free connection.
+type busyPolicies struct{}
+
+func (busyPolicies) ActivePolicy(context.Context, core.WorkspaceID) (*policy.Policy, error) {
+	return nil, store.ErrBusy
+}
+
+func (busyPolicies) PolicyByHash(context.Context, core.WorkspaceID, [32]byte) (*policy.Policy, error) {
+	return nil, store.ErrBusy
+}
+
 // failingPublic is a key backend that creates keys and then can't read their public half.
 type failingPublic struct{ keywrap.KeyWrapper }
 
@@ -195,4 +288,51 @@ type failingTaints struct{ core.TaintTracker }
 
 func (failingTaints) Record(context.Context, *store.Queries, core.WorkspaceID, core.OwnerKey, []core.Ref, core.Taint) error {
 	return errors.New("no taints")
+}
+
+// systemEvents records the system events sent to it.
+type systemEvents struct {
+	core.EventSink
+	types []string
+}
+
+func (s *systemEvents) System(_ context.Context, _ core.WorkspaceID, _ core.Audience, typ, _ string, _ map[string]any) error {
+	s.types = append(s.types, typ)
+	return nil
+}
+
+// A consent change that pauses an app's watches does it in its own transaction: when the change fails they stay
+// active, and nobody is told they paused.
+func TestPauseRollsBackWithTheConsentChange(t *testing.T) {
+	w := newWorldWith(t, store.Options{MaxConns: 1, AcquireTimeout: 5 * time.Second},
+		func(*store.Store) keywrap.KeyWrapper { return fakes.NewKeyWrapper() })
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	wt := w.mustCreate(p, sub, project42, "issue.updated")
+	notices := &systemEvents{EventSink: w.watches.cfg.Events}
+	w.watches.cfg.Events = notices
+	pause := func(then error) {
+		t.Helper()
+		err := w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+			n, err := w.watches.PauseForChain(store.Join(w.ctx, q), w.wsp, p.Root(), "", nil, core.PauseConsent)
+			if err != nil || n != 1 {
+				t.Fatalf("paused %d, %v", n, err)
+			}
+			if len(notices.types) != 0 {
+				t.Fatalf("told before the commit: %+v", notices.types)
+			}
+			return then
+		})
+		if !errors.Is(err, then) {
+			t.Fatal(err)
+		}
+	}
+	pause(errors.New("the change failed"))
+	if st, _ := w.status(p, wt.ID); st != core.WatchActive || len(notices.types) != 0 {
+		t.Fatalf("after a failed change: %s, told %+v", st, notices.types)
+	}
+	pause(nil)
+	if st, why := w.status(p, wt.ID); st != core.WatchPaused || why != core.PauseConsent || len(notices.types) != 1 {
+		t.Fatalf("after the change: %s %s, told %+v", st, why, notices.types)
+	}
 }

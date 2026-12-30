@@ -375,6 +375,10 @@ func (s *Watches) evaluate(ctx context.Context, p core.Principal, con core.Conne
 	if policyUnavailable(d) {
 		// Not the policy's answer: the version couldn't be loaded. An internal failure, so re-evaluation backs off
 		// and tries again instead of recording a deny that would stick until the next activation.
+		// A busy database stays its cause, so a caller is told to try again (core.AnswerOf).
+		if d.DenyCode == string(problem.Transient) {
+			return core.Decision{}, kelso.Wrap(problem.Internal, store.ErrBusy, "policy unavailable")
+		}
 		return core.Decision{}, kelso.New(problem.Internal, "policy unavailable")
 	}
 	return d, nil
@@ -1186,11 +1190,14 @@ func (s *Watches) PauseForChain(ctx context.Context, wsp core.WorkspaceID, root 
 	if err != nil {
 		return 0, err
 	}
-	for _, r := range rows {
-		s.notify(ctx, wsp, r, "watch.paused", reason)
-	}
 	if len(rows) > 0 {
-		s.syncSources(ctx, wsp)
+		// Both wake something in this process, which would find nothing changed before the commit.
+		store.AfterCommit(ctx, func(ctx context.Context) {
+			for _, r := range rows {
+				s.notify(ctx, wsp, r, "watch.paused", reason)
+			}
+			s.syncSources(ctx, wsp)
+		})
 	}
 	return len(rows), nil
 }
