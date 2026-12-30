@@ -613,12 +613,13 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	stepUp.s, accountsRef.s, g.authn = an, an, an
-	g.events.SetAccess(func(ctx context.Context, p core.Principal) (core.Principal, error) {
+	access := func(ctx context.Context, p core.Principal) (core.Principal, error) {
 		if p.WebSession != "" {
 			return an.Current(ctx, p)
 		}
 		return tok.Current(ctx, p)
-	})
+	}
+	g.events.SetAccess(access)
 	hub.SetApprovers(an.Approvers) // 26 Pinned approvers: RegisterResult and Welcome carry the owners' passkeys
 	signer := grantSigner{km: km}
 	previews := &laterPreviews{} // the content release renders its previews; set below
@@ -824,7 +825,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
-	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Idempotency: idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok,
+	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Idempotency: idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access,
 		Upstream: up, UpstreamSignIn: an,
 		Confirmations: conf, UpstreamConfirm: conf.Complete,
 		ConfirmSettings:  conf,

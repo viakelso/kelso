@@ -178,6 +178,63 @@ func TestEventStreamEndsWithItsAccess(t *testing.T) {
 	}
 }
 
+// A 401 calls a token invalid once the token ended, also in the middle of a long-poll, and not while it is good.
+func TestOnlyAnEndedTokenIsCalledInvalid(t *testing.T) {
+	home, _, _ := newSides(t)
+	bg, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = home.events.Run(bg) }()
+	t.Cleanup(func() { stop(); <-done })
+	pk := newProofKey(t)
+	tr, err := deviceLogin(t, home, pk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := func(method, path string) string {
+		nonce, err := home.tokens.DPoPNonce(t.Context(), home.cfg.Workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pk.proof(t, method, gwOrigin+path, nonce, tr.AccessToken)
+	}
+	send := func(method, path, query, body string) answer {
+		r := httptest.NewRequest(method, gwOrigin+path+query, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "DPoP "+tr.AccessToken)
+		r.Header.Set("DPoP", proof(method, path))
+		return home.serve(r)
+	}
+	p, err := home.tokens.VerifyAccess(t.Context(), core.AccessRequest{Token: tr.AccessToken, Scheme: "DPoP",
+		DPoP: proof(http.MethodGet, "/v1/me"), Method: http.MethodGet, URL: gwOrigin + "/v1/me", Resource: "/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(what string, a answer, want bool) {
+		t.Helper()
+		h := a.header.Get("WWW-Authenticate")
+		if a.code != http.StatusUnauthorized || strings.Contains(h, `error="invalid_token"`) != want {
+			t.Errorf("%s: %d %q %s, want invalid_token: %v", what, a.code, h, a.body, want)
+		}
+	}
+	check("a web session is needed", send(http.MethodPost, "/v1/me/passkeys/options", "", "{}"), false)
+	a := send(http.MethodPost, "/v1/subscriptions", "", `{"system_types":["watch.paused"]}`)
+	var sub struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(a.body, &sub); err != nil || a.code != http.StatusCreated {
+		t.Fatalf("subscription: %d %s", a.code, a.body)
+	}
+	revoked := make(chan error, 1)
+	time.AfterFunc(500*time.Millisecond, func() {
+		revoked <- home.tokens.RevokeFamily(context.WithoutCancel(t.Context()), p.Workspace, p.Family, "test")
+	})
+	check("revoked during a long-poll", send(http.MethodGet, "/v1/subscriptions/"+sub.ID+"/events", "?wait=20", ""), true)
+	if err := <-revoked; err != nil {
+		t.Fatal(err)
+	}
+	check("revoked", send(http.MethodGet, "/v1/me", "", ""), true)
+}
+
 // deviceLogin signs a device of the side's owner in and returns its tokens.
 func deviceLogin(t *testing.T, s *side, pk proofKey) (core.TokenResult, error) {
 	t.Helper()

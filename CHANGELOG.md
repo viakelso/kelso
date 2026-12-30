@@ -58,7 +58,7 @@ This will be the first public release. **There is no upgrade path from an instal
   stream again with `Last-Event-ID`; it misses no event. The Go and TypeScript SDKs and `kelso events tail` do that by
   themselves. A waiting long-poll ends the same way, with 401.
 - A 401 for a refused access token says `error="invalid_token"` in `WWW-Authenticate`, so that a client whose clock is
-  behind gets a new token too.
+  behind gets a new token too. A 401 for another reason doesn't say it.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
   events from durable queues, by long-poll or server-sent events.
 - Slack and Mattermost watches report edits, deletions and reactions, added and removed. Slack's come only over Socket

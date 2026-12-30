@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -48,14 +49,71 @@ func TestUnauthenticatedIsAProblem(t *testing.T) {
 	if p["code"] != "unauthenticated" || p["type"] != httpapi.ProblemType+"unauthenticated" {
 		t.Fatalf("problem %v", p)
 	}
-	// A refused token is named, so that a client gets a new one even if its own clock calls the old one good.
 	if strings.Contains(r.h.Get("WWW-Authenticate"), "invalid_token") {
 		t.Fatalf("challenge without a token: %s", r.h.Get("WWW-Authenticate"))
 	}
-	r = w.do(http.MethodGet, "/v1/me", nil, "X-Fake-Unauthenticated", "1", "Authorization", "DPoP "+canary.New("token"))
-	if h := r.h.Get("WWW-Authenticate"); r.code != http.StatusUnauthorized || !strings.HasPrefix(h, `DPoP error="invalid_token"`) {
-		t.Fatalf("a refused token: %d %s", r.code, h)
+}
+
+// Only a 401 about the token says invalid_token: a client renews its token on it and sends the request again.
+func TestOnlyARefusedTokenIsCalledInvalid(t *testing.T) {
+	bad := kelso.New(problem.Unauthenticated, "approval evidence")
+	refusing := func(err error) option {
+		return func(cfg *httpapi.Config) { cfg.Approvals = refusingWait{cfg.Approvals, err} }
 	}
+	access := func(err error) option {
+		return func(cfg *httpapi.Config) {
+			cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) { return p, err }
+		}
+	}
+	const wait = "/v1/approvals/apr_x/wait"
+	for name, c := range map[string]struct {
+		opts    []option
+		foreign bool   // a token of another workspace
+		method  string // GET wait unless set
+		path    string
+		body    any
+		auth    []string // instead of a good token
+		want    bool
+	}{
+		"another reason":               {opts: []option{refusing(bad), access(nil)}},
+		"another reason, no check":     {opts: []option{refusing(bad)}},
+		"another reason, check failed": {opts: []option{refusing(bad), access(kelso.New(problem.Transient, ""))}},
+		"ended while the request ran":  {opts: []option{refusing(bad), access(kelso.New(problem.Unauthenticated, "expired"))}, want: true},
+		"another workspace's":          {opts: []option{access(nil)}, foreign: true, path: "/v1/me", want: true},
+		"unknown":                      {auth: []string{"Authorization", "Bearer " + canary.New("token")}, want: true},
+		"no scheme":                    {auth: []string{"Authorization", canary.New("token")}, want: true},
+		"another scheme":               {auth: []string{"Authorization", "Basic " + canary.New("token")}, want: true},
+		// Nothing looks at the token there.
+		"a route without sign-in": {opts: []option{access(kelso.New(problem.Unauthenticated, ""))}, method: http.MethodPost,
+			path: "/v1/auth/enrol/options", body: map[string]any{"code": "wrong"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, c.opts...)
+			p := w.principal()
+			if c.foreign {
+				p.Workspace = "wsp_other"
+			}
+			auth := c.auth
+			if auth == nil {
+				auth = []string{"Authorization", "Bearer " + w.token(p)}
+			}
+			r := w.do(cmp.Or(c.method, http.MethodGet), cmp.Or(c.path, wait), c.body, append(auth, client, "test")...)
+			h := r.h.Get("WWW-Authenticate")
+			if r.code != http.StatusUnauthorized || !strings.HasPrefix(h, "DPoP ") || strings.Contains(h, "invalid_token") != c.want {
+				t.Fatalf("%d %q %s, want invalid_token: %v", r.code, h, r.body, c.want)
+			}
+		})
+	}
+}
+
+// refusingWait is an approval service whose wait is refused.
+type refusingWait struct {
+	core.ApprovalService
+	err error
+}
+
+func (a refusingWait) Wait(context.Context, core.Principal, core.ApprovalID, time.Duration) (core.Approval, error) {
+	return core.Approval{}, a.err
 }
 
 func TestBrowserWritesNeedTheClientHeader(t *testing.T) {

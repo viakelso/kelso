@@ -40,12 +40,15 @@ type Config struct {
 	PublicOrigin  string           // https://gateway.example, no trailing slash: DPoP htu, wait URLs
 	Authenticator core.Authenticator
 	Tokens        core.TokenService
-	Passkeys      core.PasskeyService
-	AS            core.AuthorizationServer
-	TokenAdmin    core.TokenAdmin
-	Policy        core.PolicyEngine
-	PolicyStore   core.PolicyStore
-	Approvals     core.ApprovalService
+	// Access answers a token's principal as its access stands now, or refuses it: a 401 that comes after the token was
+	// admitted names the token only if this refuses it too. Without it no such answer does.
+	Access      func(ctx context.Context, p core.Principal) (core.Principal, error)
+	Passkeys    core.PasskeyService
+	AS          core.AuthorizationServer
+	TokenAdmin  core.TokenAdmin
+	Policy      core.PolicyEngine
+	PolicyStore core.PolicyStore
+	Approvals   core.ApprovalService
 	// ClientApprovals is the approval service's part for client apps' signed decisions (35 Client approvals); nil
 	// refuses them with client_approval_disabled.
 	ClientApprovals core.ClientApprovalService
@@ -370,6 +373,10 @@ type reqInfo struct {
 	needNonce  bool        // a DPoP proof lacked the current server nonce (NonceSignal)
 	// caller is the principal capture authenticated to read a long body: its proof is spent, so it isn't checked again.
 	caller *core.Principal
+	// What became of the request's access token: refused, or admitted as this principal. Neither without a token, or on
+	// an operation that looks at none.
+	tokenRefused bool
+	byToken      *core.Principal
 }
 
 func info(ctx context.Context) *reqInfo {
@@ -536,6 +543,8 @@ func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHa
 			return nil, err
 		}
 		if err := s.admitWorkspace(op, p); err != nil {
+			ri := info(ctx)
+			ri.tokenRefused = ri.byToken != nil // the answer is the one an unknown token gets
 			s.auditRefusal(r, &p, err)
 			return nil, err
 		}
@@ -584,6 +593,12 @@ func hasAny(p core.Principal, scopes []string) bool {
 // of another workspace: admitWorkspace says which operations it reaches.
 func (s *Server) authenticate(ctx context.Context, r *http.Request) (core.Principal, error) {
 	p, err := s.verifyCaller(ctx, r)
+	if len(r.Header.Values("Authorization")) > 0 {
+		ri := info(ctx)
+		if ri.tokenRefused = kelso.CodeOf(err) == problem.Unauthenticated; err == nil {
+			ri.byToken = &p
+		}
+	}
 	if err == nil {
 		reqbody.Authenticated(ctx)
 	}

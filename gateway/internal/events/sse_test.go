@@ -187,8 +187,10 @@ func TestStreamAsksForItsAccessAgain(t *testing.T) {
 		access  func(core.Principal) (core.Principal, error)
 		queued  int // events the stream has read but not handed out when access ends
 		late    bool
-		signal  func(core.Principal) core.PrincipalID // whose end is signalled; nil: nobody's
-		want    problem.Code
+		expires bool // access ends with the token, which nothing signals
+
+		signal func(core.Principal) core.PrincipalID // whose end is signalled; nil: nobody's
+		want   problem.Code
 	}{
 		"quiet":    {recheck: 100 * time.Millisecond, access: refused, want: problem.Unauthenticated},
 		"buffered": {recheck: time.Nanosecond, access: refused, queued: 2, want: problem.Unauthenticated},
@@ -197,8 +199,9 @@ func TestStreamAsksForItsAccessAgain(t *testing.T) {
 			signal: func(p core.Principal) core.PrincipalID { return core.PrincipalID(p.Family) }},
 		"buffered, user signalled": {recheck: 10 * time.Minute, access: refused, queued: 2, want: problem.Unauthenticated,
 			signal: core.Principal.Root},
-		"queued later": {recheck: 10 * time.Minute, access: refused, late: true, want: problem.Unauthenticated},
-		"scope lost":   {recheck: 100 * time.Millisecond, access: noScope, want: problem.InsufficientScope},
+		"buffered, token expired": {recheck: 10 * time.Minute, access: refused, queued: 2, expires: true, want: problem.Unauthenticated},
+		"queued later":            {recheck: 10 * time.Minute, access: refused, late: true, want: problem.Unauthenticated},
+		"scope lost":              {recheck: 100 * time.Millisecond, access: noScope, want: problem.InsufficientScope},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var ended atomic.Bool
@@ -215,13 +218,20 @@ func TestStreamAsksForItsAccessAgain(t *testing.T) {
 			for i := range c.queued + 1 {
 				w.enqueue(sub.ID, w.event(src, strconv.Itoa(i), "v1", "a", core.TaintNone))
 			}
-			s, err := w.q.Stream(w.ctx, w.appX, sub.ID, "", false)
+			p := w.appX
+			if c.expires {
+				p.TokenExpiresAt = w.clock.Now().Add(time.Minute)
+			}
+			s, err := w.q.Stream(w.ctx, p, sub.ID, "", false)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer func() { _ = s.Close() }()
 			next(t, s, 1)
 			ended.Store(true)
+			if c.expires {
+				w.clock.Advance(time.Minute)
+			}
 			if c.signal != nil {
 				w.q.AccessEnded(w.wsp, c.signal(w.appX))
 			}

@@ -189,7 +189,7 @@ write whose first one is done. So does a wait for an approved call that failed, 
 | Code | HTTP | Meaning |
 |---|---|---|
 | `invalid_input` | 400 | schema violations (paths and messages, never values) |
-| `unauthenticated` | 401 | the token isn't accepted; for an app, [renew once](#when-an-apps-access-ends) |
+| `unauthenticated` | 401 | the token isn't accepted, which `error="invalid_token"` in `WWW-Authenticate` says, or the request lacks another proof of who asks, such as a web session; for an app, [renew once](#when-an-apps-access-ends) |
 | `invalid_dpop` | 401 | the DPoP proof isn't accepted. Renewing doesn't help: repeat the request with a new proof, and with the nonce from the `DPoP-Nonce` header when the detail is `use_dpop_nonce` |
 | `insufficient_scope`, `level_required` | 403 | with step-up hint |
 | `policy_denied`, `floor_denied`, `taint_denied` | 403 | the deciding rule's id, never more |
