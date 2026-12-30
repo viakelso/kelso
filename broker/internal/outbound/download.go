@@ -168,7 +168,7 @@ func (d *download) request(ctx context.Context, method string, t netguard.Target
 // its credential in the path gets the manifest's files.path prefix instead ("/file/bot<secret>").
 func (d *download) inject(ctx context.Context, req *http.Request) error {
 	if d.cred == nil {
-		cred, err := d.o.credential(ctx, d.c.Record.ID, d.c.Slot)
+		cred, err := d.o.credential(ctx, d.c.Record, d.c.Slot)
 		if err != nil {
 			return credentialFailure(err)
 		}

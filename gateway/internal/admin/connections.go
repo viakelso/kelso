@@ -97,9 +97,22 @@ func (a *Admin) credentialSlots(c store.Connection) []string {
 	return manifest.Slots(*m)
 }
 
+// offeredVariants are the auth variants a connection with config can use: all but the OAuth sign-ins of another host
+// (manifest.OAuthInFence). A config that doesn't fill the current fence rules none out.
+func offeredVariants(m *manifest.Manifest, config map[string]string) []manifest.AuthVariant {
+	fence, err := manifest.ResolveFence(*m, config)
+	if err != nil {
+		return m.Auth.Variants
+	}
+	return slices.DeleteFunc(slices.Clone(m.Auth.Variants), func(v manifest.AuthVariant) bool {
+		return v.OAuth != nil && !manifest.OAuthInFence(v.OAuth, fence)
+	})
+}
+
 // setupGuide is the connector's setup guide (api/manifests setup.yaml) joined with its manifest's auth variants: the
 // kind of each and the OAuth scopes (a token variant gets its connector's OAuth scopes, the ones its token needs).
-// Nil when the gateway knows no manifest or guide for the connector.
+// A sign-in the connection's host doesn't have is left out (GitLab's is GitLab.com's). Nil when the gateway knows no
+// manifest or guide for the connector.
 func (a *Admin) setupGuide(c store.Connection) *gen.ConnectorSetup {
 	m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor))
 	if !ok {
@@ -109,8 +122,13 @@ func (a *Admin) setupGuide(c store.Connection) *gen.ConnectorSetup {
 	if err != nil {
 		return nil
 	}
+	var config map[string]string
+	if cfg, _ := connectionConfig(c); cfg != nil {
+		config = *cfg
+	}
+	offered := offeredVariants(m, config)
 	var oauthScopes []string
-	for _, mv := range m.Auth.Variants {
+	for _, mv := range offered {
 		if mv.OAuth != nil && len(mv.OAuth.Scopes) > 0 {
 			oauthScopes = mv.OAuth.Scopes
 			break
@@ -118,11 +136,11 @@ func (a *Admin) setupGuide(c store.Connection) *gen.ConnectorSetup {
 	}
 	out := &gen.ConnectorSetup{Variants: []gen.ConnectorSetupVariant{}}
 	for _, gv := range g.Variants {
-		i := slices.IndexFunc(m.Auth.Variants, func(mv manifest.AuthVariant) bool { return mv.ID == gv.Variant })
+		i := slices.IndexFunc(offered, func(mv manifest.AuthVariant) bool { return mv.ID == gv.Variant })
 		if i < 0 {
-			continue // a guide for a variant this major doesn't have
+			continue // a guide for a variant this major, or this connection's host, doesn't have
 		}
-		mv := m.Auth.Variants[i]
+		mv := offered[i]
 		v := gen.ConnectorSetupVariant{Variant: gv.Variant, Kind: mv.Kind, Title: gv.Title, Steps: []gen.ConnectorSetupStep{}}
 		scopes := oauthScopes
 		if mv.OAuth != nil {

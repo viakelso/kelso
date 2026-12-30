@@ -33,6 +33,7 @@ import (
 // (manifest.FenceHolds, manifest.MatchTemplate) independently; differential tests keep them equal, and the
 // conformance Ctx requires both to accept every request.
 func LintManifest(m manifest.Manifest) []string {
+	templates := m // the fence before the sample config, for a token URL at one well-known host
 	m.Fence = sampleFence(m.Fence)
 	var out []string
 	add := func(s string) { out = append(out, s) }
@@ -98,7 +99,7 @@ func LintManifest(m manifest.Manifest) []string {
 				add("auth " + v.ID + ": oauth2 without oauth settings")
 				continue
 			}
-			if !slices.Contains(m.Fence["oauth"], v.OAuth.TokenURL) {
+			if !manifest.TokenURLListed(templates, v.OAuth.TokenURL) {
 				add("auth " + v.ID + ": token_url is not an exact entry of the oauth fence")
 			}
 			if v.OAuth.PKCE != "S256" {

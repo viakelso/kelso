@@ -139,6 +139,10 @@ func fail(code string, sent bool, cause string) *verify.OutboundError {
 // renewal (oauth_refresh_rejected, oauth_client_rejected: only a new sign-in or app secret fixes it), an empty slot
 // (credential_missing: only an admin putting a credential in fixes it), else upstream_error. Nothing was sent to the service.
 func credentialFailure(err error) error {
+	var oe *verify.OutboundError
+	if errors.As(err, &oe) {
+		return oe
+	}
 	var rr *state.RenewRefused
 	if errors.As(err, &rr) {
 		return fail(rr.Code, false, "the service refused to renew the credential")
@@ -149,12 +153,40 @@ func credentialFailure(err error) error {
 	return fail(grant.RefusalUpstreamError, false, "no usable credential in the slot")
 }
 
-// credential returns the slot's credential, renewed first where needed.
-func (o *Outbound) credential(ctx context.Context, con, slot string) (store.Credential, error) {
+// credential returns the slot's credential for a call that was checked against rec, renewed first where needed.
+func (o *Outbound) credential(ctx context.Context, rec brokerlocal.ConnectionRecord, slot string) (store.Credential, error) {
+	var cred store.Credential
+	var err error
 	if r := o.refresher.Load(); r != nil {
-		return (*r).Prepare(ctx, con, slot)
+		cred, err = (*r).Prepare(ctx, rec.ID, slot)
+	} else {
+		cred, err = o.st.Credential(ctx, rec.ID, slot)
 	}
-	return o.st.Credential(ctx, con, slot)
+	if err != nil {
+		return store.Credential{}, err
+	}
+	return cred, o.sameHosts(rec, slot, cred)
+}
+
+// sameHosts refuses cred, and clears it, if the slot's fence lost a host it had when the call was checked. The operator
+// can move the connection and store the new host's credential while the call waits (for a renewal, say); the call would
+// take that credential to the old host. A record that is gone is no move: its credentials went with it.
+func (o *Outbound) sameHosts(rec brokerlocal.ConnectionRecord, slot string, cred store.Credential) error {
+	var now brokerlocal.ConnectionRecord
+	var ok bool
+	err := o.st.View(func(tx *store.Tx) error {
+		var err error
+		now, ok, err = tx.Record(rec.ID)
+		return err
+	})
+	gone := func(e brokerlocal.FenceEntry) bool {
+		return !slices.ContainsFunc(now.Fence[slot], func(n brokerlocal.FenceEntry) bool { return n.Host == e.Host })
+	}
+	if err == nil && (!ok || !slices.ContainsFunc(rec.Fence[slot], gone)) {
+		return nil
+	}
+	clear(cred.Secret)
+	return fail(grant.RefusalFenceViolation, false, "the connection changed during the call")
 }
 
 // Do performs steps 10 and 11 for a call that passed steps 1–9.
@@ -175,7 +207,7 @@ func (o *Outbound) do(ctx context.Context, c verify.Call, rt http.RoundTripper) 
 	if err := o.checkHost(ctx, t); err != nil {
 		return nil, err
 	}
-	cred, err := o.credential(ctx, c.Record.ID, c.Slot)
+	cred, err := o.credential(ctx, c.Record, c.Slot)
 	if err != nil {
 		return nil, credentialFailure(err)
 	}
@@ -183,7 +215,8 @@ func (o *Outbound) do(ctx context.Context, c verify.Call, rt http.RoundTripper) 
 	if err == nil && resp.Status == http.StatusUnauthorized && cred.Kind == store.KindOAuth2 {
 		// The service refused the token without running the request: renew once and repeat, also for a write.
 		if r := o.refresher.Load(); r != nil {
-			if next, rerr := (*r).Refresh(ctx, c.Record.ID, c.Slot, cred.Version); rerr == nil && next.Version != cred.Version {
+			if next, rerr := (*r).Refresh(ctx, c.Record.ID, c.Slot, cred.Version); rerr == nil && next.Version != cred.Version &&
+				o.sameHosts(c.Record, c.Slot, next) == nil {
 				injected := resp.Injected
 				clear(cred.Secret)
 				cred = next

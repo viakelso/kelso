@@ -158,7 +158,7 @@ func start() (*Env, error) {
 	env.Calendar.Script = NewScript(env.Clock, env.Calendar.scriptAuth)
 	env.Linear = newLinear(env.Tokens, env.OAuth, env.Clock)
 	env.Linear.Script = NewScript(env.Clock, env.Linear.scriptAuth)
-	env.GitLab = newGitLab(env.Tokens, env.Clock)
+	env.GitLab = newGitLab(env.Tokens, env.OAuth, env.Clock)
 	env.Notion = newNotion(env.Tokens, env.OAuth, env.Clock)
 	env.GitHubMCP = newGitHubMCP(env.Tokens) // tier 2r
 	env.NotionMCP = newNotionMCP(env.Tokens)

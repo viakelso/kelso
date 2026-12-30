@@ -18,6 +18,9 @@ type Tokens struct {
 	// Client is set for an MCP server's own sign-in (mcp.go): the client and token endpoint the tokens renew at.
 	// Such tokens are injected only into the MCP server's requests.
 	Client *Client `cbor:"cl,omitempty"`
+	// Redirect is the redirect URI of the authorization request, kept for a service whose renewals must name it again
+	// (OAuth.RefreshRedirectURI): the gateway's own can change after the sign-in.
+	Redirect string `cbor:"ru,omitempty"`
 }
 
 // String never prints a token.
@@ -43,7 +46,7 @@ func EncodeTokens(t Tokens) ([]byte, error) {
 	if len(t.Access) == 0 {
 		return nil, fmt.Errorf("%w: no access token", ErrTokens)
 	}
-	n := len(t.Access) + len(t.Refresh) + len(t.Type)
+	n := len(t.Access) + len(t.Refresh) + len(t.Type) + len(t.Redirect)
 	if c := t.Client; c != nil {
 		n += len(c.TokenURL) + len(c.ID) + len(c.Secret) + len(c.Auth) + len(c.Resource) + 32
 	}

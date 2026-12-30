@@ -2,6 +2,210 @@
   "connector": "gitlab",
   "variants": [
     {
+      "after": "GitLab returns here after you authorize the application. The connection then shows your username as its account and its health turns ok. GitLab's tokens last two hours; the broker renews them on its own. To move a connection with a sign-in to another host, delete the credential first.",
+      "secret": {
+        "asks": "the secret of your GitLab.com application (its Application ID goes in --client-id)",
+        "link": {
+          "label": "gitlab.com/-/user_settings/applications",
+          "url": "https://gitlab.com/-/user_settings/applications"
+        },
+        "where": "GitLab.com user settings > Applications (or a group's Settings > Applications) > your application"
+      },
+      "steps": [
+        {
+          "link": {
+            "label": "gitlab.com/-/user_settings/applications",
+            "url": "https://gitlab.com/-/user_settings/applications"
+          },
+          "text": "This sign-in is for connections whose host is gitlab.com. A connection to your own instance uses an access token. On GitLab.com, open Applications in your user settings (or in a group's settings, so that the group owns the application) and add a new application with a name."
+        },
+        {
+          "show": "callback",
+          "text": "Paste this gateway's callback URL exactly into Redirect URI, and leave Confidential ticked."
+        },
+        {
+          "show": "scopes",
+          "text": "Tick the api scope, which reads and writes issues, merge requests and notes, and save. For read access alone use the read-only sign-in instead."
+        },
+        {
+          "text": "Copy the Application ID and the secret."
+        },
+        {
+          "show": "app_secret_command",
+          "text": "Enter the Application ID as the client ID, and the secret, in the form below, which seals them in this browser to the broker. Or set them on the broker host with this command, putting the Application ID in place of CLIENT_ID and pasting the secret when it asks; that is stricter, because the secret never passes through this page."
+        },
+        {
+          "text": "Choose Test the sign-in below and authorize the application. It acts as you, in every project you can reach."
+        }
+      ],
+      "title": "Sign in with your own GitLab.com application",
+      "troubleshooting": [
+        {
+          "link": {
+            "label": "gitlab.com/-/user_settings/applications",
+            "url": "https://gitlab.com/-/user_settings/applications"
+          },
+          "text": "GitLab showed its own error page and never came back here. A page about the redirect URI means the application's Redirect URI is not this gateway's callback URL: fix it in the application's settings. A page saying the client is unknown means the Application ID is wrong.",
+          "when": "no_return"
+        },
+        {
+          "link": {
+            "label": "gitlab.com/-/user_settings/applications",
+            "url": "https://gitlab.com/-/user_settings/applications"
+          },
+          "text": "GitLab says the redirect URI is not one of the application's. Add this gateway's callback URL exactly, save, and start the sign-in again.",
+          "when": "redirect_uri_mismatch"
+        },
+        {
+          "link": {
+            "label": "gitlab.com/-/user_settings/applications",
+            "url": "https://gitlab.com/-/user_settings/applications"
+          },
+          "text": "GitLab refused the code because it was issued for another redirect URI. The application's Redirect URI must hold this gateway's callback URL exactly as shown in step 1.",
+          "when": "oauth_redirect_mismatch"
+        },
+        {
+          "link": {
+            "label": "gitlab.com/-/user_settings/applications",
+            "url": "https://gitlab.com/-/user_settings/applications"
+          },
+          "text": "GitLab refused the application's credentials: the secret doesn't belong to this Application ID, or it was renewed. Copy the Application ID and the current secret from the application's page and enter them again in step 2.",
+          "when": "oauth_client_rejected"
+        },
+        {
+          "text": "GitLab did not accept the authorization code: it expired, it was used already, or it was issued to another sign-in. Start the sign-in again and finish it in one go.",
+          "when": "oauth_code_rejected"
+        },
+        {
+          "link": {
+            "label": "gitlab.com/-/user_settings/applications",
+            "url": "https://gitlab.com/-/user_settings/applications"
+          },
+          "text": "The application doesn't have the api scope. Tick it in the application's settings, save, and start the sign-in again.",
+          "when": "invalid_scope"
+        },
+        {
+          "text": "You chose to deny access on GitLab's page, so nothing changed. Start the sign-in again and authorize the application.",
+          "when": "access_denied"
+        },
+        {
+          "link": {
+            "label": "gitlab.com/-/user_settings/applications",
+            "url": "https://gitlab.com/-/user_settings/applications"
+          },
+          "text": "GitLab granted fewer scopes than the sign-in asked for. Tick api in the application's settings and sign in again.",
+          "when": "scopes_missing"
+        },
+        {
+          "text": "GitLab refused to renew the sign-in: the application's access was revoked in your GitLab settings, or the application was deleted. Sign in again.",
+          "when": "oauth_refresh_rejected"
+        }
+      ],
+      "variant": "oauth_app"
+    },
+    {
+      "after": "GitLab returns here after you authorize the application. The connection then shows your username as its account and reads only. GitLab's tokens last two hours; the broker renews them on its own.",
+      "secret": {
+        "asks": "the secret of your GitLab.com application (its Application ID goes in --client-id)",
+        "link": {
+          "label": "gitlab.com/-/user_settings/applications",
+          "url": "https://gitlab.com/-/user_settings/applications"
+        },
+        "where": "GitLab.com user settings > Applications (or a group's Settings > Applications) > your application"
+      },
+      "steps": [
+        {
+          "link": {
+            "label": "gitlab.com/-/user_settings/applications",
+            "url": "https://gitlab.com/-/user_settings/applications"
+          },
+          "text": "This sign-in is for connections whose host is gitlab.com. A connection to your own instance uses an access token. On GitLab.com, open Applications in your user settings (or in a group's settings, so that the group owns the application) and add a new application with a name."
+        },
+        {
+          "show": "callback",
+          "text": "Paste this gateway's callback URL exactly into Redirect URI, and leave Confidential ticked."
+        },
+        {
+          "show": "scopes",
+          "text": "Tick the read_api scope and save. GitLab itself then refuses every change, whatever the connection's ceiling allows. One application can carry both scopes and serve both sign-ins."
+        },
+        {
+          "text": "Copy the Application ID and the secret."
+        },
+        {
+          "show": "app_secret_command",
+          "text": "Enter the Application ID as the client ID, and the secret, in the form below, which seals them in this browser to the broker. Or set them on the broker host with this command, putting the Application ID in place of CLIENT_ID and pasting the secret when it asks; that is stricter, because the secret never passes through this page."
+        },
+        {
+          "text": "Choose Test the sign-in below and authorize the application. It acts as you, in every project you can reach."
+        }
+      ],
+      "title": "Sign in with your own GitLab.com application, read only",
+      "troubleshooting": [
+        {
+          "link": {
+            "label": "gitlab.com/-/user_settings/applications",
+            "url": "https://gitlab.com/-/user_settings/applications"
+          },
+          "text": "GitLab showed its own error page and never came back here. A page about the redirect URI means the application's Redirect URI is not this gateway's callback URL: fix it in the application's settings. A page saying the client is unknown means the Application ID is wrong.",
+          "when": "no_return"
+        },
+        {
+          "link": {
+            "label": "gitlab.com/-/user_settings/applications",
+            "url": "https://gitlab.com/-/user_settings/applications"
+          },
+          "text": "GitLab says the redirect URI is not one of the application's. Add this gateway's callback URL exactly, save, and start the sign-in again.",
+          "when": "redirect_uri_mismatch"
+        },
+        {
+          "link": {
+            "label": "gitlab.com/-/user_settings/applications",
+            "url": "https://gitlab.com/-/user_settings/applications"
+          },
+          "text": "GitLab refused the code because it was issued for another redirect URI. The application's Redirect URI must hold this gateway's callback URL exactly as shown in step 1.",
+          "when": "oauth_redirect_mismatch"
+        },
+        {
+          "link": {
+            "label": "gitlab.com/-/user_settings/applications",
+            "url": "https://gitlab.com/-/user_settings/applications"
+          },
+          "text": "GitLab refused the application's credentials: the secret doesn't belong to this Application ID, or it was renewed. Copy the Application ID and the current secret from the application's page and enter them again in step 2.",
+          "when": "oauth_client_rejected"
+        },
+        {
+          "text": "GitLab did not accept the authorization code: it expired, it was used already, or it was issued to another sign-in. Start the sign-in again and finish it in one go.",
+          "when": "oauth_code_rejected"
+        },
+        {
+          "link": {
+            "label": "gitlab.com/-/user_settings/applications",
+            "url": "https://gitlab.com/-/user_settings/applications"
+          },
+          "text": "The application doesn't have the read_api scope. Tick it in the application's settings, save, and start the sign-in again.",
+          "when": "invalid_scope"
+        },
+        {
+          "text": "You chose to deny access on GitLab's page, so nothing changed. Start the sign-in again and authorize the application.",
+          "when": "access_denied"
+        },
+        {
+          "link": {
+            "label": "gitlab.com/-/user_settings/applications",
+            "url": "https://gitlab.com/-/user_settings/applications"
+          },
+          "text": "GitLab granted fewer scopes than the sign-in asked for. Tick read_api in the application's settings and sign in again.",
+          "when": "scopes_missing"
+        },
+        {
+          "text": "GitLab refused to renew the sign-in: the application's access was revoked in your GitLab settings, or the application was deleted. Sign in again.",
+          "when": "oauth_refresh_rejected"
+        }
+      ],
+      "variant": "oauth_app_read"
+    },
+    {
       "after": "The broker checks the token with GitLab's /user and the connection shows the token's username as its account. A call outside the token's scope or role answers 403 or 404 from GitLab. Policies and watches name projects by their numeric id, shown on the project's overview page. Upload downloads need GitLab 17.4 or later.",
       "secret": {
         "asks": "a GitLab personal, project or group access token (glpat-…) with the api or read_api scope",

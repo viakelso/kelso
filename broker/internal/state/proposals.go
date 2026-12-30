@@ -523,7 +523,7 @@ func (s *State) holdCredential(p *brokerv1.ChangeProposal) error {
 	if len(s.pending) >= MaxPending {
 		return refuse(brokerlocal.CodeInvalidObject, "too many pending credential changes")
 	}
-	s.pending[p.GetChangeId()] = pendingCredential{con: rec.ID, slot: p.GetSlot(),
+	s.pending[p.GetChangeId()] = pendingCredential{rec: rec, slot: p.GetSlot(),
 		sealed: slices.Clone(p.GetSealed()), expires: now.Add(PendingTTL)}
 	return nil
 }
@@ -534,13 +534,13 @@ func (s *State) PendingChange(changeID, con, slot string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pc, ok := s.pending[changeID]
-	return ok && pc.con == con && pc.slot == slot && !s.now().After(pc.expires)
+	return ok && pc.rec.ID == con && pc.slot == slot && !s.now().After(pc.expires)
 }
 
 // takePending removes and returns a held proposal. Callers hold s.mu.
 func (s *State) takePending(changeID, con, slot string) (pendingCredential, bool) {
 	pc, ok := s.pending[changeID]
-	if !ok || pc.con != con || pc.slot != slot || s.now().After(pc.expires) {
+	if !ok || pc.rec.ID != con || pc.slot != slot || s.now().After(pc.expires) {
 		return pendingCredential{}, false
 	}
 	delete(s.pending, changeID)

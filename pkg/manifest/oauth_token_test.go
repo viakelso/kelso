@@ -55,3 +55,30 @@ func TestOAuthNoScopesLint(t *testing.T) {
 		}
 	}
 }
+
+// A sign-in at one host of a connector whose fence takes the host from config: its token URL must be the exact entry
+// for a well-known host, or no connection could ever use it.
+func TestOAuthTokenURLAtAWellKnownHost(t *testing.T) {
+	m := Manifest{Config: []ConfigField{{Name: "host", WellKnown: []string{"*.git.example", "git.example"}}},
+		Fence: map[string][]string{"default": {"https://{config.host}/api/"}, "oauth": {"https://{config.host}/oauth/token"}}}
+	for u, want := range map[string]bool{
+		"https://git.example/oauth/token":      true,
+		"https://git.example/oauth/token/more": false,
+		"https://git.example/api/token":        false, // the default slot's prefix is no oauth entry
+		"https://other.example/oauth/token":    false,
+	} {
+		if got := TokenURLListed(m, u); got != want {
+			t.Errorf("%s: %v, want %v", u, got, want)
+		}
+	}
+	o := &OAuth{TokenURL: "https://git.example/oauth/token"}
+	for host, want := range map[string]bool{"git.example": true, "git.internal.example": false} {
+		fence, err := ResolveFence(m, map[string]string{"host": host})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := OAuthInFence(o, fence); got != want {
+			t.Errorf("%s: sign-in offered %v, want %v", host, got, want)
+		}
+	}
+}

@@ -96,7 +96,7 @@ func (a *Admin) planRefresh(c store.Connection) (refreshPlan, error) {
 	// matters, and a refresh would only note the version.
 	pl.upToDate = len(pl.added) == 0 && len(pl.removed) == 0 && len(pl.slotsNew) == 0 && len(pl.slotsGone) == 0 &&
 		(c.ConnectorVersion == "" || c.ConnectorVersion == m.Version)
-	for _, v := range m.Auth.Variants {
+	for _, v := range offeredVariants(m, prev.Config) {
 		if v.OAuth != nil && len(v.OAuth.Scopes) > 0 {
 			pl.scopes = slices.Clone(v.OAuth.Scopes)
 			break

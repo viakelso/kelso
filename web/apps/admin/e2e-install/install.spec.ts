@@ -84,6 +84,7 @@ const HOST_COMMANDS = [
   "kelso-broker settings show",
   "kelso-broker settings apply",
   "kelso-broker credential set",
+  "kelso-broker credential delete", // the refusal of a new host for a connection that is signed in names it
   "kelso-broker oauth start",
   "kelso-broker state log",
   "kelso-broker receipts export",
@@ -609,6 +610,13 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       expect(appCommand).toBe(`kelso-broker credential set --connection ${con} --slot app --kind app --client-id CLIENT_ID`);
       await asRoot(appCommand.replace("CLIENT_ID", "e2e-client"), canary("app-secret"));
       expect(await asRoot(`kelso-broker oauth start --connection ${con}`)).toContain("authorize_url");
+      // A slot's secret deleted: the second time there is none left.
+      await asRoot(`kelso-broker credential set --connection ${local} --slot app --kind app --client-id e2e-client`, canary("deleted-secret"));
+      const deletion = `kelso-broker credential delete --connection ${local} --slot app`;
+      expect(await asRoot(deletion)).toContain(`deleted the app credential of ${local}`);
+      const again = await asRootResult(deletion);
+      expect(again.code, again.out).not.toBe(0);
+      expect(again.out).toContain("no credential in this slot");
       // The broker's settings, as the Brokers page shows the command.
       const settings = await asRootJSON("kelso-broker settings show");
       await asRoot("kelso-broker settings apply", JSON.stringify((settings.settings ?? settings) as object));

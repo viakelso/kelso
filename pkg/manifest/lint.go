@@ -340,7 +340,8 @@ func (l *linter) oauth(p string, o *OAuth) {
 	l.oauthToken(p, o) // scope_param and token_at (oauth_token.go)
 }
 
-// inSomeFence checks that an absolute URL lies inside a fence entry of some slot (resolved with sample config).
+// inSomeFence checks that an absolute URL lies inside a fence entry of some slot (resolved with sample config or a
+// well-known host).
 func (l *linter) inSomeFence(p, raw string) {
 	t, err := netguard.ParseURL(raw)
 	if err != nil {
@@ -349,8 +350,7 @@ func (l *linter) inSomeFence(p, raw string) {
 	}
 	for _, slot := range sortedKeys(l.m.Fence) {
 		for _, tpl := range l.m.Fence[slot] {
-			e, err := fillTemplate(tpl, func(string) (string, error) { return "x", nil })
-			if err == nil && brokerlocal.EntryHolds(e, t) {
+			if templateHolds(l.m, tpl, t) {
 				return
 			}
 		}

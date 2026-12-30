@@ -184,7 +184,7 @@ func (m *Manager) beginMCP(ctx context.Context, rec brokerlocal.ConnectionRecord
 	}
 	au.RawQuery = q.Encode()
 	if err := m.addPending(st, pendingAuth{con: rec.ID, slot: slot, source: source, verifier: verifier, scopes: scopes,
-		redirect: redirect, client: &cl, issuer: d.issuer, issRequired: d.issRequired}, room); err != nil {
+		redirect: redirect, rec: rec, client: &cl, issuer: d.issuer, issRequired: d.issRequired}, room); err != nil {
 		clear(cl.Secret)
 		return Begun{}, err
 	}
@@ -197,6 +197,9 @@ func (m *Manager) completeMCP(ctx context.Context, p pendingAuth, code string) (
 	rec, mf, err := m.record(p.con, p.slot)
 	if err != nil {
 		return state.Committed{}, err
+	}
+	if !state.SameDestination(p.rec, rec) {
+		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the connection changed since the sign-in began: start again")
 	}
 	var who identity
 	if s := mf.Manifest.MCP; s != nil && len(s.Identity) > 0 && ownMCPSlot(mf.Manifest, p.slot) {
@@ -237,7 +240,8 @@ func (m *Manager) completeMCP(ctx context.Context, p pendingAuth, code string) (
 		scopes = p.scopes
 	}
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: p.con, Slot: p.slot, Kind: store.KindOAuth2,
-		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source, AccountChecked: len(who.pointers) > 0})
+		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source, Record: &p.rec,
+		AccountChecked: len(who.pointers) > 0})
 	if err != nil {
 		return state.Committed{}, refusal(grantCode(err), "")
 	}

@@ -13,6 +13,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - Connectors for Atlassian (Jira and Confluence Cloud), GitHub, GitLab, Google (Gmail and Calendar), Linear, mail over
   IMAP and SMTP, Mattermost, Notion, Slack and Telegram.
 - Notion connects with a sign-in (your own Notion OAuth integration) as well as with a pasted integration secret.
+- GitLab.com connects with a sign-in (your own GitLab.com application) as well as with an access token. A self-managed
+  instance takes an access token.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
   before they are sent; and a service's own MCP tools through kelso, where it has them.
 - Several accounts per service. A call that doesn't name one never picks silently between them.

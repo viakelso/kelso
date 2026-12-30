@@ -112,7 +112,7 @@ func (o *Outbound) Upgrade(ctx context.Context, c verify.Call, withCredential bo
 	req.Header.Set("User-Agent", o.c.userAgent())
 	var injected [][]byte
 	if withCredential {
-		cred, err := o.credential(ctx, c.Record.ID, c.Slot)
+		cred, err := o.credential(ctx, c.Record, c.Slot)
 		if err != nil {
 			return nil, credentialFailure(err)
 		}
