@@ -67,15 +67,15 @@ func (s signer) GrantSigner(context.Context, core.WorkspaceID) (grant.Signer, er
 // default creation cap, narrowing only), holds credential proposals, and verifies every grant it receives.
 type fakeBroker struct {
 	// accountWas and actsAs are of a check's answer: the account id it moved the pin from, and account_acts_as.
-	accountWas, actsAs string
-	answered           func()   // runs as the broker answers
-	lost               bool     // the broker makes a change, and its answer never comes
-	asked              []string // the connections whose records were asked for
-	t                  *testing.T
-	wsp                core.WorkspaceID
-	brk                core.BrokerID
-	ks                 grant.Keyset
-	now                func() time.Time // the gateway's clock, which dates the grants
+	accountWas, actsAs, actsAsWas string
+	answered                      func()   // runs as the broker answers
+	lost                          bool     // the broker makes a change, and its answer never comes
+	asked                         []string // the connections whose records were asked for
+	t                             *testing.T
+	wsp                           core.WorkspaceID
+	brk                           core.BrokerID
+	ks                            grant.Keyset
+	now                           func() time.Time // the gateway's clock, which dates the grants
 
 	mu           sync.Mutex
 	online       bool
@@ -360,7 +360,7 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 		res.AccountId, res.AccountLabel, res.AccountKind, res.AccountContext = "1234", "octocat", "bot", "Acme"
 		res.AccountAdmin, res.Scopes, res.NoScopes = f.checkAdmin, f.checkScopes, brokerlocal.NoScopes(f.checkScopes)
 		res.Revision = f.revision
-		res.AccountWas, res.AccountActsAs = f.accountWas, f.actsAs
+		res.AccountWas, res.AccountActsAs, res.AccountActsAsWas = f.accountWas, f.actsAs, f.actsAsWas
 		if f.checkKind != "" {
 			res.AccountKind = f.checkKind
 		}

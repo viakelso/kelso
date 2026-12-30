@@ -124,4 +124,11 @@ func TestEarlierAccountIDsLastAsLongAsAPin(t *testing.T) {
 	for _, id := range []string{"old", "older", "new"} {
 		ids("a.example", id, id)
 	}
+	// The same when the last connection is deleted.
+	update(func(tx *store.Tx) error {
+		return errors.Join(tx.IndexAccountAt("gitlab", "a.example", "new", "con_d"), tx.SetEarlierAccount("gitlab", "a.example", "old", "new"))
+	})
+	ids("a.example", "old", "new", "old")
+	update(func(tx *store.Tx) error { return tx.UnindexConnection("con_d") })
+	ids("a.example", "old", "old")
 }

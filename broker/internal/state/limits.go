@@ -221,30 +221,44 @@ func (s *State) activate(tx *store.Tx, rec brokerlocal.ConnectionRecord, source 
 // is the stable id, and earlier is another id of the same account. From then on the account has one limit, which both ids
 // name (accountKeys), so what either had is joined first: a limit or lock holds for every connection of the account at
 // once, and ends for all of them too.
-func (s *State) knowAccount(tx *store.Tx, rec brokerlocal.ConnectionRecord, earlier string) error {
-	if earlier == "" {
+//
+// Without proof the earlier id can have been another account's before (Account.ActsAsFixed). Then the two stay two accounts, and
+// rec's takes over what limits the earlier id, once: when its pin gets the stable form.
+func (s *State) knowAccount(tx *store.Tx, rec brokerlocal.ConnectionRecord, earlier string, proof bool) error {
+	if earlier == "" || !proof && tx.PinIsStable(rec.ID) {
 		return nil
-	}
-	if err := tx.SetPinStable(rec.ID); err != nil {
-		return err
 	}
 	instance, err := s.accountInstance(rec)
 	if err != nil {
+		return err
+	}
+	// Ids are the service's to choose. One that is an account's stable id can't be another's earlier one too, or the two
+	// would become one account, and who is pinned to the first one's earlier id would lose its limit.
+	if earlier != rec.Account && (tx.IsStableID(rec.Connector, instance, earlier) ||
+		tx.StableAccount(rec.Connector, instance, rec.Account) != rec.Account) {
+		return refuse(brokerlocal.CodeAccountMismatch, "the account's id is known as another account's")
+	}
+	if err := tx.SetPinStable(rec.ID); err != nil {
 		return err
 	}
 	if earlier == rec.Account || tx.StableAccount(rec.Connector, instance, earlier) != earlier {
 		return nil // nothing new, or it is known as another account's
 	}
 	if s.st.Managed() {
-		if err := s.joinLimits(tx, rec, instance, earlier); err != nil {
+		keep := !proof && len(tx.AccountHoldersAt(rec.Connector, instance, earlier)) > 0
+		if err := s.joinLimits(tx, rec, instance, earlier, keep); err != nil {
 			return err
 		}
+	}
+	if !proof {
+		return nil
 	}
 	return tx.SetEarlierAccount(rec.Connector, instance, earlier, rec.Account)
 }
 
 // joinLimits makes one limit of those under the earlier id of rec's account and under the one it is pinned to. Both hold.
-func (s *State) joinLimits(tx *store.Tx, rec brokerlocal.ConnectionRecord, instance, earlier string) error {
+// keep leaves the earlier id its own too, for the connections that are pinned to it.
+func (s *State) joinLimits(tx *store.Tx, rec brokerlocal.ConnectionRecord, instance, earlier string, keep bool) error {
 	from, err := s.accountNames(context.Background(), rec.Connector, instance, earlier)
 	if err != nil {
 		return err
@@ -292,7 +306,7 @@ func (s *State) joinLimits(tx *store.Tx, rec brokerlocal.ConnectionRecord, insta
 			lim.Copies = append(lim.Copies, con)
 		}
 	}
-	if err := tx.PutLimit(to, lim); err != nil {
+	if err := tx.PutLimit(to, lim); err != nil || keep {
 		return err
 	}
 	return tx.DeleteLimit(from)

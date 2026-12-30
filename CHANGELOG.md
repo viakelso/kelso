@@ -16,6 +16,10 @@ This will be the first public release. **There is no upgrade path from an instal
   sign-in, or with a personal access token, `account_id` is the workspace and the person, so it stays the same with
   another integration. A connection made before gets this id at its next check: after the update, check each Notion
   connection once, while its credential works. A sign-in at Notion that names no person is refused.
+- A Google account's `account_id` is Google's stable id, not the address, which can change; `account_label` keeps the
+  address, and rules go on naming it. A connection made before gets the new id at its next check, not at a sign-in: after
+  the update, check each Google connection once, while its credential works. If the address changes later, the connection
+  asks for a new sign-in.
 - GitLab.com connects with a sign-in (your own GitLab.com application) as well as with an access token. A self-managed
   instance takes an access token.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
@@ -98,9 +102,10 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Operating it
 
-- Upgrade all gateways before the first broker this time. Once a Notion connection has its new account id, an older
-  gateway takes kelso's own writes at Notion for somebody else's. Don't go back to an older broker after that: it would
-  refuse every check and sign-in of the connection (`account_mismatch`), though calls go on.
+- Upgrade all gateways before the first broker this time. Once a Notion or Google connection has its new account id, an
+  older gateway takes kelso's own writes at Notion for somebody else's, and compares the rules for a Google account with
+  the id instead of the address. Don't go back to an older broker after that: it would refuse every check and sign-in of
+  the connection (`account_mismatch`), though calls go on.
 - Install with Docker Compose or as binaries with systemd; limits, retention, request and response sizes are settings.
 - A Postgres on another host must present a verified certificate (`sslmode=verify-full`), unless
   `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true` says the network is private.

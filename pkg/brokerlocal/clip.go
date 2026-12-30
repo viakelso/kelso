@@ -64,13 +64,15 @@ func minByRank(a, b string, rank func(string) int) string {
 // dropped (["github.*", "github.issue.get"] is stored as ["github.*"]), so "applied" means the stored ceiling is
 // exactly the proposed one.
 //
-// A CREATE proposal must not carry Account or AllowSharedAccount (the broker sets them from the identity probe);
+// A CREATE proposal must not carry Account, AccountActsAs or AllowSharedAccount (the broker sets them from the identity probe);
 // Clip refuses one that does with an *ObjectError (invalid_object). Only the ceiling changes; the caller
 // validates the rest of the record and derives its fence and slots.
 func Clip(proposal ConnectionRecord, limit Ceiling) (ConnectionRecord, bool, error) {
 	switch {
 	case proposal.Account != "":
 		return ConnectionRecord{}, false, invalid("account", "a CREATE must not set the account pin")
+	case proposal.AccountActsAs != "":
+		return ConnectionRecord{}, false, invalid("account_acts_as", "a CREATE must not set the account pin")
 	case proposal.AllowSharedAccount != nil:
 		return ConnectionRecord{}, false, invalid("allow_shared_account", "a CREATE must not set allow_shared_account")
 	}

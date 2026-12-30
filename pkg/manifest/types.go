@@ -179,10 +179,14 @@ type Account struct {
 	StableID Pointers `json:"stable_id,omitempty"`
 	// ActsAs is a JSON pointer to the id the service's own answers use for the account, where the account id is another
 	// one: Notion names an integration's bot as the author of its writes.
-	ActsAs string    `json:"acts_as,omitempty"`
-	Label  string    `json:"label,omitempty"`
-	Alt    *AltProbe `json:"alt,omitempty"`   // second probe, e.g. Gmail send-only via OIDC userinfo
-	Lower  bool      `json:"lower,omitempty"` // lower-case the account id (Gmail addresses)
+	ActsAs string `json:"acts_as,omitempty"`
+	// ActsAsFixed says that rules and op input name the account by ActsAs too, a mail address that can be given to somebody
+	// else (Google's). The broker then keeps it in the record, and a check that finds another one is refused
+	// (account_renamed) until somebody signs in again. ID is an address too then, and StableID never is.
+	ActsAsFixed bool      `json:"acts_as_fixed,omitempty"`
+	Label       string    `json:"label,omitempty"`
+	Alt         *AltProbe `json:"alt,omitempty"`   // second probe, e.g. Gmail send-only via OIDC userinfo
+	Lower       bool      `json:"lower,omitempty"` // lower-case the account id (Gmail addresses)
 	// PerServer says whether two servers of the service can give the same id to different accounts, so that it takes the
 	// server to tell them apart (AccountHost). A connector whose fence takes config, for a service people host themselves,
 	// says true or false; false when the id names the server already.

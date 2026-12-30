@@ -218,12 +218,27 @@ func (t *Tx) UnindexAccountAt(connector, instance, account, con string) error {
 // stablePin is an index entry's value once a service's answer showed that the pin is the manifest's account.stable_id.
 var stablePin = []byte{2}
 
+// givenPin is an index entry's value while the operator's order alone says which account the pin is.
+var givenPin = []byte{3}
+
 // SetPinStable records that con's pin has the form of the manifest's account.stable_id. It is said beside the pin, not in
 // the connection's record, which an older gateway refuses with a field it doesn't know.
 func (t *Tx) SetPinStable(con string) error {
+	return t.markPin(con, stablePin)
+}
+
+// SetPinGiven records that the operator gave con's pin by hand. A pin known as the stable id stays that.
+func (t *Tx) SetPinGiven(con string) error {
+	if t.PinIsStable(con) {
+		return nil
+	}
+	return t.markPin(con, givenPin)
+}
+
+func (t *Tx) markPin(con string, as []byte) error {
 	b := t.tx.Bucket(bucketAccounts)
 	for _, k := range t.pins(con) {
-		if err := b.Put(k, stablePin); err != nil {
+		if err := b.Put(k, as); err != nil {
 			return err
 		}
 	}
@@ -232,9 +247,14 @@ func (t *Tx) SetPinStable(con string) error {
 
 // PinIsStable reports whether SetPinStable was called for con's pin. The two forms of an id are strings the service
 // chooses, so a pin that is one can't be told from its text.
-func (t *Tx) PinIsStable(con string) bool {
+func (t *Tx) PinIsStable(con string) bool { return t.pinIs(con, stablePin) }
+
+// PinIsGiven reports whether the operator gave con's pin, and no credential has shown its account since.
+func (t *Tx) PinIsGiven(con string) bool { return t.pinIs(con, givenPin) }
+
+func (t *Tx) pinIs(con string, as []byte) bool {
 	b := t.tx.Bucket(bucketAccounts)
-	return slices.ContainsFunc(t.pins(con), func(k []byte) bool { return bytes.Equal(b.Get(k), stablePin) })
+	return slices.ContainsFunc(t.pins(con), func(k []byte) bool { return bytes.Equal(b.Get(k), as) })
 }
 
 // pins returns the index entries of a connection, whatever its connector, instance and account.
@@ -261,6 +281,19 @@ func (t *Tx) StableAccount(connector, instance, account string) string {
 		return string(v)
 	}
 	return account
+}
+
+// IsStableID reports whether account is known as the stable id of an account: a pin has it in that form, or another id
+// leads to it.
+func (t *Tx) IsStableID(connector, instance, account string) bool {
+	p := accountPrefix(connector, instance, account)
+	c := t.tx.Bucket(bucketAccounts).Cursor()
+	for k, v := c.Seek(p); k != nil && bytes.HasPrefix(k, p); k, v = c.Next() {
+		if bytes.Equal(v, stablePin) {
+			return true
+		}
+	}
+	return t.StableAccount(connector, instance, account) == account && len(t.AccountIDs(connector, instance, account)) > 1
 }
 
 // AccountIDs returns every id an account is known under, the stable one first.

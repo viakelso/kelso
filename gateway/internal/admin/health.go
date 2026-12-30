@@ -440,6 +440,10 @@ func report(in healthInput) gen.ConnectionHealthReport {
 			gen.ConnectionHealthFixActionNone, t.freeAccount, "")
 		is.Help = nonEmpty(in.holders)
 		r.Issues = append(r.Issues, is)
+	case probeFailed && c.HealthCode == grant.RefusalAccountRenamed:
+		r.Credential.State = gen.ConnectionHealthCredentialStateRejected
+		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeAccountMismatch, gen.Error, t.renamed,
+			credFix, credLabel, credCmd))
 	case probeFailed && c.HealthCode == grant.RefusalAccountProbeFailed, authRejected:
 		r.Credential.State = gen.ConnectionHealthCredentialStateRejected
 		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeCredentialRejected, gen.Error,

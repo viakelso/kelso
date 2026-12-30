@@ -59,12 +59,12 @@ func CompatFindings(prev, next Manifest) []Finding {
 	if TakesConfig(prev) && accountServer(prev) != accountServer(next) {
 		l.add("fence.default[0]", "compat_account", "this entry names the server of the pinned accounts; changing it needs a new major")
 	}
-	if !jsonEqual(pinOf(prev.Account), pinOf(next.Account)) {
+	if !samePin(prev.Account, next.Account) {
 		l.add("account", "compat_account", "the identity probe defines the account pin; changing it needs a new major")
 	}
 	if p, n := prev.Account, next.Account; p != nil && n != nil && (len(p.StableID) > 0 && !slices.Equal(p.StableID, n.StableID) ||
-		p.ActsAs != "" && p.ActsAs != n.ActsAs) {
-		l.add("account.stable_id", "compat_account", "the pins were made with it; a minor version may add it, changing it or acts_as needs a new major")
+		p.ActsAs != "" && (p.ActsAs != n.ActsAs || p.ActsAsFixed != n.ActsAsFixed)) {
+		l.add("account.stable_id", "compat_account", "the pins were made with it; a minor version may add it, changing it, acts_as or acts_as_fixed needs a new major")
 	}
 	if !jsonEqual(prev.Partitions, next.Partitions) {
 		l.add("partitions", "compat_partitions", "partitions changed")
@@ -381,6 +381,20 @@ func withoutWellKnown(fs []ConfigField) []ConfigField {
 	return out
 }
 
+// samePin reports whether next finds the accounts prev's pins name. With a new stable_id the alternative probe may become
+// the only one: prev made pins with it already, by the same id.
+func samePin(prev, next *Account) bool {
+	if jsonEqual(pinOf(prev), pinOf(next)) {
+		return true
+	}
+	if prev == nil || next == nil || prev.Alt == nil || next.Alt != nil || len(prev.StableID) > 0 || len(next.StableID) == 0 {
+		return false
+	}
+	p := *prev
+	p.Probe, p.OK, p.ID, p.Alt = prev.Alt.Probe, prev.Alt.OK, prev.Alt.ID, nil
+	return jsonEqual(pinOf(&p), pinOf(next))
+}
+
 // pinOf is the part of an identity probe that defines the account pin (the request, its success predicate, the id
 // pointers and their case, the alternative probe). The label, kind, context and admin mark only describe the pinned account,
 // so a minor version may change them: a connection shows the new ones after its next probe.
@@ -390,6 +404,6 @@ func pinOf(a *Account) *Account {
 	}
 	c := *a
 	c.Label, c.Kind, c.Context, c.Admin, c.PerServer = "", nil, "", nil, nil
-	c.StableID, c.ActsAs = nil, "" // compared apart: a minor version may add them
+	c.StableID, c.ActsAs, c.ActsAsFixed = nil, "", false // compared apart: a minor version may add them
 	return &c
 }

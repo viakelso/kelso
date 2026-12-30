@@ -444,6 +444,7 @@ func (s *State) auditRecord(ctx context.Context, q *store.Queries, wsp core.Work
 	change("slots", sorted(old.Slots), sorted(rec.Slots))
 	change("status", old.Status, rec.Status)
 	change("account", old.Account, rec.Account)
+	change("account_acts_as", old.AccountActsAs, rec.AccountActsAs)
 	change("allow_shared_account", old.AllowSharedAccount != nil && *old.AllowSharedAccount, rec.AllowSharedAccount != nil && *rec.AllowSharedAccount)
 	change("major", old.Major, rec.Major)
 	change("scope", old.Scope, rec.Scope)
@@ -608,8 +609,8 @@ func reported(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk c
 		run, revision = &from.at.Run, &from.at.Revision
 	}
 	if err := q.ConnectionReported(ctx, store.ConnectionReportedParams{Run: run, Revision: revision, BrokerID: string(brk), Record: obj,
-		RecordDigest: d[:], Config: config, ConnectorMajor: &major, StoredCeiling: CeilingJSON(rec.Ceiling), AccountID: optional(rec.Account), Now: now,
-		WorkspaceID: string(wsp), ID: rec.ID}); err != nil {
+		RecordDigest: d[:], Config: config, ConnectorMajor: &major, StoredCeiling: CeilingJSON(rec.Ceiling), AccountID: optional(rec.Account),
+		AccountActsAs: optional(rec.AccountActsAs), Now: now, WorkspaceID: string(wsp), ID: rec.ID}); err != nil {
 		return err
 	}
 	const active, disabled = brokerlocal.StatusActive, brokerlocal.StatusDisabled

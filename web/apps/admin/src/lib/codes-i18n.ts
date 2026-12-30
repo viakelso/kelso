@@ -50,6 +50,7 @@ const en: { errors: Record<string, string>; refusals: Record<string, string> } =
     upstream_error: "the service refused the credential",
     response_too_large: "the service's answer was too large",
     account_mismatch: "the credential is for another account",
+    account_renamed: "the account has another address now",
     account_probe_failed: "the account check failed",
     endpoint_unreachable: "the broker couldn't connect to the server",
     account_pinned_elsewhere: "the account is pinned to another connection",

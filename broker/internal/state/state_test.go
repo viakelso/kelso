@@ -116,6 +116,7 @@ func TestCreateRefusals(t *testing.T) {
 		}, brokerlocal.CodeInvalidObject},
 		"slots":      {func(r *brokerlocal.ConnectionRecord) { r.Slots = []string{"default"} }, brokerlocal.CodeInvalidObject},
 		"account":    {func(r *brokerlocal.ConnectionRecord) { r.Account = "1001" }, brokerlocal.CodeInvalidObject},
+		"address":    {func(r *brokerlocal.ConnectionRecord) { r.AccountActsAs = "ann@example.com" }, brokerlocal.CodeInvalidObject},
 		"shared":     {func(r *brokerlocal.ConnectionRecord) { v := true; r.AllowSharedAccount = &v }, brokerlocal.CodeInvalidObject},
 		"config":     {func(r *brokerlocal.ConnectionRecord) { r.Config = map[string]string{"host": "x"} }, brokerlocal.CodeInvalidObject},
 		"bad record": {func(r *brokerlocal.ConnectionRecord) { r.Scope = "public" }, brokerlocal.CodeInvalidObject},
@@ -484,6 +485,7 @@ func TestNarrow(t *testing.T) {
 		"rate":      func(r *brokerlocal.ConnectionRecord) { r.Ceiling.Rate.Burst = 1000 },
 		"re-enable": func(r *brokerlocal.ConnectionRecord) { r.Status = brokerlocal.StatusActive },
 		"account":   func(r *brokerlocal.ConnectionRecord) { r.Account = "2002" },
+		"address":   func(r *brokerlocal.ConnectionRecord) { r.AccountActsAs = "ann@example.com" },
 		"shared":    func(r *brokerlocal.ConnectionRecord) { v := true; r.AllowSharedAccount = &v },
 		"scope": func(r *brokerlocal.ConnectionRecord) {
 			r.Scope = brokerlocal.ScopePersonal

@@ -598,7 +598,7 @@ func (m *Manager) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1
 		}
 		r := &brokerv1.CredentialResult{AccountId: c.Account.ID, AccountLabel: c.Account.Label, AccountKind: c.Account.Kind,
 			AccountContext: c.Account.Context, AccountAdmin: c.Account.Admin, Scopes: c.Scopes, NoScopes: brokerlocal.NoScopes(c.Scopes),
-			AccountActsAs: c.Account.ActsAs, AccountWas: c.AccountWas,
+			AccountActsAs: c.Account.ActsAs, AccountWas: c.AccountWas, AccountActsAsWas: c.ActsAsWas,
 			ClientId: c.ClientID, Revision: c.Revision, Generation: c.Generation}
 		if !c.Expires.IsZero() {
 			r.ExpiresAtUnix = c.Expires.Unix()

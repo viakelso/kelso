@@ -74,6 +74,8 @@ func isNarrowing(prev, next ConnectionRecord) (bool, string) {
 		return false, "owner"
 	case next.Account != prev.Account:
 		return false, "account"
+	case next.AccountActsAs != prev.AccountActsAs:
+		return false, "account_acts_as"
 	case !sameBoolPtr(prev.AllowSharedAccount, next.AllowSharedAccount):
 		return false, "allow_shared_account"
 	}

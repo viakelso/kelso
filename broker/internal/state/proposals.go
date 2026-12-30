@@ -378,6 +378,9 @@ func (s *State) refresh(p *brokerv1.ChangeProposal) (int64, error) {
 		if next.Account == "" {
 			next.Account = prev.Account
 		}
+		if next.AccountActsAs == "" {
+			next.AccountActsAs = prev.AccountActsAs
+		}
 		if next.AllowSharedAccount == nil {
 			next.AllowSharedAccount = prev.AllowSharedAccount
 		}
@@ -426,6 +429,9 @@ func (s *State) narrow(p *brokerv1.ChangeProposal) (int64, error) {
 		}
 		if next.Account == "" {
 			next.Account = prev.Account
+		}
+		if next.AccountActsAs == "" {
+			next.AccountActsAs = prev.AccountActsAs
 		}
 		if next.AllowSharedAccount == nil {
 			next.AllowSharedAccount = prev.AllowSharedAccount

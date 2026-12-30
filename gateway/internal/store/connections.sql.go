@@ -814,14 +814,14 @@ UPDATE connections SET broker_id = $1::text, record = $2::bytea, record_digest =
                          THEN connections.account_kind END,
                        account_context = CASE WHEN connections.account_id IS NOT DISTINCT FROM $9
                          THEN connections.account_context END,
-                       account_acts_as = CASE WHEN connections.account_id IS NOT DISTINCT FROM $9
-                         THEN connections.account_acts_as END,
+                       account_acts_as = CASE WHEN $11::text IS NOT NULL THEN $11::text
+                         WHEN connections.account_id IS NOT DISTINCT FROM $9 THEN connections.account_acts_as END,
                        account_admin = CASE WHEN connections.account_id IS NOT DISTINCT FROM $9
                          THEN connections.account_admin ELSE false END,
                        broker_group_id = CASE WHEN connections.broker_id = $1::text
-                         THEN COALESCE((SELECT b.group_id FROM brokers b WHERE b.workspace_id = $11 AND b.id = $1::text), connections.broker_group_id)
+                         THEN COALESCE((SELECT b.group_id FROM brokers b WHERE b.workspace_id = $12 AND b.id = $1::text), connections.broker_group_id)
                          ELSE connections.broker_group_id END
-WHERE connections.workspace_id = $11 AND connections.id = $12
+WHERE connections.workspace_id = $12 AND connections.id = $13
 `
 
 type ConnectionReportedParams struct {
@@ -835,6 +835,7 @@ type ConnectionReportedParams struct {
 	StoredCeiling  json.RawMessage
 	AccountID      *string
 	Now            time.Time
+	AccountActsAs  *string
 	WorkspaceID    string
 	ID             string
 }
@@ -858,6 +859,7 @@ func (q *Queries) ConnectionReported(ctx context.Context, arg ConnectionReported
 		arg.StoredCeiling,
 		arg.AccountID,
 		arg.Now,
+		arg.AccountActsAs,
 		arg.WorkspaceID,
 		arg.ID,
 	)

@@ -15,7 +15,7 @@ type healthWords struct {
 	moved, enterAgain          string
 	missing, addCredential     string
 	mcpOnly                    string
-	mismatch                   string
+	mismatch, renamed          string
 	heldElsewhere, freeAccount string
 	forPinned                  func(label string) string
 	rejected, pasteNew         string
@@ -73,6 +73,7 @@ var healthEn = healthWords{ //nolint:gosec // G101: words for people, not a cred
 	pasteNew:    "Paste a new credential",
 	unchecked:   "The credential hasn't been checked through the gateway yet.",
 	checkNow:    "Check it now",
+	renamed:     "The account has another address at the service now. Rules may name the old one, so kelso takes the new one only when somebody signs in again.",
 	watchFailing: func(n int) string {
 		return plural(n, "event source", "event sources") + " can't poll the service; their watches pause if it lasts."
 	},

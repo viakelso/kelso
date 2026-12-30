@@ -121,6 +121,8 @@ type Account struct {
 	Earlier string
 	// ActsAs is the id the service's answers use for the account, where the manifest says it is another (account.acts_as).
 	ActsAs string
+	// ActsAsFixed is the manifest's account.acts_as_fixed: the record keeps ActsAs, and only a new credential changes it.
+	ActsAsFixed bool
 	// Kind is "person" or "bot" when the manifest declares how to tell (account.kind), else empty; display and the
 	// gateway's choice of account for an op's actors, never compared with the pin.
 	Kind string
@@ -381,6 +383,8 @@ func grantRefusal(err error) string {
 	switch Code(err) {
 	case brokerlocal.CodeAccountMismatch:
 		return grant.RefusalAccountMismatch
+	case brokerlocal.CodeAccountRenamed:
+		return grant.RefusalAccountRenamed
 	case brokerlocal.CodeAccountPinnedElsewhere:
 		return grant.RefusalAccountPinnedElsewhere
 	case brokerlocal.CodeAccountProbeFailed:

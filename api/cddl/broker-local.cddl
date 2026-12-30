@@ -13,6 +13,7 @@ connection-record = {
   scope: "shared" / "personal",
   ? owner: tstr,                             ; "usr_…" for personal connections
   ? account: tstr,                           ; set by the broker, never by a proposal
+  ? account_acts_as: tstr,                   ; as account: its id in the service's answers, where rules name it (account.acts_as_fixed)
   ? allow_shared_account: bool,              ; set only by the local operator
   ceiling: ceiling,
   status: "active" / "disabled",

@@ -570,3 +570,43 @@ func TestALateAnswerKeepsTheNewerActsAs(t *testing.T) {
 	check(3, "", "bot-new") // it says nothing of it
 	check(3, "bot-3", "bot-3")
 }
+
+// A sign-in that took the account's new address has the old and the new one in its audit entry.
+func TestANewAddressIsAudited(t *testing.T) {
+	w := newWorld(t)
+	con := w.create("work", gen.ShortcutReadOnly, nil)
+	w.broker.actsAs, w.broker.actsAsWas = "ann.new@example.com", "ann@example.com"
+	before := len(w.audit.Entries())
+	if _, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: con.Id}); err != nil {
+		t.Fatal(err)
+	}
+	if es := w.audit.Entries()[before:]; len(es) != 1 || !reflect.DeepEqual(es[0].Fields["account_acts_as"],
+		map[string]any{"from": "ann@example.com", "to": "ann.new@example.com"}) {
+		t.Errorf("logged %+v", es)
+	}
+}
+
+// Somebody signs in again with the account's new address, and the broker reports the record that has it while an answer to
+// the old credential is on its way. Rules go on comparing with the new address.
+func TestALateAnswerKeepsTheRecordsAddress(t *testing.T) {
+	const old, renamed = "ann@example.com", "ann.new@example.com"
+	w := newConfirmWorld(t)
+	c, err := w.createJira(jiraBody("jira", cloudHost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := w.broker.records[c.Id]
+	rec.Account, rec.AccountActsAs = "1234", old // the account the fake broker's check answers
+	w.reported(c.Id, rec)
+	w.broker.actsAs = old
+	w.broker.answered = func() {
+		rec.AccountActsAs = renamed
+		w.reported(c.Id, rec)
+	}
+	if _, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: c.Id}); err != nil {
+		t.Fatal(err)
+	}
+	if row := w.row(c.Id); str(row.AccountActsAs) != renamed || str(row.AccountID) != "1234" {
+		t.Errorf("account %q as %q, want %q", str(row.AccountID), str(row.AccountActsAs), renamed)
+	}
+}

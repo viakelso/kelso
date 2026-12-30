@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -243,6 +244,34 @@ func TestCompatStableID(t *testing.T) {
 		change(after.Account)
 		if fs := CompatFindings(next, after); !slices.ContainsFunc(fs, pinned) {
 			t.Errorf("%s: %v", name, fs)
+		}
+	}
+}
+
+// Google's narrow sign-ins were identified by userinfo already; now every sign-in is, with a stable id beside the address.
+// Without the stable id, or by another request, the pins would name something else.
+func TestCompatAlternativeProbeBecomesTheOnlyOne(t *testing.T) {
+	account := func(stable Pointers, path string) *Account {
+		return &Account{Probe: Probe{Method: "GET", URL: path}, OK: &Predicate{Pointer: "/email_verified", Equals: json.RawMessage("true")},
+			ID: Pointers{"/email"}, StableID: stable, ActsAs: "/email", Lower: true}
+	}
+	const userinfo = "https://openidconnect.googleapis.com/v1/userinfo"
+	prev := load(t, "github")
+	alt := account(nil, userinfo)
+	prev.Account = &Account{Probe: Probe{Method: "GET", Path: "/users/me/profile"}, ID: Pointers{"/emailAddress"}, Lower: true,
+		Alt: &AltProbe{Probe: alt.Probe, OK: alt.OK, ID: alt.ID, WhenScopesLack: []string{"mail"}}}
+	for name, tc := range map[string]struct {
+		next *Account
+		ok   bool
+	}{
+		"with a stable id": {account(Pointers{"/sub"}, userinfo), true},
+		"without":          {account(nil, userinfo), false},
+		"another request":  {account(Pointers{"/sub"}, "https://openidconnect.googleapis.com/v2/userinfo"), false},
+	} {
+		next := load(t, "github")
+		next.Account = tc.next
+		if bad := slices.ContainsFunc(CompatFindings(prev, next), func(f Finding) bool { return f.Code == "compat_account" }); bad == tc.ok {
+			t.Errorf("%s: refused %v", name, bad)
 		}
 	}
 }
