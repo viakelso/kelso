@@ -144,7 +144,9 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
 ## Backup and restore
 
 Planned: a gateway with [managed workspaces](37-managed-workspaces.md#after-a-restore) needs one more step after a restore,
-because an old database has forgotten stops, retired keys and what was destroyed.
+because an old database has forgotten stops, retired keys and what was destroyed. Never open a copy of a broker pool's
+store with the live key backend, not even to look at it: using the copy can replace the keys, and the original is then
+unreadable for good. The broker notices a copy only when the same process has the original open.
 
 The design:
 

@@ -47,3 +47,9 @@ func ForgetOpen() { openKeySpaces.Clear() }
 func SetKeySpace(tx *Tx, name keywrap.WorkspaceID) error {
 	return tx.tx.Bucket(bucketMeta).Put(keyKeySpace, []byte(name))
 }
+
+// Rows counts the rows of a bucket (tests only).
+func (s *Store) Rows(bucket string) (n int) {
+	_ = s.View(func(t *Tx) error { n = t.tx.Bucket([]byte(bucket)).Stats().KeyN; return nil })
+	return n
+}

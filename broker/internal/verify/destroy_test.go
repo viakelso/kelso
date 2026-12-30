@@ -3,11 +3,14 @@ package verify_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
+	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
@@ -166,6 +169,39 @@ func TestDestroyIgnoresTheConnectionsRate(t *testing.T) {
 	t.Fatal("a flood of orders isn't limited")
 }
 
+func shareLimiter(t *testing.T, h, with *harness) {
+	t.Helper()
+	h.limiter = with.limiter
+	exec, err := verify.New(verify.Config{BrokerID: h.brokerID, Workspace: workspace, Boot: h.clock.Now().Add(-time.Minute),
+		Now: h.clock.Now, Keys: h.keys, State: h.state, Limiter: h.limiter, Outbound: h.out, Mail: h.mail,
+		Scanner: testScanner{}, Credentials: h.state, Receipts: h.receipts, Log: slog.New(slog.NewTextHandler(h.logs, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.exec = exec
+}
+
+// Stores that share a limiter: a flood of orders in one workspace doesn't hold up a destruction in another.
+func TestDestroyRateIsPerStore(t *testing.T) {
+	h, _ := newPoolHarness(t)
+	other, _ := newPoolHarness(t)
+	shareLimiter(t, other, h)
+	n := h.generation(h.con)
+	limited := false
+	for range 200 {
+		if r := h.destroy(n); r.GetRefusal() == grant.RefusalRateLimited {
+			limited = true
+			break
+		}
+	}
+	if !limited {
+		t.Fatal("a flood of orders isn't limited")
+	}
+	if r := other.destroy(other.generation(other.con)); r.GetStatus() != brokerv1.ExecResult_OK {
+		t.Fatalf("another store: %v %s", r.GetStatus(), r.GetRefusal())
+	}
+}
+
 // After a restore, or a deletion on the pool's host, the broker may not know the connection or its slot. The gateway needs
 // its confirmation, and a sign-in under that number must not appear afterwards.
 func TestDestroyWhatTheBrokerDoesntKnow(t *testing.T) {
@@ -181,16 +217,6 @@ func TestDestroyWhatTheBrokerDoesntKnow(t *testing.T) {
 		r := h.execCred(g, &brokerv1.CredentialAction{Op: state.OpDestroy, Slot: tc.slot, Generation: tc.n}).Frame
 		if r.GetStatus() != brokerv1.ExecResult_OK {
 			t.Fatalf("%s %s: %v %s", tc.con, tc.slot, r.GetStatus(), r.GetRefusal())
-		}
-		if err := h.st.View(func(tx *store.Tx) error {
-			for n, want := range map[uint64]bool{1: true, tc.n: true, tc.n + 1: false} {
-				if got, err := tx.Retired(tc.con, tc.slot, n); err != nil || got != want {
-					t.Errorf("%s %s: number %d retired: %t, %v", tc.con, tc.slot, n, got, err)
-				}
-			}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
 		}
 		if n, err := h.st.NewGeneration(); err != nil || n <= tc.n {
 			t.Fatalf("number %d is given after %d was destroyed: %v", n, tc.n, err)

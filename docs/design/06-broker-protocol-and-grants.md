@@ -709,7 +709,7 @@ gateway sends the order. The rest of the table is planned.
 | Generation | a number per sign-in that only grows within the store, unlike the store's version, which restarts after a delete |
 | Retired generations | kept durably; a delayed *stage* or *activate* never brings one back ([37](37-managed-workspaces.md#staged-credentials)) |
 | Opening a store | only after the gateway said what was destroyed ([37](37-managed-workspaces.md#after-a-restore)) |
-| `destroyed` | confirmed only when no kept key can open the credential ([37](37-managed-workspaces.md#destroying-a-credential)) |
+| `destroyed` | confirmed only when nobody can read the credential through the store and its key backend any more ([37](37-managed-workspaces.md#destroying-a-credential)) |
 | Account index | the key also holds the server, for a connector that takes one (as it does in every store today). A sign-in of the same user to an account that a connection holds goes to that connection instead of being refused, if no newer one was staged for it; another user's is refused ([37](37-managed-workspaces.md#two-sign-ins-to-one-account)) |
 | Account limit | kept for the account, not the connection, and applied at every execution ([37](37-managed-workspaces.md#the-account-keeps-its-limit)) |
 | Enrolment record | the workspace, its managing app and the allowed OAuth apps, written once by the pool |

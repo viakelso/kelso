@@ -53,7 +53,7 @@ func (s *State) destroyRetired(ctx context.Context) {
 // destroy carries out "destroy up to a generation" (37 Destroying a credential). A nil error confirms it. After any other
 // answer the sign-ins are retired as far as the store could write that, and the order has to come again. The account pin
 // and the connection stay. A connection or slot that the store doesn't know has nothing left to destroy; its number is
-// recorded like any other.
+// never given again.
 func (s *State) destroy(ctx context.Context, con, slot string, upTo uint64) error {
 	if !s.st.Managed() {
 		return refuse(grant.RefusalLocalOnly, "")

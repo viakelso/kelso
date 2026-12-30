@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -62,6 +63,10 @@ func newKeySpace() string {
 // openKeySpaces holds the names in use in this process. Only a copy of a store's file has the same one, and a destruction
 // in one of the two would destroy the other's keys.
 var openKeySpaces sync.Map
+
+// otherSlots is the slot name of a connection's row for all slots its record doesn't have. An upgrade of the connection may
+// bring such a slot back while a sign-in into it is still under way.
+const otherSlots = ""
 
 // slotRow is what stays of a slot's sign-ins (dCBOR). It holds no secret, and nothing deletes it.
 type slotRow struct {
@@ -131,7 +136,11 @@ func (t *Tx) Retired(con, slot string, generation uint64) (bool, error) {
 		return false, nil
 	}
 	r, err := t.slotRow(con, slot)
-	return generation <= max(r.Newest, r.Retired), err
+	if err != nil {
+		return false, err
+	}
+	others, err := t.slotRow(con, otherSlots)
+	return generation <= max(r.Newest, r.Retired, others.Retired), err
 }
 
 // admit checks a credential's sign-in and key when it is stored, not when it was sealed, and records it. have is the
@@ -145,6 +154,12 @@ func (t *Tx) admit(row credRow, have *credRow) error {
 	}
 	if row.Gen == 0 || row.Gen > t.number(keyGiven) {
 		return fmt.Errorf("%w: a generation this store didn't give", ErrInvalid)
+	}
+	// RetireUpTo keeps no row for a connection without a record, so this is what refuses its late sign-ins.
+	if _, ok, err := t.Record(row.Con); err != nil {
+		return err
+	} else if !ok {
+		return fmt.Errorf("%w: no such connection", ErrInvalid)
 	}
 	if have == nil || have.Gen != row.Gen { // else a renewal of the one in use
 		retired, err := t.Retired(row.Con, row.Slot, row.Gen)
@@ -182,7 +197,8 @@ func (t *Tx) retire() (uint64, error) {
 }
 
 // RetireUpTo retires every sign-in of the slot up to a number and deletes the credential of one. Nothing brings one
-// back. The credential is destroyed once ReplaceKey has returned for the order number this returns, also when there was
+// back. An order may name anything, so a name the store doesn't know leaves no row of its own: its number is never given
+// again, and that is enough for a connection without a record, because ids are never reused. The credential is destroyed once ReplaceKey has returned for the order number this returns, also when there was
 // nothing left to delete: after a restore a copy with a kept key may exist again.
 func (t *Tx) RetireUpTo(con, slot string, upTo uint64) (uint64, error) {
 	if !t.s.managed {
@@ -197,19 +213,31 @@ func (t *Tx) RetireUpTo(con, slot string, upTo uint64) (uint64, error) {
 			return 0, err
 		}
 	}
-	r, err := t.slotRow(con, slot)
+	row, stored, err := t.credRow(con, slot)
 	if err != nil {
 		return 0, err
 	}
-	if upTo > r.Retired {
-		r.Retired = upTo
-		if err := t.putSlotRow(r); err != nil {
+	rec, known, err := t.Record(con)
+	if err != nil {
+		return 0, err
+	}
+	name := slot
+	if !stored && !slices.Contains(rec.Slots, slot) && t.tx.Bucket(bucketGenerations).Get(credKey(con, slot)) == nil {
+		name = otherSlots
+	}
+	if known || name == slot {
+		r, err := t.slotRow(con, name)
+		if err != nil {
 			return 0, err
 		}
+		if upTo > r.Retired {
+			r.Retired = upTo
+			if err := t.putSlotRow(r); err != nil {
+				return 0, err
+			}
+		}
 	}
-	if row, ok, err := t.credRow(con, slot); err != nil {
-		return 0, err
-	} else if ok && row.Gen <= upTo {
+	if stored && row.Gen <= upTo {
 		if err := t.tx.Bucket(bucketCreds).Delete(credKey(con, slot)); err != nil {
 			return 0, err
 		}
@@ -344,7 +372,7 @@ func (s *Store) prepareKey(ctx context.Context, has bool) error {
 // replaceLostKey makes a new store key when the backend doesn't have the present one: the store or the backend came from
 // another backup. Without it the store could take no sign-in any more. What the lost key wrapped is lost already. A
 // sign-in or renewal that needs the key calls it; opening doesn't, so that a store opened with the wrong backend by
-// mistake changes nothing there.
+// mistake changes nothing there, unless a destruction was still open.
 func (s *Store) replaceLostKey(ctx context.Context) error {
 	ref, err := s.storeKey(ctx)
 	if err != nil {

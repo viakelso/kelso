@@ -354,7 +354,7 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 	hold := e.holdBudget(req, g)
 	bucket, rate := rec.ID, rec.Ceiling.Rate
 	if destroying {
-		bucket, rate = ceiling.DestroyBucket, ceiling.DestroyRate
+		bucket, rate = ceiling.DestroyBucket(string(e.c.State.Store().KeySpace())), ceiling.DestroyRate
 	}
 	release, lh, err := e.c.Limiter.AcquireWithin(bucket, rate, hold)
 	if err != nil {

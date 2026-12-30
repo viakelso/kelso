@@ -645,7 +645,9 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   change or start makes up for it.
 - **How:** each credential has its own data key, wrapped with the store key, as today. A pool's store has its keys
   under a random name of its own, which no other store shares, so a destruction can't reach another store's keys. It
-  is checked before any key changes, and a copy of a store isn't opened while the original is. The broker makes a new
+  is checked before any key changes. A copy of a store has the same name. Within one process it isn't opened while the
+  original is; a copy opened alone or by another process isn't noticed, and a sign-in or a destruction there can make
+  the original unreadable for good. So never open a copy with the live key backend. The broker makes a new
   store key, wraps the remaining data keys with it, and destroys the old store key. Only then it confirms. After a
   crash it starts again with another new key, never with one that was left over: a newer copy of the store may know
   that one. One such change can serve several orders. A credential whose key is lost already, after a restore, doesn't
@@ -655,8 +657,9 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   ([11](11-data-model-and-keys.md#keywrapper-interface)), and its store doesn't open with another.
 - **An order is a grant** for one connection, slot and generation. It works on a disabled connection, because the
   gateway disables first, and the connection's own rate doesn't limit it; all orders of a store share a rate of their
-  own. An order for a connection or slot the store doesn't know is carried out too: its number is recorded, and
-  nothing is left. A store that isn't a pool's refuses it (`local_only`). The OAuth app's slot can't be named.
+  own. An order for a connection or slot the store doesn't know is carried out too: its number is never given
+  again, and no record of the name is kept, so that invented names can't fill the store. A store that isn't a pool's
+  refuses it (`local_only`). The OAuth app's slot can't be named.
 - **Repeating an order carries it out again,** also when it was confirmed before. After a [restore](#after-a-restore)
   that is how a product makes sure.
 - Copies in the operator's backups last as long as those backups do. The operator states how long that is, in days, and

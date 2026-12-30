@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -57,10 +58,11 @@ func openManaged(t *testing.T, dir string, kw keywrap.KeyWrapper) (*store.Store,
 	t.Helper()
 	s, err := store.Open(context.Background(), store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: kw,
 		Workspace: workspace, BrokerGroup: group, Managed: true})
-	if err == nil {
-		t.Cleanup(func() { _ = s.Close() })
+	if err != nil {
+		return s, err
 	}
-	return s, err
+	t.Cleanup(func() { _ = s.Close() })
+	return s, s.Update(func(tx *store.Tx) error { return errors.Join(tx.PutRecord(record(con1)), tx.PutRecord(record(con2))) })
 }
 
 func managed(t *testing.T) (*store.Store, *faultyKeys, string) {
@@ -613,6 +615,51 @@ func TestOrderOutOfRange(t *testing.T) {
 	}
 	if n := generation(t, s); n != 1 {
 		t.Fatalf("the first generation is %d", n)
+	}
+}
+
+// An order may name anything. Names the store doesn't know must not fill it, and a sign-in that was under way in a slot the
+// connection lost for a while must still not come back.
+func TestOrdersForUnknownNamesLeaveNoRows(t *testing.T) {
+	s, _, _ := managed(t)
+	old, before := generation(t, s), s.Rows("generations")
+	if err := s.Update(func(tx *store.Tx) error {
+		for i := range 500 {
+			for _, name := range [][2]string{{fmt.Sprintf("con_%026d", i), "default"}, {con1, fmt.Sprintf("slot%d", i)}} {
+				if _, err := tx.RetireUpTo(name[0], name[1], old+uint64(i)); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.Rows("generations") - before; n > 1 {
+		t.Fatalf("1000 invented names left %d rows", n)
+	}
+	if n := generation(t, s); n != old+500 {
+		t.Fatalf("number %d is given after %d was destroyed", n, old+499)
+	}
+	if err := s.View(func(tx *store.Tx) error {
+		if retired, err := tx.Retired(con1, "slot7", old); err != nil || !retired {
+			t.Errorf("a destroyed sign-in of a slot that comes back is open: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const unknown = "con_cccccccccccccccccccccccccc"
+	if err := signIn(s, unknown, old, "late"); !errors.Is(err, store.ErrInvalid) {
+		t.Fatalf("a sign-in for a connection without a record: %v", err)
+	}
+	// A slot of the record has its own row, also before its first credential: the sign-in may be under way.
+	n := generation(t, s)
+	if err := destroy(s, con1, n); err != nil {
+		t.Fatal(err)
+	}
+	if err := signIn(s, con1, n, "late"); !errors.Is(err, store.ErrRetired) {
+		t.Fatalf("%v, want retired", err)
 	}
 }
 
