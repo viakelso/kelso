@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -80,6 +81,40 @@ var identityNames = strings.Fields(`account_emails.verified_by account_passkeys.
 	session_grants.idp_id session_grants.workspace_id webauthn_ceremonies.enrol_code_id webauthn_ceremonies.invite_id
 	workspace_directory.workspace_id`)
 
+// identityOthers are all other columns there that could hold a name, by the reason why a deletion needn't look at them.
+var identityOthers = map[string]string{
+	"the account, its sign-ins and its passkeys are the person's": `accounts.id accounts.display_name accounts.status account_emails.account_id
+		account_emails.address account_passkeys.id account_passkeys.account_id account_passkeys.credential_id account_passkeys.public_key
+		account_passkeys.transports account_passkeys.aaguid account_passkeys.name account_passkeys.provenance account_sessions.id
+		account_sessions.id_hash account_sessions.account_id account_sessions.passkey_id account_sessions.dpop_jkt`,
+	"in a row that is found by its workspace_id": `session_grants.session_id session_grants.method session_grants.ended_reason
+		memberships.account_id memberships.status audit_outbox.entry audit_outbox.last_error audit_outbox.passkey_id
+		credential_locators.kind credential_locators.public_id`,
+	"in a row that is found by its invite or enrolment code, or is of no workspace": `webauthn_ceremonies.id webauthn_ceremonies.kind
+		webauthn_ceremonies.challenge webauthn_ceremonies.account_id webauthn_ceremonies.session_id
+		webauthn_ceremonies.new_account_id webauthn_ceremonies.new_account_name`,
+	"of the install": `instance.rp_id instance.origin gateway_leases.instance`,
+	"of a managing app, which has many workspaces and names none here": `managing_apps.id managing_apps.name managing_apps.status
+		managing_apps.automation managing_apps.mint_taint_floor managing_apps.steering managing_apps.scopes managing_apps.connectors
+		managing_apps.operations managing_apps.loosest_read managing_apps.loosest_write managing_apps.loosest_outward
+		managing_apps.loosest_high_risk managing_app_keys.app_id managing_app_keys.kid managing_app_keys.key_set
+		managing_app_keys.jwk managing_app_keys.thumbprint`,
+}
+
+// references are the foreign keys that the general rule in TestEveryReferenceHasItsRemoval doesn't cover, with what a
+// deletion does about them: the row goes with the workspace, or it stays and the reference is cleared, or neither end is
+// ever a workspace's.
+var references = map[string]string{
+	"account_emails(account_id) -> accounts(id)":           "neither is a workspace's",
+	"account_passkeys(account_id) -> accounts(id)":         "the account stays",
+	"account_sessions(account_id) -> accounts(id)":         "neither is a workspace's",
+	"account_sessions(passkey_id) -> account_passkeys(id)": "cleared for a passkey that goes; the session stays",
+	"managing_app_keys(app_id) -> managing_apps(id)":       "neither is a workspace's",
+	"memberships(account_id) -> accounts(id)":              "the membership goes; the account stays",
+	"session_grants(session_id) -> account_sessions(id)":   "the grant goes; the session stays",
+	"webauthn_ceremonies(account_id) -> accounts(id)":      "the account stays",
+}
+
 // A new table must not be forgotten when a workspace is deleted: its rows would stay for good, and nothing would show it.
 func TestEveryTableHasItsRemoval(t *testing.T) {
 	db, _ := open(t, 1)
@@ -96,6 +131,14 @@ func TestEveryTableHasItsRemoval(t *testing.T) {
 	identity := removalStrings(t, db, `SELECT relname::text FROM pg_class
 		WHERE relnamespace = to_regnamespace($1) AND relkind IN ('r', 'p') AND NOT relispartition`, db.IdentitySchema)
 	compareRemoval(t, identity, slices.Collect(maps.Keys(identityRemoval)), how)
+
+	// They hold copies of rows, or rows of elsewhere, which no deletion here reaches.
+	for _, sch := range []string{db.Schema, db.IdentitySchema} {
+		for _, tb := range removalStrings(t, db, `SELECT relname::text FROM pg_class
+			WHERE relnamespace = to_regnamespace($1) AND relkind IN ('m', 'f')`, sch) {
+			t.Errorf("%s is a materialized view or a foreign table: decide first what a deletion does about it", tb)
+		}
+	}
 
 	// Without the column a deletion couldn't tell whose rows they are, and row-level security would have nothing to go by.
 	without := removalStrings(t, db, `SELECT c.relname::text FROM pg_class c
@@ -135,6 +178,82 @@ func TestEveryIdentityColumnOfAWorkspaceIsKnown(t *testing.T) {
 	}
 	compareRemoval(t, found, identityNames, "%s names a workspace or something of one: say in identityRemoval what a deletion does "+
 		"about it, and add it to identityNames")
+
+	// The names are only a reminder, so every column that can hold a name is listed, one way or the other.
+	all := removalStrings(t, db, `SELECT c.relname || '.' || a.attname
+		FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_type y ON y.oid = a.atttypid
+		WHERE c.relnamespace = to_regnamespace($1) AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+			AND a.attnum > 0 AND NOT a.attisdropped AND y.typcategory NOT IN ('B', 'D', 'N', 'T')`, db.IdentitySchema)
+	listed := slices.Clone(identityNames)
+	for _, columns := range identityOthers {
+		listed = append(listed, strings.Fields(columns)...)
+	}
+	compareRemoval(t, all, listed, "%s could name a workspace: add it to identityNames, or to identityOthers with the reason why it doesn't")
+}
+
+// A foreign key from a row that stays to one that goes would stop a deletion, or have to be cleared first. So each has a
+// decision, by its columns and its target, whatever they are called.
+//
+// One rule covers almost all: both rows are in the workspace schema and the key pairs their workspace_id, so they are of
+// one workspace and go together. A reference from a row of one workspace to another workspace can't be of that form, and
+// isn't allowed.
+func TestEveryReferenceHasItsRemoval(t *testing.T) {
+	db, _ := open(t, 1)
+	compareRemoval(t, otherReferences(t, db), slices.Collect(maps.Keys(references)), notDecided)
+}
+
+const notDecided = "the foreign key %s: nothing says what becomes of it when a workspace is deleted. Pair the workspace_id of both " +
+	"rows, or decide it in references; a reference to another workspace isn't allowed"
+
+// otherReferences are the foreign keys from or to a table of either schema that the general rule doesn't cover. A table
+// outside the workspace schema is named with where it is, unless both are on the identity side.
+func otherReferences(t *testing.T, db *testkit.DB) []string {
+	t.Helper()
+	rows, err := db.Admin.Query(context.Background(), `
+		WITH k AS (
+			SELECT f.oid, f.conrelid, f.confrelid, c.relnamespace AS fromns, p.relnamespace AS tons, c.relname AS fromt, p.relname AS tot,
+				string_agg(a.attname, ', ' ORDER BY x.n) AS fromc, string_agg(b.attname, ', ' ORDER BY x.n) AS toc,
+				bool_or(a.attname = 'workspace_id' AND b.attname = 'workspace_id') AS paired
+			FROM pg_constraint f JOIN pg_class c ON c.oid = f.conrelid JOIN pg_class p ON p.oid = f.confrelid
+				CROSS JOIN LATERAL unnest(f.conkey, f.confkey) WITH ORDINALITY x (ca, pa, n)
+				JOIN pg_attribute a ON a.attrelid = f.conrelid AND a.attnum = x.ca
+				JOIN pg_attribute b ON b.attrelid = f.confrelid AND b.attnum = x.pa
+			WHERE f.contype = 'f' AND NOT c.relispartition
+			GROUP BY f.oid, f.conrelid, f.confrelid, c.relnamespace, p.relnamespace, c.relname, p.relname)
+		SELECT CASE WHEN fromns = tons THEN '' ELSE fromns::regnamespace || '.' END || fromt || '(' || fromc || ') -> ' ||
+			CASE WHEN fromns = tons THEN '' ELSE tons::regnamespace || '.' END || tot || '(' || toc || ')'
+		FROM k
+		WHERE (fromns IN (to_regnamespace($1), to_regnamespace($2)) OR tons IN (to_regnamespace($1), to_regnamespace($2)))
+			AND NOT (paired AND fromns = to_regnamespace($1) AND tons = to_regnamespace($1))`, db.Schema, db.IdentitySchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// References that a table already in the lists gets later: one from a person's session to a workspace, one from a
+// workspace's connection to a workspace that may be another.
+func TestNewReferencesAreNoticed(t *testing.T) {
+	for name, sql := range map[string]string{
+		"from the identity side": `ALTER TABLE %[2]s.account_sessions ADD COLUMN context_ref text REFERENCES %[1]s.workspaces (workspace_id)`,
+		"to another workspace":   `ALTER TABLE %[1]s.connections ADD COLUMN context_ref text REFERENCES %[1]s.workspaces (workspace_id)`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, _ := open(t, 1)
+			if _, err := db.Admin.Exec(context.Background(), fmt.Sprintf(sql, pgx.Identifier{db.Schema}.Sanitize(),
+				pgx.Identifier{db.IdentitySchema}.Sanitize())); err != nil {
+				t.Fatal(err)
+			}
+			found := slices.DeleteFunc(otherReferences(t, db), func(r string) bool { return references[r] != "" })
+			if len(found) != 1 || !strings.Contains(found[0], "context_ref") {
+				t.Fatalf("not covered by a decision: %q, want the new reference", found)
+			}
+		})
+	}
 }
 
 // compareRemoval reports what is in the database and not listed (missing, with its name), listed twice, or gone.
