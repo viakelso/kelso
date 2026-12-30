@@ -207,7 +207,8 @@ func (s *State) brokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 			label := c.GetLabel()
 			// Locked: the entry compares with what this record replaces, not with what was there before another write.
 			if rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), rec.ID); err != nil {
-				return err
+				// After a change that failed, this says only that the transaction is over: BrokerState needs the first error.
+				return errors.Join(append(errs, err)...)
 			} else if len(rows) == 1 {
 				prev, label = rows[0], rows[0].Label
 			}

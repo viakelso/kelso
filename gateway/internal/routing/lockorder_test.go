@@ -247,8 +247,42 @@ func TestAReportLocksConnectionsByID(t *testing.T) {
 	w.against(w.brk, r, lock(low), lock(w.con))
 }
 
+// addition is a report with new connections under these labels, and their ids.
+func addition(t *testing.T, labels ...string) (*brokerv1.StateReport, []string) {
+	t.Helper()
+	r, cons := &brokerv1.StateReport{}, []string(nil)
+	for _, label := range labels {
+		con := ids.New(ids.PrefixConnection)
+		c := change("applied_locally", con, record(t, con)).GetChanges()[0]
+		c.Label = label
+		r.Changes, cons = append(r.Changes, c), append(cons, con)
+	}
+	return r, cons
+}
+
+// takes has another broker add a connection with this label.
+func (w *recordWorld) takes(ctx context.Context, q *store.Queries, brk, label string) error {
+	_, err := q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: ids.New(ids.PrefixConnection),
+		Label: label, Connector: "github", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: w.group, BrokerID: &brk,
+		Config: []byte(`{}`), Status: "pending", Health: "unknown", Origin: "local", Now: time.Now()})
+	return err
+}
+
+func (w *recordWorld) wantAll(cons []string) {
+	w.t.Helper()
+	w.q(func(q *store.Queries) error {
+		for i, con := range cons {
+			if rows, err := q.ConnectionGet(w.ctx, string(w.wsp), con); err != nil || len(rows) != 1 {
+				w.t.Errorf("the new connection %d is missing, %v", i, err)
+			}
+		}
+		return nil
+	})
+}
+
 // Two brokers add connections with the same labels in opposite orders. No order of locks covers that, so Postgres ends one
-// of the transactions. If that is the report's, it is stored once more: the broker doesn't name the connections again.
+// of the transactions. If that is the report's, it is stored once more, with the changes after the one that failed: the
+// broker doesn't name the connections again.
 func TestAReportEndedByADeadlockIsStoredAgain(t *testing.T) {
 	w := newRecordWorld(t)
 	ctx, cancel := context.WithTimeout(w.ctx, time.Minute)
@@ -260,19 +294,10 @@ func TestAReportEndedByADeadlockIsStoredAgain(t *testing.T) {
 	for n := 0; tries.Load() < 2; n++ {
 		tries.Store(0)
 		a, b := fmt.Sprintf("a%d", n), fmt.Sprintf("b%d", n)
-		insert := func(q *store.Queries, label string) error {
-			_, err := q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: ids.New(ids.PrefixConnection),
-				Label: label, Connector: "github", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: w.group, BrokerID: &other,
-				Config: []byte(`{}`), Status: "pending", Health: "unknown", Origin: "local", Now: time.Now()})
-			return err
-		}
-		first, second := ids.New(ids.PrefixConnection), ids.New(ids.PrefixConnection)
-		r := change("applied_locally", first, record(t, first))
-		r.Changes = append(r.Changes, change("applied_locally", second, record(t, second)).GetChanges()...)
-		r.Changes[0].Label, r.Changes[1].Label = b, a
+		r, cons := addition(t, b, a, fmt.Sprintf("c%d", n), fmt.Sprintf("d%d", n))
 		stored := make(chan error, 1)
 		if err := w.world.st.WithWorkspace(ctx, w.wsp, func(q *store.Queries) error {
-			if err := insert(q, a); err != nil {
+			if err := w.takes(ctx, q, other, a); err != nil {
 				return err
 			}
 			go func() {
@@ -282,20 +307,54 @@ func TestAReportEndedByADeadlockIsStoredAgain(t *testing.T) {
 			if !locks.WaitBlocked(ctx) {
 				t.Error("the report didn't wait")
 			}
-			return insert(q, b)
+			return w.takes(ctx, q, other, b)
 		}); err != nil && !store.IsDeadlock(err) {
 			t.Fatal(err)
 		}
 		if err := <-stored; err != nil {
 			t.Fatalf("the report: %v", err)
 		}
-		w.q(func(q *store.Queries) error {
-			for _, con := range []string{first, second} {
-				if rows, err := q.ConnectionGet(ctx, string(w.wsp), con); err != nil || len(rows) != 1 {
-					t.Errorf("%s is missing, %v", con, err)
-				}
-			}
-			return nil
-		})
+		w.wantAll(cons)
 	}
+}
+
+// Another broker's connection takes the label of a report's first new connection after the report looked: the report is
+// stored once more, and that connection gets its id for a label.
+func TestAReportWhoseLabelIsTakenIsStoredAgain(t *testing.T) {
+	w := newRecordWorld(t)
+	ctx, cancel := context.WithTimeout(w.ctx, time.Minute)
+	defer cancel()
+	var tries atomic.Int32
+	st := w.countingState(&tries)
+	locks, other := storetest.Open(t, w.db.AppDSN), string(w.broker())
+	r, cons := addition(t, "taken", "second", "third")
+	stored := make(chan error, 1)
+	if err := w.world.st.WithWorkspace(ctx, w.wsp, func(q *store.Queries) error {
+		if err := w.takes(ctx, q, other, "taken"); err != nil {
+			return err
+		}
+		go func() {
+			_, err := st.BrokerState(ctx, w.wsp, w.brk, 1, r)
+			stored <- err
+		}()
+		if !locks.WaitBlocked(ctx) {
+			t.Error("the report didn't wait")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-stored; err != nil {
+		t.Fatalf("the report: %v", err)
+	}
+	if n := tries.Load(); n != 2 {
+		t.Errorf("%d transactions, want 2", n)
+	}
+	w.wantAll(cons)
+	w.q(func(q *store.Queries) error {
+		if rows, err := q.ConnectionGet(ctx, string(w.wsp), cons[0]); err != nil || len(rows) == 1 && rows[0].Label != cons[0] {
+			t.Errorf("label %q, %v", rows[0].Label, err)
+		}
+		return nil
+	})
 }
