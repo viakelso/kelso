@@ -30,6 +30,7 @@ import (
 	"viakelso.com/kelso/connectors/kit"
 	mailc "viakelso.com/kelso/connectors/mail"
 	"viakelso.com/kelso/connectors/notion"
+	"viakelso.com/kelso/connectors/slack"
 	"viakelso.com/kelso/gateway/internal/admin"
 	"viakelso.com/kelso/gateway/internal/authn"
 	"viakelso.com/kelso/gateway/internal/catalog"
@@ -326,7 +327,7 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 		if f.checkRefusal != "" {
 			return refused(f.checkRefusal)
 		}
-		if a.GetSlot() == "mcp" { // the MCP server's own slot has no probe
+		if s := a.GetSlot(); s == "mcp" || s == "stream" { // neither has an identity probe
 			break
 		}
 		res.AccountId, res.AccountLabel, res.AccountKind, res.AccountContext = "1234", "octocat", "bot", "Acme"
@@ -394,7 +395,7 @@ func githubRegistry(t *testing.T) *catalog.Registry {
 	t.Helper()
 	var srcs []catalog.Source
 	for _, c := range []kit.Connector{github.Connector(), atlassian.Connector(), notion.Connector(), mailc.Connector(), google.Connector(),
-		gitlab.Connector()} {
+		gitlab.Connector(), slack.Connector()} {
 		mf, err := manifests.Get(c.ID, c.Major)
 		if err != nil {
 			t.Fatal(err)
@@ -2360,6 +2361,53 @@ func TestCheckOfTheMCPSlotIsNoHealth(t *testing.T) {
 	expect("a probe that worked", check("default"), ok, "", "", "")
 	refusal(grant.RefusalChangeRequired)
 	expect("an empty slot", check("mcp"), ok, "", gen.ConnectionSlotCheckStateUnusable, grant.RefusalChangeRequired)
+}
+
+// Slack's app token opens the socket and calls nothing else: that the service takes it doesn't mean that the
+// connection's own token works, nor the other way round.
+func TestCheckOfAStreamSlotIsNoHealth(t *testing.T) {
+	w := newWorld(t)
+	preset := gen.ShortcutReadOnly
+	if _, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "slack", Label: "chat", Shortcut: &preset}}); err != nil {
+		t.Fatal(err)
+	}
+	// check answers with the health, the slot's state and how often the broker was asked.
+	check := func(slot, refusal string) string {
+		t.Helper()
+		w.broker.mu.Lock()
+		w.broker.checkRefusal = refusal
+		before := len(w.broker.grants)
+		w.broker.mu.Unlock()
+		out, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "chat", Body: &gen.ConnectionCheck{Slot: &slot}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, state := gen.Connection(out.(gen.CheckConnection200JSONResponse)), "none"
+		if sc := c.SlotCheck; sc != nil {
+			state = sc.Slot + " " + string(sc.State)
+			if sc.Code != nil {
+				state += " " + *sc.Code
+			}
+		}
+		return fmt.Sprintf("%s, %s, asked %d", c.Health, state, len(w.broker.grants)-before)
+	}
+	const failed = grant.RefusalAccountProbeFailed
+	for i, s := range []struct {
+		slot, refusal, want string
+		wait                time.Duration
+	}{
+		{"default", failed, "failing, none, asked 1", 0},
+		{"stream", "", "failing, stream accepted, asked 1", 0},
+		{"stream", failed, "failing, stream accepted, asked 0", 0}, // within the interval: the slot's last outcome
+		{"default", "", "ok, none, asked 1", admin.CheckInterval},
+		{"stream", failed, "ok, stream unusable " + failed + ", asked 1", 0},
+	} {
+		w.clock.Advance(s.wait)
+		if got := check(s.slot, s.refusal); got != s.want {
+			t.Errorf("%d: %s, want %s", i, got, s.want)
+		}
+	}
 }
 
 // upgradedWorld is a gateway that knows two majors of a connector, whose uploads go to a server of each major's own, and

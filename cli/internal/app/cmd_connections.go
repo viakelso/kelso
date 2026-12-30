@@ -371,6 +371,8 @@ func runCheck(ctx context.Context, inv *invocation) error {
 		switch sc.State {
 		case api.ConnectionSlotCheckStateStored:
 			inv.note("slot %s: a credential is stored and was entered for the server the connection uses. It wasn't tried; the health above is that of the connection's own credential.", sc.Slot)
+		case api.ConnectionSlotCheckStateAccepted:
+			inv.note("slot %s: the service accepted the credential; the health above is that of the connection's own credential.", sc.Slot)
 		case api.ConnectionSlotCheckStateOffline:
 			inv.note("slot %s: the broker could not be reached%s; the health above is that of the connection's own credential.", sc.Slot, code)
 		default:

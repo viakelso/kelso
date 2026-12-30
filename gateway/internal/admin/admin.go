@@ -114,6 +114,7 @@ type Admin struct {
 	checkMu  sync.Mutex
 	checking map[string]bool      // connections with a Check now probe in flight (CheckConnection)
 	probed   map[string]time.Time // when a member last probed a connection without recording it (CheckConnection)
+	slots    map[string]slotCheck // the last outcome of a slot apart (checkSlotApart), by slotKey
 }
 
 var _ httpapi.Admin = (*Admin)(nil)
@@ -133,7 +134,8 @@ func New(cfg Config) (*Admin, error) {
 	if cfg.CatalogChanged == nil {
 		cfg.CatalogChanged = func() {}
 	}
-	return &Admin{cfg: cfg, oauth: newOAuthStates(), checking: map[string]bool{}, probed: map[string]time.Time{}}, nil
+	return &Admin{cfg: cfg, oauth: newOAuthStates(), checking: map[string]bool{}, probed: map[string]time.Time{},
+		slots: map[string]slotCheck{}}, nil
 }
 
 func (a *Admin) now() time.Time { return a.cfg.Clock.Now().UTC() }

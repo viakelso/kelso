@@ -1735,6 +1735,7 @@ func (e ConnectionHealthReportState) Valid() bool {
 
 // Defines values for ConnectionSlotCheckState.
 const (
+	ConnectionSlotCheckStateAccepted ConnectionSlotCheckState = "accepted"
 	ConnectionSlotCheckStateOffline  ConnectionSlotCheckState = "offline"
 	ConnectionSlotCheckStateStored   ConnectionSlotCheckState = "stored"
 	ConnectionSlotCheckStateUnusable ConnectionSlotCheckState = "unusable"
@@ -1743,6 +1744,8 @@ const (
 // Valid indicates whether the value is a known member of the ConnectionSlotCheckState enum.
 func (e ConnectionSlotCheckState) Valid() bool {
 	switch e {
+	case ConnectionSlotCheckStateAccepted:
+		return true
 	case ConnectionSlotCheckStateOffline:
 		return true
 	case ConnectionSlotCheckStateStored:
@@ -5948,7 +5951,7 @@ type Connection struct {
 	// Setup How to get a credential for each of the connector's auth variants (api/manifests/<id>/setup.yaml): where to create the app, what to enter, the scopes, where the client id and secret are, the token to paste, and what the person sees afterwards. Display only. Absent when the gateway has no guide for the connector.
 	Setup *ConnectorSetup `json:"setup,omitempty"`
 
-	// SlotCheck Only in the answer of a check of the MCP server's own slot: what the broker knows of its credential, which it doesn't try. Nothing of it is recorded.
+	// SlotCheck Only in the answer of a check of a slot that isn't the connection's own credential: the MCP server's, or a stream's app-level token. Nothing of it is recorded.
 	SlotCheck *ConnectionSlotCheck `json:"slot_check,omitempty"`
 
 	// State Whether the connection works, for a client app (13 Events connection.state.changed). Present on GET /v1/connections and GET /v1/connections/{connection}.
@@ -6009,7 +6012,7 @@ type ConnectionCallError struct {
 
 // ConnectionCheck defines model for ConnectionCheck.
 type ConnectionCheck struct {
-	// Slot The credential slot to check; default "default". Never app (the OAuth app's secret is not a bearer credential). The MCP server's own slot isn't probed, see slot_check.
+	// Slot The credential slot to check; default "default". Never app (the OAuth app's secret is not a bearer credential). For the MCP server's own slot and a stream's, see slot_check.
 	Slot *string `json:"slot,omitempty"`
 }
 
@@ -6284,17 +6287,17 @@ type ConnectionRename struct {
 	Label string `json:"label"`
 }
 
-// ConnectionSlotCheck Only in the answer of a check of the MCP server's own slot: what the broker knows of its credential, which it doesn't try. Nothing of it is recorded.
+// ConnectionSlotCheck Only in the answer of a check of a slot that isn't the connection's own credential: the MCP server's, or a stream's app-level token. Nothing of it is recorded.
 type ConnectionSlotCheck struct {
 	// Code The broker's refusal code, or broker_unavailable.
 	Code *string `json:"code,omitempty"`
 	Slot string  `json:"slot"`
 
-	// State stored: a credential is there and was entered for the server the connection uses; whether the server takes it shows with the next call. unusable: code says why, such as change_required for an empty slot. offline: the broker could not be reached.
+	// State stored: a credential is there and was entered for the server the connection uses; whether the server takes it shows with the next call. accepted: it was tried and the service took it. unusable: code says why, such as change_required for an empty slot. offline: the broker could not be reached.
 	State ConnectionSlotCheckState `json:"state"`
 }
 
-// ConnectionSlotCheckState stored: a credential is there and was entered for the server the connection uses; whether the server takes it shows with the next call. unusable: code says why, such as change_required for an empty slot. offline: the broker could not be reached.
+// ConnectionSlotCheckState stored: a credential is there and was entered for the server the connection uses; whether the server takes it shows with the next call. accepted: it was tried and the service took it. unusable: code says why, such as change_required for an empty slot. offline: the broker could not be reached.
 type ConnectionSlotCheckState string
 
 // ConnectionState What a client app can expect of a connection, from the gateway's health report

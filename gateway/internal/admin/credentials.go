@@ -329,6 +329,7 @@ func (a *Admin) PutConnectionCredential(ctx context.Context, req gen.PutConnecti
 	} else {
 		a.recordAccount(ctx, p.ID, c.ID, c.RecordDigest, r)
 		a.recordCredential(ctx, c.ID, body.Slot, credentialPasted, ex.run, r)
+		a.forgetSlotCheck(c.ID, body.Slot)
 	}
 	return gen.PutConnectionCredential200JSONResponse(metadata(body.Slot, r)), nil
 }
@@ -377,8 +378,6 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 	if err := othersPersonal(p, c); err != nil {
 		return nil, err
 	}
-	// The MCP server's own slot isn't tried, so the answer says what the broker knows of it and the health stays.
-	untried := slot == a.ownMCPSlot(c)
 	record := mayChange(p, c.Scope, c.OwnerUserID) == nil
 	if !record && !p.HasScope(core.ScopeOpsRead) {
 		return nil, kelso.New(problem.LevelRequired, "an admin or owner checks a shared connection; a member checks one "+
@@ -391,52 +390,17 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 	// Check now asks the broker to probe the provider with the credential. Repeated clicks, or a script, must not
 	// turn that into a stream of provider calls: within CheckInterval of the last recorded result (or, for a member's
 	// unrecorded probe, of the last such probe), and while a probe of the connection is running, the answer is the
-	// connection as last checked. A member's probe never holds back an admin's check, which records. A check that calls no
-	// provider doesn't wait for one that did.
-	if !untried && c.HealthCheckedAt != nil && a.now().Sub(*c.HealthCheckedAt) < CheckInterval || !record && a.probedLately(c.ID) ||
+	// connection as last checked. A member's probe never holds back an admin's check, which records.
+	if apart, tried := a.slotApart(c, slot); apart {
+		return a.checkSlotApart(ctx, p, who, c, slot, tried, record)
+	}
+	if c.HealthCheckedAt != nil && a.now().Sub(*c.HealthCheckedAt) < CheckInterval || !record && a.probedLately(c.ID) ||
 		!a.startCheck(c.ID) {
 		return a.checked(ctx, c)
 	}
 	defer a.endCheck(c.ID)
-	b, err := a.holder(ctx, c)
-	var r *brokerv1.CredentialResult
-	var ex execution
-	if err == nil {
-		// A broker that is connected but doesn't answer (stopped, overloaded) must not keep the page waiting for the
-		// whole credential timeout: the probe changes nothing, so after CheckTimeout its outcome is "offline".
-		pctx, cancel := context.WithTimeout(ctx, a.checkTimeout())
-		r, ex, err = a.credential(pctx, who, core.BrokerID(b.ID), c.ID,
-			grant.Action{K: grant.ActionCredential, Op: "check", Slot: slot},
-			&brokerv1.CredentialAction{Op: "check", Slot: slot})
-		if err != nil && errors.Is(pctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-			err = kelso.Wrap(problem.BrokerUnavailable, err, "the broker didn't answer the check in time")
-		}
-		cancel()
-		a.auditCredential(ctx, p.ID, c, "connection.checked", slot, ex, err)
-	}
+	r, run, err := a.askCheck(ctx, p, who, c, slot)
 	var ke *kelso.Error
-	if untried {
-		if !record {
-			a.markProbed(c.ID)
-		}
-		sc := gen.ConnectionSlotCheck{Slot: slot, State: gen.ConnectionSlotCheckStateStored}
-		switch {
-		case err == nil:
-		case errors.As(err, &ke) && ke.Code == problem.BrokerRefused && ke.Refusal != "":
-			sc.State, sc.Code = gen.ConnectionSlotCheckStateUnusable, &ke.Refusal
-		case errors.As(err, &ke) && ke.Code == problem.BrokerUnavailable:
-			sc.State, sc.Code = gen.ConnectionSlotCheckStateOffline, ptr(string(ke.Code))
-		default:
-			return nil, err
-		}
-		out, err := a.checked(ctx, c)
-		if err != nil {
-			return nil, err
-		}
-		v := gen.Connection(out.(gen.CheckConnection200JSONResponse))
-		v.SlotCheck = &sc
-		return gen.CheckConnection200JSONResponse(v), nil
-	}
 	if !record {
 		// The outcome is shown, never stored.
 		a.markProbed(c.ID)
@@ -457,7 +421,7 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 	switch {
 	case err == nil && r.GetAccountId() != "":
 		a.recordAccount(ctx, p.ID, c.ID, c.RecordDigest, r)
-		a.recordCredential(ctx, c.ID, slot, "", ex.run, r)
+		a.recordCredential(ctx, c.ID, slot, "", run, r)
 	case err == nil:
 		a.recordHealth(ctx, c.ID, "ok", "")
 	case errors.As(err, &ke) && ke.Code == problem.BrokerRefused && ke.Refusal != "":
@@ -474,6 +438,84 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 		return nil, err
 	}
 	return a.checked(ctx, c)
+}
+
+// askCheck has the connection's broker check the credential in slot, and audits it. run is core.ExecResult.Run of the
+// answer.
+func (a *Admin) askCheck(ctx context.Context, p core.Principal, who actor, c store.Connection, slot string) (r *brokerv1.CredentialResult, run int64, err error) {
+	b, err := a.holder(ctx, c)
+	if err != nil {
+		return nil, 0, err
+	}
+	// A broker that is connected but doesn't answer (stopped, overloaded) must not keep the page waiting for the
+	// whole credential timeout: the probe changes nothing, so after CheckTimeout its outcome is "offline".
+	pctx, cancel := context.WithTimeout(ctx, a.checkTimeout())
+	defer cancel()
+	r, ex, err := a.credential(pctx, who, core.BrokerID(b.ID), c.ID,
+		grant.Action{K: grant.ActionCredential, Op: "check", Slot: slot},
+		&brokerv1.CredentialAction{Op: "check", Slot: slot})
+	if err != nil && errors.Is(pctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+		err = kelso.Wrap(problem.BrokerUnavailable, err, "the broker didn't answer the check in time")
+	}
+	a.auditCredential(ctx, p.ID, c, "connection.checked", slot, ex, err)
+	return r, ex.run, err
+}
+
+// slotCheck is the outcome of a check of a slot apart, and when it ran.
+type slotCheck struct {
+	at  time.Time
+	out gen.ConnectionSlotCheck
+}
+
+// slotApart reports whether slot holds another credential than the connection's own, whose check says nothing about
+// the connection's health: the MCP server's, or a stream's app-level token. tried: the broker tries it with the
+// service. Without the manifest of the connection's major only the default slot is known to be the connection's own.
+func (a *Admin) slotApart(c store.Connection, slot string) (apart, tried bool) {
+	m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor))
+	if !ok {
+		return slot != brokerlocal.SlotDefault, false
+	}
+	_, tried = manifest.SocketSlot(*m, slot)
+	return tried || slot == a.ownMCPSlot(c), tried
+}
+
+func slotKey(con, slot string) string { return con + "/" + slot }
+
+// checkSlotApart is Check now for a slot apart: the answer always says what the check found (slot_check), and nothing of
+// it is recorded. Its last outcome is the answer within CheckInterval, except for someone who may change the connection
+// where the check calls no provider.
+func (a *Admin) checkSlotApart(ctx context.Context, p core.Principal, who actor, c store.Connection, slot string,
+	tried, change bool) (gen.CheckConnectionResponseObject, error) {
+	key := slotKey(c.ID, slot)
+	sc, lately := a.slotCheckedLately(key)
+	if !lately || change && !tried {
+		if !a.startCheck(key) {
+			return nil, kelso.New(problem.Conflict, "a check of this slot is running; try again in a moment")
+		}
+		defer a.endCheck(key)
+		sc = gen.ConnectionSlotCheck{Slot: slot, State: gen.ConnectionSlotCheckStateStored}
+		if tried {
+			sc.State = gen.ConnectionSlotCheckStateAccepted
+		}
+		var ke *kelso.Error
+		switch _, _, err := a.askCheck(ctx, p, who, c, slot); {
+		case err == nil:
+		case errors.As(err, &ke) && ke.Code == problem.BrokerRefused && ke.Refusal != "":
+			sc.State, sc.Code = gen.ConnectionSlotCheckStateUnusable, &ke.Refusal
+		case errors.As(err, &ke) && ke.Code == problem.BrokerUnavailable:
+			sc.State, sc.Code = gen.ConnectionSlotCheckStateOffline, ptr(string(ke.Code))
+		default:
+			return nil, err
+		}
+		a.noteSlotCheck(key, sc)
+	}
+	out, err := a.checked(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	v := gen.Connection(out.(gen.CheckConnection200JSONResponse))
+	v.SlotCheck = &sc
+	return gen.CheckConnection200JSONResponse(v), nil
 }
 
 // checked is Check now's answer: the connection, marked when the catalog refuses it as a shared person account.
@@ -535,6 +577,34 @@ func (a *Admin) markProbed(con string) {
 		}
 	}
 	a.probed[con] = now
+}
+
+// slotCheckedLately is the outcome of a check of a slot apart within CheckInterval.
+func (a *Admin) slotCheckedLately(key string) (gen.ConnectionSlotCheck, bool) {
+	a.checkMu.Lock()
+	defer a.checkMu.Unlock()
+	l, ok := a.slots[key]
+	return l.out, ok && a.now().Sub(l.at) < CheckInterval
+}
+
+// noteSlotCheck keeps the outcome of a check of a slot apart, dropping those past CheckInterval.
+func (a *Admin) noteSlotCheck(key string, out gen.ConnectionSlotCheck) {
+	a.checkMu.Lock()
+	defer a.checkMu.Unlock()
+	now := a.now()
+	for k, l := range a.slots {
+		if now.Sub(l.at) >= CheckInterval {
+			delete(a.slots, k)
+		}
+	}
+	a.slots[key] = slotCheck{at: now, out: out}
+}
+
+// forgetSlotCheck: a new credential in the slot makes the last outcome that of another one.
+func (a *Admin) forgetSlotCheck(con, slot string) {
+	a.checkMu.Lock()
+	defer a.checkMu.Unlock()
+	delete(a.slots, slotKey(con, slot))
 }
 
 func (a *Admin) endCheck(con string) {
@@ -957,6 +1027,7 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 	}
 	a.recordAccount(ctx, f.who.id, f.con, before.RecordDigest, r)
 	a.recordCredential(ctx, f.con, f.slot, credentialOAuth, ex.run, r)
+	a.forgetSlotCheck(f.con, f.slot)
 	if missingScopes(f.scopes, brokerlocal.ScopesOf(r.GetScopes(), r.GetNoScopes())) {
 		done(httpapi.OAuthConnected, httpapi.ReasonScopesMissing)
 		return httpapi.OAuthDone(con, httpapi.OAuthConnected, httpapi.ReasonScopesMissing), nil
