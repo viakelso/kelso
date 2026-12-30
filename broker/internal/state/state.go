@@ -187,6 +187,9 @@ type Config struct {
 	// Sources keeps source records; optional. Without it SOURCE proposals are refused
 	// "unsupported" and the state digest covers no sources.
 	Sources SourceStore
+	// Limits holds the account limits of the pool's host and the key of all account limits. A broker pool's store needs
+	// it; an ordinary store has no account limits.
+	Limits *store.Limits
 }
 
 // State is the broker-local state. It is safe for concurrent use; changes are serialised.
@@ -200,7 +203,8 @@ type State struct {
 	now       func() time.Time
 	chain     *store.Chain
 	sources   SourceStore
-	run       string // Run
+	run       string        // Run
+	limits    *store.Limits // nil: an ordinary store
 
 	mu       sync.Mutex // serialises changes (but no network call) and guards the fields below
 	pending  map[string]pendingCredential
@@ -255,6 +259,9 @@ func New(_ context.Context, c Config) (*State, error) {
 	if c.Signer.KeyID() != c.BrokerID {
 		return nil, errors.New("state: identity signer is not this broker")
 	}
+	if c.Store.Managed() != (c.Limits != nil) {
+		return nil, errors.New("state: a broker pool's store, and only that, needs the pool's account limits")
+	}
 	if c.Now == nil {
 		c.Now = time.Now
 	}
@@ -263,7 +270,7 @@ func New(_ context.Context, c Config) (*State, error) {
 		return nil, err
 	}
 	s := &State{st: c.Store, ms: c.Manifests, workspace: c.Workspace, broker: c.BrokerID, sealing: c.Sealing,
-		prober: c.Prober, now: c.Now, chain: chain, sources: c.Sources, run: rand.Text(), pending: map[string]pendingCredential{},
+		prober: c.Prober, now: c.Now, chain: chain, sources: c.Sources, limits: c.Limits, run: rand.Text(), pending: map[string]pendingCredential{},
 		refSeen: map[string]time.Time{}, refBucket: bucket{rate: RefusalLogRate, burst: RefusalLogBurst}}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -302,19 +309,28 @@ func (s *State) Store() *store.Store { return s.st }
 // Manifests returns the manifests the broker enforces.
 func (s *State) Manifests() *Manifests { return s.ms }
 
-// Record returns a connection record.
+// Record returns a connection record to act on: in a broker pool, with its ceiling within its account's limits.
 func (s *State) Record(id string) (brokerlocal.ConnectionRecord, bool, error) {
 	var r brokerlocal.ConnectionRecord
 	var ok bool
 	err := s.st.View(func(tx *store.Tx) error {
 		var err error
-		r, ok, err = tx.Record(id)
+		if r, ok, err = tx.Record(id); err != nil || !ok {
+			return err
+		}
+		r, err = s.effective(tx, r)
 		return err
 	})
 	return r, ok, err
 }
 
-// Records returns every connection record, sorted by id.
+// StoredRecord returns a connection record as it is stored, for what no limit applies to.
+func (s *State) StoredRecord(id string) (r brokerlocal.ConnectionRecord, ok bool, err error) {
+	err = s.st.View(func(tx *store.Tx) error { r, ok, err = tx.Record(id); return err })
+	return r, ok, err
+}
+
+// Records returns every connection record, sorted by id, as it is stored.
 func (s *State) Records() ([]brokerlocal.ConnectionRecord, error) {
 	var out []brokerlocal.ConnectionRecord
 	err := s.st.View(func(tx *store.Tx) error {
@@ -368,7 +384,7 @@ func grantRefusal(err error) string {
 		return grant.RefusalEndpointUnreachable
 	case brokerlocal.CodeSealMismatch:
 		return grant.RefusalSealMismatch
-	case brokerlocal.CodeAppSecretLocalOnly:
+	case brokerlocal.CodeAppSecretLocalOnly, brokerlocal.CodeCeilingLocked:
 		return grant.RefusalLocalOnly
 	case grant.RefusalChangeRequired, grant.RefusalStoreUnavailable, grant.RefusalConnectionUnknown,
 		grant.RefusalRequestMismatch, grant.RefusalCredentialMoved, grant.RefusalGenerationRetired, grant.RefusalLocalOnly:

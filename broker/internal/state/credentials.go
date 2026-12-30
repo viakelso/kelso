@@ -1,6 +1,7 @@
 package state
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -219,12 +220,52 @@ func versionConflict() *ChangeError {
 // connection, slot, pin and index checks run again inside the write transaction, so two connections can't pin one
 // account concurrently and a change made during the probe is not overwritten.
 func (s *State) store(ctx context.Context, rec brokerlocal.ConnectionRecord, c Commit, acct Account) (Committed, error) {
+	for {
+		res, err := s.storeOnce(ctx, rec, c, acct)
+		if !errors.Is(err, errStillKept) {
+			return res, err
+		}
+		// The account's old credential goes first, or two would exist for one account.
+		if err := s.st.DestroyRetired(ctx); err != nil {
+			return Committed{}, refuse(grant.RefusalStoreUnavailable, "the account's old credential isn't destroyed yet")
+		}
+	}
+}
+
+// errStillKept is storeOnce's answer while a key of the account's old credential may still exist.
+var errStillKept = errors.New("state: the account's old credential isn't destroyed yet")
+
+func recordChanged(a, b brokerlocal.ConnectionRecord) bool {
+	return !bytes.Equal(recordDigest(a), recordDigest(b))
+}
+
+func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord, c Commit, acct Account) (Committed, error) {
 	expect := *c.Expect
 	var record []byte
+	var account store.AccountKeys
+	// Whose credential it is. In a pool, one in a slot that names no account counts as the connection's account's, whose
+	// limits, lock and other connections it would pass by otherwise.
+	id := acct.ID
+	if id == "" && s.st.Managed() && c.Slot != brokerlocal.SlotApp {
+		id = rec.Account
+	}
+	pool := s.st.Managed() && id != ""
+	if pool {
+		at := rec
+		at.Account = id
+		var err error
+		if account, err = s.accountKeys(ctx, at); err != nil { // here, because it may ask the key backend
+			return Committed{}, err
+		}
+	}
 	revision, err := s.st.SealAndPut(ctx, store.Credential{Connection: rec.ID, Slot: c.Slot, Kind: c.Kind, Secret: store.NewSecret(c.Secret),
 		ExpiresAt: c.ExpiresAt, Scopes: c.Scopes, ClientID: c.ClientID, Local: c.Source == SourceLocal,
 		Servers: rec.Servers(c.Slot, s.files(rec)), Generation: c.Generation}, expect, func(tx *store.Tx, put func() error) error {
 		cur, ok, err := tx.Record(rec.ID)
+		if err == nil && ok && s.st.Managed() && acct.ID == "" && c.Slot != brokerlocal.SlotApp && c.Source != SourceLocal && cur.Account == "" {
+			// Nothing says whose credential it is, so no limit of its account would hold.
+			return refuse(brokerlocal.CodeAccountProbeFailed, "this slot names no account: sign in to the connection's account first")
+		}
 		if err != nil {
 			return err
 		}
@@ -237,12 +278,16 @@ func (s *State) store(ctx context.Context, rec brokerlocal.ConnectionRecord, c C
 		if !slices.Contains(cur.Slots, c.Slot) {
 			return refuse(brokerlocal.CodeInvalidObject, "slot")
 		}
+		if s.st.Managed() && acct.ID == "" && cur.Account != rec.Account { // the account was named meanwhile
+			return versionConflict()
+		}
 		next := cur
-		if acct.ID != "" {
-			if cur.Account != "" && cur.Account != acct.ID {
+		if id != "" {
+			if cur.Account != "" && cur.Account != id {
 				return refuse(brokerlocal.CodeAccountMismatch, "")
 			}
-			if cur.Account == "" {
+			instance := ""
+			if cur.Account == "" || (pool && !inUse(tx, cur.ID)) {
 				// A new pin: the account must not be pinned by another connection, enabled or disabled, unless
 				// the local operator allowed sharing for this one. A disabled holder still blocks: the gateway can
 				// disable a connection alone, and freeing its account would let it move the account to a sibling
@@ -250,20 +295,40 @@ func (s *State) store(ctx context.Context, rec brokerlocal.ConnectionRecord, c C
 				// --allow-shared-account on the new connection). A connection that already holds its pin keeps
 				// it, even after another connection was allowed to share the account. The refusal's reason names
 				// the holder for the local operator.
+				//
+				// In a pool a holder whose credential is gone frees the account, because the account keeps its limit
+				// (limits.go). Its pin stays, so it is asked again before it signs in once more.
 				shared := cur.AllowSharedAccount != nil && *cur.AllowSharedAccount
-				instance, err := s.accountInstance(cur)
-				if err != nil {
+				if instance, err = s.accountInstance(cur); err != nil {
 					return err
 				}
-				for _, h := range tx.AccountHoldersAt(cur.Connector, instance, acct.ID) {
-					if h != cur.ID && !shared {
+				if pool && cur.Account != "" && tx.DestructionPending() {
+					return errStillKept // its own, for all that is known
+				}
+				for _, h := range tx.AccountHoldersAt(cur.Connector, instance, id) {
+					if h == cur.ID || shared {
+						continue
+					}
+					if !pool || inUse(tx, h) {
 						return refuse(brokerlocal.CodeAccountPinnedElsewhere, h)
 					}
+					if tx.DestructionPending() {
+						return errStillKept
+					}
 				}
-				next.Account = acct.ID
-				if err := tx.IndexAccountAt(cur.Connector, instance, acct.ID, cur.ID); err != nil {
+			}
+			if cur.Account == "" {
+				next.Account = id
+				if err := tx.IndexAccountAt(cur.Connector, instance, id, cur.ID); err != nil {
 					return err
 				}
+			}
+			if pool {
+				if next, err = s.activate(tx, next, c.Source, account); err != nil {
+					return err
+				}
+			}
+			if recordChanged(cur, next) {
 				if err := tx.PutRecord(next); err != nil {
 					return err
 				}
@@ -290,7 +355,7 @@ func (s *State) store(ctx context.Context, rec brokerlocal.ConnectionRecord, c C
 			Outcome: outcome})
 	})
 	if err != nil {
-		if Code(err) != "" {
+		if Code(err) != "" || errors.Is(err, errStillKept) {
 			return Committed{}, err
 		}
 		if errors.Is(err, store.ErrInvalid) {

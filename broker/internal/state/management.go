@@ -139,10 +139,18 @@ func (s *State) SetLock(con string, opts LockOptions) (brokerlocal.Lock, bool, e
 			return refuse(brokerlocal.CodeInvalidObject, "lock")
 		}
 		lock = brokerlocal.Lock{Max: max, Full: opts.Full}
+		if had, ok := m.Locks[con]; ok && s.st.Managed() { // a pool's locks end only when they are cleared
+			if lock, err = joinLocks(had, lock); err != nil {
+				return err
+			}
+		}
 		m.Locks[con] = lock
+		if err := s.lockAccount(tx, rec, lock); err != nil {
+			return err
+		}
 		if ok, _ := brokerlocal.WithinLock(lock, rec.Ceiling); !ok {
 			next := rec
-			next.Ceiling = max
+			next.Ceiling = lock.Max
 			if err := tx.PutRecord(next); err != nil {
 				return refuse(brokerlocal.CodeInvalidObject, "record")
 			}
@@ -155,12 +163,28 @@ func (s *State) SetLock(con string, opts LockOptions) (brokerlocal.Lock, bool, e
 }
 
 // ClearLock removes connection con's lock as the local operator. Clearing a connection that isn't locked changes
-// nothing. It reports whether the locks changed.
+// nothing. In a pool the locks of the account's other connections stay, also of deleted ones (ClearAccountLock). It
+// reports whether the locks changed.
 func (s *State) ClearLock(con string) (bool, error) {
-	return s.changeManagement(func(_ *store.Tx, m *brokerlocal.Management) error {
+	account := false
+	changed, err := s.changeManagement(func(tx *store.Tx, m *brokerlocal.Management) error {
+		_, shown := m.Locks[con]
 		delete(m.Locks, con)
-		return nil
+		rec, ok, err := tx.Record(con)
+		switch {
+		case err != nil:
+			return err
+		case !ok:
+			return s.lockOutlives(tx, con)
+		}
+		if account, err = s.unlockAccount(tx, rec); err != nil || !account || shown {
+			return err
+		}
+		// Only the account had it, after a reset of the management, whose change would be the log's entry.
+		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindConnection, ID: con,
+			Outcome: brokerlocal.OutcomeAppliedLocally})
 	})
+	return changed || (account && err == nil), err
 }
 
 // changeManagement applies fn to the stored management object as the local operator and logs a change (kind

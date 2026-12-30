@@ -21,6 +21,7 @@ import (
 	"viakelso.com/kelso/broker/internal/receipts"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/store/storetest"
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -148,7 +149,7 @@ func newWorldStore(t *testing.T, ms *state.Manifests, now func() time.Time, mana
 	brk := grant.BrokerID(idPub)
 	idSigner := cose.Ed25519Signer{Kid: brk, Priv: idPriv}
 	s, err := state.New(ctx, state.Config{Store: st, Manifests: ms, Workspace: workspace, BrokerID: brk,
-		Prober: out, Signer: idSigner})
+		Prober: out, Signer: idSigner, Limits: storetest.Limits(t, st, kr)})
 	if err != nil {
 		t.Fatal(err)
 	}

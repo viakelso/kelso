@@ -155,8 +155,10 @@ func (s *Store) init(ctx context.Context) error {
 					return err
 				}
 			}
-			if _, err := tx.CreateBucketIfNotExists(bucketGenerations); err != nil {
-				return err
+			for _, b := range [][]byte{bucketGenerations, bucketLimits} {
+				if _, err := tx.CreateBucketIfNotExists(b); err != nil {
+					return err
+				}
 			}
 		}
 		switch got := meta.Get([]byte("format")); {

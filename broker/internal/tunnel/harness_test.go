@@ -11,6 +11,7 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/store/storetest"
 	"viakelso.com/kelso/broker/internal/tunnel"
 	"viakelso.com/kelso/broker/internal/tunnel/tunneltest"
 	"viakelso.com/kelso/broker/internal/verify"
@@ -147,7 +148,7 @@ func newBrokerStore(t *testing.T, gw *tunneltest.Gateway, managed bool, opts ...
 		o(&probe)
 	}
 	sc := state.Config{Store: st, Manifests: ms, Workspace: joined.Workspace, BrokerID: joined.BrokerID,
-		Sealing: id.Sealing, Prober: noProbe{}, Signer: id.Signer()}
+		Sealing: id.Sealing, Prober: noProbe{}, Signer: id.Signer(), Limits: storetest.Limits(t, st, kr)}
 	if probe.Watch != nil {
 		sc.Sources = watchfake.NewSources()
 	}

@@ -255,3 +255,20 @@ func TestPoolTakesNoPastedCredentialOverTheTunnel(t *testing.T) {
 		t.Fatal("the credential changed")
 	}
 }
+
+// A customer's deletion doesn't wait for the account's limits, but no call runs without them.
+func TestDestroyWithoutReadableLimits(t *testing.T) {
+	h, _ := newPoolHarness(t)
+	n := h.generation(h.con)
+	if err := h.limits.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := h.execCred(h.credGrant(grant.Action{K: grant.ActionCredential, Op: state.OpCheck, Slot: "default"}),
+		&brokerv1.CredentialAction{Op: state.OpCheck, Slot: "default"}).Frame
+	if r.GetRefusal() != grant.RefusalStoreUnavailable {
+		t.Fatalf("a call without the limits: %v %s", r.GetStatus(), r.GetRefusal())
+	}
+	if r := h.destroy(n); r.GetStatus() != brokerv1.ExecResult_OK {
+		t.Fatalf("%v %s", r.GetStatus(), r.GetRefusal())
+	}
+}

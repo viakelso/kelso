@@ -1,10 +1,10 @@
 # 37. Managed workspaces
 
 > **State:** proposed; not built ([ADR-0061](../adr/0061-managed-workspaces.md)). Everything below is a requirement for
-> building it, except where a sentence says what holds today. The broker can already number sign-ins and [destroy a
-> credential](#destroying-a-credential) in a pool's store, but nothing opens such a store yet. It needs the runtime part
-> of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which isn't built
-> either.
+> building it, except where a sentence says what holds today. The broker can already number sign-ins, [destroy a
+> credential](#destroying-a-credential) and [keep an account's limit](#the-account-keeps-its-limit) in a pool's store,
+> but nothing opens such a store yet. It needs the runtime part of several workspaces per gateway, slice W2a of
+> [29](29-workspaces-and-teams.md#what-is-built), which isn't built either.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
 > [OpenAPI document](../../api/openapi/kelso.v1.yaml), tag `managed`, and the assertion has a
@@ -871,27 +871,84 @@ So the limit belongs to the account, not to the credential:
 
 1. For every account that was ever active, the pool keeps an **account limit**: ceiling and locks. It is written in the
    transaction that activates a credential or changes the connection's ceiling. Destroying a credential doesn't touch
-   it, so nothing has to be copied or merged then.
+   it, so nothing has to be copied or merged then. A connection whose credential is destroyed no longer holds the
+   account: another may sign in to it, once the old credential's keys are gone, and from then on only that one's
+   ceiling changes the limit.
 2. **What an account may do** is always the intersection of the product's cap, the connection's ceiling, the account
    limit and a limit set on the pool host. The broker applies it at every execution, so a new host limit also binds
    connections that already work. A new connection to the account starts under it, and nobody has to confirm anything.
+   Where the limits have no person in common, the connection does nothing, because a ceiling can't say "nobody".
 3. A limit widens only as the connection's own would have: on the pool host, or through the tunnel once
-   [ADR-0043](../adr/0043-remote-widening-up-to-the-cap.md) is built and only for what the tunnel had narrowed.
+   [ADR-0043](../adr/0043-remote-widening-up-to-the-cap.md) is built and only for what the tunnel had narrowed. A lock
+   goes with the account too: the next connection gets it, no other connection to the account widens past it, and
+   while everything is locked, a sign-in through the gateway is refused (`ceiling_locked`, which the gateway sees as
+   `local_only`). [A lock ends only on the host's order](#when-an-accounts-lock-ends).
 4. A limit set **on the pool host** holds for the account in every workspace of the pool, and outlives the workspace. A
    limit set through the gateway is removed with its workspace and doesn't apply in others.
 5. An account is stored as a keyed hash of connector, instance and the service's own account id, with the workspace
    included except for host limits. The key belongs to the pool and is separate from every store key, so destroying
    credentials or a workspace doesn't lose host limits. After a rotation the pool looks up with the old key too, because
-   a hash can't be computed again without the account.
+   a hash can't be computed again without the account. The key can change only when the pool starts.
+6. **Limits that can't be read allow nothing.** That includes a lost key and a limits file that is missing or doesn't
+   know the key a store's limits were written under, which would otherwise look like accounts without a limit.
+   Destroying and disabling still work. The host limits and the names of the keys are in one file of the pool. It is
+   made only when the pool is set up, on an explicit order; without it no pool opens. A setup that breaks off can
+   leave a file that nothing opens. It says so, and the operator deletes the file and sets the pool up again.
+7. **Save the limits file together with the stores.** A store restored from a backup has the limits of that time: what
+   was narrowed since is wide again. The same holds for the limits file, and nothing notices it: host limits set since
+   the backup are lost and must be set again.
+8. **A personal connection's binding to its owner isn't part of the limit** or its lock, or whoever signs in once to a
+   shared mailbox would keep everybody else out of it. People the host chose for the account are. If they leave out
+   the person who signs in, that is refused with `ceiling_locked`, not as an account that somebody else has connected.
+   A personal connection whose ceiling the host limits to exactly its owner looks the same as the binding, so that isn't
+   kept for the account. To keep an account for one person, the host limits a shared connection to it, or sets a limit
+   on the pool host.
+9. **A sign-in must name its account.** A slot without an identity probe, such as the one for a service's own MCP
+   server, takes a sign-in through the gateway only once the connection has an account. Then everything that holds for a
+   sign-in to that account holds for it: the limits, a full lock, one connection per account, and the wait for the old
+   credential's destruction.
 
 What this doesn't protect: a compromised gateway can connect an account limited in one workspace again in another, up to
 the product's cap, if it gets the person's browser through the provider's flow, which may be silent. An account index
 over the whole pool would prevent that, but would let one workspace limit another's and show that the account
-is connected there.
+is connected there. Two more gaps:
+
+- A sign-in in a slot that names no account may be for another one than the connection's. It then works within the
+  limits of the connection's account, not within its own.
+- A server with a second DNS name counts as another server, and an account whose id changed as another account. Neither
+  has the old limit.
 
 **For products:** put choices a person may change later into policy, which the product can loosen again within its
-ceiling. Narrow the broker's ceiling only for limits meant to last. A clipped connection says so (`limited: true`)
-without giving a reason.
+ceiling. Narrow the broker's ceiling only for limits meant to last: they stay with the account, so they also hold for
+another person of the workspace who connects it later, and only the pool host widens them. A clipped connection says
+so (`limited: true`) without giving a reason.
+
+**Built at the broker:** points 1 to 9 in a pool's store, without a command for host limits or for a new key. The
+broker doesn't report yet that it clipped a connection: its records show the connection's own ceiling, so a host limit
+is seen only as a refusal.
+
+#### When an account's lock ends
+
+The gateway can take the credential of a locked connection. So what the host does with another connection of the account
+mustn't end the lock by the way. The limit keeps what each connection's lock adds, by connection id, and the account's
+lock is all of them together:
+
+| On the host | The account's lock |
+|---|---|
+| lock a connection | gets that lock added, whether or not the connection has a credential. It never gets less, also when the connection had a stricter lock |
+| `lock clear` on a connection without a lock | stays as it is |
+| `lock clear` on a connection with a lock | loses only what that connection added. What the other connections of the account added stays, with or without a credential. A connection that signed in under the lock has a copy of it, and that counts too |
+| delete a locked connection, or give it another account | keeps what it added |
+| `lock clear <connection> --account` | ends, for all connections of the account that the connection has now, and for no other one. A connection without an account, such as a deleted one, stands for the account it locked. If it locked several, the command refuses and lists them |
+| `lock clear <account> --account` | ends, for all connections of the account. `<account>` is an id from `manage show` |
+
+`lock clear` says when the account stays locked, by which connections, and what ends it. It also names the accounts that
+the connection locked before the host gave it another one: their locks stay. `manage show` lists every locked account
+with the connections that locked it, the deleted ones too, and `connection list` shows the account's lock on each
+connection. One account that can't be read doesn't hide the others.
+
+The account's id there (`lim_…`) comes from its keyed hash in the store, because the store doesn't know the account's
+name at the service. It changes when the limit is stored under a new key, so take it from `manage show`.
 
 ## Broker pool
 

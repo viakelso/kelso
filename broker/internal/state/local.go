@@ -193,6 +193,11 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 		if err := tx.PutRecord(next); err != nil {
 			return refuse(brokerlocal.CodeInvalidObject, "record")
 		}
+		if e.Ceiling != nil || e.FileHosts != nil {
+			if err := s.hostChangedCeiling(tx, next, e.Ceiling == nil); err != nil {
+				return err
+			}
+		}
 		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindConnection,
 			ID: id, PrevDigest: recordDigest(prev), NewDigest: recordDigest(next), Outcome: brokerlocal.OutcomeAppliedLocally})
 	})
@@ -479,6 +484,15 @@ func (s *State) rekeyAccount(tx *store.Tx, prev, next brokerlocal.ConnectionReco
 	}
 	if err := tx.IndexAccountAt(next.Connector, newI, next.Account, next.ID); err != nil {
 		return refuse(brokerlocal.CodeInvalidObject, "account")
+	}
+	if s.st.Managed() { // a lock set before the pin goes with the account too
+		m, err := managementIn(tx)
+		if err != nil {
+			return err
+		}
+		if l, ok := m.Lock(next.ID); ok {
+			return s.lockAccount(tx, next, l)
+		}
 	}
 	return nil
 }

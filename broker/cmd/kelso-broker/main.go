@@ -808,7 +808,7 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		return call("manage.set", modeArgs{Mode: mode})
 	case "manage reset":
 		var in modeArgs
-		fs.StringVar(&in.Mode, "mode", "", "the mode to reset to: remote, confirmed or local (every lock is cleared)")
+		fs.StringVar(&in.Mode, "mode", "", "the mode to reset to: remote, confirmed or local (the lock of every connection is cleared; in a broker pool those of accounts stay)")
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
 		}
@@ -834,11 +834,14 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		in.Connection = id
 		return call("lock.set", in)
 	case "lock clear":
+		var in lockClearArgs
+		fs.BoolVar(&in.Account, "account", false, "end all locks of an account, those of deleted connections too (in a broker pool): of the connection's now, or of the one named by its id from manage show")
 		id, err := parse(fs, rest, true)
 		if err != nil {
 			return err
 		}
-		return call("lock.clear", connectionArgs{Connection: id})
+		in.Connection = id
+		return call("lock.clear", in)
 	case "trust revoke-key":
 		kid, err := parse(fs, rest, true)
 		if err != nil {

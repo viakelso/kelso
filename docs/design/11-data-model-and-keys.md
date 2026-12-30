@@ -203,6 +203,10 @@ flowchart TB
 - **Gateway and broker never share a KEK.** With a KMS they are separate keys with separate principals, and
   the gateway's principal has no `Decrypt` on broker keys.
 
+- **A broker pool has a MAC key of its own** ([37](37-managed-workspaces.md#the-account-keeps-its-limit)), in the pool's
+  key backend. It turns an account into the name its limit is stored under. Older versions stay for lookups, so it is
+  never destroyed with a workspace's or a store's keys. Losing it blocks every connection of the pool.
+
 ### AEAD framing
 
 Associated data binds a ciphertext to its row. A ciphertext copied to another row, workspace or purpose fails to open.
