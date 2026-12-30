@@ -43,6 +43,7 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -953,11 +954,14 @@ func (c *runCtx) receipt(b, gid, rh []byte) {
 }
 
 // verifyReceipt checks a receipt against the broker's identity key, the grant, the request and the call when broker
-// keys are configured, and tells OnReceiptError when it doesn't verify.
+// keys are configured, and tells OnReceiptError when it doesn't verify. A caller that has gone is no reason for that, so
+// the key is read past the run's end.
 func (r *Runtime) verifyReceipt(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, call core.CallID, b, gid, rh []byte) {
 	if r.cfg.Brokers == nil {
 		return
 	}
+	ctx, cancel := audit.Detached(ctx)
+	defer cancel()
 	if _, err := r.checkReceipt(ctx, wsp, brk, call, b, gid, rh); err != nil && r.cfg.OnReceiptError != nil {
 		r.cfg.OnReceiptError(wsp, brk, call, err)
 	}

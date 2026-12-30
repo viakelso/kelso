@@ -62,10 +62,11 @@ func (s signer) GrantSigner(context.Context, core.WorkspaceID) (grant.Signer, er
 // fakeBroker is the hub with one broker behind it: it keeps the records the gateway proposes (clipped to the
 // default creation cap, narrowing only), holds credential proposals, and verifies every grant it receives.
 type fakeBroker struct {
-	t   *testing.T
-	wsp core.WorkspaceID
-	brk core.BrokerID
-	ks  grant.Keyset
+	answered func() // runs as the broker answers
+	t        *testing.T
+	wsp      core.WorkspaceID
+	brk      core.BrokerID
+	ks       grant.Keyset
 
 	mu           sync.Mutex
 	online       bool
@@ -245,6 +246,9 @@ func (f *fakeBroker) Offer(_ context.Context, _ core.WorkspaceID, _ core.BrokerI
 }
 
 func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.ExecResult, error) {
+	if f.answered != nil {
+		defer f.answered()
+	}
 	f.mu.Lock()
 	if dl, ok := ctx.Deadline(); ok {
 		f.waits = append(f.waits, time.Until(dl))
@@ -960,6 +964,44 @@ func TestCheckConnectionRecordsHealth(t *testing.T) {
 	if _, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "work",
 		Body: &gen.CheckConnectionJSONRequestBody{Slot: ptr("app")}}); kelso.CodeOf(err) != problem.InvalidInput {
 		t.Fatalf("app slot: %v", err)
+	}
+}
+
+// What the broker did with a credential is logged also when the admin's browser went away while it worked: a stored
+// credential, a check and a completed OAuth flow.
+func TestCredentialActionsAreAuditedWhenTheCallerIsGone(t *testing.T) {
+	w := newWorld(t)
+	w.create("work", gen.ShortcutReadOnly, nil)
+	begun, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := strings.TrimPrefix(begun.(gen.BeginConnectionOAuth200JSONResponse).AuthorizeUrl, "https://auth.fakes.test/authorize?state=")
+	sealed := base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))
+	for _, c := range []struct {
+		event string
+		run   func(ctx context.Context)
+	}{
+		{"connection.credential_put", func(ctx context.Context) {
+			_, _ = w.admin.PutConnectionCredential(ctx, gen.PutConnectionCredentialRequestObject{Connection: "work",
+				Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: string(w.broker.brk), Op: gen.Put, Slot: "default", Sealed: sealed}})
+		}},
+		{"connection.checked", func(ctx context.Context) {
+			_, _ = w.admin.CheckConnection(ctx, gen.CheckConnectionRequestObject{Connection: "work"})
+		}},
+		{"connection.oauth_completed", func(ctx context.Context) {
+			_, _ = w.admin.OauthCallback(ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{State: state, Code: ptr("code")}})
+		}},
+	} {
+		before := len(w.events())
+		ctx, leave := context.WithCancel(w.as())
+		w.broker.answered = leave
+		c.run(ctx)
+		w.broker.answered = nil
+		if got := w.events()[before:]; ctx.Err() == nil || len(got) != 1 || got[0] != c.event {
+			t.Errorf("%s: logged %v", c.event, got)
+		}
+		leave()
 	}
 }
 

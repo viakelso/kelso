@@ -59,7 +59,10 @@ type auditSink struct {
 	err     error
 }
 
-func (a *auditSink) append(_ context.Context, e core.AuditEntry) error {
+func (a *auditSink) append(ctx context.Context, e core.AuditEntry) error {
+	if err := ctx.Err(); err != nil {
+		return err // as the database: a transaction doesn't begin on a context that ended
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.err != nil {
@@ -767,6 +770,44 @@ func TestDeclaredReadsAreAudited(t *testing.T) {
 		len(e.router.Requests) != 0 {
 		t.Fatalf("describe without audit: %v, %d sent", err, len(e.router.Requests))
 	}
+}
+
+// What the broker carried out has its entry also when the caller went away while it worked, and so has a read refused
+// before it was sent; the receipt of such a read isn't reported as one that doesn't verify.
+func TestReadsAreAuditedWhenTheCallerIsGone(t *testing.T) {
+	pr := &probe{readOp: "github.pull.get", method: "GET", path: "/repos/{owner}/{name}/pulls/{number}", where: "describe"}
+	t.Run("answered", func(t *testing.T) {
+		ctx, leave := context.WithCancel(context.Background())
+		defer leave()
+		e := newReadEnv(t, readOpts{probe: pr})
+		def, op := e.resolve(t, reader)
+		broker := e.router.Func
+		e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+			defer leave()
+			return broker(req)
+		}
+		_, _, _ = e.rt.Describe(ctx, reader, def, op, json.RawMessage(mergeIn))
+		en := e.audit.all()
+		if ctx.Err() == nil || len(en) != 1 {
+			t.Fatalf("%d entries", len(en))
+		}
+		if r, _ := en[0].Fields["result"].(map[string]any); en[0].Event != opruntime.EventRead || r["status"] != "ok" ||
+			en[0].Fields["receipt"] == nil {
+			t.Fatalf("entry %+v", en[0])
+		}
+	})
+	t.Run("refused", func(t *testing.T) {
+		ctx, leave := context.WithCancel(context.Background())
+		e := newReadEnv(t, readOpts{probe: pr})
+		def, op := e.resolve(t, reader)
+		noRead := reader
+		noRead.Scopes = []string{core.ScopeOpsWrite}
+		leave()
+		_, _, _ = e.rt.Describe(ctx, noRead, def, op, json.RawMessage(mergeIn))
+		if en := e.audit.all(); len(en) != 1 || en[0].Event != opruntime.EventReadRefused || len(e.router.Requests) != 0 {
+			t.Fatalf("entries %+v, %d sent", en, len(e.router.Requests))
+		}
+	})
 }
 
 // A failed declared read fails closed with a fixed error, whatever the service or the broker answered, and the

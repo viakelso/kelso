@@ -289,7 +289,10 @@ func newFetchEnv(t *testing.T) *fetchEnv {
 			end: &brokerv1.ExecTrailer{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_OK,
 				BodySize: uint64(len(body)), BodySha256: sum[:], Hosts: []string{"files.demo.example"}}}, nil
 	})
-	appendAudit := func(_ context.Context, en core.AuditEntry) error {
+	appendAudit := func(ctx context.Context, en core.AuditEntry) error {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Errorf("the write of %s has no time limit", en.Event)
+		}
 		e.mu.Lock()
 		e.entries = append(e.entries, en)
 		e.mu.Unlock()

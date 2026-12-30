@@ -240,6 +240,25 @@ func TestRefusalsAreTypedAndLogged(t *testing.T) {
 	}
 }
 
+// A refused call is logged also when its caller hung up before the entry was written.
+func TestRefusalIsLoggedWhenTheCallerIsGone(t *testing.T) {
+	w := newWorld(t)
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	w.policy.Func = func(core.Descriptor, core.DecisionContext) core.Decision {
+		leave()
+		return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"no-github"}, DenyCode: "policy_denied"}
+	}
+	in, err := json.Marshal(repoIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.p.Call(ctx, pipeline.CallRequest{Principal: w.principal(), Connection: "work-github", Op: "github.repo.get", Input: in})
+	if es := w.audit.Entries(); kelso.CodeOf(err) != problem.PolicyDenied || len(es) != 1 || es[0].Event != "call.refused" {
+		t.Fatalf("%v, entries %+v", err, es)
+	}
+}
+
 func TestScopeIsCheckedForTheOpKind(t *testing.T) {
 	w := newWorld(t)
 	b, _ := json.Marshal(map[string]any{"owner": "acme", "name": "api", "number": 1, "body": "x"})

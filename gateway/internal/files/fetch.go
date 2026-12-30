@@ -354,7 +354,9 @@ func (ft *fetch) deliver(ctx context.Context, w http.ResponseWriter, tr *oprunti
 	} else {
 		facts.SHA256 = sent.SHA256[:]
 	}
-	if err := cfg.Handles.Finish(context.WithoutCancel(ctx), p.Workspace, ft.id, ft.claim.Attempt, outcome); err != nil && derr == nil {
+	ctx, cancel := audit.Detached(ctx) // the attempt ran: ended and logged though the caller went
+	defer cancel()
+	if err := cfg.Handles.Finish(ctx, p.Workspace, ft.id, ft.claim.Attempt, outcome); err != nil && derr == nil {
 		derr = err
 		outcome = core.FileFailed
 	}
@@ -367,7 +369,7 @@ func (ft *fetch) deliver(ctx context.Context, w http.ResponseWriter, tr *oprunti
 	}
 	e := audit.FileFetched(p.Workspace, ft.claim.Call, ft.id, outcome, step,
 		audit.FileObject(ctx, cfg.Namer, p.Workspace, facts), cfg.Clock.Now())
-	if aerr := ft.append(context.WithoutCancel(ctx), e); aerr != nil && derr == nil { // logged though the caller went
+	if aerr := ft.append(ctx, e); aerr != nil && derr == nil {
 		derr = aerr
 	}
 	if derr == nil {
@@ -383,7 +385,8 @@ func (ft *fetch) deliver(ctx context.Context, w http.ResponseWriter, tr *oprunti
 // and returns err for the caller. Nothing has been written to the response.
 func (ft *fetch) refuse(ctx context.Context, err error, tr *opruntime.Transfer) error {
 	cfg := ft.f.cfg
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := audit.Detached(ctx)
+	defer cancel()
 	code := kelso.CodeOf(err)
 	outcome := core.FileRefused
 	if tr != nil && tr.Step().Status != "ok" && code != problem.FileTypeRefused {
@@ -415,13 +418,13 @@ func (ft *fetch) refuse(ctx context.Context, err error, tr *opruntime.Transfer) 
 	return ke
 }
 
-// append writes a file entry with the caller, the connection and op.
+// append writes a file entry, under a context from audit.Detached, with the caller, the connection and op.
 func (ft *fetch) append(ctx context.Context, e core.AuditEntry) error {
 	e = audit.WithCaller(e, ft.p, ft.in.Connection, ft.op)
 	if e.Fields["handle"] == nil {
 		e.Fields["handle"] = string(ft.id)
 	}
-	return ft.f.cfg.Audit(context.WithoutCancel(ctx), e)
+	return ft.f.cfg.Audit(ctx, e)
 }
 
 func asKelso(err error) *kelso.Error {

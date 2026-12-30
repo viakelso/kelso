@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -642,7 +643,7 @@ func (a *Admin) auditCredential(ctx context.Context, by core.PrincipalID, c stor
 }
 
 // auditCredentialWith is auditCredential with more fields (none of them secret), such as an OAuth begin's variant
-// and scopes.
+// and scopes. The broker has run the action by then, so the entry is written also when the caller has gone.
 func (a *Admin) auditCredentialWith(ctx context.Context, by core.PrincipalID, c store.Connection, event, slot string, ex execution, err error, extra map[string]any) {
 	outcome := "ok"
 	if err != nil {
@@ -653,6 +654,8 @@ func (a *Admin) auditCredentialWith(ctx context.Context, by core.PrincipalID, c 
 		f[k] = v
 	}
 	ex.fields(f)
+	ctx, cancel := audit.Detached(ctx)
+	defer cancel()
 	if aerr := a.tx(ctx, func(q *store.Queries) error {
 		return a.audit(ctx, q, event, by, f)
 	}); aerr != nil {
@@ -871,12 +874,14 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 	}
 	if began || err == nil || accepted != "" {
 		var c store.Connection
-		if terr := a.tx(ctx, func(q *store.Queries) (err error) {
-			c, err = a.connection(ctx, q, f.con, false)
+		actx, cancel := audit.Detached(ctx) // as the entry
+		if terr := a.tx(actx, func(q *store.Queries) (err error) {
+			c, err = a.connection(actx, q, f.con, false)
 			return err
 		}); terr == nil {
-			a.auditCredential(ctx, f.who.id, c, "connection.oauth_completed", f.slot, ex, err)
+			a.auditCredential(actx, f.who.id, c, "connection.oauth_completed", f.slot, ex, err)
 		}
+		cancel()
 	}
 	if err != nil {
 		if accepted != "" {

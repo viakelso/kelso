@@ -19,6 +19,7 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -960,6 +961,8 @@ func (rd *reader) refuseWith(ctx context.Context, ro *manifest.Op, reason string
 		f["rule"] = rule
 	}
 	e.Fields["refusal"] = f
+	ctx, cancel := audit.Detached(ctx) // also when the caller has gone, as audit does
+	defer cancel()
 	if aerr := rd.rt.cfg.Audit(ctx, e); aerr != nil {
 		return &kelso.Error{Code: problem.Internal, Call: string(rd.call), Err: aerr}
 	}
@@ -967,7 +970,8 @@ func (rd *reader) refuseWith(ctx context.Context, ro *manifest.Op, reason string
 }
 
 // audit appends the entry of a read that was handed to the router: a call entry when a grant reached a broker
-// (with its grant, receipt and outcome, as reconciliation reads them), a refusal entry otherwise.
+// (with its grant, receipt and outcome, as reconciliation reads them), a refusal entry otherwise. The entry is written
+// also when the caller has gone, or the receipt would have none, which reconcile reads as an execution the gateway hid.
 func (rd *reader) audit(ctx context.Context, ro manifest.Op, out readOutcome, err error) error {
 	kind, event := core.AuditCall, EventRead
 	if out.gid == nil {
@@ -990,6 +994,8 @@ func (rd *reader) audit(ctx context.Context, ro manifest.Op, out readOutcome, er
 		}
 		f["refusal"] = r
 	}
+	ctx, cancel := audit.Detached(ctx)
+	defer cancel()
 	return rd.rt.cfg.Audit(ctx, e)
 }
 

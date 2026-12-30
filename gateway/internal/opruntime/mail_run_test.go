@@ -27,6 +27,7 @@ import (
 // mailEnv runs the mail connector's ops through the runtime; answer plays the broker for each verb.
 type mailEnv struct {
 	capEnv
+	audit     *auditSink
 	verbs     []string
 	refuse    map[string]brokerv1.ExecResult_Status // verbs the broker doesn't execute: refused, failed or unknown
 	rateLimit map[string]int                        // verbs the broker refuses rate_limited this many times first
@@ -115,7 +116,7 @@ func newMailEnv(t *testing.T, c kit.Connector, answer func(verb string) mailwire
 	gpub, gpriv, _ := ed25519.GenerateKey(rand.Reader)
 	bpub, bpriv, _ := ed25519.GenerateKey(rand.Reader)
 	brk := core.BrokerID(grant.BrokerID(bpub))
-	e := &mailEnv{approvals: &statement{n: 3}, gpub: gpub, bpriv: bpriv}
+	e := &mailEnv{audit: &auditSink{}, approvals: &statement{n: 3}, gpub: gpub, bpriv: bpriv}
 	router := &fakes.BrokerRouter{Broker: brk, Func: func(req core.ExecRequest) (core.ExecResult, error) {
 		verb := req.Exec.GetMail().GetVerb()
 		e.verbs = append(e.verbs, verb)
@@ -148,7 +149,7 @@ func newMailEnv(t *testing.T, c kit.Connector, answer func(verb string) mailwire
 	rt, err := opruntime.New(opruntime.Config{Registry: reg, Connections: cs, Router: router, Approvals: e.approvals,
 		Signer: signer{"key_g", gpriv}, Issuer: "https://gw.test", Cursors: keyOf(make([]byte, 32)),
 		Brokers: brokerKeys{brk: bpub},
-		Audit:   (&auditSink{}).append,
+		Audit:   e.audit.append,
 		// A write's declared read of the message it changes (screened: download_reads.go) is allowed and bound.
 		Authorize: opruntime.ReadAuthorizerFunc(func(context.Context, core.Principal, core.ConnectionID, string, int,
 			json.RawMessage) error {
@@ -211,6 +212,32 @@ func (e *mailEnv) runApproved(t *testing.T, opID, input string) (core.RunResult,
 }
 
 const sendInput = `{"to":["ann@example.com"],"subject":"Hi","body":"Hello."}`
+
+// The read of the message a mail write changes has its entry also when the caller went away while the broker read it.
+func TestMailReadIsAuditedWhenTheCallerIsGone(t *testing.T) {
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	answer := mailServer(250)
+	e := newMailEnv(t, mailc.Connector(), func(verb string) mailwire.Result {
+		defer leave()
+		return answer(verb)
+	})
+	def, op, err := e.cat.Resolve(ctx, principal, e.conn, "mail.message.trash", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := json.RawMessage(`{"id":"INBOX/9/4"}`)
+	d, _, err := e.rt.Describe(ctx, principal, def, op, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = e.rt.Run(ctx, core.RunRequest{Call: "call_1", Descriptor: d, Decision: core.Decision{Outcome: core.OutcomeAllow}, Def: def, Op: op,
+		Input: in, DH: [32]byte{1}})
+	en := e.audit.all()
+	if len(e.verbs) == 0 || e.verbs[0] != mailwire.VerbFetchMeta || len(en) != 1 || en[0].Event != opruntime.EventRead {
+		t.Fatalf("verbs %v, entries %+v", e.verbs, en)
+	}
+}
 
 // A mail call's entry names the last verb's answer: after a submission and the append of the sent copy, status 0
 // (an IMAP answer has no code); a submission the server refused, its SMTP code; and a call that fails after the

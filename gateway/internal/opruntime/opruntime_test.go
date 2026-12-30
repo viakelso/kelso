@@ -51,7 +51,10 @@ func (c conns) Get(_ context.Context, _ core.WorkspaceID, x string) (catalog.Con
 
 type brokerKeys map[core.BrokerID]ed25519.PublicKey
 
-func (b brokerKeys) IdentityPub(_ context.Context, _ core.WorkspaceID, brk core.BrokerID) (ed25519.PublicKey, error) {
+func (b brokerKeys) IdentityPub(ctx context.Context, _ core.WorkspaceID, brk core.BrokerID) (ed25519.PublicKey, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err // as the database
+	}
 	if k, ok := b[brk]; ok {
 		return k, nil
 	}

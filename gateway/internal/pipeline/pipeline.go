@@ -963,7 +963,8 @@ func (r *run) logDryRun(ctx context.Context) error {
 	return r.p.cfg.Tx(ctx, r.pr.Workspace, func(q *store.Queries) error { return r.p.cfg.Audit.Append(ctx, q, e) })
 }
 
-// refuse logs a refusal before any request was sent and returns the typed error with the call id.
+// refuse logs a refusal before any request was sent, also when the caller has gone, and returns the typed error with
+// the call id.
 func (r *run) refuse(ctx context.Context, err error) error {
 	ke := asKelso(err)
 	ke.Call = string(r.call)
@@ -975,6 +976,8 @@ func (r *run) refuse(ctx context.Context, err error) error {
 	}
 	e := r.entry(core.AuditRefusal, "call.refused")
 	e.Fields["refusal"] = refusalField(ke, r.step)
+	ctx, cancel := audit.Detached(ctx)
+	defer cancel()
 	if lerr := r.p.cfg.Tx(ctx, r.pr.Workspace, func(q *store.Queries) error { return r.logRefusal(ctx, q, e, ke, false) }); lerr != nil {
 		if r.p.cfg.OnAuditError != nil {
 			r.p.cfg.OnAuditError(lerr)
