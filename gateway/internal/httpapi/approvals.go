@@ -508,7 +508,7 @@ func (s *Server) WaitApproval(ctx context.Context, req gen.WaitApprovalRequestOb
 		timeout = min(time.Duration(*t)*time.Second, MaxWait)
 	}
 	id := core.ApprovalID(req.Approval)
-	a, err := s.cfg.Approvals.Wait(ctx, p, id, timeout)
+	a, p, err := s.cfg.Approvals.Wait(ctx, p, id, timeout)
 	if err != nil {
 		return nil, err
 	}

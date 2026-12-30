@@ -4,16 +4,18 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 )
 
 // listen runs a subscriptions/listen stream beside the protocol layer, which serves it with the returned context. The
-// stream lasts until the caller's access ends or its token expires (core.AccessWatcher), and at most MaxListen. Then the
+// stream lasts until the caller's access ends, its token expires or no scope of this surface is left (core.AccessWatcher), and at most MaxListen. Then the
 // protocol layer's handler is told to end, so that it sends the request's result, the regular end of the stream; the
 // context itself ends listenGrace later, for a client that doesn't take it.
 func (sess *session) listen(ctx context.Context, changed <-chan struct{}) (context.Context, func(), error) {
@@ -38,16 +40,22 @@ func (sess *session) listen(ctx context.Context, changed <-chan struct{}) (conte
 			return next(ctx, method, req)
 		}
 	})
+	var now atomic.Pointer[core.Principal] // the caller as the last check found it
 	go func() {
 		defer end()
 		defer w.Close()
 		for {
-			if _, err := w.Check(ctx); err != nil {
+			p, err := w.Check(ctx)
+			if err != nil {
 				if open.Err() == nil && kelso.CodeOf(err) != problem.Unauthenticated {
 					sess.s.cfg.Log.InfoContext(ctx, "mcp listen: ended", "err", err)
 				}
 				return
 			}
+			if !hasAny(p, mcpScopes) {
+				return
+			}
+			now.Store(&p)
 			for !w.Stale() {
 				if w.Wait(open, nil, MaxListen) != nil {
 					return
@@ -55,19 +63,20 @@ func (sess *session) listen(ctx context.Context, changed <-chan struct{}) (conte
 			}
 		}
 	}()
-	go sess.watch(open, changed, sess.acked())
+	go sess.watch(open, changed, sess.acked(), &now)
 	return ctx, func() { end(); cancel() }, nil
 }
 
 // watch keeps a listen stream current until ctx ends: every ListenPoll, and on every CatalogChanged, it re-reads the
 // principal's catalog and installs what changed, which the protocol layer announces to the stream as
-// notifications/tools/list_changed.
+// notifications/tools/list_changed. now is the principal as the access check last found it: a lost role or scope changes the
+// tools like any other change.
 //
 // changed is the change signal taken before the session read its tools; acked closes once the protocol layer has
 // registered the stream's subscription (it sends notifications/subscriptions/acknowledged after that). No rebuild
 // runs before then: a notification sent earlier would reach no subscriber, and the rebuild that installed the
 // change would leave nothing for the next one to announce. A change seen before the ack is rebuilt right after it.
-func (sess *session) watch(ctx context.Context, changed <-chan struct{}, acked <-chan struct{}) {
+func (sess *session) watch(ctx context.Context, changed <-chan struct{}, acked <-chan struct{}, now *atomic.Pointer[core.Principal]) {
 	t := time.NewTicker(sess.s.cfg.ListenPoll)
 	defer t.Stop()
 	ready, pending := false, false
@@ -97,6 +106,9 @@ func (sess *session) watch(ctx context.Context, changed <-chan struct{}, acked <
 			continue // the change waits for the ack (pending)
 		}
 		pending = false
+		if p := now.Load(); p != nil {
+			sess.p = *p // only this goroutine uses it once the stream is open
+		}
 		sess.refresh(ctx)
 	}
 }

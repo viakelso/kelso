@@ -367,19 +367,19 @@ func mayWait(p core.Principal) bool { return slices.ContainsFunc(waitScopes, p.H
 
 // Wait implements core.ApprovalService: it long-polls until the approval visible to p reaches a terminal status or
 // the timeout (at most MaxWait) passes, and returns its state then. Changes made by this instance wake it at once;
-// changes by other instances are seen within the poll interval. While it waits it ends with the caller's access, and what
-// it answers after a wait is what the caller may see by then.
-func (s *Service) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, timeout time.Duration) (core.Approval, error) {
-	v, err := s.View(ctx, p, id)
-	if err != nil || timeout <= 0 || Terminal(v.Approval.Status) {
-		return v.Approval, err
+// changes by other instances are seen within the poll interval. It ends with the caller's access, and every answer, also
+// one that needed no wait, is what the caller may see by then: it comes with the principal that says so.
+func (s *Service) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, timeout time.Duration) (core.Approval, core.Principal, error) {
+	v, err := s.viewWithin(ctx, p, id)
+	if err != nil {
+		return core.Approval{}, core.Principal{}, err
 	}
 	if s.cfg.Access == nil {
-		return core.Approval{}, kelso.Wrap(problem.Internal, errors.New("approvals: no access check"), "")
+		return core.Approval{}, core.Principal{}, kelso.Wrap(problem.Internal, errors.New("approvals: no access check"), "")
 	}
 	w, err := s.cfg.Access.WatchAccess(p)
 	if err != nil {
-		return core.Approval{}, err
+		return core.Approval{}, core.Principal{}, err
 	}
 	defer w.Close()
 	scoped := mayWait(p)
@@ -393,30 +393,53 @@ func (s *Service) Wait(ctx context.Context, p core.Principal, id core.ApprovalID
 		return nil
 	}
 	deadline := time.Now().Add(min(timeout, MaxWait))
-	for {
+	for timeout > 0 && !Terminal(v.Approval.Status) {
 		changed, cancel := s.subscribe(id)
-		v, err := s.View(ctx, p, id)
+		v, err = s.viewWithin(ctx, p, id)
 		left := time.Until(deadline)
 		if err != nil || Terminal(v.Approval.Status) || left <= 0 {
 			cancel()
 			if err != nil {
-				return core.Approval{}, err
+				return core.Approval{}, core.Principal{}, err
 			}
-			if err := check(); err != nil {
-				return core.Approval{}, err
-			}
-			v, err = s.View(ctx, p, id)
-			return v.Approval, err
+			break
 		}
 		err = w.Wait(ctx, changed, min(left, s.cfg.Poll))
 		cancel()
 		if err != nil {
-			return v.Approval, err
+			return core.Approval{}, core.Principal{}, err
 		}
 		if w.Stale() {
 			if err := check(); err != nil {
-				return core.Approval{}, err
+				return core.Approval{}, core.Principal{}, err
 			}
 		}
 	}
+	if err := check(); err != nil {
+		return core.Approval{}, core.Principal{}, err
+	}
+	if v, err = s.viewWithin(ctx, p, id); err != nil {
+		return core.Approval{}, core.Principal{}, err
+	}
+	if w.Stale() { // the read took long: the access may have ended meanwhile
+		if err := check(); err != nil {
+			return core.Approval{}, core.Principal{}, err
+		}
+		if v, err = s.viewWithin(ctx, p, id); err != nil {
+			return core.Approval{}, core.Principal{}, err
+		}
+	}
+	return v.Approval, p, nil
+}
+
+// viewWithin is View for a waiting caller: a database that hangs must not hold the wait past its timeout or its access.
+func (s *Service) viewWithin(ctx context.Context, p core.Principal, id core.ApprovalID) (core.ApprovalView, error) {
+	rctx, cancel := context.WithTimeout(ctx, s.cfg.ReadTimeout)
+	defer cancel()
+	v, err := s.View(rctx, p, id)
+	if err != nil && rctx.Err() != nil && ctx.Err() == nil {
+		// Not wrapped: a caller takes an expired deadline for its own.
+		return core.ApprovalView{}, kelso.New(problem.Transient, "")
+	}
+	return v, err
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -56,4 +57,34 @@ type mayDecide struct {
 
 func (m mayDecide) MayDecide(context.Context, core.Principal, core.ApprovalID) (bool, error) {
 	return m.ok, m.err
+}
+
+// The answer to a wait shows the hash by the access the wait ended with, not by the one the request came with.
+func TestWaitedApprovalFollowsTheAccessByThen(t *testing.T) {
+	came := core.Principal{Kind: ids.KindUser, App: "app_x", Roles: []string{"approver"}}
+	now := came
+	now.Roles = nil
+	s := &Server{cfg: Config{Approvals: waited{now: now}}}
+	res, err := s.WaitApproval(core.WithPrincipal(t.Context(), came), gen.WaitApprovalRequestObject{Approval: "apr_x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := res.(gen.WaitApproval200JSONResponse); out.Approval.Bind == nil || (*out.Approval.Bind)["sha"] != "" {
+		t.Fatalf("bind %v", out.Approval.Bind)
+	}
+}
+
+// waited is an approval service whose wait ends with the principal now, and where approvers decide.
+type waited struct {
+	core.ApprovalService
+	now core.Principal
+}
+
+func (w waited) Wait(context.Context, core.Principal, core.ApprovalID, time.Duration) (core.Approval, core.Principal, error) {
+	return core.Approval{Op: "github.file.download@1", Status: core.ApprovalPending,
+		Bind: map[string]string{"owner": "acme", "sha": "2fd4e1c67a2d28fced849ee1bb76e7391b93eb12"}}, w.now, nil
+}
+
+func (w waited) MayDecide(_ context.Context, p core.Principal, _ core.ApprovalID) (bool, error) {
+	return len(p.Roles) > 0, nil
 }

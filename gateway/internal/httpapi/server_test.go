@@ -112,8 +112,8 @@ type refusingWait struct {
 	err error
 }
 
-func (a refusingWait) Wait(context.Context, core.Principal, core.ApprovalID, time.Duration) (core.Approval, error) {
-	return core.Approval{}, a.err
+func (a refusingWait) Wait(context.Context, core.Principal, core.ApprovalID, time.Duration) (core.Approval, core.Principal, error) {
+	return core.Approval{}, core.Principal{}, a.err
 }
 
 func TestBrowserWritesNeedTheClientHeader(t *testing.T) {

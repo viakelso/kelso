@@ -1256,7 +1256,8 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
   - The 15 s are the interval with a healthy database. A check without an answer after 5 s ends the stream with
     `transient`, and the client opens it again. Bytes already written can't be called back.
   - The wait for an approval ([08](08-approvals.md)) and the MCP `subscriptions/listen` stream
-    ([24](24-agent-interface.md#mcp)) follow the same check.
+    ([24](24-agent-interface.md#mcp)) follow the same check, narrower access included. Every answer of a wait is checked,
+    also one that needed no waiting, and a read of the approval without an answer after 5 s ends the wait with `transient`.
 
 ### Outbound webhooks to apps (R2b)
 

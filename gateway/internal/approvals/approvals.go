@@ -80,6 +80,8 @@ const (
 	MaxCommentChars = 500
 	// DefaultPoll is how often Wait re-reads an approval changed by another gateway instance.
 	DefaultPoll = 500 * time.Millisecond
+	// DefaultReadTimeout bounds each read of a Wait, as an access check is bounded (events.DefaultAccessTimeout).
+	DefaultReadTimeout = 5 * time.Second
 )
 
 // DataKeys wraps and unwraps the DEKs of sealed inputs under the workspace's data key. *keys.Manager implements it.
@@ -133,6 +135,8 @@ type Config struct {
 	InternalOps []string
 	// Poll overrides how often Wait re-reads the store (0: DefaultPoll).
 	Poll time.Duration
+	// ReadTimeout overrides how long one read of a Wait may take before it ends as transient (0: DefaultReadTimeout).
+	ReadTimeout time.Duration
 	// Optional hooks. Directory gives the evidence verifier the decider's passkey (the account passkeys, by
 	// provenance); nil reads it through Passkeys. Approvers resolves who may decide (a personal connection's owner
 	// only); nil checks the roles alone.
@@ -209,6 +213,9 @@ func New(cfg Config) (*Service, error) {
 	}
 	if cfg.Poll <= 0 {
 		cfg.Poll = DefaultPoll
+	}
+	if cfg.ReadTimeout == 0 {
+		cfg.ReadTimeout = DefaultReadTimeout
 	}
 	return &Service{cfg: cfg, waiters: map[core.ApprovalID][]chan struct{}{}}, nil
 }

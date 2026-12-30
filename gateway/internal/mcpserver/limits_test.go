@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/mcpserver"
 )
@@ -96,6 +97,64 @@ func TestListenEndsWithItsAccess(t *testing.T) {
 				t.Fatal("the stream outlived its access")
 			}
 		})
+	}
+}
+
+// TestListenFollowsNarrowerAccess: a caller that loses a scope while its stream is open is told that its tools changed, and
+// the stream ends once no scope of /mcp is left.
+func TestListenFollowsNarrowerAccess(t *testing.T) {
+	var scopes atomic.Pointer[[]string]
+	w := newWorld(t, func(c *mcpserver.Config) {
+		c.ListenPoll = 20 * time.Millisecond
+		c.Access = &fakes.AccessWatcher{Current: func(_ context.Context, p core.Principal) (core.Principal, error) {
+			if s := scopes.Load(); s != nil {
+				p.Scopes = *s
+			}
+			return p, nil
+		}}
+	})
+	res := w.listen(t.Context(), w.principal())
+	defer res.Body.Close()
+	br := firstEvent(t, res)
+	lines := make(chan string, 64)
+	go func() {
+		defer close(lines)
+		for {
+			l, err := br.ReadString('\n')
+			if err != nil {
+				return
+			}
+			lines <- l
+		}
+	}()
+	select {
+	case l := <-lines:
+		t.Fatalf("before anything changed: %q", l)
+	case <-time.After(200 * time.Millisecond):
+	}
+	scopes.Store(&[]string{core.ScopeApprovalsWait}) // no catalog any more
+	late := untilDeadline(t)
+	for told := false; !told; {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				t.Fatal("the stream ended with scopes left")
+			}
+			told = strings.Contains(l, "notifications/tools/list_changed")
+		case <-late:
+			t.Fatal("no list_changed after a lost scope")
+		}
+	}
+	scopes.Store(&[]string{core.ScopeApprovalsDecide})
+	for {
+		select {
+		case _, ok := <-lines:
+			if !ok {
+				return
+			}
+		case <-late:
+			t.Fatal("the stream outlived the last scope of /mcp")
+		}
 	}
 }
 
@@ -245,6 +304,41 @@ func TestApprovalWaitEndsBeforeTheToken(t *testing.T) {
 		Arguments: map[string]any{"approval_id": structured(t, res)["approval_id"], "timeout_s": 30}})
 	if err != nil || res.IsError || structured(t, res)["status"] != "approval_pending" || !time.Now().Before(expires) {
 		t.Fatalf("%v before the expiry: %v %+v", time.Until(expires), err, res)
+	}
+}
+
+// A client that only repeats the wait, as its answer says, doesn't spin through the last second of its token: the answer is
+// held until the token is over, so the next call is refused at the boundary and gets a new one.
+func TestApprovalWaitDoesNotSpinOnADyingToken(t *testing.T) {
+	w := newWorld(t)
+	p := w.principal()
+	cs := w.client(p, mcpserver.Revision, nil)
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "github_issue_comment_create",
+		Arguments: map[string]any{"owner": "acme", "name": "api", "number": 7, "body": "LGTM"}})
+	if err != nil || res.IsError {
+		t.Fatalf("%v %+v", err, res)
+	}
+	id := structured(t, res)["approval_id"]
+	expires := time.Now().Add(1500 * time.Millisecond)
+	p.TokenExpiresAt = expires
+	cs = w.client(p, mcpserver.Revision, nil)
+	calls := 0
+	var last *mcp.CallToolResult
+	for time.Now().Before(expires) {
+		if calls++; calls > 3 {
+			t.Fatalf("%d waits with %v left of the token", calls, time.Until(expires))
+		}
+		if last, err = cs.CallTool(t.Context(), &mcp.CallToolParams{Name: mcpserver.ToolApprovalWait,
+			Arguments: map[string]any{"approval_id": id, "timeout_s": 30}}); err != nil || last.IsError {
+			t.Fatalf("%v %+v", err, last)
+		}
+	}
+	if late := time.Since(expires); late > 3*time.Second {
+		t.Fatalf("the last answer came %v after the token", late)
+	}
+	out := structured(t, last)
+	if out["status"] != "approval_pending" || out["approval_id"] != id || out["summary"] != nil {
+		t.Fatalf("the answer after the token's end tells more than its caller sent: %v", out)
 	}
 }
 

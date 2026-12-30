@@ -258,6 +258,10 @@ func dryRun(req *mcp.CallToolRequest) bool {
 // Built-in tools
 // ---------------------------------------------------------------------------------------------------------------
 
+// dyingToken is the end of an access token's life in which a wait isn't begun: its answer is held past the expiry, by as
+// much again, instead.
+const dyingToken = time.Second
+
 // wait is kelso_approval_wait: the decision on an approval and, for its requester, the result of the approved call.
 func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.CallToolResult {
 	var a struct {
@@ -277,25 +281,42 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 		}
 		timeout = min(time.Duration(*a.Timeout)*time.Second, MaxWait)
 	}
-	if exp := sess.p.TokenExpiresAt; !exp.IsZero() {
+	id := core.ApprovalID(a.ID)
+	waits := timeout > 0
+	var hold time.Duration
+	if exp := sess.p.TokenExpiresAt; waits && !exp.IsZero() {
 		// A tool result can't ask for a new token as a 401 does: answer "still waiting" just before the token expires,
 		// and the next call, with whatever token it brings, is judged at the boundary.
-		timeout = max(min(timeout, exp.Sub(sess.s.cfg.Clock.Now())-time.Second), 0)
+		left := exp.Sub(sess.s.cfg.Clock.Now())
+		if timeout = min(timeout, left-dyingToken); timeout <= 0 {
+			timeout, hold = 0, max(left, 0)+dyingToken
+		}
 	}
-	id := core.ApprovalID(a.ID)
-	if timeout > 0 {
+	if waits {
 		release, ok := sess.s.waits.acquire(sess.p.ID)
 		if !ok {
 			return sess.errorResult(ctx, kelso.New(problem.RateLimited, "too many approval waits at once"))
 		}
 		defer release()
 	}
-	ap, err := sess.s.cfg.Approvals.Wait(ctx, sess.p, id, timeout)
+	ap, p, err := sess.s.cfg.Approvals.Wait(ctx, sess.p, id, timeout)
 	if err != nil {
 		return sess.errorResult(ctx, err)
 	}
 	switch ap.Status {
 	case core.ApprovalPending, core.ApprovalApproved, core.ApprovalExecuting:
+		if hold > 0 {
+			// Answered at once, a client that repeats the call would spin until the token is over. By the time it gets this
+			// answer its access has ended, so it holds nothing but what the client sent.
+			select {
+			case <-time.After(hold):
+			case <-ctx.Done():
+				return sess.errorResult(ctx, ctx.Err())
+			}
+			return structured(map[string]any{"status": "approval_pending", "approval_id": string(ap.ID)},
+				"No decision on approval "+string(ap.ID)+" yet, and the access token of this call has expired. Get a new token, "+
+					"then call "+ToolApprovalWait+" again with the same approval_id; do not call the op again.")
+		}
 		out := map[string]any{"status": "approval_pending", "approval_id": string(ap.ID),
 			"approval_status": string(ap.Status), "summary": ap.Summary,
 			"expires_at": ap.ExpiresAt.UTC().Format(time.RFC3339)}
@@ -312,12 +333,12 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 	// for (pipeline Results.For); anyone else waiting on the same approval sees its status only. An internal op's
 	// result (a released value) goes only to the session the release raised, once.
 	if sess.s.cfg.Results != nil {
-		if resp, rerr, ok := sess.s.cfg.Results.For(ctx, sess.p.Workspace, sess.p, ap); ok {
+		if resp, rerr, ok := sess.s.cfg.Results.For(ctx, p.Workspace, p, ap); ok {
 			if rerr != nil {
 				return sess.errorResult(ctx, rerr)
 			}
 			// a held download's approval has its file block
-			return sess.callResult(ctx, resp, ap.File != nil, sess.approvalAccount(ctx, ap))
+			return sess.callResult(ctx, resp, ap.File != nil, sess.approvalAccount(ctx, p, ap))
 		}
 	}
 	if ap.Status == core.ApprovalUnknown {
@@ -343,15 +364,15 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 
 // approvalAccount is the account of an approved call's result: the connection the approval binds, without
 // chosen_by (reported when the call was held). nil when it can't be described.
-func (sess *session) approvalAccount(ctx context.Context, ap core.Approval) map[string]any {
+func (sess *session) approvalAccount(ctx context.Context, p core.Principal, ap core.Approval) map[string]any {
 	if ap.Connection == "" {
 		return nil
 	}
-	ref, err := sess.s.cfg.Catalog.Connection(ctx, sess.p, string(ap.Connection))
+	ref, err := sess.s.cfg.Catalog.Connection(ctx, p, string(ap.Connection))
 	if err != nil {
 		return nil
 	}
-	a, err := sess.s.cfg.Accounts.Describe(ctx, sess.p, ref, "")
+	a, err := sess.s.cfg.Accounts.Describe(ctx, p, ref, "")
 	if err != nil {
 		sess.s.cfg.Log.WarnContext(ctx, "mcp approval account", "err", err)
 		return nil
