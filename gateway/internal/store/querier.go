@@ -376,7 +376,9 @@ type Querier interface {
 	// account to get it, so the connection's health is ok as of now.
 	// A kind or context the broker didn't return keeps the stored one only for the same account: a kind describes the
 	// account it came with, and a stale bot kind would skip the person's stricter defaults.
-	ConnectionSetAccount(ctx context.Context, arg ConnectionSetAccountParams) error
+	// The answer can be overtaken by a report of a changed record, whose server the account need not belong to: it is stored
+	// only while the record is the one the action was sent for (seen_digest), or names this account by now.
+	ConnectionSetAccount(ctx context.Context, arg ConnectionSetAccountParams) (int64, error)
 	// The display label of the account a broker-local credential change pinned, from the broker's change outcome
 	// (cleaned by the caller): stored only while the connection still holds that account, so a label never describes
 	// another account. Display only: never matched or authorized on. The probe's kind and context come with it: a label,

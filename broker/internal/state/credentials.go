@@ -496,6 +496,17 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 	if rec.Account != "" && acct.ID != rec.Account {
 		return Committed{}, refuse(brokerlocal.CodeAccountMismatch, "")
 	}
+	// The answer is about the server and the account of before the probe: beside those of now, the gateway would show
+	// another person's account.
+	now, ok, err := s.Record(con)
+	switch {
+	case err != nil:
+		return Committed{}, refuse(grant.RefusalStoreUnavailable, "")
+	case !ok || !SameDestination(rec, now):
+		return Committed{}, destinationChanged()
+	case now.Account != rec.Account && now.Account != acct.ID:
+		return Committed{}, refuse(grant.RefusalRequestMismatch, "the connection's account changed meanwhile: check again")
+	}
 	return Committed{Account: acct, Version: cred.Version, Scopes: cred.Scopes, Expires: cred.ExpiresAt,
 		ClientID: cred.ClientID}, nil
 }

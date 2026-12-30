@@ -251,3 +251,55 @@ func TestALateCreationReactivatesNothing(t *testing.T) {
 		}
 	})
 }
+
+// The operator moves the connection to another server, or takes its account off, and the broker reports that while the
+// answer to a check is on its way. The account of the old server isn't stored beside the new one.
+func TestALateAccountKeepsTheNewerRecord(t *testing.T) {
+	const checkedAccount = "1234" // what the fake broker's check answers
+	for _, tc := range []struct {
+		name     string
+		change   func(*brokerlocal.ConnectionRecord)
+		recorded bool
+	}{
+		{"nothing changed", nil, true},
+		{"another server", func(r *brokerlocal.ConnectionRecord) {
+			r.Account, r.Config = "", map[string]string{"host": "other.atlassian.net"}
+		}, false},
+		{"another account", func(r *brokerlocal.ConnectionRecord) { r.Account = "9" }, false},
+		{"another change of the same account", func(r *brokerlocal.ConnectionRecord) {
+			r.Account = checkedAccount
+			r.Ceiling.Ops = []string{"jira.issue.search"}
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newConfirmWorld(t)
+			c, err := w.createJira(jiraBody("jira", cloudHost))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			w.broker.answered = func() {
+				if tc.change == nil {
+					return
+				}
+				rec := w.broker.records[c.Id]
+				tc.change(&rec)
+				want = rec.Account
+				w.reported(c.Id, rec)
+			}
+			if _, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: c.Id}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.recorded {
+				want = checkedAccount
+			}
+			row := w.row(c.Id)
+			if got := row.AccountID; (got == nil) != (want == "") || got != nil && *got != want {
+				t.Errorf("account %v, want %q", got, want)
+			}
+			if (row.AccountLabel != nil) != tc.recorded {
+				t.Errorf("label %v", row.AccountLabel)
+			}
+		})
+	}
+}

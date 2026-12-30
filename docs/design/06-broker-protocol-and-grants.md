@@ -664,9 +664,12 @@ both per connection and **unique per broker**:
 - **Another server, another account.** Where the fence takes config, an account id counts within one server: the host and
   port of the connection's first `default` fence entry. A pin doesn't go along to another one, where the same id can be
   another person's. `kelso-broker connection set --config` and `connection upgrade` refuse such a change while an account
-  is pinned, naming both servers, unless the operator adds `--account <id>`, the account's id there, or `--account ''`,
-  which removes the pin; the connection then reports no account until its next credential pins one. A connector update
-  can't move a pin: it keeps the config, and within a major a manifest keeps that server (lint `compat_account`).
+  is pinned, naming both servers, unless the operator adds `--account ''`, which removes the pin, or `--account <id>`, the
+  account's id there. Without a pin the connection reports no account until its next credential pins one, or a check of
+  the credential it has names it. Over the tunnel nothing moves a pin: a narrowing that would is refused, and a connector
+  update keeps the config, and within a major a manifest keeps that server (lint `compat_account`). A check that such a
+  change overtakes ends in `request_mismatch`, and the gateway stores an account only while the connection's record is the
+  one it asked about, or already names that account.
 - **Creation cap.** Connections created over the tunnel get the ceiling the gateway proposes, **clipped** to the
   broker's creation cap. The cap is set locally. Its default, written at join, is `access: read`, `ops: ["*"]`,
   `raw: deny`, `mcp: deny`, with the default rates. A new account the gateway connects over the tunnel therefore starts

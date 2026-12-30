@@ -2,15 +2,19 @@ package state_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // The account index of a connector whose fence takes config is scoped by instance (06 Account pin and the account
@@ -246,4 +250,92 @@ func TestUnloadedMajorCanBeEditedAndUpgraded(t *testing.T) {
 		Secret: []byte(secret), Source: state.SourceLocal}); !errors.As(err, &ce) || ce.Code != brokerlocal.CodeAccountPinnedElsewhere || ce.Reason != rec.ID {
 		t.Fatalf("the upgraded pin doesn't count on its instance: %v", err)
 	}
+}
+
+// The operator moves the connection while a check waits for the service. Its answer is about the account of the old
+// server, and the gateway would show that one with the new server.
+func TestCheckOvertakenByAChange(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		edit state.LocalEdit
+		want string
+	}{
+		{"another server", state.LocalEdit{Config: map[string]string{"host": "b.example.org"}, Account: ptr("")}, grant.RefusalRequestMismatch},
+		{"another account", state.LocalEdit{Account: ptr("7")}, grant.RefusalRequestMismatch},
+		{"the pin removed", state.LocalEdit{Account: ptr("")}, grant.RefusalRequestMismatch},
+		{"disabled", state.LocalEdit{Status: ptr(brokerlocal.StatusDisabled)}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			rec, err := e.st.LocalAddConnection(ctx, state.LocalConnection{Connector: "ghes", Major: 1,
+				Config: map[string]string{"host": "a.example.org"}, Ceiling: ptr(wide())})
+			if err != nil {
+				t.Fatal(err)
+			}
+			secret := canary.New("overtaken")
+			e.prober.set(secret, "1")
+			if _, err := e.st.CommitCredential(ctx, state.Commit{Connection: rec.ID, Slot: "default", Kind: store.KindToken,
+				Secret: []byte(secret), Source: state.SourceLocal}); err != nil {
+				t.Fatal(err)
+			}
+			e.prober.during = func() {
+				if _, err := e.st.LocalEditConnection(ctx, rec.ID, tc.edit); err != nil {
+					t.Error(err)
+				}
+			}
+			got, err := e.st.Check(ctx, rec.ID, "default")
+			if state.Code(err) != tc.want || (got.Account.ID != "") != (tc.want == "") {
+				t.Errorf("account %q, %v; want %q", got.Account.ID, err, tc.want)
+			}
+		})
+	}
+}
+
+// A NARROW may drop fence entries by a config value. It can't put another server first under a pinned account: the
+// gateway chooses it, and nobody has said which account that is.
+func TestNarrowKeepsTheAccountsServer(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	var m manifest.Manifest
+	if err := json.Unmarshal(configManifest(t), &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Config = []manifest.ConfigField{{Name: "host", Pattern: `^[a-z0-9.-]+$`}, {Name: "mirror", Pattern: `^[a-z0-9.-]+$`}}
+	m.Fence = map[string][]string{"default": {"https://{config.host}/api/v3/", "https://{config.mirror}/api/v3/"}}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.upgraded(b)
+	add := func(account string) brokerlocal.ConnectionRecord {
+		t.Helper()
+		rec, err := e.st.LocalAddConnection(ctx, state.LocalConnection{Connector: "ghes", Major: 1,
+			Config: map[string]string{"host": "a.example.org", "mirror": "b.example.org"}, Ceiling: ptr(wide())})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec, err = e.st.LocalEditConnection(ctx, rec.ID, state.LocalEdit{Account: &account}); err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	to := func(rec brokerlocal.ConnectionRecord, host, mirror string) *brokerv1.ChangeOutcome {
+		t.Helper()
+		next := rec
+		next.Config = map[string]string{"host": host, "mirror": mirror}
+		fence, err := manifest.ResolveFence(m, next.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next.Fence = fence
+		return e.narrow(next)
+	}
+	pinned := add("1")
+	expectOutcome(t, to(pinned, "b.example.org", "b.example.org"), brokerlocal.OutcomeRefused, brokerlocal.CodeWideningRequiresLocal)
+	if got, _, _ := e.st.Record(pinned.ID); !reflect.DeepEqual(got, pinned) {
+		t.Errorf("changed: %+v", got)
+	}
+	expectOutcome(t, to(pinned, "a.example.org", "a.example.org"), brokerlocal.OutcomeApplied, "")
+	expectOutcome(t, to(add(""), "b.example.org", "b.example.org"), brokerlocal.OutcomeApplied, "")
 }

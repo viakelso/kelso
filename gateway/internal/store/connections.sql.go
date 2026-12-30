@@ -692,7 +692,7 @@ func (q *Queries) ConnectionReported(ctx context.Context, arg ConnectionReported
 	return err
 }
 
-const connectionSetAccount = `-- name: ConnectionSetAccount :exec
+const connectionSetAccount = `-- name: ConnectionSetAccount :execrows
 UPDATE connections SET account_label = coalesce($1, account_label),
                        account_kind = CASE WHEN account_id IS NOT DISTINCT FROM $2::text
                          THEN coalesce($3, account_kind) ELSE $3 END,
@@ -702,6 +702,7 @@ UPDATE connections SET account_label = coalesce($1, account_label),
                        account_id = $2::text,
                        health = 'ok', health_checked_at = $6::timestamptz, health_code = '', updated_at = $6
 WHERE workspace_id = $7 AND id = $8
+  AND (record_digest IS NOT DISTINCT FROM $9::bytea OR account_id = $2::text)
 `
 
 type ConnectionSetAccountParams struct {
@@ -713,6 +714,7 @@ type ConnectionSetAccountParams struct {
 	Now            time.Time
 	WorkspaceID    string
 	ID             string
+	SeenDigest     []byte
 }
 
 // The account a credential action pinned (put, rotate, oauth.complete, check), as the broker returned it, until its
@@ -720,8 +722,10 @@ type ConnectionSetAccountParams struct {
 // account to get it, so the connection's health is ok as of now.
 // A kind or context the broker didn't return keeps the stored one only for the same account: a kind describes the
 // account it came with, and a stale bot kind would skip the person's stricter defaults.
-func (q *Queries) ConnectionSetAccount(ctx context.Context, arg ConnectionSetAccountParams) error {
-	_, err := q.db.Exec(ctx, connectionSetAccount,
+// The answer can be overtaken by a report of a changed record, whose server the account need not belong to: it is stored
+// only while the record is the one the action was sent for (seen_digest), or names this account by now.
+func (q *Queries) ConnectionSetAccount(ctx context.Context, arg ConnectionSetAccountParams) (int64, error) {
+	result, err := q.db.Exec(ctx, connectionSetAccount,
 		arg.AccountLabel,
 		arg.AccountID,
 		arg.AccountKind,
@@ -730,8 +734,12 @@ func (q *Queries) ConnectionSetAccount(ctx context.Context, arg ConnectionSetAcc
 		arg.Now,
 		arg.WorkspaceID,
 		arg.ID,
+		arg.SeenDigest,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const connectionSetAccountLabel = `-- name: ConnectionSetAccountLabel :exec

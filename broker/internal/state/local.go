@@ -142,7 +142,7 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 			}
 			next.Config, next.Fence = maps.Clone(e.Config), fence
 			if slot := s.signInMoved(tx, prev, next); slot != "" {
-				return refuse(brokerlocal.CodeInvalidObject, "slot "+slot+" holds a sign-in made at the present host: kelso-broker credential delete first")
+				return refuse(brokerlocal.CodeInvalidObject, "slot "+slot+" holds a sign-in made at the present host: kelso-broker credential delete first, then make this change with --account ''")
 			}
 			if e.Account == nil {
 				if err := s.accountStays(prev, next); err != nil {
@@ -401,9 +401,9 @@ func (s *State) accountInstance(r brokerlocal.ConnectionRecord) (string, error) 
 	return store.FenceInstance(fence), nil
 }
 
-// accountStays refuses a change of the local operator that would leave the pinned account beside another server (06
-// Account pin and the account index): the same id can be another person's there. Over the tunnel nothing gets that far:
-// a refresh keeps config and major, and within a major a connector's server stays (manifest compat_account).
+// accountStays refuses a change that would leave the pinned account beside another server (06 Account pin and the account
+// index): the same id can be another person's there. A refresh needs no such check: it keeps config and major, and within a
+// major a connector's server stays (manifest compat_account).
 func (s *State) accountStays(prev, next brokerlocal.ConnectionRecord) error {
 	if prev.Account == "" {
 		return nil
@@ -424,8 +424,8 @@ func (s *State) accountStays(prev, next brokerlocal.ConnectionRecord) error {
 		return nil
 	}
 	return refuse(brokerlocal.CodeInvalidObject, fmt.Sprintf("the pinned account %q is one of %s, and the connection would "+
-		"go to %s: add --account <id> to pin an account of %s, or --account '' to pin the one of the next credential",
-		prev.Account, from, to, to))
+		"go to %s: add --account '' to pin the account of the next credential, or --account <id> if you know its id there",
+		prev.Account, from, to))
 }
 
 // rekeyAccount keeps the account index in step with a record change: when the pinned account or the connection's
