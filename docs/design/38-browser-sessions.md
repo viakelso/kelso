@@ -1,6 +1,6 @@
 # 38. Browser sessions
 
-> **State:** proposed ([ADR-0062](../adr/0062-browser-sessions.md)). Nothing here is built.
+> **State:** proposed ([ADR-0062](../adr/0062-browser-sessions.md)). In progress: the relay and the egress proxy exist, and nothing uses them yet.
 
 An agent works in a real browser that is already signed in, for the services that have no usable API. The browser and
 its profile live on a machine you run. The agent drives it with the tools it already has (Playwright, Puppeteer,
@@ -181,7 +181,10 @@ it:
   it.
 
 Neither container is ever restarted by itself. `kelso-browserd` can only move the deadline by passing on an answer of
-the gateway. When it starts, it stops every browser it finds before it reports to the gateway, and doesn't continue any
+the gateway, as a point in time on the machine's clock since boot, which containers share. So an answer that comes late,
+twice or in the wrong order gives no more time than the gateway did, one that reaches more than 2 minutes ahead ends the
+lease, and nothing revives a lease that is over. The answers go to the process's standard input, which nothing in the
+browser container can reach. When that input ends, the lease does too. When it starts, it stops every browser it finds before it reports to the gateway, and doesn't continue any
 session: after a restart of the host, agents open anew.
 
 The gateway stores until when the last lease can run **before** it answers. It gives the profile to the next session
@@ -318,7 +321,11 @@ knows the profile's allowed hosts:
   itself.
 - The proxy resolves the name, checks **every** address with `pkg/netguard` and connects to the address it checked.
 - Private addresses are refused. Only the browser host's own configuration can allow one, by name; the gateway can't.
-  Link-local and cloud metadata addresses, the browser host itself and its containers are always refused.
+  Link-local and cloud metadata addresses, the networks of the browser host's containers and the addresses
+  `kelso-browserd` gives as the host's own are always refused.
+- It speaks SOCKS5, which names a host and a port for every kind of connection, so the proxy has no HTTP to interpret.
+- Before every piece of data it passes on, it asks the clock whether the lease still runs. What it hasn't sent when the
+  lease ends is thrown away.
 - WebRTC in the page can't go around the proxy, because there is no route.
 
 **The proxy decides where a connection goes, not what is said over it.** It doesn't open TLS. Behind an address shared
