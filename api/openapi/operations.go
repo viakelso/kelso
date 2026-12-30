@@ -19,6 +19,28 @@ type Operation struct {
 	// HasScopes is whether the operation has x-kelso-scopes at all: an empty list says the handler checks the
 	// caller, where a missing one says nothing (an operation open without signing in).
 	HasScopes bool
+	// Workspace is x-kelso-workspace; empty when the operation has none, which the gateway refuses to start with.
+	Workspace WorkspaceClass
+}
+
+// WorkspaceClass says where a route's workspace comes from (29 How a request names its workspace).
+type WorkspaceClass string
+
+// The workspace classes.
+const (
+	// WorkspaceHome is a route that acts on the gateway's configured workspace whoever calls it, so a caller of
+	// another workspace must never reach it.
+	WorkspaceHome WorkspaceClass = "home"
+	// WorkspaceAny is a route that acts on its caller's workspace, or on none.
+	WorkspaceAny WorkspaceClass = "any"
+	// WorkspaceCredential is a route without a signed-in caller, whose request carries a credential that belongs to
+	// one workspace (a code, a token, an invite, a state, a broker's certificate).
+	WorkspaceCredential WorkspaceClass = "credential"
+)
+
+// Valid reports whether c is one of the classes; the empty class is not.
+func (c WorkspaceClass) Valid() bool {
+	return c == WorkspaceHome || c == WorkspaceAny || c == WorkspaceCredential
 }
 
 // methods are the keys of a path item that hold an operation (OpenAPI 3.1).
@@ -32,7 +54,7 @@ var pathItemFields = map[string]bool{"summary": true, "description": true, "serv
 // path item or an operation that isn't a mapping (after its alias), a path item given as a $ref or with a key it
 // doesn't know, and an operation without an operationId are refused, so a reader of the result (the gateway's scope
 // checks) never misses an operation. An x-kelso-scopes that is not a list of distinct non-empty scope names is
-// refused.
+// refused, and so is an x-kelso-workspace that isn't a class.
 func Operations(spec []byte) ([]Operation, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(spec, &doc); err != nil {
@@ -56,6 +78,7 @@ func Operations(spec []byte) ([]Operation, error) {
 				ID     string    `yaml:"operationId"`
 				CLI    string    `yaml:"x-kelso-cli"`
 				Scopes yaml.Node `yaml:"x-kelso-scopes"`
+				Wsp    yaml.Node `yaml:"x-kelso-workspace"`
 			}
 			field, node := ops.Content[j].Value, deref(ops.Content[j+1])
 			switch {
@@ -88,6 +111,11 @@ func Operations(spec []byte) ([]Operation, error) {
 					if s == "" || strings.ContainsAny(s, " \t\n") || slices.Contains(o.Scopes[:k], s) {
 						return nil, fmt.Errorf("openapi: %s: x-kelso-scopes: bad or repeated scope %q", key, s)
 					}
+				}
+			}
+			if wsp := derefValue(op.Wsp); !wsp.IsZero() {
+				if o.Workspace = WorkspaceClass(wsp.Value); wsp.Kind != yaml.ScalarNode || !o.Workspace.Valid() {
+					return nil, fmt.Errorf("openapi: %s: x-kelso-workspace is not home, any or credential", key)
 				}
 			}
 			out = append(out, o)

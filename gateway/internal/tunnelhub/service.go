@@ -19,13 +19,16 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"viakelso.com/kelso/api/gen/kelso/broker/v1/brokerv1connect"
+	"viakelso.com/kelso/api/openapi"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/reqbody"
+	"viakelso.com/kelso/gateway/internal/routes"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/grant/dcbor"
@@ -34,12 +37,29 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 )
 
-// Handler returns the Tunnel service. The server's TLS config must request client certificates
+// Mount adds the Tunnel service's procedures to r. The server's TLS config must request client certificates
 // (tls.VerifyClientCertIfGiven) with the workspace broker CA as ClientCAs; Connect and RenewCertificate also check the
 // chain themselves.
-func (h *Hub) Handler() (string, http.Handler) {
+func (h *Hub) Mount(r *routes.Set) {
 	path, handler := brokerv1connect.NewTunnelHandler(&service{h: h}, connect.WithReadMaxBytes(ChunkSize*2))
-	return path, peerCert(handler)
+	mount(r, brokerv1.File_kelso_broker_v1_tunnel_proto.Services().ByName("Tunnel"), peerCert(handler))
+	// A procedure this version doesn't have, which a newer broker may call.
+	r.Handle(path, openapi.WorkspaceAny, http.NotFoundHandler())
+}
+
+// procedureClass is the workspace class of each of the tunnel's procedures.
+var procedureClass = map[string]openapi.WorkspaceClass{
+	brokerv1connect.TunnelRegisterProcedure:         openapi.WorkspaceCredential, // the join token
+	brokerv1connect.TunnelConnectProcedure:          openapi.WorkspaceCredential, // the broker's certificate
+	brokerv1connect.TunnelRenewCertificateProcedure: openapi.WorkspaceCredential,
+}
+
+// mount adds a route for each procedure of svc, so that a new one needs a class like any other route.
+func mount(r *routes.Set, svc protoreflect.ServiceDescriptor, h http.Handler) {
+	for i := range svc.Methods().Len() {
+		p := "/" + string(svc.FullName()) + "/" + string(svc.Methods().Get(i).Name())
+		r.Handle(p, procedureClass[p], h)
+	}
 }
 
 type (

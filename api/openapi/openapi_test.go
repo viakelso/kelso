@@ -187,7 +187,8 @@ func TestWriteOnlyPathsResolve(t *testing.T) {
 	}
 }
 
-// Operations reads every operation with its CLI command and scopes, and refuses a malformed x-kelso-scopes.
+// Operations reads every operation with its CLI command, scopes and workspace class, and refuses a malformed
+// x-kelso-scopes or x-kelso-workspace.
 func TestOperationsExtensions(t *testing.T) {
 	ops, err := Operations(Spec)
 	if err != nil {
@@ -211,6 +212,15 @@ func TestOperationsExtensions(t *testing.T) {
 		spec := "paths:\n  /v1/x:\n    get:\n      operationId: x\n      x-kelso-scopes: " + bad + "\n"
 		if _, err := Operations([]byte(spec)); err == nil {
 			t.Errorf("x-kelso-scopes: %s was accepted", bad)
+		}
+	}
+	if o := byID["oauthToken"]; o.Workspace != WorkspaceCredential {
+		t.Errorf("oauthToken = %+v", o)
+	}
+	for _, bad := range []string{"every", `""`, "[home]", "{a: b}", "Home"} {
+		spec := "paths:\n  /v1/x:\n    get:\n      operationId: x\n      x-kelso-workspace: " + bad + "\n"
+		if _, err := Operations([]byte(spec)); err == nil {
+			t.Errorf("x-kelso-workspace: %s was accepted", bad)
 		}
 	}
 }

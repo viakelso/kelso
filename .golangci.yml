@@ -21,7 +21,10 @@ linters:
       forbid:
         - pattern: ^panic$
           msg: no panic on request paths (17 Coding rules); return an error
-      analyze-types: false
+        - pattern: ^http\.(NewServeMux|ServeMux|DefaultServeMux|Handle|HandleFunc)(\..+)?$
+          pkg: ^net/http$
+          msg: a gateway route is added through internal/routes, with its workspace class (29 How a request names its workspace)
+      analyze-types: true
     gosec:
       excludes:
         - G104 # unhandled errors: errcheck covers them
@@ -106,6 +109,12 @@ linters:
         text: "G101|G115|G304|G402"
       - path: _test\.go
         linters: [forbidigo, noctx]
+      - path: ^gateway/internal/routes/
+        linters: [forbidigo]
+        text: internal/routes
+      - path-except: ^gateway/ # the rule is about the gateway's routes; no other module has any
+        linters: [forbidigo]
+        text: internal/routes
       - path: conformance/fakes/
         linters: [gosec]
         text: "G101|G115|G402" # fixture credentials are canaries; fakes run only on loopback in tests

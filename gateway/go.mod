@@ -18,6 +18,7 @@ require (
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/mod v0.43.0
 	golang.org/x/tools v0.53.0
+	google.golang.org/protobuf v1.36.12
 	pgregory.net/rapid v1.3.0
 	viakelso.com/kelso/api v0.0.0
 	viakelso.com/kelso/conformance v0.0.0
@@ -65,7 +66,6 @@ require (
 	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20240826202546-f6391c0de4c7 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20240826202546-f6391c0de4c7 // indirect
-	google.golang.org/protobuf v1.36.12 // indirect
 )
 
 replace viakelso.com/kelso/api => ../api

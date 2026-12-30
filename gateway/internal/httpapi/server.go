@@ -25,6 +25,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/idempotency"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/reqbody"
+	"viakelso.com/kelso/gateway/internal/routes"
 	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/team"
 	"viakelso.com/kelso/gateway/internal/twoperson"
@@ -163,7 +164,7 @@ type Server struct {
 	upCallbacksAll *limiter
 	refusalLimit   *limiter
 	statements     statementCache
-	mux            *http.ServeMux // the generated routes, for replaying a change set's items (changesets.go)
+	mux            *routes.Handler // the API's routes, for replaying a change set's items (changesets.go)
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)
@@ -182,6 +183,9 @@ func New(cfg Config) (*Server, error) {
 		return nil, errors.New("httpapi: AuditMembers is required: without it the audit log would be shown unredacted")
 	}
 	if _, err := scopeOf(); err != nil {
+		return nil, err
+	}
+	if _, err := classOf(); err != nil {
 		return nil, err
 	}
 	cfg.PublicOrigin = strings.TrimSuffix(cfg.PublicOrigin, "/")
@@ -213,15 +217,24 @@ func New(cfg Config) (*Server, error) {
 	if cfg.CallbackLimit != nil {
 		cblim = *cfg.CallbackLimit
 	}
-	return &Server{cfg: cfg, devices: newLimiter(lim), ceremonies: newLimiter(clim), callbacks: newLimiter(cblim),
+	s := &Server{cfg: cfg, devices: newLimiter(lim), ceremonies: newLimiter(clim), callbacks: newLimiter(cblim),
 		callbacksAll: newLimiter(DefaultCallbackGlobalLimit), upCallbacks: newLimiter(cblim),
-		upCallbacksAll: newLimiter(DefaultCallbackGlobalLimit), refusalLimit: newLimiter(DefaultRefusalAuditLimit)}, nil
+		upCallbacksAll: newLimiter(DefaultCallbackGlobalLimit), refusalLimit: newLimiter(DefaultRefusalAuditLimit)}
+	set := routes.New()
+	classes, err := routeClasses()
+	if err != nil {
+		return nil, err
+	}
+	s.register(set, classes)
+	if s.mux, err = set.Handler(); err != nil {
+		return nil, fmt.Errorf("httpapi: %w", err)
+	}
+	return s, nil
 }
 
-// Handler returns the API as an http.Handler: the generated routes with authentication, the CSRF check for browser
-// requests, body limits and RFC 9457 problems.
-func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
+// register adds the API's routes: the generated ones, each with the class its operation has in the OpenAPI document. A
+// route written by hand is added to set here, with a class of its own.
+func (s *Server) register(set *routes.Set, classes map[string]openapi.WorkspaceClass) {
 	strict := gen.NewStrictHandlerWithOptions(s, []gen.StrictMiddlewareFunc{s.authMiddleware},
 		gen.StrictHTTPServerOptions{
 			RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) { s.requestError(w, r, err) },
@@ -234,9 +247,14 @@ func (s *Server) Handler() http.Handler {
 				s.writeError(w, r, err)
 			},
 		})
-	gen.HandlerWithOptions(strict, gen.StdHTTPServerOptions{BaseRouter: mux,
+	gen.HandlerWithOptions(strict, gen.StdHTTPServerOptions{BaseRouter: documented{set, classes},
 		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) { s.requestError(w, r, err) }})
-	s.mux = mux
+}
+
+// Handler returns the API as an http.Handler: the generated routes with authentication, the CSRF check for browser
+// requests, body limits and RFC 9457 problems.
+func (s *Server) Handler() http.Handler {
+	mux := s.mux
 	checked := authn.RequireClientHeader(mux, func(w http.ResponseWriter, r *http.Request, err error) {
 		s.auditRefusal(r, nil, err)
 		s.writeError(w, r, err)
@@ -469,14 +487,15 @@ var proposeReadable = map[string]bool{
 	"GetWorkspaceSettings": true, "ListBrokerGroups": true,
 }
 
-// authMiddleware authenticates every operation that needs it (step 1) and checks its scope.
+// authMiddleware authenticates every operation that needs it (step 1) and checks its workspace class and its scope.
 func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHandlerFunc {
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, req any) (any, error) {
 		switch authOf[op] {
 		case authNone:
 			return f(ctx, w, r, req)
 		case authOptional:
-			if p, err := s.authenticate(ctx, r); err == nil {
+			// A caller of another workspace counts as none, like any session that isn't valid here.
+			if p, err := s.authenticate(ctx, r); err == nil && s.admitWorkspace(op, p) == nil {
 				if err := s.checkWorkspace(ctx, r, p); err != nil {
 					s.auditRefusal(r, &p, err)
 					return nil, err
@@ -491,12 +510,18 @@ func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHa
 		}
 		// A request the gateway replays for a change set runs as the person who confirmed it (changesets.go).
 		if el, ok := elevatedFrom(ctx); ok {
+			if err := s.admitWorkspace(op, el.p); err != nil {
+				return nil, err
+			}
 			if scopes, ok := opScopes[op]; ok && !hasAny(el.p, scopes) {
 				return nil, kelso.New(problem.InsufficientScope, scopes[0])
 			}
 			return f(core.WithPrincipal(ctx, el.p), w, r, req)
 		}
 		p, err := s.authenticate(ctx, r)
+		if err == nil {
+			err = s.admitWorkspace(op, p)
+		}
 		if err != nil {
 			s.auditRefusal(r, nil, err)
 			return nil, err

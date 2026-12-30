@@ -24,6 +24,7 @@ import (
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/manifests"
+	"viakelso.com/kelso/api/openapi"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/atlassian"
 	"viakelso.com/kelso/connectors/github"
@@ -65,6 +66,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/policyreplay"
 	"viakelso.com/kelso/gateway/internal/proxyproto"
 	"viakelso.com/kelso/gateway/internal/reqbody"
+	"viakelso.com/kelso/gateway/internal/routes"
 	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/system"
@@ -853,10 +855,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
-	mux := http.NewServeMux()
-	mux.Handle(downloads.Prefix, cli)
+	mux := routes.New()
+	mux.Handle(downloads.Prefix, openapi.WorkspaceAny, cli) // public release binaries
 	if g.tunnelOrigin == "" {
-		mux.Handle(hub.Handler())
+		hub.Mount(mux)
 	} else {
 		// The tunnel has its own listener and origin: brokers verify discovery and the TLS binding for the origin they
 		// dial, over the same end-to-end TLS, so that listener serves both.
@@ -870,9 +872,9 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			return err
 		}
 		g.tunnelIdentity = tid
-		tmux := http.NewServeMux()
-		tmux.Handle(hub.Handler())
-		tmux.HandleFunc("GET /.well-known/kelso", func(w http.ResponseWriter, r *http.Request) {
+		tmux := routes.New()
+		hub.Mount(tmux)
+		tmux.Handle("GET /.well-known/kelso", openapi.WorkspaceHome, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			d, err := tdisc.Discovery(r.Context(), cfg.Workspace)
 			if err != nil {
 				log.Error("tunnel discovery", "err", err.Error())
@@ -882,16 +884,22 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
 			_ = json.NewEncoder(w).Encode(d)
-		})
-		g.tunnelHandler = tmux
+		}))
+		if g.tunnelHandler, err = tmux.Handler(); err != nil {
+			return err
+		}
 	}
-	mux.Handle(mcpserver.Path, srv.WithView(g.mcp.Handler()))
+	mux.Handle(mcpserver.Path, openapi.WorkspaceHome, srv.WithView(g.mcp.Handler()))
 	admin, err := webadmin.Handler()
 	if err != nil {
 		return err
 	}
-	mux.Handle("/", withAdmin(srv.Handler(), admin))
-	g.handler, g.bodies, g.proxies = mux, bodies, proxies
+	// The web admin's static files, and the API, whose routes have a class each (httpapi.New).
+	mux.Handle("/", openapi.WorkspaceAny, withAdmin(srv.Handler(), admin))
+	if g.handler, err = mux.Handler(); err != nil {
+		return err
+	}
+	g.bodies, g.proxies = bodies, proxies
 	return nil
 }
 

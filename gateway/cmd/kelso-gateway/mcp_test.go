@@ -12,7 +12,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"io"
 	"log/slog"
 	"math/big"
@@ -46,7 +45,24 @@ func (k proofKey) jwk() map[string]string {
 	return map[string]string{"crv": "P-256", "kty": "EC", "x": b64.EncodeToString(b[1:33]), "y": b64.EncodeToString(b[33:])}
 }
 
-func (k proofKey) proof(t *testing.T, method, u, nonce string) string {
+// jkt is the key's RFC 7638 thumbprint.
+func (k proofKey) jkt() string {
+	jwk, _ := json.Marshal(k.jwk()) // the members in lexicographic order: the thumbprint's input
+	sum := sha256.Sum256(jwk)
+	return b64.EncodeToString(sum[:])
+}
+
+func newProofKey(t *testing.T) proofKey {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return proofKey{priv: priv}
+}
+
+// proof is a DPoP proof for a request; accessToken is the token the request carries, if any.
+func (k proofKey) proof(t *testing.T, method, u, nonce string, accessToken ...string) string {
 	t.Helper()
 	jti := make([]byte, 16)
 	_, _ = rand.Read(jti)
@@ -54,6 +70,10 @@ func (k proofKey) proof(t *testing.T, method, u, nonce string) string {
 	claims := map[string]any{"jti": b64.EncodeToString(jti), "htm": method, "htu": u, "iat": time.Now().Unix()}
 	if nonce != "" {
 		claims["nonce"] = nonce
+	}
+	for _, tok := range accessToken {
+		ath := sha256.Sum256([]byte(tok))
+		claims["ath"] = b64.EncodeToString(ath[:])
 	}
 	cl, _ := json.Marshal(claims)
 	in := b64.EncodeToString(hdr) + "." + b64.EncodeToString(cl)
@@ -116,6 +136,68 @@ func buildCLI(t *testing.T) string {
 // TestKelsoMCPAgainstTheGateway runs `kelso mcp` against the real endpoint: the assembled gateway serves TLS on
 // loopback, the real CLI is signed in (pinned identity, TLS binding, a DPoP key and a token for /mcp minted by the real
 // token service), and a stdio MCP client talks to `kelso mcp` at the pinned revision and at the previous one.
+const (
+	cliRedirect = "http://127.0.0.1:53682/callback"
+	cliScopes   = "ops:read ops:write catalog:read approvals:wait"
+)
+
+var cliVerifier = b64.EncodeToString([]byte(strings.Repeat("v", 40)))
+
+// cliCode signs a device of the user in as `kelso login` does, up to the authorization code: a code of g's workspace for
+// the resource path, bound to pk.
+func cliCode(t *testing.T, g *gateway, pk proofKey, handle, resource string) string {
+	t.Helper()
+	ctx, wsp, jkt := t.Context(), g.cfg.Workspace, pk.jkt()
+	var user string
+	// The key is a signed-in device of the user's (the code flow binds kelso-cli's consent to one).
+	if err := g.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		u, err := q.GetUserByHandle(ctx, string(wsp), handle)
+		if err != nil {
+			return err
+		}
+		user = u.ID
+		dev := ids.New(ids.PrefixDevice)
+		if _, err := q.InsertDevice(ctx, store.InsertDeviceParams{WorkspaceID: string(wsp), ID: dev, UserID: user,
+			Name: "laptop", DpopJkt: &jkt}); err != nil {
+			return err
+		}
+		_, err = q.InsertTokenFamily(ctx, store.InsertTokenFamilyParams{WorkspaceID: string(wsp), ID: ids.New(ids.PrefixFamily),
+			PrincipalID: dev, RootPrincipalID: &user, Level: string(core.LevelStandard), Scopes: []string{core.ScopeOpsRead},
+			Constraints: json.RawMessage(`{}`), DpopJkt: &jkt, ExpiresAt: time.Now().Add(time.Hour), Refreshable: true})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	challenge := sha256.Sum256([]byte(cliVerifier))
+	web := core.Principal{Workspace: wsp, ID: core.PrincipalID(user), Kind: ids.KindUser, Level: core.LevelStandard,
+		Chain: core.Chain{IDs: []core.PrincipalID{core.PrincipalID(user)}}, WebSession: "wss_test", AuthTime: time.Now()}
+	ar, err := g.tokens.DecideAuthorization(ctx, web, core.AuthorizeRequest{ResponseType: "code", ClientID: "kelso-cli",
+		RedirectURI: cliRedirect, CodeChallenge: b64.EncodeToString(challenge[:]), CodeChallengeMethod: "S256", State: "s",
+		Scope: cliScopes, Resource: g.cfg.Origin + resource, DPoPJKT: jkt},
+		core.AuthorizationDecision{Allow: true, PasskeyAt: web.AuthTime})
+	if err != nil {
+		t.Fatalf("authorize: %v", err)
+	}
+	cb, err := url.Parse(ar.RedirectURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cb.Query().Get("code")
+}
+
+// redeemCode redeems a code of cliCode at g's token service.
+func redeemCode(t *testing.T, g *gateway, pk proofKey, code string) (core.TokenResult, error) {
+	t.Helper()
+	req := core.TokenRequest{GrantType: tokens.GrantAuthorizationCode, ClientID: "kelso-cli", Code: code,
+		CodeVerifier: cliVerifier, RedirectURI: cliRedirect, Method: "POST", URL: g.cfg.Origin + "/oauth2/token"}
+	nonce, err := g.tokens.DPoPNonce(t.Context(), g.cfg.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.DPoP = pk.proof(t, "POST", req.URL, nonce)
+	return g.tokens.Token(t.Context(), g.cfg.Workspace, req)
+}
+
 func TestKelsoMCPAgainstTheGateway(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the CLI")
@@ -154,65 +236,8 @@ func TestKelsoMCPAgainstTheGateway(t *testing.T) {
 	t.Cleanup(func() { _ = hs.Close() })
 
 	// Sign the CLI in: a DPoP-bound token for /mcp through authorization code + PKCE, as `kelso login` gets one.
-	pk := proofKey{}
-	if pk.priv, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err != nil {
-		t.Fatal(err)
-	}
-	wsp := g.cfg.Workspace
-	var owner string
-	jwk, _ := json.Marshal(pk.jwk()) // the members in lexicographic order: the RFC 7638 thumbprint input
-	sum := sha256.Sum256(jwk)
-	jkt := b64.EncodeToString(sum[:])
-	// The key is a signed-in device of alice's (the code flow binds kelso-cli's consent to one).
-	if err := g.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
-		u, err := q.GetUserByHandle(ctx, string(wsp), "alice")
-		if err != nil {
-			return err
-		}
-		owner = u.ID
-		dev := ids.New(ids.PrefixDevice)
-		if _, err := q.InsertDevice(ctx, store.InsertDeviceParams{WorkspaceID: string(wsp), ID: dev, UserID: owner,
-			Name: "laptop", DpopJkt: &jkt}); err != nil {
-			return err
-		}
-		_, err = q.InsertTokenFamily(ctx, store.InsertTokenFamilyParams{WorkspaceID: string(wsp), ID: ids.New(ids.PrefixFamily),
-			PrincipalID: dev, RootPrincipalID: &owner, Level: string(core.LevelStandard), Scopes: []string{core.ScopeOpsRead},
-			Constraints: json.RawMessage(`{}`), DpopJkt: &jkt, ExpiresAt: time.Now().Add(time.Hour), Refreshable: true})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	verifier := b64.EncodeToString([]byte(strings.Repeat("v", 40)))
-	challenge := sha256.Sum256([]byte(verifier))
-	const redirect = "http://127.0.0.1:53682/callback"
-	web := core.Principal{Workspace: wsp, ID: core.PrincipalID(owner), Kind: ids.KindUser, Level: core.LevelStandard,
-		Chain: core.Chain{IDs: []core.PrincipalID{core.PrincipalID(owner)}}, WebSession: "wss_test", AuthTime: time.Now()}
-	ar, err := g.tokens.DecideAuthorization(ctx, web, core.AuthorizeRequest{ResponseType: "code", ClientID: "kelso-cli",
-		RedirectURI: redirect, CodeChallenge: b64.EncodeToString(challenge[:]), CodeChallengeMethod: "S256", State: "s",
-		Scope: "ops:read ops:write catalog:read approvals:wait", Resource: origin + mcpserver.Path, DPoPJKT: jkt},
-		core.AuthorizationDecision{Allow: true, PasskeyAt: web.AuthTime})
-	if err != nil {
-		t.Fatalf("authorize: %v", err)
-	}
-	cb, err := url.Parse(ar.RedirectURI)
-	if err != nil {
-		t.Fatal(err)
-	}
-	treq := core.TokenRequest{GrantType: tokens.GrantAuthorizationCode, ClientID: "kelso-cli", Code: cb.Query().Get("code"),
-		CodeVerifier: verifier, RedirectURI: redirect, Method: "POST", URL: origin + "/oauth2/token"}
-	var tr core.TokenResult
-	nonce := ""
-	for range 2 {
-		treq.DPoP = pk.proof(t, "POST", treq.URL, nonce)
-		if tr, err = g.tokens.Token(ctx, wsp, treq); err == nil {
-			break
-		}
-		var oe *core.OAuthError
-		if !errors.As(err, &oe) || oe.DPoPNonce == "" {
-			t.Fatalf("token: %v", err)
-		}
-		nonce = oe.DPoPNonce
-	}
+	pk := newProofKey(t)
+	tr, err := redeemCode(t, g, pk, cliCode(t, g, pk, "alice", mcpserver.Path))
 	if err != nil || tr.TokenType != "DPoP" {
 		t.Fatalf("token: %v %+v", err, tr)
 	}

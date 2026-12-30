@@ -18,6 +18,12 @@ info:
     refuses to start when an operation that needs a caller has none, and `kelso login --admin` asks for the
     top-level scopes the CLI's commands (`x-kelso-cli`) take. An operation open without signing in has none.
 
+    Workspaces (29 How a request names its workspace): every operation has `x-kelso-workspace`, where its workspace
+    comes from. `home`: only the workspace the gateway is configured with, so a caller of another one is refused.
+    `any`: the caller's own, or none at all. `credential`: the operation has no signed-in caller, and the code, token,
+    invite or state it carries belongs to one workspace. The gateway refuses to start when an operation has no class. It
+    serves one workspace today, so it refuses callers and credentials of any other one on every operation.
+
     Browser requests (22 Authentication to the API: CSRF): a request without an `Authorization` header that carries
     a cookie or uses a state-changing method (POST, PUT, PATCH, DELETE; sign-in, enrolment and the OAuth form
     endpoints included) must send exactly one `Kelso-Client` header naming the client, matching
@@ -95,6 +101,7 @@ paths:
     get:
       tags: [discovery]
       operationId: getDiscovery
+      x-kelso-workspace: home
       security: []
       summary: Version, build digest, API versions, audit origin, MCP revision, public keys and the gateway identity.
       description: |
@@ -114,6 +121,7 @@ paths:
     get:
       tags: [oauth]
       operationId: getAuthorizationServerMetadata
+      x-kelso-workspace: any
       security: []
       summary: RFC 8414 authorization server metadata.
       x-kelso-stability: beta
@@ -127,6 +135,7 @@ paths:
     get:
       tags: [oauth]
       operationId: getProtectedResourceMetadata
+      x-kelso-workspace: any
       security: []
       summary: RFC 9728 protected resource metadata for "v1" or "mcp".
       x-kelso-stability: beta
@@ -150,6 +159,7 @@ paths:
     post:
       tags: [oauth]
       operationId: oauthDeviceAuthorization
+      x-kelso-workspace: home
       security: []
       summary: RFC 8628 device authorization request (kelso login).
       x-kelso-stability: beta
@@ -171,6 +181,7 @@ paths:
     post:
       tags: [oauth]
       operationId: oauthToken
+      x-kelso-workspace: credential
       security: []
       summary: Token endpoint (device_code, token-exchange, refresh_token, authorization_code, client_credentials).
       description: DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
@@ -195,6 +206,7 @@ paths:
     get:
       tags: [oauth]
       operationId: oauthAuthorize
+      x-kelso-workspace: home
       security: []
       summary: Authorization endpoint (code + PKCE S256; resource required).
       x-kelso-stability: beta
@@ -233,6 +245,7 @@ paths:
     post:
       tags: [oauth]
       operationId: oauthRevoke
+      x-kelso-workspace: credential
       security: []
       summary: RFC 7009 token revocation.
       x-kelso-stability: beta
@@ -252,6 +265,7 @@ paths:
     get:
       tags: [oauth]
       operationId: oauthJWKS
+      x-kelso-workspace: home
       security: []
       summary: Token-signing public keys.
       x-kelso-stability: beta
@@ -265,6 +279,7 @@ paths:
     get:
       tags: [connections]
       operationId: oauthCallback
+      x-kelso-workspace: credential
       security: []
       summary: OAuth redirect target for connections; forwards the code to the broker that owns state.
       description: |
@@ -309,6 +324,7 @@ paths:
     post:
       tags: [auth]
       operationId: enrolOptions
+      x-kelso-workspace: credential
       security: []
       summary: Start passkey enrolment with a single-use enrol code (first run or recovery).
       x-kelso-stability: beta
@@ -335,6 +351,7 @@ paths:
     post:
       tags: [auth]
       operationId: enrolComplete
+      x-kelso-workspace: credential
       security: []
       summary: Finish enrolment; registers the passkey and starts a web session.
       x-kelso-stability: beta
@@ -356,6 +373,7 @@ paths:
     post:
       tags: [auth]
       operationId: signInOptions
+      x-kelso-workspace: home
       security: []
       summary: Start a passkey sign-in (discoverable credentials, user verification required).
       x-kelso-stability: beta
@@ -370,6 +388,7 @@ paths:
     post:
       tags: [auth]
       operationId: signIn
+      x-kelso-workspace: home
       security: []
       summary: Finish a passkey sign-in and start a web session.
       x-kelso-stability: beta
@@ -391,6 +410,7 @@ paths:
     post:
       tags: [auth]
       operationId: signOut
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: End this web session, or every session of the user with everywhere=true.
       x-kelso-stability: beta
@@ -420,6 +440,7 @@ paths:
     post:
       tags: [auth]
       operationId: stepUpOptions
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Get a single-use challenge bound to the exact request about to be sent.
       description: |
@@ -463,6 +484,7 @@ paths:
     get:
       tags: [auth]
       operationId: getStepUp
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Poll a step-up handed off to the browser (the CLI's side of the hand-off).
       description: |
@@ -486,6 +508,7 @@ paths:
     get:
       tags: [auth]
       operationId: getStepUpHandOff
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: What the browser page at <base>/step-up/{challenge_id} asks the user to confirm.
       description: Web sessions of the same root user as the challenge's creator only; not_found otherwise.
@@ -505,6 +528,7 @@ paths:
     post:
       tags: [auth]
       operationId: completeStepUpHandOff
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Deposit the assertion the browser made for a handed-off step-up.
       description: |
@@ -529,6 +553,7 @@ paths:
     post:
       tags: [auth]
       operationId: denyStepUpHandOff
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Deny a step-up handed off to the browser (the page at <base>/step-up/{challenge_id}).
       description: |
@@ -548,6 +573,7 @@ paths:
     get:
       tags: [auth]
       operationId: getConnectionConfirmation
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: What the browser page at <base>/confirm-connection/{challenge_id} asks the owner to confirm.
       description: |
@@ -570,6 +596,7 @@ paths:
     post:
       tags: [auth]
       operationId: completeConnectionConfirmation
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Deposit the owner's assertion for a connection confirmation handed off by the CLI.
       description: |
@@ -594,6 +621,7 @@ paths:
     get:
       tags: [discovery]
       operationId: listCLIDownloads
+      x-kelso-workspace: any
       summary: The kelso CLI builds this gateway serves, per platform, with their SHA-256 checksums.
       description: |
         The files are under /downloads/cli/{os}_{arch}/{file}, served without authentication (they are the public
@@ -613,6 +641,7 @@ paths:
     get:
       tags: [auth]
       operationId: getMe
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: The calling principal, its workspace, roles, level and scopes.
       x-kelso-stability: beta
@@ -628,6 +657,7 @@ paths:
     get:
       tags: [auth]
       operationId: listPasskeys
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: The caller's passkeys.
       x-kelso-stability: beta
@@ -641,6 +671,7 @@ paths:
     post:
       tags: [auth]
       operationId: addPasskey
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Register another passkey for the caller (step-up).
       x-kelso-stability: beta
@@ -666,6 +697,7 @@ paths:
     post:
       tags: [auth]
       operationId: addPasskeyOptions
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: WebAuthn creation options for an additional passkey.
       description: |
@@ -689,6 +721,7 @@ paths:
     delete:
       tags: [auth]
       operationId: removePasskey
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Remove one of the caller's passkeys (step-up; the last one can't be removed).
       x-kelso-stability: beta
@@ -705,6 +738,7 @@ paths:
     get:
       tags: [auth]
       operationId: listSignedInDevices
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: The caller's signed-in CLI devices and agents, with what each may do and when it was last used.
       description: |
@@ -727,6 +761,7 @@ paths:
     post:
       tags: [auth]
       operationId: revokeSignedInDevice
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Sign out a device or remove an agent; every token family it holds and their subtrees are revoked.
       description: |
@@ -743,6 +778,7 @@ paths:
     get:
       tags: [auth]
       operationId: getNotificationSettings
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: The caller's approval notification settings (ADR-0054); the destination itself is never returned.
       description: |
@@ -761,6 +797,7 @@ paths:
     put:
       tags: [auth]
       operationId: putNotificationSettings
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Set where and how the caller is told that approvals wait (step-up).
       description: |
@@ -791,6 +828,7 @@ paths:
     delete:
       tags: [auth]
       operationId: deleteNotificationSettings
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Turn approval notifications off and forget the destination (narrowing; the session suffices).
       x-kelso-stability: beta
@@ -802,6 +840,7 @@ paths:
     post:
       tags: [auth]
       operationId: stageNotificationDestination
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Stage a notification destination, sealed and inert, for a stepped-up PUT to put in use.
       description: |
@@ -827,6 +866,7 @@ paths:
     post:
       tags: [auth]
       operationId: testNotification
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Send a test notification to the caller's destination now.
       description: |
@@ -843,6 +883,7 @@ paths:
     get:
       tags: [auth]
       operationId: getDeviceAuthorization
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Look up a pending device authorization by its user code (the device confirm page).
       x-kelso-stability: beta
@@ -859,6 +900,7 @@ paths:
     post:
       tags: [auth]
       operationId: decideDeviceAuthorization
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Approve (with a passkey step-up) or deny a device authorization.
       x-kelso-stability: beta
@@ -898,6 +940,7 @@ paths:
     post:
       tags: [auth]
       operationId: startRemoteSignIn
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: A CLI device starts a copy-the-code top-level sign-in (kelso login --admin --remote).
       description: |
@@ -926,6 +969,7 @@ paths:
     post:
       tags: [auth]
       operationId: describeAuthorization
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: What the consent page shows of an /oauth2/authorize request (a signed-in user's web session only).
       description: |
@@ -949,6 +993,7 @@ paths:
     post:
       tags: [auth]
       operationId: decideAuthorization
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Allow (with a passkey step-up) or deny an /oauth2/authorize request; returns the redirect to the client.
       x-kelso-stability: beta
@@ -994,6 +1039,7 @@ paths:
     get:
       tags: [tokens]
       operationId: listTokenFamilies
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Token families the caller can see (its own and its delegations).
       x-kelso-stability: beta
@@ -1012,6 +1058,7 @@ paths:
     post:
       tags: [tokens]
       operationId: revokeTokenFamily
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Revoke a token family and its subtree (narrowing; a session suffices).
       x-kelso-stability: beta
@@ -1025,6 +1072,7 @@ paths:
     get:
       tags: [tokens]
       operationId: listAgents
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Agents registered under the caller's chain.
       x-kelso-stability: beta
@@ -1042,6 +1090,7 @@ paths:
     post:
       tags: [tokens]
       operationId: createAgent
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Register an agent principal and its DPoP key under the calling device (05 Act chains).
       x-kelso-stability: beta
@@ -1069,6 +1118,7 @@ paths:
     post:
       tags: [tokens]
       operationId: createAgentLogin
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
       description: |
@@ -1121,6 +1171,7 @@ paths:
     delete:
       tags: [tokens]
       operationId: deleteAgent
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Revoke an agent and every family it holds.
       x-kelso-stability: beta
@@ -1134,6 +1185,7 @@ paths:
     post:
       tags: [tokens]
       operationId: createSession
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Create a work session (user or device principals only).
       x-kelso-stability: beta
@@ -1158,6 +1210,7 @@ paths:
     get:
       tags: [tokens]
       operationId: getSession
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: A work session's taint, confidentiality high-water mark and expiry.
       x-kelso-stability: beta
@@ -1174,6 +1227,7 @@ paths:
     post:
       tags: [tokens]
       operationId: closeSession
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Close a work session.
       x-kelso-stability: beta
@@ -1190,6 +1244,7 @@ paths:
     get:
       tags: [catalog]
       operationId: getCatalog
+      x-kelso-workspace: home
       x-kelso-scopes: [catalog:read, ops:read]
       summary: Every op the caller can call on at least one visible connection, with a per-connection outcome preview.
       description: >-
@@ -1208,6 +1263,7 @@ paths:
     get:
       tags: [catalog]
       operationId: listConnectors
+      x-kelso-workspace: home
       x-kelso-scopes: [catalog:read, ops:read]
       summary: Connectors the caller can create a connection for, by broker group, from the active brokers' manifests.
       x-kelso-stability: beta
@@ -1222,6 +1278,7 @@ paths:
     get:
       tags: [connections]
       operationId: listConnections
+      x-kelso-workspace: home
       x-kelso-scopes: [catalog:read, ops:read]
       summary: Visible connections.
       description: >-
@@ -1257,6 +1314,7 @@ paths:
     get:
       tags: [connections]
       operationId: getConnection
+      x-kelso-workspace: home
       x-kelso-scopes: [catalog:read, ops:read]
       summary: One visible connection, by id or label; a removed one too (read only, with its local_delete_command).
       x-kelso-stability: beta
@@ -1276,6 +1334,7 @@ paths:
     post:
       tags: [ops]
       operationId: callOp
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Call an op ("github.issue.get" or "github.issue.get@1"). The body is the op input.
       description: |
@@ -1325,6 +1384,7 @@ paths:
     post:
       tags: [ops]
       operationId: callHTTP
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Send a raw HTTP request to the connection's service (tier 3, design 09 and 31).
       description: |
@@ -1367,6 +1427,7 @@ paths:
     post:
       tags: [ops]
       operationId: callGraphQL
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Send a raw GraphQL request to the connection's service (tier 3, design 09 and 31).
       description: |
@@ -1407,6 +1468,7 @@ paths:
     get:
       tags: [ops]
       operationId: listMCPTools
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: List the tools of the connection's vendor MCP server, with their pin state (tier 2r, design 31).
       description: |
@@ -1435,6 +1497,7 @@ paths:
     post:
       tags: [ops]
       operationId: callMCPTool
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Call a tool of the connection's vendor MCP server (tier 2r, design 31).
       description: |
@@ -1473,6 +1536,7 @@ paths:
     post:
       tags: [ops]
       operationId: callOpAny
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Call an op ("github.issue.get" or "github.issue.get@1") and let the gateway choose the account.
       description: |
@@ -1512,6 +1576,7 @@ paths:
     get:
       tags: [ops]
       operationId: getIdempotencyKey
+      x-kelso-workspace: home
       x-kelso-scopes: [ops:read, ops:write, events:watch, events:read]
       summary: What became of the caller's request with this Idempotency-Key; never runs or repeats it.
       description: |
@@ -1543,6 +1608,7 @@ paths:
     post:
       tags: [content]
       operationId: requestContentRelease
+      x-kelso-workspace: home
       x-kelso-scopes: [content:release]
       summary: Ask for a withheld value; creates an approval that a person decides alone.
       x-kelso-stability: beta
@@ -1573,6 +1639,7 @@ paths:
     get:
       tags: [approvals]
       operationId: listApprovals
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Approvals the caller may see (requested by its chain, or decidable by it).
       description: |
@@ -1612,6 +1679,7 @@ paths:
     get:
       tags: [approvals]
       operationId: getApproval
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: One approval with its masked preview and display-escaped fields.
       x-kelso-stability: beta
@@ -1629,6 +1697,7 @@ paths:
     post:
       tags: [approvals]
       operationId: buildApprovalStatement
+      x-kelso-workspace: home
       x-kelso-scopes: [approvals:decide]
       summary: Build the approval statement (or batch, for several ids) to sign now, with its WebAuthn options.
       description: |
@@ -1664,6 +1733,7 @@ paths:
     post:
       tags: [approvals]
       operationId: decideApproval
+      x-kelso-workspace: home
       x-kelso-scopes: [approvals:decide]
       summary: Approve with a passkey assertion over the statement, or deny.
       x-kelso-stability: beta
@@ -1686,6 +1756,7 @@ paths:
     post:
       tags: [approvals]
       operationId: decideApprovalBatch
+      x-kelso-workspace: home
       x-kelso-scopes: [approvals:decide]
       summary: Approve several approvals with one assertion over an approval-batch.
       x-kelso-stability: beta
@@ -1715,6 +1786,7 @@ paths:
     post:
       tags: [approvals]
       operationId: buildClientApprovalStatement
+      x-kelso-workspace: home
       x-kelso-scopes: [approvals:decide]
       summary: Build kelso's statement of one approval for a client app to sign a decision over (35 Client approvals).
       description: |
@@ -1741,6 +1813,7 @@ paths:
     post:
       tags: [approvals]
       operationId: decideApprovalByClient
+      x-kelso-workspace: home
       x-kelso-scopes: [approvals:decide]
       summary: Approve or reject an approval with a client app's signed decision (35 Client approvals).
       description: |
@@ -1780,6 +1853,7 @@ paths:
     get:
       tags: [approvals]
       operationId: waitApproval
+      x-kelso-workspace: home
       x-kelso-scopes: [approvals:wait, ops:read, ops:write]
       summary: Long-poll until the approval is terminal (or timeout); returns the call result once executed.
       x-kelso-stability: beta
@@ -1798,6 +1872,7 @@ paths:
     get:
       tags: [approvals]
       operationId: checkApprovalReturn
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Check a return_to URL for the approval page.
       description: |
@@ -1822,6 +1897,7 @@ paths:
     post:
       tags: [approvals]
       operationId: cancelApproval
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Cancel a pending approval (the requester's chain or a decider).
       description: |
@@ -1846,6 +1922,7 @@ paths:
     get:
       tags: [policy]
       operationId: listPolicyVersions
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:policy]
       summary: Policy versions, newest first.
       x-kelso-stability: beta
@@ -1863,6 +1940,7 @@ paths:
     post:
       tags: [policy]
       operationId: createPolicyVersion
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:policy]
       summary: Create a new policy version from a YAML document; does not activate it.
       x-kelso-stability: beta
@@ -1889,6 +1967,7 @@ paths:
     post:
       tags: [policy]
       operationId: checkPolicy
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:policy]
       summary: Check a draft policy document without storing it - the first error with its line, or the lint findings.
       description: |
@@ -1920,6 +1999,7 @@ paths:
     post:
       tags: [policy]
       operationId: draftPolicyRule
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:policy]
       summary: Add a structured rule to a draft (the active version's source by default) and return the new draft.
       description: |
@@ -1944,6 +2024,7 @@ paths:
     post:
       tags: [policy]
       operationId: policyCoverage
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:policy]
       summary: Which rules can match each explicit op of a connection, before any caller or argument is known.
       description: |
@@ -1976,6 +2057,7 @@ paths:
     get:
       tags: [policy]
       operationId: getActivePolicy
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:policy]
       summary: The active policy version.
       x-kelso-stability: beta
@@ -1993,6 +2075,7 @@ paths:
     get:
       tags: [policy]
       operationId: getPolicyVersion
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:policy]
       summary: One policy version.
       x-kelso-stability: beta
@@ -2009,6 +2092,7 @@ paths:
     post:
       tags: [policy]
       operationId: activatePolicyVersion
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:policy]
       summary: Make a version active (rollback included). Widening needs step-up; If-Match on the active ETag.
       x-kelso-stability: beta
@@ -2036,6 +2120,7 @@ paths:
     get:
       tags: [policy]
       operationId: getPermissions
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:policy]
       summary: What agents may do (design 30), resolved per connection, with the shortcut it matches and the policy's rules.
       description: |
@@ -2062,6 +2147,7 @@ paths:
     put:
       tags: [policy]
       operationId: putPermissions
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:policy]
       summary: Replace the permission settings as a new active policy version; a loosening needs step-up, a tightening applies at once.
       description: |
@@ -2106,6 +2192,7 @@ paths:
     post:
       tags: [policy]
       operationId: previewPermissions
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:policy]
       summary: What a draft of the permission settings would do, without storing it.
       description: |
@@ -2135,6 +2222,7 @@ paths:
     get:
       tags: [policy]
       operationId: listChangeSets
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:propose, admin:policy, admin:connections, admin:personal_connections, admin:brokers, admin:users, admin:apps, admin:audit]
       summary: Proposed change sets and setup modes' logs (design 30 Agent-driven setup), newest first.
       description: |
@@ -2157,6 +2245,7 @@ paths:
     post:
       tags: [policy]
       operationId: proposeChangeSet
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:propose]
       summary: Propose a set of admin changes for the owner to confirm with one touch (admin:propose).
       description: |
@@ -2186,6 +2275,7 @@ paths:
     get:
       tags: [policy]
       operationId: getChangeSet
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:propose, admin:policy, admin:connections, admin:personal_connections, admin:brokers, admin:users, admin:apps, admin:audit]
       summary: One change set, with its diff, items, status and follow-ups.
       x-kelso-stability: beta
@@ -2203,6 +2293,7 @@ paths:
     post:
       tags: [policy]
       operationId: confirmChangeSet
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Confirm and apply the whole set with one passkey touch bound to its digest.
       description: |
@@ -2237,6 +2328,7 @@ paths:
     post:
       tags: [policy]
       operationId: denyChangeSet
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Deny a proposed set (the person's own session; no touch, as denying an approval).
       x-kelso-stability: beta
@@ -2254,6 +2346,7 @@ paths:
     post:
       tags: [policy]
       operationId: narrowChangeSet
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Keep only some items of a proposed set (the owner unticked the rest) as a new set to confirm.
       description: |
@@ -2278,6 +2371,7 @@ paths:
     post:
       tags: [policy]
       operationId: undoChangeSet
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Undo the applied items of a set or an ended setup mode (Undo all), with a passkey touch.
       description: |
@@ -2311,6 +2405,7 @@ paths:
     get:
       tags: [policy]
       operationId: getSetupMode
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: The open setup mode, if any.
       description: |
@@ -2327,6 +2422,7 @@ paths:
     post:
       tags: [policy]
       operationId: openSetupMode
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Open setup mode for one named agent, with a passkey touch in the browser.
       description: |
@@ -2357,6 +2453,7 @@ paths:
     post:
       tags: [policy]
       operationId: extendSetupMode
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Set the open mode's end to minutes from now, with a new touch in the browser.
       x-kelso-stability: beta
@@ -2381,6 +2478,7 @@ paths:
     post:
       tags: [policy]
       operationId: endSetupMode
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: End the open setup mode (the person, or the named agent itself); its changes stay, with Undo all.
       x-kelso-stability: beta
@@ -2396,6 +2494,7 @@ paths:
     post:
       tags: [policy]
       operationId: explainPolicy
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:policy, ops:read]
       summary: Explain the decision for a call, optionally as another principal or against a draft document.
       x-kelso-stability: beta
@@ -2416,6 +2515,7 @@ paths:
     post:
       tags: [policy]
       operationId: testPolicy
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:policy]
       summary: Replay recent audit descriptors against a draft and list every decision that would change.
       x-kelso-stability: beta
@@ -2446,6 +2546,7 @@ paths:
     post:
       tags: [connections]
       operationId: createConnection
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: Create a connection over the tunnel (step-up, or an owner confirmation); the broker clips the ceiling to its cap.
       description: |
@@ -2483,6 +2584,7 @@ paths:
     post:
       tags: [connections]
       operationId: prepareConnectionConfirmation
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Build the statement an owner confirms with a passkey to create a connection on a self-hosted host.
       description: |
@@ -2513,6 +2615,7 @@ paths:
     post:
       tags: [connections]
       operationId: openConnectionConfirmationHandOff
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Hand an owner confirmation to a browser where the owner is signed in (the CLI's side).
       description: |
@@ -2539,6 +2642,7 @@ paths:
     get:
       tags: [connections]
       operationId: getConnectionConfirmationHandOff
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Poll a connection confirmation handed off to a browser.
       description: |
@@ -2560,6 +2664,7 @@ paths:
     post:
       tags: [connections]
       operationId: adoptConnection
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: Adopt a pending connection a broker's local operator created (step-up). Never changes its ceiling or fence.
       x-kelso-stability: beta
@@ -2587,6 +2692,7 @@ paths:
     post:
       tags: [connections]
       operationId: renameConnection
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: >-
         Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every
@@ -2617,6 +2723,7 @@ paths:
     get:
       tags: [connections]
       operationId: getConnectionRefresh
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: >-
         What refreshing the connection to its connector's current defaults would change: the fence and credential
@@ -2643,6 +2750,7 @@ paths:
     post:
       tags: [connections]
       operationId: refreshConnection
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: >-
         Refresh a connection to its connector's current default fence and slots (owners, step-up or owner
@@ -2685,6 +2793,7 @@ paths:
     post:
       tags: [connections]
       operationId: prepareConnectionRefreshConfirmation
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: Build the statement an owner confirms with a passkey to refresh a connection on a broker in confirmed mode.
       description: |
@@ -2708,6 +2817,7 @@ paths:
     post:
       tags: [connections]
       operationId: checkConnection
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: >-
         Check the connection's stored credential now: the broker runs the connector's identity probe with it and
@@ -2743,6 +2853,7 @@ paths:
     get:
       tags: [connections]
       operationId: listConnectionHealth
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: The health of every connection the caller can see, with what to do about each problem.
       description: |
@@ -2771,6 +2882,7 @@ paths:
     get:
       tags: [connections]
       operationId: getConnectionHealth
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: One connection's health report (see listConnectionHealth), by id or label.
       x-kelso-stability: beta
@@ -2789,6 +2901,7 @@ paths:
     post:
       tags: [connections]
       operationId: disableConnection
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: Disable a connection (narrowing; sent to the broker). Re-enabling is local at the broker.
       description: >-
@@ -2811,6 +2924,7 @@ paths:
     post:
       tags: [connections]
       operationId: narrowConnectionCeiling
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: Propose a narrower ceiling to the broker; a widening is refused (widening_requires_local).
       x-kelso-stability: beta
@@ -2834,6 +2948,7 @@ paths:
     post:
       tags: [connections]
       operationId: removeConnection
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: Remove the gateway's connection (disables it at the broker first). Deleting the broker record and secret is local.
       description: >-
@@ -2858,6 +2973,7 @@ paths:
     post:
       tags: [connections]
       operationId: listHeldMail
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: List an intake connection's newest mail with what the forwarder check says of each (step-up).
       description: |
@@ -2895,6 +3011,7 @@ paths:
     post:
       tags: [connections]
       operationId: openHeldMail
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: Read one message of an intake connection whole, for the owner (step-up).
       description: |
@@ -2924,6 +3041,7 @@ paths:
     post:
       tags: [connections]
       operationId: releaseHeldMail
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: Let messages the forwarder check holds through to reads, searches and new watches (step-up).
       x-kelso-stability: beta
@@ -2950,6 +3068,7 @@ paths:
     post:
       tags: [connections]
       operationId: dropHeldMail
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: Dismiss messages the forwarder check holds; they stay withheld and leave the list (step-up).
       x-kelso-stability: beta
@@ -2976,6 +3095,7 @@ paths:
     get:
       tags: [connections]
       operationId: getSealTarget
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
       x-kelso-stability: beta
@@ -2992,6 +3112,7 @@ paths:
     post:
       tags: [connections]
       operationId: putConnectionCredential
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
       description: |
@@ -3035,6 +3156,7 @@ paths:
     post:
       tags: [connections]
       operationId: beginConnectionOAuth
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: Start OAuth at the connection's broker (oauth.begin, step-up); returns the authorization URL to open.
       x-kelso-stability: beta
@@ -3095,6 +3217,7 @@ paths:
     get:
       tags: [connections]
       operationId: getConnectionOAuthFlow
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: >-
         The outcome of a sign-in the caller began (beginConnectionOAuth's flow): pending until the service's answer
@@ -3130,6 +3253,7 @@ paths:
     get:
       tags: [connections]
       operationId: getWorkspaceSettings
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: >-
         The workspace's settings: its connection settings (14 Shared and personal connections) and its
@@ -3146,6 +3270,7 @@ paths:
     post:
       tags: [connections]
       operationId: updateWorkspaceSettings
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections]
       summary: >-
         Change the workspace's connection settings (an admin or owner, with a step-up). shared_person_accounts lets shared connections hold a
@@ -3184,6 +3309,7 @@ paths:
     get:
       tags: [brokers]
       operationId: listBrokerGroups
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:brokers]
       summary: Broker groups.
       x-kelso-stability: beta
@@ -3198,6 +3324,7 @@ paths:
     post:
       tags: [brokers]
       operationId: createBrokerGroup
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:brokers]
       summary: >-
         Create a broker group. Labels are what policy conditions on a connection's broker read, so a group created
@@ -3231,6 +3358,7 @@ paths:
     post:
       tags: [brokers]
       operationId: updateBrokerGroup
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:brokers]
       summary: >-
         Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy
@@ -3261,6 +3389,7 @@ paths:
     post:
       tags: [brokers]
       operationId: createJoinToken
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:brokers]
       summary: Create a single-use join token for the group (step-up). The secret is shown once.
       x-kelso-stability: beta
@@ -3290,6 +3419,7 @@ paths:
     get:
       tags: [brokers]
       operationId: listBrokers
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:brokers]
       summary: Brokers, including pending ones with their short authentication string.
       x-kelso-stability: beta
@@ -3307,6 +3437,7 @@ paths:
     get:
       tags: [brokers]
       operationId: getBroker
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:brokers]
       summary: One broker.
       x-kelso-stability: beta
@@ -3323,6 +3454,7 @@ paths:
     post:
       tags: [brokers]
       operationId: approveBroker
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:brokers]
       summary: Approve a pending broker after comparing its short authentication string (step-up).
       x-kelso-stability: beta
@@ -3353,6 +3485,7 @@ paths:
     post:
       tags: [brokers]
       operationId: revokeBroker
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:brokers]
       summary: Revoke a broker (step-up); its tunnel is closed and it must re-join.
       x-kelso-stability: beta
@@ -3373,6 +3506,7 @@ paths:
     post:
       tags: [brokers]
       operationId: renameBroker
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:brokers]
       summary: Name a broker for people (step-up); an empty name clears it. Brokers are still addressed by id.
       x-kelso-stability: beta
@@ -3399,6 +3533,7 @@ paths:
     post:
       tags: [brokers]
       operationId: moveBroker
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:brokers]
       summary: >-
         Move a broker to another group (step-up). The connections it holds move with it: they are bound to the new
@@ -3430,6 +3565,7 @@ paths:
     post:
       tags: [brokers]
       operationId: narrowBrokerSettings
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:brokers]
       summary: Propose narrower broker settings (creation cap, max in flight); widening is local only.
       x-kelso-stability: beta
@@ -3455,6 +3591,7 @@ paths:
     get:
       tags: [audit]
       operationId: listAuditEntries
+      x-kelso-workspace: home
       x-kelso-scopes: [audit:read]
       summary: Sequenced audit entries (unsequenced ones are reported as pending).
       x-kelso-stability: beta
@@ -3486,6 +3623,7 @@ paths:
     post:
       tags: [audit]
       operationId: eraseAuditEntry
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:audit]
       summary: Erase one entry's body and salt; the commitment stays (admin:audit, step-up).
       x-kelso-stability: beta
@@ -3511,6 +3649,7 @@ paths:
     get:
       tags: [audit]
       operationId: getLatestCheckpoint
+      x-kelso-workspace: home
       x-kelso-scopes: [audit:read]
       summary: The latest signed checkpoint (C2SP signed note) with cosignatures.
       x-kelso-stability: beta
@@ -3525,6 +3664,7 @@ paths:
     get:
       tags: [audit]
       operationId: getInclusionProof
+      x-kelso-workspace: home
       x-kelso-scopes: [audit:read]
       summary: RFC 6962 inclusion proof of an entry in a tree of the given size.
       x-kelso-stability: beta
@@ -3542,6 +3682,7 @@ paths:
     get:
       tags: [audit]
       operationId: getConsistencyProof
+      x-kelso-workspace: home
       x-kelso-scopes: [audit:read]
       summary: RFC 6962 consistency proof between two tree sizes.
       x-kelso-stability: beta
@@ -3559,6 +3700,7 @@ paths:
     get:
       tags: [audit]
       operationId: getApprovalEvidence
+      x-kelso-workspace: home
       x-kelso-scopes: [audit:read]
       summary: Everything needed to re-verify an approval offline (kelso audit verify-approval).
       description: >-
@@ -3586,6 +3728,7 @@ paths:
     get:
       tags: [health]
       operationId: getHealth
+      x-kelso-workspace: any
       summary: The process is up. Answers a status only, never secrets or workspace data.
       x-kelso-stability: beta
       security: []
@@ -3600,6 +3743,7 @@ paths:
     get:
       tags: [health]
       operationId: getReadiness
+      x-kelso-workspace: home
       summary: The gateway can serve (database, keys, audit sequencer). A status only.
       x-kelso-stability: beta
       security: []
@@ -3623,6 +3767,7 @@ paths:
     get:
       tags: [events]
       operationId: listWatchKinds
+      x-kelso-workspace: home
       x-kelso-scopes: [events:watch, admin:connections]
       summary: The watch kinds of a connection's manifest that the caller may watch.
       x-kelso-stability: beta
@@ -3640,6 +3785,7 @@ paths:
     get:
       tags: [events]
       operationId: listWatches
+      x-kelso-workspace: home
       x-kelso-scopes: [events:watch, events:read, admin:connections]
       summary: Watches owned by the caller's chain (a user in their web session sees every watch rooted at them; admins with admin:connections see every watch's metadata).
       x-kelso-stability: beta
@@ -3658,6 +3804,7 @@ paths:
     post:
       tags: [events]
       operationId: createWatch
+      x-kelso-workspace: home
       x-kelso-scopes: [events:watch]
       summary: Create a watch (scope events:watch). Policy must allow the kind's read op with ctx.watch; ask and deny refuse.
       description: |
@@ -3692,6 +3839,7 @@ paths:
     get:
       tags: [events]
       operationId: getWatch
+      x-kelso-workspace: home
       x-kelso-scopes: [events:watch, events:read, admin:connections]
       summary: One watch of the caller's chain.
       x-kelso-stability: beta
@@ -3708,6 +3856,7 @@ paths:
     patch:
       tags: [events]
       operationId: updateWatch
+      x-kelso-workspace: home
       x-kelso-scopes: [events:watch]
       summary: Change a watch's event types or subscription (re-evaluated by policy like a creation).
       x-kelso-stability: beta
@@ -3729,6 +3878,7 @@ paths:
     delete:
       tags: [events]
       operationId: deleteWatch
+      x-kelso-workspace: home
       x-kelso-scopes: [events:watch, admin:connections, events:read]
       summary: Delete a watch; its source goes when its last watch does (its owner with events:watch, a user in their web session for a watch rooted at them, or an admin).
       x-kelso-stability: beta
@@ -3742,6 +3892,7 @@ paths:
     post:
       tags: [events]
       operationId: pauseWatch
+      x-kelso-workspace: home
       x-kelso-scopes: [events:watch, admin:connections, events:read]
       summary: Pause a watch (its owner with events:watch, a user in their web session for a watch rooted at them, or an admin).
       x-kelso-stability: beta
@@ -3759,6 +3910,7 @@ paths:
     post:
       tags: [events]
       operationId: resumeWatch
+      x-kelso-workspace: home
       x-kelso-scopes: [events:watch]
       summary: Resume a paused watch (policy is evaluated again; only allow resumes).
       x-kelso-stability: beta
@@ -3782,6 +3934,7 @@ paths:
     get:
       tags: [events]
       operationId: listSubscriptions
+      x-kelso-workspace: home
       x-kelso-scopes: [events:read, admin:connections]
       summary: Subscriptions of the caller's chain (admins with admin:connections see every subscription's metadata).
       x-kelso-stability: beta
@@ -3799,6 +3952,7 @@ paths:
     post:
       tags: [events]
       operationId: createSubscription
+      x-kelso-workspace: home
       x-kelso-scopes: [events:read]
       summary: Create a subscription owned by the caller's chain (scope events:read).
       description: |
@@ -3829,6 +3983,7 @@ paths:
     get:
       tags: [events]
       operationId: getSubscription
+      x-kelso-workspace: home
       x-kelso-scopes: [events:read, admin:connections]
       summary: One subscription's metadata.
       x-kelso-stability: beta
@@ -3845,6 +4000,7 @@ paths:
     patch:
       tags: [events]
       operationId: updateSubscription
+      x-kelso-workspace: home
       x-kelso-scopes: [events:read]
       summary: Change a subscription's system types or TTL.
       x-kelso-stability: beta
@@ -3866,6 +4022,7 @@ paths:
     delete:
       tags: [events]
       operationId: deleteSubscription
+      x-kelso-workspace: home
       x-kelso-scopes: [events:read, admin:connections]
       summary: Delete a subscription and destroy its key, so its queued events are gone at once.
       x-kelso-stability: beta
@@ -3879,6 +4036,7 @@ paths:
     get:
       tags: [events]
       operationId: listSubscriptionEvents
+      x-kelso-workspace: home
       x-kelso-scopes: [events:read]
       summary: Pull events, oldest unacked first, or after a cursor; wait long-polls until one arrives.
       description: |
@@ -3905,6 +4063,7 @@ paths:
     post:
       tags: [events]
       operationId: ackSubscription
+      x-kelso-workspace: home
       x-kelso-scopes: [events:read]
       summary: Acknowledge every event up to a cursor (cumulative); acked events are deleted.
       x-kelso-stability: beta
@@ -3923,6 +4082,7 @@ paths:
     get:
       tags: [events]
       operationId: streamSubscription
+      x-kelso-workspace: home
       x-kelso-scopes: [events:read]
       summary: The subscription's events as server-sent events, with the subscription cursor as each event's id.
       description: |
@@ -3948,6 +4108,7 @@ paths:
     get:
       tags: [events]
       operationId: listDeadLetters
+      x-kelso-workspace: home
       x-kelso-scopes: [events:read]
       summary: Events moved out of the queue after 50 deliveries (metadata only).
       x-kelso-stability: beta
@@ -3971,6 +4132,7 @@ paths:
     get:
       tags: [auth]
       operationId: getRecoveryKey
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: Whether the gateway has a recovery key, and its fingerprint (the owner).
       description: |
@@ -3988,6 +4150,7 @@ paths:
     put:
       tags: [auth]
       operationId: setRecoveryKey
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: Set the recovery key's public half, once (the owner, step-up).
       description: |
@@ -4017,6 +4180,7 @@ paths:
     get:
       tags: [apps]
       operationId: listApps
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:apps]
       summary: Registered apps (scope admin:apps).
       x-kelso-stability: beta
@@ -4034,6 +4198,7 @@ paths:
     post:
       tags: [apps]
       operationId: registerApp
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:apps]
       summary: Register an app as a confidential client acting for users (admin:apps, step-up).
       description: |
@@ -4065,6 +4230,7 @@ paths:
     get:
       tags: [apps]
       operationId: getApp
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:apps]
       summary: One registered app.
       x-kelso-stability: beta
@@ -4083,6 +4249,7 @@ paths:
     patch:
       tags: [apps]
       operationId: updateApp
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:apps]
       summary: Change a registration. A widening needs step-up (automated to interactive, a lower floor, more scopes).
       description: |
@@ -4114,6 +4281,7 @@ paths:
     delete:
       tags: [apps]
       operationId: disableApp
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:apps]
       summary: Disable an app; every family of it ends, its watches pause and its subscriptions are deleted with their keys.
       x-kelso-stability: beta
@@ -4127,6 +4295,7 @@ paths:
     get:
       tags: [apps]
       operationId: listMyApps
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Apps the caller has connected (consented to).
       description: >-
@@ -4145,6 +4314,7 @@ paths:
     delete:
       tags: [apps]
       operationId: revokeMyApp
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Revoke the caller's consent; every family of the app for the caller ends, its watches pause and its subscriptions are deleted.
       description: >-
@@ -4161,6 +4331,7 @@ paths:
     put:
       tags: [apps]
       operationId: addMyAppConnection
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Let an app the caller connected use one more connection.
       description: >-
@@ -4184,6 +4355,7 @@ paths:
     delete:
       tags: [apps]
       operationId: removeMyAppConnection
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Take one connection away from an app the caller connected.
       description: >-
@@ -4205,6 +4377,7 @@ paths:
     put:
       tags: [apps]
       operationId: addMyAppRule
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Let an app the caller connected use the connections of a connector the caller adds later.
       description: >-
@@ -4227,6 +4400,7 @@ paths:
     delete:
       tags: [apps]
       operationId: removeMyAppRule
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Remove a grant rule.
       description: >-
@@ -4247,6 +4421,7 @@ paths:
     get:
       tags: [apps]
       operationId: checkAppReturn
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Check a return_to URL for the add-account link.
       description: >-
@@ -4273,6 +4448,7 @@ paths:
     get:
       tags: [files]
       operationId: fetchFile
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: The bytes of a file handle a download op returned (deliver handle).
       description: |
@@ -4318,6 +4494,7 @@ paths:
     post:
       tags: [files]
       operationId: createStage
+      x-kelso-workspace: home
       x-kelso-scopes: [ops:write]
       summary: Stage a file for an upload op (docs/design/25-files.md, Uploads).
       description: |
@@ -4353,6 +4530,7 @@ paths:
     post:
       tags: [identity]
       operationId: beginUpstream
+      x-kelso-workspace: home
       summary: Start a sign-in at the workspace's upstream OpenID provider (sign-in, linking or a confirmation).
       description: |
         Returns the provider URL (response_mode=query, state naming the provider, nonce, PKCE S256). Sets the
@@ -4376,6 +4554,7 @@ paths:
     get:
       tags: [identity]
       operationId: upstreamCallback
+      x-kelso-workspace: credential
       summary: The upstream provider's redirect back (query responses only; a POST is refused).
       description: |
         Outside /v1 like /oauth/callback (ADR-0027 §2.4). Accepts the response only when the state, the binder
@@ -4402,6 +4581,7 @@ paths:
     post:
       tags: [identity]
       operationId: upstreamEvent
+      x-kelso-workspace: home
       summary: A provider's signed deprovisioning event (ADR-0027 §8).
       description: |
         Outside /v1 like the callback, and called by the provider, not a browser: no session, no Kelso-Client
@@ -4430,6 +4610,7 @@ paths:
     get:
       tags: [identity]
       operationId: listIdentities
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: The caller's links to the workspace's upstream provider.
       x-kelso-stability: beta
@@ -4445,6 +4626,7 @@ paths:
     delete:
       tags: [identity]
       operationId: unlinkIdentity
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Remove a link (step-up; refused for the last way in).
       x-kelso-stability: beta
@@ -4462,6 +4644,7 @@ paths:
     post:
       tags: [identity]
       operationId: leaveWorkspace
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Leave a workspace (fresh confirmation; last_owner when it would leave no owner).
       description: |
@@ -4482,6 +4665,7 @@ paths:
     get:
       tags: [identity]
       operationId: listIdentityProviders
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: The workspace's upstream OpenID providers (at most one for now).
       x-kelso-stability: beta
@@ -4496,6 +4680,7 @@ paths:
     post:
       tags: [identity]
       operationId: createIdentityProvider
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: Add the workspace's provider (step-up; a second one answers conflict).
       description: |
@@ -4537,6 +4722,7 @@ paths:
     get:
       tags: [identity]
       operationId: getIdentityProvider
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: One provider.
       x-kelso-stability: beta
@@ -4555,6 +4741,7 @@ paths:
     put:
       tags: [identity]
       operationId: updateIdentityProvider
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: Change a provider (step-up when it widens; accept_hosts accepts a changed host list).
       description: |
@@ -4597,6 +4784,7 @@ paths:
     delete:
       tags: [identity]
       operationId: deleteIdentityProvider
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: Remove a provider (step-up; refused while it is someone's last way in or the confirmation method).
       x-kelso-stability: beta
@@ -4614,6 +4802,7 @@ paths:
     get:
       tags: [identity]
       operationId: getConfirmationSettings
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: How the workspace confirms step-ups and approvals.
       x-kelso-stability: beta
@@ -4630,6 +4819,7 @@ paths:
     put:
       tags: [identity]
       operationId: putConfirmationSettings
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: Change the confirmation settings (held for a second owner or admin; 202 with the approval).
       description: If-Match, the ETag of GET, is checked when sent; settings that changed since are a conflict.
@@ -4664,6 +4854,7 @@ paths:
     get:
       tags: [team]
       operationId: getTeamSettings
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: The team settings (two-person rule).
       x-kelso-stability: beta
@@ -4678,6 +4869,7 @@ paths:
     put:
       tags: [team]
       operationId: putTeamSettings
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: >-
         Change one team setting per request (turning two_person off, or lengthening invite_ttl, is a widening: it
@@ -4711,6 +4903,7 @@ paths:
     post:
       tags: [identity]
       operationId: createConfirmation
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Create a confirmation challenge, by the workspace's method (passkey or upstream).
       description: |
@@ -4734,6 +4927,7 @@ paths:
     get:
       tags: [identity]
       operationId: getConfirmation
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Poll a confirmation challenge (the CLI hand-off and the web popup).
       x-kelso-stability: beta
@@ -4750,6 +4944,7 @@ paths:
     post:
       tags: [identity]
       operationId: confirmWithPasskey
+      x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Complete a passkey challenge, or the second half of a floor action, with a passkey assertion.
       x-kelso-stability: beta
@@ -4771,6 +4966,7 @@ paths:
     get:
       tags: [team]
       operationId: listUsers
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: The workspace's users.
       x-kelso-stability: beta
@@ -4788,6 +4984,7 @@ paths:
     post:
       tags: [team]
       operationId: createUser
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: Add a managed user without an account (27 The managed user), or answer invalid_input pointing at invites.
       x-kelso-stability: beta
@@ -4813,6 +5010,7 @@ paths:
     get:
       tags: [team]
       operationId: getUser
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: One user.
       x-kelso-stability: beta
@@ -4829,6 +5027,7 @@ paths:
     patch:
       tags: [team]
       operationId: updateUser
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: Change a user's display name or status (disable or enable; step-up).
       x-kelso-stability: beta
@@ -4859,6 +5058,7 @@ paths:
     delete:
       tags: [team]
       operationId: removeUser
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: Remove a member (the leave procedure; step-up; last_owner when it would leave no owner; held for an owner or admin while two_person holds).
       x-kelso-stability: beta
@@ -4881,6 +5081,7 @@ paths:
     put:
       tags: [team]
       operationId: grantUserRole
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: Give a user a role (step-up; a widening, held when two_person is on).
       x-kelso-stability: beta
@@ -4903,6 +5104,7 @@ paths:
     delete:
       tags: [team]
       operationId: revokeUserRole
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
       x-kelso-stability: beta
@@ -4926,6 +5128,7 @@ paths:
     get:
       tags: [team]
       operationId: listInvites
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: Open and recent invitations.
       x-kelso-stability: beta
@@ -4940,6 +5143,7 @@ paths:
     post:
       tags: [team]
       operationId: createInvite
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: Invite someone with a role (step-up); the token is shown once.
       x-kelso-stability: beta
@@ -4966,6 +5170,7 @@ paths:
     delete:
       tags: [team]
       operationId: revokeInvite
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: Revoke an open invitation (invite.revoked).
       x-kelso-stability: beta
@@ -4979,6 +5184,7 @@ paths:
     post:
       tags: [team]
       operationId: lookupInvite
+      x-kelso-workspace: credential
       summary: What an invite token offers (workspace name and role), before accepting it.
       description: |
         The token travels in the body; the web page carries it in the URL fragment (/invite#kelso_inv_…), so it never
@@ -5000,6 +5206,7 @@ paths:
     post:
       tags: [team]
       operationId: acceptInvite
+      x-kelso-workspace: credential
       security: []
       summary: Accept an invitation with an existing account, confirmed by one of its passkeys; starts a web session.
       description: |
@@ -5027,6 +5234,7 @@ paths:
     post:
       tags: [team]
       operationId: inviteRegisterOptions
+      x-kelso-workspace: credential
       security: []
       summary: Start creating an account by invite with its first passkey.
       description: |
@@ -5049,6 +5257,7 @@ paths:
     post:
       tags: [team]
       operationId: inviteRegister
+      x-kelso-workspace: credential
       security: []
       summary: Finish creating an account by invite; registers its passkey and starts a web session.
       description: |
@@ -5073,6 +5282,7 @@ paths:
     get:
       tags: [team]
       operationId: getConnectionMembers
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: Who may use a shared connection (everyone when unset); a personal connection's is its owner.
       x-kelso-stability: beta
@@ -5089,6 +5299,7 @@ paths:
     put:
       tags: [team]
       operationId: putConnectionMembers
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: Set who may use a shared connection (step-up when it widens; personal_connection for a personal one).
       x-kelso-stability: beta
@@ -5115,6 +5326,7 @@ paths:
     get:
       tags: [team]
       operationId: getPersonalPolicy
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: The owner's own policy entry for a personal connection (owner only).
       x-kelso-stability: beta
@@ -5131,6 +5343,7 @@ paths:
     put:
       tags: [team]
       operationId: putPersonalPolicy
+      x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: Set the owner's entry for a personal connection (owner only; step-up when it widens).
       x-kelso-stability: beta

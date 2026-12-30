@@ -33,6 +33,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/reqbody"
+	"viakelso.com/kelso/gateway/internal/routes"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
@@ -103,9 +104,12 @@ func newWorldBodies(t *testing.T, limits reqbody.Limits, opts ...func(*tunnelhub
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := http.NewServeMux()
-	path, h := w.hub.Handler()
-	mux.Handle(path, h)
+	set := routes.New()
+	w.hub.Mount(set)
+	mux, err := set.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
 	w.srv = httptest.NewUnstartedServer(bodies.Handler(mux))
 	w.srv.EnableHTTP2 = true
 	pool := x509.NewCertPool()
