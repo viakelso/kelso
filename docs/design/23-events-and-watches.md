@@ -547,7 +547,12 @@ the event in the subscriber's queue while the source is healthy.
   turns at being late, and a state that ended with the first poll on time would change every minute. A poll that can't
   start for another reason (another poll holds the connection or the limit on parallel polls, batches wait for their
   acks), or doesn't end, makes the source `source.degraded` with reason `poll_late` when the cap passes, not when the
-  poll runs at last; the same three polls end it. The wait counts from the start of the session at the earliest: no poll
+  poll runs at last; the same three polls end it. Until then the source is polled at its `min_s`, so that a source with a
+  loose cap isn't degraded for three of its longest intervals after one late poll; such an early poll runs only when the
+  poll budget is full, so it leaves every other source its part of the budget, and never before the time a service asked
+  for. A source that is late again within ten of its caps after it was `ok` recovers at its own interval, so one that is
+  held up again and again doesn't change its state every few minutes. A source with reason `poll_budget` keeps its
+  interval: more polls would only make it later. The wait counts from the start of the session at the earliest: no poll
   runs without one, and a broker that was off is offline, not slow. The broker keeps a source's state and its count of
   polls on time with the source, so after a restart it announces what it last knew, not `ok`. Owners see the sharing: a watch and its connection's health report carry
   `budget_shared_connections` (how many connections share the budget), and sources slowed by a shared budget raise

@@ -1126,6 +1126,248 @@ func TestSlowPollDoesNotDelayTheNext(t *testing.T) {
 	}
 }
 
+// holdUp makes the sources ids miss their caps behind a held poll of a new source on channel of connection B, which is
+// gone afterwards. answer, when set, runs just before their late polls get their answers.
+func holdUp(t *testing.T, h *harness, ids map[string]string, channel string, answer func()) {
+	t.Helper()
+	hold := make(chan struct{})
+	h.svc.mu.Lock()
+	h.svc.hold = hold
+	h.svc.mu.Unlock()
+	blocker := sourceOfB(h.messageSource(h.conB, channel))
+	if o := h.apply(blocker); o.GetStatus() != brokerlocal.OutcomeApplied {
+		t.Fatalf("source %s %s", o.GetStatus(), o.GetCode())
+	}
+	for deadline := time.Now().Add(20 * time.Second); len(pathReqs(h, "/api/channels/"+channel+"/messages")) == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the blocking poll didn't reach the service")
+		}
+	}
+	h.svc.mu.Lock()
+	h.svc.hold = nil // only the answer already waiting is held
+	h.svc.mu.Unlock()
+	h.clk.Advance(5 * time.Minute)
+	blocker.Exp = 0 // removed, so that only the sources draw on polls from here on
+	if o := h.apply(blocker); o.GetStatus() != brokerlocal.OutcomeApplied {
+		t.Fatalf("removal %s %s", o.GetStatus(), o.GetCode())
+	}
+	if answer != nil {
+		answer()
+	}
+	close(hold)
+	h.settle()
+	for path, id := range ids {
+		if st, _ := h.sch.Status(id); st.State != watch.StateDegraded || st.Reason != watch.ReasonPollLate {
+			t.Fatalf("%s is %s (%s) after its cap passed", path, st.State, st.Reason)
+		}
+	}
+}
+
+// lateSources makes a source with a loose cap for each project miss it: a held poll of connection B takes the only
+// place for polls until their caps have passed. The sources are connection A's, with shared by turns A's and B's, which
+// then share one budget. It returns their ids by the path they poll; all are degraded, with their next polls to come.
+// The harness needs maxPolls 1.
+func lateSources(t *testing.T, h *harness, shared bool, projects ...string) map[string]string {
+	t.Helper()
+	if shared {
+		h.sch.ShareBudget(h.conA, "sample\x00A0APP")
+		h.sch.ShareBudget(h.conB, "sample\x00A0APP")
+	}
+	ids := map[string]string{}
+	for i, p := range projects {
+		r := h.issueSource(h.conA, usrA, p, 240)
+		if shared && i%2 == 1 {
+			r = h.issueSource(h.conB, usrB, p, 240)
+		}
+		r.Cadence.MaxS = 234
+		expectApplied(t, h.source(r))
+		ids["/api/projects/"+p+"/issues"] = r.ID
+	}
+	h.advance(20*time.Minute, time.Second) // idle: polled at the longest interval
+	holdUp(t, h, ids, "c1", nil)
+	return ids
+}
+
+// A source with a loose cap that missed it is polled at its shortest interval until it is ok again, and then at its own.
+func TestLateSourceCatchesUp(t *testing.T) {
+	h := newHarness(t, func(h *harness) { h.maxPolls = 1 })
+	ids := lateSources(t, h, false, "p1", "p2")
+	polls := func() map[string]int {
+		n := map[string]int{}
+		for path := range ids {
+			n[path] = len(pathReqs(h, path))
+		}
+		return n
+	}
+	before := polls()
+	h.advance(2*time.Minute, time.Second) // three polls at min_s 30 with their jitter
+	caught := polls()
+	h.advance(10*time.Minute, time.Second)
+	after := polls()
+	for path, id := range ids {
+		if n := caught[path] - before[path]; n != 3 {
+			t.Errorf("%s: %d polls to catch up, want 3", path, n)
+		}
+		reqs := pathReqs(h, path)[before[path]-1 : caught[path]] // from the late poll on
+		for i := 1; i < len(reqs); i++ {
+			if gap := reqs[i].At.Sub(reqs[i-1].At); gap < 30*time.Second {
+				t.Errorf("%s: early poll %d came %v after the last, below min_s 30", path, i, gap)
+			}
+		}
+		if n := after[path] - caught[path]; n > 4 {
+			t.Errorf("%s: %d polls in the ten minutes after, want its own interval again", path, n)
+		}
+		if st, _ := h.sch.Status(id); st.State != watch.StateOK {
+			t.Errorf("%s is %s (%s)", path, st.State, st.Reason)
+		}
+	}
+}
+
+// A wait the service asked for holds for a source that catches up, also one shorter than the source's own interval.
+func TestCatchingUpKeepsTheServicesWait(t *testing.T) {
+	const wait = 100 * time.Second // between min_s 30 and the longest interval 234
+	for name, header := range map[string]func(now time.Time) http.Header{
+		"X-Poll-Interval": func(time.Time) http.Header { return http.Header{"X-Poll-Interval": {"100"}} },
+		"Retry-After":     func(time.Time) http.Header { return http.Header{"Retry-After": {"100"}} },
+		"used-up rate limit": func(now time.Time) http.Header {
+			return http.Header{"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {fmt.Sprint(now.Add(wait).Unix())}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, func(h *harness) { h.maxPolls = 1 })
+			const path = "/api/projects/p1/issues"
+			ids := map[string]string{path: lateSources(t, h, false, "p1")[path]}
+			h.advance(time.Hour, time.Second) // ok for long: the next late poll is a new one
+			holdUp(t, h, ids, "c2", func() {
+				h.svc.mu.Lock()
+				defer h.svc.mu.Unlock()
+				h.svc.header = header(h.clk.Now())
+			})
+			n := len(pathReqs(h, path))
+			h.advance(wait+5*time.Second, time.Second)
+			reqs := pathReqs(h, path)
+			if len(reqs) != n+1 {
+				t.Fatalf("%d polls in the %v after the late one, want one", len(reqs)-n, wait+5*time.Second)
+			}
+			if gap := reqs[n].At.Sub(reqs[n-1].At); gap < wait {
+				t.Errorf("polled %v after an answer that asked for %v", gap, wait)
+			}
+		})
+	}
+}
+
+// A source that is late again soon after it was ok recovers at its own interval; one that was ok for long catches up.
+func TestSourceHeldUpAgainKeepsItsInterval(t *testing.T) {
+	h := newHarness(t, func(h *harness) { h.maxPolls = 1 })
+	const path = "/api/projects/p1/issues"
+	ids := lateSources(t, h, false, "p1")
+	polls := func(d time.Duration) int {
+		n := len(pathReqs(h, path))
+		h.advance(d, time.Second)
+		return len(pathReqs(h, path)) - n
+	}
+	if n := polls(2 * time.Minute); n != 3 {
+		t.Fatalf("%d polls after the first late one, want 3", n)
+	}
+	holdUp(t, h, ids, "c2", nil)
+	if n := polls(2 * time.Minute); n != 0 {
+		t.Errorf("%d polls in the two minutes after a second late one, want none", n)
+	}
+	h.advance(time.Hour, time.Second)
+	if st, _ := h.sch.Status(ids[path]); st.State != watch.StateOK {
+		t.Fatalf("%s (%s) an hour later", st.State, st.Reason)
+	}
+	holdUp(t, h, ids, "c3", nil)
+	if n := polls(2 * time.Minute); n != 3 {
+		t.Errorf("%d polls after a late one an hour later, want 3", n)
+	}
+}
+
+// The polls that catch up run on spare budget: the other source of the connection, due right after one of them, is
+// polled at once.
+func TestCatchingUpLeavesTheOthersTheirBudget(t *testing.T) {
+	h := newHarness(t, func(h *harness) {
+		h.maxPolls = 1
+		var err error
+		if h.ms, err = state.NewManifests([]state.ManifestSource{{JSON: manifestJSON(h.t, func(m map[string]any) {
+			m["rate_groups"].(map[string]any)["rest"].(map[string]any)["rps"] = 0.04 // polls: one request in 50 s
+		})}}); err != nil {
+			h.t.Fatal(err)
+		}
+	})
+	ids := lateSources(t, h, false, "p1", "p2")
+	n := len(h.svc.requests())
+	for range 4 * 60 {
+		h.advance(time.Second, time.Second)
+		if len(h.svc.requests()) > n {
+			break
+		}
+	}
+	reqs := h.svc.requests()
+	if len(reqs) != n+1 {
+		t.Fatalf("%d early polls at once, want one", len(reqs)-n)
+	}
+	for path, id := range ids {
+		if path == reqs[n].Path {
+			continue
+		}
+		h.sch.PollNow([]string{id})
+		h.settle()
+		if got := h.svc.requests(); len(got) != n+2 || got[n+1].Path != path {
+			t.Fatalf("%s waits for the budget after an early poll of the other source", path)
+		}
+	}
+}
+
+// Many sources that miss their caps at once share one budget with little to spare: none is polled within min_s of its
+// last poll, none waits for the budget while they catch up, and the requests stay within the poll share.
+func TestManyLateSourcesStayWithinTheBudget(t *testing.T) {
+	const rate, sources = 0.05, 10 // requests a second for polls; at their caps the sources need 0.043
+	h := newHarness(t, func(h *harness) {
+		h.maxPolls = 1
+		var err error
+		if h.ms, err = state.NewManifests([]state.ManifestSource{{JSON: manifestJSON(h.t, func(m map[string]any) {
+			g := m["rate_groups"].(map[string]any)["rest"].(map[string]any)
+			g["rps"], g["poll_share"], g["burst"] = 2*rate, 0.5, 2*sources
+		})}}); err != nil {
+			h.t.Fatal(err)
+		}
+	})
+	var projects []string
+	for i := range sources {
+		projects = append(projects, fmt.Sprintf("m%d", i))
+	}
+	ids := lateSources(t, h, true, projects...)
+	n := len(h.svc.requests())
+	for range 20 * 60 {
+		h.advance(time.Second, time.Second)
+		for path, id := range ids {
+			if st, _ := h.sch.Status(id); st.State != watch.StateOK && st.Reason != watch.ReasonPollLate {
+				t.Fatalf("%s is %s (%s) while the sources catch up", path, st.State, st.Reason)
+			}
+		}
+	}
+	for path, id := range ids {
+		if st, _ := h.sch.Status(id); st.State != watch.StateOK {
+			t.Errorf("%s is still %s (%s)", path, st.State, st.Reason)
+		}
+		reqs := pathReqs(h, path)
+		for i := 1; i < len(reqs); i++ {
+			if gap := reqs[i].At.Sub(reqs[i-1].At); gap < 30*time.Second {
+				t.Errorf("%s: two polls %v apart, below min_s 30", path, gap)
+			}
+		}
+	}
+	reqs := h.svc.requests()[n:]
+	for i := range reqs {
+		for j := i; j < len(reqs); j++ {
+			if most := sources + rate*reqs[j].At.Sub(reqs[i].At).Seconds(); float64(j-i+1) > most+1e-6 {
+				t.Fatalf("%d polls in %v, the budget allows %.1f", j-i+1, reqs[j].At.Sub(reqs[i].At), most)
+			}
+		}
+	}
+}
+
 // A new source whose first poll can't start is late once its cap has passed since it was added.
 func TestBlockedFirstPollIsLate(t *testing.T) {
 	h := newHarness(t, func(h *harness) { h.maxPolls = 1 })

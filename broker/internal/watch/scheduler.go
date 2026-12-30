@@ -76,6 +76,11 @@ const ReasonPollLate = "poll_late"
 // first poll on time would turn it with every poll.
 const onTimePolls = 3
 
+// relapseCaps is how many of its caps a source that was late must stay ok for the next late poll to count as a new
+// one. One that is late again sooner recovers at its own interval (catchUp): catching up each time, a source that is
+// held up again and again would change between ok and degraded every few minutes.
+const relapseCaps = 10
+
 // Config configures a PollScheduler.
 type Config struct {
 	State    *state.State // with Sources as its SourceStore
@@ -171,8 +176,11 @@ type source struct {
 	fgroup string
 	first  bool
 
-	interval  time.Duration
-	due       time.Time
+	interval time.Duration
+	due      time.Time
+	// regular is when the next poll is due at the source's own interval, while catchUp has set due before it; zero
+	// otherwise. A poll before it runs only on budget no other source needs (spare).
+	regular   time.Time
 	lastStart time.Time
 	// from is when the wait for the next poll began, which missesCap measures: the last poll's start, or since then the
 	// source's creation, the session's start (no poll runs without one) or the end of the stream that delivered.
@@ -180,8 +188,12 @@ type source struct {
 	durs     []time.Duration // recent poll durations, newest last
 	failures int
 	onTime   int // polls in a row that started within the cap (missesCap)
-	streamUp bool
-	asked    bool // the service's own poll interval set due (pollInterval)
+	// recovered is when the source was last ok again after late polls; relapsed says it was late again soon after
+	// (relapseCaps).
+	recovered time.Time
+	relapsed  bool
+	streamUp  bool
+	asked     bool // the service's own poll interval set due (pollInterval)
 	// streamState and streamReason are what the stream host reports for the source's stream (StreamStatus): while
 	// set, they stand in for an "ok" of the polls (a stream that can't run is visible even while polls work).
 	streamState, streamReason string
@@ -384,6 +396,13 @@ func (s *PollScheduler) dispatch(ctx context.Context) time.Time {
 			}
 			continue
 		}
+		if now.Before(src.regular) {
+			if wait := s.spare(src, now); wait > 0 {
+				src.due = minTime(src.regular, now.Add(wait))
+				later(src.due)
+				continue
+			}
+		}
 		ok, wait := s.reserve(src, now)
 		if !ok {
 			at := now.Add(wait)
@@ -403,7 +422,7 @@ func (s *PollScheduler) dispatch(ctx context.Context) time.Time {
 			src.onTime++
 		}
 		src.lastStart, src.from = now, now
-		src.again = false
+		src.again, src.regular = false, time.Time{}
 		s.polls.Add(1)
 		go s.poll(ctx, src)
 	}
@@ -418,6 +437,19 @@ func (s *PollScheduler) hosted(src *source) bool {
 	}
 	m, spec, ok := specOf(s.c.State.Manifests(), conn, src.rec.Kind)
 	return ok && Hosted(m.Manifest, spec)
+}
+
+// spare returns how long until src's poll budget is full, 0 when it is: it then holds one poll of each source that
+// draws on it (burstOf), so a poll of src leaves every other one its own. Callers hold s.mu.
+func (s *PollScheduler) spare(src *source, now time.Time) time.Duration {
+	b, _, _, _ := s.bucketOf(src, now)
+	if b == nil || b.tokens >= b.burst {
+		return 0
+	}
+	if b.rate <= 0 {
+		return time.Hour
+	}
+	return time.Duration(math.Ceil((b.burst-b.tokens)/b.rate*1e3)) * time.Millisecond
 }
 
 // reserve takes a poll's expected requests from its connection's poll budget and from its rate group (Groups),
@@ -467,7 +499,7 @@ func (s *PollScheduler) reserveFirst(src *source, m *manifest.Manifest, now time
 		s.budgets[src.fkey] = b
 	}
 	b.refill(now, pollRate(*m, src.fgroup, conn.Ceiling.Rate), s.burstOf(src.fkey))
-	if b.tokens < 1 {
+	if b.tokens < 1 || now.Before(src.regular) && b.tokens < b.burst { // as spare: an early poll takes no other's
 		return false
 	}
 	if s.c.Groups != nil {
@@ -954,12 +986,16 @@ func missesCap(src *source, at time.Time) bool {
 // (false): the stream delivers meanwhile. Nor is the interval the service asked for lateness, only what comes on top.
 func deadline(src *source) (time.Time, bool) {
 	end := src.from.Add(time.Duration(src.rec.CapS)*time.Second - recentDuration(src))
-	if src.due.After(end) {
+	due := src.due
+	if src.regular.After(due) {
+		due = src.regular // brought forward (catchUp): waiting until then is no lateness
+	}
+	if due.After(end) {
 		if src.streamUp {
 			return time.Time{}, false
 		}
 		if src.asked {
-			end = src.due.Add(latency.Margin)
+			end = due.Add(latency.Margin)
 		}
 	}
 	return end, true
@@ -972,6 +1008,7 @@ func deadline(src *source) (time.Time, bool) {
 func (s *PollScheduler) late(src *source, now time.Time) {
 	src.onTime = 0
 	if src.polls.State == StateOK {
+		src.relapsed = !src.recovered.IsZero() && now.Before(src.recovered.Add(relapseCaps*time.Duration(src.rec.CapS)*time.Second))
 		s.setState(src, StateDegraded, ReasonPollLate, now.Sub(src.from)+latency.Margin)
 	}
 }
@@ -985,8 +1022,11 @@ func slowed(p PollState) bool {
 // pollsOK records that nothing in a source's last poll keeps it past its cap. A source degraded for late polls
 // stays so until onTimePolls polls in a row were on time. Callers hold s.mu.
 func (s *PollScheduler) pollsOK(src *source) {
-	if slowed(src.polls) && src.onTime < onTimePolls {
-		return
+	if slowed(src.polls) {
+		if src.onTime < onTimePolls {
+			return
+		}
+		src.recovered = s.c.Clock.Now()
 	}
 	s.setState(src, StateOK, "", 0)
 }
@@ -1038,6 +1078,24 @@ func (s *PollScheduler) schedule(src *source, o outcome, changed bool, now time.
 		s.setState(src, StateDegraded, why, next+src.durs[len(src.durs)-1]+latency.Margin)
 	} else {
 		s.pollsOK(src)
+	}
+	if !hinted {
+		s.catchUp(src, o, minI, hint, now)
+	}
+}
+
+// catchUp brings the next poll of a source that is degraded for a late poll forward to its shortest interval, so that
+// it doesn't wait onTimePolls of its longest one to be ok again, but never before the wait the service asked for
+// (hint), which is often shorter than the source's own interval. Not when the budget is what delays it (more polls
+// would delay it further), nor when it was ok only briefly (relapsed) or even that poll would be late. Callers hold
+// s.mu.
+func (s *PollScheduler) catchUp(src *source, o outcome, minI, hint time.Duration, now time.Time) {
+	if src.polls.State != StateDegraded || src.polls.Reason != ReasonPollLate || src.relapsed {
+		return
+	}
+	early := now.Add(max(max(s.jitter(minI), minI)-o.dur, hint, time.Second)) // min_s counts from the start of this poll
+	if early.Before(src.due) && !missesCap(src, early) {
+		src.due, src.regular = early, src.due
 	}
 }
 
@@ -1259,7 +1317,7 @@ func (s *PollScheduler) Sources(changed []brokerlocal.SourceRecord) {
 			}
 		case ok:
 			if r.Exp > src.rec.Exp && src.state == StateLapsed {
-				src.state, src.reason, src.due = StateOK, "", now
+				src.state, src.reason, src.due, src.regular = StateOK, "", now, time.Time{}
 			}
 			if r.CapS > src.rec.CapS {
 				src.onTime = max(src.onTime, onTimePolls-1) // a looser cap: the next poll shows whether it is met
@@ -1289,7 +1347,11 @@ func (s *PollScheduler) StreamState(id string, up bool) {
 		if !up {
 			// The stream went down: poll at the cap from now on, starting no later than one cap interval away.
 			src.from = s.c.Clock.Now()
-			src.due = minTime(src.due, src.from.Add(maxInterval(src)))
+			end := src.from.Add(maxInterval(src))
+			src.due = minTime(src.due, end)
+			if !src.regular.IsZero() {
+				src.regular = minTime(src.regular, end)
+			}
 		}
 	}
 	s.mu.Unlock()
