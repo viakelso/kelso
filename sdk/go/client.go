@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -74,6 +75,13 @@ type Client struct {
 	mu     sync.Mutex
 	nonces map[string]string // by endpoint class: "as" (token endpoint) or a resource
 	cache  map[string]AccessToken
+
+	lockWait time.Duration // for upkeep
+	// Upkeep of the login (KeepLogin): whether it is on, whom to tell, the running one, and the last start noted here.
+	keep    bool
+	lost    func(error)
+	keeping chan struct{}
+	noted   LoginRenewal
 }
 
 // New returns a client. It doesn't contact the gateway.
@@ -104,6 +112,7 @@ func New(cfg Config) (*Client, error) {
 		now:      cfg.Now,
 		ua:       cfg.UserAgent,
 		name:     name,
+		lockWait: 5 * time.Second,
 		nonces:   map[string]string{},
 		cache:    map[string]AccessToken{},
 	}
@@ -479,6 +488,7 @@ func (c *Client) accessToken(ctx context.Context, resource string, force bool) (
 	}
 	var out AccessToken
 	exchange := false // the login's family doesn't serve resource: exchange for a family that does
+	exchanged, givenUp := false, false
 	err := c.store.Update(ctx, func(t *Tokens) (*Tokens, error) {
 		if t == nil {
 			return nil, ErrSignedOut
@@ -507,11 +517,23 @@ func (c *Client) accessToken(ctx context.Context, resource string, force bool) (
 				nt.Exchanged[resource] = tr.Refresh
 			}
 			nt.setAccess(resource, tr.Access)
-			out = tr.Access
+			out, exchanged = tr.Access, true
 			return nt, nil
 		}
 		if t.Refresh == "" {
 			return nil, ErrSignedOut
+		}
+		// A renewal for a request isn't noted as upkeep's is (keepLogin): after a lost answer the next request sends the same
+		// token again. That often helps, because the first try may never have arrived, and the alternative is a new sign-in.
+		// But if it did arrive, a late retry is reuse, which ends the exchanged tokens and the login's agents too. So a token
+		// that upkeep gave up is not sent for a request either.
+		if _, over := c.renewalNoted(t); over {
+			if t.LoginRenewal.GivenUp {
+				return nil, ErrLoginLost
+			}
+			nt := t.clone()
+			nt.LoginRenewal.GivenUp, givenUp = true, true
+			return nt, nil
 		}
 		tr, err := c.refresh(ctx, t.Refresh, resource)
 		if err != nil {
@@ -526,6 +548,7 @@ func (c *Client) accessToken(ctx context.Context, resource string, force bool) (
 			return nil, err
 		}
 		nt := t.clone()
+		nt.LoginRenewal = nil
 		if tr.Refresh != "" {
 			nt.Refresh = tr.Refresh
 		}
@@ -536,6 +559,9 @@ func (c *Client) accessToken(ctx context.Context, resource string, force bool) (
 		out = tr.Access
 		return nt, nil
 	})
+	if err == nil && givenUp { // stored now; the next look refuses
+		return c.accessToken(ctx, resource, force)
+	}
 	if err == nil && exchange {
 		out, err = c.exchangeResource(ctx, resource)
 	}
@@ -545,7 +571,176 @@ func (c *Client) accessToken(ctx context.Context, resource string, force bool) (
 	c.mu.Lock()
 	c.cache[resource] = out
 	c.mu.Unlock()
+	if exchanged {
+		c.startUpkeep(ctx)
+	}
 	return out, nil
+}
+
+// loginRenewal is how old the login's own refresh token may get while only exchanged ones are renewed. It runs out after
+// 30 days without use.
+const loginRenewal = 7 * 24 * time.Hour
+
+// KeepLogin makes c renew the login's own refresh token too, once a week, beside a renewal of an exchanged token. A
+// long-lived client that uses one exchanged resource only, such as `kelso mcp`, would otherwise lose the login's other
+// scopes after 30 days. It runs in the background, one at a time, and delays no request. A program that ends right away
+// should leave it off: ending in the middle of a renewal can cost the login.
+//
+// lost, when set, is called with ErrLoginLost, from another goroutine and at most once per login, however many processes
+// share its token store: the login's own refresh token couldn't be renewed. Exchanged tokens go on, and the user signs in
+// again for the rest.
+//
+// stop ends the upkeep and waits for a renewal that is running, 20 seconds at most. Call it before the program ends.
+func (c *Client) KeepLogin(lost func(error)) (stop func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.keep, c.lost = true, lost
+	return func() {
+		c.mu.Lock()
+		c.keep = false
+		running := c.keeping
+		c.mu.Unlock()
+		if running != nil {
+			<-running
+		}
+	}
+}
+
+// startUpkeep runs keepLogin in the background, unless it is off or running.
+func (c *Client) startUpkeep(ctx context.Context) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.keep || c.keeping != nil {
+		return
+	}
+	done := make(chan struct{})
+	c.keeping = done
+	lost := c.lost
+	go func() {
+		defer func() {
+			c.mu.Lock()
+			c.keeping = nil
+			c.mu.Unlock()
+			close(done)
+		}()
+		c.keepLogin(context.WithoutCancel(ctx), lost)
+	}()
+}
+
+// keepLogin is the upkeep of KeepLogin. It must not cost a login that works. A renewal whose answer is lost may have used
+// the token up, and using it again later is reuse, which ends the exchanged families and the login's agents too. So the
+// start is in the store before anything is sent (LoginRenewal), and after a lost answer that token is given up for good.
+func (c *Client) keepLogin(ctx context.Context, tell func(error)) {
+	noteCtx, cancel := context.WithTimeout(ctx, c.lockWait) // for the first look and the note together
+	defer cancel()
+	if t, err := c.store.Load(noteCtx); err != nil || !t.loginDue(c.now()) {
+		return
+	}
+	var start LoginRenewal
+	send, lost := false, false
+	err := c.store.Update(noteCtx, func(t *Tokens) (*Tokens, error) {
+		if !t.loginDue(c.now()) { // another process renewed it, or signed out
+			return t, nil
+		}
+		nt := t.clone()
+		switch noted, over := c.renewalNoted(t); {
+		case !noted:
+			send = true
+			start = LoginRenewal{Token: tokenHash(t.Refresh), Started: c.now()}
+			nt.LoginRenewal = &start
+		case over:
+			nt.LoginRenewal.GivenUp = true
+			if !t.LoginRenewal.Told && tell != nil {
+				lost = true
+				nt.LoginRenewal.Told = true
+			}
+		}
+		return nt, nil
+	})
+	if err != nil {
+		return
+	}
+	if lost {
+		tell(ErrLoginLost)
+	}
+	if send {
+		c.mu.Lock()
+		c.noted = start
+		c.mu.Unlock()
+		sendCtx, cancel := context.WithTimeout(ctx, 2*c.lockWait)
+		defer cancel()
+		// An error leaves the note of the start: also when the new tokens couldn't be saved.
+		_ = c.store.Update(sendCtx, c.sendLoginRenewal(ctx, start))
+	}
+}
+
+// sendLoginRenewal sends the renewal that start notes, unless waiting for the store took too long. Only who noted it sends
+// it. It holds the store's lock meanwhile, so that a sign-out comes before it or sees its result.
+func (c *Client) sendLoginRenewal(ctx context.Context, start LoginRenewal) func(*Tokens) (*Tokens, error) {
+	return func(t *Tokens) (*Tokens, error) {
+		if !t.loginDue(c.now()) {
+			return t, nil
+		}
+		if noted, over := c.renewalNoted(t); !noted || over || !t.LoginRenewal.Started.Equal(start.Started) {
+			return t, nil
+		}
+		// Once: a gateway that restarted, or another instance of it, doesn't know the answer it lost and takes even an
+		// immediate repeat for reuse. A request that needs the login may still repeat it (accessToken).
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		tr, err := c.refresh(ctx, t.Refresh, ResourceAPI)
+		nt := t.clone()
+		var oe *OAuthError
+		switch {
+		case err == nil:
+			if tr.Refresh != "" {
+				nt.Refresh = tr.Refresh
+			}
+			nt.setAccess(ResourceAPI, tr.Access)
+			if tr.Session != "" {
+				nt.Session = tr.Session
+			}
+			nt.LoginRenewal = nil
+		case outcomeUnknown(err): // the token may be used up: the note stays
+		case errors.As(err, &oe) && oe.Code == "invalid_grant":
+			nt.LoginRenewal.GivenUp = true
+		default:
+			nt.LoginRenewal = nil // nothing was decided or sent
+		}
+		return nt, nil
+	}
+}
+
+// renewalNoted reports whether upkeep noted a renewal of t's current refresh token that has no answer, and whether it is
+// over: that token isn't sent anymore. Who finds it over stores that (GivenUp), so that a clock set back later doesn't
+// open it again. What remains is a clock set back together with a restart before anybody found it over: then the time on
+// the note is all there is.
+func (c *Client) renewalNoted(t *Tokens) (noted, over bool) {
+	n := t.LoginRenewal
+	if n == nil || n.Token != tokenHash(t.Refresh) {
+		return false, false
+	}
+	now := c.now()
+	c.mu.Lock()
+	own := c.noted // its time has this process's monotonic clock, which a store may drop
+	c.mu.Unlock()
+	return true, n.GivenUp || now.Before(n.Started) || now.Sub(n.Started) >= repeatWindow ||
+		own.Token == n.Token && now.Sub(own.Started) >= repeatWindow
+}
+
+// outcomeUnknown reports whether a token request that failed may have been carried out.
+func outcomeUnknown(err error) bool {
+	var oe *OAuthError
+	var op *net.OpError
+	switch {
+	case err == nil:
+		return false
+	case errors.As(err, &oe):
+		return oe.Status >= 500
+	case errors.As(err, &op) && op.Op == "dial": // no connection, so nothing was sent
+		return false
+	}
+	return true
 }
 
 // refresh redeems a refresh token for an access token for resource.

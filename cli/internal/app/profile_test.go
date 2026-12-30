@@ -3,6 +3,8 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -360,6 +362,55 @@ func TestReauthRequired(t *testing.T) {
 	if !slices.Contains(errNext(t, r), "kelso login --profile default") {
 		t.Fatal(r.err)
 	}
+}
+
+// A sign-in whose renewal by `kelso mcp` got no answer: that server goes on and says so once, and every other command asks
+// for a new sign-in, without sending the old refresh token.
+func TestLoginRenewalWithoutAnAnswer(t *testing.T) {
+	p := newProfiles(t)
+	p.g.MCP = officialServer(true)
+	p.ok(p.term("", "login", "--gateway", p.g.URL()))
+	hello := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},` +
+		`"clientInfo":{"name":"agent","version":"1"}}}` + "\n"
+	st := config.Store{Dir: p.dir("default")}
+	if err := st.Tokens().Update(t.Context(), func(tok *kelso.Tokens) (*kelso.Tokens, error) {
+		// The fake gateway renews one family for every resource, so its token plays the exchanged one.
+		tok.Exchanged = map[string]string{kelso.ResourceMCP: tok.Refresh}
+		tok.Refresh = "maybe-spent"
+		api := tok.Access[kelso.ResourceAPI]
+		api.Expiry = time.Now().Add(-8 * 24 * time.Hour)
+		tok.Access[kelso.ResourceAPI] = api
+		h := sha256.Sum256([]byte(tok.Refresh))
+		tok.LoginRenewal = &kelso.LoginRenewal{Token: hex.EncodeToString(h[:]), Started: time.Now().Add(-time.Hour)}
+		return tok, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tokenRequests := func() (n int) {
+		for _, r := range p.g.Requests() {
+			if r.Path == "/oauth2/token" {
+				n++
+			}
+		}
+		return n
+	}
+	const notice = "sign in again with `kelso login`"
+	if r := p.ok(p.runIn(hello, "mcp")); !strings.Contains(r.out, "fake-gateway") || strings.Count(r.err, notice) != 1 {
+		t.Fatalf("out %s\nerr %s", r.out, r.err)
+	}
+	if r := p.ok(p.runIn(hello, "mcp")); !strings.Contains(r.out, "fake-gateway") || strings.Contains(r.err, notice) {
+		t.Fatalf("a second time: out %s\nerr %s", r.out, r.err)
+	}
+	sent := tokenRequests()
+	r := p.fails(p.run("whoami"), "reauth_required", 4)
+	if !slices.Contains(errNext(t, r), "kelso login --profile default") {
+		t.Fatal(r.err)
+	}
+	if n := tokenRequests(); n != sent {
+		t.Fatalf("%d token requests, want none", n-sent)
+	}
+	p.ok(p.term("", "login", "--gateway", p.g.URL()))
+	p.ok(p.run("whoami"))
 }
 
 const childConfig = `

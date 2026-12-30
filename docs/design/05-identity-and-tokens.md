@@ -458,8 +458,15 @@ without a renewal are over, so who uses only one resource stays signed in. Every
 at each use: revocation, its ceiling, its scopes and limits, its user and its app. An agent's family doesn't stand for the
 login that started it. Nothing is written to the login, and its own refresh token still runs out 30 days after its last
 use. What only that one could reach is lost then, because an exchange never gives more than its subject has. So a client
-renews the login's own token too ([13](13-public-api-and-integrations.md#when-an-apps-access-ends)). The CLI doesn't yet:
-who uses only `kelso mcp` for 30 days signs in again for the other commands.
+renews the login's own token too ([13](13-public-api-and-integrations.md#when-an-apps-access-ends)). `kelso mcp`,
+and a long-lived client of the Go SDK that asks for it (`Client.KeepLogin`), do so once a week, in the background, beside a
+renewal of the exchanged token. The start is noted in the token store first. After a lost answer that token is given up for
+good: it is never sent again, whatever the clock says later, the exchanged token and the login's agents go on, and the
+person signs in again for the rest. This is stricter than what 13 allows an app, because the SDK doesn't know which agents
+are still needed.
+
+A renewal for a request isn't noted. Its late retry often helps, because the first try may never have arrived; but if it did,
+the retry is reuse and ends the exchanged tokens and the agents too.
 
 A registered app exchanges the same way: the new family stores a connection list only
 when `kelso_constraints` names one, and otherwise follows its parent's, so the user's changes to the app's consent
