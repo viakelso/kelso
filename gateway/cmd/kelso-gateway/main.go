@@ -70,6 +70,8 @@ commands:
   recovery-key new  make a recovery key and print it, only to a terminal (--replace to replace one); the web
                     admin's Account page is the usual way
   admin apps        register, list, show or disable third-party app clients (add --automation …; see admin apps -h)
+  admin managing-apps  the apps that may run workspaces of their own: add, list, show, change, stop, start, add-key,
+                    retire-key
   admin audit-outbox  list the audit entries not yet in their workspace's log (--deliver; --drop ID --yes)
   admin audit-export  write the audit log up to its latest checkpoint for offline verification (--out FILE|-;
                     --from SEQ): kelso audit verify-approval --export FILE
@@ -130,6 +132,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 		if len(args) > 1 && args[1] == "apps" {
 			return cmdApps(ctx, args[2:], os.Stdin, stdout, stderr)
+		}
+		if len(args) > 1 && args[1] == "managing-apps" {
+			return cmdManagingApps(ctx, args[2:], stdout, stderr)
 		}
 		if len(args) > 1 && args[1] == "audit-outbox" {
 			return cmdAuditOutbox(ctx, args[2:], os.Stdin, stdout, stderr)
@@ -239,15 +244,16 @@ func becomeStateOwner(args []string, stderr io.Writer) error {
 }
 
 // opensFilesFirst lists the commands that take files the operator names (tls bind --cert, keys export --out, keys
-// restore --from and KELSO_RECOVERY_KEY_FILE, admin apps add --jwks-file): they open those as the caller, then call
-// dropToOwner themselves. Root
-// keeps reaching what root can (certbot's 0700 live/, a file in /root) and the service user never opens them.
+// restore --from and KELSO_RECOVERY_KEY_FILE, admin apps add --jwks-file, admin managing-apps add and
+// add-key): they open those as the caller, then call dropToOwner themselves. Root keeps reaching what root can
+// (certbot's 0700 live/, a file in /root) and the service user never opens them.
 func opensFilesFirst(args []string) bool {
 	if len(args) < 2 {
 		return false
 	}
 	return (args[0] == "tls" && args[1] == "bind") || (args[0] == "keys" && (args[1] == "export" || args[1] == "restore")) ||
-		(args[0] == "admin" && args[1] == "apps" && len(args) > 2 && args[2] == "add")
+		(args[0] == "admin" && args[1] == "apps" && len(args) > 2 && args[2] == "add") ||
+		(args[0] == "admin" && args[1] == "managing-apps" && len(args) > 2 && takesKeyFiles(args[2]))
 }
 
 // dropToOwner makes a root caller the owner of the state in dir (pkg/hostenv BecomeOwner) and says so on stderr.
