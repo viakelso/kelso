@@ -1057,13 +1057,18 @@ first untrusted comment, and push users to turn the protection off. So ([ADR-003
   Each read op declares its item identity in the manifest
   (the item type, fully qualified as `<connector>.<noun>`, a pointer to the items and one to the id); a watch kind
   that reuses the op locates its items with the same id pointer and carries the same type in `subject.type`, so an
-  item read through an op and the same item in an event have one reference. The gateway creates a child of the app's
+  item read through an op and the same item in an event have one reference. For a downloaded file the reference is its
+  **handle** (`fh_…`, [25](25-files.md#taint)). The gateway creates a child of the app's
   family session and sets its taint to the highest of the parent's taint, the app's floor and the named references'
-  taints. A reference counts only if it was delivered to (events) or read by (items) the same owner (the chain root
+  taints. A reference counts only if it was delivered to (events, files) or read by (items) the same owner (the chain root
   and the app or client, as for subscriptions) within the last 7 days; an unknown, foreign or expired reference
   refuses the exchange (`taint_source_unknown`), never silently starts clean. These taints are kept in `read_taints`
   for 7 days, for this lookup only. From then on the agent is tainted by its own reads, as in R1; its own children
   inherit its session as before.
+- **Downloads.** What an `interactive` app downloads through a handle, or reads by MCP `resources/read`, raises its
+  reader session, as its op results do. A file's text that comes inline has no handle: it is an op result and is treated
+  as one. Some download ops declare no item identity, so their inline text has no reference that an app could name. An
+  app that hands such a text to an agent downloads it through a handle, or relies on its floor.
 - **An agent without `taint_from`** starts at the higher of its parent's taint and the app's `mint_taint_floor`.
 - **The attestation is the admin's, and visible.** `automation` has no default: registering an app without it is
   refused, and an app registered before the field existed counts as `automated`, which fails closed. The admin

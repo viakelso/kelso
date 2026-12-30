@@ -41,8 +41,8 @@ import (
 //     FileScreenMax streams on after its buffered head; if its transfer then ends early or its digest is off, the
 //     response is cut (no trailer) and an error returned.
 
-// DelivererConfig wires a Deliverer. Withheld and Tx are optional: without them withheld values and item
-// references are not recorded (the marker is sent all the same).
+// DelivererConfig wires a Deliverer. Withheld is optional: without it withheld values are not recorded (the marker is
+// sent all the same). Tx is not: an agent that is handed the file gets its taint from the record.
 type DelivererConfig struct {
 	Screen   Screener
 	Taints   core.TaintTracker
@@ -59,8 +59,8 @@ var _ core.FileDeliverer = (*Deliverer)(nil)
 
 // NewDeliverer returns a Deliverer.
 func NewDeliverer(cfg DelivererConfig) (*Deliverer, error) {
-	if cfg.Screen == nil || cfg.Taints == nil || cfg.Budget == nil {
-		return nil, errors.New("files: Screen, Taints and Budget are required")
+	if cfg.Screen == nil || cfg.Taints == nil || cfg.Budget == nil || cfg.Tx == nil {
+		return nil, errors.New("files: Screen, Taints, Budget and Tx are required")
 	}
 	return &Deliverer{cfg: cfg}, nil
 }
@@ -317,25 +317,27 @@ func (dl *Deliverer) withhold(pl *plan, d core.FileDelivery, reason string) erro
 	return nil
 }
 
-// commit raises the session to the delivery's taint, then records the item reference and the withheld values in
-// one transaction (step 3).
+// commit raises the session that the requester's reads raise to the delivery's taint, then records it under the
+// handle and the item reference, and the withheld values, in one transaction (step 3).
 func (dl *Deliverer) commit(ctx context.Context, d core.FileDelivery, pl *plan) error {
 	if d.Session != "" {
-		if err := dl.cfg.Taints.RaiseTo(ctx, d.Workspace, d.Session, pl.taint); err != nil {
+		if err := dl.cfg.Taints.RaiseRead(ctx, d.Principal, d.Session, pl.taint); err != nil {
 			return kelso.Wrap(problem.Internal, err, "taint")
 		}
 	}
-	if dl.cfg.Tx == nil {
-		return nil
+	var refs []core.Ref
+	for _, ref := range []core.Ref{core.Ref(d.Handle), d.Item} {
+		if ref != "" {
+			refs = append(refs, ref)
+		}
 	}
-	rec := d.Item != ""
 	put := dl.cfg.Withheld != nil && len(pl.values) > 0
-	if !rec && !put {
+	if len(refs) == 0 && !put {
 		return nil
 	}
 	return dl.cfg.Tx(ctx, d.Workspace, func(q *store.Queries) error {
-		if rec {
-			if err := dl.cfg.Taints.Record(ctx, q, d.Workspace, core.OwnerOf(d.Principal), []core.Ref{d.Item}, pl.taint); err != nil {
+		if len(refs) > 0 {
+			if err := dl.cfg.Taints.Record(ctx, q, d.Workspace, core.OwnerOf(d.Principal), refs, pl.taint); err != nil {
 				return err
 			}
 		}

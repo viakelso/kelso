@@ -48,7 +48,7 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | | `write_marks` | connection, subject key (SHA-256 over connection, item type and the subject's canonical fields), call, chain root and client, via kind, app, executed_at, expires_at (24 h; swept with batches) — kelso's own writes on watched items, for `actor.via` | — |
 | | `subscriptions` | owning chain (root user and client), reader session, system types, content mode, last delivered position | `data_key_wrapped` (workspace key; destroyed with the subscription) |
 | | `event_queue` | subscription, position, event id, taint, expires_at, deliveries | `body_enc` (subscription key; deleted at ack or expiry, 3–7 days) |
-| | `read_taints` | chain, reference (event id or item reference), taint, expires_at (7 days after delivery or read; for `kelso_taint_from` only) | — |
+| | `read_taints` | chain, reference (event id, item reference or file handle), taint, expires_at (7 days after delivery or read; for `kelso_taint_from` only) | — |
 | | `webhook_endpoints` (R2b) | url, event types, status | `signing_secret` |
 | Apps | `oauth_clients` | name, redirect URIs, JWKS or JWKS URL, grants, scope and level ceilings, automation, `mint_taint_floor`, status | — |
 | | `app_consents` | user, app, scopes, connections, rules (connector ids whose connections the user adds later join `connections`) | — |

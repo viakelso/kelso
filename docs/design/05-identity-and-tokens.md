@@ -504,8 +504,8 @@ content, then trade its token for a clean one and write. So:
 - **Child sessions for an app's agents** ([23](23-events-and-watches.md#taint-who-read-what)). An app with
   `agents:mint` may mint an agent with `kelso_session=child`: a new session whose parent is the app family's
   session, in its lineage, starting at the highest of the parent's taint, the app's `mint_taint_floor` and the
-  taints of the references named in `kelso_taint_from` (event ids delivered to, or item references read by, the same
-  chain within 7 days; any other reference refuses the exchange with `taint_source_unknown`). This is not a fresh
+  taints of the references named in `kelso_taint_from` (event ids and file handles delivered to, or item references read by,
+  the same chain within 7 days; any other reference refuses the exchange with `taint_source_unknown`). This is not a fresh
   session: it can't start below its parent.
 - **A child family minted from an agent token must inherit** that token's session. Asking for `kelso_session=new`
   with an agent subject is refused (`session_inherit_required`).

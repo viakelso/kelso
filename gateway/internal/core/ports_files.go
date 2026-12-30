@@ -141,7 +141,7 @@ type FileTrailer struct {
 // FileDelivery is one transfer to deliver.
 type FileDelivery struct {
 	Workspace WorkspaceID
-	Session   SessionID // the requester's session: the taint is committed to it before the first byte
+	Session   SessionID // the requester's: before the first byte the taint is committed as for a read under it (RaiseRead)
 	Taint     Taint     // the taint the content carries (TaintTracker.Classify of its screening, or the binary floor)
 	Name      string    // the sanitised file name for Content-Disposition
 	Type      string    // the safe type (FileSniffer)
@@ -158,8 +158,9 @@ type FileDelivery struct {
 	Meta      kit.FileMeta
 	Handle    FileHandleID
 	Call      CallID
-	// Item is the file's itm_ reference (item type <connector>.file), recorded with the taint the delivery
-	// commits (TaintTracker.Record) so an app can name it in kelso_taint_from; "" records none.
+	// Item is the file's itm_ reference (item type <connector>.file), recorded like Handle with the taint the delivery
+	// commits (TaintTracker.Record); "" records none. An app names the handle in kelso_taint_from. The reference is never
+	// sent: for some services the file's name goes into it, and the name can be one that the filter hides.
 	Item Ref
 	// Targets are the call's canonical targets, screened with the content as the result's target object so data
 	// rules scoped by channel, team or project apply (kit.FileResult.Target).

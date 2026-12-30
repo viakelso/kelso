@@ -13,7 +13,6 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
-	"viakelso.com/kelso/pkg/eventref"
 	"viakelso.com/kelso/screen"
 	"viakelso.com/kelso/screen/inject"
 )
@@ -187,15 +186,9 @@ func (t *Tracker) Classify(_ context.Context, _ core.WorkspaceID, sc *screen.Scr
 // Observe implements core.TaintTracker.
 func (t *Tracker) Observe(ctx context.Context, p core.Principal, session core.SessionID, sc *screen.Screening) (core.Taint, error) {
 	taint := Of(sc)
-	target := session
-	// An interactive app's own reads raise its family's reader session. Without a family there is no reader
-	// session to raise, so the read taints the session it ran under (fail closed).
-	if t.interactiveApp(ctx, p) && p.Family != "" {
-		rs, err := t.ReaderSession(ctx, p.Workspace, p.Family)
-		if err != nil {
-			return "", err
-		}
-		target = rs
+	target, err := t.readTarget(ctx, p, session)
+	if err != nil {
+		return "", err
 	}
 	var refs []string
 	if sc != nil {
@@ -203,7 +196,7 @@ func (t *Tracker) Observe(ctx context.Context, p core.Principal, session core.Se
 			refs = append(refs, it.Ref)
 		}
 	}
-	err := t.cfg.Tx(ctx, p.Workspace, func(q *store.Queries) error {
+	err = t.cfg.Tx(ctx, p.Workspace, func(q *store.Queries) error {
 		if target != "" && taint != core.TaintNone {
 			if err := t.raise(ctx, q, p.Workspace, target, taint, "read", refs); err != nil {
 				return err
@@ -258,6 +251,28 @@ func (t *Tracker) interactiveApp(ctx context.Context, p core.Principal) bool {
 		return false
 	}
 	return c.Automation == core.AutomationInteractive
+}
+
+// readTarget is the session that a read of p under session raises. An interactive app's own reads raise its family's
+// reader session. Without a family there is no reader session to raise, so the read taints the session it ran under
+// (fail closed).
+func (t *Tracker) readTarget(ctx context.Context, p core.Principal, session core.SessionID) (core.SessionID, error) {
+	if p.Family == "" || !t.interactiveApp(ctx, p) {
+		return session, nil
+	}
+	return t.ReaderSession(ctx, p.Workspace, p.Family)
+}
+
+// RaiseRead implements core.TaintTracker.
+func (t *Tracker) RaiseRead(ctx context.Context, p core.Principal, session core.SessionID, to core.Taint) error {
+	if session == "" || Rank(to) == 0 {
+		return nil
+	}
+	target, err := t.readTarget(ctx, p, session)
+	if err != nil {
+		return err
+	}
+	return t.RaiseTo(ctx, p.Workspace, target, to)
 }
 
 // RaiseTo implements core.TaintTracker.
@@ -418,7 +433,7 @@ func (t *Tracker) Record(ctx context.Context, q *store.Queries, wsp core.Workspa
 	}
 	rs := make([]string, 0, len(refs))
 	for _, r := range refs {
-		if _, err := eventref.Parse(string(r)); err != nil {
+		if ids.CheckTaintSource(string(r)) != nil {
 			return kelso.New(problem.InvalidInput, "reference")
 		}
 		rs = append(rs, string(r))
@@ -456,7 +471,7 @@ func (t *Tracker) TaintOf(ctx context.Context, wsp core.WorkspaceID, owner core.
 	}
 	rs := make([]string, 0, len(refs))
 	for _, r := range refs {
-		if _, err := eventref.Parse(string(r)); err != nil {
+		if ids.CheckTaintSource(string(r)) != nil {
 			return "", kelso.New(problem.TaintSourceUnknown, "")
 		}
 		rs = append(rs, string(r))

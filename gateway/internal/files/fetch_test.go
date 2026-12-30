@@ -27,6 +27,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/files"
 	"viakelso.com/kelso/gateway/internal/opruntime"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
@@ -170,12 +171,17 @@ func (t *taints) Current(context.Context, core.WorkspaceID, core.SessionID) (cor
 	return t.cur, nil
 }
 
-func (t *taints) RaiseTo(_ context.Context, _ core.WorkspaceID, _ core.SessionID, v core.Taint) error {
+// RaiseTo is missing on purpose: a fetch is a read, and which session it raises isn't the fetch's to say.
+func (t *taints) RaiseRead(_ context.Context, _ core.Principal, _ core.SessionID, v core.Taint) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if rank(v) > rank(t.cur) {
 		t.cur = v
 	}
+	return nil
+}
+
+func (t *taints) Record(context.Context, *store.Queries, core.WorkspaceID, core.OwnerKey, []core.Ref, core.Taint) error {
 	return nil
 }
 

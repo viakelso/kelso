@@ -151,7 +151,7 @@ type TokenRequest struct {
 	KelsoConstraints    string // JSON: {"connections":[…],"ops":[…],"ttl":"1h","ip_allow":[…]}
 	KelsoSession        string // "new", a ws_ id to join, or empty to inherit
 	KelsoSessionTaint   string // "", "none", "base" or "high"
-	KelsoTaintFrom      string // with KelsoSession "child": space-separated evt_ and itm_ references
+	KelsoTaintFrom      string // with KelsoSession "child": space-separated evt_ and itm_ references and fh_ handles
 
 	DPoP   string // the DPoP header, empty if none
 	Method string // "POST"

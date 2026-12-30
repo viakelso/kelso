@@ -320,7 +320,7 @@ func (ft *fetch) deliver(ctx context.Context, w http.ResponseWriter, tr *oprunti
 	// The taint is committed before the first byte (and before the headers): the deliverer commits again, which
 	// never lowers it. A failed commit sends nothing.
 	if p.Session != "" {
-		if err := cfg.Taints.RaiseTo(ctx, p.Workspace, p.Session, taint); err != nil {
+		if err := cfg.Taints.RaiseRead(ctx, p, p.Session, taint); err != nil {
 			return ft.refuse(ctx, kelso.Wrap(problem.Internal, err, "taint"), tr)
 		}
 		if err := cfg.Handles.MarkTainted(ctx, p.Workspace, ft.id); err != nil {

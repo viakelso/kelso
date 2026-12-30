@@ -535,7 +535,7 @@ func asOAuth(err error) error {
 		case problem.InsufficientScope:
 			return &core.OAuthError{Code: "invalid_scope", Description: ke.Detail, Status: 400, Err: err}
 		case problem.TaintSourceUnknown:
-			// kelso_taint_from names an event or item this chain wasn't given within 7 days.
+			// kelso_taint_from names an event, item or downloaded file this chain wasn't given within 7 days.
 			return &core.OAuthError{Code: string(problem.TaintSourceUnknown), Description: ke.Detail, Status: 400, Err: err}
 		}
 	}

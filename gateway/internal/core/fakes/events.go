@@ -1367,6 +1367,11 @@ func (s *Taints) RaiseTo(_ context.Context, _ core.WorkspaceID, session core.Ses
 	return nil
 }
 
+// RaiseRead implements core.TaintTracker. Like Observe it doesn't route an interactive app's reads.
+func (s *Taints) RaiseRead(ctx context.Context, p core.Principal, session core.SessionID, t core.Taint) error {
+	return s.RaiseTo(ctx, p.Workspace, session, t)
+}
+
 // Current implements core.TaintTracker.
 func (s *Taints) Current(_ context.Context, _ core.WorkspaceID, session core.SessionID) (core.Taint, error) {
 	s.mu.Lock()

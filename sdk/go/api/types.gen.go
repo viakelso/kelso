@@ -8898,7 +8898,7 @@ type TokenForm struct {
 	KelsoSession      *string `json:"kelso_session,omitempty"`
 	KelsoSessionTaint *Taint  `json:"kelso_session_taint,omitempty"`
 
-	// KelsoTaintFrom With kelso_session=child: space-separated evt_ and itm_ references (at most 100) the agent is handed. Each must have been delivered to or read by the same chain within 7 days (taint_source_unknown).
+	// KelsoTaintFrom With kelso_session=child: space-separated evt_ and itm_ references and fh_ file handles (at most 100) the agent is handed. Each must have been delivered to or read by the same chain within 7 days (taint_source_unknown); a handle counts once its file was fetched, also after it expired.
 	KelsoTaintFrom   *string `json:"kelso_taint_from,omitempty"`
 	RedirectUri      *string `json:"redirect_uri,omitempty"`
 	RefreshToken     *string `json:"refresh_token,omitempty"`
