@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -117,7 +118,7 @@ func fileHost(r *brokerlocal.ConnectionRecord) {
 	r.Ceiling.FileHosts = []brokerlocal.FenceEntry{{Scheme: "https", Host: "files.example.com", PathPrefix: "/"}}
 }
 
-// wantDisabling checks that todo sends the broker obj with nothing but its status changed to disabled.
+// wantDisabling checks that the broker is to be sent obj with nothing but its status changed to disabled.
 func (w *recordWorld) wantDisabling(todo core.RecordFollowUp, obj []byte) []byte {
 	w.t.Helper()
 	rec, err := brokerlocal.DecodeRecord(obj)
@@ -129,11 +130,30 @@ func (w *recordWorld) wantDisabling(todo core.RecordFollowUp, obj []byte) []byte
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	if len(todo.Disable) != 1 || todo.Disable[0].GetKind() != brokerv1.ChangeProposal_NARROW ||
-		todo.Disable[0].GetConnectionId() != w.con || string(todo.Disable[0].GetObject()) != string(want) {
-		w.t.Fatalf("to disable: %v", todo.Disable)
+	p := w.disabling()
+	if len(todo.Disable) != 1 || todo.Disable[0] != w.con || p.GetKind() != brokerv1.ChangeProposal_NARROW ||
+		p.GetConnectionId() != w.con || string(p.GetObject()) != string(want) {
+		w.t.Fatalf("to disable: %v, %v", todo.Disable, p)
 	}
 	return want
+}
+
+func (w *recordWorld) disabling() *brokerv1.ChangeProposal {
+	w.t.Helper()
+	p, err := w.st.Disabling(w.ctx, w.wsp, w.brk, w.con)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return p
+}
+
+// events are the names of the entries so far.
+func (w *recordWorld) events() []string {
+	var out []string
+	for _, e := range w.log.Entries() {
+		out = append(out, e.Event)
+	}
+	return out
 }
 
 // A connection was disabled at the gateway while its broker couldn't be told: nothing the broker says of its old, active
@@ -182,7 +202,7 @@ func TestABrokersOldRecordEnablesNothing(t *testing.T) {
 	})
 }
 
-// Enabling is a change on the broker's host, made to a record the gateway knew as disabled.
+// Enabling is a change on the broker's host, made to a record the gateway knew as disabled. It has an entry, once.
 func TestEnablingOnTheBrokersHost(t *testing.T) {
 	w := newRecordWorld(t)
 	w.report(change("applied_locally", w.con, w.edited(disabled)))
@@ -191,6 +211,62 @@ func TestEnablingOnTheBrokersHost(t *testing.T) {
 		t.Errorf("to disable: %v", todo.Disable)
 	}
 	w.wantStatus("enabled on the host", "active")
+	w.report(change("applied_locally", w.con, w.original))
+	if es := w.log.Entries(); len(es) != 1 || es[0].Event != routing.EventEnabledAtBroker || es[0].Fields["connection"] != w.con ||
+		es[0].Fields["label"] != "gh" || es[0].Fields["broker"] != string(w.brk) {
+		t.Errorf("entries %+v", es)
+	}
+}
+
+// The operator enables a connection on the host while the broker doesn't know that the gateway disabled it. It stays
+// disabled, with an entry that says so; once the broker has made the disabling, the same command counts.
+func TestAnEnablingThatDoesNotCount(t *testing.T) {
+	w := newRecordWorld(t)
+	w.setStatus("disabled")
+	off := w.wantDisabling(w.report(change("applied_locally", w.con, w.original)), w.original)
+	if got := w.events(); !slices.Equal(got, []string{routing.EventKeptDisabled}) {
+		t.Errorf("entries %v", got)
+	}
+	w.report(holds(w.con, off))
+	w.report(change("applied_locally", w.con, w.original))
+	w.wantStatus("enabled again", "active")
+	if got := w.events(); !slices.Equal(got, []string{routing.EventKeptDisabled, routing.EventEnabledAtBroker}) {
+		t.Errorf("entries %v", got)
+	}
+}
+
+// The gateway has a disabled record, but the broker has reported another one since: whether the broker knew of the
+// disabling isn't known, so an active record doesn't count as an enabling.
+func TestAnOutdatedDisabledRecordIsNoKnowledge(t *testing.T) {
+	w := newRecordWorld(t)
+	w.report(change("applied_locally", w.con, w.edited(disabled)))
+	w.report(holds(w.con, w.edited(narrower)))
+	w.report(change("applied_locally", w.con, w.original))
+	w.wantStatus("after the report", "disabled")
+}
+
+// A disabling is read again before it is sent: enabled on the host, disabled there, or unknown by now, there is none.
+func TestADisablingIsReadAgain(t *testing.T) {
+	w := newRecordWorld(t)
+	if p := w.disabling(); p != nil {
+		t.Errorf("an active connection: %v", p)
+	}
+	w.setStatus("disabled")
+	if w.disabling() == nil {
+		t.Fatal("nothing to send for a connection disabled only here")
+	}
+	other, err := w.st.Disabling(w.ctx, w.wsp, w.broker(), w.con)
+	if err != nil || other != nil {
+		t.Errorf("another broker: %v, %v", other, err)
+	}
+	w.report(holds(w.con, w.edited(narrower)))
+	if p := w.disabling(); p != nil {
+		t.Errorf("made from an old record: %v", p)
+	}
+	w.report(change("applied_locally", w.con, w.edited(disabled)))
+	if p := w.disabling(); p != nil {
+		t.Errorf("the broker has it disabled: %v", p)
+	}
 }
 
 // An answer is stored only if it is the record the broker reported last, and from the broker that holds the connection.
@@ -212,6 +288,11 @@ func TestAnAnswerIsTheReportedRecord(t *testing.T) {
 	}
 	if _, err := w.st.BrokerRecord(w.ctx, w.wsp, core.BrokerID(w.broker()), w.con, narrow); err == nil {
 		t.Error("another broker's record was accepted")
+	}
+	unheld := newRecordWorld(t)
+	unheld.con = unheld.insertWithoutBroker()
+	if _, err := unheld.st.BrokerRecord(unheld.ctx, unheld.wsp, unheld.brk, unheld.con, record(t, unheld.con)); err == nil {
+		t.Error("an answer claimed a connection that no broker holds")
 	}
 	// A connection the gateway removed is neither asked for nor updated.
 	w.q(func(q *store.Queries) error { return q.ConnectionRemove(w.ctx, time.Now(), string(w.wsp), w.con) })
@@ -237,8 +318,12 @@ func TestAnAnswerIsAudited(t *testing.T) {
 		"fence": {func(r *brokerlocal.ConnectionRecord) {
 			r.Fence["default"] = append(r.Fence["default"], brokerlocal.FenceEntry{Scheme: "https", Host: "uploads.github.com", PathPrefix: "/"})
 		}, "fence"},
-		"slots":  {func(r *brokerlocal.ConnectionRecord) { r.Slots = append(r.Slots, "extra") }, "slots"},
-		"status": {disabled, "status"},
+		"slots":          {func(r *brokerlocal.ConnectionRecord) { r.Slots = append(r.Slots, "extra") }, "slots"},
+		"status":         {disabled, "status"},
+		"account":        {func(r *brokerlocal.ConnectionRecord) { r.Account = "5678" }, "account"},
+		"config":         {func(r *brokerlocal.ConnectionRecord) { r.Config = map[string]string{"org": "acme"} }, "config"},
+		"major":          {func(r *brokerlocal.ConnectionRecord) { r.Major = 2 }, "major"},
+		"shared account": {func(r *brokerlocal.ConnectionRecord) { yes := true; r.AllowSharedAccount = &yes }, "allow_shared_account"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newRecordWorld(t)
@@ -265,20 +350,27 @@ func TestAnAnswerIsAudited(t *testing.T) {
 	}
 }
 
-// The outcome of a creation was lost: the record the gateway gets later is its first, and has an entry too.
-func TestAFirstRecordIsAudited(t *testing.T) {
-	w := newRecordWorld(t)
-	w.con = ids.New(ids.PrefixConnection)
+// insertWithoutBroker creates a connection as the gateway does before any broker reports it.
+func (w *recordWorld) insertWithoutBroker() string {
+	w.t.Helper()
+	con := ids.New(ids.PrefixConnection)
 	w.q(func(q *store.Queries) error {
 		bs, err := q.BrokerGet(w.ctx, string(w.wsp), string(w.brk))
 		if err != nil {
 			return err
 		}
-		_, err = q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: w.con, Label: "new",
+		_, err = q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: con, Label: "new",
 			Connector: "github", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: bs[0].GroupID, Config: []byte(`{}`),
 			Status: "pending", Health: "unknown", Origin: "tunnel", Now: time.Now()})
 		return err
 	})
+	return con
+}
+
+// The outcome of a creation was lost: the record the gateway gets later is its first, and has an entry too.
+func TestAFirstRecordIsAudited(t *testing.T) {
+	w := newRecordWorld(t)
+	w.con = w.insertWithoutBroker()
 	obj := record(t, w.con)
 	w.report(holds(w.con, obj))
 	w.answer(obj)

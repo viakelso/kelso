@@ -268,7 +268,11 @@ func TestAnAnswerDoesNotUndoADisabling(t *testing.T) {
 	if len(todo.Disable) != 1 {
 		t.Fatalf("to disable %v", todo.Disable)
 	}
-	if out, err := w.broker.Propose(w.ctx, w.wsp, w.broker.brk, todo.Disable[0]); err != nil || out.GetStatus() != "applied" ||
+	p, err := st.Disabling(w.ctx, w.wsp, w.broker.brk, con.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := w.broker.Propose(w.ctx, w.wsp, w.broker.brk, p); err != nil || out.GetStatus() != "applied" ||
 		w.broker.records[con.Id].Status != "disabled" {
 		t.Errorf("the broker: %v, %v", out, err)
 	}

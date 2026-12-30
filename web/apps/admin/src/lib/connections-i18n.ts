@@ -267,6 +267,8 @@ const en = {
     title: "Disable or remove",
     description: "Disabling stops every call at the broker. Re-enabling happens on the broker host only.",
     enable: "To re-enable, run on the broker host:",
+    enableAgain:
+      "If the connection stays disabled, the broker didn't know yet that it had been disabled here: once the broker is connected, wait a moment and run the command again.",
     removed:
       "The connection is removed from the gateway and disabled at the broker. The broker still holds its record and secret, and its service account stays pinned to it: no other connection on that broker can take the account until the broker host deletes it.",
     delete: "To delete the record and the secret and free the account, run on the broker host:",

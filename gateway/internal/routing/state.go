@@ -173,6 +173,7 @@ func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 		}
 		var errs []error
 		stopped := map[string]bool{} // by connection, as it was before this report (stoppedHere)
+		kept := map[string]string{}  // the connections active on the host that stay disabled here, with their labels
 		for _, c := range r.GetChanges() {
 			if c.GetKind() == brokerv1.ChangeProposal_SETTINGS || len(c.GetObject()) == 0 {
 				continue
@@ -196,11 +197,21 @@ func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 				errs = append(errs, Reported(ctx, q, wsp, brk, rec, c.GetObject(), now))
 			case "applied_locally":
 				errs = append(errs, s.adoptable(ctx, q, wsp, bs[0], rec, c, !stopped[rec.ID], now))
+				active := rec.Status == brokerlocal.StatusActive
+				delete(kept, rec.ID)
+				if active && stopped[rec.ID] {
+					kept[rec.ID] = label
+				} else if active && prev.Status == brokerlocal.StatusDisabled {
+					errs = append(errs, s.auditStatus(ctx, q, wsp, brk, EventEnabledAtBroker, rec.ID, label))
+				}
 			default:
 				continue
 			}
 			errs = append(errs, s.auditCeiling(ctx, q, wsp, brk, rec, prev, label, c.GetStatus()))
 			errs = append(errs, accountLabel(ctx, q, wsp, rec, c, now))
+		}
+		for _, con := range slices.Sorted(maps.Keys(kept)) {
+			errs = append(errs, s.auditStatus(ctx, q, wsp, brk, EventKeptDisabled, con, kept[con]))
 		}
 		// After the changes: the digests are of what the broker holds now, a change may carry an older record.
 		for _, o := range r.GetObjects() {
@@ -245,16 +256,46 @@ func disabling(c store.Connection, record []byte) (brokerlocal.ConnectionRecord,
 	return rec, obj
 }
 
-func disableProposal(con string, obj []byte) *brokerv1.ChangeProposal {
-	return &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: con, Object: obj}
+// Disabling returns the proposal that disables con at brk, or nil when there is nothing to send by now: con isn't disabled
+// here any more, the broker has it disabled, or its record isn't known.
+func (s *State) Disabling(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) (p *brokerv1.ChangeProposal, err error) {
+	err = s.tx(ctx, wsp, func(q *store.Queries) error {
+		p = nil
+		rows, err := q.ConnectionGet(ctx, string(wsp), con)
+		if err != nil || len(rows) != 1 || rows[0].BrokerID == nil || *rows[0].BrokerID != string(brk) {
+			return err
+		}
+		d := sha256.Sum256(rows[0].Record)
+		if _, obj := disabling(rows[0], rows[0].Record); obj != nil && bytes.Equal(d[:], rows[0].RecordDigest) {
+			p = &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: con, Object: obj}
+		}
+		return nil
+	})
+	return p, err
 }
 
-// EventRecordChanged is the audit event of a connection's record that a broker answered with (BrokerRecord), and
-// EventDisabledAtBroker that of a disabling the broker made later than the gateway (BrokerDisabled).
+// The audit events of what a connection's broker did.
 const (
-	EventRecordChanged    = "connection.record_changed"
+	// EventRecordChanged is a record the broker answered with (BrokerRecord).
+	EventRecordChanged = "connection.record_changed"
+	// EventDisabledAtBroker is a disabling the broker made later than the gateway (BrokerDisabled).
 	EventDisabledAtBroker = "connection.disabled_at_broker"
+	// EventEnabledAtBroker is an enabling on the broker's host, which enabled the connection here.
+	EventEnabledAtBroker = "connection.enabled_at_broker"
+	// EventKeptDisabled is a change on the broker's host that has the connection active there and enabled nothing here,
+	// because the gateway had disabled it and the broker didn't have that yet. The broker's report doesn't say whether the
+	// operator meant to enable it or changed something else.
+	EventKeptDisabled = "connection.kept_disabled"
 )
+
+// auditStatus audits an enabling on the broker's host, or that it didn't count.
+func (s *State) auditStatus(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, event, con, label string) error {
+	if s.audit == nil {
+		return nil
+	}
+	return s.audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditAdmin, Event: event, Time: s.now(),
+		Fields: map[string]any{"connection": con, "label": label, "broker": string(brk), "actor": "broker:" + string(brk)}})
+}
 
 // BrokerRecord records the record a broker answered with when it was asked for connection con's. It is stored only if it is
 // the record whose digest the broker reported last: another one crossed a newer change, whose report asks again. The
@@ -281,7 +322,7 @@ func (s *State) BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core
 			return nil
 		}
 		if _, obj := disabling(prev, object); obj != nil {
-			todo.Disable = append(todo.Disable, disableProposal(con, obj))
+			todo.Disable = append(todo.Disable, con)
 		}
 		if bytes.Equal(prev.Record, object) {
 			return nil
@@ -297,7 +338,7 @@ func (s *State) BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core
 	return todo, nil
 }
 
-// auditRecord audits a record a broker answered with: both digests, and what it changes of what a grant may reach.
+// auditRecord audits a record a broker answered with: both digests, and every field it changes.
 func (s *State) auditRecord(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID,
 	prev store.Connection, rec brokerlocal.ConnectionRecord, digest [sha256.Size]byte) error {
 	if s.audit == nil {
@@ -326,6 +367,14 @@ func (s *State) auditRecord(ctx context.Context, q *store.Queries, wsp core.Work
 	change("fence", fenceURLs(old.Fence), fenceURLs(rec.Fence))
 	change("slots", sorted(old.Slots), sorted(rec.Slots))
 	change("status", old.Status, rec.Status)
+	change("account", old.Account, rec.Account)
+	change("allow_shared_account", old.AllowSharedAccount != nil && *old.AllowSharedAccount, rec.AllowSharedAccount != nil && *rec.AllowSharedAccount)
+	change("major", old.Major, rec.Major)
+	change("scope", old.Scope, rec.Scope)
+	change("owner", old.Owner, rec.Owner)
+	if !maps.Equal(old.Config, rec.Config) {
+		changes["config"] = map[string]any{"from": old.Config, "to": rec.Config}
+	}
 	f["changes"] = changes
 	return s.audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditAdmin, Event: EventRecordChanged,
 		Time: s.now(), Fields: f})
@@ -381,7 +430,7 @@ func (s *State) digest(ctx context.Context, q *store.Queries, wsp core.Workspace
 	switch {
 	case c.Status == "removed":
 	case known && off != nil:
-		todo.Disable = append(todo.Disable, disableProposal(con, off))
+		todo.Disable = append(todo.Disable, con)
 	case !known && off != nil && sha256.Sum256(off) == [sha256.Size]byte(d):
 		// The broker made exactly the gateway's disabling: the record is known without its answer.
 		return Reported(ctx, q, wsp, brk, rec, off, now)

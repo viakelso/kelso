@@ -83,7 +83,10 @@ type StateSink interface {
 	BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, r *brokerv1.StateReport) (core.RecordFollowUp, error)
 	// BrokerRecord records the encoded record a broker answered with when it was asked for connection con's.
 	BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, object []byte) (core.RecordFollowUp, error)
-	// BrokerDisabled is told that the broker made a disabling of RecordFollowUp.Disable.
+	// Disabling returns the proposal that disables con at the broker, one of RecordFollowUp.Disable, or nil when nothing is
+	// to be sent any more.
+	Disabling(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) (*brokerv1.ChangeProposal, error)
+	// BrokerDisabled is told that the broker made it.
 	BrokerDisabled(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) error
 }
 
@@ -457,6 +460,9 @@ func (h *Hub) Propose(ctx context.Context, wsp core.WorkspaceID, brk core.Broker
 	if p.GetKind() == brokerv1.ChangeProposal_SOURCE && s.hello.GetWatchProtocol() == 0 {
 		return &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: "refused", Code: brokerlocal.CodeUnsupported,
 			Kind: p.GetKind()}, nil
+	}
+	if disables(p) {
+		s.records.callerDisables(p.GetConnectionId())
 	}
 	return s.propose(ctx, p)
 }

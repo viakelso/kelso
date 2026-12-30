@@ -46,7 +46,7 @@ var healthEn = healthWords{ //nolint:gosec // G101: words for people, not a cred
 	pending:        "A broker's operator created this connection on the broker host; it takes no calls until it is adopted.",
 	adopt:          "Adopt it",
 	disabled:       "The connection is disabled; only the broker host can enable it again.",
-	enable:         "Enable it on the broker host",
+	enable:         "Enable it on the broker host. If it stays disabled, wait a moment and run the command again",
 	unassigned:     "No broker holds this connection yet: none of its group's brokers has recorded it.",
 	startBroker:    "Start a broker in its group",
 	offline:        "The broker that holds this connection isn't connected to the gateway, so no call can reach the service.",
