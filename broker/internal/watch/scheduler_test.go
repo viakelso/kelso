@@ -1552,8 +1552,9 @@ func TestBurstBeyondPageLimit(t *testing.T) {
 }
 
 // fanOutManifest makes sample.message.created a fan-out over the channel listing with a recency search
-// (each.first), charged to the search group when firstGroup is set: a rate group polls may use once in 100 s.
-func fanOutManifest(firstGroup string) hopt {
+// (each.first), charged to the search group when firstGroup is set: a rate group polls may use once in 100 s. scopes are
+// what the request's op needs.
+func fanOutManifest(firstGroup string, scopes ...any) hopt {
 	return func(h *harness) {
 		var err error
 		h.ms, err = state.NewManifests([]state.ManifestSource{{JSON: manifestJSON(h.t, func(m map[string]any) {
@@ -1561,6 +1562,9 @@ func fanOutManifest(firstGroup string) hopt {
 				if op := o.(map[string]any); op["id"] == "sample.message.list" {
 					op["routes"] = append(op["routes"].([]any), map[string]any{"method": "GET", "path": "/channels"},
 						map[string]any{"method": "GET", "path": "/search"})
+					if len(scopes) > 0 {
+						op["scopes"] = scopes
+					}
 				}
 			}
 			m["rate_groups"].(map[string]any)["search"] = map[string]any{"rps": 0.02, "poll_share": 0.5,
@@ -1621,6 +1625,43 @@ func TestFanOutRecencyChargedToItsGroup(t *testing.T) {
 	lists, searches = run("")
 	if lists < 20 || searches != lists {
 		t.Errorf("without a group of its own: %d searches in %d polls, want one a poll", searches, lists)
+	}
+}
+
+// A sign-in that lacks the scopes of the recency request's op never sends it (Slack's direct messages on a sign-in
+// without search:read): the service would refuse one a poll. The turns go on. Where the scopes aren't known, it is sent.
+func TestFanOutRecencyNeedsItsScope(t *testing.T) {
+	for _, group := range []string{"search", ""} {
+		for _, c := range []struct {
+			name   string
+			scopes []string
+			sent   bool
+		}{{"without the scope", []string{"read"}, false}, {"with it", []string{"read", "search"}, true}, {"not known", nil, true}} {
+			h := newHarness(t, withGroups, fanOutManifest(group, "search"))
+			if c.scopes != nil {
+				if _, err := h.state.LocalSetCredential(h.ctx, state.Commit{Connection: h.conA, Slot: "default",
+					Kind: store.KindToken, Secret: []byte(h.tokA), Scopes: c.scopes}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.svc.postMessage("c1", "hello")
+			src := h.messageSource(h.conA, "c1")
+			src.Args = args(t, map[string]any{})
+			expectApplied(t, h.source(src))
+			h.advance(3*time.Minute, time.Second)
+			lists, searches := 0, 0
+			for _, r := range h.svc.requests() {
+				switch r.Path {
+				case "/api/channels":
+					lists++
+				case "/api/search":
+					searches++
+				}
+			}
+			if lists < 5 || (searches > 0) != c.sent {
+				t.Errorf("%s, group %q: %d polls, %d recency requests", c.name, group, lists, searches)
+			}
+		}
 	}
 }
 

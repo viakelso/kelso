@@ -176,7 +176,7 @@ func TestOAuthSetups(t *testing.T) {
 		t.Fatalf("github: %+v %v", gh, err)
 	}
 	sl, err := OAuthSetups("slack", 1)
-	if err != nil || len(sl) != 3 {
+	if err != nil || len(sl) != 4 {
 		t.Fatalf("slack: %d %v", len(sl), err)
 	}
 	if n, err := OAuthSetups("notion", 1); err != nil || len(n) != 1 || len(n[0].Scopes) != 0 {

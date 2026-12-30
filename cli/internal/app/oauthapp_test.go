@@ -124,7 +124,7 @@ func TestOAuthAppSetupVariants(t *testing.T) {
 		t.Fatalf("default variant: %v", m["variant"])
 	}
 	others, _ := m["other_variants"].([]any)
-	if len(others) != 2 {
+	if len(others) != 3 {
 		t.Fatalf("other variants: %v", m["other_variants"])
 	}
 	r := h.run("oauth-app", "setup", "slack", "--variant", "oauth_user_read", "--json")

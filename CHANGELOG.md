@@ -32,6 +32,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - An operation the connection's sign-in lacks the scope for (a write on a read-only sign-in) isn't offered to agents.
 - Google has two narrower sign-ins beside the full one: calendar and sending mail, without a scope Google restricts, and
   mail and files.
+- Slack has a sign-in as the person without the scope `search:read` (`oauth_user_no_search`). With it kelso can't search
+  Slack, and new direct messages take longer to arrive unless Socket Mode is set up.
 - Several accounts per service. A call that doesn't name one never picks silently between them. A connection says which
   account it holds: `account_id`, and `account_host` where the id is unique only within one server (GitLab, Mattermost).
   `kelso-broker connection set` and `connection upgrade` don't take an account to another server unless `--account` says

@@ -383,6 +383,123 @@
         }
       ],
       "variant": "oauth_user"
+    },
+    {
+      "after": "Slack shows the permissions the app asks for on your behalf and returns here. The connection then shows the workspace and your user as its account.",
+      "secret": {
+        "asks": "the Client Secret of your Slack app (its Client ID goes in --client-id)",
+        "link": {
+          "label": "api.slack.com/apps",
+          "url": "https://api.slack.com/apps"
+        },
+        "where": "your app > Basic Information > App Credentials > Client Secret"
+      },
+      "steps": [
+        {
+          "text": "This variant does what the read and write one does, without the scope search:read: kelso can't search Slack as you. So slack.search.messages isn't offered, and neither are the watches that need it: your mentions everywhere (slack.message.mention_created) and the edits, deletions and reactions in every conversation of yours (slack.message.account_changed, slack.message.account_reacted). The watches of one channel or thread work as before. Slack adds every user scope this app was ever granted for you to each new token: if you signed in with search before, the broker refuses the token. Then remove the app's access in Slack (your profile, Apps) and sign in again. That ends the app's other tokens for you too."
+        },
+        {
+          "text": "Keep this connection personal. The token is yours: whoever can use the connection reads your direct messages and acts as you. Don't share it with a team or other members; each person connects their own account."
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Open your Slack apps and choose Create New App, then From scratch. Name it and pick the workspace to connect. (The same app can also serve Sign in with your own Slack app.)"
+        },
+        {
+          "show": "callback",
+          "text": "In the app, open OAuth & Permissions. Under Redirect URLs choose Add New Redirect URL, paste this gateway's callback URL exactly, then Save URLs."
+        },
+        {
+          "show": "scopes",
+          "text": "On the same page, under Scopes > User Token Scopes (not Bot Token Scopes), add each of these scopes."
+        },
+        {
+          "text": "Open Basic Information. Under App Credentials, copy the Client ID, and choose Show to copy the Client Secret."
+        },
+        {
+          "show": "app_secret_command",
+          "text": "Set the Client ID and the Client Secret on the broker host with this command, putting the Client ID in place of CLIENT_ID and pasting the secret when it asks."
+        },
+        {
+          "text": "Start the sign-in with this kind of sign-in chosen: in the admin's setup wizard, Test the sign-in; from the CLI, kelso connections oauth CONNECTION_ID --variant oauth_user_no_search; or on the broker host, kelso-broker oauth start --connection CONNECTION_ID --variant oauth_user_no_search; and open the address it prints. Allow the app to act as you. The broker keeps only the user token (xoxp-) from Slack's answer; a bot token in the same answer is neither stored nor logged."
+        },
+        {
+          "text": "Direct messages are watched by polling: every 30 seconds the broker lists your direct conversations and reads up to 4 of them, in turns. Without search it can't read those with news first. With n direct conversations each one is read every n / 4 polls at best: about 13 minutes for 100. Slack lists every direct conversation you ever had, and the broker reads at most the first 1000. If you want direct messages sooner, set up the next step."
+        },
+        {
+          "text": "Optional, for real time: direct messages can also arrive within about a second, thread replies in them too, over the Slack app's Socket Mode. In the app, turn Socket Mode on; under Basic Information, App-Level Tokens, generate a token with the connections:write scope (it starts with xapp-); under Event Subscriptions, Subscribe to events on behalf of users, add message.im and message.mpim, then sign in again. Set the app-level token on the broker host with kelso-broker credential set --connection CONNECTION_ID --slot stream (the token on standard input). Edits, deletions and reactions in one conversation (slack.message.changed, slack.message.reacted) come over the socket only: for them also add message.channels and message.groups on behalf of users, and reaction_added and reaction_removed for reactions. Slack names one connection of the app for each event, so watch a channel the app's bot is in on the bot's connection."
+        },
+        {
+          "text": "Files: downloads (slack.file.download) and uploads (slack.file.upload) use the scopes files:read and files:write, which the scopes above include. They are off until the broker host's operator turns them on for this connection (kelso-broker ceiling apply with files: read, or files: allow for both)."
+        }
+      ],
+      "title": "As you, without search: sign in as yourself, read and write (a user token)",
+      "troubleshooting": [
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack showed its own error page and never came back here. redirect_uri did not match any configured URIs means the app's Redirect URLs don't hold this gateway's callback URL: add it under OAuth & Permissions and choose Save URLs. Invalid permissions requested means the app lacks a scope: add the scopes shown in step 1 under User Token Scopes.",
+          "when": "no_return"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack says the redirect URL is not one of the app's. Under OAuth & Permissions, Redirect URLs, add this gateway's callback URL exactly, choose Save URLs, and start the sign-in again.",
+          "when": "redirect_uri_mismatch"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack refused the code because the redirect URL differs from the sign-in's (bad_redirect_uri). Keep this gateway's callback URL among the app's Redirect URLs exactly as shown in step 1.",
+          "when": "oauth_redirect_mismatch"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack refused the app's credentials (invalid_client_id or bad_client_secret). Under Basic Information, App Credentials, copy the Client ID and the Client Secret again (regenerate the secret if it was rotated) and enter them in step 2.",
+          "when": "oauth_client_rejected"
+        },
+        {
+          "text": "The service did not accept the authorization code: it expired (sign-in answers are good for a few minutes), it was used already, or it was issued to another sign-in. Start the sign-in again and finish it in one go.",
+          "when": "oauth_code_rejected"
+        },
+        {
+          "text": "You chose Cancel on Slack's page, or a workspace administrator must approve the app first (Slack then says it sent a request). Start the sign-in again once it is approved.",
+          "when": "access_denied"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack refused a scope: the app doesn't list it. Add each scope shown in step 1 under OAuth & Permissions, User Token Scopes, then start the sign-in again.",
+          "when": "invalid_scope"
+        },
+        {
+          "link": {
+            "label": "api.slack.com/apps",
+            "url": "https://api.slack.com/apps"
+          },
+          "text": "Slack granted fewer scopes than the connector asked for, so the operations that need them answer missing_scope. Add the scopes shown in step 1 under User Token Scopes, then start the sign-in again to reinstall the app.",
+          "when": "scopes_missing"
+        },
+        {
+          "text": "Slack's token holds scopes beyond this variant's: Slack adds every user scope the app was ever granted to you, for example search:read from an earlier sign-in, or the search scopes of the sign-in to Slack's own MCP server. Remove the app's access in Slack (your profile, Apps, the app, Remove), then start the sign-in again.",
+          "when": "request_mismatch"
+        }
+      ],
+      "variant": "oauth_user_no_search"
     }
   ]
 }
