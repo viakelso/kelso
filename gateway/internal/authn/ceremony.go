@@ -45,9 +45,6 @@ const (
 // 8 × base32). With a 10-minute life, single use and the failure limit, guessing is hopeless.
 var enrolCodeEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// Locator kind of an enrol code (credential_locators.kind): its public id is the enr_ id.
-const locatorEnrolCode = "enrol_code"
-
 // NewEnrolCode creates a single-use 10-minute enrol code for the account of user (first run: the owner; recovery: a
 // person who lost their passkeys, 29 Recovery) and retires the user's earlier codes. The code is a row of the
 // workspace the member belongs to, with its locator on the identity side (credential_locators, kind enrol_code),
@@ -93,9 +90,7 @@ func (s *Service) NewEnrolCode(ctx context.Context, user core.UserID) (code stri
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	if err := s.itx(ctx, func(q *identitydb.Queries) error {
-		return q.InsertCredentialLocator(ctx, locatorEnrolCode, id, s.wsp(), &expires)
-	}); err != nil {
+	if err := s.cfg.Identity.AddLocator(ctx, store.LocatorEnrolCode, id, s.cfg.Workspace, &expires); err != nil {
 		return "", time.Time{}, internal("enrol code locator", err)
 	}
 	return plain[:4] + "-" + plain[4:], expires, nil
@@ -298,7 +293,7 @@ func (s *Service) EnrolOptions(ctx context.Context, req core.EnrolRequest, c cor
 		if err != nil {
 			return internal("get account", err)
 		}
-		if _, err := q.DeleteCredentialLocator(ctx, locatorEnrolCode, codeID); err != nil {
+		if _, err := q.DeleteCredentialLocator(ctx, string(store.LocatorEnrolCode), codeID); err != nil {
 			return internal("delete locator", err)
 		}
 		// Recovery replaces every passkey, so nothing is excluded: the person may enrol the same authenticator again.
