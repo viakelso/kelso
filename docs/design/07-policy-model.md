@@ -218,7 +218,8 @@ flowchart TD
 5. **Taint gate** (below) may raise the outcome.
 6. **Hard invariants**, in code, may only lower to `deny`: connection `access: read` refuses writes; personal
    connections refuse chains rooted elsewhere; the token's level and constraints.
-7. The call is decided this way as every op it [covers](#covered-ops) too; the strictest decision stands.
+7. The rules, the permission settings and the taint gate decide the call as every op it [covers](#covered-ops) too; the
+   strictest decision stands.
 8. The result carries the deciding rule ids, the policy version hash and human-readable reasons. These go into the
    audit entry and the grant (`dec`).
 
@@ -247,8 +248,10 @@ stays a person's to decide even when only a rule on the read it covers asks.
   second does what the first does. Where their inputs differ, a condition on an input only the covered op takes says so:
   `{match: {op: {id: [slack.message.post]}}, when: 'has(args.channel)', outcome: deny}` refuses posts to a channel id
   and leaves direct messages by user open.
-- **Not in the policy.** An agent's `ops` constraint and a connection's ceiling are allow lists of the ops themselves:
-  they name what may be called and don't follow covers.
+- **What belongs to the call** is checked once, against the op it really calls: the hard invariants (step 6), the file
+  settings, and the floor for a release. An agent's `ops` constraint and a ceiling are lists of what may be called, so
+  they don't follow covers. A token limited to `github.issue.list` can call it without naming `github.pull.list`, and
+  one limited to `github.pull.list` can't call `github.issue.list`.
 - **Which manifest.** The gateway decides, with the manifests it ships. A broker reads no `covers`, so one with an
   older manifest changes nothing. The manifest check refuses an unknown name (`op_covers_unknown`) and a circle
   (`op_covers_circle`); if one got through, the unknown name would still close the op for a rule on it, and the circle

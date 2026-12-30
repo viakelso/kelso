@@ -265,3 +265,68 @@ func TestCoversExplained(t *testing.T) {
 		t.Fatalf("denial: %q %q", e.Rule, e.Detail)
 	}
 }
+
+// TestCoversLeaveTheTokensOps: a token's list of ops names what it may call. For every cover, a token limited to the
+// covering op may call it, without a decision about the covered one; a token limited to the covered op may not; and a
+// deny of the covered op still holds for the first.
+func TestCoversLeaveTheTokensOps(t *testing.T) {
+	ix := NewCoverIndex(catalogManifests(t)...)
+	const open = "version: 1\nconnections: { svc: {} }\npermissions: { shortcut: full-access }\n"
+	p := coversPolicy(t, ix, open)
+	for _, c := range coverPairs(t, ix) {
+		d := callOf(c.connector, c.op)
+		for _, ops := range [][]string{{c.op.ID}, {c.op.ID, c.connector + ".no.such"}} {
+			d.Principal.Constraints.Ops = ops
+			if got := decide(p, d); got.Outcome != core.OutcomeAllow || len(got.DecidedAs) != 0 {
+				t.Errorf("%s with a token for %v: %+v", c.op.ID, ops, got)
+			}
+		}
+		denied := coversPolicy(t, ix, open+"rules: [ { id: r, match: { op: { id: ["+c.covered.ID+"] } }, outcome: deny } ]\n")
+		if got := decide(denied, d); got.Outcome != core.OutcomeDeny || !slices.Equal(got.Rules, []string{"r"}) {
+			t.Errorf("%s with a token for it and a deny of %s: %+v", c.op.ID, c.covered.ID, got)
+		}
+		d.Principal.Constraints.Ops = []string{c.covered.ID}
+		if got := decide(p, d); got.Outcome != core.OutcomeDeny || !slices.Equal(got.Rules, []string{"hard.constraints_ops"}) {
+			t.Errorf("%s with a token for %s: %+v", c.op.ID, c.covered.ID, got)
+		}
+	}
+}
+
+// TestCoversLeaveTheCallsChecks: the other checks of the call hold once, for the op it calls: a read-only connection
+// serves a read whatever it covers, and a raw request must have every candidate in the token's ops, not what they cover.
+func TestCoversLeaveTheCallsChecks(t *testing.T) {
+	ix := NewCoverIndex(demo(
+		demoOp("github.a.list", "read", 1, "github.w.update"), demoOp("github.b.list", "read", 1, "github.c.get"),
+		demoOp("github.c.get", "read", 1), demoOp("github.w.update", "write", 2)))
+	const open = "version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: full-access }\n"
+	p := coversPolicy(t, ix, open)
+	d := desc(op("github.a.list", "read", 1))
+	d.Connection.Access = "read"
+	if got := decide(p, d); got.Outcome != core.OutcomeAllow {
+		t.Errorf("a read on a read-only connection: %+v", got)
+	}
+
+	raw := desc(op("github.a.list", "read", 1))
+	raw.Tier, raw.Op.ClassifiedBy, raw.Op.Candidates = core.TierHTTP, manifest.ByOp, []string{"github.a.list@1", "github.b.list@1"}
+	raw.HTTP = &core.HTTPRef{Method: "GET", Path: "/repos/acme/api/things"}
+	for _, c := range []struct {
+		ops  []string
+		want core.Outcome
+	}{
+		{[]string{"github.a.list", "github.b.list"}, core.OutcomeAllow},
+		{[]string{"github.*.list"}, core.OutcomeAllow},
+		{[]string{"github.a.list"}, core.OutcomeDeny},
+		{[]string{"github.a.list", "github.c.get"}, core.OutcomeDeny},
+		{[]string{"github.c.get", "github.w.update"}, core.OutcomeDeny},
+	} {
+		raw.Principal.Constraints.Ops = c.ops
+		if got := decide(p, raw); got.Outcome != c.want || c.want == core.OutcomeDeny && !slices.Equal(got.Rules, []string{"hard.constraints_ops"}) {
+			t.Errorf("raw with a token for %v: %+v", c.ops, got)
+		}
+	}
+	raw.Principal.Constraints.Ops = []string{"github.a.list", "github.b.list"}
+	denied := coversPolicy(t, ix, open+"rules: [ { id: r, match: { op: { id: [github.c.get] } }, outcome: deny } ]\n")
+	if got := decide(denied, raw); got.Outcome != core.OutcomeDeny || !slices.Equal(got.DecidedAs, []string{"github.c.get"}) {
+		t.Errorf("raw with a deny of what a candidate covers: %+v", got)
+	}
+}
