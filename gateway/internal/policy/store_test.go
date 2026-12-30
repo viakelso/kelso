@@ -698,8 +698,12 @@ func TestRenameWindowFailsClosed(t *testing.T) {
 	}
 	if _, err := s.RenameConnection(ctx, e.ta, "work", "work-github", owner, func(*store.Queries, core.PolicyVersion) error {
 		// Inside the change: the active policy is read from the database (still version 1, uncommitted) and not
-		// cached, so it can't be served after the commit.
-		p, err := s.ActivePolicy(ctx, e.ta)
+		// cached, so it can't be served after the commit. The reader is another request, so another goroutine.
+		var p *Policy
+		var err error
+		done := make(chan struct{})
+		go func() { defer close(done); p, err = s.ActivePolicy(ctx, e.ta) }()
+		<-done
 		if err != nil || p.Hash() != before.Hash() {
 			t.Errorf("inside the change: %v", err)
 		}

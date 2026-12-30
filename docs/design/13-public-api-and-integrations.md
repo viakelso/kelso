@@ -180,7 +180,7 @@ RFC 9457 problem details, with a stable `code`:
 | `broker_unavailable`, `broker_store_unavailable` | 503 | `retry_after`, group last seen |
 | `broker_refused` | 502 | broker refusal code in `detail` ([06](06-broker-protocol-and-grants.md#verification-order-at-the-broker)) |
 | `unknown_outcome` | 502 | an `at_most_once` write timed out, or the service answered it with a 5xx or without confirming it; check at the service before retrying |
-| `upstream_error`, `transient` | 502/503 | service errors after mapping |
+| `upstream_error`, `transient` | 502/503 | service errors after mapping; `transient` with `retry_after` also when the gateway's database was too busy: check whether a change was made before repeating it |
 
 MCP renders errors as `isError: true` with a one-line actionable text and the problem JSON. CLI exit codes: 2
 invalid input, 3 not found, 4 denied, 5 approval pending, 6 unknown outcome, 7 retry later, 1 other. The agent

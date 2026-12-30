@@ -21,7 +21,12 @@ type RootKeyUse struct {
 // transaction briefly locks workspace_key_material: run it with the gateway stopped (offline host commands).
 func (s *Store) RootKeyUsage(ctx context.Context) ([]RootKeyUse, error) {
 	var out []RootKeyUse
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	tx, done, err := s.pool.begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store: root key usage: %w", err)
+	}
+	defer done()
+	err = finish(ctx, tx, "root key usage", func() error {
 		rows, err := tx.Query(ctx, `SELECT workspace_id, root_ref, wrapped_keys FROM kelso_root_key_usage()`)
 		if err != nil {
 			return err
