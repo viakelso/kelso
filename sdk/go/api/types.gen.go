@@ -5571,7 +5571,8 @@ type ConnectSessionCancelled struct {
 	Id string `json:"id"`
 
 	// Reason by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a newer sign-in of the same user
-	// to the same account took its place, whichever was completed first. access_ended, the workspace, the user or the app no longer allows it.
+	// to the same account took its place, also when the newer one was completed first or has ended since. access_ended, the
+	// workspace, the user or the app no longer allows it, or the account was disconnected meanwhile.
 	Reason ConnectSessionCancelledReason `json:"reason"`
 	State  ConnectSessionCancelledState  `json:"state"`
 
@@ -5580,7 +5581,8 @@ type ConnectSessionCancelled struct {
 }
 
 // ConnectSessionCancelledReason by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a newer sign-in of the same user
-// to the same account took its place, whichever was completed first. access_ended, the workspace, the user or the app no longer allows it.
+// to the same account took its place, also when the newer one was completed first or has ended since. access_ended, the
+// workspace, the user or the app no longer allows it, or the account was disconnected meanwhile.
 type ConnectSessionCancelledReason string
 
 // ConnectSessionCancelledState defines model for ConnectSessionCancelled.State.
@@ -5734,12 +5736,14 @@ type ConnectSessionState string
 
 // ConnectedAccount Only in completed. Before that nothing names the account, because it may be a stranger's.
 type ConnectedAccount struct {
-	// AccountHost The service's server, for a connector whose services people can host themselves, such as gitlab.com. Absent for the others.
+	// AccountHost The service's server, such as gitlab.com. Present only where an account_id is unique within one server (gitlab, mattermost).
 	AccountHost *string `json:"account_host,omitempty"`
 
-	// AccountId The account at the service. It stays the same when the account is connected again. Two connections have the same
-	// account if connector, account_host and account_id are all equal, as strings. Opaque: don't take it apart. Where
-	// the service names an app's bot instead of a person (notion; slack with a bot), another OAuth app gives another id.
+	// AccountId The account at the service. Normally it stays the same when the account is connected again. Two connections have
+	// the same account if connector, account_host and account_id are all equal, as strings; absent on both sides is
+	// equal. Opaque: don't take it apart. A service can change it, for example when a site is renamed; the account then
+	// counts as another one, and connecting it again makes a second connection. A Slack bot belongs to the OAuth app, so
+	// another app gives another id.
 	AccountId string `json:"account_id"`
 
 	// AccountLabel Text from the service; escape it.
@@ -7075,7 +7079,7 @@ type MCPToolList struct {
 
 // ManagedConnection defines model for ManagedConnection.
 type ManagedConnection struct {
-	// AccountHost The service's server, for a connector whose services people can host themselves, such as gitlab.com. Absent for the others.
+	// AccountHost The service's server, such as gitlab.com. Present only where an account_id is unique within one server (gitlab, mattermost).
 	AccountHost *string `json:"account_host,omitempty"`
 
 	// AccountId The account at the service; compare it together with connector and account_host, see ConnectedAccount.

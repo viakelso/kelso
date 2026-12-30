@@ -3973,8 +3973,10 @@ export interface paths {
         post?: never;
         /**
          * Disconnect an account and destroy its credential.
-         * @description Every use is refused at once. A repeat carries the order out again, also after it was confirmed. kelso doesn't revoke
-         *     the token at the service (provider_revocation). Counts for the hourly limit of destructions.
+         * @description Every use is refused at once. The user's open connect sessions that name this connection, or are signed in to its
+         *     account already, end cancelled with access_ended; a session that isn't signed in yet and names no connection stays
+         *     open. A repeat carries the order out again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the
+         *     token at the service (provider_revocation). Counts for the hourly limit of destructions.
          */
         delete: operations["deleteManagedConnection"];
         options?: never;
@@ -7349,7 +7351,8 @@ export interface components {
             connector: string;
             /**
              * @description by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a newer sign-in of the same user
-             *     to the same account took its place, whichever was completed first. access_ended, the workspace, the user or the app no longer allows it.
+             *     to the same account took its place, also when the newer one was completed first or has ended since. access_ended, the
+             *     workspace, the user or the app no longer allows it, or the account was disconnected meanwhile.
              * @enum {string}
              */
             reason: "by_person" | "by_app" | "superseded" | "access_ended";
@@ -7358,12 +7361,14 @@ export interface components {
         ConnectedAccount: {
             id: string;
             /**
-             * @description The account at the service. It stays the same when the account is connected again. Two connections have the same
-             *     account if connector, account_host and account_id are all equal, as strings. Opaque: don't take it apart. Where
-             *     the service names an app's bot instead of a person (notion; slack with a bot), another OAuth app gives another id.
+             * @description The account at the service. Normally it stays the same when the account is connected again. Two connections have
+             *     the same account if connector, account_host and account_id are all equal, as strings; absent on both sides is
+             *     equal. Opaque: don't take it apart. A service can change it, for example when a site is renamed; the account then
+             *     counts as another one, and connecting it again makes a second connection. A Slack bot belongs to the OAuth app, so
+             *     another app gives another id.
              */
             account_id: string;
-            /** @description The service's server, for a connector whose services people can host themselves, such as gitlab.com. Absent for the others. */
+            /** @description The service's server, such as gitlab.com. Present only where an account_id is unique within one server (gitlab, mattermost). */
             account_host?: string;
             /** @description Text from the service; escape it. */
             account_label: string;
@@ -7389,7 +7394,7 @@ export interface components {
             health?: components["schemas"]["ConnectionState"];
             /** @description The account at the service; compare it together with connector and account_host, see ConnectedAccount. */
             account_id: string;
-            /** @description The service's server, for a connector whose services people can host themselves, such as gitlab.com. Absent for the others. */
+            /** @description The service's server, such as gitlab.com. Present only where an account_id is unique within one server (gitlab, mattermost). */
             account_host?: string;
             /** @description Text from the service; escape it. */
             account_label: string;

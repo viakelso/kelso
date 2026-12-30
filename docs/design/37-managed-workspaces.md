@@ -393,7 +393,7 @@ stranger's browser. kelso itself:
 | `completed`, `failed`, `expired`, `cancelled` | — | final; readable for 7 days, or until the workspace's rows are removed |
 
 Suspending or deleting the workspace, removing the user or stopping the app cancels its open sessions, `completing`
-ones too. **A final state never changes.**
+ones too. So does [disconnecting an account](#disconnecting-while-a-sign-in-waits) for the sessions it is about. **A final state never changes.**
 
 ### The session object
 
@@ -452,7 +452,7 @@ read names it: no session, list of connections, event, log entry or error.
 | `cancelled` | `by_person` | "Back" on kelso's page |
 | `cancelled` | `by_app` | the product cancelled it |
 | `cancelled` | `superseded` | a newer sign-in of the same user to the same account [took its place](#two-sign-ins-to-one-account) |
-| `cancelled` | `access_ended` | the workspace, the user or the app no longer allows it |
+| `cancelled` | `access_ended` | the workspace, the user or the app no longer allows it, or the account was [disconnected](#disconnecting-while-a-sign-in-waits) meanwhile |
 
 The provider's own error is mapped to this list and never passed on, as on the setup page
 ([06](06-broker-protocol-and-grants.md#errors-the-setup-wizard-explains)).
@@ -519,46 +519,73 @@ is stored and again at activation, without naming the connection.
 
 **The newer sign-in always wins**, for new connections and reconnects alike. Newer means the higher generation, which
 the broker gives when the person clicks on kelso's page, not the later `complete`. The broker compares the account with
-the user's connections twice, when it stages a credential and when it activates one, because another session may have
-connected the account in between:
+the user's connections twice, when it stages a credential and, in the transaction that makes it live, when it activates
+one, because another session may have connected the account in between:
 
 | The same user's connection to the account | At staging | At activation |
 |---|---|---|
 | none | staged for a new connection | a new connection; `reconnected: false` |
-| one, whose sign-ins are all older | staged for that connection. Every older sign-in to the account that is still staged is dropped, and its session ends `cancelled` with `superseded` | goes live in that connection, which keeps its id; `reconnected: true` |
-| one, with a newer sign-in, live or staged | not staged: `cancelled` with `superseded` | dropped: `cancelled` with `superseded`; the connection keeps the newer credential |
+| one, for which no newer sign-in was ever staged | staged for that connection. Every older sign-in to the account that is still staged is dropped, and its session ends `cancelled` with `superseded` | goes live in that connection, which keeps its id; `reconnected: true` |
+| one, for which a newer sign-in was staged: live, waiting, or ended by now (cancelled, expired) | not staged: `cancelled` with `superseded` | dropped: `cancelled` with `superseded`; the connection keeps the credential it has |
 | one that is being destroyed | `failed` with `account_busy`, unless that can be finished first | the same |
 
 So of two sessions for a new connection, both signed in to the same account, the older one completed first makes the
 connection and the newer one reconnects it. Completed the other way round, the newer one makes the connection and the
-older one is superseded. Both orders leave one connection, with the newer credential. If the connection belongs to
-another user, the session ends `failed` with `already_connected`, at staging or at activation.
+older one is superseded. Both orders leave one connection, with the newer credential. If both activations wait for the
+broker, their order is open: the older session may end either way, and one connection stays, with the newer credential.
+If the connection belongs to another user, the session ends `failed` with `already_connected`, at staging or at
+activation.
+
+A sign-in may have been staged before the connection existed, in a slot of its own. When an activation makes the
+connection, sign-ins of the same user to the same account that are still staged count as staged for it: the broker
+takes the highest of their generations over as the newest one of the connection's slot.
+
+#### Disconnecting while a sign-in waits
+
+Disconnecting an account is the person's newer decision, so no open tab brings it back. The order to destroy a
+connection ends the user's open sessions that
+
+- name this connection, in whatever state, or
+- are signed in to its account already (`awaiting_completion`, `completing`), also in a slot of their own.
+
+They end `cancelled` with `access_ended`, and the gateway sends *drop* for what is staged before it orders the
+destruction. If an activation reached the broker first, its credential is live in the connection, and the destruction
+covers it: the order names the highest generation given so far. The result is the same whether the broker is there or
+away. Repeating the order ends no sessions: by then another connection may have the account.
+
+- **A session that names a connection never makes another one.** If that connection isn't there any more, it ends
+  `cancelled` with `access_ended`.
+- A session that isn't signed in yet and names no connection stays open. Signing in after the disconnect is a new
+  decision.
 
 #### Knowing an account again
 
 A product may want to know an account again after it was disconnected, to keep old links alive. Two connections have the
 same account if `connector`, `account_host` and `account_id` are all equal, as strings. `account_label` is for people and
-may change. `account_host` is the server, for a connector whose services people can host themselves; it is absent for the
-others. `account_id` is opaque: what it is made of differs, and a product must not take it apart.
+may change. `account_host` is the server, and is present only where an `account_id` is unique within one server; absent
+on both sides counts as equal. `account_id` is opaque: what it is made of differs, and a product must not take it apart.
 
 | Connector | `account_id` | Unique with | With another OAuth app |
 |---|---|---|---|
 | github | the numeric user id | the connector | the same |
 | gitlab | the numeric user id | also `account_host` | the same |
-| google | the account's `sub`, see below | the connector | the same |
+| google | the account's `sub`; not built, see below | the connector | the same |
 | slack | team and user id | the connector | the same for a person; a bot is the app's own user, so another one |
 | linear | organization and user id | the connector | the same for a person |
-| notion | the id of the integration's bot, not of the person | the connector | **another one**. Notion doesn't say whether signing in again keeps it |
+| notion | the workspace and the person; not built, see below | the connector | the same |
 | atlassian | the user's address in the API: it holds the site, and the user name on Data Center | the connector | tokens only |
 | mattermost | the server's user id | also `account_host` | tokens only |
 | telegram | the bot's numeric id | the connector | tokens only |
 | mail | the login and the IMAP server | the connector | passwords only |
 
 - **What changes an id anyway:** a Slack workspace that joins an Enterprise organization can give its people new ids; an
-  Atlassian site or a user name on Data Center can be renamed. The account then counts as another one.
-- **Google** isn't offered through a connect session before the broker takes `sub` from the userinfo endpoint, which
-  needs the `openid` scope. Today it pins the mail address ([06](06-broker-protocol-and-grants.md#identity-probe)),
-  which can change and can later belong to somebody else.
+  Atlassian site or a user name on Data Center can be renamed. The account then counts as another one: connecting it
+  again makes a second connection, and a session that names the old one ends with `other_account`.
+- **Google and Notion** have another id today. Google's is the mail address, which can change and can later belong to
+  somebody else; its `sub` comes from the userinfo endpoint and needs the `openid` scope. Notion's is the integration's
+  bot, so another OAuth app gives another one, and Notion doesn't say whether signing in again keeps it
+  ([06](06-broker-protocol-and-grants.md#identity-probe)). Neither is offered through a connect session before the broker
+  takes the id in the table; until then `GET …/connectors` says `unsupported`.
 
 A compromised gateway can activate without the product. It gains the use of an account a person has just connected,
 within the cap, as it could today ([04](04-threat-model.md#compromised-gateway)).

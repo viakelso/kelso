@@ -590,7 +590,7 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 | Broker settings | the **creation cap** for connections created over the tunnel, broker-wide rate cap | `kelso-broker join` writes the defaults; the local operator changes them |
 | Manifests | connector manifests by `id@version` and digest | first-party manifests are compiled into the signed broker binary (embedded from `api/manifests/<id>/v<major>.yaml`, [09](09-connectors.md#manifest)); installing third-party manifests locally, with their signature checked, is planned |
 | Connection records | connector and major version, the **resolved fence**, the config values that shape it, slots, the **account pin**, scope (shared or personal), owner, ceiling | the gateway or the local operator, per the table below |
-| Account index | `(connector, account id) → connection id`, one entry per pinned account | the broker, when a pin is set |
+| Account index | `(connector, server, account id) → connection id`, one entry per pinned account; the server only for a connector that takes one (GitLab, Mattermost) | the broker, when a pin is set |
 | OAuth state | pending `state` values with PKCE verifiers, ≤ 10 min | the broker, on `oauth.begin` |
 | Replay state | `gid`s seen | the broker itself |
 | Source records (R2) | watch sources: connection, watch kind, canonical arguments, cadence and latency cap, one chain root, `exp`, and the committed provider cursor; the broker epoch (persisted, incremented at start) | the gateway (`ChangeProposal` `SOURCE`, renewed hourly), within the connection's ceiling and the manifest's poll specs ([23](23-events-and-watches.md#sources-and-the-broker)) |
@@ -643,7 +643,7 @@ both per connection and **unique per broker**:
   connection and the catalog), and the broker's next record report replaces it with the pinned record's value.
   That report is the credential change's outcome, which carries the pinned record, so the gateway's copy matches
   the record digest it sees next and it can narrow or disable the connection at once.
-- **Uniqueness.** The broker keeps an index from `(connector, account id)` to one connection. A credential whose
+- **Uniqueness.** The broker keeps an index from `(connector, server, account id)` to one connection. A credential whose
   account is already pinned to **another** connection is refused (`account_pinned_elsewhere`) unless the local
   operator allowed it for that connection (`--allow-shared-account`). Over the tunnel, a gateway therefore can't
   create `con_github_2` with a wide ceiling and bind it to the account that `con_github` already holds, even through a
@@ -677,6 +677,7 @@ only to a broker that says it supports them. Every other broker keeps the rules 
 | Retired generations | kept durably; a delayed *stage* or *activate* never brings one back ([37](37-managed-workspaces.md#staged-credentials)) |
 | Opening a store | only after the gateway said what was destroyed ([37](37-managed-workspaces.md#after-a-restore)) |
 | `destroyed` | confirmed only when no kept key can open the credential ([37](37-managed-workspaces.md#destroying-a-credential)) |
+| Account index | the key also holds the server, for a connector that takes one (as it does in every store today). A sign-in of the same user to an account that a connection holds goes to that connection instead of being refused, if no newer one was staged for it; another user's is refused ([37](37-managed-workspaces.md#two-sign-ins-to-one-account)) |
 | Account limit | kept for the account, not the connection, and applied at every execution ([37](37-managed-workspaces.md#the-account-keeps-its-limit)) |
 | Enrolment record | the workspace, its managing app and the allowed OAuth apps, written once by the pool |
 
