@@ -131,9 +131,8 @@ type ProbeRequest struct {
 	Record   brokerlocal.ConnectionRecord
 	Manifest manifest.Manifest
 	Slot     string
-	Kind     string // store.KindToken or store.KindOAuth2
-	Secret   []byte
-	Scopes   []string
+	// Credential is the one to try, with its kind, its scopes and the servers it may go to. A new one isn't stored yet.
+	Credential store.Credential
 	// Stream is set when Slot is a socket-mode stream's own slot (SocketSlot): an app-level token, which names no
 	// account. The probe is then the stream's connect call, and a success reports no account.
 	Stream *manifest.Stream
@@ -242,7 +241,7 @@ func (b *bucket) take(now time.Time) bool {
 type pendingCredential struct {
 	rec     brokerlocal.ConnectionRecord // as it was when the change was held
 	slot    string
-	sealed  []byte
+	sealed  []byte // nil: it didn't open, and the grant that names it is answered seal_mismatch
 	expires time.Time
 }
 
@@ -267,6 +266,9 @@ func New(_ context.Context, c Config) (*State, error) {
 		refSeen: map[string]time.Time{}, refBucket: bucket{rate: RefusalLogRate, burst: RefusalLogBurst}}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.update(s.recordServers); err != nil {
+		return nil, fmt.Errorf("state: record the servers of stored credentials: %w", err)
+	}
 	err = s.update(func(tx *store.Tx) error {
 		if _, ok, err := tx.Settings(); err != nil || ok {
 			return err
@@ -364,7 +366,7 @@ func grantRefusal(err error) string {
 	case brokerlocal.CodeAppSecretLocalOnly:
 		return grant.RefusalLocalOnly
 	case grant.RefusalChangeRequired, grant.RefusalStoreUnavailable, grant.RefusalConnectionUnknown,
-		grant.RefusalRequestMismatch:
+		grant.RefusalRequestMismatch, grant.RefusalCredentialMoved:
 		return Code(err)
 	}
 	return grant.RefusalStoreUnavailable

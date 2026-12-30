@@ -134,11 +134,11 @@ var slackAccounts = map[string]string{
 
 func (prober) Probe(_ context.Context, r state.ProbeRequest) (state.Account, error) {
 	if r.Manifest.ID == "telegram" {
-		id, _, _ := strings.Cut(string(r.Secret), ":")
+		id, _, _ := strings.Cut(string(r.Credential.SecretUnsent()), ":")
 		return state.Account{ID: id}, nil
 	}
 	if r.Manifest.ID == "slack" {
-		if id, ok := slackAccounts[string(r.Secret)]; ok {
+		if id, ok := slackAccounts[string(r.Credential.SecretUnsent())]; ok {
 			return state.Account{ID: id}, nil
 		}
 		return state.Account{ID: slackAccounts[fakes.SlackBotToken]}, nil // a bot token a test rotated to

@@ -44,6 +44,7 @@ type refreshPlan struct {
 	removed   []string            // URLs some slot's credential is no longer sent to
 	slotAdded map[string][]string // per slot, the URLs its credential is newly sent to
 	slotGone  map[string][]string // per slot, the URLs its credential is no longer sent to
+	servers   map[string][]string // per slot that stays, the servers it didn't have: a pasted credential isn't used there
 	slotsNew  []string
 	slotsGone []string
 	scopes    []string
@@ -91,6 +92,13 @@ func (a *Admin) planRefresh(c store.Connection) (refreshPlan, error) {
 	// another slot's credential, so the diff is taken slot by slot.
 	pl.slotAdded, pl.added = fenceDiff(next.Fence, prev.Fence)
 	pl.slotGone, pl.removed = fenceDiff(prev.Fence, next.Fence)
+	files := manifest.InjectHosts(*m, prev.Config) // of both: they follow from the major and the config, which stay
+	pl.servers = map[string][]string{}
+	for _, slot := range minus(next.Slots, pl.slotsNew) {
+		if s := next.ServersBeyond(slot, files, prev.Servers(slot, files)); len(s) > 0 {
+			pl.servers[slot] = s
+		}
+	}
 	// Up to date: the record already has the current defaults, and the connection was made under the current
 	// version or under one kelso didn't record (a connection older than the version column): its record is what
 	// matters, and a refresh would only note the version.
@@ -150,7 +158,8 @@ func (pl refreshPlan) bound(plan *string) error {
 
 // statement is what a passkey signs for this plan, beyond the step-up's summary: every change the refresh makes, from
 // the same diff the plan shows: the version, each URL a credential slot's credential is newly sent to or no longer sent
-// to, each slot added or dropped, and the scopes a new sign-in asks for.
+// to, each slot added or dropped, a pasted credential the refresh ends the use of, and the scopes a new sign-in asks
+// for.
 func (pl refreshPlan) statement() []string {
 	from := "a version kelso didn't record"
 	if pl.c.ConnectorVersion != "" {
@@ -171,6 +180,10 @@ func (pl refreshPlan) statement() []string {
 		for _, u := range pl.slotAdded[slot] {
 			out = append(out, "+ the credential in slot "+strconv.Quote(slot)+" is now also sent to "+u)
 		}
+	}
+	for _, slot := range sortedKeys(pl.servers) {
+		out = append(out, "! a token or app secret pasted into slot "+strconv.Quote(slot)+" stops working and must be entered again: "+
+			strings.Join(pl.servers[slot], ", ")+" is new to it")
 	}
 	for _, slot := range sortedKeys(pl.slotGone) {
 		for _, u := range pl.slotGone[slot] {

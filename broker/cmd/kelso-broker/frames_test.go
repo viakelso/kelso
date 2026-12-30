@@ -96,7 +96,7 @@ func TestFramesCarryNoSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ot, err := oauth.DecodeTokens(c.Secret)
+	ot, err := oauth.DecodeTokens(c.SecretUnsent())
 	if err != nil {
 		t.Fatal(err)
 	}

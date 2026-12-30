@@ -253,7 +253,7 @@ func TestGitLabCallAcrossAMove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Kind != store.KindToken || c.Version != 1 || string(c.Secret) != other {
+	if c.Kind != store.KindToken || c.Version != 1 || string(c.SecretUnsent()) != other {
 		t.Errorf("the slot holds a %s credential of version %d, want the new host's token", c.Kind, c.Version)
 	}
 }

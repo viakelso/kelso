@@ -243,11 +243,9 @@ func (e *Executor) executeMail(ctx context.Context, ck *checked, body []byte, fr
 			if code == grant.RefusalUpstreamError {
 				frame.Status = brokerv1.ExecResult_FAILED
 			}
-			if code == grant.RefusalEndpointUnreachable && oe != nil {
-				// The connect failed, so no byte of the verb left: the signed refusal is the gateway's proof that
-				// the grant ran nothing (06 Held requests), and the detail names the endpoint and how.
-				frame.RefusalDetail = oe.Detail
-			}
+			// endpoint_unreachable: the connect failed, so no byte of the verb left. The signed refusal is the gateway's
+			// proof that the grant ran nothing (06 Held requests), and the detail names the endpoint and how.
+			frame.RefusalDetail = oe.refusalDetail()
 		case ck.write:
 			frame.Status, frame.Refusal = brokerv1.ExecResult_UNKNOWN_OUTCOME, code
 		default:

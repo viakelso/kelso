@@ -193,6 +193,11 @@ func (e endpoint) addr() string { return net.JoinHostPort(e.host, strconv.Itoa(i
 // target is the endpoint as the fence names it: submission://smtp.example.com:465.
 func (e endpoint) target() string { return e.scheme + "://" + e.addr() }
 
+// server is the endpoint as a stored credential names its servers.
+func (e endpoint) server() string {
+	return brokerlocal.FenceEntry{Scheme: e.scheme, Host: e.host, Port: &e.port}.Server()
+}
+
 // ParsePin parses a tls_pin value: "sha256/" and the base64 of a 32-byte SHA-256.
 func ParsePin(v string) ([]byte, error) {
 	b64, ok := strings.CutPrefix(v, "sha256/")
@@ -377,11 +382,20 @@ func (t *Transport) credential(ctx context.Context, m *manifest.Manifest, rec br
 		}
 		return "", store.Credential{}, fail(grant.RefusalUpstreamError, false, "no usable credential in the slot")
 	}
-	if cred.Kind != store.KindToken || len(cred.Secret) == 0 {
-		clear(cred.Secret)
+	if cred.Kind != store.KindToken || cred.Secret.Empty() {
+		cred.Secret.Clear()
 		return "", store.Credential{}, fail(grant.RefusalUpstreamError, false, "the slot holds no password")
 	}
+	if err := state.CheckServers(*m, rec, cred.Meta()); err != nil {
+		cred.Secret.Clear()
+		return "", store.Credential{}, movedPassword(err)
+	}
 	return login, cred, nil
+}
+
+// movedPassword is the refusal of a password entered for another server. Nothing was sent.
+func movedPassword(err error) error {
+	return &verify.OutboundError{Code: grant.RefusalCredentialMoved, Err: err, Detail: err.Error()}
 }
 
 // session is one authenticated IMAP session.
@@ -391,13 +405,17 @@ type session struct {
 }
 
 // openIMAP connects, secures and authenticates one IMAP session.
-func (t *Transport) openIMAP(ctx context.Context, ep endpoint, login string, password []byte) (*client, error) {
-	return t.openIMAPWith(ctx, ep, login, password, nil)
+func (t *Transport) openIMAP(ctx context.Context, ep endpoint, login string, cred store.Credential) (*client, error) {
+	return t.openIMAPWith(ctx, ep, login, cred, nil)
 }
 
 // openIMAPWith is openIMAP with a handler of the server's unilateral data (an IDLE session's EXISTS).
-func (t *Transport) openIMAPWith(ctx context.Context, ep endpoint, login string, password []byte,
+func (t *Transport) openIMAPWith(ctx context.Context, ep endpoint, login string, cred store.Credential,
 	h *imapclient.UnilateralDataHandler) (*client, error) {
+	password, err := cred.SecretFor(ep.server())
+	if err != nil {
+		return nil, movedPassword(err)
+	}
 	conn, err := t.dial(ctx, ep)
 	if err != nil {
 		return nil, err
@@ -548,7 +566,7 @@ func (t *Transport) acquire(ctx context.Context, m *manifest.Manifest, rec broke
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	injected := [][]byte{cred.Secret}
+	injected := [][]byte{cred.SecretUnsent()}
 	select {
 	case p.sem <- struct{}{}:
 	case <-ctx.Done():
@@ -595,7 +613,7 @@ func (t *Transport) acquire(ctx context.Context, m *manifest.Manifest, rec broke
 		s.c.answer.fresh()
 		return s, func(good bool) { release(s, good) }, injected, nil
 	}
-	c, err := t.openIMAP(ctx, ep, login, cred.Secret)
+	c, err := t.openIMAP(ctx, ep, login, cred)
 	if err != nil {
 		release(nil, false)
 		return nil, nil, injected, err

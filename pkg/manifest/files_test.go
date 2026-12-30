@@ -584,3 +584,27 @@ func TestNewRouterFileGuards(t *testing.T) {
 		t.Fatalf("a valid path-credential manifest: %v", err)
 	}
 }
+
+// InjectHosts is what a person is told gets their credential besides the API: every file host with cred: inject, in its
+// slot, and none that gets no credential.
+func TestInjectHosts(t *testing.T) {
+	m := Manifest{Config: []ConfigField{{Name: "files", Pattern: `^[a-z0-9.-]+$`}},
+		Files: &Files{Hosts: []FileHost{
+			{ID: "a", Host: "files.example.org", Cred: CredInject},
+			{ID: "b", Host: "{config.files}", Port: 8443, PathPrefix: "/up/", Slot: "upload", Cred: CredInject},
+			{ID: "c", Host: "storage.example.net", Cred: CredNone},
+		}}}
+	got := InjectHosts(m, map[string]string{"files": "media.example.org"})
+	want := map[string]string{"default": "https://files.example.org/", "upload": "https://media.example.org:8443/up/"}
+	if len(got) != len(want) {
+		t.Errorf("got %+v", got)
+	}
+	for slot, url := range want {
+		if e := got[slot]; len(e) != 1 || e[0].URL() != url {
+			t.Errorf("%s: got %+v, want %s", slot, e, url)
+		}
+	}
+	if got := InjectHosts(m, nil); len(got["upload"]) != 0 || len(got["default"]) != 1 {
+		t.Errorf("without its config: %+v", got)
+	}
+}

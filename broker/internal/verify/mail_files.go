@@ -105,9 +105,7 @@ func mailFailure(frame *brokerv1.ExecResult, err error, write bool) {
 		if code == grant.RefusalUpstreamError {
 			frame.Status = brokerv1.ExecResult_FAILED
 		}
-		if code == grant.RefusalEndpointUnreachable && oe != nil {
-			frame.RefusalDetail = oe.Detail
-		}
+		frame.RefusalDetail = oe.refusalDetail()
 	case write:
 		frame.Status, frame.Refusal = brokerv1.ExecResult_UNKNOWN_OUTCOME, code
 	default:

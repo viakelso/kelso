@@ -70,7 +70,11 @@ func TestTunnelIgnoringManagementIsRefused(t *testing.T) {
 	}
 	seal := func(con, secret string) []byte {
 		t.Helper()
-		b, err := hpke.Seal(a.id.SealingPublic(), tunneltest.Workspace, a.cfg.BrokerID, con, brokerlocal.SlotDefault, []byte(secret))
+		rec, _, err := a.state.Record(con)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := hpke.Seal(a.id.SealingPublic(), tunneltest.Workspace, a.cfg.BrokerID, con, brokerlocal.SlotDefault, a.state.Destination(rec), []byte(secret))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -3,8 +3,9 @@
 // browser (22 Security requirements, 06 Putting a credential in); the gateway forwards the blob and can't open it.
 //
 // The sealed blob is enc ‖ ciphertext (32 bytes of encapsulated key, then AES-GCM output with its 16-byte tag), the
-// single-shot form of Go's crypto/hpke Seal/Open. info binds the blob to one workspace, broker, connection and slot:
-// "kelso-seal-v1" ‖ frame(ten) ‖ frame(brk) ‖ frame(con) ‖ frame(slot), frame(x) = uint32_be(len(x)) ‖ x.
+// single-shot form of Go's crypto/hpke Seal/Open. info binds the blob to one workspace, broker, connection and slot
+// and to the connection's destination: "kelso-seal-v1" ‖ frame(ten) ‖ frame(brk) ‖ frame(con) ‖ frame(slot) ‖ frame(line)
+// for each destination line, frame(x) = uint32_be(len(x)) ‖ x.
 //
 // Built only on WebCrypto (X25519, HMAC-SHA-256, AES-GCM), with no third-party code, and checked against RFC 9180's
 // test vectors and against Go's crypto/hpke.
@@ -41,9 +42,9 @@ function concat(...parts: Uint8Array<ArrayBuffer>[]): Uint8Array<ArrayBuffer> {
 }
 
 /** info returns the HPKE info for a sealed credential, byte-identical to pkg/hpke.Info. */
-export function info(ten: string, brk: string, con: string, slot: string): Uint8Array<ArrayBuffer> {
+export function info(ten: string, brk: string, con: string, slot: string, ...destination: readonly string[]): Uint8Array<ArrayBuffer> {
   const parts: Uint8Array<ArrayBuffer>[] = [te.encode(infoTag)];
-  for (const s of [ten, brk, con, slot]) {
+  for (const s of [ten, brk, con, slot, ...destination]) {
     const b = te.encode(s);
     parts.push(i2osp(b.length, 4), b);
   }
@@ -133,12 +134,13 @@ export const maxPlaintext = 64 << 10;
 
 /**
  * sealCredential seals a credential the way pkg/hpke.Seal does: every binding value set, the plaintext at most
- * maxPlaintext bytes, info = info(ten, brk, con, slot), no AAD. The broker opens it with pkg/hpke.Open.
+ * maxPlaintext bytes, info = info(ten, brk, con, slot, ...destination), no AAD. The broker opens it with pkg/hpke.Open,
+ * under its own record's destination: pass the one the person saw when typing the credential (SealTarget.destination).
  */
-export async function sealCredential(pkR: Uint8Array<ArrayBuffer>, ten: string, brk: string, con: string, slot: string, plaintext: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
-  if (!ten || !brk || !con || !slot) throw new HPKEError("every binding value must be set");
+export async function sealCredential(pkR: Uint8Array<ArrayBuffer>, ten: string, brk: string, con: string, slot: string, destination: readonly string[], plaintext: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  if (!ten || !brk || !con || !slot || !destination.length) throw new HPKEError("every binding value must be set");
   if (plaintext.length > maxPlaintext) throw new HPKEError("the credential is larger than 64 KiB");
-  return seal(pkR, info(ten, brk, con, slot), plaintext);
+  return seal(pkR, info(ten, brk, con, slot, ...destination), plaintext);
 }
 
 /** Bounds of an app credential (pkg/brokerlocal). */
@@ -166,13 +168,46 @@ export function appCredential(clientId: string, secret: Uint8Array<ArrayBuffer>)
 }
 
 /** sealAppCredential seals an OAuth app's client id and secret for the connection's "app" slot; it clears its copy. */
-export async function sealAppCredential(pkR: Uint8Array<ArrayBuffer>, ten: string, brk: string, con: string, clientId: string, secret: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+export async function sealAppCredential(pkR: Uint8Array<ArrayBuffer>, ten: string, brk: string, con: string, destination: readonly string[], clientId: string, secret: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
   const pt = appCredential(clientId, secret);
   try {
-    return await sealCredential(pkR, ten, brk, con, "app", pt);
+    return await sealCredential(pkR, ten, brk, con, "app", destination, pt);
   } finally {
     pt.fill(0);
   }
+}
+
+/**
+ * destinationServers are the URL prefixes a seal target's destination sends slot's credential to, as sdk/go/seal's
+ * Target.Servers: the slot's own fence entries (the token endpoint's for an OAuth app), or all of them for a slot that
+ * has none. The page shows them, with destinationFileServers, where the credential is typed. It throws when there is none
+ * to show, or when one holds a character that could make it look like another.
+ */
+export function destinationServers(destination: readonly string[], slot: string): string[] {
+  const all = destinationLines(destination, "fence");
+  if (!all.length) throw new HPKEError("the seal target names no server");
+  const own = all.filter((l) => l.slot === ownSlot(slot));
+  return [...new Set((own.length ? own : all).map((l) => l.url))];
+}
+
+/**
+ * destinationFileServers are the URL prefixes of the service's file hosts that get slot's credential too, for uploads and
+ * downloads, as Target.FileServers: those destinationServers doesn't name. It throws as destinationServers does.
+ */
+export function destinationFileServers(destination: readonly string[], slot: string): string[] {
+  const servers = destinationServers(destination, slot);
+  return destinationLines(destination, "files").filter((l) => l.slot === ownSlot(slot) && !servers.includes(l.url)).map((l) => l.url);
+}
+
+const ownSlot = (slot: string) => (slot === "app" ? "oauth" : slot);
+
+function destinationLines(destination: readonly string[], kind: "fence" | "files"): { slot: string; url: string }[] {
+  return destination.flatMap((l) => {
+    const m = /^([a-z]+) ([^ ]*) (.*)$/su.exec(l);
+    if (m?.[1] !== kind) return [];
+    if (!/^[\x21-\x7e]+$/.test(m[3]!)) throw new HPKEError("the seal target's destination is malformed");
+    return [{ slot: m[2]!, url: m[3]! }];
+  });
 }
 
 export async function seal(pkR: Uint8Array<ArrayBuffer>, inf: Uint8Array<ArrayBuffer>, plaintext: Uint8Array<ArrayBuffer>, aad: Uint8Array<ArrayBuffer> = new Uint8Array(0), ephemeral?: Ephemeral): Promise<Uint8Array<ArrayBuffer>> {

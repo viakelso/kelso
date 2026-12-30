@@ -481,9 +481,11 @@ func (s *State) settings(p *brokerv1.ChangeProposal) error {
 }
 
 // holdCredential checks a CREDENTIAL proposal and holds its sealed blob until the grant that names it arrives. The
-// blob must open with this workspace, broker, connection and slot (seal_mismatch otherwise); for the "app" slot the
+// blob must open with this workspace, broker, connection and slot and the destination the connection has now
+// (seal_mismatch otherwise: a credential typed for another host is not tried at this one); for the "app" slot the
 // plaintext must be an app-credential (the OAuth app's client id and secret, 06 OAuth apps). The plaintext is
-// discarded at once and opened again at commit.
+// discarded at once and opened again at commit. A blob that doesn't open is refused and dropped, but its change id is
+// held: the gateway sends the grant without waiting for this outcome, and the grant's answer is what the person sees.
 func (s *State) holdCredential(p *brokerv1.ChangeProposal) error {
 	switch {
 	case len(p.GetObject()) != 0 || len(p.GetSealed()) == 0 || len(p.GetSealed()) > hpke.EncSize+hpke.MaxPlaintext+64 ||
@@ -502,8 +504,11 @@ func (s *State) holdCredential(p *brokerv1.ChangeProposal) error {
 	if err := s.RemoteCredentialAllowed(rec.ID, p.GetSlot()); err != nil { // 27: a full lock, or local mode
 		return err
 	}
-	pt, err := hpke.Open(s.sealing, s.workspace, s.broker, rec.ID, p.GetSlot(), p.GetSealed())
+	pt, err := s.unseal(rec, p.GetSlot(), p.GetSealed())
 	if err != nil {
+		if err := s.hold(p.GetChangeId(), pendingCredential{rec: rec, slot: p.GetSlot()}); err != nil {
+			return err
+		}
 		return refuse(brokerlocal.CodeSealMismatch, "")
 	}
 	if p.GetSlot() == brokerlocal.SlotApp {
@@ -515,16 +520,21 @@ func (s *State) holdCredential(p *brokerv1.ChangeProposal) error {
 		clear(a.Secret)
 	}
 	clear(pt)
+	return s.hold(p.GetChangeId(), pendingCredential{rec: rec, slot: p.GetSlot(), sealed: slices.Clone(p.GetSealed())})
+}
+
+// hold keeps a credential change for PendingTTL. Callers hold s.mu.
+func (s *State) hold(changeID string, pc pendingCredential) error {
 	now := s.now()
 	maps.DeleteFunc(s.pending, func(_ string, pc pendingCredential) bool { return now.After(pc.expires) })
-	if _, dup := s.pending[p.GetChangeId()]; dup {
+	if _, dup := s.pending[changeID]; dup {
 		return refuse(brokerlocal.CodeInvalidObject, "duplicate change id")
 	}
 	if len(s.pending) >= MaxPending {
 		return refuse(brokerlocal.CodeInvalidObject, "too many pending credential changes")
 	}
-	s.pending[p.GetChangeId()] = pendingCredential{rec: rec, slot: p.GetSlot(),
-		sealed: slices.Clone(p.GetSealed()), expires: now.Add(PendingTTL)}
+	pc.expires = now.Add(PendingTTL)
+	s.pending[changeID] = pc
 	return nil
 }
 

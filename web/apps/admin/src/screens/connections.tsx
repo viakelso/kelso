@@ -5,7 +5,7 @@
 
 import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, Dialog, Field, Input, JsonDiff, PlainText, SecretField, type SecretFieldHandle, Select, Spinner, useStepUp } from "@kelso/ui";
 import { ApiError, brokerkey, connstatement, hpke, type Schemas, b64url, webauthn } from "@kelso/sdk-ts";
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, type Ref, useEffect, useMemo, useRef, useState } from "react";
 
 import { opTitle, serviceName, withinCeiling } from "../lib/actions";
 import { accessBelow, looksNarrowing, sameCeiling, tierBelow } from "../lib/ceiling";
@@ -1164,12 +1164,69 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
   );
 }
 
+interface Sealing {
+  target: Schemas["SealTarget"];
+  pk: Uint8Array<ArrayBuffer>;
+}
+
 /** sealTarget fetches the broker key a credential is sealed to and checks it is this connection's broker's (06). */
-async function sealTarget(api: ReturnType<typeof useSession>["api"], con: string): Promise<{ target: Schemas["SealTarget"]; pk: Uint8Array<ArrayBuffer> }> {
+async function sealTarget(api: ReturnType<typeof useSession>["api"], con: string): Promise<Sealing> {
   const target = await api.getSealTarget(con);
   if (target.connection !== con) throw new Error("The seal target names another connection.");
   if (target.suite !== hpke.suiteName) throw new Error("The broker uses an HPKE suite this page doesn't know.");
   return { target, pk: await brokerkey.verifySealTarget(target) };
+}
+
+/**
+ * useSealing holds the seal target from before the person types: the credential is sealed for the servers the form shows,
+ * and the broker refuses it once the connection goes to others. It is fetched again when the broker's record changes.
+ */
+function useSealing(c: Connection) {
+  const { api } = useSession();
+  return useLoad(() => sealTarget(api, c.id), [api, c.id, c.record_digest]);
+}
+
+/**
+ * SealedSecret is the field for a secret to seal, with the servers it is sealed for. It is there once they are known, and
+ * empties when they change: what was typed was for the ones shown.
+ */
+function SealedSecret({ sealing, slot, onFilledChange, ...field }: { sealing: ReturnType<typeof useSealing>; slot: string; ref: Ref<SecretFieldHandle>; name: string; label: string; hint: string; onFilledChange: (filled: boolean) => void }) {
+  const t = useText().t.sealedFor;
+  const destination = sealing.data?.target.destination;
+  const key = destination?.join("\n");
+  useEffect(() => () => onFilledChange(false), [key, onFilledChange]);
+  if (!destination) return sealing.error ? <ErrorAlert error={sealing.error} /> : <p className="text-sm text-muted-foreground">{t.loading}</p>;
+  let servers: string[];
+  let files: string[];
+  try {
+    servers = hpke.destinationServers(destination, slot);
+    files = hpke.destinationFileServers(destination, slot);
+  } catch (e) {
+    return <ErrorAlert error={e} />;
+  }
+  return (
+    <>
+      <SecretField key={key} {...field} onFilledChange={onFilledChange} required />
+      <p className="text-sm text-muted-foreground" data-testid={`sealed-for-${slot}`}>
+        {t.only} <ServerList servers={servers} />
+        {files.length > 0 && (
+          <>
+            {". "}
+            {t.files} <ServerList servers={files} />
+          </>
+        )}
+      </p>
+    </>
+  );
+}
+
+function ServerList({ servers }: { servers: string[] }) {
+  return servers.map((s, i) => (
+    <span key={s}>
+      {i ? ", " : ""}
+      <Code>{s}</Code>
+    </span>
+  ));
 }
 
 /**
@@ -1187,21 +1244,29 @@ function AppCredentialForm({ c, onDone }: { c: Connection; onDone: () => void })
   const replace = c.app_client_id !== undefined;
   const { t: all } = useText();
   const t = all.app;
+  const sealing = useSealing(c);
   const put = useAction(async () => {
-    const { target, pk } = await sealTarget(api, c.id);
+    if (!sealing.data) return;
+    const { target, pk } = sealing.data;
     const bytes = secret.current?.take();
     if (!bytes) throw new Error(t.enterSecret);
     let sealed: string;
     try {
-      sealed = b64url.encode(await hpke.sealAppCredential(pk, target.workspace, target.broker, target.connection, clientId, bytes));
+      sealed = b64url.encode(await hpke.sealAppCredential(pk, target.workspace, target.broker, target.connection, target.destination, clientId, bytes));
     } finally {
       bytes.fill(0);
     }
-    const md = await api.putConnectionCredential(
-      c.id,
-      { broker: target.broker, slot: "app", op: replace ? "rotate" : "put", sealed },
-      stepUp({ title: replace ? t.stepUpReplace : t.stepUpSet, lines: [{ label: all.fields.connection, value: c.label }, { label: all.fields.clientId, value: clientId }, { label: all.fields.sealedTo, value: target.broker }] }),
-    );
+    let md: Schemas["CredentialMetadata"];
+    try {
+      md = await api.putConnectionCredential(
+        c.id,
+        { broker: target.broker, slot: "app", op: replace ? "rotate" : "put", sealed },
+        stepUp({ title: replace ? t.stepUpReplace : t.stepUpSet, lines: [{ label: all.fields.connection, value: c.label }, { label: all.fields.clientId, value: clientId }, { label: all.fields.sealedTo, value: target.broker }] }),
+      );
+    } catch (e) {
+      sealing.reload(); // the servers may have changed: the next try shows the ones the connection has now
+      throw e;
+    }
     setStored(md.client_id ?? clientId);
     setClientId("");
     onDone();
@@ -1224,7 +1289,7 @@ function AppCredentialForm({ c, onDone }: { c: Connection; onDone: () => void })
       <Field label={all.fields.clientId} htmlFor="app-client-id">
         <Input id="app-client-id" value={clientId} onChange={(e) => setClientId(e.target.value.trim())} pattern="[!-~]{1,256}" required autoComplete="off" autoCapitalize="off" spellCheck={false} className="font-mono" />
       </Field>
-      <SecretField ref={secret} name="client-secret" label={t.secret} hint={t.secretHint} onFilledChange={setFilled} required />
+      <SealedSecret sealing={sealing} slot="app" ref={secret} name="client-secret" label={t.secret} hint={t.secretHint} onFilledChange={setFilled} />
       <p className="text-sm text-muted-foreground">{t.tradeOff}</p>
       <ErrorAlert error={put.error} />
       {stored ? (
@@ -1625,24 +1690,31 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
   const g = all.guide;
   // With an account in place the guide is folded under "Replace credential": the page leads with what is connected.
   const [replacing, setReplacing] = useState<boolean | null>(null);
+  const sealing = useSealing(c);
   const put = useAction(async () => {
     if (slot === "app") throw new Error(t.appSlot);
-    const { target, pk } = await sealTarget(api, c.id);
+    if (!sealing.data) return;
+    const { target, pk } = sealing.data;
     const bytes = secret.current?.take();
     if (!bytes) throw new Error(t.enterToken);
     let sealed: string;
     try {
-      sealed = b64url.encode(await hpke.sealCredential(pk, target.workspace, target.broker, target.connection, slot, bytes));
+      sealed = b64url.encode(await hpke.sealCredential(pk, target.workspace, target.broker, target.connection, slot, target.destination, bytes));
     } finally {
       bytes.fill(0);
     }
-    setStored(
-      await api.putConnectionCredential(
-        c.id,
-        { broker: target.broker, slot, op: c.account_id ? "rotate" : "put", sealed },
-        stepUp({ title: c.account_id ? t.stepUpRotate : t.stepUpStore, lines: [{ label: all.fields.connection, value: c.label }, { label: all.fields.slot, value: slot }, { label: all.fields.sealedTo, value: target.broker }] }),
-      ),
-    );
+    try {
+      setStored(
+        await api.putConnectionCredential(
+          c.id,
+          { broker: target.broker, slot, op: c.account_id ? "rotate" : "put", sealed },
+          stepUp({ title: c.account_id ? t.stepUpRotate : t.stepUpStore, lines: [{ label: all.fields.connection, value: c.label }, { label: all.fields.slot, value: slot }, { label: all.fields.sealedTo, value: target.broker }] }),
+        ),
+      );
+    } catch (e) {
+      sealing.reload(); // as in AppCredentialForm
+      throw e;
+    }
     // Stored: the card folds back to the connected account; the confirmation stays in its header.
     setReplacing(false);
     onDone();
@@ -1753,7 +1825,7 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
                   <Input id="cred-slot" value={slot} onChange={(e) => setSlot(e.target.value.trim())} pattern="[a-z][a-z0-9_\-]{0,31}" required />
                 )}
               </Field>
-              <SecretField ref={secret} name="secret" label={t.token} hint={t.tokenHint} onFilledChange={setFilled} required />
+              <SealedSecret sealing={sealing} slot={slot} ref={secret} name="secret" label={t.token} hint={t.tokenHint} onFilledChange={setFilled} />
               <ErrorAlert error={put.error} />
               <div>
                 <Button type="submit" disabled={put.busy || !filled}>

@@ -78,6 +78,7 @@ type fakeBroker struct {
 	states       map[string]string // OAuth state → connection
 	settings     int
 	pinned       bool                     // put and rotate answer account_pinned_elsewhere
+	sealMismatch bool                     // put and rotate answer seal_mismatch
 	unreachable  string                   // put and rotate answer endpoint_unreachable with this detail
 	checkRefusal string                   // check answers this refusal when set
 	checkHangs   bool                     // check never answers: Execute waits for its context
@@ -294,6 +295,9 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 			return refused(grant.RefusalRequestMismatch)
 		}
 		delete(f.held, a.GetChangeId())
+		if f.sealMismatch {
+			return refused(grant.RefusalSealMismatch)
+		}
 		if a.GetSlot() == "app" { // the OAuth app's client id and secret: stored without a probe
 			res.ClientId = "Iv1.web"
 			break
@@ -1262,6 +1266,28 @@ func TestCheckConnectionRefusesASharedPersonToken(t *testing.T) {
 	}
 }
 
+// A credential typed before the connection moved: the refusal says what happened and what to do, for both kinds of slot.
+func TestCredentialSealedForAnotherServer(t *testing.T) {
+	w := newWorld(t)
+	w.create("work", gen.ShortcutReadOnly, nil)
+	w.broker.sealMismatch = true
+	for _, slot := range []string{"default", "app"} {
+		_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
+			Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: string(w.broker.brk), Op: gen.Put, Slot: slot,
+				Sealed: base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))}})
+		var ke *kelso.Error
+		if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != grant.RefusalSealMismatch ||
+			!strings.Contains(ke.Detail, "enter the credential again") {
+			t.Errorf("slot %s: %v", slot, err)
+		}
+		// A CLI that seals without the destination is refused every time: the message must not send its user round in
+		// circles.
+		if !strings.Contains(ke.Detail, "kelso CLI is older than the gateway") || !strings.Contains(ke.Detail, "kelso version") {
+			t.Errorf("slot %s: nothing about an old CLI: %v", slot, err)
+		}
+	}
+}
+
 func TestCredentialPutIsSealedAndGranted(t *testing.T) {
 	w := newWorld(t)
 	c := w.create("work", gen.ShortcutReadOnly, nil)
@@ -1272,6 +1298,12 @@ func TestCredentialPutIsSealedAndGranted(t *testing.T) {
 	tg := target.(gen.GetSealTarget200JSONResponse)
 	if tg.Broker != string(w.broker.brk) || tg.Suite != admin.SealSuite || tg.JoinTokenId == "" {
 		t.Fatalf("%+v", tg)
+	}
+	// With the file hosts that get the credential too: the broker opens the blob under the same lines.
+	uploads := brokerlocal.FileServers{"default": {{Scheme: "https", Host: "uploads.github.com", PathPrefix: "/"}}}
+	if want := w.broker.records[c.Id].Destination(uploads); !slices.Contains(want, "files default https://uploads.github.com/") ||
+		!slices.Equal(tg.Destination, want) {
+		t.Fatalf("destination %q, the broker's record says %q", tg.Destination, want)
 	}
 	sealed := base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))
 	res, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
@@ -1755,14 +1787,14 @@ func TestOAuthCallbackShowsEveryRefusal(t *testing.T) {
 		grant.RefusalAccountMismatch, grant.RefusalOAuthStateUnknown, grant.RefusalAccountPinnedElsewhere,
 		grant.RefusalAccountProbeFailed, grant.RefusalLocalOnly, grant.RefusalSealMismatch,
 		grant.RefusalOAuthClientRejected, grant.RefusalOAuthRedirectMismatch, grant.RefusalOAuthCodeRejected,
-		grant.RefusalConflict}
+		grant.RefusalConflict, grant.RefusalCredentialMoved}
 	for code := range admin.RefusedAfterStateCodes {
 		if !slices.Contains(all, code) {
 			t.Fatalf("refusedAfterStateCodes has %s, which this test doesn't know", code)
 		}
 	}
 	for _, code := range []string{grant.RefusalRequestMismatch, grant.RefusalChangeRequired, grant.RefusalLocalOnly,
-		grant.RefusalOAuthClientRejected, grant.RefusalAccountPinnedElsewhere} {
+		grant.RefusalOAuthClientRejected, grant.RefusalAccountPinnedElsewhere, grant.RefusalCredentialMoved} {
 		if !admin.RefusedAfterStateCodes[code] { // oauth.Complete's refusals after its take
 			t.Errorf("%s is missing from refusedAfterStateCodes", code)
 		}

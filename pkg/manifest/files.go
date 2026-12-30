@@ -245,3 +245,22 @@ func ResolveFileHost(m Manifest, config map[string]string, id string) (brokerloc
 	}
 	return e, h, nil
 }
+
+// InjectHosts returns, per slot, the file hosts that get the slot's credential (cred: inject), resolved with a
+// connection's config: what the servers of a connection are besides its fence (brokerlocal.ConnectionRecord.Servers). A
+// host the config doesn't resolve is left out: nothing is sent there, since a file step refuses it too.
+func InjectHosts(m Manifest, config map[string]string) brokerlocal.FileServers {
+	if m.Files == nil {
+		return nil
+	}
+	out := brokerlocal.FileServers{}
+	for _, h := range m.Files.Hosts {
+		if !h.Inject() {
+			continue
+		}
+		if e, _, err := ResolveFileHost(m, config, h.ID); err == nil {
+			out[h.SlotOf()] = append(out[h.SlotOf()], e)
+		}
+	}
+	return out
+}

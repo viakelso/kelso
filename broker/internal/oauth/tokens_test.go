@@ -27,14 +27,19 @@ func TestTokensRoundTrip(t *testing.T) {
 	if s := fmt.Sprintf("%v %+v %#v", in, in, in); canary.Contains([]byte(s)) {
 		t.Fatal("Tokens printed a token")
 	}
-	at, err := AccessToken(store.KindOAuth2, b)
+	at, err := AccessToken(store.Credential{Kind: store.KindOAuth2, Secret: store.NewSecret(b)}, "https://any.example")
 	if err != nil || !bytes.Equal(at, in.Access) {
 		t.Fatal("AccessToken oauth2")
 	}
-	if at, err := AccessToken(store.KindToken, []byte("pat")); err != nil || string(at) != "pat" {
+	const api = "https://api.example"
+	pat := store.Credential{Kind: store.KindToken, Secret: store.NewSecret([]byte("pat")), Servers: []string{api}}
+	if at, err := AccessToken(pat, api); err != nil || string(at) != "pat" {
 		t.Fatal("AccessToken token")
 	}
-	if _, err := AccessToken(store.KindApp, []byte("secret")); err == nil {
+	if _, err := AccessToken(pat, "https://other.example"); err == nil {
+		t.Fatal("a token for another server")
+	}
+	if _, err := AccessToken(store.Credential{Kind: store.KindApp, Secret: store.NewSecret([]byte("secret")), Servers: []string{api}}, api); err == nil {
 		t.Fatal("an app secret is injectable")
 	}
 }

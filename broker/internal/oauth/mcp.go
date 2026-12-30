@@ -129,7 +129,9 @@ func (m *Manager) beginMCP(ctx context.Context, rec brokerlocal.ConnectionRecord
 	appClient, appID := mf.Manifest.MCP.Client == manifest.MCPClientApp, ""
 	if appClient {
 		var ok bool
-		if appID, ok = m.appClientID(rec.ID); !ok {
+		if appID, ok, err = m.appClientID(rec); err != nil {
+			return Begun{}, err
+		} else if !ok {
 			return Begun{}, refusal(grant.RefusalChangeRequired, "the MCP server's sign-in uses the connection's OAuth app, and the app slot holds none")
 		}
 	}
@@ -240,7 +242,7 @@ func (m *Manager) completeMCP(ctx context.Context, p pendingAuth, code string) (
 		scopes = p.scopes
 	}
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: p.con, Slot: p.slot, Kind: store.KindOAuth2,
-		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source, Record: &p.rec,
+		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source, Destination: m.c.State.Destination(p.rec),
 		AccountChecked: len(who.pointers) > 0})
 	if err != nil {
 		return state.Committed{}, refusal(grantCode(err), "")
@@ -259,20 +261,19 @@ func (m *Manager) clientRequest(ctx context.Context, rec brokerlocal.ConnectionR
 	if err != nil || !inAny(mcpFences(rec, slot), t) {
 		return issued{}, ErrFence
 	}
+	a := app{id: cl.ID, cred: store.Credential{Kind: store.KindOAuth2, Secret: store.NewSecret(cl.Secret)}} // the server's own client
 	if cl.App {
-		a, err := m.app(ctx, rec.ID)
-		if err != nil {
+		if a, err = m.app(ctx, rec); err != nil {
 			return issued{}, err
 		}
-		defer clear(a.secret)
-		cl.ID, cl.Secret = a.id, a.secret
+		defer a.cred.Secret.Clear()
 	}
 	o := &manifest.OAuth{TokenURL: cl.TokenURL, ClientAuth: cl.Auth}
 	if cl.Auth == "none" || cl.Auth == "" {
-		form.Set("client_id", cl.ID)
+		form.Set("client_id", a.id)
 		o.ClientAuth = "none"
 	}
-	return m.postToken(ctx, t, o, nil, app{id: cl.ID, secret: cl.Secret}, form, who)
+	return m.postToken(ctx, t, o, nil, a, form, who)
 }
 
 // discover reads the MCP server's protected resource metadata and its authorization server's metadata. appClient

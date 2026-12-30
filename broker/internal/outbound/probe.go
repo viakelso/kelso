@@ -14,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"viakelso.com/kelso/broker/internal/leakscan"
-	"viakelso.com/kelso/broker/internal/oauth"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -33,7 +32,7 @@ const MaxLabelRunes = 128
 var ErrProbe = errors.New("outbound: identity probe failed")
 
 // Probe runs a connector's identity probe with a new credential (06 Identity probe): a request inside the
-// connection's fence, with the credential injected like any call, no redirects. A 2xx answer that satisfies the
+// slot's fence, with the credential injected like any call, no redirects. A 2xx answer that satisfies the
 // manifest's success predicate yields the account id (and a display label). The alternative probe is used when the
 // credential's scopes lack every scope it names (Gmail send-only). Probes need no grant and are not subject to the
 // ceiling's access level (Slack's probe is a POST). A probe with a body (a GraphQL viewer query) sends it as
@@ -48,8 +47,8 @@ func (o *Outbound) Probe(ctx context.Context, req state.ProbeRequest) (state.Acc
 	}
 	probe, ok, ids, label := acct.Probe, acct.OK, []string(acct.ID), acct.Label
 	kind, context, admin := acct.Kind, acct.Context, acct.Admin
-	if alt := acct.Alt; alt != nil && len(req.Scopes) > 0 && !slices.ContainsFunc(alt.WhenScopesLack, func(s string) bool {
-		return slices.Contains(req.Scopes, s)
+	if alt := acct.Alt; alt != nil && len(req.Credential.Scopes) > 0 && !slices.ContainsFunc(alt.WhenScopesLack, func(s string) bool {
+		return slices.Contains(req.Credential.Scopes, s)
 	}) {
 		probe, ok, ids, label = alt.Probe, alt.OK, []string(alt.ID), alt.Label
 		kind, context, admin = nil, "", nil // the main probe's pointers name its answer, not the alternative's
@@ -63,8 +62,7 @@ func (o *Outbound) Probe(ctx context.Context, req state.ProbeRequest) (state.Acc
 		return state.Account{}, ErrProbe
 	}
 	t, err := b.ProbeURL(probe)
-	if err != nil || !brokerlocal.InFence(req.Record.Fence[brokerlocal.SlotDefault], t) &&
-		!brokerlocal.InFence(req.Record.Fence[req.Slot], t) {
+	if err != nil || !brokerlocal.InFence(req.Record.Fence[req.Slot], t) {
 		return state.Account{}, ErrProbe
 	}
 	var rb io.Reader
@@ -178,12 +176,7 @@ func (o *Outbound) probeSend(ctx context.Context, req state.ProbeRequest, method
 	if err := o.checkHost(ctx, t); err != nil {
 		return nil, nil, ErrProbe
 	}
-	token, err := oauth.AccessToken(req.Kind, req.Secret)
-	if err != nil {
-		return nil, nil, ErrProbe
-	}
-	v, found := variantFor(req.Manifest, req.Kind, token)
-	if !found || !slices.Contains(manifest.Methods, method) {
+	if !slices.Contains(manifest.Methods, method) {
 		return nil, nil, ErrProbe
 	}
 	hr, err := http.NewRequestWithContext(ctx, method, t.String(), rb)
@@ -196,7 +189,7 @@ func (o *Outbound) probeSend(ctx context.Context, req state.ProbeRequest, method
 	hr.Header.Set("Accept", "application/json")
 	setFixed(hr.Header, req.Manifest.Headers)
 	hr.Header.Set("User-Agent", o.c.userAgent())
-	injected, err := inject(hr, v, token)
+	injected, err := attachVariant(hr, req.Manifest, req.Credential)
 	if err != nil {
 		return nil, injected, ErrProbe
 	}

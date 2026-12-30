@@ -230,7 +230,7 @@ func runCase(rt *rapid.T, p *propEnv, kind string, on map[int]string, want strin
 			h.prober.mu.Lock()
 			h.prober.m[secret] = account
 			h.prober.mu.Unlock()
-			sealed, err := hpke.Seal(h.sealPub, workspace, h.brokerID, h.con, "default", []byte(secret))
+			sealed, err := hpke.Seal(h.sealPub, workspace, h.brokerID, h.con, "default", h.destination(), []byte(secret))
 			if err != nil {
 				rt.Fatal(err)
 			}

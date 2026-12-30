@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/tunnel/tunneltest"
 	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/gatewayid"
 )
 
@@ -135,6 +137,68 @@ func bytesOf(b byte, n int) []byte {
 	return out
 }
 
+// An app's secret was entered for one server; --app-from doesn't take it to a connection of another.
+func TestAppFromAnotherServer(t *testing.T) {
+	h := newHost(t)
+	h.join()
+	add := func() string {
+		var rec recordJSON
+		if err := json.Unmarshal([]byte(h.ok("", "connection", "add", "--connector", "github")), &rec); err != nil {
+			t.Fatal(err)
+		}
+		return rec.ID
+	}
+	first, second := add(), add()
+	h.ok(fakes.GitHubClient.Secret+"\n", "credential", "set", "--connection", first, "--slot", "app",
+		"--client-id", fakes.GitHubClient.ID)
+	a, err := openApp(context.Background(), h.dir, h.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = a.st.Update(func(tx *store.Tx) error { // the second is of a server of its own
+		rec, _, err := tx.Record(second)
+		if err != nil {
+			return err
+		}
+		rec.Fence[brokerlocal.SlotOAuth][0].Host = "git.example.org"
+		return tx.PutRecord(rec)
+	})
+	a.close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, errs, code := h.cmd("", "credential", "set", "--connection", second, "--app-from", first); code == 0 ||
+		!strings.Contains(errs, "was entered for https://auth.fakes.test") || !strings.Contains(errs, "https://git.example.org") {
+		t.Fatalf("app shared with another server: %d %s", code, errs)
+	}
+	// The host's list says which connection's credential no longer fits it: its own here, after the same change.
+	a, err = openApp(context.Background(), h.dir, h.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = a.st.Update(func(tx *store.Tx) error {
+		rec, _, err := tx.Record(first)
+		if err != nil {
+			return err
+		}
+		rec.Fence[brokerlocal.SlotOAuth][0].Host = "git.example.org"
+		return tx.PutRecord(rec)
+	})
+	a.close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recs []recordJSON
+	if err := json.Unmarshal([]byte(h.ok("", "connection", "list")), &recs); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		if moved := len(r.EnterAgain) == 1 && strings.Contains(r.EnterAgain[0], "slot app"); moved != (r.ID == first) {
+			t.Errorf("%s (first %v): enter_again %q", r.ID, r.ID == first, r.EnterAgain)
+		}
+	}
+}
+
 // --app-from shares one OAuth app among connections of one connector; the secret never passes the command line.
 func TestAppFrom(t *testing.T) {
 	h := newHost(t)
@@ -167,7 +231,7 @@ func TestAppFrom(t *testing.T) {
 	}
 	defer a.close()
 	c, err := a.st.Credential(context.Background(), second, "app")
-	if err != nil || string(c.Secret) != fakes.GitHubClient.Secret {
+	if err != nil || string(c.SecretUnsent()) != fakes.GitHubClient.Secret {
 		t.Fatal("the shared app secret was not stored")
 	}
 }

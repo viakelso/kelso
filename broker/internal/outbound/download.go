@@ -18,7 +18,6 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"viakelso.com/kelso/broker/internal/oauth"
 	"viakelso.com/kelso/broker/internal/receipts"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
@@ -67,7 +66,7 @@ func (o *Outbound) Download(ctx context.Context, c verify.FileCall) (*verify.Fil
 	d := &download{o: o, c: c, resp: &verify.FileResponse{Hosts: []string{receipts.Host(t)}}}
 	defer func() {
 		if d.cred != nil {
-			clear(d.cred.Secret)
+			d.cred.Secret.Clear()
 		}
 	}()
 	if d.place, err = resolveFileHosts(c); err != nil {
@@ -168,32 +167,25 @@ func (d *download) request(ctx context.Context, method string, t netguard.Target
 // its credential in the path gets the manifest's files.path prefix instead ("/file/bot<secret>").
 func (d *download) inject(ctx context.Context, req *http.Request) error {
 	if d.cred == nil {
-		cred, err := d.o.credential(ctx, d.c.Record, d.c.Slot)
+		cred, err := d.o.credential(ctx, d.c.Call)
 		if err != nil {
 			return credentialFailure(err)
 		}
-		token, err := oauth.AccessToken(cred.Kind, cred.Secret)
-		if err != nil {
-			return fail(grant.RefusalUpstreamError, false, "credential does not decode")
+		d.cred = &cred
+	}
+	m := d.c.Manifest.Manifest
+	injected, err := attach(req, *d.cred, func(token []byte) ([][]byte, error) {
+		var ok bool
+		if d.v, ok = variantFor(m, d.cred.Kind, token); !ok {
+			return nil, errNoVariant
 		}
-		v, ok := variantFor(d.c.Manifest.Manifest, cred.Kind, token)
-		if !ok {
-			return fail(grant.RefusalUpstreamError, false, "no auth variant for the credential")
+		if d.v.Kind == manifest.AuthPath {
+			return injectFilePath(req, m.Files, token)
 		}
-		d.cred, d.v = &cred, v
-	}
-	token, err := oauth.AccessToken(d.cred.Kind, d.cred.Secret)
+		return inject(req, d.v, token)
+	})
 	if err != nil {
-		return fail(grant.RefusalUpstreamError, false, "credential does not decode")
-	}
-	var injected [][]byte
-	if d.v.Kind == manifest.AuthPath {
-		injected, err = injectFilePath(req, d.c.Manifest.Manifest.Files, token)
-	} else {
-		injected, err = inject(req, d.v, token)
-	}
-	if err != nil {
-		return fail(grant.RefusalUpstreamError, false, "credential can't be injected")
+		return err
 	}
 	d.resp.Injected = append(d.resp.Injected, injected...)
 	return nil

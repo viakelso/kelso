@@ -79,6 +79,7 @@ func newEnv(t testing.TB, o fakes.MailOptions, config map[string]string) *env {
 		rec.Config[k] = v
 	}
 	pw := srv.Password
+	e := &env{t: t, srv: srv, m: &state.Manifest{Manifest: mailManifest()}, rec: rec}
 	tr, err := New(Config{
 		Dialer: &netguard.Dialer{AllowPrivate: []string{"localhost"},
 			Resolver: netguard.StaticResolver{"localhost": {netip127()}}},
@@ -87,14 +88,15 @@ func newEnv(t testing.TB, o fakes.MailOptions, config map[string]string) *env {
 			if con != "con_mail" || slot != brokerlocal.SlotDefault {
 				return store.Credential{}, store.ErrNotFound
 			}
-			return store.Credential{Kind: store.KindToken, Version: 1, Secret: []byte(pw)}, nil
+			return store.Credential{Kind: store.KindToken, Slot: slot, Version: 1, Secret: store.NewSecret([]byte(pw)), Servers: e.rec.Servers(slot, nil)}, nil
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(tr.Close)
-	return &env{t: t, srv: srv, tr: tr, m: &state.Manifest{Manifest: mailManifest()}, rec: rec}
+	e.tr = tr
+	return e
 }
 
 func (e *env) run(verb string, a mailwire.Args, body []byte) (*verify.MailResponse, error) {
@@ -390,22 +392,56 @@ func TestSSRFAndAuth(t *testing.T) {
 	}
 	b := newEnv(t, fakes.MailOptions{}, nil)
 	b.tr.c.Credentials = func(context.Context, string, string) (store.Credential, error) {
-		return store.Credential{Kind: store.KindToken, Version: 2, Secret: []byte("wrong")}, nil
+		return store.Credential{Kind: store.KindToken, Version: 2, Secret: store.NewSecret([]byte("wrong")), Servers: b.rec.Servers(brokerlocal.SlotDefault, nil)}, nil
 	}
 	if _, err := b.run(mailwire.VerbStatus, mailwire.Args{Folder: "INBOX"}, nil); code(err) != RefusalAuthFailed {
 		t.Fatalf("wrong password: %v", err)
 	}
 }
 
+// A password is for the servers it was entered for: once the connection names another one, neither gets it, and the
+// refusal says which are meant.
+func TestPasswordStaysOnItsServers(t *testing.T) {
+	e := newEnv(t, fakes.MailOptions{}, map[string]string{"smtp_host": "localhost"})
+	e.ok(mailwire.VerbStatus, mailwire.Args{Folder: "INBOX"}, nil)
+	entered := e.rec.Servers(brokerlocal.SlotDefault, nil)
+	e.tr.c.Credentials = func(_ context.Context, _, slot string) (store.Credential, error) {
+		return store.Credential{Kind: store.KindToken, Slot: slot, Version: 1, Secret: store.NewSecret([]byte(e.srv.Password)), Servers: entered}, nil
+	}
+	var dialled []string
+	e.tr.c.Dialer.Dial = func(_ context.Context, _, addr string) (net.Conn, error) {
+		dialled = append(dialled, addr)
+		return nil, errors.New("no")
+	}
+	other := uint16(2525)
+	e.rec.Fence[brokerlocal.SlotDefault] = []brokerlocal.FenceEntry{e.rec.Fence[brokerlocal.SlotDefault][0],
+		{Scheme: brokerlocal.SchemeSubmission, Host: "smtp.example.org", Port: &other}}
+	_, err := e.run(mailwire.VerbStatus, mailwire.Args{Folder: "INBOX"}, nil)
+	var oe *verify.OutboundError
+	if !errors.As(err, &oe) || oe.Code != grant.RefusalCredentialMoved || oe.Sent ||
+		!strings.Contains(oe.Detail, "submission://smtp.example.org:2525") {
+		t.Fatalf("got %+v", err)
+	}
+	if len(dialled) != 0 {
+		t.Errorf("connected to %v", dialled)
+	}
+}
+
+// typed is a password typed for the servers of rec, not stored yet.
+func typed(rec brokerlocal.ConnectionRecord, password string) store.Credential {
+	return store.Credential{Kind: store.KindToken, Slot: brokerlocal.SlotDefault, Secret: store.NewSecret([]byte(password)),
+		Servers: rec.Servers(brokerlocal.SlotDefault, nil)}
+}
+
 func TestProbe(t *testing.T) {
 	e := newEnv(t, fakes.MailOptions{}, map[string]string{"smtp_host": "localhost"})
 	req := state.ProbeRequest{Record: e.rec, Manifest: e.m.Manifest, Slot: brokerlocal.SlotDefault,
-		Kind: store.KindToken, Secret: []byte(e.srv.Password)}
+		Credential: typed(e.rec, e.srv.Password)}
 	acct, err := e.tr.Probe(context.Background(), req)
 	if err != nil || acct.ID != "agent@example.test@localhost" {
 		t.Fatalf("probe: %+v %v", acct, err)
 	}
-	req.Secret = []byte("wrong")
+	req.Credential = typed(e.rec, "wrong")
 	if _, err := e.tr.Probe(context.Background(), req); err == nil || errors.As(err, new(*state.Unreachable)) {
 		t.Fatalf("a wrong password probed, or was called unreachable: %v", err)
 	}
@@ -418,11 +454,12 @@ func TestProbe(t *testing.T) {
 func TestProbeUnreachable(t *testing.T) {
 	e := newEnv(t, fakes.MailOptions{}, map[string]string{"smtp_host": "localhost"})
 	req := state.ProbeRequest{Record: e.rec, Manifest: e.m.Manifest, Slot: brokerlocal.SlotDefault,
-		Kind: store.KindToken, Secret: []byte(e.srv.Password)}
+		Credential: typed(e.rec, e.srv.Password)}
 	withSubmissionPort := func(p uint16) {
 		f := slices.Clone(e.rec.Fence[brokerlocal.SlotDefault])
 		f[1].Port = &p
 		req.Record.Fence = map[string][]brokerlocal.FenceEntry{brokerlocal.SlotDefault: f}
+		req.Credential = typed(req.Record, e.srv.Password)
 	}
 	unreachable := func(tr *Transport, want string) {
 		t.Helper()
@@ -579,7 +616,7 @@ func TestSignInTimeout(t *testing.T) {
 				return nil, ctx.Err()
 			}}
 		req := state.ProbeRequest{Record: e.rec, Manifest: e.m.Manifest, Slot: brokerlocal.SlotDefault,
-			Kind: store.KindToken, Secret: []byte(e.srv.Password)}
+			Credential: typed(e.rec, e.srv.Password)}
 		start := time.Now()
 		_, err := e.tr.Probe(context.Background(), req)
 		if u, ok := errors.AsType[*state.Unreachable](err); !ok || u.Cause != "no sign-in answer in 1s" {
@@ -609,7 +646,7 @@ func TestSignInTimeout(t *testing.T) {
 	f[0].Port = &p
 	e.rec.Fence = map[string][]brokerlocal.FenceEntry{brokerlocal.SlotDefault: f}
 	req := state.ProbeRequest{Record: e.rec, Manifest: e.m.Manifest, Slot: brokerlocal.SlotDefault,
-		Kind: store.KindToken, Secret: []byte(e.srv.Password)}
+		Credential: typed(e.rec, e.srv.Password)}
 	start := time.Now()
 	_, err = e.tr.Probe(context.Background(), req)
 	if u, ok := errors.AsType[*state.Unreachable](err); !ok || u.Cause != "no sign-in answer in 1s" {

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/manifest"
@@ -79,8 +80,8 @@ type identity struct {
 
 // app is the OAuth client: id and secret from the connection's "app" slot.
 type app struct {
-	id     string
-	secret []byte
+	id   string
+	cred store.Credential
 }
 
 // tokenRequest posts a token request to the variant's token URL after checking it against the record's "oauth" fence,
@@ -97,11 +98,18 @@ func (m *Manager) tokenRequest(ctx context.Context, rec brokerlocal.ConnectionRe
 // postToken posts a token request to t, whose fence the caller checked. ClientAuth "none" (a public client, whose
 // client_id the form already holds) sends no secret.
 func (m *Manager) postToken(ctx context.Context, t netguard.Target, o *manifest.OAuth, h *manifest.Headers, a app, form url.Values, who identity) (issued, error) {
+	var secret []byte
+	if o.ClientAuth != "none" {
+		var err error
+		if secret, err = a.cred.SecretFor("https://" + t.Authority()); err != nil {
+			return issued{}, ErrFence // it was entered for the servers of the oauth fence alone
+		}
+	}
 	switch o.ClientAuth {
 	case "basic", "none":
 	default: // "post"
 		form.Set("client_id", a.id)
-		form.Set("client_secret", string(a.secret))
+		form.Set("client_secret", string(secret))
 	}
 	body, contentType, err := tokenBody(o, form)
 	if err != nil {
@@ -120,7 +128,7 @@ func (m *Manager) postToken(ctx context.Context, t netguard.Target, o *manifest.
 	req.Header.Set("User-Agent", m.c.UserAgent)
 	if o.ClientAuth == "basic" {
 		// RFC 6749 2.3.1: both parts form-urlencoded before Basic encoding.
-		req.SetBasicAuth(url.QueryEscape(a.id), url.QueryEscape(string(a.secret)))
+		req.SetBasicAuth(url.QueryEscape(a.id), url.QueryEscape(string(secret)))
 	}
 	resp, err := m.c.HTTP.Do(req)
 	if err != nil {

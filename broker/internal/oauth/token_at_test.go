@@ -12,11 +12,17 @@ import (
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/netguard"
 )
+
+// testApp is an OAuth app whose secret goes to any server.
+func testApp(id string, secret []byte) app {
+	return app{id: id, cred: store.Credential{Kind: store.KindOAuth2, Secret: store.NewSecret(secret)}}
+}
 
 // tokenEndpoint is a fake token endpoint that answers every request with body, and records the forms it got.
 func tokenEndpoint(t *testing.T, body func(form url.Values) string) (*Manager, brokerlocal.ConnectionRecord, string) {
@@ -55,7 +61,7 @@ func TestUserTokenAt(t *testing.T) {
 		return string(b)
 	}
 	m, rec, tu := tokenEndpoint(t, both)
-	is, err := m.tokenRequest(context.Background(), rec, userVariant(tu), nil, app{id: "a", secret: []byte("s")}, exchange)
+	is, err := m.tokenRequest(context.Background(), rec, userVariant(tu), nil, testApp("a", []byte("s")), exchange)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +74,7 @@ func TestUserTokenAt(t *testing.T) {
 	// A bot variant (top level) of the same answer keeps the bot token, as before.
 	top := *userVariant(tu)
 	top.ScopeParam, top.TokenAt = "", ""
-	if is, err := m.tokenRequest(context.Background(), rec, &top, nil, app{id: "a", secret: []byte("s")}, exchange); err != nil ||
+	if is, err := m.tokenRequest(context.Background(), rec, &top, nil, testApp("a", []byte("s")), exchange); err != nil ||
 		string(is.tokens.Access) != bot {
 		t.Fatalf("top level: %v", err)
 	}
@@ -81,7 +87,7 @@ func TestUserTokenAt(t *testing.T) {
 		"authed_user wrong":    `{"ok":true,"authed_user":"` + user + `"}`,
 	} {
 		m, rec, tu := tokenEndpoint(t, func(url.Values) string { return body })
-		_, err := m.tokenRequest(context.Background(), rec, userVariant(tu), nil, app{id: "a", secret: []byte("s")}, exchange)
+		_, err := m.tokenRequest(context.Background(), rec, userVariant(tu), nil, testApp("a", []byte("s")), exchange)
 		if err == nil {
 			t.Fatalf("%s: accepted", name)
 		}
@@ -98,7 +104,7 @@ func TestUserTokenAt(t *testing.T) {
 		}
 		return `{"ok":true,"access_token":"` + user + `","token_type":"user","refresh_token":"` + canary.Refresh("r") + `","expires_in":43200}`
 	})
-	is, err = m.tokenRequest(context.Background(), rec, userVariant(tu), nil, app{id: "a", secret: []byte("s")},
+	is, err = m.tokenRequest(context.Background(), rec, userVariant(tu), nil, testApp("a", []byte("s")),
 		url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"r"}})
 	if err != nil || string(is.tokens.Access) != user {
 		t.Fatalf("refresh: %v", err)

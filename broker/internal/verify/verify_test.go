@@ -343,7 +343,7 @@ func TestCredentialActions(t *testing.T) {
 	h.prober.mu.Lock()
 	h.prober.m[newSecret] = account
 	h.prober.mu.Unlock()
-	sealed, err := hpke.Seal(h.sealPub, workspace, h.brokerID, h.con, "default", []byte(newSecret))
+	sealed, err := hpke.Seal(h.sealPub, workspace, h.brokerID, h.con, "default", h.destination(), []byte(newSecret))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +365,7 @@ func TestCredentialActions(t *testing.T) {
 	if res.Frame.GetCredential().GetAccountId() != account {
 		t.Fatalf("credential result %v", res.Frame.GetCredential())
 	}
-	if c, err := h.st.Credential(h.ctx, h.con, "default"); err != nil || string(c.Secret) != newSecret {
+	if c, err := h.st.Credential(h.ctx, h.con, "default"); err != nil || string(c.SecretUnsent()) != newSecret {
 		t.Fatal("rotated credential not stored")
 	}
 	// check

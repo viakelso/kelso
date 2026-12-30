@@ -288,7 +288,8 @@ func (e *Executor) matchOpRoute(bound *manifest.Bound, method string, t netguard
 func fileFailure(code string, sent bool) (brokerv1.ExecResult_Status, string) {
 	switch code {
 	case grant.RefusalFenceViolation, grant.RefusalSSRFBlocked, grant.RefusalRouteMismatch,
-		grant.RefusalOAuthRefreshRejected, grant.RefusalOAuthClientRejected, grant.RefusalCredentialMissing:
+		grant.RefusalOAuthRefreshRejected, grant.RefusalOAuthClientRejected, grant.RefusalCredentialMissing,
+		grant.RefusalCredentialMoved:
 		if !sent {
 			return brokerv1.ExecResult_REFUSED, code
 		}
@@ -370,7 +371,9 @@ func (e *Executor) executeFile(ctx context.Context, req *brokerv1.ExecRequest, c
 		if errors.As(cause, &fe) {
 			frame.Status, frame.Refusal = fe.status, fe.code
 		} else {
-			frame.Status, frame.Refusal = fileFailure(code, sent)
+			if frame.Status, frame.Refusal = fileFailure(code, sent); frame.Status == brokerv1.ExecResult_REFUSED {
+				frame.RefusalDetail = oe.refusalDetail()
+			}
 		}
 		fs := fileSigned{hosts: hosts}
 		if resp != nil {

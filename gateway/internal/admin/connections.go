@@ -1413,7 +1413,8 @@ func (a *Admin) RemoveConnection(ctx context.Context, req gen.RemoveConnectionRe
 }
 
 // GetSealTarget names the broker key a credential for this connection is sealed to (pkg/hpke), with what a client
-// needs to check it: the broker's identity key, the sealing key's signature and the SAS inputs.
+// needs to check it: the broker's identity key, the sealing key's signature and the SAS inputs; and the destination the
+// credential is sealed for, from the broker's record.
 func (a *Admin) GetSealTarget(ctx context.Context, req gen.GetSealTargetRequestObject) (gen.GetSealTargetResponseObject, error) {
 	_, c, err := a.visibleConnection(ctx, req.Connection)
 	if err != nil {
@@ -1432,7 +1433,16 @@ func (a *Admin) GetSealTarget(ctx context.Context, req gen.GetSealTargetRequestO
 	if b.Status != "active" {
 		return nil, kelso.New(problem.BrokerUnavailable, "the broker holding the connection is not active")
 	}
-	return gen.GetSealTarget200JSONResponse{Broker: b.ID, Connection: c.ID, Workspace: string(a.cfg.Workspace),
+	rec, err := current(c)
+	if err != nil {
+		return nil, err
+	}
+	major := int(c.ConnectorMajor)
+	m, _, err := a.manifest(c.Connector, &major)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetSealTarget200JSONResponse{Broker: b.ID, Connection: c.ID, Workspace: string(a.cfg.Workspace), Destination: rec.Destination(manifest.InjectHosts(*m, rec.Config)),
 		IdentityPub: b64.EncodeToString(b.IdentityPub), SealingPub: b64.EncodeToString(b.SealingPub),
 		SealingPubSig: b64.EncodeToString(b.SealingPubSig), JoinGid: b64.EncodeToString(b.JoinGid),
 		JoinTokenId: b.JoinTokenID, Suite: SealSuite}, nil

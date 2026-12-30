@@ -52,7 +52,7 @@ func TestSlackUserTokenBeginComplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokens, err := oauth.DecodeTokens(cred.Secret)
+	tokens, err := oauth.DecodeTokens(cred.SecretUnsent())
 	if err != nil || !strings.HasPrefix(string(tokens.Access), "xoxp-") || len(tokens.Refresh) != 0 {
 		t.Fatalf("stored token %.5s…: want the user token (xoxp-) and no refresh token", tokens.Access)
 	}

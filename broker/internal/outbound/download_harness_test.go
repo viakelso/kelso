@@ -41,6 +41,7 @@ import (
 const (
 	hostAPI     = "api.filesvc.test"   // fence of the filesvc connector
 	hostMedia   = "media.filesvc.test" // inject file host (same registrable domain)
+	hostMedia2  = "media2.filesvc.test"
 	hostStore   = "blob.storage.test"  // cred: none file host
 	hostExtra   = "objects.local.test" // a record file_hosts entry (cred: none, redirect target only)
 	hostEvil    = "evil.attacker.test" // never declared
@@ -53,7 +54,7 @@ const (
 	hostTG      = "api.telegram.org"
 )
 
-var svcHosts = []string{hostAPI, hostMedia, hostStore, hostExtra, hostEvil, hostSlack, hostSlackF, hostLinear,
+var svcHosts = []string{hostAPI, hostMedia, hostMedia2, hostStore, hostExtra, hostEvil, hostSlack, hostSlackF, hostLinear,
 	hostLinearU, hostNotion, hostNotionS, hostTG}
 
 // filesManifests are test manifests modelled on 25's table.

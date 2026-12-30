@@ -15,7 +15,9 @@
 //     string the operator read from `kelso-broker join` (or the keys, join token and join_gid equal a pin made that
 //     way earlier).
 //
-// Only then does Seal encrypt, with the HPKE info bound to workspace, broker, connection and slot.
+// Only then does Seal encrypt, with the HPKE info bound to workspace, broker, connection, slot and the target's
+// destination. The caller shows Target.Servers and Target.FileServers before it asks for the credential: the broker refuses the blob once the
+// connection goes anywhere else, so the credential reaches only servers the person saw.
 package seal
 
 import (
@@ -27,6 +29,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -42,7 +45,7 @@ const Suite = "DHKEM(X25519,HKDF-SHA256)/HKDF-SHA256/AES-256-GCM"
 // Funcs are the primitives Verify and Seal use: pkg/sas.Derive and pkg/hpke.Seal by default. Tests may replace them.
 type Funcs struct {
 	Derive func(identityPub, sealingPub, gatewayIdentitySHA256 []byte, joinTokenID string) (string, error)
-	HPKE   func(recipientPub []byte, wsp, brk, con, slot string, plaintext []byte) ([]byte, error)
+	HPKE   func(recipientPub []byte, wsp, brk, con, slot string, destination []string, plaintext []byte) ([]byte, error)
 }
 
 // Default uses the real primitives.
@@ -87,10 +90,48 @@ func (g Gateway) checkJoinGID(join []byte) error {
 // Target is a verified seal target.
 type Target struct {
 	Workspace, Broker, Connection string
+	Destination                   []string // brokerlocal.ConnectionRecord.Destination, as the gateway gave it
 	IdentityPub, SealingPub       []byte
 	JoinTokenID                   string
 	JoinGID                       []byte // the gateway identity hash the broker joined under, checked against the pin
 	SAS                           string // recomputed by the client
+}
+
+// Servers are the URL prefixes the connection sends slot's credential to, by the target's destination: the slot's own
+// fence entries (the token endpoint's for an OAuth app), or all of them for a slot that has none. FileServers are what it
+// sends the credential to besides these.
+func (t *Target) Servers(slot string) []string {
+	servers, _ := brokerlocal.DestinationServers(t.Destination, slot)
+	return servers
+}
+
+// FileServers are the URL prefixes of the service's file hosts that get slot's credential too, for uploads and
+// downloads. A caller shows them with Servers.
+func (t *Target) FileServers(slot string) []string {
+	_, files := brokerlocal.DestinationServers(t.Destination, slot)
+	return files
+}
+
+// checkDestination refuses a target without a server to show, and one whose servers can't be shown as they are.
+func checkDestination(lines []string) error {
+	servers := 0
+	for _, l := range lines {
+		kind, rest, _ := strings.Cut(l, " ")
+		if kind != "fence" && kind != "files" {
+			continue
+		}
+		_, url, _ := strings.Cut(rest, " ")
+		if url == "" || strings.ContainsFunc(url, func(r rune) bool { return r <= ' ' || r > '~' }) {
+			return fmt.Errorf("%w: malformed destination", ErrMismatch)
+		}
+		if kind == "fence" {
+			servers++
+		}
+	}
+	if servers == 0 {
+		return fmt.Errorf("%w: the target names no server", ErrMismatch)
+	}
+	return nil
 }
 
 // Pin returns the pin for this target.
@@ -142,6 +183,9 @@ func (f Funcs) Verify(t api.SealTarget, gw Gateway, wantConnection, wantSAS stri
 	if wantConnection == "" || subtle.ConstantTimeCompare([]byte(t.Connection), []byte(wantConnection)) != 1 {
 		return nil, fmt.Errorf("%w: the target is for another connection than the one named", ErrMismatch)
 	}
+	if err := checkDestination(t.Destination); err != nil {
+		return nil, err
+	}
 	joinGID, got, err := f.joined(idPub, sealPub, t.JoinGid, t.JoinTokenId, gw)
 	if err != nil {
 		return nil, err
@@ -164,7 +208,7 @@ func (f Funcs) Verify(t api.SealTarget, gw Gateway, wantConnection, wantSAS stri
 		}
 	}
 	return &Target{
-		Workspace: t.Workspace, Broker: t.Broker, Connection: t.Connection,
+		Workspace: t.Workspace, Broker: t.Broker, Connection: t.Connection, Destination: slices.Clone(t.Destination),
 		IdentityPub: idPub, SealingPub: sealPub, JoinTokenID: t.JoinTokenId, JoinGID: joinGID, SAS: got,
 	}, nil
 }
@@ -261,7 +305,7 @@ func (f Funcs) Seal(t *Target, slot string, secret []byte) ([]byte, error) {
 		}
 		clear(a.Secret)
 	}
-	blob, err := f.HPKE(t.SealingPub, t.Workspace, t.Broker, t.Connection, slot, secret)
+	blob, err := f.HPKE(t.SealingPub, t.Workspace, t.Broker, t.Connection, slot, t.Destination, secret)
 	if err != nil {
 		return nil, fmt.Errorf("seal: %w", err)
 	}

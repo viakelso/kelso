@@ -210,7 +210,7 @@ func TestProbeFailureLeavesTheOldCredential(t *testing.T) {
 		t.Fatalf("other account: err = %v", err)
 	}
 	cred, err := w.st.Credential(w.ctx, con, brokerlocal.SlotDefault)
-	if err != nil || string(cred.Secret) != fakes.GitHubToken || cred.Version != 1 {
+	if err != nil || string(cred.SecretUnsent()) != fakes.GitHubToken || cred.Version != 1 {
 		t.Fatalf("stored credential changed: v%d", cred.Version)
 	}
 	expect(t, w.get(con), brokerv1.ExecResult_OK, "")

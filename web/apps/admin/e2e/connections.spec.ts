@@ -183,6 +183,39 @@ test("a pasted token leaves the browser only sealed to the broker", async ({ sig
   await expect(page.getByLabel("Token")).toHaveValue("");
 });
 
+test("a token typed for another server is refused, and the form shows the new one and asks again", async ({ signedIn: page, mockLog, violations }) => {
+  const token = githubPAT("moved");
+  // The connection moved after the form showed where it goes.
+  let moved = false;
+  await page.route(`**/v1/admin/connections/${github}/seal-target`, async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { destination: string[] };
+    if (!moved) body.destination = body.destination.map((l) => l.replace("api.github.com", "old.example.org"));
+    await route.fulfill({ response: res, json: body });
+  });
+  await go(page, `/connections/${github}`);
+  await page.getByRole("button", { name: "Replace credential" }).click();
+  await page.getByText("Or paste a token instead").click();
+  await expect(page.getByTestId("sealed-for-default")).toContainText("https://old.example.org/");
+  await page.getByLabel("Token").fill(token);
+  moved = true;
+  await page.getByRole("button", { name: "Seal and store with passkey" }).click();
+  await confirmStepUp(page, /Rotate a credential|Store a credential/);
+  await expect(page.getByText(/seal_mismatch/)).toBeVisible();
+  await expect(page.getByText(/enter the credential again/)).toBeVisible();
+  await expect(page.getByTestId("sealed-for-default")).toContainText("https://api.github.com/");
+  await expect(page.getByTestId("sealed-for-default")).toContainText("For files it also sends it to: https://uploads.github.com/");
+  await expect(page.getByLabel("Token")).toHaveValue("");
+  expect((await mockLog()).opened).toEqual([]);
+  // A broker's refusal is a 502, which Chromium logs.
+  expect(violations.splice(0)).toEqual(["console: Failed to load resource: the server responded with a status of 502 (Bad Gateway)"]);
+
+  await page.getByLabel("Token").fill(token);
+  await page.getByRole("button", { name: "Seal and store with passkey" }).click();
+  await confirmStepUp(page, /Rotate a credential|Store a credential/);
+  await expect(page.getByText("Stored for octocat.")).toBeVisible();
+});
+
 test("the OAuth app's client id and secret leave the browser only sealed together; the token form never takes the app slot", async ({ signedIn: page, mockLog }) => {
   const secret = canary("appsecret");
   const requests: string[] = [];

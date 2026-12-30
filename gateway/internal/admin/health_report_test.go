@@ -72,6 +72,12 @@ func TestHealthReport(t *testing.T) {
 			probed(in, "failing", "account_probe_failed")
 			in.oauth = false
 		}, "failing", []string{"credential_rejected/repaste"}},
+		{"entered for another server", func(in *healthInput) {
+			probed(in, "failing", "credential_moved")
+			in.activity.CredentialSource = credentialPasted
+		}, "failing", []string{"credential_rejected/repaste"}},
+		{"entered for another server, by a call", failed("broker_refused", "credential_moved", "credential_moved"),
+			"failing", []string{"credential_rejected/repaste"}},
 		// The newest evidence wins, in both orders.
 		{"probe refused, then a call worked", func(in *healthInput) {
 			in.conn.Health, in.conn.HealthCode, in.conn.HealthCheckedAt = "failing", "account_probe_failed", ago(time.Hour)

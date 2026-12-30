@@ -401,7 +401,7 @@ func exportKeyring(ctx context.Context, st state, f *os.File, out string, stdout
 			fp = gatewayid.Fingerprint(id.GID())
 		}
 	}
-	sealed, err := hpke.Seal(pub, exportWsp, exportBrk, exportCon, exportSlot, raw)
+	sealed, err := hpke.Seal(pub, exportWsp, exportBrk, exportCon, exportSlot, nil, raw)
 	if err != nil {
 		return fmt.Errorf("seal the keyring: %w", err)
 	}
@@ -455,7 +455,7 @@ func restoreKeyring(st state, b []byte, key string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	raw, err := hpke.Open(sk, exportWsp, exportBrk, exportCon, exportSlot, x.Sealed)
+	raw, err := hpke.Open(sk, exportWsp, exportBrk, exportCon, exportSlot, nil, x.Sealed)
 	if err != nil {
 		return errors.New("the export doesn't open with this recovery key")
 	}

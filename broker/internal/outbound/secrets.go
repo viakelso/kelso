@@ -173,10 +173,10 @@ func (o *Outbound) slotSecrets(ctx context.Context, con, slot string) ([][]byte,
 	if err != nil {
 		return nil, err
 	}
-	defer clear(cred.Secret)
+	defer cred.Secret.Clear()
 	switch cred.Kind {
 	case store.KindOAuth2:
-		t, err := oauth.DecodeTokens(cred.Secret)
+		t, err := oauth.DecodeTokens(cred.SecretUnsent())
 		if err != nil {
 			return nil, err
 		}
@@ -190,7 +190,7 @@ func (o *Outbound) slotSecrets(ctx context.Context, con, slot string) ([][]byte,
 		t.Clear()
 		return out, nil
 	default: // store.KindToken, store.KindApp: the secret itself
-		return [][]byte{slices.Clone(cred.Secret)}, nil
+		return [][]byte{slices.Clone(cred.SecretUnsent())}, nil
 	}
 }
 

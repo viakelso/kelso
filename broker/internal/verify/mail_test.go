@@ -40,11 +40,11 @@ func (m *spyMail) Exec(ctx context.Context, c verify.MailCall) (*verify.MailResp
 	if err != nil {
 		return nil, &verify.OutboundError{Code: grant.RefusalCredentialMissing}
 	}
-	res := mailwire.Result{Status: mailwire.StatusOK, Folders: []mailwire.Folder{{Name: "echo " + string(cred.Secret)}}}
+	res := mailwire.Result{Status: mailwire.StatusOK, Folders: []mailwire.Folder{{Name: "echo " + string(cred.SecretUnsent())}}}
 	if c.Verb == mailwire.VerbSubmit {
 		res = mailwire.Result{Status: mailwire.StatusOK, SMTP: 250}
 	}
-	return &verify.MailResponse{Result: res, Injected: [][]byte{bytes.Clone(cred.Secret)}}, nil
+	return &verify.MailResponse{Result: res, Injected: [][]byte{bytes.Clone(cred.SecretUnsent())}}, nil
 }
 
 func (m *spyMail) count() int {

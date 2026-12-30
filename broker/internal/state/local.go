@@ -137,10 +137,10 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 			if err != nil {
 				return refuse(brokerlocal.CodeInvalidObject, "config")
 			}
-			if slot := signInMoved(tx, id, prev.Fence, fence); slot != "" {
+			next.Config, next.Fence = maps.Clone(e.Config), fence
+			if slot := s.signInMoved(tx, prev, next); slot != "" {
 				return refuse(brokerlocal.CodeInvalidObject, "slot "+slot+" holds a sign-in made at the present host: kelso-broker credential delete first")
 			}
-			next.Config, next.Fence = maps.Clone(e.Config), fence
 		}
 		if e.Ceiling != nil {
 			next.Ceiling = *e.Ceiling
@@ -195,17 +195,13 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 	return next, nil
 }
 
-// signInMoved returns a slot whose stored OAuth sign-in the fence next would send to a host that prev doesn't name, or
-// "". A sign-in's token is one service's; unlike a token the operator pastes, nobody chose it for the new host.
-func signInMoved(tx *store.Tx, con string, prev, next map[string][]brokerlocal.FenceEntry) string {
-	for _, c := range tx.Credentials(con) {
-		if c.Kind != store.KindOAuth2 {
-			continue
-		}
-		for _, e := range next[c.Slot] {
-			if !slices.ContainsFunc(prev[c.Slot], func(p brokerlocal.FenceEntry) bool { return p.Host == e.Host }) {
-				return c.Slot
-			}
+// signInMoved returns a slot whose stored OAuth sign-in the config change from prev to next would send to another server
+// (host and port, file hosts included), or "". A sign-in's token is one service's; unlike a token the operator pastes,
+// nobody chose it for the new host.
+func (s *State) signInMoved(tx *store.Tx, prev, next brokerlocal.ConnectionRecord) string {
+	for _, c := range tx.Credentials(prev.ID) {
+		if c.Kind == store.KindOAuth2 && len(next.ServersBeyond(c.Slot, s.files(next), prev.Servers(c.Slot, s.files(prev)))) > 0 {
+			return c.Slot
 		}
 	}
 	return ""

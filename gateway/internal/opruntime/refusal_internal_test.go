@@ -49,6 +49,15 @@ func TestEmptySlotSaysWhatToDo(t *testing.T) {
 		!strings.Contains(ke.Detail, "kelso connections oauth notion --slot mcp") {
 		t.Fatalf("mcp empty slot: %#v", err)
 	}
+	// A credential entered for another server: the broker's detail names the servers, in every kind of call.
+	const servers = "the credential in slot default was entered for https://a.example.org; the connection would now send it to https://b.example.org; enter it again"
+	moved := &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalCredentialMoved, RefusalDetail: servers}
+	for name, err := range map[string]error{"http": refusalOf(moved), "mail": mailRefusal(moved)} {
+		if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != grant.RefusalCredentialMoved ||
+			ke.Detail != "Nothing was sent: "+servers+" (an admin: kelso connections credential)" {
+			t.Errorf("%s: %#v", name, err)
+		}
+	}
 	other := &kelso.Error{Code: problem.Transient}
 	if got := emptySlot(other, "notion", "mcp"); !errors.Is(got, other) || got.Error() != other.Error() {
 		t.Fatal("another error changed")

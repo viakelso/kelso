@@ -32,10 +32,10 @@ func TestCredentialNotStoredAfterAMove(t *testing.T) {
 			}
 		}
 	}
-	check := func(t *testing.T, e *env, con string, err error, code string) {
+	check := func(t *testing.T, e *env, con string, err error, code, want string) {
 		t.Helper()
-		if code != grant.RefusalRequestMismatch {
-			t.Errorf("answered %q (%v), want request_mismatch", code, err)
+		if code != want {
+			t.Errorf("answered %q (%v), want %s", code, err, want)
 		}
 		if c, err := e.store.Credential(ctx, con, brokerlocal.SlotDefault); err == nil {
 			t.Errorf("version %d was stored for the new host", c.Version)
@@ -51,7 +51,41 @@ func TestCredentialNotStoredAfterAMove(t *testing.T) {
 		e.prober.during = move
 		_, err := e.st.LocalSetCredential(ctx, state.Commit{Connection: con, Slot: brokerlocal.SlotDefault,
 			Kind: store.KindToken, Secret: []byte(secret)})
-		check(t, e, con, err, state.Code(err))
+		check(t, e, con, err, state.Code(err), grant.RefusalRequestMismatch)
+	})
+	t.Run("while the prompt waits", func(t *testing.T) {
+		e, con, move := setup(t)
+		rec, _, err := e.st.Record(con)
+		if err != nil {
+			t.Fatal(err)
+		}
+		move()
+		_, err = e.st.LocalSetCredential(ctx, state.Commit{Connection: con, Slot: brokerlocal.SlotDefault,
+			Kind: store.KindToken, Secret: []byte(secret), Destination: e.st.Destination(rec)})
+		check(t, e, con, err, state.Code(err), grant.RefusalRequestMismatch)
+	})
+	t.Run("after the token was sealed", func(t *testing.T) {
+		e, con, move := setup(t)
+		put := func(sealed []byte) *brokerv1.ChangeOutcome {
+			return e.st.Apply(ctx, &brokerv1.ChangeProposal{ChangeId: changeID(), Kind: state.KindCredential, ConnectionId: con,
+				Slot: brokerlocal.SlotDefault, Sealed: sealed})
+		}
+		sealed := e.seal(con, brokerlocal.SlotDefault, secret)
+		move()
+		o := put(sealed)
+		check(t, e, con, nil, o.GetCode(), grant.RefusalSealMismatch)
+		// The gateway sends the grant without waiting for that outcome, and the grant's answer is what the person sees.
+		id := o.GetChangeId()
+		if !e.st.PendingChange(id, con, brokerlocal.SlotDefault) {
+			t.Fatal("the grant would be answered change_required")
+		}
+		g := grant.Grant{Con: con, Act: grant.Action{K: grant.ActionCredential, Op: state.OpPut, Slot: brokerlocal.SlotDefault, Change: id}}
+		_, err := e.st.ExecCredential(ctx, g, &brokerv1.CredentialAction{Op: state.OpPut, Slot: brokerlocal.SlotDefault, ChangeId: id})
+		check(t, e, con, err, grant.RefusalCode(err), grant.RefusalSealMismatch)
+		// Typed again for the new host, it is taken.
+		if o := put(e.seal(con, brokerlocal.SlotDefault, secret)); o.GetStatus() == brokerlocal.OutcomeRefused {
+			t.Errorf("sealed for the new host: %s", o.GetCode())
+		}
 	})
 	t.Run("while the sealed token is held", func(t *testing.T) {
 		e, con, move := setup(t)
@@ -63,6 +97,6 @@ func TestCredentialNotStoredAfterAMove(t *testing.T) {
 		move()
 		g := grant.Grant{Con: con, Act: grant.Action{K: grant.ActionCredential, Op: state.OpPut, Slot: brokerlocal.SlotDefault, Change: id}}
 		_, err := e.st.ExecCredential(ctx, g, &brokerv1.CredentialAction{Op: state.OpPut, Slot: brokerlocal.SlotDefault, ChangeId: id})
-		check(t, e, con, err, grant.RefusalCode(err))
+		check(t, e, con, err, grant.RefusalCode(err), grant.RefusalSealMismatch)
 	})
 }

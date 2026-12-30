@@ -1275,10 +1275,15 @@ export function handlers(w: World) {
     x.status = "removed";
     return x;
   });
+  // Where a connection goes, as the broker's record says (pkg/brokerlocal Destination).
+  const destination = (x: S["Connection"]) =>
+    x.connector === "github"
+      ? ["connector github 1", "fence default https://api.github.com/", "fence oauth https://github.com/login/oauth/access_token", "files default https://uploads.github.com/"]
+      : [...Object.entries(x.config ?? {}).map(([k, v]) => `config ${k}=${v}`), `connector ${x.connector} ${x.connector_major}`, ...(x.fence ?? [`https://${x.connector}.fakes.test/`]).map((u) => `fence default ${u}`)].sort();
   route("GET", "/v1/admin/connections/{connection}/seal-target", {}, (c) => {
     const x = conn(c);
     const k = brokerKeys;
-    return { workspace, broker: k.broker, connection: x.id, identity_pub: k.identity_pub, sealing_pub: k.sealing_pub, sealing_pub_sig: k.sealing_pub_sig, join_token_id: "join_aaaaaaaaaaaaaaaaaaaaaaaaaa", join_gid: gatewayGID, suite: hpke.suiteName } satisfies S["SealTarget"];
+    return { workspace, broker: k.broker, connection: x.id, destination: destination(x), identity_pub: k.identity_pub, sealing_pub: k.sealing_pub, sealing_pub_sig: k.sealing_pub_sig, join_token_id: "join_aaaaaaaaaaaaaaaaaaaaaaaaaa", join_gid: gatewayGID, suite: hpke.suiteName } satisfies S["SealTarget"];
   });
   route("POST", "/v1/admin/connections/{connection}/credentials", { stepUp: true }, async (c) => {
     const x = conn(c);
@@ -1288,9 +1293,9 @@ export function handlers(w: World) {
     const sk = await hpke.importX25519Private(b64url.decode(brokerKeys.sealing_priv));
     let pt: Uint8Array;
     try {
-      pt = await hpke.open(sk, b64url.decode(brokerKeys.sealing_pub), hpke.info(workspace, b.broker, x.id, b.slot), b64url.decode(b.sealed));
+      pt = await hpke.open(sk, b64url.decode(brokerKeys.sealing_pub), hpke.info(workspace, b.broker, x.id, b.slot, ...destination(x)), b64url.decode(b.sealed));
     } catch {
-      throw new MockError(403, "broker_refused", "seal_mismatch");
+      throw new MockError(502, "broker_refused", "The connection's server or its broker's key changed after the credential was typed, so it was not used. Check the server the connection goes to now, then enter the credential again.", "seal_mismatch");
     }
     if (b.slot === "app") {
       // The OAuth app: the broker takes only an app credential {client_id, secret} and stores it without a probe.

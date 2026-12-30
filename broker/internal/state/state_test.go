@@ -303,7 +303,7 @@ func TestAccountPinAndProbe(t *testing.T) {
 		t.Fatalf("unreachable on the host: %v", err)
 	}
 	c, err := e.store.Credential(ctx, conA, "default")
-	if err != nil || string(c.Secret) != a1 || c.Version != 1 {
+	if err != nil || string(c.SecretUnsent()) != a1 || c.Version != 1 {
 		t.Fatalf("old credential: %v %v", c, err)
 	}
 	// A rotate to the same account succeeds.
@@ -352,7 +352,7 @@ func TestCredentialProposals(t *testing.T) {
 		t.Fatalf("app put: %v %v (probes %d -> %d)", res, err, probes, e.prober.count())
 	}
 	if c, err := e.st.Store().Credential(ctx, conA, "app"); err != nil || c.Kind != store.KindApp || c.ClientID != "Iv1.web" ||
-		string(c.Secret) != canary.ClientSecret("app") {
+		string(c.SecretUnsent()) != canary.ClientSecret("app") {
 		t.Fatalf("stored app credential: %v %v", c, err)
 	}
 	// Once the local operator sets the app on the host, the tunnel can no longer replace it: a gateway swapping in

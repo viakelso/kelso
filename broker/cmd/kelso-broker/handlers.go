@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // A handler runs one local command against an opened broker. The same handlers serve the control socket of the
@@ -36,6 +37,7 @@ var handlers = map[string]handler{
 	"ceiling.apply":      {run: ceilingApply},
 	"settings.show":      {run: settingsShow},
 	"settings.apply":     {run: settingsApply},
+	"credential.target":  {run: credentialTarget},
 	"credential.set":     {run: credentialSet},
 	"credential.delete":  {run: credentialDelete},
 	"oauth.start":        {run: oauthStart, daemon: true},
@@ -127,6 +129,9 @@ type recordJSON struct {
 	Ceiling            ceilingJSON            `json:"ceiling"`
 	Status             string                 `json:"status"`
 	Lock               string                 `json:"lock,omitempty"` // 27: "max" or "full" (kelso-broker lock set)
+	// EnterAgain says which stored credentials aren't used, because the connection goes to a server they weren't
+	// entered for (06 A credential is for one destination).
+	EnterAgain []string `json:"enter_again,omitempty"`
 }
 
 func recordOut(r brokerlocal.ConnectionRecord) recordJSON {
@@ -212,7 +217,9 @@ func connectionSet(ctx context.Context, a *app, raw json.RawMessage) (any, error
 		return nil, err
 	}
 	a.notify()
-	return recordOut(rec), nil
+	out := recordOut(rec)
+	out.EnterAgain = a.state.MovedCredentials(rec)
+	return out, nil
 }
 
 type connectionUpgradeArgs struct {
@@ -230,7 +237,9 @@ func connectionUpgrade(ctx context.Context, a *app, raw json.RawMessage) (any, e
 		return nil, err
 	}
 	a.notify()
-	return recordOut(rec), nil
+	out := recordOut(rec)
+	out.EnterAgain = a.state.MovedCredentials(rec)
+	return out, nil
 }
 
 type idArgs struct {
@@ -261,6 +270,7 @@ func connectionList(_ context.Context, a *app, raw json.RawMessage) (any, error)
 	out := []recordJSON{}
 	for _, r := range recs {
 		j := recordOut(r)
+		j.EnterAgain = a.state.MovedCredentials(r)
 		if l, ok := m.Lock(r.ID); err == nil && ok {
 			j.Lock = "max"
 			if l.Full {
@@ -353,6 +363,9 @@ type credentialSetArgs struct {
 	// AppFrom shares the OAuth app of another connection of the same connector (slot app only); the secret is
 	// copied inside the broker and never passes through the command line.
 	AppFrom string `json:"app_from,omitempty"`
+	// Destination is the connection's (credential.target) as the prompt showed it; a secret comes with it, and is refused
+	// once the connection goes elsewhere.
+	Destination []string `json:"destination,omitempty"`
 }
 
 type committedJSON struct {
@@ -366,6 +379,27 @@ type committedJSON struct {
 	Scopes       []string `json:"scopes,omitempty"`
 	ExpiresAt    string   `json:"expires_at,omitempty"`
 	ClientID     string   `json:"client_id,omitempty"`
+}
+
+// credentialTarget answers with the record a credential is about to be typed for and where it goes.
+func credentialTarget(_ context.Context, a *app, raw json.RawMessage) (any, error) {
+	var in idArgs
+	if err := decode(raw, &in); err != nil {
+		return nil, err
+	}
+	rec, ok, err := a.state.Record(in.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errors.New("unknown connection")
+	}
+	return credentialTargetJSON{Record: recordOut(rec), Destination: a.state.Destination(rec)}, nil
+}
+
+type credentialTargetJSON struct {
+	Record      recordJSON `json:"record"`
+	Destination []string   `json:"destination"`
 }
 
 func credentialSet(ctx context.Context, a *app, raw json.RawMessage) (any, error) {
@@ -397,8 +431,11 @@ func credentialSet(ctx context.Context, a *app, raw json.RawMessage) (any, error
 	if len(in.Secret) == 0 {
 		return nil, errors.New("empty secret")
 	}
+	if len(in.Destination) == 0 {
+		return nil, errors.New("no destination: ask for credential.target before the secret")
+	}
 	c, err := a.state.LocalSetCredential(ctx, state.Commit{Connection: in.Connection, Slot: in.Slot, Kind: kind,
-		Secret: in.Secret, ClientID: in.ClientID, Scopes: in.Scopes})
+		Secret: in.Secret, ClientID: in.ClientID, Scopes: in.Scopes, Destination: in.Destination})
 	if err != nil {
 		return nil, err
 	}
@@ -433,12 +470,15 @@ func shareApp(ctx context.Context, a *app, in credentialSetArgs) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s has no OAuth app: %w", in.AppFrom, err)
 	}
-	defer clear(app.Secret)
+	defer app.Secret.Clear()
 	if app.Kind != store.KindApp || app.ClientID == "" {
 		return nil, fmt.Errorf("%s has no OAuth app", in.AppFrom)
 	}
+	if err := state.CheckServers(manifest.Manifest{}, dst, app.Meta()); err != nil {
+		return nil, fmt.Errorf("%s would get the app of %s: %w", in.Connection, in.AppFrom, err)
+	}
 	c, err := a.state.LocalSetCredential(ctx, state.Commit{Connection: in.Connection, Slot: brokerlocal.SlotApp,
-		Kind: store.KindApp, Secret: app.Secret, ClientID: app.ClientID})
+		Kind: store.KindApp, Secret: app.SecretUnsent(), ClientID: app.ClientID, Destination: a.state.Destination(dst)})
 	if err != nil {
 		return nil, err
 	}

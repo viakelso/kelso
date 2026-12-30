@@ -217,7 +217,8 @@ sequenceDiagram
   The string the gateway computes (`RegisterResult.sas`, `Broker.sas`) is for display only.
 - **Sealing from the CLI.** `GET /v1/admin/connections/{c}/seal-target` returns raw values only: `identity_pub`,
   `sealing_pub`, `sealing_pub_sig`, `join_token_id` and `join_gid` (the gateway identity hash the broker joined
-  under), with no string computed by the gateway. The `kelso` CLI verifies the signature, checks that `join_gid` is
+  under), and the connection's [destination](#a-credential-is-for-one-destination), with no string computed by the
+  gateway. The `kelso` CLI verifies the signature, checks that `join_gid` is
   its pinned identity or an ancestor of it in the verified `identity_chain`, recomputes the short authentication
   string itself from those values and `join_gid`, compares it with the string `kelso-broker join` printed (or its
   earlier pin), and only then seals. Because the string covers the sealing key, a gateway can't substitute a sealing
@@ -1295,9 +1296,58 @@ run by one operator, who is already trusted with more than this
 | Local prompt (strictest) | `kelso-broker credential set <connection>` on the broker host | nothing | no |
 | Local OAuth | `kelso-broker oauth start <connection>` on the broker host: the broker creates `state` and the PKCE verifier, and prints or opens the authorization URL. The provider redirects to the gateway callback, and the gateway forwards the code to the broker that owns `state` (`oauth.complete`). The broker exchanges the code with the app's client secret, which it also holds, and stores the tokens | the code and `state` (useless without the verifier and client secret); account metadata | no |
 | OAuth from the web UI | the same, but the gateway sends `oauth.begin` over the tunnel (a grant). The account pin and the account index still hold: a code for another account, or for an account another connection holds, is refused | as above | **partly**: a compromised gateway chooses which broker runs the flow, so it could start it at a broker it enrolled ([Broker enrolment](#broker-enrolment)). It can't switch an existing connection to another account |
-| Token pasted in the CLI | the CLI encrypts the secret to the broker's X25519 sealing key with **HPKE** (RFC 9180, `DHKEM(X25519)`, `HKDF-SHA256`, `AES-256-GCM`), sealing only to a sealing key signed by the broker's identity key, after recomputing the short authentication string itself ([Registration](#registration)). The HPKE `info` is `"kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot` (length-prefixed), so a blob can't be replayed into another workspace, broker, connection or slot; the broker opens with the values of the `ChangeProposal` and refuses a mismatch. The blob travels in a `ChangeProposal` through the gateway | ciphertext only | no for the secret; the gateway can drop or delay the change |
+| Token pasted in the CLI | the CLI encrypts the secret to the broker's X25519 sealing key with **HPKE** (RFC 9180, `DHKEM(X25519)`, `HKDF-SHA256`, `AES-256-GCM`), sealing only to a sealing key signed by the broker's identity key, after recomputing the short authentication string itself ([Registration](#registration)). The HPKE `info` is `"kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖ destination` (each part length-prefixed), so a blob can't be replayed into another workspace, broker, connection or slot, nor used for [another server](#a-credential-is-for-one-destination); the broker opens with the values of the `ChangeProposal` and its own record, and refuses a mismatch (`seal_mismatch`). The blob travels in a `ChangeProposal` through the gateway | ciphertext only | no for the secret; the gateway can drop or delay the change |
 | Token pasted in the web UI | the same sealing, but in a gateway-served page | ciphertext only | **yes**: a compromised gateway's page could capture the token before sealing, or seal it to a broker it controls. The UI says so and offers the local or CLI path |
 | Refresh | inside the broker, before a call or a check (`check` probes the renewed credential) when the token expires within 60 s, or once after an auth error; rotated refresh tokens are committed and read back before use. It needs no manifest setting: the broker keeps a refresh token whenever a token answer carries one (GitHub: always for an OAuth app registered from 5 January 2027 on, for an older one only with "Expire user access tokens" on, which its setup guide asks for). When the answer to a renewal is lost, the broker can't know whether the service spent the refresh token, so later calls post it again: one at a time, the first at once, the next after 5 s, twice as long each time up to 1 min; until then a call that needs the renewal ends in `upstream_error`. If the service did spend the token, it refuses. A refused renewal is not posted again for that credential (a refusal of the client: until the `app` slot changes too), and from then on every call or check is refused without being sent: `oauth_refresh_rejected` (the refresh token expired or was revoked, e.g. Google's 7 days for an app in Testing; the gateway's health shows `sign_in_expired` with the setup guide's explanation) or `oauth_client_rejected` (the app's client) | nothing | no |
+
+#### A credential is for one destination
+
+The person who types a credential does it for the servers they see, so the credential goes to those or nowhere. A
+connection's **destination** is its connector and major, its config and its fence, written as sorted lines
+(`brokerlocal.ConnectionRecord.Destination`: `connector gitlab 1`, `config host=git.example.org`,
+`fence default https://git.example.org/api/v4/`). A file host with `cred: inject` ([25](25-files.md)) gets the credential
+too, outside the fence, and is a line of its own (`files default https://uploads.github.com/`). The record doesn't hold
+these: gateway and broker each take them from their manifest of the connector, and a new or changed one needs a new major
+(`compat_files_inject`, `compat_files_host`).
+
+- **Before the secret is typed**, the client gets the destination and shows its servers, the file hosts apart ("also sends
+  it to … for files"): the CLI and the web admin with
+  the seal target, `kelso-broker credential set` from the broker's own record.
+- **The secret is bound to it.** The CLI and the web admin seal under those lines; the host command sends them along with
+  the secret. The broker opens or takes the secret only while its record has the same destination, tries it at no other
+  server, and compares again in the transaction that stores it. The same holds for a sign-in from its start.
+- **A changed host or fence** in between ends in `seal_mismatch` (`request_mismatch` on the host and for a sign-in), and
+  the person checks the server and enters the credential again. A narrowed fence and a connector update count as a change.
+  The account, the ceiling and the status don't.
+
+- **It holds while the credential is stored.** The broker keeps, encrypted with a pasted token, password or app secret,
+  the servers it was entered for: scheme, host and port of each fence entry and file host of its slot, and of the token
+  endpoint's for the app's secret. Before each use (a call, a check, a renewal, the start of a sign-in, sharing the app with another
+  connection) it compares them with the record it acts on. A server that isn't among them, after a config change or a
+  connector update, ends the use: `credential_moved`, nothing is sent, and `refusal_detail` names the old and the new
+  server. Fewer servers, or another path on the same ones, change nothing.
+- **One place hands it out.** The store gives a credential's plaintext only for a server that is named with it, the one the
+  request goes to, and refuses a server the credential wasn't entered for (`store.Credential.SecretFor`). So a retry, a
+  redirect, a file step, an identity probe or a new way of sending can't skip the comparison. The few uses that send
+  nothing (finding the secret in an answer) are listed in a test, which fails when one is added.
+- **A slot is checked at its own servers.** The MCP server's own slot has no identity probe, when a credential is stored or
+  checked later: the service's API isn't where it was entered for. Such a check says only that the credential is there and
+  not moved.
+- **It isn't deleted.** Entering it again binds it to the present servers, and a connection that goes back can use it
+  again. `kelso-broker connection set`, `upgrade` and `list` say which credential to enter again (`enter_again`), the
+  refresh's step-up screen says it before the change, and the gateway's health after it.
+- **A credential stored before brokers recorded this** gets the servers its connection's record has at the first start
+  that does. From then on it is bound like any other.
+- **Going back to an older broker** isn't possible with the stored credentials: a broker from before this can't read one
+  that has servers recorded, so nothing is sent, and it can't replace one until it is deleted. The newer broker reads them
+  again. A credential the older broker stored itself gets, at the newer one's next start, the servers its connection has by
+  then.
+- **A changed TLS pin or login name** (mail) is no other server: the credential stays.
+- **A sign-in's tokens** aren't compared this way: nobody typed them for a server. The broker refuses to change the
+  config to another host or port, a file host's included, while it holds one, and a connector update that adds a server keeps it.
+
+A gateway that names a false destination gains nothing: the broker compares with its own record. In the web admin the page
+itself comes from the gateway, so there this protects against a change, not against the gateway.
 
 For high-value credentials, use the local prompt or local OAuth.
 

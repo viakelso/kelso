@@ -31,11 +31,13 @@ type Credential struct {
 	Slot       string
 	Kind       string
 	Version    uint32 // 1 for the first version; set by the store
-	Secret     []byte
+	Secret     Secret
 	ExpiresAt  time.Time // zero if the secret doesn't expire
 	Scopes     []string  // scopes granted (OAuth), for display
 	ClientID   string    // slot "app": the OAuth client id (not secret)
 	Local      bool      // set by the local operator on the broker host, not over the tunnel
+	// Servers are the origins a pasted token or an app's secret was entered for (brokerlocal.ConnectionRecord.Servers).
+	Servers []string
 	// Fingerprint identifies this stored credential (CredentialMeta.Fingerprint); set by the store.
 	Fingerprint [32]byte
 }
@@ -44,7 +46,7 @@ type Credential struct {
 func (c Credential) Meta() CredentialMeta {
 	return CredentialMeta{Connection: c.Connection, Slot: c.Slot, Kind: c.Kind, Version: c.Version,
 		ExpiresAt: c.ExpiresAt, Scopes: slices.Clone(c.Scopes), ClientID: c.ClientID, Local: c.Local,
-		Fingerprint: c.Fingerprint}
+		Servers: slices.Clone(c.Servers), Fingerprint: c.Fingerprint}
 }
 
 // String never prints the secret.
@@ -66,6 +68,7 @@ type CredentialMeta struct {
 	ClientID   string
 	StoredAt   time.Time
 	Local      bool // set on the broker host (06 OAuth apps: a host-set app is not replaceable over the tunnel)
+	Servers    []string
 	// Fingerprint is SHA-256 of the stored ciphertext: it changes on every write (each seal draws a fresh nonce),
 	// even when Version repeats because the slot was deleted and set again. It reveals nothing of the secret.
 	Fingerprint [32]byte
@@ -86,11 +89,13 @@ type credRow struct {
 	ClientID string   `cbor:"client_id"`
 	At       int64    `cbor:"at"` // unix ms
 	Local    bool     `cbor:"local,omitempty"`
+	Servers  []string `cbor:"servers,omitempty"`
 }
 
 func (r credRow) meta() CredentialMeta {
 	m := CredentialMeta{Connection: r.Con, Slot: r.Slot, Kind: r.Kind, Version: r.Version,
 		Scopes: slices.Clone(r.Scopes), ClientID: r.ClientID, StoredAt: time.UnixMilli(r.At).UTC(), Local: r.Local,
+		Servers:     slices.Clone(r.Servers),
 		Fingerprint: sha256.Sum256(r.CT)}
 	if r.Exp != 0 {
 		m.ExpiresAt = time.Unix(r.Exp, 0).UTC()
@@ -98,13 +103,14 @@ func (r credRow) meta() CredentialMeta {
 	return m
 }
 
-// payload is what is encrypted: the secret together with the metadata the broker acts on, so that expiry, scopes
-// and the client id are authenticated too. The row keeps plain copies only for listing without decrypting.
+// payload is what is encrypted: the secret together with the metadata the broker acts on, so that expiry, scopes, the
+// client id and the servers are authenticated too. The row keeps plain copies only for listing without decrypting.
 type payload struct {
 	Secret   []byte   `cbor:"secret"`
 	Exp      int64    `cbor:"exp"`
 	Scopes   []string `cbor:"scopes"`
 	ClientID string   `cbor:"client_id"`
+	Servers  []string `cbor:"servers,omitempty"`
 }
 
 // SealedCredential is a credential version encrypted for the store, ready for Tx.PutCredential.
@@ -123,7 +129,7 @@ func validCredential(c Credential) error {
 		return fmt.Errorf("%w: connection and slot", ErrInvalid)
 	case c.Kind != KindToken && c.Kind != KindOAuth2 && c.Kind != KindApp:
 		return fmt.Errorf("%w: credential kind", ErrInvalid)
-	case len(c.Secret) == 0 || len(c.Secret) > MaxSecretBytes:
+	case c.Secret.Empty() || len(c.Secret.b) > MaxSecretBytes:
 		return fmt.Errorf("%w: secret size", ErrInvalid)
 	}
 	return nil
@@ -153,7 +159,7 @@ func (s *Store) Seal(ctx context.Context, c Credential, version uint32) (*Sealed
 	if !c.ExpiresAt.IsZero() {
 		exp = c.ExpiresAt.Unix()
 	}
-	pt, err := dcbor.Marshal(payload{Secret: c.Secret, Exp: exp, Scopes: c.Scopes, ClientID: c.ClientID})
+	pt, err := dcbor.Marshal(payload{Secret: c.Secret.b, Exp: exp, Scopes: c.Scopes, ClientID: c.ClientID, Servers: c.Servers})
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +174,7 @@ func (s *Store) Seal(ctx context.Context, c Credential, version uint32) (*Sealed
 	}
 	row := credRow{V: 1, Con: c.Connection, Slot: c.Slot, Kind: c.Kind, Version: version, KRef: kref,
 		WDEK: sealed.Wrapped.Ciphertext, CT: sealed.Ciphertext, Scopes: slices.Clone(c.Scopes), ClientID: c.ClientID,
-		Exp: exp, At: s.now().UnixMilli(), Local: c.Local}
+		Exp: exp, At: s.now().UnixMilli(), Local: c.Local, Servers: slices.Clone(c.Servers)}
 	return &SealedCredential{row: row}, nil
 }
 
@@ -231,6 +237,27 @@ func (t *Tx) PutCredential(sc *SealedCredential, expect uint32) error {
 	return t.tx.Bucket(bucketCreds).Put(credKey(sc.row.Con, sc.row.Slot), b)
 }
 
+// RecordServers writes servers to the row of a credential that was stored without any. It needs no decryption, so the row
+// alone holds them; those of a credential sealed with its servers are never changed.
+func (t *Tx) RecordServers(con, slot string, servers []string) error {
+	r, ok, err := t.credRow(con, slot)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotFound
+	}
+	if len(r.Servers) > 0 {
+		return fmt.Errorf("%w: the credential has its servers", ErrInvalid)
+	}
+	r.Servers = slices.Clone(servers)
+	b, err := dcbor.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return t.tx.Bucket(bucketCreds).Put(credKey(con, slot), b)
+}
+
 // DeleteCredential destroys the credential in a slot. It reports whether one existed.
 func (t *Tx) DeleteCredential(con, slot string) (bool, error) {
 	b := t.tx.Bucket(bucketCreds)
@@ -280,8 +307,11 @@ func (s *Store) open(ctx context.Context, r credRow) (Credential, error) {
 	if err != nil || len(p.Secret) == 0 {
 		return Credential{}, fmt.Errorf("%w: credential payload", ErrCorrupt)
 	}
-	c := Credential{Connection: r.Con, Slot: r.Slot, Kind: r.Kind, Version: r.Version, Secret: p.Secret,
-		Scopes: p.Scopes, ClientID: p.ClientID, Local: r.Local, Fingerprint: sha256.Sum256(r.CT)}
+	c := Credential{Connection: r.Con, Slot: r.Slot, Kind: r.Kind, Version: r.Version, Secret: NewSecret(p.Secret),
+		Scopes: p.Scopes, ClientID: p.ClientID, Local: r.Local, Servers: p.Servers, Fingerprint: sha256.Sum256(r.CT)}
+	if len(p.Servers) == 0 {
+		c.Servers = slices.Clone(r.Servers) // RecordServers
+	}
 	if p.Exp != 0 {
 		c.ExpiresAt = time.Unix(p.Exp, 0).UTC()
 	}
@@ -325,7 +355,7 @@ func (s *Store) commit(ctx context.Context, c Credential, expect uint32, of *[32
 	if err != nil {
 		return Credential{}, err
 	}
-	if got.Version != expect+1 || subtle.ConstantTimeCompare(got.Secret, c.Secret) != 1 {
+	if got.Version != expect+1 || subtle.ConstantTimeCompare(got.Secret.b, c.Secret.b) != 1 {
 		return Credential{}, errors.Join(ErrVersionConflict, errors.New("store: read-back differs from the committed credential"))
 	}
 	return got, nil

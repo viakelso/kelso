@@ -67,7 +67,7 @@ func telegramStore(t *testing.T, tok string) *store.Store {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	if _, err := st.CommitRotated(ctx, store.Credential{Connection: "con_tg", Slot: "default", Kind: store.KindToken,
-		Secret: []byte(tok)}, 0); err != nil {
+		Secret: store.NewSecret([]byte(tok)), Servers: []string{"https://api.telegram.org", "https://example.com"}}, 0); err != nil {
 		t.Fatal(err)
 	}
 	return st
@@ -122,16 +122,16 @@ func TestTelegramPathInjection(t *testing.T) {
 
 	// The identity probe injects the same way and pins the bot's id; the account is a bot, as the manifest's
 	// constant kind says of every Bot API token.
-	acct, err := o.Probe(ctx, state.ProbeRequest{Record: rec, Manifest: m.Manifest, Slot: "default", Kind: store.KindToken,
-		Secret: []byte(fakes.TelegramBotToken)})
+	acct, err := o.Probe(ctx, state.ProbeRequest{Record: rec, Manifest: m.Manifest, Slot: "default",
+		Credential: typed(rec, m, []byte(fakes.TelegramBotToken))})
 	if err != nil || acct.ID != strconv.Itoa(fakes.TelegramBotID) || acct.Label != fakes.TelegramBotUsername ||
 		acct.Kind != manifest.ActorBot {
 		t.Fatalf("probe: %+v %v", acct, err)
 	}
 	// A token the Bot API refuses fails the probe without naming it.
 	bad := strconv.Itoa(fakes.TelegramBotID) + ":" + canary.New("telegram-revoked")
-	_, err = o.Probe(ctx, state.ProbeRequest{Record: rec, Manifest: m.Manifest, Slot: "default", Kind: store.KindToken,
-		Secret: []byte(bad)})
+	_, err = o.Probe(ctx, state.ProbeRequest{Record: rec, Manifest: m.Manifest, Slot: "default",
+		Credential: typed(rec, m, []byte(bad))})
 	if err == nil {
 		t.Fatal("a refused token passed the probe")
 	}
@@ -154,8 +154,8 @@ func TestTelegramPathInjection(t *testing.T) {
 	noCanary(t, "timeout", err)
 	// A probe that meets a dropped connection or a timeout.
 	env.Inject(fakes.HostTelegram, fakes.Fault{Drop: true})
-	_, err = o.Probe(ctx, state.ProbeRequest{Record: rec, Manifest: m.Manifest, Slot: "default", Kind: store.KindToken,
-		Secret: []byte(fakes.TelegramBotToken)})
+	_, err = o.Probe(ctx, state.ProbeRequest{Record: rec, Manifest: m.Manifest, Slot: "default",
+		Credential: typed(rec, m, []byte(fakes.TelegramBotToken))})
 	if err == nil {
 		t.Fatal("a dropped probe passed")
 	}

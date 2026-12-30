@@ -61,7 +61,7 @@ func (p *prober) Probe(_ context.Context, req state.ProbeRequest) (state.Account
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.calls++
-	if id, ok := p.m[string(req.Secret)]; ok {
+	if id, ok := p.m[string(req.Credential.SecretUnsent())]; ok {
 		return state.Account{ID: id}, nil
 	}
 	return state.Account{}, errors.New("401")
@@ -85,12 +85,12 @@ func (o *spyOutbound) Do(ctx context.Context, c verify.Call) (*verify.Response, 
 		return nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Err: err}
 	}
 	if o.answer != nil {
-		return o.answer(c, cred.Secret)
+		return o.answer(c, cred.SecretUnsent())
 	}
-	body, _ := json.Marshal(map[string]any{"id": 1001, "echo": "Bearer " + string(cred.Secret)})
+	body, _ := json.Marshal(map[string]any{"id": 1001, "echo": "Bearer " + string(cred.SecretUnsent())})
 	return &verify.Response{Status: 200, Header: http.Header{"Content-Type": {"application/json"},
-		"Set-Cookie": {"s=" + string(cred.Secret)}, "X-Echo": {base64.StdEncoding.EncodeToString(cred.Secret)}},
-		Body: body, Injected: [][]byte{bytes.Clone(cred.Secret)}}, nil
+		"Set-Cookie": {"s=" + string(cred.SecretUnsent())}, "X-Echo": {base64.StdEncoding.EncodeToString(cred.SecretUnsent())}},
+		Body: body, Injected: [][]byte{bytes.Clone(cred.SecretUnsent())}}, nil
 }
 
 func (o *spyOutbound) count() int {
@@ -385,4 +385,14 @@ func expectStatus(t *testing.T, r verify.Result, st brokerv1.ExecResult_Status, 
 	if r.Frame.GetStatus() != st || r.Frame.GetRefusal() != code {
 		t.Fatalf("result %s/%q, want %s/%q", r.Frame.GetStatus(), r.Frame.GetRefusal(), st, code)
 	}
+}
+
+// destination is where the harness's connection goes now, which a credential for it is sealed under.
+func (h *harness) destination() []string {
+	h.t.Helper()
+	rec, _, err := h.state.Record(h.con)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return h.state.Destination(rec)
 }
