@@ -925,8 +925,8 @@ func (s *PollScheduler) committed(id string, seq uint64) {
 	s.poke()
 }
 
-// maxInterval is the longest interval that keeps a source within its cap: cap − the recent poll duration − the
-// margin, and never above max_s.
+// maxInterval is the longest interval from the start of one poll to the start of the next that keeps a source within
+// its cap: cap − the recent poll duration − the margin, and never above max_s.
 func maxInterval(src *source) time.Duration {
 	m := latency.MaxInterval(time.Duration(src.rec.CapS)*time.Second, recentDuration(src))
 	m = min(m, time.Duration(src.rec.Cadence.MaxS)*time.Second)
@@ -1006,7 +1006,10 @@ func (s *PollScheduler) schedule(src *source, o outcome, changed bool, now time.
 		src.durs = src.durs[1:]
 	}
 	minI := time.Duration(src.rec.Cadence.MinS) * time.Second
-	maxI := maxInterval(src)
+	// The next poll is set from the end of this one, while the cap counts from its start: a poll longer than the margin
+	// would otherwise make the next one late.
+	maxI := max(min(maxInterval(src), latency.MaxInterval(time.Duration(src.rec.CapS)*time.Second, recentDuration(src)+o.dur)),
+		time.Second)
 	if changed {
 		src.interval = minI
 	} else {

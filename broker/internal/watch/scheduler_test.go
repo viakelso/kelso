@@ -1062,6 +1062,56 @@ func TestBlockedPollIsLate(t *testing.T) {
 	}
 }
 
+// One poll slower than the margin doesn't make the next one late: the source stays ok, at a tight cap and at a loose one.
+// A poll that takes too long for the cap still degrades it.
+func TestSlowPollDoesNotDelayTheNext(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		capS, maxS uint32
+		took       time.Duration
+		late       bool
+	}{
+		{"tight cap", 60, 50, 9 * time.Second, false},
+		{"loose cap", 240, 234, 9 * time.Second, false},
+		{"too slow for the cap", 60, 50, 40 * time.Second, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			src := h.issueSource(h.conA, usrA, "p1", tc.capS)
+			src.Cadence.MaxS = tc.maxS
+			expectApplied(t, h.source(src))
+			h.advance(20*time.Minute, time.Second) // idle: polled at its longest interval
+			hold := make(chan struct{})
+			setHold := func(c chan struct{}) {
+				h.svc.mu.Lock()
+				defer h.svc.mu.Unlock()
+				h.svc.hold = c
+			}
+			setHold(hold)
+			n := len(h.svc.requests())
+			for deadline := time.Now().Add(20 * time.Second); len(h.svc.requests()) == n; time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("no poll reached the service")
+				}
+				h.clk.Advance(time.Second)
+			}
+			setHold(nil) // only this poll is slow
+			h.clk.Advance(tc.took)
+			close(hold)
+			h.settle()
+			late := false
+			for range int(tc.capS) * 2 {
+				h.advance(time.Second, time.Second)
+				st, _ := h.sch.Status(src.ID)
+				late = late || st.State == watch.StateDegraded && st.Reason == watch.ReasonPollLate
+			}
+			if late != tc.late {
+				t.Fatalf("degraded for a late poll after one of %v: %v, want %v", tc.took, late, tc.late)
+			}
+		})
+	}
+}
+
 // A new source whose first poll can't start is late once its cap has passed since it was added.
 func TestBlockedFirstPollIsLate(t *testing.T) {
 	h := newHarness(t, func(h *harness) { h.maxPolls = 1 })
