@@ -391,8 +391,8 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 	// turn that into a stream of provider calls: within CheckInterval of the last recorded result (or, for a member's
 	// unrecorded probe, of the last such probe), and while a probe of the connection is running, the answer is the
 	// connection as last checked. A member's probe never holds back an admin's check, which records.
-	if apart, tried := a.slotApart(c, slot); apart {
-		return a.checkSlotApart(ctx, p, who, c, slot, tried, record)
+	if apart, works, calls := a.slotApart(c, slot); apart {
+		return a.checkSlotApart(ctx, p, who, c, gen.ConnectionSlotCheck{Slot: slot, State: works}, record && !calls)
 	}
 	if c.HealthCheckedAt != nil && a.now().Sub(*c.HealthCheckedAt) < CheckInterval || !record && a.probedLately(c.ID) ||
 		!a.startCheck(c.ID) {
@@ -468,37 +468,38 @@ type slotCheck struct {
 }
 
 // slotApart reports whether slot holds another credential than the connection's own, whose check says nothing about
-// the connection's health: the MCP server's, or a stream's app-level token. tried: the broker tries it with the
-// service. Without the manifest of the connection's major only the default slot is known to be the connection's own.
-func (a *Admin) slotApart(c store.Connection, slot string) (apart, tried bool) {
+// the connection's health: the MCP server's, or a stream's app-level token. works is what a check that the broker
+// doesn't refuse says of it, and calls whether the broker may call the service for it. Without the manifest of the
+// connection's major only the default slot is known to be the connection's own, and of another one the gateway knows
+// neither what it is nor whether the broker tried it.
+func (a *Admin) slotApart(c store.Connection, slot string) (apart bool, works gen.ConnectionSlotCheckState, calls bool) {
 	m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor))
 	if !ok {
-		return slot != brokerlocal.SlotDefault, false
+		return slot != brokerlocal.SlotDefault, gen.ConnectionSlotCheckStateStored, true
 	}
-	_, tried = manifest.SocketSlot(*m, slot)
-	return tried || slot == a.ownMCPSlot(c), tried
+	if _, socket := manifest.SocketSlot(*m, slot); socket {
+		return true, gen.ConnectionSlotCheckStateAccepted, true
+	}
+	return slot == a.ownMCPSlot(c), gen.ConnectionSlotCheckStateStored, false
 }
 
 func slotKey(con, slot string) string { return con + "/" + slot }
 
 // checkSlotApart is Check now for a slot apart: the answer always says what the check found (slot_check), and nothing of
-// it is recorded. Its last outcome is the answer within CheckInterval, except for someone who may change the connection
-// where the check calls no provider.
-func (a *Admin) checkSlotApart(ctx context.Context, p core.Principal, who actor, c store.Connection, slot string,
-	tried, change bool) (gen.CheckConnectionResponseObject, error) {
-	key := slotKey(c.ID, slot)
-	sc, lately := a.slotCheckedLately(key)
-	if !lately || change && !tried {
+// it is recorded. sc is the outcome of a check the broker doesn't refuse. The slot's last outcome is the answer within
+// CheckInterval, unless always: someone who may change the connection asks, and the check calls no provider.
+func (a *Admin) checkSlotApart(ctx context.Context, p core.Principal, who actor, c store.Connection, sc gen.ConnectionSlotCheck,
+	always bool) (gen.CheckConnectionResponseObject, error) {
+	key := slotKey(c.ID, sc.Slot)
+	if last, lately := a.slotCheckedLately(key); lately && !always {
+		sc = last
+	} else {
 		if !a.startCheck(key) {
 			return nil, kelso.New(problem.Conflict, "a check of this slot is running; try again in a moment")
 		}
 		defer a.endCheck(key)
-		sc = gen.ConnectionSlotCheck{Slot: slot, State: gen.ConnectionSlotCheckStateStored}
-		if tried {
-			sc.State = gen.ConnectionSlotCheckStateAccepted
-		}
 		var ke *kelso.Error
-		switch _, _, err := a.askCheck(ctx, p, who, c, slot); {
+		switch _, _, err := a.askCheck(ctx, p, who, c, sc.Slot); {
 		case err == nil:
 		case errors.As(err, &ke) && ke.Code == problem.BrokerRefused && ke.Refusal != "":
 			sc.State, sc.Code = gen.ConnectionSlotCheckStateUnusable, &ke.Refusal

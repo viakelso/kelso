@@ -339,7 +339,7 @@ func TestCheckOfAnotherSlot(t *testing.T) {
 		Origin: gen.ConnectionOriginTunnel, Scope: gen.ConnectionScopePersonal, Health: gen.ConnectionHealthOk, BrokerGroup: "default"}}
 	code := "change_required"
 	for want, sc := range map[string]gen.ConnectionSlotCheck{
-		"It wasn't tried":                 {State: gen.ConnectionSlotCheckStateStored},
+		"isn't known from this check":     {State: gen.ConnectionSlotCheckStateStored},
 		"the service accepted":            {State: gen.ConnectionSlotCheckStateAccepted},
 		"can't be used (change_required)": {State: gen.ConnectionSlotCheckStateUnusable, Code: &code},
 		"the broker could not be reached": {State: gen.ConnectionSlotCheckStateOffline},

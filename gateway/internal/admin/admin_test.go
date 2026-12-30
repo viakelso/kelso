@@ -2410,6 +2410,52 @@ func TestCheckOfAStreamSlotIsNoHealth(t *testing.T) {
 	}
 }
 
+// The broker is ahead of the gateway: it knows the connection's major, the gateway doesn't. So the gateway can't tell what
+// a slot is, nor whether the broker tried it with the service: it says only that the broker has the credential, leaves the
+// connection's health alone, and keeps the limit for everyone.
+func TestCheckOfASlotOfAnUnknownMajor(t *testing.T) {
+	w := newWorld(t)
+	preset := gen.ShortcutReadOnly
+	res, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "slack", Label: "chat", Shortcut: &preset}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	con := gen.Connection(res.(gen.CreateConnection201JSONResponse))
+	rec := w.broker.records[con.Id]
+	rec.Major = 99
+	obj, err := brokerlocal.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
+		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Id: con.Id, Object: obj, Label: "chat"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.get("chat").ConnectorMajor; got != 99 {
+		t.Fatalf("major %d", got)
+	}
+	for _, slot := range []string{"mcp", "stream"} {
+		before := len(w.broker.grants)
+		for i := range 2 {
+			out, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "chat", Body: &gen.ConnectionCheck{Slot: &slot}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := gen.Connection(out.(gen.CheckConnection200JSONResponse))
+			if c.Health != gen.ConnectionHealthUnknown || c.HealthCheckedAt != nil {
+				t.Errorf("%s: health %s", slot, c.Health)
+			}
+			if c.SlotCheck == nil || c.SlotCheck.Slot != slot || c.SlotCheck.State != gen.ConnectionSlotCheckStateStored {
+				t.Errorf("%s, check %d: %+v", slot, i+1, c.SlotCheck)
+			}
+		}
+		if n := len(w.broker.grants) - before; n != 1 {
+			t.Errorf("%s: the owner's two checks asked the broker %d times", slot, n)
+		}
+	}
+}
+
 // upgradedWorld is a gateway that knows two majors of a connector, whose uploads go to a server of each major's own, and
 // a connection "work" that its broker's host has moved from the first to the second.
 func upgradedWorld(t *testing.T, second func(*manifest.Manifest)) *world {

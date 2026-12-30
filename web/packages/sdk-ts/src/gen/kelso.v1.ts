@@ -4992,7 +4992,7 @@ export interface components {
         ConnectionSlotCheck: {
             slot: string;
             /**
-             * @description stored: a credential is there and was entered for the server the connection uses; whether the server takes it shows with the next call. accepted: it was tried and the service took it. unusable: code says why, such as change_required for an empty slot. offline: the broker could not be reached.
+             * @description stored: a credential is there and was entered for the server the connection uses; whether the server takes it isn't known from the check and shows with the next call. accepted: it was tried and the service took it. unusable: code says why, such as change_required for an empty slot. offline: the broker could not be reached.
              * @enum {string}
              */
             state: "stored" | "accepted" | "unusable" | "offline";
