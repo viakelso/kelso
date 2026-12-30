@@ -296,6 +296,9 @@ func TestRecordRequest(t *testing.T) {
 		if a.GetConnectionId() != id {
 			t.Errorf("answered for %q", a.GetConnectionId())
 		}
+		if (a.GetRecordRevision() > 0) != (len(a.GetObject()) > 0) {
+			t.Errorf("a record of %d bytes, up to write %d", len(a.GetObject()), a.GetRecordRevision())
+		}
 		return a.GetObject()
 	}
 	want, err := brokerlocal.RecordDigest(rec)

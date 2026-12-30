@@ -547,7 +547,7 @@ func (f stateSink) BrokerState(context.Context, core.WorkspaceID, core.BrokerID,
 	return core.RecordFollowUp{}, nil
 }
 
-func (stateSink) BrokerRecord(context.Context, core.WorkspaceID, core.BrokerID, string, []byte) (core.RecordFollowUp, error) {
+func (stateSink) BrokerRecord(context.Context, core.WorkspaceID, core.BrokerID, string, []byte, core.RecordPlace) (core.RecordFollowUp, error) {
 	return core.RecordFollowUp{}, nil
 }
 
@@ -555,7 +555,7 @@ func (stateSink) Disabling(context.Context, core.WorkspaceID, core.BrokerID, str
 	return nil, 0, false, nil
 }
 
-func (stateSink) BrokerDisabled(context.Context, core.WorkspaceID, core.BrokerID, string, int64, bool) error {
+func (stateSink) BrokerDisabled(context.Context, core.WorkspaceID, core.BrokerID, string, core.Disabled) error {
 	return nil
 }
 

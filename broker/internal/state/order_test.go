@@ -4,7 +4,10 @@ import (
 	"context"
 	"testing"
 
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/conformance/testkit/canary"
+	"viakelso.com/kelso/pkg/brokerlocal"
 )
 
 // A report has a higher record revision after each change of a record, whoever made it, and the same one without a change:
@@ -35,5 +38,76 @@ func TestReportsAreOrdered(t *testing.T) {
 			t.Fatal(err)
 		}
 		report("an edit to "+status, true)
+	}
+}
+
+// Each outcome names the write that made its change, not the report's, which is that of the last one: a gateway that got a
+// later change first must see that this one is older. A record's answer names what it is up to.
+func TestOutcomesAreOrdered(t *testing.T) {
+	e := newEnv(t)
+	rec, err := e.st.LocalAddConnection(context.Background(), state.LocalConnection{Connector: "github", Major: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := brokerlocal.StatusDisabled
+	if rec, err = e.st.LocalEditConnection(context.Background(), rec.ID, state.LocalEdit{Status: &off}); err != nil {
+		t.Fatal(err)
+	}
+	narrower := rec
+	narrower.Ceiling.Ops = []string{"github.issue.get"}
+	if out := e.narrow(narrower); out.GetStatus() != brokerlocal.OutcomeApplied {
+		t.Fatalf("narrow: %v", out)
+	}
+	if out := e.narrow(rec); out.GetStatus() != brokerlocal.OutcomeRefused {
+		t.Fatalf("a widening: %v", out)
+	}
+	rep, err := e.st.Report()
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := int64(0)
+	var refused *brokerv1.ChangeOutcome
+	for i, o := range rep.GetChanges() {
+		if o.GetId() != rec.ID {
+			continue
+		}
+		if o.GetStatus() == brokerlocal.OutcomeRefused {
+			refused = o
+			continue
+		}
+		if o.GetRecordRevision() <= last {
+			t.Errorf("outcome %d: revision %d after %d", i, o.GetRecordRevision(), last)
+		}
+		last = o.GetRecordRevision()
+	}
+	if last != rep.GetRecordRevision() {
+		t.Errorf("the last change is %d, the report %d", last, rep.GetRecordRevision())
+	}
+	if refused.GetRecordRevision() != 0 {
+		t.Errorf("a refused change is said to be write %d", refused.GetRecordRevision())
+	}
+	if obj, revision, err := e.st.RecordObject(rec.ID); err != nil || len(obj) == 0 || revision != last {
+		t.Errorf("the answer is up to %d, want %d, %v", revision, last, err)
+	}
+}
+
+// The first credential pins the account in the record: that write has its place too.
+func TestAPinsOutcomeIsOrdered(t *testing.T) {
+	e := newEnv(t)
+	e.prober.set(canary.GitHubPAT("order"), "1001")
+	rec := e.githubRecord(conA, brokerlocal.DefaultCreationCap())
+	if out := e.create(rec); out.GetRecordRevision() == 0 {
+		t.Fatalf("create: %v", out)
+	}
+	if _, err := e.putOverTunnel(conA, canary.GitHubPAT("order")); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := e.st.Report()
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := rep.GetChanges()[len(rep.GetChanges())-1]
+	if len(o.GetObject()) == 0 || o.GetRecordRevision() != rep.GetRecordRevision() {
+		t.Errorf("the pin is write %d, the report %d: %v", o.GetRecordRevision(), rep.GetRecordRevision(), o.GetStatus())
 	}
 }

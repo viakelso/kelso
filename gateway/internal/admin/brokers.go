@@ -620,7 +620,7 @@ func (a *Admin) NarrowBrokerSettings(ctx context.Context, req gen.NarrowBrokerSe
 }
 
 // outcomeErr maps a refused change outcome to broker_refused with its code.
-func outcomeErr(o *brokerv1.ChangeOutcome) error {
+func outcomeErr(o core.ChangeOutcome) error {
 	switch o.GetStatus() {
 	case brokerlocal.OutcomeApplied, brokerlocal.OutcomeClipped:
 		return nil

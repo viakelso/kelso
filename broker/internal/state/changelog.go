@@ -100,6 +100,23 @@ func (s *State) update(fn func(*store.Tx) error) error {
 	return err
 }
 
+// updateRecord is update for a change of a connection record. It returns the revision of that write
+// (ChangeOutcome.record_revision), read in the transaction: another change may follow before the outcome is queued.
+func (s *State) updateRecord(fn func(*store.Tx) error) (int64, error) {
+	var revision int64
+	err := s.update(func(tx *store.Tx) error {
+		if err := fn(tx); err != nil {
+			return err
+		}
+		revision = tx.RecordRevision()
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return revision, nil
+}
+
 func (s *State) maintain() { _ = s.chain.Maintain(context.Background()) } // retried after the next change
 
 // logRefused appends a refused change unless it repeats a recent refusal or the refusal budget is spent.

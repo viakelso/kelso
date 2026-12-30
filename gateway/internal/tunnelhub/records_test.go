@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"connectrpc.com/connect"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -28,6 +32,9 @@ type recordSink struct {
 	confirms  atomic.Int64           // the last one the hub said the broker made
 	looked    chan struct{}          // if set, takes one each time the hub has looked for a disabling
 	failures  int
+
+	answeredAt atomic.Pointer[core.RecordPlace] // of the last answer
+	made       atomic.Pointer[core.Disabled]    // the last disabling the hub said the broker made
 }
 
 func newRecordSink() *recordSink {
@@ -42,7 +49,8 @@ func (n *recordSink) BrokerState(_ context.Context, _ core.WorkspaceID, _ core.B
 }
 
 // BrokerRecord is called by the receive loop only.
-func (n *recordSink) BrokerRecord(_ context.Context, wsp core.WorkspaceID, _ core.BrokerID, con string, object []byte) (core.RecordFollowUp, error) {
+func (n *recordSink) BrokerRecord(_ context.Context, wsp core.WorkspaceID, _ core.BrokerID, con string, object []byte, at core.RecordPlace) (core.RecordFollowUp, error) {
+	n.answeredAt.Store(&at)
 	n.answered <- string(wsp) + " " + con + " " + string(object)
 	if n.failures > 0 {
 		n.failures--
@@ -65,9 +73,10 @@ func (n *recordSink) Disabling(_ context.Context, _ core.WorkspaceID, _ core.Bro
 	return &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: con, Object: *obj}, n.stop.Load(), false, nil
 }
 
-func (n *recordSink) BrokerDisabled(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con string, stop int64, entry bool) error {
-	n.confirms.Store(stop)
-	if entry {
+func (n *recordSink) BrokerDisabled(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con string, d core.Disabled) error {
+	n.confirms.Store(d.Stop)
+	n.made.Store(&d)
+	if d.Entry {
 		n.disabled <- con
 	} else {
 		n.confirmed <- con
@@ -88,6 +97,7 @@ type recordBroker struct {
 func (w *world) recordBroker() *recordBroker {
 	w.t.Helper()
 	b := newBroker(w.t)
+	b.run = "start"
 	w.join(b)
 	return &recordBroker{world: w, b: b, s: w.session(b)}
 }
@@ -511,4 +521,107 @@ func TestPlacesAreBounded(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+// What a broker says of a record goes on with its place in the broker's order: the run of the session and the revision the
+// broker names. Without it a gateway that is behind can't tell an old record from a new one.
+func TestARecordsPlaceIsPassedOn(t *testing.T) {
+	w := newDisablingWorld(t, "con_a")
+	run := w.proposedAt(3)
+	if run <= 0 {
+		t.Fatalf("run %d", run)
+	}
+	w.report("con_a", "one")
+	w.asked("con_a")
+	if err := w.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_RecordAnswer{RecordAnswer: &brokerv1.RecordAnswer{
+		ConnectionId: "con_a", Object: []byte("on"), RecordRevision: 7}}}); err != nil {
+		t.Fatal(err)
+	}
+	take(t, w.sink.answered, string(w.wsp)+" con_a on")
+	if at := *w.sink.answeredAt.Load(); at != (core.RecordPlace{Run: run, Revision: 7}) {
+		t.Errorf("the answer is from %+v", at)
+	}
+	p := w.proposedDisabling()
+	if err := w.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+		Changes: []*brokerv1.ChangeOutcome{{ChangeId: p.GetChangeId(), Id: "con_a", Status: "applied", RecordRevision: 8}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	take(t, w.sink.disabled, "con_a")
+	if d := w.sink.made.Load(); d.Place != (core.RecordPlace{Run: run, Revision: 8}) || string(d.Object) != string(w.off) {
+		t.Errorf("the disabling is from %+v, or its record is missing", d.Place)
+	}
+}
+
+// A record revision no order can have ends the session, and nothing of its frame counts: taken as it comes, a negative one
+// would pass for a broker without an order, and after the highest one no later change of the run would count.
+func TestAnImpossibleRevisionEndsTheSession(t *testing.T) {
+	state := func(r *brokerv1.StateReport) *brokerv1.BrokerFrame {
+		return &brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: r}}
+	}
+	frames := map[string]func(int64) *brokerv1.BrokerFrame{
+		"state report": func(r int64) *brokerv1.BrokerFrame { return state(&brokerv1.StateReport{RecordRevision: r}) },
+		"change outcome": func(r int64) *brokerv1.BrokerFrame {
+			return state(&brokerv1.StateReport{RecordRevision: 5, Changes: []*brokerv1.ChangeOutcome{{RecordRevision: 5}, {RecordRevision: r}}})
+		},
+		"record answer": func(r int64) *brokerv1.BrokerFrame {
+			return &brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_RecordAnswer{RecordAnswer: &brokerv1.RecordAnswer{
+				ConnectionId: "con_a", Object: []byte("on"), RecordRevision: r}}}
+		},
+	}
+	for name, frame := range frames {
+		t.Run(name, func(t *testing.T) {
+			sink := newRecordSink()
+			sink.reported = make(chan struct{}, 8)
+			w := newWorld(t, func(c *tunnelhub.Config) { c.State = sink })
+			for _, revision := range []int64{-1, math.MaxInt64, math.MaxInt64 - 1} {
+				r := w.recordBroker()
+				r.report("con_a", "one")
+				r.asked("con_a")
+				<-sink.reported
+				if err := r.s.Send(frame(revision)); err != nil {
+					t.Fatal(err)
+				}
+				if revision == math.MaxInt64-1 { // the highest that counts
+					select {
+					case <-sink.reported:
+					case <-sink.answered:
+					case <-time.After(10 * time.Second):
+						t.Error("the highest possible revision doesn't count")
+					}
+					continue
+				}
+				_, err := r.receive()
+				if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), name+": record_revision") {
+					t.Errorf("revision %d: %v", revision, err)
+				}
+				if len(sink.reported)+len(sink.answered) != 0 {
+					t.Errorf("revision %d: the frame counts", revision)
+				}
+			}
+		})
+	}
+}
+
+// proposedAt has the broker apply a caller's change with that revision, and returns the run the caller learns.
+func (w *disablingWorld) proposedAt(revision int64) int64 {
+	w.t.Helper()
+	type answer struct {
+		out core.ChangeOutcome
+		err error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		out, err := w.hub.Propose(w.ctx, w.wsp, w.b.id, &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: "con_b"})
+		done <- answer{out, err}
+	}()
+	id := w.proposed().GetChangeId()
+	if err := w.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+		Changes: []*brokerv1.ChangeOutcome{{ChangeId: id, Id: "con_b", Status: "applied", RecordRevision: revision}}}}}); err != nil {
+		w.t.Fatal(err)
+	}
+	a := <-done
+	if a.err != nil || a.out.Place().Revision != revision {
+		w.t.Fatalf("the change is from %+v, %v", a.out.Place(), a.err)
+	}
+	return a.out.Place().Run
 }

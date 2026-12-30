@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -64,7 +63,13 @@ func (w *recordWorld) report(r *brokerv1.StateReport) core.RecordFollowUp {
 
 func (w *recordWorld) answer(obj []byte) core.RecordFollowUp {
 	w.t.Helper()
-	todo, err := w.st.BrokerRecord(w.ctx, w.wsp, w.brk, w.con, obj)
+	return w.answerAt(0, obj)
+}
+
+// answerAt is an answer with that revision, 0 for a broker that names none.
+func (w *recordWorld) answerAt(revision int64, obj []byte) core.RecordFollowUp {
+	w.t.Helper()
+	todo, err := w.st.BrokerRecord(w.ctx, w.wsp, w.brk, w.con, obj, core.PlaceOf(1, revision))
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -110,7 +115,7 @@ func (w *recordWorld) confirm() {
 
 func (w *recordWorld) confirmStop(stop int64) {
 	w.t.Helper()
-	if err := w.st.BrokerDisabled(w.ctx, w.wsp, w.brk, w.con, stop, false); err != nil {
+	if err := w.st.BrokerDisabled(w.ctx, w.wsp, w.brk, w.con, core.Disabled{Stop: stop}); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -377,16 +382,23 @@ func TestALateReportChangesNothing(t *testing.T) {
 // does so before.
 func (w *recordWorld) applied(base store.Connection, obj []byte) {
 	w.t.Helper()
+	if !w.appliedAt(0, base, obj) {
+		w.t.Fatal("the record isn't stored")
+	}
+}
+
+// appliedAt is applied for a change with that revision, 0 for a broker that names none. It reports whether it was stored.
+func (w *recordWorld) appliedAt(revision int64, base store.Connection, obj []byte) (stored bool) {
+	w.t.Helper()
 	rec, err := brokerlocal.DecodeRecord(obj)
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	w.q(func(q *store.Queries) error {
-		if ok, err := routing.Applied(w.ctx, q, w.wsp, w.brk, base, rec, obj, time.Now()); err != nil || !ok {
-			return fmt.Errorf("stored %v, %w", ok, err)
-		}
-		return nil
+		stored, err = routing.Applied(w.ctx, q, w.wsp, w.brk, base, rec, obj, core.PlaceOf(1, revision), time.Now())
+		return err
 	})
+	return stored
 }
 
 func (w *recordWorld) wantRecord(when string, obj []byte) {
@@ -570,15 +582,15 @@ func TestAnAnswerIsTheReportedRecord(t *testing.T) {
 		t.Errorf("%d entries for a dropped answer", n-before)
 	}
 	other := ids.New(ids.PrefixConnection)
-	if _, err := w.st.BrokerRecord(w.ctx, w.wsp, w.brk, w.con, record(t, other)); err == nil {
+	if _, err := w.st.BrokerRecord(w.ctx, w.wsp, w.brk, w.con, record(t, other), core.RecordPlace{}); err == nil {
 		t.Error("another connection's record was accepted")
 	}
-	if _, err := w.st.BrokerRecord(w.ctx, w.wsp, core.BrokerID(w.broker()), w.con, narrow); err == nil {
+	if _, err := w.st.BrokerRecord(w.ctx, w.wsp, core.BrokerID(w.broker()), w.con, narrow, core.PlaceOf(1, 9)); err == nil {
 		t.Error("another broker's record was accepted")
 	}
 	unheld := newRecordWorld(t)
 	unheld.con = unheld.insertWithoutBroker()
-	if _, err := unheld.st.BrokerRecord(unheld.ctx, unheld.wsp, unheld.brk, unheld.con, record(t, unheld.con)); err == nil {
+	if _, err := unheld.st.BrokerRecord(unheld.ctx, unheld.wsp, unheld.brk, unheld.con, record(t, unheld.con), core.PlaceOf(1, 9)); err == nil {
 		t.Error("an answer claimed a connection that no broker holds")
 	}
 	// A connection the gateway removed is neither asked for nor updated.
@@ -743,7 +755,7 @@ func TestAReportedFileHostIsAudited(t *testing.T) {
 // The entry of a disabling the broker made late names the connection and the broker.
 func TestALateDisablingIsAudited(t *testing.T) {
 	w := newRecordWorld(t)
-	if err := w.st.BrokerDisabled(w.ctx, w.wsp, w.brk, w.con, 0, true); err != nil {
+	if err := w.st.BrokerDisabled(w.ctx, w.wsp, w.brk, w.con, core.Disabled{Entry: true}); err != nil {
 		t.Fatal(err)
 	}
 	es := w.log.Entries()
@@ -766,4 +778,146 @@ func narrowed(t *testing.T, id string) []byte {
 		t.Fatal(err)
 	}
 	return obj
+}
+
+// own gives each outcome of a report the revision its change made.
+func own(r *brokerv1.StateReport, revisions ...int64) *brokerv1.StateReport {
+	for i, n := range revisions {
+		r.Changes[i].RecordRevision = n
+	}
+	return r
+}
+
+// The report with an outcome was lost at this gateway, and another tunnel is behind: the outcome, the broker's answers and
+// the confirmation of a disabling name their own place, so nothing from before it counts any more, and what comes after it
+// counts at once.
+func TestALostReportLeavesNothingOpen(t *testing.T) {
+	setup := func(t *testing.T) (w *recordWorld, wide, narrow []byte) {
+		w = newRecordWorld(t)
+		w.report(at(5, own(change("applied_locally", w.con, w.original), 5)))
+		return w, w.edited(func(r *brokerlocal.ConnectionRecord) { r.Major = 2 }), w.edited(narrower)
+	}
+	quiet := func(t *testing.T, todo core.RecordFollowUp) {
+		t.Helper()
+		if len(todo.Unknown)+len(todo.Disable) != 0 {
+			t.Errorf("follow-up %+v", todo)
+		}
+	}
+	t.Run("an answer from before a narrowing", func(t *testing.T) {
+		w, wide, narrow := setup(t)
+		w.appliedAt(8, w.row(), narrow)
+		quiet(t, w.report(at(7, holds(w.con, wide))))
+		w.answerAt(7, wide)
+		w.wantRecord("after the answer", narrow)
+	})
+	t.Run("the same record from before a narrowing", func(t *testing.T) {
+		w, wide, narrow := setup(t)
+		w.appliedAt(8, w.row(), narrow)
+		quiet(t, w.report(at(6, own(change("applied_locally", w.con, narrow), 6))))
+		quiet(t, w.report(at(7, own(change("applied_locally", w.con, wide), 7))))
+		w.wantRecord("after the late reports", narrow)
+		quiet(t, w.report(at(9, own(change("applied_locally", w.con, wide), 9))))
+		w.wantRecord("after a newer one", wide)
+	})
+	t.Run("an enabling from before the hub's disabling", func(t *testing.T) {
+		w, _, _ := setup(t)
+		w.stop()
+		if err := w.st.BrokerDisabled(w.ctx, w.wsp, w.brk, w.con, core.Disabled{Stop: w.row().Stops,
+			Object: w.edited(disabled), Place: core.PlaceOf(1, 8)}); err != nil {
+			t.Fatal(err)
+		}
+		w.wantRecord("after the confirmation", w.edited(disabled))
+		quiet(t, w.report(at(7, own(change("applied_locally", w.con, w.original), 7))))
+		w.wantStatus("after the late enabling", "disabled")
+		w.report(at(9, own(change("applied_locally", w.con, w.original), 9)))
+		w.wantStatus("after a new enabling", "active")
+	})
+	t.Run("an answer from after the reported digest", func(t *testing.T) {
+		w, wide, narrow := setup(t)
+		if todo := w.report(at(7, holds(w.con, wide))); len(todo.Unknown) != 1 {
+			t.Errorf("doesn't ask for the record: %+v", todo)
+		}
+		w.answerAt(8, narrow)
+		w.wantRecord("after the answer", narrow)
+		if r, d := w.row(), sha256.Sum256(narrow); string(r.RecordDigest) != string(d[:]) || r.RecordRevision != 8 {
+			t.Errorf("revision %d, or the record isn't known as the newest", r.RecordRevision)
+		}
+		quiet(t, w.report(at(7, holds(w.con, wide))))
+	})
+	t.Run("the known record from after the reported digest", func(t *testing.T) {
+		w, wide, _ := setup(t)
+		w.report(at(7, holds(w.con, wide)))
+		before := w.events()
+		w.answerAt(8, w.original)
+		if r, d := w.row(), sha256.Sum256(w.original); string(r.RecordDigest) != string(d[:]) || r.RecordRevision != 8 {
+			t.Errorf("revision %d, or the record isn't known as the newest", r.RecordRevision)
+		}
+		if got := w.events(); !slices.Equal(got, before) {
+			t.Errorf("entries %v for a record that stays, before %v", got, before)
+		}
+	})
+	// The record changed and changed back: the answer looks like what is known, but the change in between is still to come.
+	for name, place := range map[string]core.RecordPlace{"later": core.PlaceOf(1, 8), "in a later run": core.PlaceOf(2, 3)} {
+		t.Run("the known record and digest from "+name, func(t *testing.T) {
+			w, wide, _ := setup(t)
+			before := w.events()
+			todo, err := w.st.BrokerRecord(w.ctx, w.wsp, w.brk, w.con, w.original, place)
+			if err != nil {
+				t.Fatal(err)
+			}
+			quiet(t, todo)
+			if r := w.row(); (core.RecordPlace{Run: r.RecordRun, Revision: r.RecordRevision}) != place {
+				t.Errorf("known from run %d, revision %d, want %+v", r.RecordRun, r.RecordRevision, place)
+			}
+			quiet(t, w.report(at(6, own(change("applied_locally", w.con, wide), 6))))
+			w.wantRecord("after the change in between", w.original)
+			if got := w.events(); !slices.Equal(got, before) {
+				t.Errorf("entries %v for a record that stays, before %v", got, before)
+			}
+		})
+	}
+	t.Run("the known record after a change without a place", func(t *testing.T) {
+		w, wide, narrow := setup(t)
+		w.appliedAt(0, w.row(), narrow)
+		w.answerAt(8, narrow)
+		quiet(t, w.report(at(7, own(change("applied_locally", w.con, wide), 7))))
+		w.wantRecord("after the change in between", narrow)
+	})
+	t.Run("a change from before what is known", func(t *testing.T) {
+		w, wide, narrow := setup(t)
+		base := w.row()
+		w.report(at(9, own(change("applied_locally", w.con, wide), 9)))
+		if w.appliedAt(8, base, narrow) {
+			t.Error("an older change is said to be stored")
+		}
+		w.wantRecord("after the late write", wide)
+	})
+	// The outcome waited at the broker, whose newer change went out on the other tunnel.
+	t.Run("an old outcome in a new report", func(t *testing.T) {
+		w, wide, narrow := setup(t)
+		w.report(at(7, own(change("applied_locally", w.con, narrow), 7)))
+		r := own(change("applied_locally", w.con, wide), 6)
+		r.Objects = holds(w.con, narrow).GetObjects()
+		quiet(t, w.report(at(8, r)))
+		w.wantRecord("after the old outcome", narrow)
+	})
+}
+
+// The outcomes of one report each count from their own place, in their order.
+func TestOutcomesWithTheirOwnPlacesCountInOrder(t *testing.T) {
+	w := newRecordWorld(t)
+	r := at(7, change("applied_locally", w.con, w.original))
+	r.Changes = append(append(change("applied_locally", w.con, w.edited(narrower)).GetChanges(),
+		change("applied_locally", w.con, w.edited(disabled)).GetChanges()...), r.GetChanges()...)
+	own(r, 5, 6, 7)
+	w.report(r)
+	w.wantRecord("after the report", w.original)
+	w.wantStatus("after the report", "active")
+	want := []string{routing.EventCeilingChanged, routing.EventCeilingChanged, routing.EventEnabledAtBroker}
+	for range 2 { // the second time through the other tunnel
+		if got := w.events(); !slices.Equal(got, want) {
+			t.Errorf("entries %v, want %v", got, want)
+		}
+		w.report(r)
+	}
 }

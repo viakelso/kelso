@@ -72,7 +72,7 @@ func (s *State) LocalAddConnection(_ context.Context, lc LocalConnection) (broke
 		t := true
 		rec.AllowSharedAccount = &t
 	}
-	err = s.update(func(tx *store.Tx) error {
+	revision, err := s.updateRecord(func(tx *store.Tx) error {
 		for {
 			rec.ID = newConnectionID()
 			if !tx.IDUsed(rec.ID) {
@@ -88,15 +88,15 @@ func (s *State) LocalAddConnection(_ context.Context, lc LocalConnection) (broke
 	if err != nil {
 		return brokerlocal.ConnectionRecord{}, err
 	}
-	s.queueLocal(KindCreate, rec, lc.Label, lc.Preset)
+	s.queueLocal(KindCreate, rec, revision, lc.Label, lc.Preset)
 	return rec, nil
 }
 
 // queueLocal reports a local record change. Callers hold s.mu.
-func (s *State) queueLocal(k brokerv1.ChangeProposal_Kind, rec brokerlocal.ConnectionRecord, label, preset string) {
+func (s *State) queueLocal(k brokerv1.ChangeProposal_Kind, rec brokerlocal.ConnectionRecord, revision int64, label, preset string) {
 	obj, _ := brokerlocal.Marshal(rec)
 	s.queue(&brokerv1.ChangeOutcome{Status: brokerlocal.OutcomeAppliedLocally, Kind: k, Id: rec.ID, Object: obj,
-		Label: label, Preset: preset})
+		RecordRevision: revision, Label: label, Preset: preset})
 }
 
 // LocalEdit is `kelso-broker connection set` and `ceiling apply`: every non-nil field replaces the stored one.
@@ -119,7 +119,7 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var next brokerlocal.ConnectionRecord
-	err := s.update(func(tx *store.Tx) error {
+	revision, err := s.updateRecord(func(tx *store.Tx) error {
 		prev, ok, err := tx.Record(id)
 		if err != nil {
 			return err
@@ -204,7 +204,7 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 	if err != nil {
 		return brokerlocal.ConnectionRecord{}, err
 	}
-	s.queueLocal(KindNarrow, next, "", "")
+	s.queueLocal(KindNarrow, next, revision, "", "")
 	return next, nil
 }
 
@@ -228,7 +228,7 @@ func (s *State) LocalUpgradeConnection(ctx context.Context, id string, major uin
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var next brokerlocal.ConnectionRecord
-	err := s.update(func(tx *store.Tx) error {
+	revision, err := s.updateRecord(func(tx *store.Tx) error {
 		prev, ok, err := tx.Record(id)
 		if err != nil {
 			return err
@@ -270,7 +270,7 @@ func (s *State) LocalUpgradeConnection(ctx context.Context, id string, major uin
 	if err != nil {
 		return brokerlocal.ConnectionRecord{}, err
 	}
-	s.queueLocal(KindNarrow, next, "", "")
+	s.queueLocal(KindNarrow, next, revision, "", "")
 	return next, nil
 }
 

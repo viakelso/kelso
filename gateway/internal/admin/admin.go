@@ -35,7 +35,7 @@ import (
 // Hub is what administration needs from the tunnel hub (tunnelhub.Hub).
 type Hub interface {
 	NewJoinToken(ctx context.Context, wsp core.WorkspaceID, group string, by core.PrincipalID, ttl time.Duration) (tunnelhub.IssuedJoinToken, error)
-	Propose(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error)
+	Propose(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error)
 	Offer(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) error
 	// AskRecord asks a connected broker for a connection's record, which is stored when it comes. It doesn't wait.
 	AskRecord(wsp core.WorkspaceID, brk core.BrokerID, con string) error

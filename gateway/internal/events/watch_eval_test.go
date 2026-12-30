@@ -315,11 +315,11 @@ type blockingTunnel struct {
 	release chan struct{}
 }
 
-func (b *blockingTunnel) Propose(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error) {
+func (b *blockingTunnel) Propose(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error) {
 	select {
 	case <-b.release:
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return core.ChangeOutcome{}, ctx.Err()
 	}
 	return b.testTunnel.Propose(ctx, wsp, brk, p)
 }
