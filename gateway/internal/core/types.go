@@ -460,7 +460,7 @@ type Decision struct {
 	Floor         bool          `json:"floor"`      // the floor raised or set the outcome
 	Taint         Taint         `json:"taint"`      // session taint the decision saw
 	Approvers     ApproverSpec  `json:"approvers"`  // for ask: the intersection of all asking rules
-	DenyCode      string        `json:"deny_code"`  // policy_denied | floor_denied | taint_denied | no_eligible_approver
+	DenyCode      string        `json:"deny_code"`  // policy_denied | floor_denied | taint_denied | no_eligible_approver | transient (the policy could not be read now)
 	Relaxed       bool          `json:"relaxed"`    // the top-level floor relaxation applied (audit entry)
 	ExpiresIn     time.Duration `json:"expires_in"` // for ask: the approval expiry from the rule (default 24 h)
 	// NoBatch marks an ask that can't be approved in a group (the taint gate says so): the approver signs it alone,

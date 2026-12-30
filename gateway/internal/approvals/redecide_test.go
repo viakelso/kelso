@@ -1,11 +1,13 @@
 package approvals_test
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 )
 
 // asks returns a policy that asks under spec (with floor) until the approval is counted, and then allows: the
@@ -108,6 +110,31 @@ func TestNarrowedRuleFailsAtClaim(t *testing.T) {
 			w.sealedGone(a.ID)
 		})
 	}
+}
+
+// A policy that can't be read at claim time because the database is busy still ends the approval without running it, and
+// the caller is told when to ask again.
+func TestBusyPolicyAtClaim(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	c := w.comment("ship it")
+	c.spec = core.ApproverSpec{Roles: []string{"approver"}}
+	a := w.hold(c)
+	if _, err := w.approve(w.alice, w.aliceKey, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.policy.Func = func(core.Descriptor, core.DecisionContext) core.Decision {
+		return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"policy.unavailable"}, DenyCode: "transient"}
+	}
+	_, err := w.svc.Claim(w.ctx, w.wsp, a.ID)
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Code != problem.Transient || ke.RetryAfter != core.BusyRetryAfter {
+		t.Fatalf("claim: %+v", err)
+	}
+	if r := w.row(a.ID); r.Status != string(core.ApprovalFailed) {
+		t.Fatalf("row %+v", r)
+	}
+	w.sealedGone(a.ID)
 }
 
 // 08 rule 3 never skips the requester: a call without a token family is held only for a user in a web session, and

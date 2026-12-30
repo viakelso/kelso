@@ -50,8 +50,13 @@ func IdentitySchemaFor(workspaceSchema string) string { return workspaceSchema +
 
 // IdentitySchema returns the identity schema next to the schema this store's queries run in.
 func (s *Store) IdentitySchema(ctx context.Context) (string, error) {
+	c, err := s.pool.acquire(ctx)
+	if err != nil {
+		return "", fmt.Errorf("store: current schema: %w", err)
+	}
+	defer c.Release()
 	var sch string
-	if err := s.pool.QueryRow(ctx, `SELECT current_schema()`).Scan(&sch); err != nil {
+	if err := c.QueryRow(ctx, `SELECT current_schema()`).Scan(&sch); err != nil {
 		return "", fmt.Errorf("store: current schema: %w", redact(err))
 	}
 	return IdentitySchemaFor(sch), nil
@@ -59,7 +64,7 @@ func (s *Store) IdentitySchema(ctx context.Context) (string, error) {
 
 // Identity is the pool of the identity side. It is safe for concurrent use.
 type Identity struct {
-	pool *pgxpool.Pool
+	pool connPool
 }
 
 // OpenIdentity connects to Postgres with dsn as the identity role, with schema (the identity schema,
@@ -91,7 +96,7 @@ func OpenIdentity(ctx context.Context, dsn, schema string, opts Options) (*Ident
 		pool.Close()
 		return nil, err
 	}
-	return &Identity{pool: pool}, nil
+	return &Identity{pool: newConnPool(pool, opts)}, nil
 }
 
 // checkIdentityRole refuses an identity login that isn't a member of the identity schema's own role (the role and the
@@ -126,34 +131,23 @@ func checkIdentityRole(ctx context.Context, pool *pgxpool.Pool) error {
 }
 
 // Close closes every connection of the pool.
-func (i *Identity) Close() { i.pool.Close() }
+func (i *Identity) Close() { i.pool.p.Close() }
 
 // WithIdentity runs fn in a transaction on the identity side. It commits when fn returns nil and rolls back
-// otherwise (also when fn panics; the panic is then re-raised). The error of fn is returned unchanged.
+// otherwise (also when fn panics; the panic is then re-raised). The error of fn is returned unchanged. When no
+// connection comes free in time it returns ErrBusy, and fn did not run.
 //
 // q is valid only during fn. No transaction spans both sides: code that needs both runs one on each and never holds
 // one open while it runs the other, the workspace side first where it writes (29 Directory, not data). An
 // identity-side change that the workspace logs record writes its entries to the audit outbox in its own
 // transaction, and they are appended to each workspace's log after it commits (authn's outbox).
 func (i *Identity) WithIdentity(ctx context.Context, fn func(q *identitydb.Queries) error) (err error) {
-	tx, err := i.pool.BeginTx(ctx, pgx.TxOptions{})
+	tx, done, err := i.pool.begin(ctx)
 	if err != nil {
-		return fmt.Errorf("store: begin identity: %w", redact(err))
+		return fmt.Errorf("store: begin identity: %w", err)
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback(context.WithoutCancel(ctx))
-		}
-	}()
-	if err := fn(identitydb.New(tx)); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("store: commit identity: %w", redact(err))
-	}
-	committed = true
-	return nil
+	defer done()
+	return finish(ctx, tx, "identity transaction", func() error { return fn(identitydb.New(tx)) })
 }
 
 // CheckMembership is the two-sided membership check (29 The identity schema, ADR-0041 §3): account is admitted to

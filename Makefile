@@ -4,6 +4,7 @@
 #   make generate   regenerate everything generated (proto, sqlc, manifests, OpenAPI server and TS types) and tidy
 #   make check      everything below, in five parallel lanes after a serial prelude; fails on the first error
 #                   (CHECK_JOBS=1 runs the lanes one after another; FORCE=1 also runs the stamped prelude steps)
+#   make check-part PART=lint  one part of check, as a CI job runs it (.github/workflows/check.yml)
 #   make check-changed  the checks for what the branch changes against main (BASE=<ref>), to iterate with; PLAN=1
 #                   prints them (scripts/check-changed.sh)
 #   make notices    the third-party notices of a release, into .bin (part of check: fails when a dependency has no licence)
@@ -50,8 +51,8 @@ GOROOT_SELECTED := $(shell go env GOROOT)
 export PATH := $(GOROOT_SELECTED)/bin:$(PATH)
 
 .PHONY: tools generate gen-proto gen-sqlc gen-manifests gen-openapi gen-sdk gen-ts gen-writeonly gen-webadmin tidy \
-        check check-prelude check-lane-leaks check-lane-go check-lane-test check-lane-web check-lane-stack \
-        fmt vet lint test vuln brokerdeps buf-lint gencheck gencheck-always nobinaries notenant check-names check-secrets web web-install webadmin webadmin-always \
+        check check-part check-prelude check-lane-leaks check-lane-go check-lane-test check-lane-web check-lane-stack \
+        fmt vet lint test test-packages test-hooks vuln brokerdeps buf-lint gencheck gencheck-always nobinaries notenant ci-guard check-names check-secrets web web-static web-e2e web-install webadmin webadmin-always \
         e2e-real sdk-ts-dev check-changed links \
         pg-up pg-down pg-clean clean build dist mcp-conformance release-dry verify-release e2e-install \
         actionlint notices release-tool e2e-latency milestone-gate release-gate
@@ -141,12 +142,25 @@ check:
 	if [ "$$rc" -ne 0 ]; then echo "make check: FAILED"; exit "$$rc"; fi; \
 	echo "make check: OK"
 
+# The steps of the prelude and the lanes that CI runs as jobs of their own, on a machine each, with make check-part.
+# scripts/ci-guard.mjs fails when a PART_ list has no job, so a step added here runs in CI too.
+PART_prelude  := links tools web-install gencheck webadmin
+PART_lint     := ci-guard notenant fmt vet buf-lint lint actionlint
+PART_analysis := nobinaries brokerdeps vuln notices release-tool
+PART_stack    := e2e-real sdk-ts-dev mcp-conformance
+PART ?=
+check-part:
+	@$(if $(PART_$(PART)),,echo "usage: make check-part PART=<$(patsubst PART_%,%,$(filter PART_%,$(.VARIABLES)))>"; exit 2;) \
+	start=$$(date +%s%3N); mkdir -p $(BIN); export CHECK_TIMES=$(BIN)/check-times.$$$$; : >"$$CHECK_TIMES"; rc=0; \
+	( $(call STEPS,$(PART),$(PART_$(PART))) ) || rc=$$?; \
+	scripts/checktimes.sh report "$$CHECK_TIMES" "$$start"; rm -f "$$CHECK_TIMES"; exit "$$rc"
+
 # Runs the steps $(2) in order as sub-makes (with the extra arguments $(3)), each timed for check's table under the
 # lane name $(1); the first failing step stops the loop.
 STEPS = for s in $(2); do $(ROOT)/scripts/checktimes.sh run $(1) $$s $(MAKE) --no-print-directory $(3) $$s || exit; done
 
 check-prelude:
-	@$(call STEPS,prelude,links tools web-install gencheck webadmin)
+	@$(call STEPS,prelude,$(PART_prelude))
 
 # Relative links in Markdown and their #anchors, and invisible characters (scripts/linkcheck.mjs, after its tests).
 # First in the prelude: it takes about a second and needs nothing installed but node.
@@ -170,7 +184,7 @@ CHECK_NICE ?= 10
 LANE = 2>&1 | while IFS= read -r l || [ -n "$$l" ]; do printf '[%s] %s\n' '$(1)' "$$l"; done
 
 check-lane-go:
-	@nice -n $(CHECK_NICE) bash -c '$(call STEPS,go,nobinaries notenant fmt vet buf-lint lint brokerdeps vuln actionlint notices release-tool)' $(call LANE,go)
+	@nice -n $(CHECK_NICE) bash -c '$(call STEPS,go,$(PART_lint) $(PART_analysis))' $(call LANE,go)
 
 check-lane-test:
 	@{ $(call STEPS,test,test); } $(call LANE,test)
@@ -188,7 +202,7 @@ check-lane-web:
 # prelude: e2e-real uses that build (WEBADMIN_BUILT), so the gateway the test lane compiles embeds the same files
 # throughout.
 check-lane-stack:
-	@bash -c '$(call STEPS,stack,e2e-real sdk-ts-dev mcp-conformance,WEBADMIN_BUILT=1)' $(call LANE,stack)
+	@bash -c '$(call STEPS,stack,$(PART_stack),WEBADMIN_BUILT=1)' $(call LANE,stack)
 
 # The checks for what the branch changes against BASE (default main), for iterating; make check is the gate. See
 # scripts/check-changed.sh for which change runs what. PLAN=1 prints the plan without running it.
@@ -207,7 +221,14 @@ notenant:
 # No build output in the tree: a tracked file over 2 MiB, or an executable that is a compiled binary, fails. So does a
 # tracked file that .gitignore ignores.
 nobinaries:
-	@scripts/nobinaries.sh
+	@node --test --test-reporter=dot scripts/nobinaries.test.mjs
+	@node scripts/nobinaries.mjs
+
+# The CI jobs leave nothing of check out: every Go package is in exactly one test shard (scripts/test-shards.txt), and
+# the workflow runs every shard and step and waits for every job.
+ci-guard:
+	@node --test --test-reporter=dot scripts/ci-guard.test.mjs
+	@node scripts/ci-guard.mjs
 
 # Private names in tracked files, also inside encoded and compressed data (scripts/check-names.mjs, after its tests).
 # The list is private itself: KELSO_BANNED_NAMES_FILE names a file outside the repository. Without it the check is
@@ -245,8 +266,21 @@ brokerdeps:
 # first: its end-to-end packages are the longest, so they start before the short ones fill the slots.
 TEST_PKGS := ./conformance/... $(foreach m,$(filter-out conformance,$(MODULES)),./$(m)/...)
 test:
+	@$(WITH_PG); $(MAKE) --no-print-directory test-packages; $(MAKE) --no-print-directory test-hooks
+
+# SHARD=<name> tests one shard of scripts/test-shards.txt, as a CI job does. The end-to-end packages build their race
+# binaries in TestMain, inside go test's -timeout; on a machine with few cores and no build cache that alone takes
+# minutes, so their shards first run no test, which fills the cache.
+SHARD ?=
+test-packages:
+	@$(WITH_PG); pkgs="$(TEST_PKGS)"; \
+	if [ -n "$(SHARD)" ]; then pkgs=$$(node scripts/ci-guard.mjs packages "$(SHARD)" | tr '\n' ' '); fi; \
+	case "$(SHARD)" in e2e-*) echo "build the binaries of $(SHARD)"; go test -race -run '^$$' $$pkgs ;; esac; \
+	echo "test $(or $(SHARD),$(MODULES))"; go test -race -count=1 -timeout 20m $$pkgs
+
+# The tests of the hooks that only the kelso_e2e builds of the broker and the gateway have.
+test-hooks:
 	@$(WITH_PG); \
-	echo "test $(MODULES)"; go test -race -count=1 -timeout 20m $(TEST_PKGS); \
 	echo "test broker (kelso_e2e)"; (cd broker && go test -race -count=1 -tags kelso_e2e -run '^TestE2E' ./cmd/kelso-broker/); \
 	echo "test gateway (kelso_e2e)"; cd gateway && go test -race -count=1 -tags kelso_e2e -run '^TestE2E' ./cmd/kelso-gateway/
 
@@ -278,6 +312,15 @@ $(WEB_INSTALL_STAMP): web/pnpm-lock.yaml web/pnpm-workspace.yaml web/package.jso
 
 web: web-install
 	cd web && pnpm check
+
+# The two halves of make web, for CI: everything but the admin's Playwright suite, and that suite on a build of its
+# own (WEB_SHARD=1/2 runs one of two shards).
+web-static: web-install
+	cd web && pnpm -r --workspace-concurrency=1 --filter '!@kelso/admin' check && pnpm --filter @kelso/admin check:static
+
+WEB_SHARD ?=
+web-e2e: web-install
+	cd web/apps/admin && pnpm build >/dev/null && pnpm e2e:install && pnpm e2e $(if $(WEB_SHARD),--shard=$(WEB_SHARD))
 
 # The admin's production build, copied where the gateway embeds it (gateway/internal/webadmin/static). The directory
 # keeps its committed README.md; everything else in it is the build and is ignored by git.

@@ -3,6 +3,8 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -102,6 +104,49 @@ func (s *Queue) deliver(ctx context.Context, p core.Principal, sess core.Session
 	from readFrom, limit int, epoch int64) (items []item, more bool, err error) {
 	wsp := p.Workspace
 	raise := core.TaintNone
+	may := verdicts{}
+	for {
+		items, more, raise, err = s.deliverTx(ctx, p, id, from, limit, epoch, may)
+		var ask *undecided
+		if !errors.As(err, &ask) {
+			break
+		}
+		for _, src := range ask.sources {
+			ok, err := s.cfg.Delivery.Deliverable(ctx, p, src)
+			may[src] = verdict{ok: ok, err: err}
+		}
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if len(items) > 0 && sess != "" && s.cfg.Taints != nil && raise != core.TaintNone {
+		if err := s.cfg.Taints.RaiseTo(ctx, wsp, sess, raise); err != nil {
+			return nil, false, queueInternal("raise reader session", err)
+		}
+	}
+	return items, more, nil
+}
+
+// verdicts are the DeliveryPolicy's answers of one deliver call, by source.
+type verdicts map[core.SourceID]verdict
+
+type verdict struct {
+	ok  bool
+	err error // fails the read only when the scan reaches an event of the source
+}
+
+// undecided ends deliverTx when it reaches a source event with no verdict yet; it has written nothing by then. The
+// policy is asked with no transaction open: it reads the database through transactions of its own, and describing
+// the read op may send a lookup to the service, whose audit entry must stand whatever becomes of this read and which
+// must not run while the subscription is locked.
+type undecided struct{ sources []core.SourceID }
+
+func (*undecided) Error() string { return "events: delivery policy not asked yet" }
+
+// deliverTx is one attempt of deliver in one transaction, with the policy answers known so far.
+func (s *Queue) deliverTx(ctx context.Context, p core.Principal, id core.SubscriptionID, from readFrom, limit int,
+	epoch int64, may verdicts) (items []item, more bool, raise core.Taint, err error) {
+	wsp := p.Workspace
 	err = s.tx(ctx, wsp, func(q *store.Queries) error {
 		items, more, raise = nil, false, core.TaintNone
 		rows, err := q.SubGetForUpdate(ctx, string(wsp), string(id))
@@ -135,22 +180,17 @@ func (s *Queue) deliver(ctx context.Context, p core.Principal, sess core.Session
 		case from.pos != nil:
 			start = *from.pos
 		}
-		return s.deliverRows(ctx, q, p, r, ck, epoch, start, limit, &items, &more, &raise)
+		return s.deliverRows(ctx, q, p, r, ck, epoch, start, limit, may, &items, &more, &raise)
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, false, core.TaintNone, err
 	}
-	if len(items) > 0 && sess != "" && s.cfg.Taints != nil && raise != core.TaintNone {
-		if err := s.cfg.Taints.RaiseTo(ctx, wsp, sess, raise); err != nil {
-			return nil, false, queueInternal("raise reader session", err)
-		}
-	}
-	return items, more, nil
+	return items, more, raise, nil
 }
 
 // deliverRows is deliver's work inside the transaction, with the subscription row locked.
 func (s *Queue) deliverRows(ctx context.Context, q *store.Queries, p core.Principal, r store.Subscription,
-	ck *cursorKeys, epoch int64, start uint64, limit int, items *[]item, more *bool, raise *core.Taint) error {
+	ck *cursorKeys, epoch int64, start uint64, limit int, may verdicts, items *[]item, more *bool, raise *core.Taint) error {
 	wsp, id := p.Workspace, core.SubscriptionID(r.ID)
 	now := s.now()
 	var (
@@ -158,7 +198,6 @@ func (s *Queue) deliverRows(ctx context.Context, q *store.Queries, p core.Princi
 		delivered, dropped []int64
 		dead               []store.EventPageRow
 		denied             = map[string]int{} // per source
-		allowed            = map[string]bool{}
 		byTaint            = map[core.Taint][]core.Ref{}
 	)
 	defer func() { clear(dek) }()
@@ -180,7 +219,7 @@ scanLoop:
 		for _, e := range page {
 			pageBytes += int64(e.BodyBytes)
 		}
-		for _, e := range page {
+		for i, e := range page {
 			if len(*items) == limit {
 				*more = true
 				break scanLoop
@@ -198,24 +237,19 @@ scanLoop:
 			case e.VisibilityScope != nil && !p.HasScope(*e.VisibilityScope):
 				continue // EventPage skips them already: they stay queued for a reader with the scope
 			case e.SourceID != nil:
-				ok, seen := allowed[*e.SourceID]
-				if !seen {
-					if s.cfg.Delivery == nil { // EventPage skips them already (SystemOnly)
-						ok = false
-						allowed[*e.SourceID] = false
-					} else {
-						var err error
-						if ok, err = s.cfg.Delivery.Deliverable(ctx, p, core.SourceID(*e.SourceID)); err != nil {
-							return queueInternal("delivery policy", err)
-						}
-						allowed[*e.SourceID] = ok
-					}
+				if s.cfg.Delivery == nil { // EventPage skips them already (SystemOnly)
+					continue
 				}
-				if !ok {
-					if s.cfg.Delivery != nil {
-						denied[*e.SourceID]++
-						dropped = append(dropped, e.Position)
-					}
+				v, seen := may[core.SourceID(*e.SourceID)]
+				if !seen {
+					return &undecided{sources: s.undecidedIn(p, page[i:], may)}
+				}
+				if v.err != nil {
+					return queueInternal("delivery policy", v.err)
+				}
+				if !v.ok {
+					denied[*e.SourceID]++
+					dropped = append(dropped, e.Position)
 					continue
 				}
 			}
@@ -314,6 +348,22 @@ scanLoop:
 		}
 	}
 	return nil
+}
+
+// undecidedIn returns the sources of page's deliverable events that have no verdict yet, each once.
+func (s *Queue) undecidedIn(p core.Principal, page []store.EventPageRow, may verdicts) []core.SourceID {
+	var out []core.SourceID
+	for _, e := range page {
+		if e.SourceID == nil || int(e.Deliveries) >= s.lim.MaxDeliveries ||
+			(e.VisibilityScope != nil && !p.HasScope(*e.VisibilityScope)) {
+			continue // the scan never asks about it
+		}
+		src := core.SourceID(*e.SourceID)
+		if _, seen := may[src]; !seen && !slices.Contains(out, src) {
+			out = append(out, src)
+		}
+	}
+	return out
 }
 
 func sumCounts(m map[string]int) int {

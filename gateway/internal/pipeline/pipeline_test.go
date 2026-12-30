@@ -182,6 +182,11 @@ func TestRefusalsAreTypedAndLogged(t *testing.T) {
 				return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"floor"}, DenyCode: "floor_denied"}
 			}
 		}, problem.FloorDenied, pipeline.StepDecide},
+		{"policy unreadable, database busy", "github.repo.get", repoIn, func(w *world) {
+			w.policy.Func = func(core.Descriptor, core.DecisionContext) core.Decision {
+				return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"policy.unavailable"}, DenyCode: "transient"}
+			}
+		}, problem.Transient, pipeline.StepDecide},
 		{"broker refuses", "github.repo.get", repoIn, func(w *world) {
 			w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
 				return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(),
@@ -215,6 +220,9 @@ func TestRefusalsAreTypedAndLogged(t *testing.T) {
 			}
 			if ke.Call == "" {
 				t.Fatal("refusal without a call id")
+			}
+			if tc.code == problem.Transient && ke.RetryAfter != core.BusyRetryAfter {
+				t.Fatalf("retry after %s", ke.RetryAfter)
 			}
 			es := w.audit.Entries()
 			if len(es) != 1 {

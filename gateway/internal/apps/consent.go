@@ -111,8 +111,7 @@ func (r *Registry) checkRules(rules, held []string) ([]string, error) {
 }
 
 // applied puts a changed consent in force in its transaction: the app's families for the user hold exactly its
-// connections (every verification reads them), and the app's watches for the user on the removed ones pause. The
-// pause commits first: if the change then fails, the watches stay paused, which fails safe.
+// connections (every verification reads them), and the app's watches for the user on the removed ones pause with it.
 func (r *Registry) applied(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, user core.UserID, app core.AppID, removed []string) error {
 	if err := q.AppSyncFamilies(ctx, string(wsp), string(user), string(app)); err != nil {
 		return kelso.Wrap(problem.Internal, err, "")
@@ -124,7 +123,7 @@ func (r *Registry) applied(ctx context.Context, q *store.Queries, wsp core.Works
 	for i, id := range removed {
 		cons[i] = core.ConnectionID(id)
 	}
-	if _, err := r.cfg.Watches.PauseForChain(ctx, wsp, core.PrincipalID(user), string(app), cons, core.PauseConsent); err != nil {
+	if _, err := r.cfg.Watches.PauseForChain(store.Join(ctx, q), wsp, core.PrincipalID(user), string(app), cons, core.PauseConsent); err != nil {
 		return kelso.Wrap(problem.Internal, err, "")
 	}
 	return nil

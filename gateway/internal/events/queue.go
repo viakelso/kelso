@@ -406,7 +406,7 @@ func (s *Queue) openSubKey(ctx context.Context, q *store.Queries, wsp core.Works
 	if err != nil {
 		return nil, queueInternal("subscription key", err)
 	}
-	dek, err := s.cfg.Wrapper.Unwrap(ctx, keywrap.WrappedKey{Ref: ref, Ciphertext: r.KeyWdek},
+	dek, err := s.cfg.Wrapper.Unwrap(store.Join(ctx, q), keywrap.WrappedKey{Ref: ref, Ciphertext: r.KeyWdek},
 		subKeyAAD(wsp, core.SubscriptionID(r.ID)))
 	if err != nil {
 		return nil, queueInternal("unwrap subscription key", err)
