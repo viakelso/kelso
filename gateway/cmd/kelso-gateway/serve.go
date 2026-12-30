@@ -836,10 +836,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
-	mux := http.NewServeMux()
-	mux.Handle(downloads.Prefix, cli)
+	mux := newClassedMux()
+	mux.handle(downloads.Prefix, cli)
 	if g.tunnelOrigin == "" {
-		mux.Handle(hub.Handler())
+		mux.handle(hub.Handler())
 	} else {
 		// The tunnel has its own listener and origin: brokers verify discovery and the TLS binding for the origin they
 		// dial, over the same end-to-end TLS, so that listener serves both.
@@ -853,9 +853,9 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			return err
 		}
 		g.tunnelIdentity = tid
-		tmux := http.NewServeMux()
-		tmux.Handle(hub.Handler())
-		tmux.HandleFunc("GET /.well-known/kelso", func(w http.ResponseWriter, r *http.Request) {
+		tmux := newClassedMux()
+		tmux.handle(hub.Handler())
+		tmux.handle(tunnelDiscovery, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			d, err := tdisc.Discovery(r.Context(), cfg.Workspace)
 			if err != nil {
 				log.Error("tunnel discovery", "err", err.Error())
@@ -865,16 +865,21 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
 			_ = json.NewEncoder(w).Encode(d)
-		})
-		g.tunnelHandler = tmux
+		}))
+		if g.tunnelHandler, err = tmux.handler(); err != nil {
+			return err
+		}
 	}
-	mux.Handle(mcpserver.Path, srv.WithView(g.mcp.Handler()))
+	mux.handle(mcpserver.Path, srv.WithView(g.mcp.Handler()))
 	admin, err := webadmin.Handler()
 	if err != nil {
 		return err
 	}
-	mux.Handle("/", withAdmin(srv.Handler(), admin))
-	g.handler, g.bodies, g.proxies = mux, bodies, proxies
+	mux.handle("/", withAdmin(srv.Handler(), admin))
+	if g.handler, err = mux.handler(); err != nil {
+		return err
+	}
+	g.bodies, g.proxies = bodies, proxies
 	return nil
 }
 

@@ -101,6 +101,9 @@ func (a approvals) Claim(ctx context.Context, wsp core.WorkspaceID, id core.Appr
 }
 
 func (a approvals) Statement(ctx context.Context, p core.Principal, list []core.ApprovalID) (core.StatementToSign, error) {
+	if len(list) == 0 {
+		return core.StatementToSign{}, kelso.New(problem.InvalidInput, "approvals")
+	}
 	st, err := a.ApprovalService.Statement(ctx, p, list)
 	if err != nil {
 		return st, err

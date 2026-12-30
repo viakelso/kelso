@@ -12,6 +12,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/changeset"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/httpapi"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
@@ -372,5 +373,30 @@ func TestSetupModeUnfinishedLogSurvivesUndoAll(t *testing.T) {
 	last := set.Items[len(set.Items)-1]
 	if last.Status != "failed" || last.ProblemDetail == nil || *last.ProblemDetail != changeset.UnfinishedLog {
 		t.Fatalf("unfinished change: %+v", last)
+	}
+}
+
+// An open setup mode elevates nobody of another workspace: the mode is looked up in the configured workspace, so a
+// caller that only shares the agent's ids there would otherwise change this workspace's policy as its owner.
+func TestSetupModeElevatesNoOtherWorkspace(t *testing.T) {
+	c := newCSWorld(t)
+	c.activate("rules: []")
+	c.openMode()
+	stranger := c.agentP(c.agent)
+	stranger.Workspace = core.WorkspaceID(ids.New(ids.PrefixWorkspace))
+	draft := map[string]any{"source": "rules: []\nstranger: true"}
+	for _, rq := range []struct {
+		method, path string
+		body         any
+	}{{http.MethodPost, "/v1/admin/policies", draft}, {http.MethodGet, "/v1/admin/policies/active", nil},
+		{http.MethodGet, "/v1/admin/setup-mode", nil}, {http.MethodPost, "/v1/admin/setup-mode/end", nil}} {
+		wantProblem(t, c.send(stranger, rq.method, rq.path, rq.body), http.StatusUnauthorized, problem.Unauthenticated)
+	}
+	if pg, err := c.pstore.List(context.Background(), c.wsp, 100, ""); err != nil || len(pg.Items) != 1 {
+		t.Fatalf("policy versions after the refusals: %+v %v", pg.Items, err)
+	}
+	// The mode is still open, and works for its agent.
+	if r := c.send(c.agentP(c.agent), http.MethodPost, "/v1/admin/policies", draft); r.code != http.StatusCreated {
+		t.Fatalf("the mode's agent: %d %s", r.code, r.body)
 	}
 }

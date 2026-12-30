@@ -184,6 +184,9 @@ func New(cfg Config) (*Server, error) {
 	if _, err := scopeOf(); err != nil {
 		return nil, err
 	}
+	if _, err := classOf(); err != nil {
+		return nil, err
+	}
 	cfg.PublicOrigin = strings.TrimSuffix(cfg.PublicOrigin, "/")
 	cfg.Audit = audit.Scoped(cfg.Audit, cfg.AuditMembers)
 	if cfg.Clock == nil {
@@ -469,14 +472,15 @@ var proposeReadable = map[string]bool{
 	"GetWorkspaceSettings": true, "ListBrokerGroups": true,
 }
 
-// authMiddleware authenticates every operation that needs it (step 1) and checks its scope.
+// authMiddleware authenticates every operation that needs it (step 1) and checks its workspace class and its scope.
 func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHandlerFunc {
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, req any) (any, error) {
 		switch authOf[op] {
 		case authNone:
 			return f(ctx, w, r, req)
 		case authOptional:
-			if p, err := s.authenticate(ctx, r); err == nil {
+			// A caller of another workspace counts as none, like any session that isn't valid here.
+			if p, err := s.authenticate(ctx, r); err == nil && s.admitWorkspace(op, p) == nil {
 				if err := s.checkWorkspace(ctx, r, p); err != nil {
 					s.auditRefusal(r, &p, err)
 					return nil, err
@@ -491,12 +495,18 @@ func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHa
 		}
 		// A request the gateway replays for a change set runs as the person who confirmed it (changesets.go).
 		if el, ok := elevatedFrom(ctx); ok {
+			if err := s.admitWorkspace(op, el.p); err != nil {
+				return nil, err
+			}
 			if scopes, ok := opScopes[op]; ok && !hasAny(el.p, scopes) {
 				return nil, kelso.New(problem.InsufficientScope, scopes[0])
 			}
 			return f(core.WithPrincipal(ctx, el.p), w, r, req)
 		}
 		p, err := s.authenticate(ctx, r)
+		if err == nil {
+			err = s.admitWorkspace(op, p)
+		}
 		if err != nil {
 			s.auditRefusal(r, nil, err)
 			return nil, err

@@ -467,6 +467,22 @@ one workspace's CA, so a tunnel resolves its workspace from **the CA that verifi
 broker row to exist in that workspace; a workspace named in a certificate field is never trusted on its own, and no
 CA pool may let one workspace's CA verify a certificate that names another.
 
+**Every route says where its workspace comes from**, so that a handler that still uses the configured workspace is never
+open to a caller of another one:
+
+| Class | Workspace | A caller of another workspace |
+|---|---|---|
+| `home` | the one the gateway is configured with | refused (`unauthenticated`), whether they hold a token or a web session |
+| `any` | the caller's own, or none | let through by the class |
+| `credential` | the one the request's credential belongs to (a code, a token, an invite, a state, a broker's certificate); the route takes no signed-in caller | none to check |
+
+The class of an API operation is its `x-kelso-workspace` in the OpenAPI document; the routes outside it (`/mcp`, the
+tunnel, the static files) are listed where the gateway mounts them. A route without a class stops the start. A route
+becomes `any` in the change that makes its handler use the caller's workspace, with a test of the refusals.
+
+Today the classes open nothing: the gateway also refuses every token of another workspace, and looks a credential up in
+its own workspace only.
+
 ### Tokens are bound to one workspace
 
 - Every token family is a row of one workspace (`token_families` has `workspace_id`), and every access token carries
@@ -646,7 +662,7 @@ Comments in the code name the slices.
 
 | Slice | State | Delivers |
 |---|---|---|
-| **W0, W1: accounts** | built | the identity schema, accounts, memberships, invitations that attach a membership to an account, leaving and the last-owner rule, passkey provenance, the credential locators' table (used for enrol codes and invites so far), `Kelso-Workspace` checked against the caller's workspace, one provider per workspace |
+| **W0, W1: accounts** | built | the identity schema, accounts, memberships, invitations that attach a membership to an account, leaving and the last-owner rule, passkey provenance, the credential locators' table (used for enrol codes and invites so far), `Kelso-Workspace` checked against the caller's workspace, one provider per workspace, a workspace class on every route |
 | **WN: the rename** | built | "tenant" became "workspace" in ids, claims, code and schema |
 | **W2a: many workspaces, runtime** | planned | the workspace resolved per request for tokens, locators for the remaining credentials, the tunnel and background work for many workspaces, `kelso-gateway workspace create`, every operation closed to other workspaces until it is converted |
 | **W2b: many workspaces, people** | planned | sign-in without a configured workspace, several session grants, the switcher and `/w/<slug>` URLs, the workspace choice in device flow and consent, the inbox across workspaces; opening an account without an invite and creating a workspace, both only when an instance setting allows it (off by default) |
