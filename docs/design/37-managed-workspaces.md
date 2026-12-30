@@ -965,12 +965,14 @@ the command that repairs it. That is an order of its own, because it can lose so
 - **`limit reset <account>`** replaces the limit of one account. The new one is what the ceilings and locks of the
   account's connections allow together, with or without a credential. If the account has none, it has no limit until
   the next sign-in. What only the old limit knew is lost: a narrower ceiling, and locks of connections that were
-  deleted or got another account. A limit that can be read is refused, because `ceiling apply` and `lock clear` change
-  that one.
+  deleted or got another account, or from before a `manage reset`, which leaves the locks of accounts. A limit that can
+  be read is refused, because `ceiling apply` and `lock clear` change that one.
 - **`limit reset --all`** gives a store another limits file, when its own is lost and no backup has it. It makes the
   limits of all accounts in the same way and names the connections whose locks are lost, as far as they can be read.
   While the file fits the store, it is refused. Until then no lock can be ended and every account is listed as
-  unreadable: the names in the store fit no account, so each connection would look as if it had left. Host limits were
+  unreadable: the names in the store fit no account, so each connection would look as if it had left. No connection can
+  be locked either: with the right file back, that lock couldn't be told from a copy, which a gateway's order may end.
+  Host limits were
   in the lost file, and must be set again.
 
 If only the key backend is away, there is nothing to repair.

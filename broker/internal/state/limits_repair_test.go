@@ -148,6 +148,40 @@ func TestCopyThatStillLocksStays(t *testing.T) {
 			t.Fatal("a lock the host set went with the credential")
 		}
 	})
+	t.Run("the host locked it with another limits file", func(t *testing.T) {
+		p, _, b, n := setup(t)
+		p.pin(b, "")
+		file := filepath.Join(p.dir, "limits.db")
+		if err := os.Link(file, file+".own"); err != nil {
+			t.Fatal(err)
+		}
+		p.newLimitsFile()
+		_, _, err := p.st.SetLock(b, state.LockOptions{Full: true})
+		if !errors.Is(err, store.ErrOtherLimits) || !strings.Contains(err.Error(), "limit reset --all") {
+			t.Fatalf("a lock was set that can't be told from the copy: %v", err)
+		}
+		if err := p.limits.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(file+".own", file); err != nil {
+			t.Fatal(err)
+		}
+		p.limits = openPoolLimits(t, p.dir, p.keys, false)
+		p.reopen(false)
+		p.lock(b, state.LockOptions{Full: true})
+		p.mustDestroy(b, n)
+		if m, err := p.st.Management(); err != nil || !m.Locks[b].Full {
+			t.Fatalf("a lock the host set went with the credential: %+v, %v", m.Locks, err)
+		}
+	})
+	t.Run("the host gave it another account", func(t *testing.T) {
+		p, _, b, n := setup(t)
+		p.pin(b, "480938")
+		p.mustDestroy(b, n)
+		if l, ok, err := p.st.AccountLockOf(b); err != nil || !ok || l.Lock.Max.Access != brokerlocal.AccessRead || !p.ownLock(b) {
+			t.Fatalf("the account the host chose lost its lock, or the connection its own: %+v, %t, %v", l, ok, err)
+		}
+	})
 	t.Run("another slot has a credential", func(t *testing.T) {
 		p, add, signIn := notionPool(t)
 		a, b := add(), add()

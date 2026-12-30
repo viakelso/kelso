@@ -290,14 +290,23 @@ func without(ids []string, id string) []string {
 }
 
 // noCopies makes the copies of locks that a connection has count as set by the host, who now locks the connection itself.
-// It may have left their accounts: dropping one there would end the host's own lock on the connection too.
+// It may have left their accounts: dropping one there would end the host's own lock on the connection too. So the lock is
+// refused while a copy may exist that can't be read now but can later. One in a damaged limit goes with its reset.
 func (s *State) noCopies(tx *store.Tx, con string) error {
 	if !s.st.Managed() {
 		return nil
 	}
 	set := map[string]store.AccountLimit{}
 	if err := tx.EachLimit(s.limits, func(name []byte, lim store.AccountLimit, err error) error {
-		if err == nil && slices.Contains(lim.Copies, con) { // one that can't be read is never dropped
+		damaged, all := LimitDamaged(err)
+		switch {
+		case all:
+			return &ChangeError{Code: brokerlocal.CodeInvalidObject, Reason: "the limits file doesn't belong to this store, so a lock " +
+				"set now could end later without your order: put the right file back, or replace all limits with " +
+				"kelso-broker limit reset --all, then lock again", Err: err}
+		case err != nil && !damaged:
+			return err
+		case slices.Contains(lim.Copies, con):
 			lim.Copies = without(lim.Copies, con)
 			set[string(name)] = lim
 		}

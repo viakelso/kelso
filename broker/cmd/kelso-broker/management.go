@@ -311,7 +311,7 @@ func limitReset(_ context.Context, a *app, raw json.RawMessage) (any, error) {
 	} else if !in.All {
 		out = "account " + in.Account + " has no connection, so it has no limit and no lock until somebody signs in to it or it is given to one"
 	}
-	out += ". What only the old limit knew is lost: narrower ceilings, and locks of connections that were deleted or got another account"
+	out += ". What only the old limit knew is lost: narrower ceilings, and locks of connections that were deleted or got another account, or from before a manage reset"
 	if len(r.Lost) > 0 {
 		out += " (" + strings.Join(r.Lost, ", ") + ")"
 	}
