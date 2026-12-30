@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/tlog"
 	"viakelso.com/kelso/screen"
 	"viakelso.com/kelso/screen/filter"
 
@@ -460,6 +462,50 @@ func TestIntakeSummary(t *testing.T) {
 	s.FirstReceipt = 10
 	if err := f.intake.Summary(f.ctx, f.wsp, "brk_test", s); err == nil {
 		t.Fatal("a malformed summary was taken")
+	}
+}
+
+// A source read from a stream alone has no polls: its summary counts the stream messages the target filter dropped and
+// names no receipts. It is logged, in the form reconcile reads as covering none; a summary that counts polls without
+// naming their receipts, or names receipts without counting polls, is refused.
+func TestIntakeSummaryWithoutPolls(t *testing.T) {
+	f := newFed(t)
+	hash := bytes.Repeat([]byte{7}, 32)
+	if err := f.intake.Summary(f.ctx, f.wsp, "brk_test",
+		&brokerv1.PollSummary{SourceId: string(f.wt.Source), StreamDropped: 5}); err != nil {
+		t.Fatal(err)
+	}
+	e := f.audited(core.EventWatchPolls)
+	if len(e) != 1 || fmt.Sprint(e[0].Fields["stream_dropped"]) != "5" {
+		t.Fatalf("watch.polls = %+v", e)
+	}
+	body := maps.Clone(e[0].Fields)
+	body["event"] = e[0].Event
+	b, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, p, ok := tlog.ParseWatchEntry(b, 1, 0)
+	if !ok {
+		t.Fatalf("reconcile can't read %s", b)
+	}
+	if found, _ := tlog.ReconcilePolls(nil, nil, []tlog.PollsEntry{*p}, tlog.PollOptions{}); len(found) != 0 {
+		t.Fatalf("reconcile finds %+v", found)
+	}
+	for name, s := range map[string]*brokerv1.PollSummary{
+		"polls without a hash":  {FirstReceipt: 3, LastReceipt: 9, Polls: 7, StreamDropped: 5},
+		"polls without a range": {Polls: 7, ReceiptsHash: hash},
+		"a range without polls": {FirstReceipt: 3, LastReceipt: 9, StreamDropped: 5},
+		"a hash without polls":  {ReceiptsHash: hash, StreamDropped: 5},
+		"nothing counted":       {},
+	} {
+		s.SourceId = string(f.wt.Source)
+		if err := f.intake.Summary(f.ctx, f.wsp, "brk_test", s); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+	if n := len(f.audited(core.EventWatchPolls)); n != 1 {
+		t.Fatalf("%d watch.polls entries, want 1", n)
 	}
 }
 

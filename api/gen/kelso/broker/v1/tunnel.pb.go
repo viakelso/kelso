@@ -4011,7 +4011,9 @@ type PollSummary struct {
 	LastReceipt   uint64                 `protobuf:"varint,3,opt,name=last_receipt,json=lastReceipt,proto3" json:"last_receipt,omitempty"`
 	Polls         uint32                 `protobuf:"varint,4,opt,name=polls,proto3" json:"polls,omitempty"`                                      // polls in the range that sent no batch: empty, failed or refused (each has a receipt)
 	StreamDropped uint32                 `protobuf:"varint,5,opt,name=stream_dropped,json=streamDropped,proto3" json:"stream_dropped,omitempty"` // stream messages dropped by the target filter
-	ReceiptsHash  []byte                 `protobuf:"bytes,6,opt,name=receipts_hash,json=receiptsHash,proto3" json:"receipts_hash,omitempty"`     // SHA-256 over the receipts in the range (pkg/watchwire.ReceiptsHash)
+	// SHA-256 over the receipts in the range (pkg/watchwire.ReceiptsHash). A summary without polls has no receipts: this
+	// is empty, and first_receipt and last_receipt are 0.
+	ReceiptsHash  []byte `protobuf:"bytes,6,opt,name=receipts_hash,json=receiptsHash,proto3" json:"receipts_hash,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
