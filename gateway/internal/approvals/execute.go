@@ -489,13 +489,38 @@ func (s *Service) failClaim(ctx context.Context, rec record, code, summary strin
 // result code and summary (no content). The sealed input is already gone. The call has run by then, so the end is
 // recorded also when the caller has gone (audit.Ran).
 func (s *Service) Finish(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, r core.ExecutionResult) error {
+	var after func(context.Context)
+	var closed error // there is nothing to end, so no entry is lost
+	err := audit.Ran(ctx, wsp, core.AuditApproval, func(ctx context.Context) error {
+		return s.tx(ctx, wsp, func(q *store.Queries) (err error) {
+			after, closed, err = s.finishIn(ctx, q, wsp, id, r)
+			return err
+		})
+	})
+	if err = cmp.Or(err, closed); err != nil {
+		return err
+	}
+	after(ctx)
+	return nil
+}
+
+// FinishIn implements core.ApprovalService: Finish in the transaction that records the call's end.
+func (s *Service) FinishIn(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, id core.ApprovalID, r core.ExecutionResult) (func(context.Context), error) {
+	after, _, err := s.finishIn(ctx, q, wsp, id, r)
+	return after, err
+}
+
+// finishIn ends approval id in q's transaction. closed says why there was nothing to end (after is then nil). after runs
+// once the transaction is committed.
+func (s *Service) finishIn(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, id core.ApprovalID,
+	r core.ExecutionResult) (after func(context.Context), closed, err error) {
 	switch r.Status {
 	case core.ApprovalExecuted, core.ApprovalFailed, core.ApprovalUnknown:
 	default:
-		return invalid("status")
+		return nil, nil, invalid("status")
 	}
 	if ids.Check(ids.PrefixApproval, string(id)) != nil {
-		return kelso.New(problem.NotFound, "approval")
+		return nil, kelso.New(problem.NotFound, "approval"), nil
 	}
 	code := truncate(r.Code, 64)
 	summary := r.Summary
@@ -503,49 +528,40 @@ func (s *Service) Finish(ctx context.Context, wsp core.WorkspaceID, id core.Appr
 		summary = strings.ToValidUTF8(summary, "\uFFFD")
 	}
 	now := s.now()
-	var aud core.Audience
-	var closed error // there is nothing to end, so no entry is lost
-	end := func(ctx context.Context, q *store.Queries) error {
-		rows, err := q.ApprovalGetForUpdate(ctx, string(wsp), string(id))
-		if err != nil {
-			return internal("lock approval", err)
-		}
-		if len(rows) == 0 {
-			closed = kelso.New(problem.NotFound, "approval")
-			return nil
-		}
-		rec, err := decodeRecord(rows[0])
-		if err != nil {
-			return internal("decode", err)
-		}
-		if rec.status() != core.ApprovalExecuting {
-			closed = kelso.New(problem.ApprovalClosed, string(rec.status()))
-			return nil
-		}
-		aud = rec.audience()
-		if err := s.end(ctx, q, rec, r.Status, code, summary, now); err != nil {
-			return err
-		}
-		return s.cfg.Audit.Append(ctx, q, core.AuditEntry{
-			Workspace: wsp, Kind: core.AuditApproval, Event: EventFinished, Time: now,
-			Fields: map[string]any{"approval": string(id), "result": string(r.Status), "code": code,
-				"summary": truncate(summary, MaxResultBytes), "op": rec.row.Op, "connection": string(rec.connection()),
-				"call": rec.row.CallID},
-		})
+	rows, err := q.ApprovalGetForUpdate(ctx, string(wsp), string(id))
+	if err != nil {
+		return nil, nil, internal("lock approval", err)
 	}
-	err := audit.Ran(ctx, wsp, core.AuditApproval, func(ctx context.Context) error {
-		return s.tx(ctx, wsp, func(q *store.Queries) error { return end(ctx, q) })
-	})
-	if err = cmp.Or(err, closed); err != nil {
-		return err
+	if len(rows) == 0 {
+		return nil, kelso.New(problem.NotFound, "approval"), nil
 	}
-	s.notify(id)
-	typ := SystemExecuted
-	if r.Status != core.ApprovalExecuted {
-		typ = SystemFailed
+	rec, err := decodeRecord(rows[0])
+	if err != nil {
+		return nil, nil, internal("decode", err)
 	}
-	s.emit(ctx, wsp, aud, typ, id, map[string]any{"status": string(r.Status), "code": code})
-	return nil
+	if rec.status() != core.ApprovalExecuting {
+		return nil, kelso.New(problem.ApprovalClosed, string(rec.status())), nil
+	}
+	if err := s.end(ctx, q, rec, r.Status, code, summary, now); err != nil {
+		return nil, nil, err
+	}
+	if err := s.cfg.Audit.Append(ctx, q, core.AuditEntry{
+		Workspace: wsp, Kind: core.AuditApproval, Event: EventFinished, Time: now,
+		Fields: map[string]any{"approval": string(id), "result": string(r.Status), "code": code,
+			"summary": truncate(summary, MaxResultBytes), "op": rec.row.Op, "connection": string(rec.connection()),
+			"call": rec.row.CallID},
+	}); err != nil {
+		return nil, nil, err
+	}
+	aud := rec.audience()
+	return func(ctx context.Context) { // not the transaction's
+		s.notify(id)
+		typ := SystemExecuted
+		if r.Status != core.ApprovalExecuted {
+			typ = SystemFailed
+		}
+		s.emit(ctx, wsp, aud, typ, id, map[string]any{"status": string(r.Status), "code": code})
+	}, nil, nil
 }
 
 // UseGrant counts one grant signed for an executing approval against its consumed statement: at most n grants

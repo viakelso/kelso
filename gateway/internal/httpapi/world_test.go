@@ -169,6 +169,8 @@ type world struct {
 	conns     *staticConns
 	// signBroken makes every further grant fail to sign.
 	signBroken atomic.Bool
+	// tx runs the pipeline's transactions; nil gives them no queries.
+	tx func(context.Context, core.WorkspaceID, func(q *store.Queries) error) error
 }
 
 // githubRegistry is the GitHub registry with the connector's ops replaced by ops, by id.
@@ -247,7 +249,12 @@ func newWorldOps(t *testing.T, ops []kit.AnyOp, opts ...option) *world {
 		Approvals: w.approvals, Filter: &fakes.ContentFilter{}, FieldMaps: cat, Audit: w.audit, Results: results,
 		RawConnections: cat, RawClassifier: rt,
 		Outbound: pipeline.SecretCheck{},
-		Tx:       func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})
+		Tx: func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
+			if w.tx != nil {
+				return w.tx(ctx, wsp, fn)
+			}
+			return fn(nil)
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}

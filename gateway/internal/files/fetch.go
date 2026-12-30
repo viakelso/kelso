@@ -91,11 +91,12 @@ type FetchConfig struct {
 	Taints    core.TaintTracker // the session's current taint, and the commit before the first byte
 	Deliverer core.FileDeliverer
 	Sniffer   core.FileSniffer
-	Audit     func(ctx context.Context, e core.AuditEntry) error
-	Namer     audit.FileNamer
-	Outbound  OutboundChecker
-	Taint     TaintFunc
-	Clock     core.Clock
+	// Audit runs end in a transaction of the workspace and appends the entry it returns, in the same one.
+	Audit    func(ctx context.Context, wsp core.WorkspaceID, end func(q *store.Queries) (core.AuditEntry, error)) error
+	Namer    audit.FileNamer
+	Outbound OutboundChecker
+	Taint    TaintFunc
+	Clock    core.Clock
 	// Content applies the allowlist after the sniff and decides the binary floor of the taint (taint.go); it replaces
 	// Taint when set.
 	Content ContentGate
@@ -355,22 +356,33 @@ func (ft *fetch) deliver(ctx context.Context, w http.ResponseWriter, tr *oprunti
 		facts.SHA256 = sent.SHA256[:]
 	}
 	octx, cancel := audit.Outlive(ctx) // the attempt ran: ended and logged though the caller went
-	if err := cfg.Handles.Finish(octx, p.Workspace, ft.id, ft.claim.Attempt, outcome); err != nil && derr == nil {
-		derr = err
-		outcome = core.FileFailed
-	}
-	step := tr.Step()
-	if derr != nil {
-		step.Status = "failed"
-		if step.Refusal == "" {
-			step.Refusal = string(kelso.CodeOf(derr))
-		}
-	}
-	e := audit.FileFetched(p.Workspace, ft.claim.Call, ft.id, outcome, step,
-		audit.FileObject(octx, cfg.Namer, p.Workspace, facts), cfg.Clock.Now())
+	obj := audit.FileObject(octx, cfg.Namer, p.Workspace, facts)
 	cancel()
-	if aerr := ft.append(ctx, e); aerr != nil && derr == nil {
+	// The closing digest leaves only when this function returns without an error: a file whose end isn't recorded is cut
+	// without it, and its attempt stays open, so the handle isn't fetched again.
+	var closed error // the attempt had its end already
+	if aerr := ft.record(ctx, audit.Ran, core.AuditCall, func(ctx context.Context, q *store.Queries) (core.AuditEntry, error) {
+		failed, step, out := derr, tr.Step(), outcome
+		switch err := cfg.Handles.FinishIn(ctx, q, p.Workspace, ft.id, ft.claim.Attempt, outcome); {
+		case kelso.CodeOf(err) == problem.Conflict: // the attempt has its end already; the file step still needs its entry
+			if failed == nil {
+				closed, failed, out = err, err, core.FileFailed
+			}
+		case err != nil:
+			return core.AuditEntry{}, err
+		}
+		if failed != nil {
+			step.Status = "failed"
+			if step.Refusal == "" {
+				step.Refusal = string(kelso.CodeOf(failed))
+			}
+		}
+		return audit.FileFetched(p.Workspace, ft.claim.Call, ft.id, out, step, obj, cfg.Clock.Now()), nil
+	}); aerr != nil && derr == nil {
 		derr = aerr
+	}
+	if derr == nil {
+		derr = closed
 	}
 	if derr == nil {
 		return nil
@@ -385,13 +397,11 @@ func (ft *fetch) deliver(ctx context.Context, w http.ResponseWriter, tr *oprunti
 // and returns err for the caller. Nothing has been written to the response.
 func (ft *fetch) refuse(ctx context.Context, err error, tr *opruntime.Transfer) error {
 	cfg := ft.f.cfg
-	octx, cancel := audit.Outlive(ctx)
 	code := kelso.CodeOf(err)
 	outcome := core.FileRefused
 	if tr != nil && tr.Step().Status != "ok" && code != problem.FileTypeRefused {
 		outcome = core.FileFailed
 	}
-	_ = cfg.Handles.Finish(octx, ft.p.Workspace, ft.id, ft.claim.Attempt, outcome)
 	facts := audit.FileFacts{Deliver: kit.DeliverHandle, Size: -1, Binding: ft.bind}
 	if ft.meta != nil {
 		facts.TypeDeclared, facts.Size = kit.NormalizeMediaType(ft.meta.Type), ft.meta.Size
@@ -399,6 +409,7 @@ func (ft *fetch) refuse(ctx context.Context, err error, tr *opruntime.Transfer) 
 	if tr != nil {
 		facts.Hosts, facts.SHA256Source = tr.Hosts(), tr.SourceSHA256()
 	}
+	octx, cancel := audit.Outlive(ctx)
 	obj := audit.FileObject(octx, nil, ft.p.Workspace, facts) // a refusal never names the file
 	cancel()
 	var e core.AuditEntry
@@ -410,7 +421,21 @@ func (ft *fetch) refuse(ctx context.Context, err error, tr *opruntime.Transfer) 
 	} else {
 		e = audit.FileRefused(ft.p.Workspace, ft.claim.Call, ft.id, string(code), obj, cfg.Clock.Now())
 	}
-	if aerr := ft.append(ctx, e); aerr != nil {
+	write := audit.Ran
+	if e.Event == audit.EventFileRefused {
+		write = audit.Refused
+	}
+	if aerr := ft.record(ctx, write, e.Kind, func(ctx context.Context, q *store.Queries) (core.AuditEntry, error) {
+		err := cfg.Handles.FinishIn(ctx, q, ft.p.Workspace, ft.id, ft.claim.Attempt, outcome)
+		if kelso.CodeOf(err) == problem.Conflict {
+			err = nil // the attempt has its end already
+		}
+		return e, err
+	}); aerr != nil {
+		// Nothing was delivered: the entry is lost (and counted), but the handle can still be fetched.
+		octx, cancel := audit.Outlive(ctx)
+		_ = cfg.Handles.Finish(octx, ft.p.Workspace, ft.id, ft.claim.Attempt, outcome)
+		cancel()
 		return &kelso.Error{Code: problem.Internal, Call: string(ft.claim.Call), Err: aerr}
 	}
 	ke := asKelso(err)
@@ -418,17 +443,23 @@ func (ft *fetch) refuse(ctx context.Context, err error, tr *opruntime.Transfer) 
 	return ke
 }
 
-// append writes a file entry, also when the caller has gone, with the caller, the connection and op.
-func (ft *fetch) append(ctx context.Context, e core.AuditEntry) error {
-	e = audit.WithCaller(e, ft.p, ft.in.Connection, ft.op)
-	if e.Fields["handle"] == nil {
-		e.Fields["handle"] = string(ft.id)
-	}
-	record := audit.Ran
-	if e.Event == audit.EventFileRefused {
-		record = audit.Refused
-	}
-	return record(ctx, e.Workspace, e.Kind, func(ctx context.Context) error { return ft.f.cfg.Audit(ctx, e) })
+// record ends the attempt: end does so in q's transaction and returns its entry, which is written in the same one with
+// the caller, the connection and op, also when the caller has gone. write is audit.Ran or audit.Refused.
+func (ft *fetch) record(ctx context.Context, write func(context.Context, core.WorkspaceID, core.AuditKind, func(context.Context) error) error,
+	kind core.AuditKind, end func(ctx context.Context, q *store.Queries) (core.AuditEntry, error)) error {
+	return write(ctx, ft.p.Workspace, kind, func(ctx context.Context) error {
+		return ft.f.cfg.Audit(ctx, ft.p.Workspace, func(q *store.Queries) (core.AuditEntry, error) {
+			e, err := end(ctx, q)
+			if err != nil {
+				return e, err
+			}
+			e = audit.WithCaller(e, ft.p, ft.in.Connection, ft.op)
+			if e.Fields["handle"] == nil {
+				e.Fields["handle"] = string(ft.id)
+			}
+			return e, nil
+		})
+	})
 }
 
 func asKelso(err error) *kelso.Error {

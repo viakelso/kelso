@@ -13,6 +13,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/idempotency"
+	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/grant/jcs"
 )
@@ -67,7 +68,7 @@ func requestHash(p core.Principal, input json.RawMessage, what ...string) ([32]b
 // anything (marked Idempotent-Replayed), a held call's own outcome once its approval is settled; the same key with
 // another request is a conflict. An at_most_once write is so never sent twice by a retry, its unknown_outcome included.
 func (s *Server) idempotent(ctx context.Context, p core.Principal, key string, req gen.CallOpRequestObject,
-	input json.RawMessage, call func() (gen.CallOpResponseObject, error)) (gen.CallOpResponseObject, error) {
+	input json.RawMessage, call func(*pipeline.Ending) (gen.CallOpResponseObject, error)) (gen.CallOpResponseObject, error) {
 	h, err := requestHash(p, input, string(req.Connection), req.Op)
 	if err != nil {
 		return nil, err
@@ -89,10 +90,33 @@ func (s *Server) idempotent(ctx context.Context, p core.Principal, key string, r
 		return s.replay(ctx, p, *prior)
 	}
 	defer keys.Running(p.Workspace, scope, key)()
-	res, err := call()
+	ended, freed := false, false
+	res, err := call(&pipeline.Ending{
+		In: func(ctx context.Context, q *store.Queries, resp pipeline.CallResponse, err error) error {
+			var res gen.CallOpResponseObject
+			if err == nil {
+				res, err = s.callResponse(ctx, resp)
+			}
+			if o, keep := outcomeOf(res, err); keep {
+				return keys.FinishIn(ctx, q, p.Workspace, scope, key, h, o)
+			}
+			freed = true
+			return keys.ReleaseIn(ctx, q, p.Workspace, scope, key, h)
+		},
+		Done: func() { ended = true },
+	})
+	if ended {
+		return res, err
+	}
+	// A held call, or an end that couldn't be recorded.
 	o, keep := outcomeOf(res, err)
 	bg, cancel := audit.Outlive(ctx)
 	defer cancel()
+	if !keep && freed {
+		// Whether the key was freed isn't known. A retry may hold it by now, and freeing it again would let a third request
+		// send the write once more.
+		return res, err
+	}
 	if !keep {
 		if rerr := keys.Release(bg, p.Workspace, scope, key, h); rerr != nil {
 			s.cfg.Log.ErrorContext(ctx, "idempotency release", "err", rerr)

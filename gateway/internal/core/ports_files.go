@@ -108,6 +108,8 @@ type FileHandles interface {
 	// Finish ends the open attempt claim.Attempt; any other attempt number, or a handle already delivered, is
 	// conflict and changes nothing. FileDelivered uses the handle up.
 	Finish(ctx context.Context, wsp WorkspaceID, id FileHandleID, attempt int, outcome FileOutcome) error
+	// FinishIn is Finish in the caller's transaction, which records the attempt's entry.
+	FinishIn(ctx context.Context, q *store.Queries, wsp WorkspaceID, id FileHandleID, attempt int, outcome FileOutcome) error
 }
 
 // FileSniffer decides a file's safe type from the declared type and the first FileSniffBytes bytes (25 Types and

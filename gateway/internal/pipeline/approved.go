@@ -15,14 +15,15 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
 )
 
 // ExecuteApproved runs an approved call (08 State machine: approved → executing → executed | failed | unknown).
 // Claim moves the approval to executing exactly once and re-decides it (08 rule 3: the requester's lineage, the
 // policy as it is now, the approval counted); a second concurrent call gets approval_closed and runs nothing. The
 // stored input then runs through steps 7 to 12 with grants counted against the consumed statement (UseGrant, in
-// the op runtime), and the approval is finished with the outcome. The result is kept in Results for the
-// requester's wait.
+// the op runtime), and the approval ends with the outcome in the transaction of the call's entry. The result is kept
+// in Results for the requester's wait, unless the approval had its end already (it was taken for lost, and is unknown).
 func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (CallResponse, error) {
 	ctx, end := core.HoldAnswers(audit.OneLimit(ctx), core.APICopies) // neither the limit nor the answers of the request that decided it
 	defer end()                                                       // the result kept then counts in Results
@@ -34,15 +35,40 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 	ctx = core.WithCall(ctx, a.Call) // the op runtime's declared reads carry the call id
 	r := &run{p: p, call: a.Call, pr: cl.Descriptor.Principal, input: cl.Input, approval: a.ID, desc: cl.Descriptor,
 		summary: a.Summary, decision: cl.Decision, decided: true}
-	// The result is stored before Finish wakes the requester's wait, so a woken wait always finds it.
+	// A waiter may read the approval's end before the result is stored, so it waits for the result (Results.expect). The
+	// result is stored only by who ended the approval: beside another end it would contradict it.
 	var resp CallResponse
+	settle := func() {}
+	defer func() { settle() }()
+	expect := func() {
+		settle()
+		settle = p.cfg.Results.expect(wsp, id)
+	}
+	ended, after := false, (func(context.Context))(nil)
+	r.joint = &Ending{
+		In: func(ctx context.Context, q *store.Queries, _ CallResponse, err error) (ferr error) {
+			expect()
+			after, ferr = p.cfg.Approvals.FinishIn(ctx, q, wsp, id, resultOf(err))
+			return ferr
+		},
+		Done: func() { ended = true },
+	}
 	finish := func(res core.ExecutionResult, err error) {
-		if p.cfg.Results != nil {
-			p.cfg.Results.put(wsp, id, resp, err, r.isRead())
+		if !ended { // the call's end couldn't be recorded, or an internal op has none
+			expect()
+			after = nil
+			if ferr := p.cfg.Approvals.Finish(ctx, wsp, id, res); ferr == nil {
+				after = func(context.Context) {}
+			} else if p.cfg.OnAuditError != nil {
+				p.cfg.OnAuditError(ferr)
+			}
 		}
-		if ferr := p.cfg.Approvals.Finish(ctx, wsp, id, res); ferr != nil && p.cfg.OnAuditError != nil {
-			p.cfg.OnAuditError(ferr)
+		if after == nil {
+			return
 		}
+		p.cfg.Results.put(wsp, id, resp, err, r.isRead())
+		settle()
+		after(ctx)
 	}
 	fail := func(code problem.Code, err error) (CallResponse, error) {
 		err = r.refuse(ctx, err)
@@ -118,14 +144,17 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 }
 
 // finishRun finishes an approval with the outcome of its run.
-func finishRun(finish func(core.ExecutionResult, error), err error) {
+func finishRun(finish func(core.ExecutionResult, error), err error) { finish(resultOf(err), err) }
+
+// resultOf is how an approval ends whose call ended with err.
+func resultOf(err error) core.ExecutionResult {
 	switch {
 	case err == nil:
-		finish(core.ExecutionResult{Status: core.ApprovalExecuted}, nil)
+		return core.ExecutionResult{Status: core.ApprovalExecuted}
 	case kelso.CodeOf(err) == problem.UnknownOutcome:
-		finish(core.ExecutionResult{Status: core.ApprovalUnknown, Code: string(problem.UnknownOutcome), Summary: FailureReason(err)}, err)
+		return core.ExecutionResult{Status: core.ApprovalUnknown, Code: string(problem.UnknownOutcome), Summary: FailureReason(err)}
 	default:
-		finish(core.ExecutionResult{Status: core.ApprovalFailed, Code: string(kelso.CodeOf(err)), Summary: FailureReason(err)}, err)
+		return core.ExecutionResult{Status: core.ApprovalFailed, Code: string(kelso.CodeOf(err)), Summary: FailureReason(err)}
 	}
 }
 
@@ -234,9 +263,11 @@ type Results struct {
 	max     int
 	clock   core.Clock
 	entries map[resultKey]*resultEntry
-	size    int64 // of all entries, in bytes, and of all being read
-	held    core.Parts
-	reading core.Parts
+	// expected holds the approvals whose end is being recorded, until their result is stored or known not to come.
+	expected map[resultKey]chan struct{}
+	size     int64 // of all entries, in bytes, and of all being read
+	held     core.Parts
+	reading  core.Parts
 }
 
 type resultKey struct {
@@ -270,10 +301,45 @@ func NewResults(clock core.Clock, ttl time.Duration, maxEntries int) *Results {
 		maxEntries = 1000
 	}
 	return &Results{ttl: ttl, max: maxEntries, clock: clock, entries: map[resultKey]*resultEntry{},
-		size: ResultBytes}
+		expected: map[resultKey]chan struct{}{}, size: ResultBytes}
+}
+
+// expect makes For wait for the result of approval id until done is called. The wait is short: the caller has the call's
+// outcome, and only records it in between.
+func (s *Results) expect(wsp core.WorkspaceID, id core.ApprovalID) (done func()) {
+	if s == nil {
+		return func() {}
+	}
+	k, ch := resultKey{wsp, id}, make(chan struct{})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expected[k] = ch
+	return sync.OnceFunc(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.expected, k)
+		close(ch)
+	})
+}
+
+// settled waits until the result k is stored or known not to come, or ctx ends.
+func (s *Results) settled(ctx context.Context, k resultKey) {
+	s.mu.Lock()
+	ch := s.expected[k]
+	s.mu.Unlock()
+	if ch == nil {
+		return
+	}
+	select {
+	case <-ch:
+	case <-ctx.Done():
+	}
 }
 
 func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, resp CallResponse, err error, read bool) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now, key := s.clock.Now(), resultKey{wsp, id}
@@ -419,6 +485,7 @@ func (s *Results) For(ctx context.Context, wsp core.WorkspaceID, p core.Principa
 	if s == nil {
 		return CallResponse{}, nil, false
 	}
+	s.settled(ctx, resultKey{wsp, a.ID})
 	if strings.HasPrefix(a.Op, core.InternalOpPrefix) {
 		if a.MadeBy(p) && a.Session == p.Session {
 			return s.take(ctx, wsp, a.ID)

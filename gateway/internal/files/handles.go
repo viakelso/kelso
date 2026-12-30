@@ -235,6 +235,11 @@ func (h *Handles) MarkTainted(ctx context.Context, wsp core.WorkspaceID, id core
 // Finish implements core.FileHandles: it ends the open attempt numbered attempt; delivered uses the handle up. Any
 // other attempt, or a handle already delivered, is conflict and changes nothing.
 func (h *Handles) Finish(ctx context.Context, wsp core.WorkspaceID, id core.FileHandleID, attempt int, outcome core.FileOutcome) error {
+	return h.cfg.Tx(ctx, wsp, func(q *store.Queries) error { return h.FinishIn(ctx, q, wsp, id, attempt, outcome) })
+}
+
+// FinishIn implements core.FileHandles: Finish in the caller's transaction.
+func (h *Handles) FinishIn(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, id core.FileHandleID, attempt int, outcome core.FileOutcome) error {
 	switch outcome {
 	case core.FileDelivered, core.FileRefused, core.FileFailed:
 	default:
@@ -244,17 +249,15 @@ func (h *Handles) Finish(ctx context.Context, wsp core.WorkspaceID, id core.File
 		return kelso.New(problem.Conflict, "not the open attempt")
 	}
 	o := string(outcome)
-	return h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-		n, err := q.FileHandleFinish(ctx, store.FileHandleFinishParams{Outcome: &o, Now: h.cfg.Clock.Now(),
-			WorkspaceID: string(wsp), ID: string(id), Attempt: int16(attempt)}) //nolint:gosec // 1..3, checked above
-		if err != nil {
-			return internal("finish", err)
-		}
-		if n != 1 {
-			return kelso.New(problem.Conflict, "not the open attempt")
-		}
-		return nil
-	})
+	n, err := q.FileHandleFinish(ctx, store.FileHandleFinishParams{Outcome: &o, Now: h.cfg.Clock.Now(),
+		WorkspaceID: string(wsp), ID: string(id), Attempt: int16(attempt)})
+	if err != nil {
+		return internal("finish", err)
+	}
+	if n != 1 {
+		return kelso.New(problem.Conflict, "not the open attempt")
+	}
+	return nil
 }
 
 // Sweep deletes the workspace's handles past their expiry and returns how many. The gateway runs it periodically.

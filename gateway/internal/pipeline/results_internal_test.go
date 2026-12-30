@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -171,5 +172,45 @@ func TestResultsBeingReadCount(t *testing.T) {
 	}
 	if _, err := take(a, true); err != nil {
 		t.Fatalf("after the others were answered: %v", err)
+	}
+}
+
+// A waiter that sees the approval's end before the result is stored waits for it, instead of hearing that there is none.
+// It holds nothing up: it goes on when the result comes, when it is known not to come, and when its own request ends.
+func TestResultsWaitForTheirCall(t *testing.T) {
+	const wsp, id = core.WorkspaceID("wsp_a"), core.ApprovalID("apr_a")
+	p := core.Principal{ID: "usr_a", Kind: ids.KindUser, Chain: core.Chain{IDs: []core.PrincipalID{"usr_a"}}}
+	a := core.Approval{ID: id, Requester: p.Chain, Op: "github.issue.create@1"}
+	for name, stored := range map[string]bool{"stored": true, "not coming": false} {
+		r := NewResults(nil, 0, 0)
+		done := r.expect(wsp, id)
+		got := make(chan bool)
+		go func() {
+			_, _, ok := r.For(t.Context(), wsp, p, a)
+			got <- ok
+		}()
+		select {
+		case ok := <-got:
+			t.Fatalf("%s: answered %v before the end was recorded", name, ok)
+		case <-time.After(20 * time.Millisecond):
+		}
+		if stored {
+			r.put(wsp, id, CallResponse{Call: "call_a"}, nil, false)
+		}
+		done()
+		done() // once more is harmless
+		if ok := <-got; ok != stored {
+			t.Errorf("%s: %v", name, ok)
+		}
+		if len(r.expected) != 0 {
+			t.Errorf("%s: still expected", name)
+		}
+	}
+	r := NewResults(nil, 0, 0)
+	defer r.expect(wsp, id)()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, ok := r.For(ctx, wsp, p, a); ok {
+		t.Error("a result for a request that ended")
 	}
 }

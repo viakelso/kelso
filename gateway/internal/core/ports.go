@@ -639,6 +639,10 @@ type ApprovalService interface {
 	Claim(ctx context.Context, wsp WorkspaceID, id ApprovalID) (Claimed, error)
 	// Finish records the execution result: executed, failed or unknown. It deletes the sealed input.
 	Finish(ctx context.Context, wsp WorkspaceID, id ApprovalID, r ExecutionResult) error
+	// FinishIn is Finish in the caller's transaction q, which records the call's end, so an approval never says another
+	// end than its call's entry. after wakes the approval's waiters and is run once q's transaction is committed. It is
+	// nil when the approval wasn't executing any more: it has its end already, nothing changed, and that end counts.
+	FinishIn(ctx context.Context, q *store.Queries, wsp WorkspaceID, id ApprovalID, r ExecutionResult) (after func(context.Context), err error)
 	// LockHolder returns an approval of connection con that holds one of the lock keys (manifest locks: the call
 	// was held with them, HoldRequest.Locks) and is approved and not expired, or executing; "" when there is none.
 	LockHolder(ctx context.Context, wsp WorkspaceID, con ConnectionID, keys []string) (ApprovalID, error)

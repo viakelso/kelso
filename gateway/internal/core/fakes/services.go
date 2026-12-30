@@ -521,6 +521,17 @@ func (s *ApprovalService) Finish(_ context.Context, _ core.WorkspaceID, id core.
 	return nil
 }
 
+// FinishIn implements core.ApprovalService. The fake has no transaction: the end counts at once.
+func (s *ApprovalService) FinishIn(ctx context.Context, _ *store.Queries, wsp core.WorkspaceID, id core.ApprovalID, r core.ExecutionResult) (func(context.Context), error) {
+	switch err := s.Finish(ctx, wsp, id, r); {
+	case kelso.CodeOf(err) == problem.ApprovalClosed:
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	return func(context.Context) {}, nil
+}
+
 // UseGrant implements core.ApprovalService: any executing approval may sign grants (the fake has no statements).
 func (s *ApprovalService) UseGrant(_ context.Context, _ core.WorkspaceID, id core.ApprovalID) error {
 	s.mu.Lock()

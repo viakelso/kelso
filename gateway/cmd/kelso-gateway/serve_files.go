@@ -28,7 +28,13 @@ func wireFileFetch(g *gateway, st *store.Store, cat *catalog.Catalog, rt *oprunt
 		Policy: tg.Policy(engine), Approvals: files.Approvals{Tx: st.WithWorkspace, Clock: clock}, Holds: g.approve, Taints: g.taint,
 		Deliverer: d, Sniffer: files.Sniffer{}, Namer: alog, Clock: clock,
 		Content: &files.Content{Rules: engine, Trust: tg.Settings},
-		Audit: func(ctx context.Context, e core.AuditEntry) error {
-			return st.WithWorkspace(ctx, e.Workspace, func(q *store.Queries) error { return alog.Append(ctx, q, e) })
+		Audit: func(ctx context.Context, wsp core.WorkspaceID, end func(q *store.Queries) (core.AuditEntry, error)) error {
+			return st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+				e, err := end(q)
+				if err != nil {
+					return err
+				}
+				return alog.Append(ctx, q, e)
+			})
 		}})
 }

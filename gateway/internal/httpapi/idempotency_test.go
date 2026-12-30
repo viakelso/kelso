@@ -1,9 +1,13 @@
 package httpapi_test
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -95,6 +99,7 @@ func newIdemWorldOps(t *testing.T, retention time.Duration, ops ...kit.AnyOp) *i
 		w.approval.ApprovalService = cfg.Approvals
 		cfg.Idempotency, cfg.Approvals, cfg.Watches, cfg.Subscriptions = w.keys, &w.approval, w.watches, w.subs
 	})
+	w.tx = st.WithWorkspace
 	seed := "-- +goose Up\nINSERT INTO workspaces (workspace_id, name, slug) VALUES ('" + string(w.wsp) +
 		"', 'Test', 'test');\n"
 	if err := testkit.Seed(ctx, db.Admin, fstest.MapFS{"seed.sql": {Data: []byte(seed)}}); err != nil {
@@ -932,5 +937,87 @@ func TestIdempotentWriteBrokenOffIsUnknown(t *testing.T) {
 	}
 	if n := w.sends.Load(); n != 1 {
 		t.Fatalf("sent %d times", n)
+	}
+}
+
+// The outcome under a key is recorded with the call's entry. When that transaction fails the caller of a write hears
+// unknown_outcome, and so does every retry: nothing is sent again.
+func TestIdempotencyKeyEndsWithTheCallsEntry(t *testing.T) {
+	w := newIdemWorld(t)
+	me, real := w.principal(), w.tx
+	path := "/v1/idempotency-key"
+	var inTx string
+	w.tx = func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
+		return real(ctx, wsp, func(q *store.Queries) error {
+			err := fn(q)
+			row, gerr := q.IdempotencyGet(ctx, string(wsp), idempotency.Scope(me), "k1")
+			if err == nil && gerr == nil && row.ResponseStatus != nil {
+				inTx = fmt.Sprint(*row.ResponseStatus)
+			}
+			return err
+		})
+	}
+	if r := w.send(me, http.MethodPost, commentPath, comment("LGTM"), "Idempotency-Key", "k1"); r.code != http.StatusOK || inTx != "200" {
+		t.Fatalf("%d %s; the entry's transaction holds outcome %q", r.code, r.body, inTx)
+	}
+
+	w.tx = func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
+		return real(ctx, wsp, func(q *store.Queries) error { return cmp.Or(fn(q), errors.New("no commit")) })
+	}
+	for i := range 2 {
+		r := w.send(me, http.MethodPost, commentPath, comment("LGTM"), "Idempotency-Key", "k2")
+		if r.problem()["code"] != string(problem.UnknownOutcome) || r.problem()["reached_service"] == "no" {
+			t.Fatalf("try %d: %d %s", i, r.code, r.body)
+		}
+	}
+	if r := w.send(me, http.MethodGet, path, nil, "Idempotency-Key", "k2"); !strings.Contains(string(r.body), `"unknown_outcome"`) {
+		t.Fatalf("lookup: %d %s", r.code, r.body)
+	}
+	if n := w.sends.Load(); n != 2 {
+		t.Fatalf("sent %d times, want once per key", n)
+	}
+}
+
+// A refused call frees its key with its entry. When it isn't known whether that took effect, the key isn't freed again: a
+// retry that took it meanwhile would lose it, and a third request would send the write a second time.
+func TestIdempotencyKeyIsNotFreedTwice(t *testing.T) {
+	w := newIdemWorld(t)
+	me, real, broker := w.principal(), w.tx, w.router.Broker
+	sending, answer, second := make(chan struct{}), make(chan struct{}), make(chan resp, 1)
+	w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		if w.sends.Add(1) == 1 {
+			close(sending)
+			<-answer
+		}
+		return okComment(req)
+	}
+	send := func() resp {
+		return w.send(me, http.MethodPost, commentPath, comment("LGTM"), "Idempotency-Key", "k1")
+	}
+	var once atomic.Bool
+	w.tx = func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
+		if err := real(ctx, wsp, fn); err != nil || !once.CompareAndSwap(false, true) {
+			return err
+		}
+		w.router.Broker = broker
+		go func() { second <- send() }()
+		select {
+		case <-sending:
+		case r := <-second:
+			t.Errorf("the retry wasn't sent: %d %s", r.code, r.body)
+			close(sending)
+		}
+		return errors.New("the answer to the commit was lost")
+	}
+	w.router.Broker = ""
+	if r := send(); r.code < 400 {
+		t.Fatalf("no broker: %d %s", r.code, r.body)
+	}
+	if r := send(); r.code != http.StatusConflict {
+		t.Errorf("a third request while the retry runs: %d %s", r.code, r.body)
+	}
+	close(answer)
+	if r := <-second; r.code != http.StatusOK || w.sends.Load() != 1 {
+		t.Fatalf("the retry: %d %s, sent %d times", r.code, r.body, w.sends.Load())
 	}
 }
