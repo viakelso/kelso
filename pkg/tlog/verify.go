@@ -192,11 +192,8 @@ type Verifier struct {
 	roots   map[uint64]Hash     // signed roots seen, by size, for fork detection
 	report  Report
 
-	erased     map[uint64]bool // erased entries waiting for their record
-	overflow   bool            // more erased entries waited than maxUnresolved
-	prunedMax  uint64          // the largest pruned seq seen
-	pruneCover uint64          // the largest up_to_seq of a prune record seen
-	done       bool
+	removals Removals
+	done     bool
 }
 
 type pendingCheckpoint struct {
@@ -218,7 +215,7 @@ func NewVerifier(opts VerifierOptions) (*Verifier, error) {
 	if opts.Start > MaxTreeSize {
 		return nil, ErrBadSize
 	}
-	v := &Verifier{opts: opts, next: opts.Start, chain: opts.Chain, roots: map[uint64]Hash{}, erased: map[uint64]bool{}}
+	v := &Verifier{opts: opts, next: opts.Start, chain: opts.Chain, roots: map[uint64]Hash{}}
 	switch {
 	case opts.Start == 1:
 		if !Equal(opts.Chain, Genesis) || len(opts.Frontier) != 0 {
@@ -434,7 +431,7 @@ func (v *Verifier) Entry(r Record) {
 		if v.opts.Workspace != "" && EntryField(r.Entry, "tenant") != v.opts.Workspace {
 			v.report.Add(Problem{Code: ProblemEntryMismatch, Seq: r.Seq, Detail: "body names another workspace"})
 		}
-		v.noteRecord(r)
+		v.removals.Note(r)
 	case StatePruned, StateErased:
 		if r.Entry != nil || r.Salt != nil {
 			v.report.Add(Problem{Code: ProblemBodyMissing, Seq: r.Seq, Detail: "a " + string(r.State) + " entry still has a body"})
@@ -444,18 +441,13 @@ func (v *Verifier) Entry(r Record) {
 			if len(v.report.Pruned) < MaxListed {
 				v.report.Pruned = append(v.report.Pruned, r.Seq)
 			}
-			v.prunedMax = max(v.prunedMax, r.Seq)
 		} else {
 			v.report.NErased++
 			if len(v.report.Erased) < MaxListed {
 				v.report.Erased = append(v.report.Erased, r.Seq)
 			}
-			if len(v.erased) < maxUnresolved {
-				v.erased[r.Seq] = true
-			} else {
-				v.overflow = true
-			}
 		}
+		v.removals.Note(r)
 	default:
 		v.report.Add(Problem{Code: ProblemBodyMissing, Seq: r.Seq, Detail: "unknown state"})
 	}
@@ -486,9 +478,32 @@ func (v *Verifier) Entry(r Record) {
 	}
 }
 
-// noteRecord resolves erased and pruned entries from an erasure or prune record (a present entry whose body
-// matched its commitment).
-func (v *Verifier) noteRecord(r Record) {
+// Removals matches erased and pruned entries with the records of it that must follow them (see EventErased). The zero
+// value is ready to use.
+type Removals struct {
+	erased     map[uint64]bool // erased entries waiting for their record
+	overflow   bool            // more erased entries waited than maxUnresolved
+	prunedMax  uint64          // the largest pruned seq seen
+	pruneCover uint64          // the largest up_to_seq of a prune record seen
+}
+
+// Note takes the log's next entry. The caller has checked that a body matches its commitment.
+func (v *Removals) Note(r Record) {
+	switch r.State {
+	case StatePruned:
+		v.prunedMax = max(v.prunedMax, r.Seq)
+		return
+	case StateErased:
+		if len(v.erased) < maxUnresolved {
+			if v.erased == nil {
+				v.erased = map[uint64]bool{}
+			}
+			v.erased[r.Seq] = true
+		} else {
+			v.overflow = true
+		}
+		return
+	}
 	kind, event := EntryField(r.Entry, "kind"), EntryField(r.Entry, "event")
 	switch {
 	case kind == KindAdmin && event == EventErased:
@@ -509,11 +524,14 @@ func (v *Verifier) Lookahead(r Record) {
 	if r.Seq < v.next || r.Entry == nil || CheckRecord(r) != nil {
 		return
 	}
-	v.noteRecord(r)
+	v.removals.Note(r)
 }
 
 // Unresolved reports whether erased or pruned entries still wait for their record.
-func (v *Verifier) Unresolved() bool {
+func (v *Verifier) Unresolved() bool { return v.removals.Unresolved() }
+
+// Unresolved reports whether an entry noted still waits for its record.
+func (v *Removals) Unresolved() bool {
 	if v.prunedMax > v.pruneCover || v.overflow {
 		return true
 	}
@@ -617,12 +635,12 @@ func (v *Verifier) Finish() Report {
 
 // finishRecords reports erased and pruned entries that no record accounts for.
 func (v *Verifier) finishRecords() {
-	if v.prunedMax > v.pruneCover {
-		v.report.Add(Problem{Code: ProblemPruneUnrecorded, Seq: v.prunedMax, Detail: "no audit.pruned record covers this pruned entry"})
+	if v.removals.prunedMax > v.removals.pruneCover {
+		v.report.Add(Problem{Code: ProblemPruneUnrecorded, Seq: v.removals.prunedMax, Detail: "no audit.pruned record covers this pruned entry"})
 	}
-	unresolved := make([]uint64, 0, len(v.erased))
-	for s := range v.erased {
-		if s > v.pruneCover {
+	unresolved := make([]uint64, 0, len(v.removals.erased))
+	for s := range v.removals.erased {
+		if s > v.removals.pruneCover {
 			unresolved = append(unresolved, s)
 		}
 	}
@@ -630,7 +648,7 @@ func (v *Verifier) finishRecords() {
 	for _, s := range unresolved {
 		v.report.Add(Problem{Code: ProblemErasureUnrecorded, Seq: s, Detail: "no audit.erased record names this erased entry"})
 	}
-	if v.overflow {
+	if v.removals.overflow {
 		v.report.Add(Problem{Code: ProblemErasureUnrecorded, Detail: "too many erased entries without a record to track"})
 	}
 }

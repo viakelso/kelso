@@ -505,8 +505,7 @@ It is written by the host, about itself: it helps to understand what happened, a
 change it. Session events and files are also in the gateway's [audit log](12-audit-log.md).
 
 The journal is kept as long as the workspace's audit log, 400 days by default
-([12](12-audit-log.md#retention-pruning-and-erasure)). The host deletes older lines itself, from the first version on,
-although nothing prunes the audit log yet. A session that writes more than its share (64 MB, about 400,000 commands) ends.
+([12](12-audit-log.md#retention-pruning-and-erasure)). The host deletes older lines itself. A session that writes more than its share (64 MB, about 400,000 commands) ends.
 The whole journal holds 8 GB, and a session starts only if its share still fits in, next to the shares of those that run. A
 session that has ended counts what it wrote, but at least 4 KB, so that empty files don't come together without end. A full
 journal never makes room by deleting early: otherwise an agent could flush out its own traces. The price is that many busy

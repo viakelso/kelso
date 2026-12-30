@@ -86,18 +86,32 @@ SET body = NULL, entry = NULL, salt = NULL, erased_at = @erased_at, erased_by = 
 WHERE workspace_id = @workspace_id AND seq = @seq AND salt IS NOT NULL;
 
 -- name: PruneAuditEntries :execrows
--- Drops bodies and salts of sequenced entries older than the retention cut-off, up to max_seq (entries a signed
--- checkpoint covers). An app.keys_seen entry goes only once a later app.keys_seen of the same app was written before
--- keys_before: an app's current key set, and one replaced too recently for decisions signed with it to be older than
--- the cut-off, stay (35 Audit).
-UPDATE audit_entries a
+-- Drops bodies and salts of the oldest lim sequenced entries older than the retention cut-off, up to max_seq (entries a
+-- signed checkpoint covers). What a younger decision may rest on stays: every passkey.registered entry, since nothing in
+-- the log says when its passkey was last used, and an app.keys_seen entry until a later one of the same app was written
+-- before keys_before (35 Audit). Nothing goes when only a few records of earlier prunings would: each pruning writes
+-- one, so a quiet log would never come to rest.
+WITH old AS (
+  SELECT a.id, a.entry ->> 'event' AS event FROM audit_entries a
+  WHERE a.workspace_id = @workspace_id AND a.seq IS NOT NULL AND a.seq <= @max_seq AND a.created_at < @before
+    AND a.salt IS NOT NULL
+    AND (a.kind <> 'auth' OR a.entry ->> 'event' IS DISTINCT FROM 'passkey.registered')
+    AND (a.kind <> 'admin' OR a.entry ->> 'event' IS DISTINCT FROM 'app.keys_seen' OR EXISTS (
+      SELECT 1 FROM audit_entries n
+      WHERE n.workspace_id = a.workspace_id AND n.kind = 'admin' AND n.entry ->> 'event' = 'app.keys_seen'
+        AND n.entry ->> 'app' = a.entry ->> 'app' AND n.seq > a.seq AND n.created_at < @keys_before))
+  ORDER BY a.created_at, a.id
+  LIMIT @lim)
+UPDATE audit_entries e
 SET body = NULL, entry = NULL, salt = NULL, pruned_at = @pruned_at
-WHERE a.workspace_id = @workspace_id AND a.seq IS NOT NULL AND a.seq <= @max_seq AND a.created_at < @before
-  AND a.salt IS NOT NULL
-  AND (a.kind <> 'admin' OR a.entry ->> 'event' IS DISTINCT FROM 'app.keys_seen' OR EXISTS (
-    SELECT 1 FROM audit_entries n
-    WHERE n.workspace_id = a.workspace_id AND n.kind = 'admin' AND n.entry ->> 'event' = 'app.keys_seen'
-      AND n.entry ->> 'app' = a.entry ->> 'app' AND n.seq > a.seq AND n.created_at < @keys_before));
+FROM old
+WHERE e.workspace_id = @workspace_id AND e.id = old.id AND e.salt IS NOT NULL
+  AND (EXISTS (SELECT 1 FROM old o WHERE o.event IS DISTINCT FROM 'audit.pruned')
+    OR (SELECT count(*) FROM old) = @lim); -- behind so many records there may be more
+
+-- name: EarlierClock :one
+-- The earlier of the gateway's time and the database's: what can't be undone waits until both have come that far.
+SELECT least(@now::timestamptz, now())::timestamptz AS at FROM workspaces WHERE workspace_id = @workspace_id;
 
 -- name: InsertAuditCheckpoint :execrows
 INSERT INTO audit_checkpoints (workspace_id, id, tree_size, root_hash, signed_note, created_at)

@@ -434,6 +434,19 @@ func TestServeTrustPermissionTTL(t *testing.T) {
 	}
 }
 
+// TestServeAuditRetention: what the retention drops never comes back, so a value that isn't meant stops the start.
+func TestServeAuditRetention(t *testing.T) {
+	for _, v := range []string{"0", "34", "-400", "400d", "9600h", "", "Keep", "99999999"} {
+		if err := cmdServe(context.Background(), []string{"--audit-retention", v}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "--audit-retention") {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+	t.Setenv("KELSO_AUDIT_RETENTION", "34")
+	if err := cmdServe(context.Background(), nil, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "KELSO_AUDIT_RETENTION") {
+		t.Errorf("env: %v", err)
+	}
+}
+
 // TestServeIdempotencyRetention: an Idempotency-Key is kept for any duration of at least 10 minutes, from the flag or
 // the environment; anything else is refused before anything starts.
 func TestServeIdempotencyRetention(t *testing.T) {

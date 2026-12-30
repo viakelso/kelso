@@ -1332,3 +1332,280 @@ func TestPruneKeepsAppKeySets(t *testing.T) {
 		})
 	}
 }
+
+// checkpoint gives every entry its number and signs for all of them.
+func (e *env) checkpoint(t *testing.T) {
+	t.Helper()
+	e.settle(t)
+	if _, err := e.log.CheckpointNow(context.Background(), e.wsp); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An approval within retention is verified with the public key in its passkey's passkey.registered entry, however old that
+// is: pruning keeps the entry.
+func TestPruneKeepsPasskeys(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	e.append(t, audit.PasskeyRegistered(e.wsp, "usr_alice", []byte{1}, []byte("k"), -8, "kelso.test", "https://kelso.test", e.clock.Now()))
+	e.appendN(t, 2)
+	e.checkpoint(t)
+	if n, err := e.log.Prune(ctx, e.wsp, time.Now().Add(time.Minute)); err != nil || n != 2 {
+		t.Fatalf("pruned %d: %v", n, err)
+	}
+	page, err := e.log.List(ctx, e.wsp, core.AuditQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tlog.EntryField(page.Items[0].Entry, "event"); got != audit.EventPasskeyRegistered {
+		t.Fatalf("the passkey's entry is %s, its event %q", page.Items[0].State, got)
+	}
+}
+
+// A long log is pruned in several transactions. Each has its record, so a gateway that ends between two leaves a log that
+// verifies. The records themselves are pruned only together with something else, or a quiet log would get a new one for ever.
+func TestPruneInBatches(t *testing.T) {
+	ctx := context.Background()
+	defer audit.SetPruneBatch(4)()
+	e := setup(t)
+	e.appendN(t, 9)
+	e.checkpoint(t)
+	records := func() (n int) {
+		t.Helper()
+		page, err := e.log.List(ctx, e.wsp, core.AuditQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range page.Items {
+			if tlog.EntryField(it.Entry, "event") == audit.EventPruned {
+				n++
+			}
+		}
+		return n
+	}
+	later := func() time.Time { return time.Now().Add(time.Minute) }
+	if n, err := e.log.Prune(ctx, e.wsp, later()); err != nil || n != 9 {
+		t.Fatalf("pruned %d: %v", n, err)
+	}
+	e.checkpoint(t)
+	if n := records(); n != 3 {
+		t.Fatalf("%d records for 3 batches", n)
+	}
+	if rep := e.verify(t); !rep.OK() || rep.NPruned != 9 {
+		t.Fatalf("%v %+v", codes(rep), rep)
+	}
+	if n, err := e.log.Prune(ctx, e.wsp, later()); err != nil || n != 0 {
+		t.Fatalf("pruned %d records alone: %v", n, err)
+	}
+	e.appendN(t, 1)
+	e.checkpoint(t)
+	if n, err := e.log.Prune(ctx, e.wsp, later()); err != nil || n != 4 {
+		t.Fatalf("pruned %d, want the entry and the three records: %v", n, err)
+	}
+	e.checkpoint(t)
+	if rep := e.verify(t); !rep.OK() {
+		t.Fatalf("%v", codes(rep))
+	}
+}
+
+// What is pruned is gone, so a gateway whose clock is ahead must not prune early.
+func TestPruneBeforeTakesTheEarlierClock(t *testing.T) {
+	day := func(at time.Time) time.Time { return at.UTC().Truncate(24*time.Hour).AddDate(0, 0, -400) }
+	for name, off := range map[string]time.Duration{"ahead": 1000 * 24 * time.Hour, "behind": -1000 * 24 * time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			now := time.Now()
+			e.clock.Set(now.Add(off))
+			got, err := e.log.PruneBefore(context.Background(), e.wsp, audit.DefaultRetentionDays)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first, last := day(now), day(time.Now()) // midnight may pass meanwhile
+			if off < 0 {
+				first, last = day(now.Add(off)), day(now.Add(off))
+			}
+			if !got.Equal(first) && !got.Equal(last) {
+				t.Fatalf("cut-off %s, want %s", got, first)
+			}
+		})
+	}
+}
+
+// exported exports the log to w and verifies what buf then holds, as somebody who has only the file does.
+func (e *env) exported(t *testing.T, w io.Writer, buf *bytes.Buffer) tlog.Report {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := e.log.Export(ctx, e.wsp, w, 0); err != nil {
+		t.Fatal(err)
+	}
+	ks, err := e.log.LogKeys(ctx, e.wsp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := tlog.VerifyExport(buf, tlog.VerifierOptions{Origin: e.log.Origin(e.wsp), Keys: ks, Workspace: string(e.wsp)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep
+}
+
+// An export that runs right after entries were pruned or erased goes on to the checkpoint that covers the record of it.
+// Without the record it would look like a log somebody removed entries from.
+func TestExportAfterPruning(t *testing.T) {
+	ctx := context.Background()
+	defer audit.SetExportWait(20 * time.Second)()
+	e := setup(t)
+	e.appendN(t, 3)
+	e.checkpoint(t)
+	if n, err := e.log.Prune(ctx, e.wsp, time.Now().Add(time.Minute)); err != nil || n != 3 {
+		t.Fatalf("pruned %d: %v", n, err)
+	}
+	signed := make(chan struct{})
+	go func() {
+		defer close(signed)
+		time.Sleep(200 * time.Millisecond) // the export waits by now, or comes later: both must do
+		if _, err := e.log.Sequence(ctx, e.wsp); err != nil {
+			t.Error(err)
+		}
+		if _, err := e.log.CheckpointNow(ctx, e.wsp); err != nil {
+			t.Error(err)
+		}
+	}()
+	var buf bytes.Buffer
+	rep := e.exported(t, &buf, &buf)
+	<-signed
+	if !rep.OK() || rep.NPruned != 3 || rep.To != 4 {
+		t.Fatalf("%v %+v", codes(rep), rep)
+	}
+}
+
+// Nobody signs: the export fails, rather than succeed with a log that doesn't verify.
+func TestExportWithoutTheRecord(t *testing.T) {
+	ctx := context.Background()
+	defer audit.SetExportWait(100 * time.Millisecond)()
+	e := setup(t)
+	e.appendN(t, 3)
+	e.checkpoint(t)
+	if _, err := e.log.Prune(ctx, e.wsp, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.log.Export(ctx, e.wsp, io.Discard, 0); !errors.Is(err, audit.ErrRemovalUncovered) {
+		t.Fatalf("%v; want ErrRemovalUncovered", err)
+	}
+}
+
+// hooked runs do before a write that at accepts, and waits for it. It runs in a goroutine of its own, as another request
+// does: the export writes inside its transaction.
+type hooked struct {
+	io.Writer
+	at func(p []byte) bool
+	do func()
+}
+
+func (h *hooked) Write(p []byte) (int, error) {
+	if h.at(p) {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.do()
+		}()
+		<-done
+	}
+	return h.Writer.Write(p)
+}
+
+// removeAndSign prunes what a checkpoint covers, and signs a checkpoint that covers one more entry. With again that entry
+// is pruned as well, so the record of it is after the checkpoint.
+func (e *env) removeAndSign(ctx context.Context, again bool) error {
+	before := time.Now().Add(time.Minute)
+	if _, err := e.log.Prune(ctx, e.wsp, before); err != nil {
+		return err
+	}
+	if err := e.st.WithWorkspace(ctx, e.wsp, func(q *store.Queries) error { return e.log.Append(ctx, q, e.entry(0)) }); err != nil {
+		return err
+	}
+	if _, err := e.log.Sequence(ctx, e.wsp); err != nil {
+		return err
+	}
+	if _, err := e.log.CheckpointNow(ctx, e.wsp); err != nil || !again {
+		return err
+	}
+	_, err := e.log.Prune(ctx, e.wsp, before)
+	return err
+}
+
+// The log is pruned in batches, and signed, while a slow export is under way: it has served the first page with its
+// content and finds the next one without.
+func TestExportWhilePruning(t *testing.T) {
+	ctx := context.Background()
+	defer audit.SetPruneBatch(500)()
+	defer audit.SetExportWait(20 * time.Second)()
+	e := setup(t)
+	const n = 1100 // more than a page
+	e.appendN(t, n)
+	e.checkpoint(t)
+	var buf bytes.Buffer
+	first := true
+	rep := e.exported(t, &hooked{Writer: &buf, at: func([]byte) bool { was := first; first = false; return was }, do: func() {
+		if err := e.removeAndSign(ctx, false); err != nil {
+			t.Error(err)
+		}
+	}}, &buf)
+	if !rep.OK() || rep.NPruned == 0 || rep.NPruned == n || rep.To <= n {
+		t.Fatalf("%v %+v", codes(rep), rep)
+	}
+}
+
+// Every checkpoint an export goes on to covers another entry that was pruned, and not the record of it. The export ends all
+// the same, with an error.
+func TestExportWhilePruningNeverStops(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	defer audit.SetExportWait(500 * time.Millisecond)()
+	e := setup(t)
+	e.appendN(t, 3)
+	e.checkpoint(t)
+	if err := e.removeAndSign(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	rounds := 0
+	_, err := e.log.Export(ctx, e.wsp, &hooked{Writer: io.Discard, at: func(p []byte) bool { return bytes.Contains(p, []byte(`"signed_note"`)) }, do: func() {
+		rounds++
+		if err := e.removeAndSign(ctx, true); err != nil && ctx.Err() == nil {
+			t.Error(err)
+		}
+	}}, 0)
+	if !errors.Is(err, audit.ErrRemovalUncovered) || rounds < 3 {
+		t.Fatalf("%v after %d checkpoints; want ErrRemovalUncovered", err, rounds)
+	}
+}
+
+// pruning is a view of the log that is pruned right after its head was read.
+type pruning struct {
+	audit.View
+	do func()
+}
+
+func (p *pruning) Entries(ctx context.Context, from, to uint64) ([]store.AuditEntry, error) {
+	if do := p.do; do != nil {
+		p.do = nil
+		do()
+	}
+	return p.View.Entries(ctx, from, to)
+}
+
+// The gateway's own verification reads on to the record too, or it would report a manipulation that is none.
+func TestVerifyWhilePruning(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	e.appendN(t, 3)
+	e.checkpoint(t)
+	rep, _, err := e.log.VerifyView(ctx, e.wsp, &pruning{View: e.log.View(e.wsp), do: func() {
+		if n, err := e.log.Prune(ctx, e.wsp, time.Now().Add(time.Minute)); err != nil || n != 3 {
+			t.Errorf("pruned %d: %v", n, err)
+		}
+	}}, audit.VerifyOptions{})
+	if err != nil || !rep.OK() || rep.NPruned != 3 || rep.To != 4 {
+		t.Fatalf("%v %+v %v", codes(rep), rep, err)
+	}
+}

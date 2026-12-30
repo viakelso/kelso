@@ -305,6 +305,11 @@ the services. It also keeps:
   `KELSO_DATABASE_URL` or `KELSO_IDENTITY_DATABASE_URL` line is dropped: the URLs are in `etc/gateway/database_url`
   and `etc/gateway/identity_database_url`, and the gateway refuses both forms.
 
+The migrations run before the gateway restarts, and one that adds an index to a large table stops writes to that table
+until it is built. The update that brings `--audit-retention` does so for the audit log, and calls wait meanwhile: a million
+entries took 0.7 s with the table in memory; a slow disk takes longer, because the whole table is read. Update at a quiet
+time when the log is large.
+
 A release older than the installed one is refused unless `--allow-downgrade` is given: a validly signed old release
 can still undo security fixes.
 

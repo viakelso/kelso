@@ -137,7 +137,26 @@ func (l *Log) verifyWith(ctx context.Context, wsp core.WorkspaceID, view View, o
 		}
 		return nil
 	}
-	for next := vopts.Start; next <= to; {
+	var late catchUp
+	for next := vopts.Start; next <= to || vopts.Complete && v.Unresolved(); {
+		if next > to {
+			if err := late.next(); err != nil {
+				return tlog.Report{}, 0, err
+			}
+			// Entries were pruned or erased while this ran: their record was written with it, so it is after the head
+			// read at the start. The log is verified up to it.
+			if _, err := l.Sequence(ctx, wsp); err != nil {
+				return tlog.Report{}, 0, err
+			}
+			if head, hasHead, err = view.Head(ctx); err != nil {
+				return tlog.Report{}, 0, err
+			}
+			if !hasHead || u64(head.Seq) <= to {
+				break // there is no record
+			}
+			headSeq = u64(head.Seq)
+			to = headSeq
+		}
 		end := min(to, next+pageSize-1)
 		if err := addCheckpoints(end); err != nil {
 			return tlog.Report{}, 0, err

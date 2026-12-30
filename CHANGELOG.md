@@ -98,7 +98,12 @@ This will be the first public release. **There is no upgrade path from an instal
   what else to mask; release of a withheld value as an approval.
 - Taint: after reading untrusted content, an agent's outward writes can be held for approval.
 - A hash-chained audit log with signed checkpoints, which the CLI and the web admin verify, and signed receipts from
-  each broker.
+  each broker. The content of entries is removed after 400 days; what the log proves stays.
+  **This starts with the update:** content that is older then is dropped within the first day and never comes back. To keep
+  it, start the gateway with `--audit-retention keep` (`KELSO_AUDIT_RETENTION=keep`) or with a number of days, at least 35.
+  Or export the log first, with `kelso-gateway admin audit-export`.
+  The update also adds an index to the log. Until it is built, which took under a second for a million entries on a fast
+  disk, nothing can be written to the log, and calls wait. With a large log or a slow disk, update at a quiet time.
 
 ### People and apps
 

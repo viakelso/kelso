@@ -484,9 +484,20 @@ Whoever runs the broker can run reconciliation, since the broker log stays on th
 
 ## Retention, pruning and erasure
 
-- **Retention** is per workspace (default 400 days).
+- **Retention** is 400 days, for every workspace of the install. The operator sets another number of days, or `keep`, with
+  `kelso-gateway serve --audit-retention` (`KELSO_AUDIT_RETENTION`). It is at least 35: an approval may wait for 30 days,
+  and whoever decides or checks it needs the entries that led to it; the rest is for the call that follows and for clocks
+  that differ. Set all gateways of an install alike: the shortest wins. A setting for each workspace is planned.
 - **Pruning** removes entry bodies and salts older than retention but keeps `commit`, `leaf` and the chain. The tree
-  and all checkpoints stay verifiable, and pruned entries show as "pruned" in verification.
+  and all checkpoints stay verifiable, and pruned entries show as "pruned" in verification. It is done once a day (UTC),
+  so an entry can stay a day longer, and only for entries a signed checkpoint covers. Each pruning is recorded
+  (`audit.pruned`). The entry's age counts by the earlier of the gateway's clock and the database's.
+- **What stays:** `passkey.registered`, because an approval that is still kept is verified with the passkey's public key,
+  however old the passkey is; an app's keys as long as a decision may rest on them ([35](35-client-approvals.md#audit));
+  and the records of earlier prunings while nothing else is due.
+- **An export never ends before the record of a pruning or erasure it shows**, because without the record it would look like a
+  log somebody removed entries from. It goes on to a checkpoint that covers the record, waits up to two minutes for one, and
+  fails if none comes. The gateway's own verification reads on to the record in the same way.
 
 ### Erasure
 
