@@ -332,7 +332,7 @@ func (s *session) onRecord(ctx context.Context, a *brokerv1.RecordAnswer) {
 		s.records.stored(con)
 		return
 	}
-	todo, err := s.h.cfg.State.BrokerRecord(ctx, s.wsp, s.brk, con, a.GetObject())
+	todo, err := s.h.cfg.State.BrokerRecord(ctx, s.wsp, s.brk, con, a.GetObject(), core.PlaceOf(s.run, a.GetRecordRevision()))
 	if err != nil {
 		s.h.cfg.Log.WarnContext(ctx, "broker record", "workspace", string(s.wsp), "broker", string(s.brk), "err", err)
 		if s.records.mayAskAgain(con) {
@@ -404,16 +404,16 @@ func (s *session) disableConnections(ctx context.Context) {
 		}
 		entry := s.records.sent(con, made)
 		if made {
-			s.brokerDisabled(ctx, con, stop, entry)
+			s.brokerDisabled(ctx, con, core.Disabled{Stop: stop, Object: p.GetObject(), Place: out.Place(), Entry: entry})
 		}
 	}
 }
 
 // brokerDisabled records that the broker made the hub's disabling of con (StateSink.BrokerDisabled).
-func (s *session) brokerDisabled(ctx context.Context, con string, stop int64, entry bool) {
+func (s *session) brokerDisabled(ctx context.Context, con string, d core.Disabled) {
 	ctx, cancel := audit.Outlive(ctx)
 	defer cancel()
-	if err := s.h.cfg.State.BrokerDisabled(ctx, s.wsp, s.brk, con, stop, entry); err != nil {
+	if err := s.h.cfg.State.BrokerDisabled(ctx, s.wsp, s.brk, con, d); err != nil {
 		s.h.cfg.Log.ErrorContext(ctx, "record a disabling at the broker", "workspace", string(s.wsp), "broker", string(s.brk),
 			"connection", con, "err", err)
 	}

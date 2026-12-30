@@ -171,7 +171,7 @@ func (t *testTunnel) Pick(context.Context, core.WorkspaceID, core.ConnectionID) 
 	return t.Broker, nil
 }
 
-func (t *testTunnel) Propose(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error) {
+func (t *testTunnel) Propose(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.Proposals = append(t.Proposals, p)
@@ -179,7 +179,7 @@ func (t *testTunnel) Propose(_ context.Context, _ core.WorkspaceID, _ core.Broke
 	if st == "" {
 		st = "applied"
 	}
-	return &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: st, Code: t.Code, Kind: p.GetKind()}, nil
+	return core.ChangeOutcome{ChangeOutcome: &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: st, Code: t.Code, Kind: p.GetKind()}}, nil
 }
 
 func (t *testTunnel) RenewSource(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, r *brokerv1.SourceRenew) error {

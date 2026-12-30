@@ -356,6 +356,7 @@ func (a *Admin) RefreshConnection(ctx context.Context, req gen.RefreshConnection
 		"connector": c.Connector, "from_version": c.ConnectorVersion, "to_version": pl.m.Version, "broker": *c.BrokerID,
 		"fence_added": pl.added, "fence_removed": pl.removed, "slots_added": pl.slotsNew, "slots_removed": pl.slotsGone,
 		"confirmed_with": cf.credential, "outcome": "ok"}
+	var at core.RecordPlace
 	if !pl.upToDate {
 		out, err := a.cfg.Hub.Propose(ctx, a.cfg.Workspace, brk, &brokerv1.ChangeProposal{ChangeId: ids.New(ids.PrefixChange),
 			Kind: brokerv1.ChangeProposal_REFRESH, ConnectionId: c.ID, Object: pl.obj, Statement: cf.statement,
@@ -367,11 +368,12 @@ func (a *Admin) RefreshConnection(ctx context.Context, req gen.RefreshConnection
 			a.recordUnknown(ctx, "connection.refreshed", p.ID, entry, err)
 			return nil, err
 		}
+		at = out.Place()
 	}
 	var row store.Connection
 	err = a.finish(ctx, "connection.refreshed", p.ID, entry, func(ctx context.Context) error {
 		return a.tx(ctx, func(q *store.Queries) (err error) {
-			stored, err := routing.Applied(ctx, q, a.cfg.Workspace, brk, c, pl.next, pl.obj, a.now())
+			stored, err := routing.Applied(ctx, q, a.cfg.Workspace, brk, c, pl.next, pl.obj, at, a.now())
 			if err != nil {
 				return internal(err)
 			}

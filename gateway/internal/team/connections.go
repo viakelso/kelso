@@ -21,7 +21,7 @@ import (
 
 // Proposer sends a change proposal to the broker that holds a connection (tunnelhub.Hub.Propose).
 type Proposer interface {
-	Propose(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error)
+	Propose(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error)
 }
 
 // Members is who may use a shared connection (14 Membership and policy): everyone in the workspace (no
@@ -230,7 +230,7 @@ func (s *Service) disableAtBroker(ctx context.Context, wsp core.WorkspaceID, c s
 		return false
 	}
 	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
-		if _, err := routing.Applied(ctx, q, wsp, brk, c, rec, obj, s.now()); err != nil {
+		if _, err := routing.Applied(ctx, q, wsp, brk, c, rec, obj, out.Place(), s.now()); err != nil {
 			return err
 		}
 		return q.ConnectionStopConfirmed(ctx, c.Stops, string(wsp), c.ID, *c.BrokerID)

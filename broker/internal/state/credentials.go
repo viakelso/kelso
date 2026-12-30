@@ -85,6 +85,8 @@ type Committed struct {
 	// Record is the stored dCBOR record when the commit changed it (the first credential pins the account), so the
 	// outcome carries it and the gateway's copy stays current; nil otherwise.
 	Record []byte
+	// RecordRevision is the write that changed it (store.Tx.RecordRevision); 0 when Record is nil.
+	RecordRevision int64
 }
 
 // CommitCredential stores a credential after its identity probe: the probe runs with the new secret before
@@ -242,6 +244,7 @@ func recordChanged(a, b brokerlocal.ConnectionRecord) bool {
 func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord, c Commit, acct Account) (Committed, error) {
 	expect := *c.Expect
 	var record []byte
+	var written int64 // the revision of that write
 	var account store.AccountKeys
 	// Whose credential it is. In a pool, one in a slot that names no account counts as the connection's account's, whose
 	// limits, lock and other connections it would pass by otherwise.
@@ -332,6 +335,7 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 				if err := tx.PutRecord(next); err != nil {
 					return err
 				}
+				written = tx.RecordRevision()
 				if record, err = brokerlocal.Marshal(next); err != nil {
 					return err
 				}
@@ -366,13 +370,13 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 	s.maintain()
 	s.destroyRetired(ctx) // the credential this one replaced
 	return Committed{Account: acct, Version: expect + 1, Revision: revision, Scopes: slices.Clone(c.Scopes), Expires: c.ExpiresAt,
-		ClientID: c.ClientID, Record: record, Generation: c.Generation}, nil
+		ClientID: c.ClientID, Record: record, RecordRevision: written, Generation: c.Generation}, nil
 }
 
 // reportCredential queues the outcome of a credential change and logs a refusal. Callers don't hold s.mu.
 func (s *State) reportCredential(c Commit, res Committed, err error) {
 	out := &brokerv1.ChangeOutcome{ChangeId: c.ChangeID, Kind: KindCredential, Id: c.Connection,
-		AppClientId: res.ClientID, Object: res.Record, AccountLabel: res.Account.Label,
+		AppClientId: res.ClientID, Object: res.Record, RecordRevision: res.RecordRevision, AccountLabel: res.Account.Label,
 		AccountKind: res.Account.Kind, AccountContext: res.Account.Context, AccountAdmin: res.Account.Admin}
 	switch {
 	case err != nil:

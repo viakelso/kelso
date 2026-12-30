@@ -1060,7 +1060,28 @@ type BrokerRouter interface {
 	// assembled: Body is the request body, ExecResult.Body the response body after the broker's leak scan.
 	Execute(ctx context.Context, req ExecRequest) (ExecResult, error)
 	// Propose sends a ChangeProposal to a broker and waits for its ChangeOutcome.
-	Propose(ctx context.Context, wsp WorkspaceID, brk BrokerID, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error)
+	Propose(ctx context.Context, wsp WorkspaceID, brk BrokerID, p *brokerv1.ChangeProposal) (ChangeOutcome, error)
+}
+
+// ChangeOutcome is a broker's answer to a proposal. Run is the broker's, as ExecResult.Run.
+type ChangeOutcome struct {
+	*brokerv1.ChangeOutcome
+	Run int64
+}
+
+// Place is where the change stands in the order of the broker's records.
+func (o ChangeOutcome) Place() RecordPlace { return PlaceOf(o.Run, o.GetRecordRevision()) }
+
+// RecordPlace is a place in the order of a broker's connection records: the broker's run and the revision of its record
+// store (StateReport.record_revision). The zero place is that of a broker that reports none.
+type RecordPlace struct{ Run, Revision int64 }
+
+// PlaceOf is the place of a revision reported in a run, the zero place if either is missing.
+func PlaceOf(run, revision int64) RecordPlace {
+	if run <= 0 || revision <= 0 {
+		return RecordPlace{}
+	}
+	return RecordPlace{run, revision}
 }
 
 // RecordFollowUp is what is left to do at a broker after its report, or the record it answered with, was stored.
@@ -1070,6 +1091,14 @@ type RecordFollowUp struct {
 	// Disable are the connections the gateway disabled while it couldn't tell the broker, which still has them active: it is
 	// sent their disabling (State.Disabling).
 	Disable []string
+}
+
+// Disabled is a disabling of the gateway's that a broker made (State.BrokerDisabled).
+type Disabled struct {
+	Stop   int64       // which of the gateway's disablings, 0 if that was recorded already
+	Object []byte      // the record the broker has since, as it was proposed; nil if a caller stores it
+	Place  RecordPlace // of that change
+	Entry  bool        // no caller's own entry says so
 }
 
 // ExecRequest is one tunnel execution.

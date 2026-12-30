@@ -716,8 +716,9 @@ func (b *BrokerRouter) Execute(_ context.Context, req core.ExecRequest) (core.Ex
 }
 
 // Propose implements core.BrokerRouter: every proposal is applied.
-func (b *BrokerRouter) Propose(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error) {
-	return &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: "applied", Kind: p.GetKind(), Id: p.GetConnectionId(), Object: p.GetObject()}, nil
+func (b *BrokerRouter) Propose(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error) {
+	return core.ChangeOutcome{ChangeOutcome: &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: "applied", Kind: p.GetKind(),
+		Id: p.GetConnectionId(), Object: p.GetObject()}}, nil
 }
 
 // Catalog serves a fixed list of ops; every op is visible to every principal of the workspace.

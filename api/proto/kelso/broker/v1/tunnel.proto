@@ -269,6 +269,9 @@ message RecordAnswer {
   // The stored dCBOR record. Empty: the broker has none, or it has file fields and the gateway of the session
   // announced none (Welcome.file_protocol).
   bytes object = 2;
+  // Up to which write of a connection record this is the record: as StateReport.record_revision, as of object. 0: a broker
+  // from before this field.
+  int64 record_revision = 3;
 }
 
 message Health {
@@ -579,6 +582,9 @@ message ChangeOutcome {
   string account_context = 12;
   // As CredentialResult.account_admin: the probe found the account to be the service's administrator (a warning).
   bool account_admin = 13;
+  // The write that made this change of a connection record: as StateReport.record_revision, right after it. 0: the change
+  // wrote no record, or the broker is from before this field.
+  int64 record_revision = 14;
 }
 
 message StateReport {

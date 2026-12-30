@@ -1616,9 +1616,12 @@ type RecordAnswer struct {
 	ConnectionId string                 `protobuf:"bytes,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
 	// The stored dCBOR record. Empty: the broker has none, or it has file fields and the gateway of the session
 	// announced none (Welcome.file_protocol).
-	Object        []byte `protobuf:"bytes,2,opt,name=object,proto3" json:"object,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Object []byte `protobuf:"bytes,2,opt,name=object,proto3" json:"object,omitempty"`
+	// Up to which write of a connection record this is the record: as StateReport.record_revision, as of object. 0: a broker
+	// from before this field.
+	RecordRevision int64 `protobuf:"varint,3,opt,name=record_revision,json=recordRevision,proto3" json:"record_revision,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RecordAnswer) Reset() {
@@ -1663,6 +1666,13 @@ func (x *RecordAnswer) GetObject() []byte {
 		return x.Object
 	}
 	return nil
+}
+
+func (x *RecordAnswer) GetRecordRevision() int64 {
+	if x != nil {
+		return x.RecordRevision
+	}
+	return 0
 }
 
 type Health struct {
@@ -3475,9 +3485,12 @@ type ChangeOutcome struct {
 	AccountKind    string `protobuf:"bytes,11,opt,name=account_kind,json=accountKind,proto3" json:"account_kind,omitempty"`
 	AccountContext string `protobuf:"bytes,12,opt,name=account_context,json=accountContext,proto3" json:"account_context,omitempty"`
 	// As CredentialResult.account_admin: the probe found the account to be the service's administrator (a warning).
-	AccountAdmin  bool `protobuf:"varint,13,opt,name=account_admin,json=accountAdmin,proto3" json:"account_admin,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	AccountAdmin bool `protobuf:"varint,13,opt,name=account_admin,json=accountAdmin,proto3" json:"account_admin,omitempty"`
+	// The write that made this change of a connection record: as StateReport.record_revision, right after it. 0: the change
+	// wrote no record, or the broker is from before this field.
+	RecordRevision int64 `protobuf:"varint,14,opt,name=record_revision,json=recordRevision,proto3" json:"record_revision,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ChangeOutcome) Reset() {
@@ -3599,6 +3612,13 @@ func (x *ChangeOutcome) GetAccountAdmin() bool {
 		return x.AccountAdmin
 	}
 	return false
+}
+
+func (x *ChangeOutcome) GetRecordRevision() int64 {
+	if x != nil {
+		return x.RecordRevision
+	}
+	return 0
 }
 
 type StateReport struct {
@@ -4723,10 +4743,11 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1c\n" +
 	"\tapprovers\x18\x02 \x01(\fR\tapprovers\"4\n" +
 	"\rRecordRequest\x12#\n" +
-	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\"K\n" +
+	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\"t\n" +
 	"\fRecordAnswer\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x16\n" +
-	"\x06object\x18\x02 \x01(\fR\x06object\"^\n" +
+	"\x06object\x18\x02 \x01(\fR\x06object\x12'\n" +
+	"\x0frecord_revision\x18\x03 \x01(\x03R\x0erecordRevision\"^\n" +
 	"\x06Health\x12 \n" +
 	"\ftime_unix_ms\x18\x01 \x01(\x03R\n" +
 	"timeUnixMs\x12\x1a\n" +
@@ -4893,7 +4914,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\fObjectDigest\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x16\n" +
-	"\x06sha256\x18\x03 \x01(\fR\x06sha256\"\xa2\x03\n" +
+	"\x06sha256\x18\x03 \x01(\fR\x06sha256\"\xcb\x03\n" +
 	"\rChangeOutcome\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x12\n" +
@@ -4908,7 +4929,8 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	" \x01(\tR\faccountLabel\x12!\n" +
 	"\faccount_kind\x18\v \x01(\tR\vaccountKind\x12'\n" +
 	"\x0faccount_context\x18\f \x01(\tR\x0eaccountContext\x12#\n" +
-	"\raccount_admin\x18\r \x01(\bR\faccountAdmin\"\x9b\x03\n" +
+	"\raccount_admin\x18\r \x01(\bR\faccountAdmin\x12'\n" +
+	"\x0frecord_revision\x18\x0e \x01(\x03R\x0erecordRevision\"\x9b\x03\n" +
 	"\vStateReport\x12!\n" +
 	"\fstate_digest\x18\x01 \x01(\fR\vstateDigest\x127\n" +
 	"\aobjects\x18\x02 \x03(\v2\x1d.kelso.broker.v1.ObjectDigestR\aobjects\x128\n" +

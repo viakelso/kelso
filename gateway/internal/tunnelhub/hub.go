@@ -83,14 +83,13 @@ type Locators interface {
 // connection records). run is the broker's, as core.ExecResult.Run. What they return is left to do at the broker, which the session does (records.go).
 type StateSink interface {
 	BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, run int64, r *brokerv1.StateReport) (core.RecordFollowUp, error)
-	// BrokerRecord records the encoded record a broker answered with when it was asked for connection con's.
-	BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, object []byte) (core.RecordFollowUp, error)
+	// BrokerRecord records the encoded record a broker answered with when it was asked for connection con's, and its place.
+	BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, object []byte, at core.RecordPlace) (core.RecordFollowUp, error)
 	// Disabling returns the proposal that disables con at the broker, one of RecordFollowUp.Disable, or nil when nothing is
 	// to be sent any more. stop names the disabling it is for. later: the broker's record isn't known at the moment.
 	Disabling(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) (p *brokerv1.ChangeProposal, stop int64, later bool, err error)
-	// BrokerDisabled is told that the broker made the disabling stop, 0 if it was told already. entry: no caller's own entry
-	// says so.
-	BrokerDisabled(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, stop int64, entry bool) error
+	// BrokerDisabled is told that the broker disabled con as the gateway asked.
+	BrokerDisabled(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, d core.Disabled) error
 }
 
 // Config configures a Hub.
@@ -469,20 +468,20 @@ func (h *Hub) Execute(ctx context.Context, req core.ExecRequest) (core.ExecResul
 }
 
 // Propose sends a change proposal and waits for its outcome in a StateReport.
-func (h *Hub) Propose(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error) {
+func (h *Hub) Propose(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error) {
 	if p == nil {
-		return nil, kelso.New(problem.Internal, "")
+		return core.ChangeOutcome{}, kelso.New(problem.Internal, "")
 	}
 	if p.GetChangeId() == "" {
 		p.ChangeId = ids.New(ids.PrefixChange)
 	}
 	s, err := h.session(wsp, brk)
 	if err != nil {
-		return nil, err
+		return core.ChangeOutcome{}, err
 	}
 	if p.GetKind() == brokerv1.ChangeProposal_SOURCE && s.hello.GetWatchProtocol() == 0 {
-		return &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: "refused", Code: brokerlocal.CodeUnsupported,
-			Kind: p.GetKind()}, nil
+		return core.ChangeOutcome{ChangeOutcome: &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: "refused",
+			Code: brokerlocal.CodeUnsupported, Kind: p.GetKind()}}, nil
 	}
 	if !disables(p) {
 		return s.propose(ctx, p)
@@ -491,7 +490,7 @@ func (h *Hub) Propose(ctx context.Context, wsp core.WorkspaceID, brk core.Broker
 	noted := s.records.callerDisables(con)
 	out, err := s.propose(ctx, p)
 	if noted && s.records.callerDone(con, err == nil && out.GetStatus() == brokerlocal.OutcomeApplied) {
-		s.brokerDisabled(ctx, con, 0, true)
+		s.brokerDisabled(ctx, con, core.Disabled{Entry: true})
 	}
 	return out, err
 }

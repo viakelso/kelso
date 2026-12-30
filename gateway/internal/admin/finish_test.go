@@ -219,7 +219,7 @@ func TestALostAnswerIsMadeGood(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.BrokerRecord(w.ctx, w.wsp, w.broker.brk, con.Id, obj); err != nil {
+	if _, err := st.BrokerRecord(w.ctx, w.wsp, w.broker.brk, con.Id, obj, core.RecordPlace{}); err != nil {
 		t.Fatal(err)
 	}
 	if ops := w.get(con.Id).StoredCeiling.Ops; len(ops) != 1 || ops[0] != "jira.issue.*" {
@@ -258,7 +258,7 @@ func TestAnAnswerDoesNotUndoADisabling(t *testing.T) {
 	if len(w.broker.asked) != 1 || w.broker.records[con.Id].Status != "active" {
 		t.Fatalf("asked for %v, the broker has %s", w.broker.asked, w.broker.records[con.Id].Status)
 	}
-	todo, err := st.BrokerRecord(w.ctx, w.wsp, w.broker.brk, con.Id, obj)
+	todo, err := st.BrokerRecord(w.ctx, w.wsp, w.broker.brk, con.Id, obj, core.RecordPlace{})
 	if err != nil {
 		t.Fatal(err)
 	}

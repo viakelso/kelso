@@ -972,7 +972,7 @@ func (a *Admin) CreateConnection(ctx context.Context, req gen.CreateConnectionRe
 			return err
 		}
 		return a.tx(ctx, func(q *store.Queries) error {
-			applied, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(brk.ID), pending, rec, stored, a.now())
+			applied, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(brk.ID), pending, rec, stored, out.Place(), a.now())
 			if err != nil {
 				return internal(err)
 			}
@@ -1276,19 +1276,19 @@ func (a *Admin) toChange(c store.Connection) store.Connection {
 	return c
 }
 
-// narrow proposes a narrowed record to the broker that holds the connection and returns the record as sent. The caller
-// stores it (routing.Applied).
-func (a *Admin) narrow(ctx context.Context, c store.Connection, next brokerlocal.ConnectionRecord) ([]byte, error) {
+// narrow proposes a narrowed record to the broker that holds the connection and returns the record as sent and
+// the place of the change. The caller stores it (routing.Applied).
+func (a *Admin) narrow(ctx context.Context, c store.Connection, next brokerlocal.ConnectionRecord) ([]byte, core.RecordPlace, error) {
 	obj, err := brokerlocal.Marshal(next)
 	if err != nil {
-		return nil, internal(err)
+		return nil, core.RecordPlace{}, internal(err)
 	}
 	out, err := a.cfg.Hub.Propose(ctx, a.cfg.Workspace, core.BrokerID(*c.BrokerID), &brokerv1.ChangeProposal{
 		ChangeId: ids.New(ids.PrefixChange), Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: c.ID, Object: obj})
 	if err == nil {
 		err = outcomeErr(out)
 	}
-	return obj, err
+	return obj, out.Place(), err
 }
 
 // superseded returns the fields of an entry for a change the broker made, marked when a newer change of the connection
@@ -1330,7 +1330,7 @@ func (a *Admin) NarrowConnectionCeiling(ctx context.Context, req gen.NarrowConne
 	next.FileHosts = rec.Ceiling.FileHosts
 	rec.Ceiling = next
 	entry := map[string]any{"connection": c.ID, "label": c.Label}
-	obj, err := a.narrow(ctx, c, rec)
+	obj, at, err := a.narrow(ctx, c, rec)
 	if err != nil {
 		a.recordUnknown(ctx, "connection.ceiling_narrowed", p.ID, entry, err)
 		return nil, err
@@ -1338,7 +1338,7 @@ func (a *Admin) NarrowConnectionCeiling(ctx context.Context, req gen.NarrowConne
 	var row store.Connection
 	if err := a.finish(ctx, "connection.ceiling_narrowed", p.ID, entry, func(ctx context.Context) error {
 		return a.tx(ctx, func(q *store.Queries) error {
-			stored, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(*c.BrokerID), c, rec, obj, a.now())
+			stored, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(*c.BrokerID), c, rec, obj, at, a.now())
 			if err != nil {
 				return internal(err)
 			}
@@ -1402,7 +1402,7 @@ func (a *Admin) disableAtBroker(ctx context.Context, c store.Connection, stop in
 		return false
 	}
 	rec.Status = brokerlocal.StatusDisabled
-	obj, err := a.narrow(ctx, c, rec)
+	obj, at, err := a.narrow(ctx, c, rec)
 	if err != nil {
 		a.cfg.Log.Warn("disable at the broker", "connection", c.ID, "code", string(kelso.CodeOf(err)))
 		return false
@@ -1410,7 +1410,7 @@ func (a *Admin) disableAtBroker(ctx context.Context, c store.Connection, stop in
 	ctx, cancel := audit.Outlive(ctx)
 	defer cancel()
 	if err := a.tx(ctx, func(q *store.Queries) error {
-		if _, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(*c.BrokerID), c, rec, obj, a.now()); err != nil {
+		if _, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(*c.BrokerID), c, rec, obj, at, a.now()); err != nil {
 			return err
 		}
 		return q.ConnectionStopConfirmed(ctx, stop, string(a.cfg.Workspace), c.ID, *c.BrokerID)

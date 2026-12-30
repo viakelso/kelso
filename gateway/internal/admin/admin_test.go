@@ -151,7 +151,7 @@ func (f *fakeBroker) AskRecord(_ core.WorkspaceID, _ core.BrokerID, con string) 
 	return nil
 }
 
-func (f *fakeBroker) Propose(_ context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (_ *brokerv1.ChangeOutcome, err error) {
+func (f *fakeBroker) Propose(_ context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (_ core.ChangeOutcome, err error) {
 	if f.answered != nil {
 		defer f.answered()
 	}
@@ -161,12 +161,12 @@ func (f *fakeBroker) Propose(_ context.Context, wsp core.WorkspaceID, brk core.B
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.online || wsp != f.wsp || brk != f.brk {
-		return nil, kelso.New(problem.BrokerUnavailable, "")
+		return core.ChangeOutcome{}, kelso.New(problem.BrokerUnavailable, "")
 	}
 	out := &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Kind: p.GetKind(), Id: p.GetConnectionId(), Status: "applied"}
-	refuse := func(code string) (*brokerv1.ChangeOutcome, error) {
+	refuse := func(code string) (core.ChangeOutcome, error) {
 		out.Status, out.Code = "refused", code
-		return out, nil
+		return core.ChangeOutcome{ChangeOutcome: out}, nil
 	}
 	switch p.GetKind() {
 	case brokerv1.ChangeProposal_CREATE:
@@ -256,7 +256,7 @@ func (f *fakeBroker) Propose(_ context.Context, wsp core.WorkspaceID, brk core.B
 	default:
 		return refuse(brokerlocal.CodeInvalidObject)
 	}
-	return out, nil
+	return core.ChangeOutcome{ChangeOutcome: out}, nil
 }
 
 func (f *fakeBroker) Offer(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) error {

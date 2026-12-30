@@ -578,7 +578,7 @@ func TestAppliedKeepsWhatTheBrokerHolds(t *testing.T) {
 			}
 			for _, obj := range c.store {
 				w.q(func(q *store.Queries) error {
-					_, err := routing.Applied(w.ctx, q, w.wsp, brk, base, rec, obj, now)
+					_, err := routing.Applied(w.ctx, q, w.wsp, brk, base, rec, obj, core.RecordPlace{}, now)
 					return err
 				})
 			}

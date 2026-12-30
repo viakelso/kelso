@@ -25,11 +25,11 @@ type fakeHub struct {
 	proposals []*brokerv1.ChangeProposal
 }
 
-func (h *fakeHub) Propose(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error) {
+func (h *fakeHub) Propose(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.proposals = append(h.proposals, p)
-	return &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: brokerlocal.OutcomeApplied}, nil
+	return core.ChangeOutcome{ChangeOutcome: &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: brokerlocal.OutcomeApplied}}, nil
 }
 
 func (h *fakeHub) narrowed() map[string]brokerlocal.ConnectionRecord {
@@ -272,7 +272,7 @@ func TestALateRecordKeepsALeaversConnectionDisabled(t *testing.T) {
 	if n := len(e.hub.narrowed()); n != 0 {
 		t.Fatalf("%d proposals made from an old record", n)
 	}
-	todo, err := routing.NewState(e.st.WithWorkspace, nil).BrokerRecord(context.Background(), e.wsp, core.BrokerID(brk), con, obj)
+	todo, err := routing.NewState(e.st.WithWorkspace, nil).BrokerRecord(context.Background(), e.wsp, core.BrokerID(brk), con, obj, core.RecordPlace{})
 	if err != nil {
 		t.Fatal(err)
 	}

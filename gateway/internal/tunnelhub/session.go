@@ -180,12 +180,12 @@ func (s *session) execute(ctx context.Context, req core.ExecRequest) (core.ExecR
 	}
 }
 
-func (s *session) propose(ctx context.Context, p *brokerv1.ChangeProposal) (*brokerv1.ChangeOutcome, error) {
+func (s *session) propose(ctx context.Context, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error) {
 	ch := make(chan *brokerv1.ChangeOutcome, 1)
 	s.mu.Lock()
 	if _, dup := s.changes[p.GetChangeId()]; dup {
 		s.mu.Unlock()
-		return nil, kelso.New(problem.Conflict, "change proposal in flight")
+		return core.ChangeOutcome{}, kelso.New(problem.Conflict, "change proposal in flight")
 	}
 	s.changes[p.GetChangeId()] = proposed{ch: ch, con: p.GetConnectionId()}
 	s.mu.Unlock()
@@ -197,17 +197,17 @@ func (s *session) propose(ctx context.Context, p *brokerv1.ChangeProposal) (*bro
 	}()
 	if err := s.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Change{Change: p}}); err != nil {
 		if errors.Is(err, errClosed) {
-			return nil, kelso.New(problem.BrokerUnavailable, "the broker disconnected")
+			return core.ChangeOutcome{}, kelso.New(problem.BrokerUnavailable, "the broker disconnected")
 		}
-		return nil, err
+		return core.ChangeOutcome{}, err
 	}
 	select {
 	case o := <-ch:
-		return o, nil
+		return core.ChangeOutcome{ChangeOutcome: o, Run: s.run}, nil
 	case <-s.done:
-		return nil, kelso.New(problem.UnknownOutcome, "the broker disconnected before answering the change")
+		return core.ChangeOutcome{}, kelso.New(problem.UnknownOutcome, "the broker disconnected before answering the change")
 	case <-ctx.Done(): // the broker has the change and may still make it
-		return nil, kelso.Wrap(problem.UnknownOutcome, ctx.Err(), "the broker's answer to the change was not awaited")
+		return core.ChangeOutcome{}, kelso.Wrap(problem.UnknownOutcome, ctx.Err(), "the broker's answer to the change was not awaited")
 	}
 }
 

@@ -52,11 +52,11 @@ func (s *State) Apply(_ context.Context, p *brokerv1.ChangeProposal) *brokerv1.C
 	default:
 		switch p.GetKind() {
 		case KindCreate:
-			stored, clipped, err = s.create(p)
+			stored, clipped, out.RecordRevision, err = s.create(p)
 		case KindNarrow:
-			err = s.narrow(p)
+			out.RecordRevision, err = s.narrow(p)
 		case KindRefresh:
-			err = s.refresh(p)
+			out.RecordRevision, err = s.refresh(p)
 		case KindSettings:
 			err = s.settings(p)
 		case KindCredential:
@@ -159,7 +159,7 @@ func recordDigest(r brokerlocal.ConnectionRecord) []byte {
 // declares an identity probe and whose fence takes no config, or takes config that matches the manifest's
 // well-known hosts, or comes with an owner confirmation by a pinned approver; the id never existed; fence and slots
 // equal what the broker derives; no account fields; the ceiling clipped to the creation cap.
-func (s *State) create(p *brokerv1.ChangeProposal) ([]byte, bool, error) {
+func (s *State) create(p *brokerv1.ChangeProposal) ([]byte, bool, int64, error) {
 	// 27: the host's management mode first, so a refusal never spends an owner confirmation. An unreadable
 	// management object reads as local.
 	var mg brokerlocal.Management
@@ -168,53 +168,53 @@ func (s *State) create(p *brokerv1.ChangeProposal) ([]byte, bool, error) {
 		return nil
 	})
 	if mg.Mode == brokerlocal.ModeLocal {
-		return nil, false, refuse(brokerlocal.CodeModeLocal, "connections are created on the broker host")
+		return nil, false, 0, refuse(brokerlocal.CodeModeLocal, "connections are created on the broker host")
 	}
 	if len(p.GetSealed()) != 0 || p.GetSlot() != "" {
-		return nil, false, refuse(brokerlocal.CodeInvalidObject, "create carries credential fields")
+		return nil, false, 0, refuse(brokerlocal.CodeInvalidObject, "create carries credential fields")
 	}
 	rec, err := brokerlocal.DecodeRecord(p.GetObject())
 	if err != nil {
-		return nil, false, refuse(brokerlocal.CodeInvalidObject, "record")
+		return nil, false, 0, refuse(brokerlocal.CodeInvalidObject, "record")
 	}
 	if rec.ID != p.GetConnectionId() {
-		return nil, false, refuse(brokerlocal.CodeInvalidObject, "connection id differs from the record")
+		return nil, false, 0, refuse(brokerlocal.CodeInvalidObject, "connection id differs from the record")
 	}
 	m, ok := s.ms.Get(rec.Connector, rec.Major)
 	if !ok {
-		return nil, false, refuse(brokerlocal.CodeManifestUnknown, "")
+		return nil, false, 0, refuse(brokerlocal.CodeManifestUnknown, "")
 	}
 	confirmed := len(p.GetStatement()) != 0 || len(p.GetEvidence()) != 0
 	switch {
 	case mg.Mode == brokerlocal.ModeConfirmed && !confirmed:
 		// 27: every create needs an owner confirmation, whatever the connector.
-		return nil, false, refuse(brokerlocal.CodeConfirmationRequired, "")
+		return nil, false, 0, refuse(brokerlocal.CodeConfirmationRequired, "")
 	case mg.Mode == brokerlocal.ModeConfirmed:
 		if err := s.checkConfirmation(p); err != nil {
-			return nil, false, err
+			return nil, false, 0, err
 		}
 	case !manifest.TakesConfig(m.Manifest) || manifest.WellKnownConfig(m.Manifest, rec.Config):
 		if confirmed {
 			// A confirmation where none is needed is a gateway bug or a probe; it is never silently ignored.
-			return nil, false, refuse(brokerlocal.CodeInvalidObject, "confirmation for a connection that needs none")
+			return nil, false, 0, refuse(brokerlocal.CodeInvalidObject, "confirmation for a connection that needs none")
 		}
 	case !confirmed:
-		return nil, false, refuse(brokerlocal.CodeFenceRequiresLocal, "")
+		return nil, false, 0, refuse(brokerlocal.CodeFenceRequiresLocal, "")
 	default:
 		if err := s.checkConfirmation(p); err != nil {
-			return nil, false, err
+			return nil, false, 0, err
 		}
 	}
 	if m.Manifest.Account == nil {
 		// Without an identity probe there is no account pin, and the account index can't hold.
-		return nil, false, refuse(brokerlocal.CodeFenceRequiresLocal, "connector declares no identity probe")
+		return nil, false, 0, refuse(brokerlocal.CodeFenceRequiresLocal, "connector declares no identity probe")
 	}
 	if err := checkDerived(m, rec); err != nil {
-		return nil, false, err
+		return nil, false, 0, err
 	}
 	var stored []byte
 	var clipped bool
-	err = s.update(func(tx *store.Tx) error {
+	revision, err := s.updateRecord(func(tx *store.Tx) error {
 		if tx.IDUsed(rec.ID) {
 			return refuse(brokerlocal.CodeConnectionExists, "")
 		}
@@ -245,7 +245,7 @@ func (s *State) create(p *brokerv1.ChangeProposal) ([]byte, bool, error) {
 		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceTunnel, ChangeID: p.GetChangeId(),
 			Kind: brokerlocal.KindConnection, ID: next.ID, NewDigest: recordDigest(next), Outcome: outcome})
 	})
-	return stored, clipped, err
+	return stored, clipped, revision, err
 }
 
 // checkConfirmation verifies an owner confirmation of a CREATE (26 Broker checks): approvers are pinned, and the
@@ -327,9 +327,9 @@ func sameFence(a, b map[string][]brokerlocal.FenceEntry) bool {
 // refused in local mode and under a full lock, and in confirmed mode only with an owner confirmation of the exact
 // record. A slot the stored record has and the derivation lacks is refused (a credential would be orphaned); the
 // host moves a connection between manifests with `kelso-broker connection upgrade`.
-func (s *State) refresh(p *brokerv1.ChangeProposal) error {
+func (s *State) refresh(p *brokerv1.ChangeProposal) (int64, error) {
 	if len(p.GetSealed()) != 0 || p.GetSlot() != "" {
-		return refuse(brokerlocal.CodeInvalidObject, "refresh carries credential fields")
+		return 0, refuse(brokerlocal.CodeInvalidObject, "refresh carries credential fields")
 	}
 	var mg brokerlocal.Management
 	_ = s.st.View(func(tx *store.Tx) error {
@@ -337,37 +337,37 @@ func (s *State) refresh(p *brokerv1.ChangeProposal) error {
 		return nil
 	})
 	if mg.Mode == brokerlocal.ModeLocal {
-		return refuse(brokerlocal.CodeModeLocal, "connections are changed on the broker host: kelso-broker connection upgrade")
+		return 0, refuse(brokerlocal.CodeModeLocal, "connections are changed on the broker host: kelso-broker connection upgrade")
 	}
 	next, err := brokerlocal.DecodeRecord(p.GetObject())
 	if err != nil {
-		return refuse(brokerlocal.CodeInvalidObject, "record")
+		return 0, refuse(brokerlocal.CodeInvalidObject, "record")
 	}
 	if next.ID != p.GetConnectionId() {
-		return refuse(brokerlocal.CodeInvalidObject, "connection id differs from the record")
+		return 0, refuse(brokerlocal.CodeInvalidObject, "connection id differs from the record")
 	}
 	if l, ok := mg.Lock(next.ID); ok && l.Full {
-		return refuse(brokerlocal.CodeCeilingLocked, "the connection is locked on the broker host")
+		return 0, refuse(brokerlocal.CodeCeilingLocked, "the connection is locked on the broker host")
 	}
 	confirmed := len(p.GetStatement()) != 0 || len(p.GetEvidence()) != 0
 	switch {
 	case mg.Mode == brokerlocal.ModeConfirmed && !confirmed:
-		return refuse(brokerlocal.CodeConfirmationRequired, "")
+		return 0, refuse(brokerlocal.CodeConfirmationRequired, "")
 	case mg.Mode == brokerlocal.ModeConfirmed:
 		if err := s.checkConfirmation(p); err != nil {
-			return err
+			return 0, err
 		}
 	case confirmed:
-		return refuse(brokerlocal.CodeInvalidObject, "confirmation for a change that needs none")
+		return 0, refuse(brokerlocal.CodeInvalidObject, "confirmation for a change that needs none")
 	}
 	m, ok := s.ms.Get(next.Connector, next.Major)
 	if !ok {
-		return refuse(brokerlocal.CodeManifestUnknown, "")
+		return 0, refuse(brokerlocal.CodeManifestUnknown, "")
 	}
 	if err := checkDerived(m, next); err != nil {
-		return err
+		return 0, err
 	}
-	return s.update(func(tx *store.Tx) error {
+	return s.updateRecord(func(tx *store.Tx) error {
 		prev, ok, err := tx.Record(next.ID)
 		if err != nil {
 			return err
@@ -405,18 +405,18 @@ func (s *State) refresh(p *brokerv1.ChangeProposal) error {
 // narrow handles NARROW: the record exists and the proposal narrows it in every field (manifest.RecordNarrowing).
 // The account pin and allow_shared_account are broker-set; a proposal may omit them (the stored values are kept)
 // but not change them.
-func (s *State) narrow(p *brokerv1.ChangeProposal) error {
+func (s *State) narrow(p *brokerv1.ChangeProposal) (int64, error) {
 	if len(p.GetSealed()) != 0 || p.GetSlot() != "" || len(p.GetStatement()) != 0 || len(p.GetEvidence()) != 0 {
-		return refuse(brokerlocal.CodeInvalidObject, "narrow carries credential fields")
+		return 0, refuse(brokerlocal.CodeInvalidObject, "narrow carries credential fields")
 	}
 	next, err := brokerlocal.DecodeRecord(p.GetObject())
 	if err != nil {
-		return refuse(brokerlocal.CodeInvalidObject, "record")
+		return 0, refuse(brokerlocal.CodeInvalidObject, "record")
 	}
 	if next.ID != p.GetConnectionId() {
-		return refuse(brokerlocal.CodeInvalidObject, "connection id differs from the record")
+		return 0, refuse(brokerlocal.CodeInvalidObject, "connection id differs from the record")
 	}
-	return s.update(func(tx *store.Tx) error {
+	return s.updateRecord(func(tx *store.Tx) error {
 		prev, ok, err := tx.Record(next.ID)
 		if err != nil {
 			return err
