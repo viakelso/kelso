@@ -56,6 +56,7 @@ var GatewayCases = []Case{
 	{"hourly limits", caseLimits}, {"a call and its outcome", caseCall}, {"events", caseEvents}, {"connecting", caseConnecting},
 	{"the link", caseLink}, {"a stranger's browser", caseStranger}, {"another person completes", caseOtherPerson},
 	{"the code's deadline", caseCodeDeadline}, {"a sign-in that fails", caseSignInFails}, {"reconnecting", caseReconnecting},
+	{"an account the operator limits", caseLimitedAccount},
 	{"two sign-ins to one account", caseTwoSignIns}, {"a newer sign-in", caseNewerSignIn},
 	{"two sign-ins while the broker is away", caseTwoSignInsWait}, {"disconnecting while a sign-in waits", caseDisconnectWhileWaiting},
 	{"catalog and watch kinds", caseCatalog},
@@ -670,6 +671,35 @@ func caseReconnecting(r *run) {
 	r.ended(r.is(r.complete(ws, second, next.Get("code"), "u1"), http.StatusOK), "completed", "")
 	r.refused(r.manage(post, "/"+ws+"/connect-sessions", object{"user": "u2", "connector": "github", "return_url": r.ReturnURL,
 		"state": sessionState, "connection": con}), "not_found", "")
+}
+
+// The reason is the same whoever has the account connected: it must not tell the person about anybody else.
+func caseLimitedAccount(r *run) {
+	limit := func(do string) { r.order(Order{Do: do, Account: octocat.Account}) }
+	defer limit(Unlimit)
+	ws := r.workspace()
+	con := r.connected(ws, "u1", octocat)
+	waiting, back := r.browser().connect(ws, "u1", octocat)
+	limit(Limit)
+	r.ended(r.is(r.complete(ws, waiting, back.Get("code"), "u1"), http.StatusOK), "failed", "account_limited")
+	r.check(r.oneActive(ws) == con, "the connection that worked is gone")
+
+	for _, user := range []string{"u1", "u2"} {
+		id, back := r.browser().connect(ws, user, octocat)
+		r.check(!back.Has("code"), "a sign-in to a limited account brings a code")
+		a := r.read(ws, id)
+		r.ended(a, "failed", "account_limited")
+		r.check(!strings.Contains(a.raw, con) && !strings.Contains(a.raw, octocat.Account), "the refusal names the connection or the account")
+	}
+	other := r.workspace()
+	id, _ := r.browser().connect(other, "u1", octocat)
+	r.ended(r.read(other, id), "failed", "account_limited")
+
+	limit(Unlimit)
+	id, back = r.browser().connect(ws, "u1", octocat)
+	a := r.is(r.complete(ws, id, back.Get("code"), "u1"), http.StatusOK)
+	r.ended(a, "completed", "")
+	r.check(a.object("connection")["id"] == con, "the connection didn't keep its id")
 }
 
 // Two sessions for a new connection, both signed in to one account: one connection stays, with the newer sign-in.

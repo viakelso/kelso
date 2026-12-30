@@ -65,6 +65,7 @@ type state struct {
 	Tokens     map[string]*token
 	Used       map[string]bool // spent jti, with whose and what for
 	Clicks     int             // sign-ins begun, for their order
+	Limited    []string        // accounts the operator refuses sign-ins to
 	Users      []counted       // for the hourly limits
 	Destroyed  []counted
 }
@@ -123,7 +124,7 @@ var Checks = []string{
 	"ceiling scope", "ceiling connector", "ceiling policy", "policy", "grace", "limit users", "limit destructions",
 	"operator suspension", "operator deletion", "history", "new history", "tokens after a restore",
 	"link once", "link deadline", "cookie", "origin", "return address", "code hidden", "code", "code deadline", "other person",
-	"accepted user", "final state", "account hidden", "other account", "other user's account", "same account", "superseded",
+	"accepted user", "final state", "account hidden", "other account", "other user's account", "limited account", "limited account at activation", "limited account first", "same account", "superseded",
 	"account at activation", "account after a wait", "newer sign-in", "newer sign-in that waits", "newer sign-in that ended",
 	"waiting sign-in taken over", "click not taken over", "disconnect ends sign-ins", "disconnect while completing", "named connection",
 	"cancelled by suspension", "destroy order", "backup days", "outcome while suspended", "outcome of another", "idempotency",
@@ -251,6 +252,14 @@ func (g *Gateway) do(o managed.Order) (managed.Reply, error) {
 			return r, err
 		}
 		u.Disabled = o.Do == managed.Disable
+	case managed.Limit, managed.Unlimit:
+		if err := needs("account", o.Account != ""); err != nil {
+			return r, err
+		}
+		g.s.Limited = slices.DeleteFunc(g.s.Limited, func(a string) bool { return a == o.Account })
+		if o.Do == managed.Limit {
+			g.s.Limited = append(g.s.Limited, o.Account)
+		}
 	case managed.Blind, managed.See:
 		g.blind = o.Do == managed.Blind
 	case managed.Hold, managed.Release:
