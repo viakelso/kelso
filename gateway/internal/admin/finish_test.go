@@ -334,7 +334,7 @@ func TestBrokerSettingsWithoutAnEntry(t *testing.T) {
 	}
 }
 
-// A connection that is disabled on the broker's host, or removed here, while its creation finishes stays that way.
+// A connection that is disabled on the broker's host or here, or removed here, while its creation finishes stays that way.
 func TestALateCreationReactivatesNothing(t *testing.T) {
 	created := connectionChanges[1]
 	t.Run("disabled", func(t *testing.T) {
@@ -343,6 +343,31 @@ func TestALateCreationReactivatesNothing(t *testing.T) {
 			rec := w.broker.records[id]
 			rec.Status = brokerlocal.StatusDisabled
 			w.reported(id, rec)
+		})
+		if row := w.row(id); err != nil || row.Status != "disabled" {
+			t.Errorf("%v, status %s", err, row.Status)
+		}
+	})
+	disable := func(w *confirmWorld, id string) {
+		if _, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: id}); err != nil {
+			w.t.Error(err)
+		}
+	}
+	t.Run("disabled here", func(t *testing.T) {
+		w := newConfirmWorld(t)
+		id, _, err := w.change(created, func(id string) { disable(w, id) })
+		if row := w.row(id); err != nil || row.Status != "disabled" {
+			t.Errorf("%v, status %s", err, row.Status)
+		}
+	})
+	// The broker's report is stored first, so the late write finds the record it brings.
+	t.Run("disabled here after the report", func(t *testing.T) {
+		w := newConfirmWorld(t)
+		id, _, err := w.change(created, func(id string) {
+			w.reported(id, w.broker.records[id])
+			w.broker.online = false // it can't be told
+			disable(w, id)
+			w.broker.online = true
 		})
 		if row := w.row(id); err != nil || row.Status != "disabled" {
 			t.Errorf("%v, status %s", err, row.Status)
