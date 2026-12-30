@@ -77,6 +77,7 @@ type Client struct {
 	cache  map[string]AccessToken
 
 	lockWait time.Duration // for upkeep
+	grace    time.Duration // renewalGrace, but in a test
 	// Upkeep of the login (KeepLogin): whether it is on, whom to tell, the running one, and the last start noted here.
 	keep    bool
 	lost    func(error)
@@ -113,6 +114,7 @@ func New(cfg Config) (*Client, error) {
 		ua:       cfg.UserAgent,
 		name:     name,
 		lockWait: 5 * time.Second,
+		grace:    renewalGrace,
 		nonces:   map[string]string{},
 		cache:    map[string]AccessToken{},
 	}
@@ -429,7 +431,7 @@ func (c *Client) refreshTop(ctx context.Context, resource string) (AccessToken, 
 		if rt == "" {
 			return t, nil
 		}
-		tr, err := c.refresh(ctx, rt, resource)
+		tr, err := c.renew(ctx, rt, resource)
 		var oe *OAuthError
 		if errors.As(err, &oe) && oe.Code == "invalid_grant" {
 			nt := t.clone()
@@ -499,7 +501,7 @@ func (c *Client) accessToken(ctx context.Context, resource string, force bool) (
 			return t, nil
 		}
 		if rt, ok := t.Exchanged[resource]; ok {
-			tr, err := c.refresh(ctx, rt, resource)
+			tr, err := c.renew(ctx, rt, resource)
 			var oe *OAuthError
 			if errors.As(err, &oe) && oe.Code == "invalid_grant" {
 				// The exchanged family ended (expired, or revoked on its own): exchange again from the login.
@@ -535,7 +537,7 @@ func (c *Client) accessToken(ctx context.Context, resource string, force bool) (
 			nt.LoginRenewal.GivenUp, givenUp = true, true
 			return nt, nil
 		}
-		tr, err := c.refresh(ctx, t.Refresh, resource)
+		tr, err := c.renew(ctx, t.Refresh, resource)
 		if err != nil {
 			var oe *OAuthError
 			if errors.As(err, &oe) && oe.Code == "invalid_grant" {
@@ -741,6 +743,22 @@ func outcomeUnknown(err error) bool {
 		return false
 	}
 	return true
+}
+
+// renewalGrace is how long a renewal goes on once whoever asked for it is gone.
+const renewalGrace = 10 * time.Second
+
+// renew is refresh for a request, which may be cancelled at any moment. The gateway may have used the token up by then, and
+// sending it again later is reuse, which ends the login. So a renewal that has begun is finished, for the store to save.
+func (c *Client) renew(ctx context.Context, rt, resource string) (*tokenResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	going, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(c.grace, cancel) })
+	defer stop()
+	return c.refresh(going, rt, resource)
 }
 
 // refresh redeems a refresh token for an access token for resource.

@@ -61,6 +61,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - An MCP `subscriptions/listen` stream ends when its access token expires or its access ends, and after 10 minutes at
   most. A client that doesn't open a new one shows its old tool list until it asks again. `kelso mcp` opens the new one
   for its client, except where it serves several profiles, which has no such stream yet.
+- `kelso` and the Go SDK finish a token renewal that was started, also when its request is cancelled or `kelso mcp` loses its
+  client. Before, the login could be lost.
 - A 401 for a refused access token says `error="invalid_token"` in `WWW-Authenticate`, so that a client whose clock is
   behind gets a new token too. A 401 for another reason doesn't say it.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read

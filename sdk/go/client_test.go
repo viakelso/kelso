@@ -33,6 +33,8 @@ type as struct {
 	refreshN atomic.Int32
 	polls    int
 	revoked  []string // hint:token of each revocation
+	// onRefresh runs before a refresh is answered.
+	onRefresh func()
 	// failRevoke are tokens whose revocation fails.
 	failRevoke map[string]bool
 }
@@ -129,6 +131,9 @@ func (a *as) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		case "refresh_token":
 			a.refreshN.Add(1)
+			if a.onRefresh != nil {
+				a.onRefresh()
+			}
 			a.mu.Lock()
 			rt := r.Form.Get("refresh_token")
 			ok := rt == a.refresh && !a.used[rt]
@@ -291,6 +296,61 @@ func TestConcurrentRefreshUsesTheTokenOnce(t *testing.T) {
 	if n := a.refreshN.Load(); n != 1 {
 		t.Fatalf("refresh token used %d times; reuse would revoke the family", n)
 	}
+}
+
+// A renewal that has begun is finished and saved when its request is cancelled: the gateway used the old token up. One that
+// never gets an answer doesn't hold the caller for long, and a request that was cancelled before begins none.
+func TestCancelledRequestFinishesItsRenewal(t *testing.T) {
+	for name, c := range map[string]struct {
+		tokens Tokens
+		ask    func(ctx context.Context, c *Client)
+		saved  func(*Tokens) string
+	}{
+		"login": {Tokens{Refresh: "rt-0"}, func(ctx context.Context, c *Client) { _, _ = c.accessToken(ctx, ResourceAPI, false) },
+			func(t *Tokens) string { return t.Refresh }},
+		"exchanged": {Tokens{Refresh: "rt-login", Exchanged: map[string]string{ResourceMCP: "rt-0"}},
+			func(ctx context.Context, c *Client) { _, _ = c.accessToken(ctx, ResourceMCP, false) },
+			func(t *Tokens) string { return t.Exchanged[ResourceMCP] }},
+		"top": {Tokens{Refresh: "rt-login", TopRefresh: map[string]string{ResourceAPI: "rt-0"}},
+			func(ctx context.Context, c *Client) { _, _ = c.refreshTop(ctx, ResourceAPI) },
+			func(t *Tokens) string { return t.TopRefresh[ResourceAPI] }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newAS(t)
+			a.refresh = "rt-0"
+			ctx, cancel := context.WithCancel(t.Context())
+			a.onRefresh = func() { cancel(); time.Sleep(50 * time.Millisecond) }
+			store := NewMemoryTokenStore(&c.tokens)
+			c.ask(ctx, newClient(t, a, store))
+			got, err := store.Load(t.Context())
+			if err != nil || c.saved(got) != "rt-1" {
+				t.Fatalf("stored %+v, %v", got, err)
+			}
+			c.ask(ctx, newClient(t, a, NewMemoryTokenStore(&c.tokens)))
+			if n := a.refreshN.Load(); n != 1 {
+				t.Errorf("a request cancelled before sent a renewal: %d", n)
+			}
+		})
+	}
+	t.Run("no answer", func(t *testing.T) {
+		a := newAS(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		answer := make(chan struct{})
+		defer close(answer)
+		a.onRefresh = func() { cancel(); <-answer }
+		c := newClient(t, a, NewMemoryTokenStore(&Tokens{Refresh: "rt-0"}))
+		c.grace = 100 * time.Millisecond
+		done := make(chan error, 1)
+		go func() { _, err := c.accessToken(ctx, ResourceAPI, false); done <- err }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Error("no error")
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("waits for ever")
+		}
+	})
 }
 
 func TestRefusedRefreshMeansSignedOut(t *testing.T) {

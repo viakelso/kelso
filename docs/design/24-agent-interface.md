@@ -655,8 +655,14 @@ the gateway serves **sized by a token budget**:
   (`notifications/tools/list_changed`, R1), because adding or removing tools invalidates the host's prompt cache. The
   gateway ends a client's `subscriptions/listen` stream with its access token
   ([13](13-public-api-and-integrations.md)). `kelso mcp` then opens the next one with a new token by itself and sends one
-  `tools/list_changed`, because a change in between would be missed. The stream ends when the client cancels it or closes
-  the input, or with the gateway's refusal of a new one. With [several profiles](34-project-setup-and-multi-profile-mcp.md)
+  `tools/list_changed`, because a change in between would be missed. It does the same after what passes: a lost
+  connection, a 429, 502, 503 or 504, or `temporarily_unavailable` for the token. It then waits at least 5 seconds and
+  as long as the gateway asks, plus a random part that grows to about a minute with each failure, so that the clients of
+  a restarted gateway come back spread out. The stream ends when the client cancels it or closes the input, or with any
+  other refusal of a new one (`app_stopped` too), which is the client's answer; so is any failure before the first
+  acknowledgement. The gateway sends nothing while no tool changes: a connection that died is found by the system's TCP
+  keep-alives, or at the latest after 11 minutes, because the gateway itself ends a stream after 10. With [several
+  profiles](34-project-setup-and-multi-profile-mcp.md)
   `kelso mcp` doesn't serve the stream yet.
 
 **Accounts in MCP.** A tool gets an `account` argument only when its service has more than one usable account. It

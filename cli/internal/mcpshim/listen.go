@@ -2,7 +2,10 @@ package mcpshim
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"math/big"
+	"net/http"
 	"time"
 )
 
@@ -13,40 +16,123 @@ const (
 	notifyToolsChanged = "notifications/tools/list_changed"
 )
 
-// listenEvery is the least time between two openings of a stream, so that a gateway that ends each at once isn't asked
-// without a pause.
-const listenEvery = 5 * time.Second
+const (
+	// listenEvery is the least time between two openings of a stream, so that a gateway that ends each at once isn't asked
+	// without a pause.
+	listenEvery = 5 * time.Second
+	// listenRetryMax is the most the shim waits to try again by itself; a gateway may ask for more.
+	listenRetryMax = time.Minute
+	// listenMax ends an opening that the gateway should have ended: it does so after 10 minutes at most, and the stream has no
+	// sign of life in between. So a connection that is dead, but that the system's TCP keep-alives don't find dead, is noticed.
+	listenMax = 11 * time.Minute
+)
 
 // listening is one opening of the client's subscriptions/listen stream. The gateway ends a stream when its access token
 // expires; the shim, which gets a new token by itself, opens the next one, and to the client it stays one stream.
 type listening struct {
-	again bool            // not the first: the client has its acknowledgement
-	tools bool            // the gateway announces changed tools on it
-	ended bool            // it came to its regular end
-	over  <-chan struct{} // closed once the client no longer wants an answer
+	acked  bool            // the client has its acknowledgement, from this opening or an earlier one
+	opened bool            // this opening was acknowledged
+	tools  bool            // the gateway announces changed tools on it
+	ended  bool            // it came to its regular end
+	failed string          // why it ended otherwise, where trying again can help
+	after  time.Duration   // what the gateway asked to wait then
+	over   <-chan struct{} // closed once the client no longer wants an answer
+	open   func()          // called at the acknowledgement
 }
 
 // listen serves a subscriptions/listen request until ctx ends, or until the gateway refuses a new stream: that answer is
-// the client's.
+// the client's. What only keeps the gateway from answering now is no refusal, once the client has its acknowledgement.
 func (s *Shim) listen(ctx context.Context, msg []byte, env envelope) {
-	every := s.listenEvery
+	every, limit := s.listenEvery, s.listenMax
 	if every == 0 {
 		every = listenEvery
 	}
-	for again := false; ; again = true {
-		next := time.NewTimer(every)
-		env.listening = &listening{again: again, over: ctx.Done()}
-		s.forward(ctx, msg, env)
-		if env.listening.ended {
-			select {
-			case <-next.C:
-				continue
-			case <-ctx.Done():
-			}
-		}
-		next.Stop()
-		return
+	if limit == 0 {
+		limit = listenMax
 	}
+	acked, fails := false, 0
+	for {
+		next := time.Now().Add(every)
+		l := s.listenOnce(ctx, limit, acked, msg, env)
+		acked = l.acked
+		if l.opened {
+			fails = 0
+		}
+		switch {
+		case ctx.Err() != nil, !l.ended && l.failed == "":
+			return
+		case l.failed != "":
+			if fails == 0 {
+				s.logf("kelso mcp: the stream that announces changed tools was interrupted (%s); trying again", l.failed)
+			}
+			next = time.Now().Add(retryWait(every, l.after, fails))
+			fails++
+		}
+		t := time.NewTimer(time.Until(next))
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return
+		}
+	}
+}
+
+// listenOnce is one opening. Until the acknowledgement it has the time of any other request, and then until limit.
+func (s *Shim) listenOnce(ctx context.Context, limit time.Duration, acked bool, msg []byte, env envelope) *listening {
+	octx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	l := &listening{acked: acked, over: ctx.Done(), open: func() {}}
+	if s.HTTP.Timeout > 0 {
+		t := time.AfterFunc(s.HTTP.Timeout, cancel)
+		defer t.Stop()
+		l.open = func() { t.Stop() }
+	}
+	env.listening = l
+	s.forward(octx, msg, env)
+	return l
+}
+
+// retryWait is the wait after the nth failure in a row: what the gateway asked for, at least every, and a random part that
+// grows, so that the clients of a gateway that restarted don't all come back in one second.
+func retryWait(every, asked time.Duration, n int) time.Duration {
+	spread := max(min(every<<min(n, 10), listenRetryMax-every), 1)
+	more, err := rand.Int(rand.Reader, big.NewInt(int64(spread)))
+	if err != nil { // crypto/rand.Reader never returns one
+		return max(every, asked) + spread
+	}
+	return max(every, asked) + time.Duration(more.Int64())
+}
+
+// interrupted reports whether the opening failed in a way that passes, which is then no answer for the client: the stream
+// goes on. A 502 or 504 is a proxy's word for a gateway that isn't there.
+func (l *listening) interrupted(status int, code string, retryAfter *int) bool {
+	if l == nil || !l.acked {
+		return false
+	}
+	switch status {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+	default:
+		if code != "unavailable" && code != "temporarily_unavailable" {
+			return false
+		}
+	}
+	l.failed = code
+	if retryAfter != nil {
+		l.after = time.Duration(min(*retryAfter, 24*60*60)) * time.Second
+	}
+	return true
+}
+
+// httpClient is the client for a request: http.Client.Timeout covers reading the answer, which a stream never finishes in
+// time, so a stream has its limits in its context (listenOnce).
+func (s *Shim) httpClient(env envelope) *http.Client {
+	if env.listening == nil {
+		return s.HTTP
+	}
+	c := *s.HTTP
+	c.Timeout = 0
+	return &c
 }
 
 func (l *listening) isOver() bool {
@@ -77,7 +163,10 @@ func (l *listening) take(method string, line []byte, isResult bool) []byte {
 		}
 		_ = json.Unmarshal(line, &ack)
 		l.tools = ack.Params.Notifications.ToolsListChanged
-		if !l.again {
+		again := l.acked
+		l.acked, l.opened = true, true
+		l.open()
+		if !again {
 			return line
 		}
 		if !l.tools {
@@ -96,17 +185,20 @@ func (l *listening) take(method string, line []byte, isResult bool) []byte {
 func (s *Shim) startListening(ctx context.Context, env envelope) (_ context.Context, end func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	key := string(compact(env.ID))
+	own := &cancel
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.listens == nil {
-		s.listens = map[string]context.CancelFunc{}
+		s.listens = map[string]*context.CancelFunc{}
 	}
-	s.listens[key] = cancel
+	s.listens[key] = own
 	return ctx, func() {
 		cancel()
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		delete(s.listens, key)
+		if s.listens[key] == own { // a client may have reused the id, against the protocol
+			delete(s.listens, key)
+		}
 	}
 }
 
@@ -121,16 +213,7 @@ func (s *Shim) cancelListening(env envelope) bool {
 	defer s.mu.Unlock()
 	cancel, ok := s.listens[string(compact(p.RequestID))]
 	if ok {
-		cancel()
+		(*cancel)()
 	}
 	return ok
-}
-
-// endListening ends every stream: with the client gone, nothing else would.
-func (s *Shim) endListening() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, cancel := range s.listens {
-		cancel()
-	}
 }
