@@ -24,7 +24,7 @@ func loginOf(t *testing.T, dsn string) string {
 // read the other side, read back from the catalog for the roles the two URLs log in as. The gateway refuses to start
 // with the URLs swapped or with one login a member of the other's role.
 func TestIdentityPoolWiring(t *testing.T) {
-	db := testkit.NewDB(t, migrations.FS)
+	db := testkit.NewMigratedDB(t, migrations.FS)
 	fx := team.New(t, db)
 	ctx := context.Background()
 

@@ -12,7 +12,7 @@ import (
 // attempt at a time, finish only the open attempt and only once, and the table's CHECKs refuse a second success
 // whatever an UPDATE tries.
 func TestFileHandlesOneAttemptOneSuccess(t *testing.T) {
-	db := testkit.NewDB(t, migrations.FS)
+	db := testkit.NewMigratedDB(t, migrations.FS)
 	ctx := context.Background()
 	const wsp = "wsp_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	if _, err := db.Admin.Exec(ctx, `INSERT INTO workspaces (workspace_id, name, slug) VALUES ($1, $1, replace($1, '_', '-'))`, wsp); err != nil {

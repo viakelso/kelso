@@ -44,6 +44,7 @@ jobs ([below](#ci)), but the local run is the gate. It fails on any of:
 - the broker dependency allow-list: `scripts/brokerdeps.sh` runs `go list -deps` on the broker's non-test packages
   and fails on a module not in `broker/ALLOWED_DEPS` or on `pkg/evidence`;
 - `go test -race -count=1` over every module's packages, including the database tests;
+- `make test-timing`: the tests that measure the CPU time of screening, in a build without `-race`;
 - `govulncheck ./...` in every module;
 - `make notices`: every dependency built into a release has a licence file (`scripts/notices.sh`);
 - `make check-secrets` and `make check-names`: no secret in the history or the tree, and no private name in the tree
@@ -51,11 +52,11 @@ jobs ([below](#ci)), but the local run is the gate. It fails on any of:
 - generated code up to date: `make generate` must leave the working tree unchanged;
 - `make web` (`pnpm check` in `web`): typecheck, ESLint, Vitest, build, and the CSP / Trusted Types build check.
 
-Run single steps with `make fmt`, `make vet`, `make lint`, `make test`, `make vuln`, `make brokerdeps`, `make web`.
+Run single steps with `make fmt`, `make vet`, `make lint`, `make test`, `make test-timing`, `make vuln`, `make brokerdeps`, `make web`.
 
 `make check` first runs the steps that write the tree (`make generate` for the generated-code check, the admin build
 the gateway embeds) alone, then five lanes in parallel against one test Postgres: `make check-names` and
-`make check-secrets`, the Go analysis, `make test`,
+`make check-secrets`, the Go analysis, `make test` with `make test-timing`,
 `make web`, and the end-to-end stacks (`make e2e-real`, `make sdk-ts-dev`, `make mcp-conformance`). Each line of a
 lane's output appears as it comes, prefixed with the lane's name (`[leaks]`, `[go]`, `[test]`,
 `[web]`, `[stack]`). `make check
@@ -75,7 +76,7 @@ Every pull request and every push to `main` runs all of `make check`, split into
 | ---------------------- | ------------------------------------------------------------------------------------- |
 | `generate`             | `make check-part PART=prelude`                                                        |
 | `lint`, `analysis`, `stack` | `make check-part PART=<job>`                                                     |
-| `go (<shard>)`         | `make test-packages SHARD=<shard>`, and `make test-hooks` in `gateway-2`              |
+| `go (<shard>)`         | `make test-packages SHARD=<shard>`, and `make test-hooks` in `gateway-2`; `rest` ends with `make test-timing` |
 | `web-static`           | `make web-static`                                                                     |
 | `web-e2e (<n>)`        | `make web-e2e WEB_SHARD=<n>/2`; a failed run keeps its Playwright traces as artifacts |
 | `leaks`                | `make check-secrets`, `make check-names`                                              |
@@ -94,6 +95,7 @@ a change takes seconds to minutes rather than a full gate. `make check-changed P
 | Changed                                | Runs                                                                                     |
 | -------------------------------------- | ---------------------------------------------------------------------------------------- |
 | Go files in a module                   | gofmt; `go vet`, `golangci-lint` and `go test -race` on their packages; `go vet` on every package that imports them; `brokerdeps` for `broker`, `pkg` and `api` |
+| `screen/`                              | also `make test-timing`                                                                  |
 | a module's `go.mod` / `go.sum`         | `go mod tidy -diff`, the whole module as above, `govulncheck`                            |
 | `web/`                                 | `make web`; also `make e2e-real` for `web/apps/admin`, `make sdk-ts-dev` for `web/packages/sdk-ts` |
 | MCP code                               | `make mcp-conformance`                                                                   |
@@ -158,9 +160,11 @@ request. Never weaken, skip or delete a check to get a pass.
 - **No secrets.** The only credential values allowed in tests are canaries from `conformance/testkit/canary`. Each
   contains `KELSOCANARY`; assert that logs, audit entries, rows and responses don't contain it with
   `canary.AssertAbsent`.
-- **Database tests use real Postgres**, never a fake store. `testkit.NewDB(t, migrations.FS)` creates a schema for
-  the test, applies the migrations, and connects as `kelso_app` (row-level security applies; set `kelso.workspace` per
-  transaction). It reads the admin DSN from `KELSO_TEST_PG`:
+- **Database tests use real Postgres**, never a fake store. `testkit.NewDB(t, migrations.FS)` gives the test a
+  schema with the migrations applied and connects as `kelso_app` (row-level security applies; set `kelso.workspace` per
+  transaction). The schema is in a database of its own, cloned from a template that the first test to need these
+  migrations builds. Tests of the migrations themselves, and of what keeps two installs on one database apart, use
+  `testkit.NewMigratedDB`, which runs every migration. Both read the admin DSN from `KELSO_TEST_PG`:
 
   ```sh
   make pg-up                                  # starts kelso-test-pg-<hash of this checkout> (docker or rootless podman); prints the DSN

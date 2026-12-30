@@ -7,14 +7,12 @@ import (
 	"mime/quotedprintable"
 	"strings"
 	"testing"
-	"time"
 
 	"pgregory.net/rapid"
 
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen"
 	"viakelso.com/kelso/screen/filter"
-	"viakelso.com/kelso/screen/internal/cputime"
 )
 
 // mail returns a google.message.get output with the given sender, subject and body.
@@ -209,40 +207,5 @@ func TestSecretInShortField(t *testing.T) {
 	r := runOp(t, conn(), agentOp, issueFM, out)
 	if strings.Contains(string(r.Response.JSON), tok) || strings.Contains(string(r.Log), tok) {
 		t.Fatalf("token survived: %s", r.Response.JSON)
-	}
-}
-
-// Hostile 1 MiB bodies stay within a per-KB budget of CPU time (scaled under -race). CPU time, not wall
-// time: a loaded host delays the run but does not add work, while quadratic behaviour would exceed it many times.
-func TestHostileBodiesAreLinear(t *testing.T) {
-	if testing.Short() {
-		t.Skip("slow")
-	}
-	const msPerKB = 4
-	for name, unit := range map[string]string{
-		"api_key":  "api_key=",
-		"token":    "token ",
-		"password": "password: ",
-		"otp":      "otp 1234 ",
-		"code":     "code: 4829 ",
-		"urls":     "https://a.example/login?code=482913&token=x ",
-		"markers":  "[kelso:removed otp] ",
-		"dots":     "aaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbb.",
-	} {
-		t.Run(name, func(t *testing.T) {
-			body := strings.Repeat(unit, (filter.DefaultMaxFieldBytes-64)/len(unit))
-			out, _ := json.Marshal(map[string]any{"body": body})
-			start := cputime.Now(t)
-			r := filter.New().Run(context.Background(), screen.Connection{ID: "c"}, screen.Op{ID: "x"},
-				screen.FieldMap{FreeText: []string{"body"}}, out)
-			d := cputime.Since(t, start)
-			if len(r.Screening.Unscreened) != 0 {
-				t.Fatalf("not screened: %v", r.Screening.Unscreened)
-			}
-			if limit := time.Duration(msPerKB*raceSlowdown*len(body)/1024) * time.Millisecond; d > limit {
-				t.Fatalf("%v of CPU for %d KB (limit %v)", d, len(body)/1024, limit)
-			}
-			t.Logf("%v of CPU for %d KB", d, len(body)/1024)
-		})
 	}
 }

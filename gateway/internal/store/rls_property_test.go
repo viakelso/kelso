@@ -44,11 +44,11 @@ import (
 //   - digests: B's rows are byte-identical after every example, and A's rows stay identical in both schemas.
 func TestRLSIsolationProperty(t *testing.T) {
 	ctx := context.Background()
-	db, s := open(t, 4)
+	db, s := openMigrated(t, 4)
 	a := bootstrap(t, s, "a")
 	b := bootstrap(t, s, "b")
 	seeded := seedAll(t, db, []workspaceSeed{{a, "zzrlsazz"}, {b, "zzrlsbzz"}})
-	twinDB, twin := open(t, 4)
+	twinDB, twin := openMigrated(t, 4)
 	copyWorkspace(t, db, twinDB, a)
 
 	methods := queryMethods(t)

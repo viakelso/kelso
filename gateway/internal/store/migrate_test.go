@@ -20,7 +20,7 @@ import (
 // emptyDB is a fresh schema with no migrations applied and no history table.
 func emptyDB(t *testing.T) *testkit.DB {
 	t.Helper()
-	return testkit.NewDB(t, fstest.MapFS{}) // testkit creates the roles, as the installer does
+	return testkit.NewMigratedDB(t, fstest.MapFS{}) // testkit creates the roles, as the installer does
 }
 
 // ownerPool connects to db's schema as the owner a real install migrates as (kelso_owner: not a superuser, no

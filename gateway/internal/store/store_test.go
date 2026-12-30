@@ -16,7 +16,18 @@ import (
 // open returns a migrated schema and a Store on it as kelso_app.
 func open(t *testing.T, maxConns int32) (*testkit.DB, *store.Store) {
 	t.Helper()
-	db := testkit.NewDB(t, migrations.FS)
+	return openOn(t, testkit.NewDB(t, migrations.FS), maxConns)
+}
+
+// openMigrated is open on a schema the migrations ran in, not a copy, for the tests of roles, grants and isolation.
+// All of them are in one database, so a statement can name two.
+func openMigrated(t *testing.T, maxConns int32) (*testkit.DB, *store.Store) {
+	t.Helper()
+	return openOn(t, testkit.NewMigratedDB(t, migrations.FS), maxConns)
+}
+
+func openOn(t *testing.T, db *testkit.DB, maxConns int32) (*testkit.DB, *store.Store) {
+	t.Helper()
 	s, err := store.Open(context.Background(), db.AppDSN, store.Options{MaxConns: maxConns})
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +140,7 @@ func TestWithWorkspaceRollsBack(t *testing.T) {
 // Open refuses roles that bypass RLS and never repeats the connection string in its errors.
 func TestOpenRefusesPrivilegedRolesAndRedacts(t *testing.T) {
 	ctx := context.Background()
-	db, _ := open(t, 1)
+	db, _ := openMigrated(t, 1)
 	if _, err := store.Open(ctx, os.Getenv(testkit.EnvPG), store.Options{}); !errors.Is(err, store.ErrPrivilegedRole) {
 		t.Fatalf("superuser: err = %v, want ErrPrivilegedRole", err)
 	}
@@ -153,7 +164,7 @@ func TestOpenRefusesPrivilegedRolesAndRedacts(t *testing.T) {
 // kelso_app, it owns no table, and row-level security applies to it.
 func TestSuiteRunsAsApp(t *testing.T) {
 	ctx := context.Background()
-	db, _ := open(t, 1)
+	db, _ := openMigrated(t, 1)
 	var user string
 	var super, bypass bool
 	if err := db.App.QueryRow(ctx, `SELECT current_user::text, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&user, &super, &bypass); err != nil {
@@ -173,7 +184,7 @@ func TestSuiteRunsAsApp(t *testing.T) {
 // a member of a BYPASSRLS role (SET ROLE).
 func TestOpenRefusesOwnersAndPrivilegedMembers(t *testing.T) {
 	ctx := context.Background()
-	db, _ := open(t, 1)
+	db, _ := openMigrated(t, 1)
 	suffix := strings.ToLower(ids.New(ids.PrefixWorkspace)[4:16])
 	role := func(name, opts string) string {
 		t.Helper()

@@ -95,7 +95,7 @@ func (w *world) startBinaryInstall(args ...string) *binaryInstall {
 	t := w.t
 	t.Helper()
 	r := newRelease(t)
-	empty := testkit.NewDB(t, fstest.MapFS{})
+	empty := testkit.NewMigratedDB(t, fstest.MapFS{})
 	sep := "?"
 	if strings.Contains(os.Getenv(testkit.EnvPG), "?") {
 		sep = "&"

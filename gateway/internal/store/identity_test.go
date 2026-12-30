@@ -24,19 +24,25 @@ import (
 func openBoth(t *testing.T) (*testkit.DB, *store.Store, *store.Identity) {
 	t.Helper()
 	db, st := open(t, 4)
+	return db, st, openIdentity(t, db)
+}
+
+func openIdentity(t *testing.T, db *testkit.DB) *store.Identity {
+	t.Helper()
 	idn, err := store.OpenIdentity(context.Background(), db.IdentityDSN, db.IdentitySchema, store.Options{MaxConns: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(idn.Close)
-	return db, st, idn
+	return idn
 }
 
 // The grants of 29 The identity schema, read back from the catalog: no workspace role reaches the identity schema,
 // the identity role reaches no workspace table and runs no SECURITY DEFINER function of the workspace schema, it has
 // the DML it needs on every identity table, and neither login is a member of the other's role.
 func TestIdentityGrantReflection(t *testing.T) {
-	db, _, _ := openBoth(t)
+	db, _ := openMigrated(t, 4)
+	openIdentity(t, db)
 	ctx := context.Background()
 	count := func(what, sql string, args ...any) int {
 		t.Helper()
@@ -94,7 +100,8 @@ func TestIdentityGrantReflection(t *testing.T) {
 
 // Each pool refuses the other side's login, so swapping the two connection URLs fails at start.
 func TestPoolsRefuseTheOtherLogin(t *testing.T) {
-	db, _, _ := openBoth(t)
+	db, _ := openMigrated(t, 4)
+	openIdentity(t, db)
 	ctx := context.Background()
 	if _, err := store.OpenIdentity(ctx, db.AppDSN, db.IdentitySchema, store.Options{}); !errors.Is(err, store.ErrIdentityRole) {
 		t.Errorf("OpenIdentity as kelso_app: %v, want ErrIdentityRole", err)
@@ -363,7 +370,7 @@ func TestConnectionScopeTriggers(t *testing.T) {
 // another's accounts nor opens an identity pool on them.
 func TestIdentityRolePerInstall(t *testing.T) {
 	ctx := context.Background()
-	one, two := testkit.NewDB(t, migrations.FS), testkit.NewDB(t, migrations.FS)
+	one, two := testkit.NewMigratedDB(t, migrations.FS), testkit.NewMigratedDB(t, migrations.FS)
 	if one.IdentityRole != store.IdentityRoleFor(one.Schema) || one.IdentityRole == two.IdentityRole {
 		t.Fatalf("identity roles %q and %q, want one per install", one.IdentityRole, two.IdentityRole)
 	}
@@ -469,7 +476,7 @@ func TestPersonalAdoptionRacesAMember(t *testing.T) {
 // schema-qualified names: OpenIdentity refuses it, as it refuses a member of kelso_app.
 func TestIdentityLoginOfTwoInstallsRefused(t *testing.T) {
 	ctx := context.Background()
-	one, two := testkit.NewDB(t, migrations.FS), testkit.NewDB(t, migrations.FS)
+	one, two := testkit.NewMigratedDB(t, migrations.FS), testkit.NewMigratedDB(t, migrations.FS)
 	if _, err := one.Admin.Exec(ctx, fmt.Sprintf("GRANT %s TO %s", pgx.Identifier{two.IdentityRole}.Sanitize(),
 		pgx.Identifier{one.IdentityRole}.Sanitize())); err != nil {
 		t.Fatal(err)
