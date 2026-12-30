@@ -1063,7 +1063,8 @@ func TestBlockedPollIsLate(t *testing.T) {
 }
 
 // One poll slower than the margin doesn't make the next one late: the source stays ok, at a tight cap and at a loose one.
-// A poll that takes too long for the cap still degrades it.
+// It never brings the next one closer than min_s after it. A poll that takes too long for the cap still degrades the
+// source.
 func TestSlowPollDoesNotDelayTheNext(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -1073,6 +1074,7 @@ func TestSlowPollDoesNotDelayTheNext(t *testing.T) {
 	}{
 		{"tight cap", 60, 50, 9 * time.Second, false},
 		{"loose cap", 240, 234, 9 * time.Second, false},
+		{"less than min_s left", 60, 50, 27 * time.Second, false},
 		{"too slow for the cap", 60, 50, 40 * time.Second, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1104,6 +1106,13 @@ func TestSlowPollDoesNotDelayTheNext(t *testing.T) {
 				h.advance(time.Second, time.Second)
 				st, _ := h.sch.Status(src.ID)
 				late = late || st.State == watch.StateDegraded && st.Reason == watch.ReasonPollLate
+			}
+			reqs := h.svc.requests()
+			if len(reqs) < n+2 {
+				t.Fatal("no poll after the slow one")
+			}
+			if gap := reqs[n+1].At.Sub(reqs[n].At); gap < time.Duration(src.Cadence.MinS)*time.Second {
+				t.Errorf("the next poll started %v after the slow one, below min_s %d", gap, src.Cadence.MinS)
 			}
 			if late != tc.late {
 				t.Fatalf("degraded for a late poll after one of %v: %v, want %v", tc.took, late, tc.late)

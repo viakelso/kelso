@@ -469,8 +469,9 @@ the event in the subscriber's queue while the source is healthy.
   (other events in an update that doesn't name it, or a manifest that loosened a cap) gives way to the events' cap:
   it is dropped, not an error, so neither the update nor a policy re-evaluation fails the watch over it.
 - The cap includes the poll interval, the poll's own time and the gateway's intake, so the scheduler keeps the
-  interval at most `cap_s` − the source's recent poll duration − 5 s. The interval counts from the start of one poll to
-  the start of the next, so one slow poll doesn't make the next one late.
+  interval at most `cap_s` − the source's recent poll duration − 5 s. The interval, `min_s` and `max_s`
+  count from the start of one poll to the start of the next, so one slow poll doesn't make the next one late. Where a
+  slow poll leaves less than `min_s` under the cap, `min_s` holds and the source reports that it is late.
 
 ### Cadence, budgets and backoff
 
