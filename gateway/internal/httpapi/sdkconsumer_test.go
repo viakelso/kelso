@@ -95,7 +95,8 @@ func newQueueWorld(t *testing.T) *queueWorld {
 	}
 	w.q, err = events.NewQueue(events.QueueConfig{Store: st, Keys: km, Wrapper: kw, Audit: &fakes.AuditLog{},
 		Delivery: allowAll{}, Taints: &fakes.Taints{}, Apps: &fakes.Apps{}, Recheck: time.Second,
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		Access: func(_ context.Context, p core.Principal) (core.Principal, error) { return p, nil },
+		Log:    slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

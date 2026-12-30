@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -415,6 +417,61 @@ func TestAnotherStreamReplacesThisOne(t *testing.T) {
 	}
 	if err := run(t, w.consumer(w.opts(events.Stream)), h, ctx); !errors.Is(err, events.ErrReplaced) {
 		t.Fatalf("Run: %v", err)
+	}
+}
+
+// A stream whose access ended while it was open is opened again: the client may have a new token by then. The refusal of
+// that request is final.
+func TestStreamWhoseAccessEndedIsOpenedAgain(t *testing.T) {
+	const refusal = `{"code":"unauthenticated","title":"Unauthenticated","status":401}`
+	var opened atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		if opened.Add(1) == 1 {
+			rw.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(rw, "event: error\ndata: "+refusal+"\n\n")
+			return
+		}
+		rw.Header().Set("Content-Type", "application/problem+json")
+		rw.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(rw, refusal)
+	}))
+	defer srv.Close()
+	w := newWorld(t)
+	w.srv = srv
+	ctx, cancel := ctxFor(t)
+	defer cancel()
+	err := run(t, w.consumer(w.opts(events.Stream)), func(context.Context, events.Event) error { return nil }, ctx)
+	if kelso.ProblemCode(err) != "unauthenticated" || opened.Load() != 2 {
+		t.Fatalf("Run: %v after %d streams", err, opened.Load())
+	}
+}
+
+// A quiet stream ends with each token. One that held doesn't count as a failure, or the waits between streams would grow
+// to MaxBackoff, and events with them.
+func TestStreamThatHeldStartsTheBackoffOver(t *testing.T) {
+	w := newWorld(t)
+	o := w.opts(events.Stream)
+	hold := o.MaxBackoff + 10*time.Millisecond
+	w.srv = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		rw.Header().Set("Content-Type", "text/event-stream")
+		_ = http.NewResponseController(rw).Flush()
+		time.Sleep(hold)
+		_, _ = io.WriteString(rw, "event: error\ndata: {\"code\":\"unauthenticated\",\"title\":\"Unauthenticated\",\"status\":401}\n\n")
+	}))
+	defer w.srv.Close()
+	ctx, cancel := ctxFor(t)
+	defer cancel()
+	var waits []time.Duration
+	o.OnRetry = func(_ error, d time.Duration) {
+		if waits = append(waits, d); len(waits) == 6 {
+			cancel()
+		}
+	}
+	_ = run(t, w.consumer(o), func(context.Context, events.Event) error { return nil }, ctx)
+	for _, d := range waits {
+		if d != o.MinBackoff {
+			t.Fatalf("waits between streams that held: %v, want %v each", waits, o.MinBackoff)
+		}
 	}
 }
 

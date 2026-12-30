@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,6 +57,53 @@ func TestLongPollAnswersWithin100msOfAnEnqueue(t *testing.T) {
 	slices.Sort(lat)
 	if lat[len(lat)/2] > 100*time.Millisecond {
 		t.Fatalf("long-poll latencies %v: median over 100 ms", lat)
+	}
+}
+
+// A waiting long-poll answers what a new request would once its reader's access ended: for an event queued after that, for
+// one it is just reading, and with nothing queued at the next check.
+func TestLongPollFollowsItsAccess(t *testing.T) {
+	for name, c := range map[string]struct {
+		recheck       time.Duration
+		reading, late bool // access ends while the queue is read, or before an event is queued
+	}{
+		"quiet":        {recheck: 100 * time.Millisecond},
+		"queued later": {recheck: 10 * time.Minute, late: true},
+		"while read":   {recheck: 10 * time.Minute, reading: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var ended atomic.Bool
+			w := newWorld(t, func(cfg *events.QueueConfig) {
+				cfg.Recheck = c.recheck
+				if c.reading {
+					cfg.Delivery = endingPolicy{end: func() { ended.Store(true) }}
+				}
+				cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+					if ended.Load() {
+						return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+					}
+					return p, nil
+				}
+			})
+			w.run()
+			sub := w.create(w.appX, core.SubscriptionRequest{})
+			ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
+			defer cancel()
+			got := make(chan error, 1)
+			go func() {
+				_, err := w.q.Read(ctx, w.appX, sub.ID, "", 10, 30*time.Second)
+				got <- err
+			}()
+			for w.q.LongPolls(w.appX) == 0 {
+				time.Sleep(5 * time.Millisecond)
+			}
+			time.Sleep(100 * time.Millisecond) // past its first read
+			ended.Store(!c.reading)
+			if c.late || c.reading {
+				w.enqueue(sub.ID, w.event(newSource(), "1", "v1", "a", core.TaintNone))
+			}
+			wantCode(t, <-got, problem.Unauthenticated, "after access ended")
+		})
 	}
 }
 

@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -193,16 +194,31 @@ func TestTeamFlow(t *testing.T) {
 	}
 
 	step("the member leaves: their sessions and agents end, their personal connection is disabled")
+	// The token the agent holds now, accepted until the member leaves.
+	old := mag.accessToken()
+	if r := mag.getWith(old, "/v1/me"); r.status != http.StatusOK {
+		t.Fatalf("the member's agent before leaving: %d %s, want 200", r.status, r.body)
+	}
 	owner.must(http.StatusNoContent, request{method: "DELETE", route: "/v1/admin/users/{user}", stepUp: true,
 		params: map[string]string{"user": memberID}})
 	if r := member.call(request{method: "GET", route: "/v1/me"}); r.status != http.StatusUnauthorized {
 		t.Errorf("the member's web session after leaving: %d %s, want 401", r.status, r.body)
 	}
-	if r := mag.op(gh.Label, "github.issue.list", map[string]any{"owner": "kelso-test", "name": "widgets"}); r.status != http.StatusUnauthorized {
-		t.Errorf("the member's agent after leaving: %d %s, want 401", r.status, r.body)
+	if r := mag.getWith(old, "/v1/me"); r.status != http.StatusUnauthorized ||
+		!strings.Contains(r.header.Get("WWW-Authenticate"), `error="invalid_token"`) {
+		t.Errorf("the token of the member's agent after leaving: %d %s %s, want 401 with invalid_token", r.status,
+			r.header.Get("WWW-Authenticate"), r.body)
 	}
-	if _, _, err := mcli.run("", "whoami"); err == nil {
-		t.Error("the member's CLI login still works after leaving")
+	// The SDK tries to renew the refused token, is refused again and says that the sign-in is over.
+	res, err := mag.c.HTTPClient(kelso.ResourceAPI).Get(w.origin + "/v1/me")
+	if err == nil {
+		_ = res.Body.Close()
+		t.Errorf("the member's agent after leaving: status %d, want kelso.ErrSignedOut", res.StatusCode)
+	} else if !errors.Is(err, kelso.ErrSignedOut) {
+		t.Errorf("the member's agent after leaving: %v, want kelso.ErrSignedOut", err)
+	}
+	if _, stderr, err := mcli.run("", "whoami"); err == nil || !strings.Contains(stderr, "run `kelso login`") {
+		t.Errorf("the member's CLI login after leaving: %v %s, want the hint to sign in", err, stderr)
 	}
 	var u struct {
 		Status string `json:"status"`

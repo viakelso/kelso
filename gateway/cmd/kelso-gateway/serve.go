@@ -120,6 +120,7 @@ type serveFlags struct {
 	applyTimeout           time.Duration // how long applying a confirmed change set may take (changeset.Config.ApplyTimeout)
 	diffTimeout            time.Duration // how long working out a proposed item's diff may take (changeset.Config.DiffTimeout)
 	notifyTune             notifyTuning  // tests only
+	accessTTL              time.Duration // tests only: how long an access token lives (0: tokens' default)
 }
 
 func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
@@ -586,7 +587,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	confirmer.c = conf
 	tok, err := tokens.New(tokens.Config{Issuer: cfg.Origin, Clients: clients, TopMaxTTL: f.adminSessionMax,
-		DeviceRequests: f.limits.deviceRequests},
+		DeviceRequests: f.limits.deviceRequests, AccessTTL: f.accessTTL},
 		tokens.Deps{Store: st, Keys: km, Clock: clock, Audit: alog, StepUp: stepUp,
 			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Locators: g.idn, Log: log})
 	if err != nil {
@@ -607,6 +608,12 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	stepUp.s, accountsRef.s, g.authn = an, an, an
+	g.events.SetAccess(func(ctx context.Context, p core.Principal) (core.Principal, error) {
+		if p.WebSession != "" {
+			return an.Current(ctx, p)
+		}
+		return tok.Current(ctx, p)
+	})
 	hub.SetApprovers(an.Approvers) // 26 Pinned approvers: RegisterResult and Welcome carry the owners' passkeys
 	signer := grantSigner{km: km}
 	previews := &laterPreviews{} // the content release renders its previews; set below

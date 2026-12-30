@@ -137,7 +137,8 @@ func newWorld(t *testing.T, mod func(*events.QueueConfig)) *world {
 
 	cfg := events.QueueConfig{Store: st, Keys: km, Wrapper: kw, Audit: w.audit, Delivery: w.policy,
 		Taints: w.taints, Apps: w.apps, Clock: clock, Recheck: 2 * time.Second,
-		Log: slog.New(slog.NewTextHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+		Access: func(_ context.Context, p core.Principal) (core.Principal, error) { return p, nil },
+		Log:    slog.New(slog.NewTextHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 	if mod != nil {
 		mod(&cfg)
 	}

@@ -517,7 +517,11 @@ func (c *Consumer) runStream(ctx context.Context, h Handler) error {
 			}
 			continue
 		}
+		opened := time.Now()
 		err = c.pump(ctx, resp, cancel, h, &b)
+		if time.Since(opened) >= c.opt.MaxBackoff {
+			b.reset() // a quiet stream that held is no failure: it ends with its token, every few minutes
+		}
 		cancel()
 		drain(resp)
 		switch {
@@ -685,6 +689,11 @@ func (c *Consumer) pump(ctx context.Context, resp *http.Response, cancel context
 				var p kelso.Problem
 				if json.Unmarshal([]byte(fe.f.data), &p) != nil || p.Code == "" {
 					return fmt.Errorf("events: stream error: %w", errTransport)
+				}
+				if p.Code == "unauthenticated" {
+					// The access it was opened with ended. Opening another tells whether for good: that request takes a new
+					// token if there is one, and is refused otherwise.
+					return fmt.Errorf("%w: %s", errStreamEnded, p.Code)
 				}
 				return &p
 			}

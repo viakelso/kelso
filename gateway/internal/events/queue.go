@@ -29,7 +29,8 @@
 //     (core.TaintTracker.RaiseTo) before anything is returned. Acks are cumulative and delete.
 //   - Waiting holds no database connection: Run listens on the kelso_events channel (store.Listen, one connection
 //     per process), which the triggers on event_queue and subscriptions notify after the commit of an
-//     enqueue, a stream change or a deletion; waiters re-check on a notification, and every Recheck interval in case
+//     enqueue, a stream change or a deletion, and those on token families, users and web sessions when access ends;
+//     waiters re-check on a notification, and every Recheck interval in case
 //     one was lost.
 //   - Limits (23 The queue) answer limit_exceeded naming the limit; a subscription's overflow and expiry drop
 //     events with one subscription.gap event naming the sources and time ranges lost. The per-subscription caps
@@ -93,6 +94,7 @@ const (
 	DefaultReadLimit          = 100                                   //
 	MaxWait                   = 60 * time.Second                      // the longest long-poll
 	DefaultRecheck            = 15 * time.Second                      // how often a waiter re-checks without a notification
+	DefaultAccessTimeout      = 5 * time.Second                       // how long a waiter's access check may take
 	MaxNameChars              = 200                                   // a subscription's name, in characters
 	MaxSystemTypes            = 32                                    // system types per subscription
 	NotifyChannel             = "kelso_events"                        // the channel of the queue's triggers
@@ -145,10 +147,15 @@ type QueueConfig struct {
 	// Approvals, optional: at delivery, whether an app reader still sees an approval whose event reached its
 	// approval inbox (visibility scope approvals:read_all; 35 Client approvals). Without it those events are dropped.
 	Approvals ApprovalVisibility
-	Limits    QueueLimits
-	Recheck   time.Duration // 0: DefaultRecheck
-	Clock     core.Clock    // default: the system clock
-	Log       *slog.Logger  // default: discard
+	// Access answers a reader as its credentials stand now, or refuses it once they ended: an open stream and a waiting
+	// long-poll ask it again (reader.go). Without it no stream opens and no poll waits.
+	Access func(ctx context.Context, p core.Principal) (core.Principal, error)
+	// AccessTimeout bounds one such check; without an answer by then the stream or poll ends. 0: DefaultAccessTimeout.
+	AccessTimeout time.Duration
+	Limits        QueueLimits
+	Recheck       time.Duration // 0: DefaultRecheck
+	Clock         core.Clock    // default: the system clock
+	Log           *slog.Logger  // default: discard
 }
 
 // Queue implements core.SubscriptionStore and core.EventSink. It is safe for concurrent use; several gateway
@@ -249,6 +256,9 @@ func NewQueue(cfg QueueConfig) (*Queue, error) {
 	if cfg.Recheck <= 0 {
 		cfg.Recheck = DefaultRecheck
 	}
+	if cfg.AccessTimeout <= 0 {
+		cfg.AccessTimeout = DefaultAccessTimeout
+	}
 	l := cfg.Limits
 	def := func(v *int, d int) {
 		if *v <= 0 {
@@ -285,6 +295,12 @@ type ApprovalVisibility interface {
 // SetApprovals sets QueueConfig.Approvals where the approval service is built after the queue (it sends the queue its
 // events). Call it before the queue is used.
 func (s *Queue) SetApprovals(a ApprovalVisibility) { s.cfg.Approvals = a }
+
+// SetAccess sets QueueConfig.Access where tokens and web sessions are built after the queue. Call it before the queue is
+// used.
+func (s *Queue) SetAccess(f func(ctx context.Context, p core.Principal) (core.Principal, error)) {
+	s.cfg.Access = f
+}
 
 // SetWatches sets the delivery policy and the source manager (QueueConfig.Delivery and Sources) where the watches
 // are built after the queue (they send it watch.paused and watch.resumed). Call it before the queue is used.

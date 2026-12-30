@@ -29,3 +29,8 @@ func (s *Queue) CursorAt(ctx context.Context, wsp core.WorkspaceID, sub core.Sub
 	})
 	return cur, err
 }
+
+// AccessEnded is what the listener does when the access of who (a token family, web session or user) ended.
+func (s *Queue) AccessEnded(wsp core.WorkspaceID, who core.PrincipalID) {
+	s.hub.wake(wsp, core.SubscriptionID(who))
+}

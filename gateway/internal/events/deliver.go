@@ -58,6 +58,8 @@ type item struct {
 type readFrom struct {
 	cursor string
 	pos    *uint64
+	// counted is the last position the reader was already handed from the queue: reading up to it again counts no delivery.
+	counted uint64
 }
 
 // taintRank orders taints; an unknown value ranks highest (fails closed).
@@ -180,7 +182,7 @@ func (s *Queue) deliverTx(ctx context.Context, p core.Principal, id core.Subscri
 		case from.pos != nil:
 			start = *from.pos
 		}
-		return s.deliverRows(ctx, q, p, r, ck, epoch, start, limit, may, &items, &more, &raise)
+		return s.deliverRows(ctx, q, p, r, ck, epoch, start, from.counted, limit, may, &items, &more, &raise)
 	})
 	if err != nil {
 		return nil, false, core.TaintNone, err
@@ -190,7 +192,7 @@ func (s *Queue) deliverTx(ctx context.Context, p core.Principal, id core.Subscri
 
 // deliverRows is deliver's work inside the transaction, with the subscription row locked.
 func (s *Queue) deliverRows(ctx context.Context, q *store.Queries, p core.Principal, r store.Subscription,
-	ck *cursorKeys, epoch int64, start uint64, limit int, may verdicts, items *[]item, more *bool, raise *core.Taint) error {
+	ck *cursorKeys, epoch int64, start, counted uint64, limit int, may verdicts, items *[]item, more *bool, raise *core.Taint) error {
 	wsp, id := p.Workspace, core.SubscriptionID(r.ID)
 	now := s.now()
 	var (
@@ -231,7 +233,7 @@ scanLoop:
 			bytes -= int64(e.BodyBytes)
 			scan = uint64(e.Position) //nolint:gosec // CHECK >= 1
 			switch {
-			case int(e.Deliveries) >= s.lim.MaxDeliveries:
+			case scan > counted && int(e.Deliveries) >= s.lim.MaxDeliveries:
 				dead = append(dead, e)
 				continue
 			case e.VisibilityScope != nil && !p.HasScope(*e.VisibilityScope):
@@ -242,7 +244,7 @@ scanLoop:
 				}
 				v, seen := may[core.SourceID(*e.SourceID)]
 				if !seen {
-					return &undecided{sources: s.undecidedIn(p, page[i:], may)}
+					return &undecided{sources: s.undecidedIn(p, page[i:], counted, may)}
 				}
 				if v.err != nil {
 					return queueInternal("delivery policy", v.err)
@@ -283,7 +285,9 @@ scanLoop:
 			t := core.Taint(e.Taint)
 			*raise = maxTaintOf(*raise, t)
 			byTaint[t] = append(byTaint[t], core.Ref(e.EventID))
-			delivered = append(delivered, e.Position)
+			if scan > counted {
+				delivered = append(delivered, e.Position)
+			}
 			*items = append(*items, item{pos: uint64(e.Position), cursor: ck.format(uint64(e.Position), epoch), //nolint:gosec // >= 1
 				body: json.RawMessage(body)})
 		}
@@ -321,14 +325,13 @@ scanLoop:
 			return err
 		}
 	}
-	if len(delivered) == 0 {
-		return nil
-	}
-	if err := q.EventMarkDelivered(ctx, string(wsp), r.ID, delivered); err != nil {
-		return err
-	}
-	if err := q.SubSetDelivered(ctx, delivered[len(delivered)-1], string(wsp), r.ID); err != nil {
-		return err
+	if len(delivered) > 0 {
+		if err := q.EventMarkDelivered(ctx, string(wsp), r.ID, delivered); err != nil {
+			return err
+		}
+		if err := q.SubSetDelivered(ctx, delivered[len(delivered)-1], string(wsp), r.ID); err != nil {
+			return err
+		}
 	}
 	if s.cfg.Taints != nil {
 		owner := core.OwnerKey{Root: core.PrincipalID(r.RootPrincipalID), Client: r.Client}
@@ -351,10 +354,10 @@ scanLoop:
 }
 
 // undecidedIn returns the sources of page's deliverable events that have no verdict yet, each once.
-func (s *Queue) undecidedIn(p core.Principal, page []store.EventPageRow, may verdicts) []core.SourceID {
+func (s *Queue) undecidedIn(p core.Principal, page []store.EventPageRow, counted uint64, may verdicts) []core.SourceID {
 	var out []core.SourceID
 	for _, e := range page {
-		if e.SourceID == nil || int(e.Deliveries) >= s.lim.MaxDeliveries ||
+		if e.SourceID == nil || uint64(e.Position) > counted && int(e.Deliveries) >= s.lim.MaxDeliveries || //nolint:gosec // CHECK >= 1
 			(e.VisibilityScope != nil && !p.HasScope(*e.VisibilityScope)) {
 			continue // the scan never asks about it
 		}
@@ -404,7 +407,8 @@ func (s *Queue) deadLetter(ctx context.Context, q *store.Queries, wsp core.Works
 
 // Read implements core.SubscriptionStore. limit is clamped to 1..MaxReadLimit (0: DefaultReadLimit) and wait to
 // MaxWait. A waiting read holds a long-poll slot of the caller's owner and workspace (limit_exceeded long_polls) but
-// no database connection while it waits.
+// no database connection while it waits. A waiting read is checked like a stream: before each further read of the queue,
+// and before it answers events.
 func (s *Queue) Read(ctx context.Context, p core.Principal, id core.SubscriptionID, after string, limit int,
 	wait time.Duration) (core.EventPage, error) {
 	switch {
@@ -425,6 +429,13 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 		}
 		defer release()
 	}
+	var rd *reader
+	if wait > 0 {
+		if rd, err = s.newReader(p); err != nil {
+			return core.EventPage{}, err
+		}
+		defer rd.done()
+	}
 	w := s.hub.watch(p.Workspace, id)
 	defer w.done()
 	deadline := time.Now().Add(wait)
@@ -433,6 +444,11 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 		items, more, err := s.deliver(ctx, p, sess, id, readFrom{cursor: after}, limit, 0)
 		if err != nil {
 			return core.EventPage{}, err
+		}
+		if rd != nil && len(items) > 0 {
+			if _, _, err := rd.allowed(ctx); err != nil {
+				return core.EventPage{}, err
+			}
 		}
 		left := time.Until(deadline)
 		if len(items) > 0 || left <= 0 {
@@ -445,15 +461,12 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 			}
 			return page, nil
 		}
-		t := time.NewTimer(min(left, s.cfg.Recheck))
-		select {
-		case <-ch:
-		case <-t.C:
-		case <-ctx.Done():
-			t.Stop()
-			return core.EventPage{}, ctx.Err()
+		if err := rd.wait(ctx, ch, left); err != nil {
+			return core.EventPage{}, err
 		}
-		t.Stop()
+		if p, sess, err = rd.allowed(ctx); err != nil {
+			return core.EventPage{}, err
+		}
 	}
 }
 

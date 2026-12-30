@@ -49,7 +49,7 @@ type side struct {
 }
 
 // newSides returns the instance's own workspace and a second one.
-func newSides(t *testing.T) (home, other *side, op *fakes.OIDC) {
+func newSides(t *testing.T, mod ...func(*serveFlags)) (home, other *side, op *fakes.OIDC) {
 	t.Helper()
 	db := testkit.NewDB(t, migrations.FS)
 	dir := filepath.Join(t.TempDir(), "state")
@@ -65,6 +65,9 @@ func newSides(t *testing.T) (home, other *side, op *fakes.OIDC) {
 	cli(t, "init", "--origin", gwOrigin, "--owner-handle", "alice")
 	ctx, log := t.Context(), slog.New(slog.DiscardHandler)
 	f := serveFlags{dir: dir, listen: "127.0.0.1:0", unboundSessions: true}
+	for _, m := range mod {
+		m(&f)
+	}
 	g, err := assemble(ctx, f, log)
 	if err != nil {
 		t.Fatal(err)

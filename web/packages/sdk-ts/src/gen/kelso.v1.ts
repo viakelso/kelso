@@ -2820,7 +2820,9 @@ export interface paths {
          *     without a work session is refused (insufficient_scope, detail session). Unacked events
          *     are delivered again on the next request without after; an event delivered 50 times moves to the dead
          *     letters. A cursor of another subscription, a changed one, or one beyond the last delivered position is
-         *     cursor_invalid. Concurrent long-polls are limited (limit_exceeded naming long_polls).
+         *     cursor_invalid. Concurrent long-polls are limited (limit_exceeded naming long_polls). A request whose access ends
+         *     while it waits, also because its token expires, is answered as a new one would be: with unauthenticated, get a new
+         *     token and ask again.
          */
         get: operations["listSubscriptionEvents"];
         put?: never;
@@ -2862,6 +2864,10 @@ export interface paths {
          *     a new stream replaces the old one, which ends with "event: replaced" and can't ack afterwards. A heartbeat
          *     comment every 15 s. SSE streams per principal are limited (limit_exceeded naming streams). As for pulls, a
          *     token without a work session is refused (insufficient_scope, detail session).
+         *     The stream ends with "event: error" and a problem once the access it was opened with ends (an expired or revoked
+         *     token, a sign-out, a disabled user) or the subscription is deleted. After unauthenticated, get a new access token
+         *     and open the stream again with Last-Event-ID: no event is missed. A refusal of that request is final. After
+         *     transient, open it again as it was.
          */
         get: operations["streamSubscription"];
         put?: never;

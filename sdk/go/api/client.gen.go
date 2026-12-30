@@ -2813,7 +2813,9 @@ type ClientInterface interface {
 	// without a work session is refused (insufficient_scope, detail session). Unacked events
 	// are delivered again on the next request without after; an event delivered 50 times moves to the dead
 	// letters. A cursor of another subscription, a changed one, or one beyond the last delivered position is
-	// cursor_invalid. Concurrent long-polls are limited (limit_exceeded naming long_polls).
+	// cursor_invalid. Concurrent long-polls are limited (limit_exceeded naming long_polls). A request whose access ends
+	// while it waits, also because its token expires, is answered as a new one would be: with unauthenticated, get a new
+	// token and ask again.
 	//
 	// Corresponds with GET /v1/subscriptions/{subscription}/events (the `ListSubscriptionEvents` operationId).
 	ListSubscriptionEvents(ctx context.Context, subscription SubscriptionPath, params *ListSubscriptionEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2825,6 +2827,10 @@ type ClientInterface interface {
 	// a new stream replaces the old one, which ends with "event: replaced" and can't ack afterwards. A heartbeat
 	// comment every 15 s. SSE streams per principal are limited (limit_exceeded naming streams). As for pulls, a
 	// token without a work session is refused (insufficient_scope, detail session).
+	// The stream ends with "event: error" and a problem once the access it was opened with ends (an expired or revoked
+	// token, a sign-out, a disabled user) or the subscription is deleted. After unauthenticated, get a new access token
+	// and open the stream again with Last-Event-ID: no event is missed. A refusal of that request is final. After
+	// transient, open it again as it was.
 	//
 	// Corresponds with GET /v1/subscriptions/{subscription}/stream (the `StreamSubscription` operationId).
 	StreamSubscription(ctx context.Context, subscription SubscriptionPath, params *StreamSubscriptionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8491,7 +8497,9 @@ func (c *Client) ListDeadLetters(ctx context.Context, subscription SubscriptionP
 // without a work session is refused (insufficient_scope, detail session). Unacked events
 // are delivered again on the next request without after; an event delivered 50 times moves to the dead
 // letters. A cursor of another subscription, a changed one, or one beyond the last delivered position is
-// cursor_invalid. Concurrent long-polls are limited (limit_exceeded naming long_polls).
+// cursor_invalid. Concurrent long-polls are limited (limit_exceeded naming long_polls). A request whose access ends
+// while it waits, also because its token expires, is answered as a new one would be: with unauthenticated, get a new
+// token and ask again.
 //
 // Corresponds with GET /v1/subscriptions/{subscription}/events (the `ListSubscriptionEvents` operationId).
 func (c *Client) ListSubscriptionEvents(ctx context.Context, subscription SubscriptionPath, params *ListSubscriptionEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -8513,6 +8521,10 @@ func (c *Client) ListSubscriptionEvents(ctx context.Context, subscription Subscr
 // a new stream replaces the old one, which ends with "event: replaced" and can't ack afterwards. A heartbeat
 // comment every 15 s. SSE streams per principal are limited (limit_exceeded naming streams). As for pulls, a
 // token without a work session is refused (insufficient_scope, detail session).
+// The stream ends with "event: error" and a problem once the access it was opened with ends (an expired or revoked
+// token, a sign-out, a disabled user) or the subscription is deleted. After unauthenticated, get a new access token
+// and open the stream again with Last-Event-ID: no event is missed. A refusal of that request is final. After
+// transient, open it again as it was.
 //
 // Corresponds with GET /v1/subscriptions/{subscription}/stream (the `StreamSubscription` operationId).
 func (c *Client) StreamSubscription(ctx context.Context, subscription SubscriptionPath, params *StreamSubscriptionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -21850,7 +21862,9 @@ type ClientWithResponsesInterface interface {
 	// without a work session is refused (insufficient_scope, detail session). Unacked events
 	// are delivered again on the next request without after; an event delivered 50 times moves to the dead
 	// letters. A cursor of another subscription, a changed one, or one beyond the last delivered position is
-	// cursor_invalid. Concurrent long-polls are limited (limit_exceeded naming long_polls).
+	// cursor_invalid. Concurrent long-polls are limited (limit_exceeded naming long_polls). A request whose access ends
+	// while it waits, also because its token expires, is answered as a new one would be: with unauthenticated, get a new
+	// token and ask again.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -21864,6 +21878,10 @@ type ClientWithResponsesInterface interface {
 	// a new stream replaces the old one, which ends with "event: replaced" and can't ack afterwards. A heartbeat
 	// comment every 15 s. SSE streams per principal are limited (limit_exceeded naming streams). As for pulls, a
 	// token without a work session is refused (insufficient_scope, detail session).
+	// The stream ends with "event: error" and a problem once the access it was opened with ends (an expired or revoked
+	// token, a sign-out, a disabled user) or the subscription is deleted. After unauthenticated, get a new access token
+	// and open the stream again with Last-Event-ID: no event is missed. A refusal of that request is final. After
+	// transient, open it again as it was.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -36638,7 +36656,9 @@ func (c *ClientWithResponses) ListDeadLettersWithResponse(ctx context.Context, s
 // without a work session is refused (insufficient_scope, detail session). Unacked events
 // are delivered again on the next request without after; an event delivered 50 times moves to the dead
 // letters. A cursor of another subscription, a changed one, or one beyond the last delivered position is
-// cursor_invalid. Concurrent long-polls are limited (limit_exceeded naming long_polls).
+// cursor_invalid. Concurrent long-polls are limited (limit_exceeded naming long_polls). A request whose access ends
+// while it waits, also because its token expires, is answered as a new one would be: with unauthenticated, get a new
+// token and ask again.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -36658,6 +36678,10 @@ func (c *ClientWithResponses) ListSubscriptionEventsWithResponse(ctx context.Con
 // a new stream replaces the old one, which ends with "event: replaced" and can't ack afterwards. A heartbeat
 // comment every 15 s. SSE streams per principal are limited (limit_exceeded naming streams). As for pulls, a
 // token without a work session is refused (insufficient_scope, detail session).
+// The stream ends with "event: error" and a problem once the access it was opened with ends (an expired or revoked
+// token, a sign-out, a disabled user) or the subscription is deleted. After unauthenticated, get a new access token
+// and open the stream again with Last-Event-ID: no event is missed. A refusal of that request is final. After
+// transient, open it again as it was.
 //
 // Returns a wrapper object for the known response body format(s).
 //

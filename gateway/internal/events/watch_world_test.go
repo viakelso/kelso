@@ -297,7 +297,8 @@ func newWorldWith(t *testing.T, opts store.Options, wrapper func(*store.Store) k
 	w := &world{t: t, ctx: ctx, db: db, st: st, wsp: core.WorkspaceID(res.WorkspaceID), owner: core.UserID(res.OwnerID),
 		clock: testkit.NewClock(time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)), tunnel: &testTunnel{Broker: "brk_test"},
 		audit: &fakes.AuditLog{}, policy: &fakes.PolicyEngine{}, km: km}
-	if w.sink, err = NewQueue(QueueConfig{Store: st, Keys: km, Wrapper: kw, Audit: w.audit, Clock: w.clock}); err != nil {
+	if w.sink, err = NewQueue(QueueConfig{Store: st, Keys: km, Wrapper: kw, Audit: w.audit, Clock: w.clock,
+		Access: func(_ context.Context, p core.Principal) (core.Principal, error) { return p, nil }}); err != nil {
 		t.Fatal(err)
 	}
 	group := ids.New(ids.PrefixBrokerGroup)
