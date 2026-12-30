@@ -41,6 +41,7 @@ const ChallengeTTL = upstream.RequestTTL
 type Approvals interface {
 	PasskeyConfirmer() core.Confirmer
 	PasskeyVerifier() core.EvidenceVerifier
+	EvidenceKey(ctx context.Context, wsp core.WorkspaceID, cred []byte) (core.PasskeyKey, error)
 	DecideUpstream(ctx context.Context, q *store.Queries, p core.Principal, d approvals.UpstreamDecision) ([]core.ApprovalID, error)
 	Decided(ctx context.Context, wsp core.WorkspaceID, list []core.ApprovalID)
 	Get(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (core.Approval, error)
@@ -491,7 +492,7 @@ func (s *Service) Spend(ctx context.Context, q *store.Queries, p core.Principal,
 		return nil, internal("get challenge", err)
 	}
 	m := core.ConfirmMethod(got.Method)
-	if err := s.accepts(ctx, st, core.UserID(p.Root()), m); err != nil {
+	if err := s.accepts(store.Join(ctx, q), st, core.UserID(p.Root()), m); err != nil {
 		return nil, err
 	}
 	switch {
@@ -518,7 +519,7 @@ func (s *Service) Spend(ctx context.Context, q *store.Queries, p core.Principal,
 	if m == core.ConfirmUpstream && purpose == core.ConfirmStepUp && !ch.Floor {
 		// A step-up made before the request counted as a floor action (the setting, or what it changes, moved since):
 		// the request is judged again from the one the challenge stored, and a floor action needs the passkey half.
-		if err := s.floorSince(ctx, q, p, ch); err != nil {
+		if err := s.floorSince(ctx, q, ch); err != nil {
 			return nil, err
 		}
 	}
@@ -549,25 +550,62 @@ func (s *Service) Spend(ctx context.Context, q *store.Queries, p core.Principal,
 	return out, nil
 }
 
+// preparedKey carries, to Spend, what Prepare found of a step-up challenge.
+type preparedKey struct{}
+
+type prepared struct {
+	id    string
+	floor bool // its stored request is a floor action now
+	err   error
+}
+
+// Prepare implements core.Confirmer: an upstream step-up made before its request counted as a floor action (the
+// setting, or what it changes, moved since) is judged again from the request the challenge stored. That may ask the
+// identity side for the person's passkeys, so it can't wait for the caller's transaction; the settings are read again
+// there (floorSince). What it can't find out is refused there too.
+func (s *Service) Prepare(ctx context.Context, p core.Principal, id core.ConfirmChallengeID, purpose core.ConfirmPurpose) context.Context {
+	if purpose != core.ConfirmStepUp || p.Workspace != s.cfg.Workspace || ids.Check(ids.PrefixConfirmChallenge, string(id)) != nil {
+		return ctx
+	}
+	out := prepared{id: string(id)}
+	var ch store.ConfirmChallenge
+	err := s.tx(ctx, func(q *store.Queries) (err error) {
+		ch, err = q.ConfirmGet(ctx, s.wsp(), string(id))
+		return err
+	})
+	switch {
+	case store.IsNotFound(err), err == nil && (ch.Method != string(core.ConfirmUpstream) || ch.Floor || !owns(ch, p)):
+		return ctx // nothing to judge, or Spend refuses it
+	case err != nil:
+		out.err = internal("get challenge", err)
+	default:
+		var req core.StepUpRequest
+		if err := json.Unmarshal(ch.BoundRequest, &req); err != nil {
+			out.floor = true
+		} else {
+			out.floor, out.err = s.floorRequest(ctx, p, req)
+		}
+	}
+	return context.WithValue(ctx, preparedKey{}, out)
+}
+
 // floorSince refuses the spend of an upstream step-up without the passkey half when its stored request is a floor
-// action under the settings now (floor_passkey_required; the caller's transaction rolls the spend back).
-func (s *Service) floorSince(ctx context.Context, q *store.Queries, p core.Principal, ch store.ConfirmChallenge) error {
+// action under the settings now (floor_passkey_required; the caller's transaction rolls the spend back). A challenge
+// Prepare didn't judge counts as one.
+func (s *Service) floorSince(ctx context.Context, q *store.Queries, ch store.ConfirmChallenge) error {
 	st, err := s.settingsIn(ctx, q)
 	if err != nil || !floorOn(st) {
 		return err
 	}
-	var req core.StepUpRequest
-	if err := json.Unmarshal(ch.BoundRequest, &req); err != nil {
-		return kelso.New(problem.FloorPasskeyRequired, "")
+	pre, ok := ctx.Value(preparedKey{}).(prepared)
+	switch {
+	case !ok || pre.id != ch.ID:
+	case pre.err != nil:
+		return pre.err
+	case !pre.floor:
+		return nil
 	}
-	floor, err := s.floorStepUp(ctx, p, st, req)
-	if err != nil {
-		return err
-	}
-	if floor {
-		return kelso.New(problem.FloorPasskeyRequired, "this change needs a passkey as well; confirm it again")
-	}
-	return nil
+	return kelso.New(problem.FloorPasskeyRequired, "this change needs a passkey as well; confirm it again")
 }
 
 // unspent is why Spend found nothing to spend: step_up_denied for p's own step-up that the user denied in the browser

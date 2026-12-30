@@ -772,9 +772,30 @@ type TaintTracker interface {
 const InternalOpPrefix = "kelso."
 
 // InternalOp is an op an approval executes inside the gateway instead of at a broker. Execute runs in the approval
-// execution's transaction; its result reaches the requester once, through the wait result.
+// execution's transaction (but see OwnTxOp); its result reaches the requester once, through the wait result.
 type InternalOp interface {
 	Execute(ctx context.Context, q *store.Queries, a Approval) (result []byte, err error)
+}
+
+// OwnTxOp is an InternalOp that opens its own transactions: Execute gets a nil q and runs with none open. It is for
+// an op that asks the identity side, or runs a service whose refusals are recorded after its transaction rolled back.
+type OwnTxOp interface {
+	InternalOp
+	OwnTransactions()
+}
+
+// ExecuteInternal runs an approved internal op, in a transaction of tx unless the op opens its own (OwnTxOp).
+func ExecuteInternal(ctx context.Context, tx func(context.Context, WorkspaceID, func(*store.Queries) error) error, wsp WorkspaceID,
+	op InternalOp, a Approval) (out []byte, err error) {
+	if own, ok := op.(OwnTxOp); ok {
+		return own.Execute(ctx, nil, a)
+	}
+	err = tx(ctx, wsp, func(q *store.Queries) error {
+		var err error
+		out, err = op.Execute(ctx, q, a)
+		return err
+	})
+	return out, err
 }
 
 // InternalOps maps "kelso.<name>@<major>" to its implementation. A missing op fails the approval closed.

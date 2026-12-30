@@ -180,6 +180,9 @@ type Confirmer interface {
 	// Create makes a challenge for purpose over reference, binding bound, that expires at expires: the caller's
 	// own deadline (an approval statement's exp), so the challenge never outlives what it confirms.
 	Create(ctx context.Context, p Principal, purpose ConfirmPurpose, reference string, bound []byte, expires time.Time) (ConfirmChallenge, error)
+	// Prepare asks what Spend can't ask inside the caller's transaction (the identity side) and returns the context to
+	// call Spend with. Spending a step-up without it is refused where the answer matters.
+	Prepare(ctx context.Context, p Principal, id ConfirmChallengeID, purpose ConfirmPurpose) context.Context
 	// Spend consumes a challenge inside the caller's transaction (used_at IS NULL, unexpired, same purpose and
 	// bound value) and returns its evidence.
 	Spend(ctx context.Context, q *store.Queries, p Principal, id ConfirmChallengeID, purpose ConfirmPurpose, bound []byte) ([]ConfirmEvidence, error)

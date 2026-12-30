@@ -19,6 +19,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/taint"
+	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/pkg/eventref"
 	"viakelso.com/kelso/screen"
 )
@@ -525,5 +526,28 @@ func TestConcurrentRaisesLogOnce(t *testing.T) {
 	}
 	if from != "high" || w.current(p.Session) != core.TaintHigh {
 		t.Fatalf("ended at %s", from)
+	}
+}
+
+// A child session's start is worked out in the transaction that mints it, the parent locked: what the tracker reads for
+// it is read there too, not over a second connection.
+func TestChildSessionReadsTaintInItsTransaction(t *testing.T) {
+	w := newWorld(t, collaboratorsTrusted(), policy.Modes{})
+	owner := core.OwnerKey{Root: w.owner, Client: "app_x"}
+	ref := core.Ref(ids.New(ids.PrefixItem))
+	if err := w.tracker.Record(w.ctx, nil, w.wsp, owner, []core.Ref{ref}, core.TaintHigh); err != nil {
+		t.Fatal(err)
+	}
+	children := tokens.NewChildSessions(tokens.ChildConfig{Taints: w.tracker, Audit: w.audit, Clock: w.clock})
+	parent := w.actor(nil, ids.KindUser).Session
+	if err := w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+		ws, err := children.Mint(w.ctx, q, w.wsp, core.ChildRequest{Parent: parent, Owner: owner,
+			Subject: core.Chain{IDs: []core.PrincipalID{w.owner}}, TaintFrom: []core.Ref{ref}})
+		if err == nil && ws.Taint != core.TaintHigh {
+			t.Errorf("the child starts at %q", ws.Taint)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

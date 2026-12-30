@@ -12,6 +12,8 @@ import (
 
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/keys"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/tlog"
 )
@@ -140,6 +142,39 @@ func TestAdoptPin(t *testing.T) {
 	keys, _ := e.log.PinnedKeys(ctx, e.wsp)
 	if len(keys) != 1 {
 		t.Fatal(keys)
+	}
+}
+
+// A pin resealed in a transaction that rolls back stays readable: the file is no part of the transaction, and the key
+// it is sealed under was committed before.
+func TestResealedPinOutlivesARollback(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	fp, err := audit.NewFilePins(t.TempDir(), e.km)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fp.Save(ctx, e.wsp, audit.Pin{Checkpoint: "note"}); err != nil {
+		t.Fatal(err)
+	}
+	k, err := e.km.Rotate(ctx, e.wsp, keywrap.PurposeData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("boom")
+	if err := e.st.WithWorkspace(ctx, e.wsp, func(q *store.Queries) error {
+		if err := fp.Reseal(store.Join(ctx, q), e.wsp); err != nil {
+			return err
+		}
+		return boom
+	}); !errors.Is(err, boom) {
+		t.Fatal(err)
+	}
+	if now, err := fp.Current(ctx, e.wsp, keys.FormatRef(k.Ref)); err != nil || !now {
+		t.Fatalf("sealed under the new key: %v, %v", now, err)
+	}
+	if got, ok, err := fp.Load(ctx, e.wsp); err != nil || !ok || got.Checkpoint != "note" {
+		t.Fatalf("%+v %v %v", got, ok, err)
 	}
 }
 

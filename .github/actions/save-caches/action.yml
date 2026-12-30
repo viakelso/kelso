@@ -1,0 +1,43 @@
+# Saves the caches ./.github/actions/setup restores, on main only: a pull request's caches would be of no use to
+# others and push main's out of the repository's 10 GB. Jobs call it with `if: ${{ !cancelled() }}`, since what a job
+# with a failed test compiled is as good as any other's.
+name: save-caches
+description: Save a job's caches, on main
+
+inputs:
+  shared:
+    description: >-
+      The caches every job restores and this one saves (go-mod, tools, pnpm, chromium). Name each in one job that
+      fills it completely; a cache is never changed once saved.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: github.ref == 'refs/heads/main' && env.SAVE_GO_BUILD != ''
+      with:
+        path: ~/.cache/go-build
+        key: ${{ env.SAVE_GO_BUILD }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: github.ref == 'refs/heads/main' && contains(inputs.shared, 'go-mod') && env.SAVE_GO_MOD != ''
+      with:
+        path: ~/go/pkg/mod
+        key: ${{ env.SAVE_GO_MOD }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: github.ref == 'refs/heads/main' && contains(inputs.shared, 'tools') && env.SAVE_TOOLS != ''
+      with:
+        path: |
+          .bin/*
+          !.bin/stamps
+        key: ${{ env.SAVE_TOOLS }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: github.ref == 'refs/heads/main' && contains(inputs.shared, 'pnpm') && env.SAVE_PNPM != ''
+      with:
+        path: ${{ env.SAVE_PNPM_STORE }}
+        key: ${{ env.SAVE_PNPM }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: github.ref == 'refs/heads/main' && contains(inputs.shared, 'chromium') && env.SAVE_CHROMIUM != ''
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ env.SAVE_CHROMIUM }}

@@ -72,8 +72,8 @@ type BootstrapParams struct {
 	// creates the account and writes its index row after this transaction (authn.InitInstance). Optional: without it
 	// the owner is a users row with no account, which no web session can act as.
 	OwnerAccount string
-	// Provision runs last, inside the same transaction, e.g. to create the workspace's key records
-	// (gateway/internal/keys). Optional.
+	// Provision runs last, inside the same transaction, e.g. to create the workspace's keys and their records
+	// (gateway/internal/keys): its ctx is joined to it (Join). Optional.
 	Provision func(ctx context.Context, q *Queries, wsp ids.WorkspaceID) error
 }
 
@@ -144,7 +144,7 @@ func (s *Store) Bootstrap(ctx context.Context, p BootstrapParams) (BootstrapResu
 			return fmt.Errorf("store: bootstrap owner binding: %w", err)
 		}
 		if p.Provision != nil {
-			if err := p.Provision(ctx, q, res.WorkspaceID); err != nil {
+			if err := p.Provision(Join(ctx, q), q, res.WorkspaceID); err != nil {
 				return fmt.Errorf("store: bootstrap provision: %w", err)
 			}
 		}

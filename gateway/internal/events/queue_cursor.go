@@ -57,7 +57,7 @@ func (s *Queue) cursorKeysFor(ctx context.Context, q *store.Queries, wsp core.Wo
 		if err != nil || ref.Workspace != keywrap.WorkspaceID(wsp) || ref.Purpose != keywrap.PurposeEventCursor {
 			return queueInternal("event-cursor key", keys.ErrForeignRef)
 		}
-		k, err := s.cfg.Wrapper.MAC(ctx, ref, cursorKeyLabel, data)
+		k, err := s.cfg.Wrapper.MAC(store.Join(ctx, q), ref, cursorKeyLabel, data)
 		if err != nil {
 			return queueInternal("derive cursor key", err)
 		}

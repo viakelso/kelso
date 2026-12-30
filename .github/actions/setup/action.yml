@@ -1,0 +1,101 @@
+# The toolchains and caches of a CI job. It only restores caches; ./.github/actions/save-caches saves them, on main.
+# Not for release workflows: a release build reads nothing an earlier run wrote.
+name: setup
+description: Go, Node, pnpm and the caches main saved
+
+inputs:
+  go-cache:
+    description: >-
+      The Go build cache to restore, one per kind of build (race, lint, ...), since they share few objects. Without a
+      name the job builds no Go, and gets neither modules nor tools.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.work
+        cache: false # its one key for all jobs would keep the first job's objects, and pull requests would save too
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        package_json_file: web/package.json
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24
+        package-manager-cache: false
+    - name: Cache keys
+      id: keys
+      shell: bash
+      env:
+        GO_SUMS: ${{ hashFiles('go.work', '**/go.sum') }}
+        TOOLS: ${{ hashFiles('go.work', 'tools/*/go.mod', 'tools/*/go.sum', 'tools/*/fetch.sh') }}
+        PNPM_LOCKS: ${{ hashFiles('**/pnpm-lock.yaml') }}
+        GO_CACHE: ${{ inputs.go-cache }}
+      run: |
+        playwright=$(jq -er '.devDependencies["@playwright/test"]' web/apps/admin/package.json)
+        {
+          echo "go-build=go-build-$GO_CACHE-$RUNNER_OS-$GO_SUMS-"
+          echo "go-mod=go-mod-$RUNNER_OS-$GO_SUMS"
+          echo "tools=tools-$RUNNER_OS-$TOOLS"
+          echo "pnpm=pnpm-$RUNNER_OS-$PNPM_LOCKS"
+          echo "chromium=chromium-$RUNNER_OS-$playwright"
+          echo "pnpm-store=$(cd web && pnpm store path)"
+        } >>"$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.go-cache != ''
+      with:
+        path: ~/.cache/go-build
+        key: ${{ steps.keys.outputs.go-build }}${{ github.sha }}
+        restore-keys: |
+          ${{ steps.keys.outputs.go-build }}
+          go-build-${{ inputs.go-cache }}-${{ runner.os }}-
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: go-mod
+      if: inputs.go-cache != ''
+      with:
+        path: ~/go/pkg/mod
+        key: ${{ steps.keys.outputs.go-mod }}
+        restore-keys: go-mod-${{ runner.os }}-
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: tools
+      if: inputs.go-cache != ''
+      with:
+        path: |
+          .bin/*
+          !.bin/stamps
+        key: ${{ steps.keys.outputs.tools }}
+    # The key covers what the tools are built from, and make goes by time: a checkout is newer than the cached files.
+    - if: steps.tools.outputs.cache-hit == 'true'
+      shell: bash
+      run: touch .bin/.stamp .bin/shellcheck .bin/gitleaks
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: pnpm
+      with:
+        path: ${{ steps.keys.outputs.pnpm-store }}
+        key: ${{ steps.keys.outputs.pnpm }}
+        restore-keys: pnpm-${{ runner.os }}-
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: chromium
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.keys.outputs.chromium }}
+    # For save-caches: the key of each cache that is worth saving, that is, was not found.
+    - name: Remember what to save
+      shell: bash
+      env:
+        GO_BUILD: ${{ steps.keys.outputs.go-build }}${{ github.sha }}
+        GO_MOD: ${{ steps.go-mod.outputs.cache-hit != 'true' && steps.keys.outputs.go-mod || '' }}
+        TOOLS: ${{ steps.tools.outputs.cache-hit != 'true' && steps.keys.outputs.tools || '' }}
+        PNPM: ${{ steps.pnpm.outputs.cache-hit != 'true' && steps.keys.outputs.pnpm || '' }}
+        PNPM_STORE: ${{ steps.keys.outputs.pnpm-store }}
+        CHROMIUM: ${{ steps.chromium.outputs.cache-hit != 'true' && steps.keys.outputs.chromium || '' }}
+      run: |
+        {
+          echo "SAVE_GO_BUILD=$GO_BUILD"
+          echo "SAVE_GO_MOD=$GO_MOD"
+          echo "SAVE_TOOLS=$TOOLS"
+          echo "SAVE_PNPM=$PNPM"
+          echo "SAVE_PNPM_STORE=$PNPM_STORE"
+          echo "SAVE_CHROMIUM=$CHROMIUM"
+        } >>"$GITHUB_ENV"

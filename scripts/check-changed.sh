@@ -13,6 +13,7 @@
 #   MCP code                 make mcp-conformance (conformance/mcp, gateway/internal/mcpserver, cli/internal/mcpshim)
 #   Markdown                 nothing extra: the prelude's link check (scripts/linkcheck.mjs) runs every time
 #   shell scripts, workflows shellcheck, actionlint
+#   workflows, Go files      ci-guard (a new Go package needs a CI test shard)
 #   files Go code reads      the Go packages whose files name them (a test vector, a schema, a design document, a
 #                            web file: git grep for its last two path elements, the way tests spell such paths)
 #   what a release links     make notices, when Go files, a go.mod, web/ or scripts/notices.sh changed
@@ -69,7 +70,7 @@ for f in "${files[@]}"; do
 	case $f in
 	*.md | scripts/linkcheck.mjs | scripts/linkcheck.test.mjs) continue ;;
 	docs/* | LICENSE | NOTICE | .github/ISSUE_TEMPLATE/*) continue ;;
-	.github/workflows/*) workflows=1; continue ;;
+	.github/workflows/* | .github/actions/* | scripts/ci-guard.* | scripts/test-shards.txt) workflows=1; continue ;;
 	scripts/release/buildtool/*) full+=("$f"); continue ;;
 	scripts/notices.sh) shfiles+=("$f"); notices=1; continue ;;
 	*.sh) shfiles+=("$f"); continue ;;
@@ -227,6 +228,7 @@ if [ "$web" = 1 ] || [ ${#gofiles[@]} -gt 0 ] || [ ${#tidymods[@]} -gt 0 ]; then
 if [ "$notices" = 1 ]; then other_steps+=("notices|make --no-print-directory notices"); fi
 if [ ${#shfiles[@]} -gt 0 ]; then other_steps+=("shellcheck|$BIN/shellcheck -x -P SCRIPTDIR ${shfiles[*]}"); fi
 if [ "$workflows" = 1 ]; then other_steps+=("actionlint|make --no-print-directory actionlint"); fi
+if [ "$workflows" = 1 ] || [ ${#gofiles[@]} -gt 0 ]; then other_steps+=("ci-guard|make --no-print-directory ci-guard"); fi
 
 leak_steps=("check-names|make --no-print-directory check-names" "check-secrets|make --no-print-directory check-secrets")
 

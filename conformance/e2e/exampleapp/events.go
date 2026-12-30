@@ -1,6 +1,7 @@
 package exampleapp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -122,12 +123,21 @@ func (b *App) Consume(ctx context.Context, sub string, mode Mode) error {
 		if errors.As(err, &pe) && pe.Status >= 400 && pe.Status < 500 && pe.Status != http.StatusTooManyRequests {
 			return err
 		}
+		b.retried(sub, mode, err)
 		select {
 		case <-ctx.Done():
 		case <-time.After(RetryPause):
 		}
 	}
 	return ctx.Err()
+}
+
+// retried notes a failure Consume goes on after, for Wait.
+func (b *App) retried(sub string, mode Mode, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.retries++
+	b.lastRetry = fmt.Sprintf("%s of %s at %s: %v", mode, sub, time.Now().UTC().Format(time.TimeOnly), err)
 }
 
 // ErrReplaced is Consume's answer when another stream of the subscription replaced the app's.
@@ -276,7 +286,9 @@ func (b *App) Deliveries(sub, id string) int {
 	return b.deliv[sub+"\x00"+id]
 }
 
-// Wait returns the first event (in order of arrival) that match accepts, waiting until one arrives or ctx ends.
+// Wait returns the first event (in order of arrival) that match accepts, waiting until one arrives or ctx ends. Its
+// error then says what the app did receive, and what Consume retried: a consumer whose every read fails looks, to the
+// test, like an event that never came.
 func (b *App) Wait(ctx context.Context, match func(Event) bool) (Event, error) {
 	for {
 		b.mu.Lock()
@@ -290,7 +302,10 @@ func (b *App) Wait(ctx context.Context, match func(Event) bool) (Event, error) {
 		b.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			return Event{}, ctx.Err()
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			return Event{}, fmt.Errorf("%w (the app has %d other events; its consumers retried %d times, last: %s)",
+				ctx.Err(), len(b.order), b.retries, cmp.Or(b.lastRetry, "never"))
 		case <-ch:
 		}
 	}

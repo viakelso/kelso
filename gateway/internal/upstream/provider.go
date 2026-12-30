@@ -603,7 +603,7 @@ func (s *Service) setEventsSecret(ctx context.Context, q *store.Queries, id core
 	var sl *sealed
 	if secret != "" {
 		var err error
-		if sl, err = s.sealEventsSecret(ctx, id, secret); err != nil {
+		if sl, err = s.sealEventsSecret(store.Join(ctx, q), id, secret); err != nil {
 			return err
 		}
 	}
@@ -738,14 +738,7 @@ func (s *Service) Update(ctx context.Context, id core.IdentityProviderID, in Pro
 	if len(heldOf(why)) > 0 && !o.Host {
 		if newIssuer {
 			// Refused now rather than once approved: through the API, never anyone's last way in.
-			var linked []string
-			if err := s.tx(ctx, func(q *store.Queries) error {
-				linked, err = s.linkedUsers(ctx, q, id)
-				return err
-			}); err != nil {
-				return Provider{}, err
-			}
-			if err := s.refuseStranding(ctx, linked, "the provider's issuer"); err != nil {
+			if _, err := s.refuseStranding(ctx, id, "the provider's issuer"); err != nil {
 				return Provider{}, err
 			}
 		}
@@ -766,6 +759,14 @@ func (s *Service) Update(ctx context.Context, id core.IdentityProviderID, in Pro
 		return Provider{}, err
 	}
 	enc, wdek, kref := secretColumns(sl)
+	// As removing the provider: through the API, never anyone's last way in. The host may (its warning names who needs
+	// an enrol code after).
+	var safe unstranded
+	if newIssuer && !o.Host {
+		if safe, err = s.refuseStranding(ctx, id, "the provider's issuer"); err != nil {
+			return Provider{}, err
+		}
+	}
 	err = s.tx(ctx, func(q *store.Queries) error {
 		locked, err := q.UpstreamProviderLock(ctx, s.wsp(), string(id))
 		if store.IsNotFound(err) {
@@ -782,10 +783,8 @@ func (s *Service) Update(ctx context.Context, id core.IdentityProviderID, in Pro
 			if err != nil {
 				return err
 			}
-			// As removing the provider: through the API, never anyone's last way in. The host may (its warning
-			// names who needs an enrol code after).
 			if !o.Host {
-				if err := s.refuseStranding(ctx, linked, "the provider's issuer"); err != nil {
+				if err := safe.cover(linked); err != nil {
 					return err
 				}
 			}
@@ -866,6 +865,10 @@ func (s *Service) Delete(ctx context.Context, id core.IdentityProviderID, o Chan
 	if m == core.ConfirmUpstream {
 		return kelso.New(problem.Conflict, "confirmations use this provider; change the confirmation method first")
 	}
+	safe, err := s.refuseStranding(ctx, id, "the provider")
+	if err != nil {
+		return err
+	}
 	// Under the provider's row lock: a link inserted meanwhile (its foreign key shares the row) waits, so the
 	// linked users checked here are the ones whose links are removed.
 	err = s.tx(ctx, func(q *store.Queries) error {
@@ -879,7 +882,7 @@ func (s *Service) Delete(ctx context.Context, id core.IdentityProviderID, o Chan
 		if err != nil {
 			return err
 		}
-		if err := s.refuseStranding(ctx, linked, "the provider"); err != nil {
+		if err := safe.cover(linked); err != nil {
 			return err
 		}
 		if err := s.endAdmitted(ctx, q, linked, "upstream_removed"); err != nil {
@@ -927,13 +930,35 @@ func (s *Service) stranded(ctx context.Context, linked []string) ([]string, erro
 	return out, nil
 }
 
-// refuseStranding refuses a change of what that removes the links of linked while they are someone's only way in.
-func (s *Service) refuseStranding(ctx context.Context, linked []string, what string) error {
+// unstranded are users found to have another way in than their links at a provider.
+type unstranded []string
+
+// cover refuses (conflict) when linked, read under the provider's lock, holds a user who wasn't asked about.
+func (u unstranded) cover(linked []string) error {
+	for _, l := range linked {
+		if !slices.Contains(u, l) {
+			return kelso.New(problem.Conflict, "someone linked the provider meanwhile; try again")
+		}
+	}
+	return nil
+}
+
+// refuseStranding refuses a change of what that removes the links at provider id while they are someone's only way in.
+// Passkeys are on the identity side, so it runs before the change's transaction, which passes the users linked by then
+// to cover.
+func (s *Service) refuseStranding(ctx context.Context, id core.IdentityProviderID, what string) (unstranded, error) {
+	var linked []string
+	if err := s.tx(ctx, func(q *store.Queries) (err error) {
+		linked, err = s.linkedUsers(ctx, q, id)
+		return err
+	}); err != nil {
+		return nil, err
+	}
 	left, err := s.stranded(ctx, linked)
 	if err != nil || len(left) == 0 {
-		return err
+		return linked, err
 	}
-	return kelso.New(problem.Conflict, what+" is the only way in for "+strings.Join(left, ", ")+
+	return nil, kelso.New(problem.Conflict, what+" is the only way in for "+strings.Join(left, ", ")+
 		"; they need an account passkey first")
 }
 

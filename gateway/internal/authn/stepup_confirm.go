@@ -55,8 +55,9 @@ func (s *Service) verifyUpstreamStepUp(ctx context.Context, p core.Principal, bi
 	} else if err != nil && !store.IsNotFound(err) {
 		return internal("get challenge", err)
 	}
+	sctx := s.cfg.Confirmer.Prepare(ctx, p, core.ConfirmChallengeID(id), core.ConfirmStepUp)
 	err := s.tx(ctx, func(q *store.Queries) error {
-		ev, err := s.cfg.Confirmer.Spend(ctx, q, p, core.ConfirmChallengeID(id), core.ConfirmStepUp, requestHash[:])
+		ev, err := s.cfg.Confirmer.Spend(sctx, q, p, core.ConfirmChallengeID(id), core.ConfirmStepUp, requestHash[:])
 		if err != nil {
 			return err
 		}

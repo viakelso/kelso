@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/manifest"
 )
 
@@ -57,7 +59,7 @@ const maxDrafts = 32
 func (e *Engine) Decide(ctx context.Context, d core.Descriptor, dc core.DecisionContext) core.Decision {
 	p, err := e.policyFor(ctx, d.Workspace, dc)
 	if err != nil {
-		return unavailable(d)
+		return unavailable(d, err)
 	}
 	return Evaluate(p, d, dc).Decision
 }
@@ -74,9 +76,13 @@ func (e *Engine) Explain(ctx context.Context, d core.Descriptor, dc core.Decisio
 	return x, nil
 }
 
-func unavailable(d core.Descriptor) core.Decision {
+func unavailable(d core.Descriptor, err error) core.Decision {
+	code := DenyPolicy
+	if errors.Is(err, store.ErrBusy) { // nothing decided against the call: it is refused, but worth repeating
+		code = string(problem.Transient)
+	}
 	return core.Decision{
-		Outcome: core.OutcomeDeny, Rules: []string{policyErrorRuleID}, DenyCode: DenyPolicy,
+		Outcome: core.OutcomeDeny, Rules: []string{policyErrorRuleID}, DenyCode: code,
 		Reasons: []string{"the policy could not be loaded; denied"}, Taint: effectiveTaint(d.Session.Taint),
 	}
 }
