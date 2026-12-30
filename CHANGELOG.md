@@ -74,7 +74,8 @@ This will be the first public release. **There is no upgrade path from an instal
   telling a broker that was away or didn't answer until it has confirmed; before, a connection removed while its broker was
   away stayed enabled there. `disabled_at_broker` on a connection says whether the broker has it disabled. To stop a
   credential you suspect at once, disable the connection: that works on a removed one too, by its id, until its broker has
-  confirmed. Connections that an older version removed are stopped at their brokers once.
+  confirmed. Connections that an older version removed are stopped at their brokers once. The database migration for that
+  holds the table of connections: an installation with very many of them stands still for some seconds during the update.
 - A connection that was deleted on its broker's host before it is disabled or removed no longer stays "not yet disabled at
   the broker" for good: the broker says that it has no such connection, the gateway stops asking, and
   `deleted_at_broker` on the connection says so. If the record comes back, as from a restored store, the broker is told
