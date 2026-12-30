@@ -64,7 +64,10 @@ The operator sets a ceiling per managing app:
   tokens, and in how many different workspaces it may destroy something (delete the workspace, remove a user, destroy a
   credential). Over a limit the request is refused with `app_limit_reached`, and the operator is alerted. Suspending is
   never limited, and kelso's own cleaning up doesn't count;
-- whether the app may delete a workspace [without the grace period](#lifecycle) (off by default).
+- whether the app may delete a workspace [without the grace period](#lifecycle) (off by default);
+- **`automation`** and `mint_taint_floor`, as for every app ([23](23-events-and-watches.md#taint-who-read-what)):
+  whether a model reads what the users' own tokens read, and the taint its agents start with. Both must be stated, and
+  the product can't change them. They decide [what a new piece of work starts with](#which-work-session-a-token-has).
 
 kelso has no built-in caps on the number of workspaces or users. Failures of an app that has
 authenticated count for the app and the workspace, never for its address: one server speaks for all its customers.
@@ -185,6 +188,71 @@ from the app's assertion, not from a consent on kelso's page.
 names the user it was made for: kelso's `usr_…` id, the product's `external_id`, and the app that stated it
 (`stated_by`), together as `acting_user`. The API and the log mark this apart from a user who signed in to kelso, so
 nobody reads it as an identity kelso checked. An agent's calls name the user at the root of its chain in the same way.
+
+### Which work session a token has
+
+Taint, the confidentiality mark, pseudonyms, withheld items and approvals belong to a [work
+session](05-identity-and-tokens.md#work-sessions). A product gets a new token with a new assertion every few minutes.
+A clean session with each would wash off what the user's work has read, and an approval would lose its session. One
+session for ever would never lose a taint. So the product names the piece of work:
+
+```
+POST /oauth2/token
+grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer
+assertion=<JWT>
+kelso_work=<key>          optional: 16 to 128 of A-Z a-z 0-9 . _ ~ -
+```
+
+The key is for example the product's id of a conversation. It stands beside the assertion and not in it: the same
+caller signs both, and profile v1 stays as it is. The token answer names the session in `kelso_session`. A product
+that gets none talks to a gateway that doesn't know the key.
+
+1. **The same workspace, app, user and key is the same session,** whichever token asks. Two requests at once make one
+   session. The same key for another user is another session.
+2. **Without a key** all tokens of the user share one session.
+3. **Time doesn't clean.** A session ends after 24 hours without a request and after 7 days in any case, as every
+   other. The next assertion with its key goes on in a new session that starts with the old one's taint and mark. For
+   taint the two are one: what a call that began in the old one still reads counts in the new one. Pseudonyms and
+   withheld items stay behind, and an approval that waited is not carried out. kelso forgets a key only when its
+   session has ended without taint and with the lowest mark. Otherwise it keeps the key, as a hash, until the user is
+   removed.
+4. **What a new key begins** depends on `automation`, which the operator stated:
+
+| | A user's own tokens | A new key |
+|---|---|---|
+| `interactive`: no model reads what they read | their reads raise the user's one reader session, under which nothing writes, and not the session of the key | begins a clean session |
+| `automated` | share one session, whatever the key. Their reads raise it, and it keeps its taint until the user is removed | separates only the agents' sessions |
+
+A model that reads for a user can take what it read from one piece of work to the next, and kelso doesn't see that.
+That is why the key separates nothing for an `automated` product.
+
+**Agents.** A product's model works with an agent's token, derived with `kelso_session=child`. In a managed workspace
+that session belongs to the key too: all agents derived under one key share one, and deriving a token again goes on in
+it. Otherwise the agent's next token would be clean. It starts at the highest of the taint of the user's session, the
+app's `mint_taint_floor` and what `kelso_taint_from` names; each later exchange can raise it and never lowers it. The
+times of point 3 hold for it as well. `kelso_session=new` is refused, and so is a session of another key.
+
+**What the product must do.** kelso can't check these:
+
+- A person or the product's own code begins a piece of work, never a model. A model that could would clean itself.
+- What an agent takes along from another piece of work, such as a memory or a summary, is named in `kelso_taint_from`,
+  or the work goes on under the old key. A product that can't name it has a `mint_taint_floor` of `base` or higher.
+
+**What a wrong key can gain.**
+
+- A hostile product gains nothing. It signs its users' approvals itself, and its direct calls send within the ceiling
+  without a question.
+- A product whose model gets new keys by what it reads loses, where the [protection against
+  steering](30-agent-permissions.md#protection-against-steering) is on, the question before an ordinary write after a
+  detector hit, the refusal of opaque writes, and the note in an approval that the work has read untrusted or private
+  content. It never loses the question before `outward` and `high_risk`: for every derived token that is in the
+  [floor](#policy-within-the-ceiling), with or without taint.
+- The workspace's log records each session that begins or goes on, for whom, with which taint and from which earlier
+  one. Many new ones for one user show there.
+
+A restore brings back the taint of the backup, as everything else of that time.
+
+**Not built.** Tokens for users must not be issued before this is.
 
 ## Refusals
 
