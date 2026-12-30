@@ -22,7 +22,9 @@ import (
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/api/gen/kelso/broker/v1/brokerv1connect"
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/gateway/internal/routes"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 	"viakelso.com/kelso/gateway/internal/system"
 	"viakelso.com/kelso/gateway/internal/webadmin"
@@ -261,15 +263,14 @@ func TestTunnelOnItsOwnListener(t *testing.T) {
 	if _, err := d.Verify(gid, "https://gw.test:8444", spki, time.Now()); err != nil {
 		t.Fatalf("tunnel discovery doesn't verify for the tunnel origin: %v", err)
 	}
-	path, _ := g.hub.Handler()
-	for _, method := range []string{"Connect", "Join"} {
-		route := path + method
+	for _, route := range []string{brokerv1connect.TunnelRegisterProcedure, brokerv1connect.TunnelConnectProcedure,
+		brokerv1connect.TunnelRenewCertificateProcedure} {
 		req := httptest.NewRequest(http.MethodPost, "https://gw.test"+route, nil)
-		if _, pattern := g.handler.(*http.ServeMux).Handler(req); pattern != "/" {
+		if pattern := g.handler.(*routes.Handler).Pattern(req); pattern != "/" {
 			t.Fatalf("the API listener routes %s to %q", route, pattern)
 		}
-		if _, pattern := g.tunnelHandler.(*http.ServeMux).Handler(req); pattern != path {
-			t.Fatalf("the tunnel listener routes %s to %q, want %q", route, pattern, path)
+		if pattern := g.tunnelHandler.(*routes.Handler).Pattern(req); pattern != route {
+			t.Fatalf("the tunnel listener routes %s to %q", route, pattern)
 		}
 	}
 }

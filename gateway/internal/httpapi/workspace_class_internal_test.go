@@ -1,6 +1,40 @@
 package httpapi
 
-import "testing"
+import (
+	"maps"
+	"net/http"
+	"strings"
+	"testing"
+
+	"viakelso.com/kelso/gateway/internal/routes"
+)
+
+// A route the generated code registers, and one written by hand beside it, each stop the start without a class: New
+// gives no server when the set gives no handler.
+func TestUnclassifiedAPIRouteYieldsNoHandler(t *testing.T) {
+	classes, err := routeClasses()
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := routes.New()
+	(&Server{}).register(set, classes)
+	if _, err := set.Handler(); err != nil {
+		t.Fatalf("the API as it is: %v", err)
+	}
+	missing := maps.Clone(classes)
+	delete(missing, "GET /v1/me")
+	set = routes.New()
+	(&Server{}).register(set, missing)
+	if _, err := set.Handler(); err == nil || !strings.Contains(err.Error(), `"GET /v1/me"`) {
+		t.Fatalf("a generated route without a class: %v", err)
+	}
+	set = routes.New()
+	(&Server{}).register(set, classes)
+	set.Handle("POST /v1/new", "", http.NotFoundHandler())
+	if _, err := set.Handler(); err == nil || !strings.Contains(err.Error(), `"POST /v1/new"`) {
+		t.Fatalf("a route written by hand without a class: %v", err)
+	}
+}
 
 // New refuses to start on an operation without a class, and on one that takes a caller but says its workspace comes from
 // a credential: admitWorkspace couldn't tell that it has to check that caller.

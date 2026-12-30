@@ -476,8 +476,10 @@ open to a caller of another one:
 | `any` | the caller's own, or none | let through by the class |
 | `credential` | the one the request's credential belongs to (a code, a token, an invite, a state, a broker's certificate); the route takes no signed-in caller | none to check |
 
-The class of an API operation is its `x-kelso-workspace` in the OpenAPI document; the routes outside it (`/mcp`, the
-tunnel, the static files) are listed where the gateway mounts them. A route without a class stops the start. A route
+A route is registered together with its class, through one function (`gateway/internal/routes`) that every route of the
+gateway goes through; the linter refuses any other mux there. The class of an API operation is its `x-kelso-workspace`
+in the OpenAPI document, each procedure of the tunnel has its own, and any other route (`/mcp`, the static files, one
+written by hand) names it where it is registered. A route or a procedure without a class stops the start. A route
 becomes `any` in the change that makes its handler use the caller's workspace, with a test of the refusals.
 
 Today the classes open nothing: the gateway also refuses every token of another workspace, and looks a credential up in

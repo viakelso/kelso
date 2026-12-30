@@ -21,6 +21,8 @@ linters:
       forbid:
         - pattern: ^panic$
           msg: no panic on request paths (17 Coding rules); return an error
+        - pattern: ^http\.(NewServeMux|ServeMux|DefaultServeMux|Handle|HandleFunc)$
+          msg: a gateway route is added through internal/routes, with its workspace class (29 How a request names its workspace)
       analyze-types: false
     gosec:
       excludes:
@@ -106,6 +108,12 @@ linters:
         text: "G101|G115|G304|G402"
       - path: _test\.go
         linters: [forbidigo, noctx]
+      - path: ^gateway/internal/routes/
+        linters: [forbidigo]
+        text: internal/routes
+      - path: ^(broker|conformance)/ # no route of the gateway's
+        linters: [forbidigo]
+        text: internal/routes
       - path: conformance/fakes/
         linters: [gosec]
         text: "G101|G115|G402" # fixture credentials are canaries; fakes run only on loopback in tests

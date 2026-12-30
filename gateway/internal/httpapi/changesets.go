@@ -445,7 +445,7 @@ func (s *Server) routeOf(method, path string) (string, map[string]string, bool) 
 	if err != nil {
 		return "", nil, false
 	}
-	_, pattern := s.mux.Handler(r)
+	pattern := s.mux.Pattern(r)
 	if pattern == "" {
 		return "", nil, false
 	}

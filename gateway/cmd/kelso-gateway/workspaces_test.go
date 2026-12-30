@@ -35,20 +35,6 @@ import (
 
 const gwOrigin = "https://gw.test"
 
-// A route mounted outside the OpenAPI document without a class stops the start.
-func TestUnclassifiedRouteStopsTheStart(t *testing.T) {
-	m := newClassedMux()
-	m.handle(mcpserver.Path, http.NotFoundHandler())
-	if _, err := m.handler(); err != nil {
-		t.Fatal(err)
-	}
-	m.handle("/new", http.NotFoundHandler())
-	m.handle("/", http.NotFoundHandler())
-	if h, err := m.handler(); err == nil || h != nil || !strings.Contains(err.Error(), `"/new"`) {
-		t.Fatalf("handler %v, err %v", h, err)
-	}
-}
-
 // side is one workspace with a gateway configured for it. Both sides of a test share the database, the keyring and the
 // origin, so each issues real credentials and only the workspace tells them apart.
 type side struct {
