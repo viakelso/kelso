@@ -34,10 +34,10 @@ import (
 // A gateway before file support decodes connection records and settings strictly and refuses the file fields. A gateway
 // with file support announces Welcome.file_protocol (grant.FileProtocol); until the gateway of its session does, a
 // broker sends no change outcome whose object carries file fields and puts none in by a local change (HasFileFields,
-// CodeGatewayUpgradeNeeded). Upgrade order: every gateway instance first, then brokers.
+// CodeGatewayUpgradeNeeded); one that only narrows fields already there goes through. Upgrade order: every gateway instance first, then brokers.
 
-// CodeGatewayUpgradeNeeded refuses a local change that would put file fields into a record or the settings while
-// the broker's gateway doesn't announce the file protocol. It is a local refusal only, never a ChangeOutcome code.
+// CodeGatewayUpgradeNeeded refuses a local change that would put file fields into a record or the settings, or widen
+// one that has them, while the broker's gateway doesn't announce the file protocol. It is a local refusal only, never a ChangeOutcome code.
 const CodeGatewayUpgradeNeeded = "gateway_upgrade_needed"
 
 // HasFileFields reports whether c carries any file field, which a gateway before file support can't decode.

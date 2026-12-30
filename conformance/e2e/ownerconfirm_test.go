@@ -188,6 +188,12 @@ func TestOwnerConfirmedConnections(t *testing.T) {
 		return a.Config["host"] == newHost && a.AccountID == nil
 	})
 
+	step("it is disabled on the broker host while the broker is stopped, in spite of its file limits: the gateway learns of it at the next start")
+	w.stop(h.run)
+	h.cmd("", "connection", "set", chat.ID, "--status", "disabled")
+	h.start()
+	w.waitConnection(b, chat.ID, "the gateway to learn that it is disabled", func(c connection) bool { return c.Status == "disabled" })
+
 	step("the CLI: kelso connections create for a self-hosted host prints the statement and a check code; the owner confirms it on the hand-off page")
 	c := w.newCLI("owner")
 	c.login(b)
