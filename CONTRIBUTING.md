@@ -45,7 +45,8 @@ jobs ([below](#ci)), but the local run is the gate. It fails on any of:
 - the broker dependency allow-list: `scripts/brokerdeps.sh` runs `go list -deps` on the broker's non-test packages
   and fails on a module not in `broker/ALLOWED_DEPS` or on `pkg/evidence`;
 - `go test -race -count=1` over every module's packages, including the database tests;
-- `make test-timing`: the tests that measure the CPU time of screening, in a build without `-race`;
+- `make test-timing`: the tests that need a build without `-race`: the CPU time of screening, and the browser host's memory
+  on a damaged file;
 - `govulncheck ./...` in every module;
 - `make notices`: every dependency built into a release has a licence file (`scripts/notices.sh`);
 - `make check-secrets` and `make check-names`: no secret in the history or the tree, and no private name in the tree
@@ -99,7 +100,7 @@ a change takes seconds to minutes rather than a full gate. `make check-changed P
 | Changed                                | Runs                                                                                     |
 | -------------------------------------- | ---------------------------------------------------------------------------------------- |
 | Go files in a module                   | gofmt; `go vet`, `golangci-lint` and `go test -race` on their packages; `go vet` on every package that imports them; `brokerdeps` for `broker`, `pkg` and `api` |
-| `screen/`                              | also `make test-timing`                                                                  |
+| `screen/`, `browser/`                  | also `make test-timing`                                                                  |
 | a module's `go.mod` / `go.sum`         | `go mod tidy -diff`, the whole module as above, `govulncheck`                            |
 | `web/`                                 | `make web`; also `make e2e-real` for `web/apps/admin`, `make sdk-ts-dev` for `web/packages/sdk-ts` |
 | MCP code                               | `make mcp-conformance`                                                                   |

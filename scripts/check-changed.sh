@@ -7,7 +7,7 @@
 #   Go files of a module     gofmt on them; go vet, golangci-lint and go test -race on their packages; go vet on the
 #                            packages that import them (they must still compile); the kelso_e2e variants where the
 #                            package has them; brokerdeps when broker, pkg or api changed
-#   screen                   also make test-timing
+#   screen, browser          also make test-timing
 #   a module's go.mod/go.sum go mod tidy -diff, and the module's packages as above, and govulncheck
 #   web/                     make web (pnpm check); web/apps/admin also make e2e-real, web/packages/sdk-ts also
 #                            make sdk-ts-dev
@@ -205,7 +205,7 @@ if [ ${#modpkgs[@]} -gt 0 ]; then
 		for p in ${modpkgs[$m]}; do pats+=("./$m${p#.}"); done
 	done
 	go_steps+=("test|go test -race -count=1 -timeout 20m ${pats[*]}")
-	if [ -n "${modpkgs[screen]:-}" ]; then go_steps+=("test-timing|make --no-print-directory test-timing"); fi
+	if [ -n "${modpkgs[screen]:-}${modpkgs[browser]:-}" ]; then go_steps+=("test-timing|make --no-print-directory test-timing"); fi
 	for d in broker/cmd/kelso-broker gateway/cmd/kelso-gateway; do
 		m=${d%%/*}
 		if [ -n "${gopkgs[$d]:-}" ] || [ -n "${gomods[$m]:-}" ]; then

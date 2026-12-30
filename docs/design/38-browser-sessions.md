@@ -292,6 +292,38 @@ The host brings the profile there and answers with the number it has reached.
   and isn't a profile of this host, for example a connection of a broker, is refused.
 - The host has limits of its own that the gateway can't raise: private addresses, sessions at once, memory, file size.
 
+### What the host remembers
+
+On its disk the host has the wanted state of every profile with its number and how it went, every session it has started a
+browser for, and the events that the gateway hasn't confirmed. It is one bbolt file, as the broker's is, with the version
+of its format in it. A new number, its content and the session that starts with it are one transaction, which is on the
+disk before the browser starts. If that fails, nothing starts, and nothing changes any more until the host is started
+again: only then it is certain what the disk has.
+
+- **Only enrolment makes this memory.** A host that finds it missing, or anything in it missing or damaged, doesn't know
+  which sessions have run. It starts nothing, says so, and never begins an empty memory by itself. The way out is a new
+  enrolment with an empty folder. A sum over all records shows the damage, because bbolt has none for them. bbolt also goes
+  back to the state before the last change when the page with the newest header is damaged; the host refuses such a file.
+- **An old copy looks whole, and only the gateway can tell.** So after every start of the host nothing starts and no event is
+  made until the gateway has said, to this process, up to which number it has the host's events. What is there can be read,
+  and everything can be stopped. A host without its gateway starts nothing anyway.
+  - **The gateway has more than this copy has ever made:** it is an old copy. The host writes that down first and then
+    starts nothing more, also after a restart. If the disk refuses that too, the next process asks the gateway again.
+  - **The gateway has fewer,** because it was itself restored from a backup: the host isn't behind. It goes on, still knows
+    every session it has started, sends the events that wait and numbers on from its own last one. What the gateway had
+    confirmed and lost since doesn't come back.
+  - Don't restore the file from a backup. A copy that lacks sessions but no event isn't noticed yet; the gateway could, because
+    the host's numbers are behind its own.
+- **It has limits, and at a limit something new is refused and nothing old is deleted:** 1,000 profiles, 500,000 sessions,
+  which are never forgotten, and 10,000 events; 64 KiB for a wanted state and 2 KiB for an event. What would make another
+  event doesn't happen then, for example a file transfer. A browser that runs can always be stopped.
+- **Which addresses it keeps:** the start address that a person approved is part of the wanted state and is kept whole, with
+  its path and query. Of the page where a file moved only scheme, host and port are kept.
+- **What is deleted can stay in the file.** bbolt frees a page without clearing it, so earlier wanted states and events can be
+  there until the page is used again. Only the rights of the file protect them, as everything else in it.
+- **One process has the memory open,** on a local disk, as with the [journal](#the-journal). The folder and the file belong
+  to its user, are closed to everybody else and are no links; otherwise the host doesn't start.
+
 ### Enrolment
 
 As for a broker ([06](06-broker-protocol-and-grants.md#registration)): an owner or admin makes a join token (one use,
@@ -445,10 +477,11 @@ through it.
     sees whether all of it came.
 
   A first line without a second, for example after a crash, counts as `unknown` and is shown so, never as complete.
-- **A page sees only whole uploads, and one that fails leaves nothing.** That holds for ordinary pages and an honest
-  server. **It doesn't hold for a container that was taken over:** whoever did that reads what is sent as it arrives, can
-  keep it in the profile or send it to an allowed host, and can answer what they like. The size and SHA-256 are the
-  host's own count even then.
+- **A page sees only whole uploads, and one that ends before it is published leaves nothing.** After that a whole file
+  can stay in the folder although the agent isn't told of success: when the server's answer is lost, or when the second
+  line can't be written. All this holds for ordinary pages and an honest server. **It doesn't hold for a container that
+  was taken over:** whoever did that reads what is sent as it arrives, can keep it in the profile or send it to an
+  allowed host, and can answer what they like. The size and SHA-256 are the host's own count even then.
 - **What the page may be handed:** only a file directly in the folder, by its full path. The check looks at the path alone.
   Only somebody who has broken into the container could put a link there, and they can read everything in it already.
 
