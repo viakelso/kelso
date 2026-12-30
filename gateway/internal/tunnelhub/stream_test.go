@@ -10,6 +10,7 @@ import (
 	"io"
 	"math/big"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -505,6 +506,67 @@ func TestTheLastPlaceIsTakenOnce(t *testing.T) {
 					if n := len(s.execs) + s.streams.len(); n != limit-1 || mem.all != before {
 						t.Fatalf("left behind: %d in flight, want %d, and %d bytes, want %d", n, limit-1, mem.all, before)
 					}
+				}
+			})
+		}
+	}
+}
+
+// Calls, uploads and downloads share the broker's places, and one that ends gives its place back, however it ends: a kind
+// that isn't counted goes past the limit, and a place that is kept makes the broker refuse everything after a while.
+func TestEveryKindHoldsOnePlace(t *testing.T) {
+	kinds := map[string]func(ctx context.Context, s *session, id string) error{
+		"call": func(ctx context.Context, s *session, id string) error {
+			_, err := s.execute(ctx, core.ExecRequest{Exec: &brokerv1.ExecRequest{ExecId: id}})
+			return err
+		},
+		"upload": func(ctx context.Context, s *session, id string) error {
+			_, err := s.executeUpload(ctx, core.ExecRequest{Exec: &brokerv1.ExecRequest{ExecId: id,
+				Action: &brokerv1.ExecRequest_Http{Http: &brokerv1.HttpRequest{BodySize: 1}}}}, strings.NewReader("x"))
+			return err
+		},
+		"download": func(ctx context.Context, s *session, id string) error {
+			st, err := s.executeStream(ctx, core.ExecRequest{Exec: &brokerv1.ExecRequest{ExecId: id}})
+			if err == nil {
+				st.Close()
+			}
+			return err
+		},
+	}
+	ends := map[string]func(stop context.CancelFunc, s *session){
+		"cancelled":    func(stop context.CancelFunc, _ *session) { stop() },
+		"disconnected": func(_ context.CancelFunc, s *session) { s.close() },
+	}
+	for holder, hold := range kinds {
+		for how, end := range ends {
+			t.Run(holder+" "+how, func(t *testing.T) {
+				p := newStreamPeer(t, &brokerv1.Hello{MaxInflight: 1})
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				done := make(chan struct{})
+				go func() { defer close(done); _ = hold(ctx, p.s, "held") }()
+				if p.next().GetExec().GetExecId() != "held" { // it has the place, and the broker may act on it
+					t.Fatal("not sent")
+				}
+				for kind, try := range kinds {
+					soon, cancel := context.WithTimeout(ctx, time.Second) // one that gets a place waits for an answer
+					err := try(soon, p.s, "second")
+					cancel()
+					var ke *kelso.Error
+					if !errors.As(err, &ke) || ke.Detail != InflightLimitDetail {
+						t.Errorf("the broker's one place is taken, and the %s ended with %v", kind, err)
+					}
+				}
+				end(stop, p.s)
+				select {
+				case <-done:
+				case <-time.After(10 * time.Second):
+					t.Fatal("it doesn't end")
+				}
+				p.s.mu.Lock()
+				defer p.s.mu.Unlock()
+				if n := len(p.s.execs) + p.s.streams.len(); n != 0 || p.s.full() {
+					t.Errorf("%d places are still taken", n)
 				}
 			})
 		}
