@@ -36,7 +36,7 @@ func Gateway(ctx context.Context, t Target) ([]Failure, error) {
 	}), nil
 }
 
-// ceiling allows what the cases use; outward actions ask.
+// ceiling allows what the cases use; outward actions ask. It is a product's default too.
 func ceiling() *Ceiling {
 	return &Ceiling{Scopes: strings.Fields(allScopes), Connectors: []string{"github"},
 		Permissions: map[string]string{"read": "allow", "write": "allow", "outward": "ask", "high_risk": "ask"}}

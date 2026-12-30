@@ -357,6 +357,9 @@ func (g *Gateway) outcome(c *call) (int, any, *refusal) {
 	if !userID.MatchString(id) || key == "" || len(key) > 128 {
 		return 0, nil, no(problem.InvalidInput, "user and Idempotency-Key are required")
 	}
+	if u := c.w.userByID(id); u != nil {
+		c.e.User = u.ExternalID
+	}
 	r := c.w.request(id, key)
 	if r == nil && !g.has("outcome of another") {
 		for _, x := range c.w.Requests {

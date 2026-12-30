@@ -33,15 +33,65 @@ go run ./cmd/kelso-fake-managed check -dir /tmp/fake -product http://127.0.0.1:3
 | `POST /people/{person}` | makes a person of its own, with their workspace and user at kelso | 2xx when both are ready |
 | `GET /people/{person}` | nothing | `{"kept": true, "connections": ["con_…"]}`: whether it still counts on the workspace, and the connections it has stored |
 | `DELETE /people/{person}` | deletes the person's workspace at kelso, on their order | 2xx |
-| `POST /people/{person}/call` | calls `github.issue.update` on the person's connection, with a stored idempotency key | 2xx only when it ran |
+| `POST /people/{person}/call` | calls `github.issue.update` on the person's connection, with a stored idempotency key | 2xx only when it ran; any other status when it didn't, or when the product doesn't know |
 | `POST /reconcile` | compares what it stored with kelso, as after a restored backup, and repeats its own deletions | 2xx |
 | `GET /sign-in/{person}` | signs the browser in as this person, with its usual cookie | 2xx |
 | `GET /connect` | starts connecting GitHub for who is signed in | a redirect to kelso's page |
+
+Under the app's ceiling, outward and high-risk actions ask. If your product asks the person itself and orders something
+else for its workspaces, change that; what you leave out stays:
+
+```sh
+go run ./cmd/kelso-fake-managed check -dir /tmp/fake -product http://127.0.0.1:3001 \
+  -ceiling '{"permissions": {"outward": "allow"}}'
+```
+
+The cases connect `github` and call `github.issue.update` without an approval, so a ceiling without that connector, the
+scope `ops:write` or `"write": "allow"`, or with fewer than 100 `users` or `destructions` an hour, is refused before the
+first case. No case tests an approval at kelso, under any
+ceiling: one that does will set `ask` itself.
 
 The return address is the product's own, not a test route. The routes should call the code the product really runs: a
 second implementation behind them tests nothing.
 [product-server.test.ts](../../web/packages/sdk-ts/test/examples/product-server.test.ts) has them for the TypeScript
 sample, and `make sdk-ts-dev` runs the suite against it.
+
+`POST /people/{person}/call` is a new write each time. It answers when the product has finished with that write, whatever
+became of it: what the product does later in the background is counted for the next call or not seen at all. A product
+that isn't sure whether a write ran doesn't answer 2xx, so the suite can't tell whether it then says the right thing to
+the person.
+
+You can run the suite again and again against the same product and fake. The people are new each time, and the deletions
+of earlier runs may be repeated. `check` prints the ceiling it used.
+
+A product in Go: `net/http` sends a POST with an `Idempotency-Key` again by itself if a connection it had used before
+ends without an answer. The proof is then used twice and refused, so the product sees `unauthenticated` where the answer
+was lost. A client with `DisableKeepAlives`, or a request without `GetBody`, leaves the repeating to the product.
+
+### What the suite leaves to the product
+
+- **A write that is answered with `unauthenticated`.** The product may send it once more with a new assertion, or never
+  repeat it by itself and ask what became of it, or let a person decide. The suite wants it sent once or twice, never
+  carried out twice, and no further assertions after that. The product may ask for the outcome twice with the user's
+  token, since that is refused too. It doesn't say that the write ran.
+- **A write whose answer was lost.** The product need not know that it ran. It may send it again at once with the same
+  idempotency key, look its outcome up (up to 10 times), or show it as unknown. But it keeps the access and the
+  connection, never sends the write again as a new one, also not later, and carries out the next call.
+- **Its own deletions after a restore.** Each is repeated, once or more often: also that of a user whose workspace was
+  deleted later. That workspace may be taken back within its grace period, and the removed user must not come back with
+  it. Repeat those of the users first, then the workspace's. Nothing else of the suite's people is deleted, whether they
+  have an account connected or not.
+
+### Who else may use the product meanwhile
+
+The suite knows its own people by the workspace and the subject the product used when it connected their account, and
+counts only their requests. Other customers may connect, call and delete at the same time. But:
+
+- **Nobody else may write for the suite's people.** A write for one of them that the suite didn't order is a finding.
+- **Some orders are for everybody at the fake:** the restores stop the app for a moment and take back what others did
+  since the backup, unreadable answers go to any request, and time moves on. Others see errors then.
+- **Two sign-ins at the same moment** can take each other's prepared answer of the fake service. Let nobody else go
+  through its page while the suite runs.
 
 ## From info.json to a product
 
@@ -121,7 +171,9 @@ order '{"do": "suspend", "workspace": "wsp_…"}'
 order '{"do": "advance", "seconds": 660}'
 order '{"do": "answer", "answer": {"operation": "user_token", "code": "check_unavailable"}}'
 order '{"do": "answer", "answer": {"operation": "callOp", "lost": true}}'
+order '{"do": "answer", "answer": {"operation": "callOp", "lost": true, "workspace": "wsp_…", "user": "person-1"}}'
 order '{"do": "answer", "answer": {"operation": "callOp", "raw": {"status": 502, "body": "<h1>Bad gateway</h1>"}}}'
+order '{"do": "sign_in", "sign_in": {"result": "ok", "account": "583231", "label": "octocat"}}'
 order '{"do": "limit", "account": "583231"}'
 order '{"do": "backup"}'
 order '{"do": "rollback"}'
@@ -131,6 +183,7 @@ order '{"do": "log"}'
 - Every refusal of design 37 can be ordered, with the history of now, of before the restore, one never seen or none.
   It takes the place of the live check: a caller, proof or assertion that isn't good, or is used again, still gets its
   ordinary refusal, and the ordered one waits for the next good request.
+- `workspace` and `user` in an answer keep it for that user's requests; those of others leave it. Not with `raw`.
 - `lost`: the request has its effect and the connection ends without an answer.
 - `raw`: any status and body, as from a proxy before the gateway. It isn't part of the contract, and the request doesn't
   reach the gateway: nothing is checked and no signature is spent.
@@ -139,7 +192,11 @@ order '{"do": "log"}'
   working.
 - `advance` moves deadlines, expiry and hourly limits. Signatures and proofs are still checked against the real time,
   so the product's own clock stays right.
-- `log` says which operations came in, for whom and with which result; never a token or a code.
+- `log` says which operations came in, for whom and with which result; never a token or a code. `counts` beside it has
+  the number of requests for each workspace, user (the subject the product names) and operation; the length of `log` is
+  the total. A request that was refused before kelso knew the person, or answered by `raw`, has no user.
+- `sign_in` is for whoever comes to the fake service next, not for a person you name. Two people at once can get each
+  other's account: prepare one answer and let it be used before you prepare the next.
 - Without `sign_in` the fake service shows a page with a button for each way a sign-in can end.
 
 ## Test a gateway
@@ -150,7 +207,7 @@ under test; it needs two registered apps and the gateway for itself.
 ## What the fake leaves out
 
 It knows GitHub only, so no connection has an `account_host`. It has four GitHub operations, one of each risk, and lists them in the catalog without their input schemas. It names one
-kind of watch, but takes no watches: the order `deliver` brings an event. It has no approvals API (order `approve` or
+kind of watch, but takes no watches: the order `event` brings an event. It has no approvals API (order `approve` or
 `deny`), no server-sent events and no derived tokens, and answers those with `501 not_implemented`. It keeps nothing
 after it ends, and checks no rate except the two hourly limits. It says nothing about a gateway's own safety: it is a
 tool for tests and must not hold a real credential.

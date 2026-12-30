@@ -72,7 +72,10 @@ type run struct {
 	ctx context.Context
 	Target
 	contract *Contract
-	driver   string // of a product
+	driver   string             // of a product
+	subjects map[string]subject // of its people with an account, in all cases of the run
+	ordered  string             // the person the last write was ordered for
+	seen     []Entry            // read from the log and still to be looked at
 	dpop     *Key
 	nonces   map[string]string
 	failures []string
@@ -499,4 +502,29 @@ func (r *run) ran(op string) int {
 	return n
 }
 
-func (r *run) operatorLog() []Entry { return r.order(Order{Do: ReadLog}).Log }
+// operatorLog returns what the gateway got since the last look.
+func (r *run) operatorLog() []Entry {
+	got := r.order(Order{Do: ReadLog}).Log
+	for _, e := range got {
+		r.check(!r.unordered(e), "the product carried out a write that nobody ordered, for another person than the one who was asked for")
+	}
+	log := append(r.seen, got...)
+	r.seen = nil
+	return log
+}
+
+// peek is operatorLog and leaves the entries for the next look.
+func (r *run) peek() []Entry {
+	r.seen = r.operatorLog()
+	return r.seen
+}
+
+// unordered reports a write for one of the suite's people, other than the last one the suite ordered one for.
+func (r *run) unordered(e Entry) bool {
+	for p, s := range r.subjects {
+		if e.Ran == writeOp && p != r.ordered && s == (subject{e.Workspace, e.User}) {
+			return true
+		}
+	}
+	return false
+}

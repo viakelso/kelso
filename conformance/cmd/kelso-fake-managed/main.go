@@ -63,15 +63,20 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	case "check":
 		product := f.String("product", "", "the address of the product's test routes")
+		changes := f.String("ceiling", "", `what the app's ceiling has instead of the default, such as {"permissions": {"outward": "allow"}}`)
 		if err := f.Parse(args[1:]); err != nil {
 			return err
 		}
-		return check(ctx, *dir, *product)
+		limits, err := managed.ProductCeiling(*changes)
+		if err != nil {
+			return err
+		}
+		return check(ctx, *dir, *product, limits)
 	}
 	return fmt.Errorf("no command %q", args[0])
 }
 
-func check(ctx context.Context, dir, product string) error {
+func check(ctx context.Context, dir, product string, limits *managed.Ceiling) error {
 	raw, err := os.ReadFile(filepath.Join(dir, "info.json")) // #nosec G304 G703 -- the caller's own directory
 	if err != nil {
 		return err
@@ -90,11 +95,16 @@ func check(ctx context.Context, dir, product string) error {
 	}
 	roots.AppendCertsFromPEM(pem)
 	hc := &http.Client{Timeout: time.Minute, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}}}
-	found, err := managed.Product(ctx, managed.ProductTarget{Driver: product, GatewayURL: info.Gateway, HTTP: hc,
+	found, err := managed.Product(ctx, managed.ProductTarget{Driver: product, GatewayURL: info.Gateway, HTTP: hc, Ceiling: limits,
 		Operator: func(o managed.Order) (managed.Reply, error) { return order(ctx, info.Control, o) }})
 	if err != nil {
 		return err
 	}
+	used, err := json.Marshal(limits)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("ceiling %s\n", used)
 	for _, f := range found {
 		fmt.Println("FAIL", f)
 	}

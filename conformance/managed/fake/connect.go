@@ -246,6 +246,7 @@ func (g *Gateway) viewSession(w *workspace, s *session, withURL bool) map[string
 func code(s *session) string { return canary.New("code-" + s.ID) }
 
 func (g *Gateway) createSession(c *call) (int, any, *refusal) {
+	c.e.User = c.text("user")
 	if _, bad := g.member(c.w, c.text("user")); bad != nil {
 		return 0, nil, bad
 	}
@@ -263,7 +264,7 @@ func (g *Gateway) createSession(c *call) (int, any, *refusal) {
 	}
 	s := &session{ID: "cse_" + managed.Random(26), User: c.text("user"), Connector: c.text("connector"), ReturnURL: c.text("return_url"),
 		State: c.text("state"), Wanted: c.text("connection"), Phase: "created", Deadline: g.now().Add(10 * time.Minute), Link: managed.Random(52)}
-	c.w.Sessions = append(c.w.Sessions, s)
+	c.w.Sessions, c.e.Session = append(c.w.Sessions, s), s.ID
 	return http.StatusCreated, g.viewSession(c.w, s, true), nil
 }
 
