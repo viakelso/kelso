@@ -18,6 +18,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 )
@@ -284,13 +285,7 @@ func TestActorTokenBuysOneExchange(t *testing.T) {
 	actor := func(behind time.Duration) string {
 		return ak.ActorToken(string(a.ID), issuer+"/oauth2/token", e.clock.Now().Add(-behind), 30*time.Second)
 	}
-	rows := func() (n int) {
-		t.Helper()
-		if err := e.db.Admin.QueryRow(e.ctx, `SELECT count(*) FROM agent_actor_jtis`).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
+	rows := func() int { return storetest.ActorTokens(t, e.db) }
 	first := e.svc
 	used, unused := actor(0), actor(0)
 	if err := exchangeAt(first, used, ""); err != nil {
@@ -352,11 +347,7 @@ func TestActorTokenBuysOneExchange(t *testing.T) {
 	if n := rows(); n != 5 {
 		t.Fatalf("%d actor tokens recorded, want 5", n)
 	}
-	if _, err := e.db.Admin.Exec(e.ctx, `UPDATE agent_actor_jtis SET expires_at = clock_timestamp() - v.age
-		FROM (SELECT jti_hash, CASE row_number() OVER (ORDER BY jti_hash) WHEN 1 THEN interval '30 s' ELSE interval '90 s' END AS age
-			FROM agent_actor_jtis) v WHERE v.jti_hash = agent_actor_jtis.jti_hash`); err != nil {
-		t.Fatal(err)
-	}
+	storetest.ExpireActorTokens(t, e.db)
 	if err := exchangeAt(e.svc, actor(0), ""); err != nil {
 		t.Fatal(err)
 	}
