@@ -289,6 +289,34 @@ func TestNothingPassesOnceTheLeaseIsOver(t *testing.T) {
 	}
 }
 
+// The port may still take a connection when the lease is over and nothing has noticed yet. It leads nowhere.
+func TestAConnectionTakenAfterTheEndLeadsNowhere(t *testing.T) {
+	lease, err := deadline.Start(deadline.Now() + time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.End()
+	dialed := make(chan string, 1)
+	ln := listen(t)
+	p := &Proxy{Rules: Rules{{host: "a.test", ports: webPorts}}, Lease: slept{lease}, Dialer: &netguard.Dialer{
+		Resolver: netguard.StaticResolver{"a.test": {public}},
+		Dial: func(_ context.Context, _, address string) (net.Conn, error) {
+			dialed <- address
+			return nil, errors.New("no")
+		},
+	}}
+	go func() { _ = p.Serve(ln) }()
+	_, code := (&world{addr: ln.Addr().String()}).ask(t, 1, "a.test", 443)
+	select {
+	case to := <-dialed:
+		t.Errorf("connected to %s after the end", to)
+	default:
+	}
+	if code == granted {
+		t.Error("granted after the end")
+	}
+}
+
 // When the lease ends, everything ends: a connection in use, one whose reader is stuck with data on the way, one that
 // is still being made, one that hasn't said what it wants, and the port itself.
 func TestTheEndCutsEverything(t *testing.T) {
@@ -359,6 +387,41 @@ func TestTheEndCutsEverything(t *testing.T) {
 				t.Error("the port is still open")
 			}
 		})
+	}
+}
+
+// slowClose is a listener whose port stays open for a moment after Accept has failed, as the system's can.
+type slowClose struct {
+	net.Listener
+	closed chan struct{}
+}
+
+func (l slowClose) Close() error {
+	err := l.Listener.Close()
+	time.Sleep(50 * time.Millisecond)
+	close(l.closed)
+	return err
+}
+
+// Whoever sees that the proxy has ended finds its port closed.
+func TestThePortIsClosedWhenServeReturns(t *testing.T) {
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := deadline.Start(deadline.Now() + time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln := slowClose{inner, make(chan struct{})}
+	time.AfterFunc(10*time.Millisecond, lease.End)
+	if err := (&Proxy{Lease: lease}).Serve(ln); err != nil {
+		t.Error(err)
+	}
+	select {
+	case <-ln.closed:
+	default:
+		t.Error("the proxy has ended, and its port is still being closed")
 	}
 }
 
