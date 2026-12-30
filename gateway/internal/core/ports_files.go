@@ -141,7 +141,7 @@ type FileTrailer struct {
 // FileDelivery is one transfer to deliver.
 type FileDelivery struct {
 	Workspace WorkspaceID
-	Session   SessionID // the requester's session: the taint is committed to it before the first byte
+	Session   SessionID // the requester's: before the first byte the taint is committed as for a read under it (RaiseRead)
 	Taint     Taint     // the taint the content carries (TaintTracker.Classify of its screening, or the binary floor)
 	Name      string    // the sanitised file name for Content-Disposition
 	Type      string    // the safe type (FileSniffer)

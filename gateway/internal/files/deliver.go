@@ -317,11 +317,11 @@ func (dl *Deliverer) withhold(pl *plan, d core.FileDelivery, reason string) erro
 	return nil
 }
 
-// commit raises the session to the delivery's taint, then records the item reference and the withheld values in
-// one transaction (step 3).
+// commit raises the session that the requester's reads raise to the delivery's taint, then records the item reference
+// and the withheld values in one transaction (step 3).
 func (dl *Deliverer) commit(ctx context.Context, d core.FileDelivery, pl *plan) error {
 	if d.Session != "" {
-		if err := dl.cfg.Taints.RaiseTo(ctx, d.Workspace, d.Session, pl.taint); err != nil {
+		if err := dl.cfg.Taints.RaiseRead(ctx, d.Principal, d.Session, pl.taint); err != nil {
 			return kelso.Wrap(problem.Internal, err, "taint")
 		}
 	}

@@ -170,7 +170,8 @@ func (t *taints) Current(context.Context, core.WorkspaceID, core.SessionID) (cor
 	return t.cur, nil
 }
 
-func (t *taints) RaiseTo(_ context.Context, _ core.WorkspaceID, _ core.SessionID, v core.Taint) error {
+// RaiseTo is missing on purpose: a fetch is a read, and which session it raises isn't the fetch's to say.
+func (t *taints) RaiseRead(_ context.Context, _ core.Principal, _ core.SessionID, v core.Taint) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if rank(v) > rank(t.cur) {

@@ -754,6 +754,9 @@ type TaintTracker interface {
 	Classify(ctx context.Context, wsp WorkspaceID, sc *screen.Screening) (Taint, error)
 	// RaiseTo raises a session's taint to at least t (deliveries, child sessions); never lowers it.
 	RaiseTo(ctx context.Context, wsp WorkspaceID, session SessionID, t Taint) error
+	// RaiseRead raises the session that p's own reads raise, as Observe does, to at least t: for content that isn't a
+	// call's result, such as a file's.
+	RaiseRead(ctx context.Context, p Principal, session SessionID, t Taint) error
 	// Current is a session's taint now.
 	Current(ctx context.Context, wsp WorkspaceID, session SessionID) (Taint, error)
 	// ReaderSession returns (creating it on first use) the reader session of a token family.

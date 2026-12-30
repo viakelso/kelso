@@ -485,6 +485,39 @@ func TestInteractiveAppWithoutFamilyFailsClosed(t *testing.T) {
 	}
 }
 
+// TestRaiseReadFollowsReads: content that isn't a call's result, such as a file, taints the session that a read of the
+// same principal does.
+func TestRaiseReadFollowsReads(t *testing.T) {
+	w := newWorld(t, collaboratorsTrusted(), policy.Modes{})
+	interactive, automated := w.register(core.AutomationInteractive), w.register(core.AutomationAutomated)
+	noFamily := w.actor(interactive, ids.KindUser)
+	noFamily.Family = ""
+	for name, tc := range map[string]struct {
+		p      core.Principal
+		reader bool
+	}{
+		"interactive app":                  {w.actor(interactive, ids.KindUser), true},
+		"interactive app without a family": {noFamily, false},
+		"automated app":                    {w.actor(automated, ids.KindUser), false},
+		"agent of an interactive app":      {w.actor(interactive, ids.KindAgent), false},
+	} {
+		if err := w.tracker.RaiseRead(w.ctx, tc.p, tc.p.Session, core.TaintBase); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		want := core.TaintBase
+		if tc.reader {
+			want = core.TaintNone
+			reader, err := w.tracker.ReaderSession(w.ctx, w.wsp, tc.p.Family)
+			if err != nil || w.current(reader) != core.TaintBase {
+				t.Errorf("%s: reader session %s, %v", name, w.current(reader), err)
+			}
+		}
+		if got := w.current(tc.p.Session); got != want {
+			t.Errorf("%s: own session %s, want %s", name, got, want)
+		}
+	}
+}
+
 func hasReason(sc *screen.Screening, reason string) bool {
 	if sc == nil {
 		return false
