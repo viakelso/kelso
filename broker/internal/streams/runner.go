@@ -254,6 +254,11 @@ func (r *runner) setSources(recs []brokerlocal.SourceRecord) {
 func (r *runner) liveOf(id string) liveSource {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.liveLocked(id)
+}
+
+// liveLocked is liveOf for a caller that holds r.mu.
+func (r *runner) liveLocked(id string) liveSource {
 	if l, ok := r.live[id]; ok {
 		return l
 	}
@@ -716,13 +721,16 @@ type delivery struct {
 	t0     time.Time
 }
 
-// enqueue queues a batch for a source without blocking; a full queue marks a gap instead.
+// enqueue queues a batch for a source without blocking; a full queue marks a gap instead. Callers run at once (the
+// socket's reader, another connection's, setSources), so the queue is looked up and made under one lock: a second one,
+// with its own drain, would send the source's batches out of order.
 func (r *runner) enqueue(s source, d delivery) {
-	l := r.liveOf(s.rec.ID)
+	r.mu.Lock()
+	l := r.liveLocked(s.rec.ID)
 	if l.ctx.Err() != nil {
+		r.mu.Unlock()
 		return // the source left: the message is no one's
 	}
-	r.mu.Lock()
 	if l.queue == nil {
 		l.queue = make(chan delivery, QueueLen)
 		r.live[s.rec.ID] = l
