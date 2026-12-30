@@ -391,8 +391,25 @@ func (s *Service) Get(ctx context.Context, p core.Principal, id string) (out Ses
 	return out, err
 }
 
-// Close ends a session.
+// Close ends a session. The approval of one that waits for it is taken back first: the same request would join it, and
+// whoever approved would open nothing.
 func (s *Service) Close(ctx context.Context, p core.Principal, id string) error {
+	var approval core.ApprovalID
+	if err := s.of(ctx, p, id, func(_ *profile, b *store.BrowserSession) error {
+		if b.State == stateAsked {
+			approval = core.ApprovalID(deref(b.ApprovalID))
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if approval != "" {
+		// It may have been decided since. Then the session is open now, or its approval has ended already.
+		if _, err := s.cfg.Approvals.Withdraw(ctx, s.cfg.Workspace, approval, string(p.ID), "the browser session was closed"); err != nil &&
+			kelso.CodeOf(err) != problem.ApprovalClosed {
+			return asKelso(err)
+		}
+	}
 	return s.of(ctx, p, id, func(p *profile, b *store.BrowserSession) error { return p.end(b, "closed") })
 }
 

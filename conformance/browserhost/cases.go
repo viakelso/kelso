@@ -3,8 +3,10 @@ package browserhost
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
@@ -51,6 +53,7 @@ var cases = []struct {
 	{name: "the host confirms what isn't so", run: forgedAnswers},
 	{name: "events are stored once", run: eventsStoredOnce},
 	{name: "a refused event isn't confirmed", run: refusedEventNotConfirmed},
+	{name: "events of what the gateway doesn't know", run: eventsOfTheUnknown},
 	{name: "a restored gateway has lost events", run: restoredWithoutEvents},
 	{name: "a restored gateway has lost a session with an event", run: restoredWithoutTheSession},
 	{name: "a viewer ends alone", run: viewerEndsAlone, viewers: true},
@@ -671,11 +674,14 @@ func stored(f *v1.GatewayFrame) bool { return f.GetEventsStored() != nil }
 func refusedEventNotConfirmed(w *world) {
 	w.host.MoveFile(w.p)
 	w.until("the first is stored", func() bool { return len(w.gw.Stored()) == 1 })
-	w.link.toGateway.forge(w, &v1.HostFrame{Frame: &v1.HostFrame_Events{Events: &v1.Events{Events: []*v1.Event{
-		{Sequence: 2, ProfileId: "none", Event: &v1.Event_FileMoved{FileMoved: &v1.FileMoved{}}},
-		{Sequence: 3, ProfileId: w.p, Event: &v1.Event_FileMoved{FileMoved: &v1.FileMoved{}}},
-	}}}})
-	w.until("both are answered", func() bool { return len(w.link.toHost.all(w, stored)) >= 2 })
+	others := w.open(w.q)
+	for i, refused := range []*v1.Event{{ProfileId: "none"}, {ProfileId: w.p, SessionId: others}} {
+		refused.Sequence, refused.Event = 2, &v1.Event_FileMoved{FileMoved: &v1.FileMoved{}}
+		w.link.toGateway.forge(w, &v1.HostFrame{Frame: &v1.HostFrame_Events{Events: &v1.Events{Events: []*v1.Event{
+			refused, {Sequence: 3, ProfileId: w.p, Event: &v1.Event_FileMoved{FileMoved: &v1.FileMoved{}}},
+		}}}})
+		w.until("it is answered", func() bool { return len(w.link.toHost.all(w, stored)) >= i+2 })
+	}
 	for _, f := range w.link.toHost.all(w, stored) {
 		if n := f.GetEventsStored().GetSequence(); n > 1 {
 			w.Errorf("confirmed up to %d", n)
@@ -685,6 +691,20 @@ func refusedEventNotConfirmed(w *world) {
 	if got := w.gw.Stored(); !slices.Equal(got, []uint64{1, 2}) {
 		w.Errorf("stored %v", got)
 	}
+}
+
+// A gateway restored from a backup has lost profiles too, and a newer host has events of a kind that this gateway doesn't
+// know. The host would repeat a refused one for ever, with every later one behind it.
+func eventsOfTheUnknown(w *world) {
+	newer := &v1.Event{Sequence: 2, ProfileId: w.p}
+	newer.ProtoReflect().SetUnknown(protowire.AppendBytes(protowire.AppendTag(nil, 99, protowire.BytesType), nil))
+	w.link.toGateway.forge(w, &v1.HostFrame{Frame: &v1.HostFrame_Events{Events: &v1.Events{Events: []*v1.Event{
+		{Sequence: 1, ProfileId: "con_" + strings.Repeat("a", 26), Event: &v1.Event_FileMoved{FileMoved: &v1.FileMoved{}}}, newer,
+	}}}})
+	w.until("both are stored", func() bool { return slices.Equal(w.gw.Stored(), []uint64{1, 2}) })
+	w.until("both are confirmed", func() bool {
+		return slices.ContainsFunc(w.link.toHost.all(w, stored), func(f *v1.GatewayFrame) bool { return f.GetEventsStored().GetSequence() == 2 })
+	})
 }
 
 // The host has deleted what was confirmed, so a gateway restored from a backup never gets it again. It still has to take

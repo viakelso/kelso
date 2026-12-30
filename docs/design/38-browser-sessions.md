@@ -287,7 +287,9 @@ The host brings the profile there and answers with the number it has reached.
   noted in the entry: a gateway restored from a backup has confirmed events that it no longer has. It has lost the sessions
   opened since the backup too. The host repeats an event until it is confirmed, with every later one behind it, so an
   event about a session or profile that doesn't exist, or of a kind only a newer host knows, is stored with a note and
-  changes nothing else.
+  changes nothing else. The note has every reason, and the number of an unknown kind. Nobody knows any more whether a lost
+  profile was personal, so its entry has only the ids, the kind, the time and the number of the event. An id that exists
+  and isn't a profile of this host, for example a connection of a broker, is refused.
 - The host has limits of its own that the gateway can't raise: private addresses, sessions at once, memory, file size.
 
 ### Enrolment

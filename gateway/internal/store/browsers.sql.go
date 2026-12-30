@@ -11,6 +11,31 @@ import (
 	"time"
 )
 
+const browserConnectionHost = `-- name: BrowserConnectionHost :many
+SELECT browser_host_id FROM connections WHERE workspace_id = $1 AND id = $2
+`
+
+// The browser host of any connection, null for one of a broker.
+func (q *Queries) BrowserConnectionHost(ctx context.Context, workspaceID string, iD string) ([]*string, error) {
+	rows, err := q.db.Query(ctx, browserConnectionHost, workspaceID, iD)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*string{}
+	for rows.Next() {
+		var browser_host_id *string
+		if err := rows.Scan(&browser_host_id); err != nil {
+			return nil, err
+		}
+		items = append(items, browser_host_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const browserHostConnected = `-- name: BrowserHostConnected :one
 UPDATE browser_hosts SET connection = connection + 1 WHERE workspace_id = $1 AND id = $2 RETURNING connection
 `

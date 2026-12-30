@@ -6,7 +6,10 @@ import (
 	"errors"
 	"math"
 	"net/url"
+	"slices"
 	"time"
+
+	"google.golang.org/protobuf/encoding/protowire"
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -273,22 +276,25 @@ func (s *Service) events(ctx context.Context, f from, list []*v1.Event) (last ui
 	return last, err
 }
 
-// knows looks up what an event is about. It refuses another host's profile, another profile's session, and an id that isn't
-// kelso's, which could carry anything into the log. One that doesn't exist is unknown, not refused: a gateway restored
+// unknownProfile is the note for a profile that the gateway has lost.
+const unknownProfile = "profile"
+
+// knows looks up what an event is about. It refuses a connection that isn't this host's, another profile's session, and an
+// id that isn't kelso's, which could carry anything into the log. One that doesn't exist is unknown, not refused: a gateway restored
 // from a backup has lost what came after it, and the host would repeat the event for ever, with every later one behind it.
-func (s *Service) knows(ctx context.Context, q *store.Queries, host string, e *v1.Event) (unknown string, ok bool, err error) {
+func (s *Service) knows(ctx context.Context, q *store.Queries, host string, e *v1.Event) (unknown []string, ok bool, err error) {
 	con, id := e.GetProfileId(), e.GetSessionId()
 	if ids.Check(ids.PrefixConnection, con) != nil || id != "" && ids.Check(ids.PrefixBrowserSession, id) != nil {
-		return "", false, nil
+		return nil, false, nil
 	}
-	cons, err := q.BrowserProfileConnection(ctx, string(s.cfg.Workspace), con)
+	hosts, err := q.BrowserConnectionHost(ctx, string(s.cfg.Workspace), con)
 	switch {
 	case err != nil:
-		return "", false, err
-	case len(cons) == 0:
-		unknown = "profile"
-	case deref(cons[0].Connection.BrowserHostID) != host:
-		return "", false, nil
+		return nil, false, err
+	case len(hosts) == 0:
+		unknown = []string{unknownProfile}
+	case deref(hosts[0]) != host:
+		return nil, false, nil
 	}
 	if id == "" {
 		return unknown, true, nil
@@ -296,11 +302,11 @@ func (s *Service) knows(ctx context.Context, q *store.Queries, host string, e *v
 	rows, err := q.BrowserSessionGet(ctx, string(s.cfg.Workspace), id)
 	switch {
 	case err != nil:
-		return "", false, err
+		return nil, false, err
 	case len(rows) > 0 && rows[0].ConnectionID != con:
-		return "", false, nil
-	case len(rows) == 0 && unknown == "":
-		unknown = "session"
+		return nil, false, nil
+	case len(rows) == 0 && len(unknown) == 0:
+		unknown = []string{"session"}
 	}
 	return unknown, true, nil
 }
@@ -321,11 +327,14 @@ func (s *Service) event(ctx context.Context, q *store.Queries, host string, e *v
 	if missed > 0 {
 		f["missed"] = missed // confirmed before this gateway was restored from a backup
 	}
+	// Nobody knows whose a lost profile was, so its entry is shown to everybody who may read the log. It has nothing that
+	// another member's personal profile would hide.
+	lost := slices.Contains(unknown, unknownProfile)
 	var name string
 	switch x := e.GetEvent().(type) {
 	case *v1.Event_AgentConnected:
 		name = EventAgentConnected
-		if unknown != "" {
+		if len(unknown) > 0 {
 			break
 		}
 		if err := s.changeIn(ctx, q, e.GetProfileId(), func(p *profile) error {
@@ -344,6 +353,9 @@ func (s *Service) event(ctx context.Context, q *store.Queries, host string, e *v
 		name = EventAgentDisconnected
 	case *v1.Event_FileMoved:
 		name = EventFileMoved
+		if lost {
+			break
+		}
 		m := x.FileMoved
 		f["upload"], f["size"], f["broken_off"] = m.GetDirection() == v1.FileMoved_DIRECTION_UPLOAD, m.GetSize(), m.GetBrokenOff()
 		if len(m.GetSha256()) == 32 {
@@ -355,12 +367,26 @@ func (s *Service) event(ctx context.Context, q *store.Queries, host string, e *v
 	case *v1.Event_ViewerGone:
 		name = EventViewerGone
 	default: // a newer host's
-		name, unknown = EventUnknown, "event"
+		name, unknown = EventUnknown, append(unknown, "event")
+		f["unknown_fields"] = fieldsOf(e.ProtoReflect().GetUnknown())
 	}
-	if unknown != "" {
+	if len(unknown) > 0 {
 		f["unknown"] = unknown
 	}
 	return true, s.audit(ctx, q, core.AuditConfig, name, f)
+}
+
+// fieldsOf returns the numbers of the first few fields that this gateway doesn't know. The kind of an event is one of them:
+// the host deletes the event once it is confirmed, so nothing else would say later what it was.
+func fieldsOf(b []byte) (out []int32) {
+	for len(b) > 0 && len(out) < 8 {
+		num, _, n := protowire.ConsumeField(b)
+		if n < 0 {
+			break
+		}
+		out, b = append(out, int32(num)), b[n:]
+	}
+	return out
 }
 
 // originOf is the scheme, host and port of an address, "" for anything else. A host that sends more must not get a path

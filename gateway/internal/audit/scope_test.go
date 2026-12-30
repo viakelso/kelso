@@ -44,6 +44,22 @@ func TestAuditViewFailsWithoutTheOwner(t *testing.T) {
 	}
 }
 
+// Without the note, an entry about something that the gateway doesn't know would look like one about something it knows.
+func TestAuditViewKeepsTheNoteOfTheUnknown(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	e.append(t, core.AuditEntry{Workspace: e.wsp, Kind: core.AuditConfig, Event: "browser.file_moved", Time: e.clock.Now(),
+		Fields: map[string]any{"connection": "con_alice", "unknown": []string{"session"}, "size": 3}})
+	e.settle(t)
+	pg, err := audit.Scoped(e.log, &fakes.Membership{Owners: map[core.ConnectionID]core.UserID{"con_alice": "usr_alice"}}).List(ctx, e.wsp, core.AuditQuery{})
+	if err != nil || len(pg.Items) != 1 {
+		t.Fatalf("%+v, %v", pg, err)
+	}
+	if b := pg.Items[0].Entry; !bytes.Contains(b, []byte(`"unknown":["session"]`)) || bytes.Contains(b, []byte("size")) {
+		t.Errorf("shown: %s", b)
+	}
+}
+
 // The evidence of a decision about a personal connection is its owner's: anyone else, whatever their roles, gets the
 // decision's metadata and its place in the log.
 func TestApprovalEvidenceOfAPersonalConnection(t *testing.T) {

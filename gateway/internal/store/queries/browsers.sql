@@ -22,6 +22,10 @@ SELECT sqlc.embed(c), h.status AS host_status, h.connection AS host_connection F
 JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
 WHERE c.workspace_id = @workspace_id AND (c.id = @ref OR c.label = @ref);
 
+-- name: BrowserConnectionHost :many
+-- The browser host of any connection, null for one of a broker.
+SELECT browser_host_id FROM connections WHERE workspace_id = @workspace_id AND id = @id;
+
 -- name: BrowserProfilesOfHost :many
 SELECT p.connection_id FROM browser_profiles p
 JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id

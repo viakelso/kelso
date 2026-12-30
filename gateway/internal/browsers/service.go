@@ -74,6 +74,7 @@ type Config struct {
 	}
 	Approvals interface {
 		Hold(ctx context.Context, h core.HoldRequest) (core.Approval, error)
+		Withdraw(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, by, reason string) (core.Approval, error)
 	}
 	Taints interface {
 		Current(ctx context.Context, wsp core.WorkspaceID, session core.SessionID) (core.Taint, error)

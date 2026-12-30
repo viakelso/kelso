@@ -33,6 +33,9 @@ func TestWrongFakes(t *testing.T) {
 		{confirmsRefused, "a refused event isn't confirmed"},
 		{refusesGap, "a restored gateway has lost events"},
 		{refusesLostSession, "a restored gateway has lost a session with an event"},
+		{refusesLostProfile, "events of what the gateway doesn't know"},
+		{refusesUnknownKind, "events of what the gateway doesn't know"},
+		{takesOthersSession, "a refused event isn't confirmed"},
 	} {
 		t.Run(c.rule+", "+c.inCase, func(t *testing.T) {
 			t.Parallel()

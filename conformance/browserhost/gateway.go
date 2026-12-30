@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -219,7 +220,11 @@ func (g *FakeGateway) store(list []*v1.Event) (last uint64) {
 			return last
 		case g.wrong == refusesLostSession && e.GetSessionId() != "" && g.sessions[e.GetSessionId()] == nil:
 			return last
-		case g.profiles[e.GetProfileId()] == nil:
+		case g.wrong == refusesUnknownKind && e.GetEvent() == nil:
+			return last
+		case g.wrong == refusesLostProfile && g.profiles[e.GetProfileId()] == nil:
+			return last
+		case !g.takes(e):
 			if g.wrong != confirmsRefused {
 				return last
 			}
@@ -230,6 +235,16 @@ func (g *FakeGateway) store(list []*v1.Event) (last uint64) {
 		}
 	}
 	return last
+}
+
+// takes reports whether an event is stored: also one of a profile or session that the gateway has lost, if the id could be
+// kelso's.
+func (g *FakeGateway) takes(e *v1.Event) bool {
+	if g.profiles[e.GetProfileId()] == nil && !strings.HasPrefix(e.GetProfileId(), "con_") {
+		return false
+	}
+	s := g.sessions[e.GetSessionId()]
+	return s == nil || s.profile == e.GetProfileId() || g.wrong == takesOthersSession
 }
 
 // renew returns nil when the lease goes on, after storing its end.

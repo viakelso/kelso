@@ -108,6 +108,9 @@ const (
 	confirmsRefused      = "gateway confirms an event it refused"
 	refusesGap           = "gateway refuses events after a gap"
 	refusesLostSession   = "gateway refuses an event of a session it has lost"
+	refusesLostProfile   = "gateway refuses an event of a profile it has lost"
+	refusesUnknownKind   = "gateway refuses an event of a kind it doesn't know"
+	takesOthersSession   = "gateway takes an event of another profile's session"
 )
 
 // Run plays every case. Replace one side of Fakes by the real one.
