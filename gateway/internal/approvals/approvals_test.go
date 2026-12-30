@@ -814,6 +814,71 @@ func TestWaitAnswersWhatIsVisibleByThen(t *testing.T) {
 	}
 }
 
+// The last thing before an answer is a check: an access that ends while the approval is read, however often it was read,
+// answers with the refusal. A caller whose access changes with every check gets no answer at all.
+func TestWaitChecksAfterItsLastRead(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		endsAt int32 // the read during which the access ends; 0: never
+		want   problem.Code
+	}{
+		"first read": {1, problem.Unauthenticated}, "second read": {2, problem.Unauthenticated},
+		"third read": {3, problem.Unauthenticated}, "never the same": {0, problem.Transient},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			a := w.hold(w.comment("waited"))
+			if _, err := w.deny(w.owner, a.ID, ""); err != nil {
+				t.Fatal(err)
+			}
+			var reads, checks atomic.Int32
+			w.svc = w.service(approvals.Config{ReadTimeout: 500 * time.Millisecond,
+				Previews: slowPreviews(func() {
+					reads.Add(1)
+					time.Sleep(20 * time.Millisecond) // longer than a check is good for
+				}),
+				Access: &fakes.AccessWatcher{Current: func(_ context.Context, p core.Principal) (core.Principal, error) {
+					if c.endsAt > 0 && reads.Load() >= c.endsAt {
+						return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+					}
+					p.Constraints.Ops = []string{fmt.Sprintf("github.issue.*@%d", checks.Add(1)), "*"}
+					return p, nil
+				}}})
+			got, _, err := w.svc.Wait(w.ctx, w.owner, a.ID, 0)
+			wantCode(t, err, c.want)
+			if got.ID != "" || got.Status != "" {
+				t.Fatalf("a refusal with the approval: %+v", got)
+			}
+		})
+	}
+}
+
+// What a check changes anyway, such as the time left, is no other access: one check is enough.
+func TestWaitSettlesWhileTimePasses(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	a := w.hold(w.comment("waited"))
+	var checks atomic.Int32
+	w.svc = w.service(approvals.Config{Access: &fakes.AccessWatcher{
+		Current: func(_ context.Context, p core.Principal) (core.Principal, error) {
+			n := time.Duration(checks.Add(1))
+			p.Constraints.TTL, p.WebSessionIdleExpiresAt = time.Hour-n, time.Now().Add(n)
+			return p, nil
+		}}})
+	if got, _, err := w.svc.Wait(w.ctx, w.owner, a.ID, 0); err != nil || got.ID != a.ID || checks.Load() != 1 {
+		t.Fatalf("%d checks: %+v %v", checks.Load(), got, err)
+	}
+}
+
+// slowPreviews calls itself with every read of an approval by one who may decide it.
+type slowPreviews func()
+
+func (f slowPreviews) ViewPreview(context.Context, core.Principal, core.Approval) (kit.Preview, bool) {
+	f()
+	return kit.Preview{}, false
+}
+
 // A database that hangs ends a wait soon, with an error a client retries: neither its timeout nor its access would.
 func TestWaitEndsWithoutAnAnswerFromTheDatabase(t *testing.T) {
 	t.Parallel()

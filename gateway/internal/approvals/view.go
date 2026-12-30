@@ -383,7 +383,7 @@ func (s *Service) Wait(ctx context.Context, p core.Principal, id core.ApprovalID
 	}
 	defer w.Close()
 	scoped := mayWait(p)
-	check := func() error {
+	check := func(ctx context.Context) error {
 		if p, err = w.Check(ctx); err != nil {
 			return err
 		}
@@ -410,26 +410,27 @@ func (s *Service) Wait(ctx context.Context, p core.Principal, id core.ApprovalID
 			return core.Approval{}, core.Principal{}, err
 		}
 		if w.Stale() {
-			if err := check(); err != nil {
+			if err := check(ctx); err != nil {
 				return core.Approval{}, core.Principal{}, err
 			}
 		}
 	}
-	if err := check(); err != nil {
-		return core.Approval{}, core.Principal{}, err
-	}
-	if v, err = s.viewWithin(ctx, p, id); err != nil {
-		return core.Approval{}, core.Principal{}, err
-	}
-	if w.Stale() { // the read took long: the access may have ended meanwhile
-		if err := check(); err != nil {
-			return core.Approval{}, core.Principal{}, err
+	// The check comes last: what a read took long to answer may be of an access that ended meanwhile. So a check that finds
+	// another access than the read had means one more read, and one more check.
+	settle, stop := context.WithTimeout(ctx, s.cfg.ReadTimeout)
+	defer stop()
+	for {
+		read := p
+		if err := check(settle); err != nil {
+			return core.Approval{}, core.Principal{}, unsettled(ctx, settle, err)
 		}
-		if v, err = s.viewWithin(ctx, p, id); err != nil {
-			return core.Approval{}, core.Principal{}, err
+		if sameSight(read, p) {
+			return v.Approval, p, nil
+		}
+		if v, err = s.viewWithin(settle, p, id); err != nil {
+			return core.Approval{}, core.Principal{}, unsettled(ctx, settle, err)
 		}
 	}
-	return v.Approval, p, nil
 }
 
 // viewWithin is View for a waiting caller: a database that hangs must not hold the wait past its timeout or its access.
@@ -437,9 +438,23 @@ func (s *Service) viewWithin(ctx context.Context, p core.Principal, id core.Appr
 	rctx, cancel := context.WithTimeout(ctx, s.cfg.ReadTimeout)
 	defer cancel()
 	v, err := s.View(rctx, p, id)
-	if err != nil && rctx.Err() != nil && ctx.Err() == nil {
-		// Not wrapped: a caller takes an expired deadline for its own.
-		return core.ApprovalView{}, kelso.New(problem.Transient, "")
+	return v, unsettled(ctx, rctx, err)
+}
+
+// unsettled is err, or transient when it came because bounded, a deadline of the wait's own inside ctx, was over. That one
+// isn't wrapped: a caller takes an expired deadline for its own.
+func unsettled(ctx, bounded context.Context, err error) error {
+	if err != nil && bounded.Err() != nil && ctx.Err() == nil && kelso.CodeOf(err) != problem.Unauthenticated {
+		return kelso.New(problem.Transient, "")
 	}
-	return v, err
+	return err
+}
+
+// sameSight reports whether a and b, the same caller at two times, see the same of an approval. What changes with every
+// check, such as the time left, isn't compared.
+func sameSight(a, b core.Principal) bool {
+	return a.Level == b.Level && a.App == b.App && a.Family == b.Family && a.Session == b.Session &&
+		slices.Equal(a.Chain.IDs, b.Chain.IDs) && slices.Equal(a.Roles, b.Roles) && slices.Equal(a.Scopes, b.Scopes) &&
+		slices.Equal(a.Constraints.Connections, b.Constraints.Connections) && slices.Equal(a.Constraints.Ops, b.Constraints.Ops) &&
+		slices.Equal(a.Constraints.IPAllow, b.Constraints.IPAllow)
 }

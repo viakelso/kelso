@@ -15,9 +15,9 @@ import (
 )
 
 // listen runs a subscriptions/listen stream beside the protocol layer, which serves it with the returned context. The
-// stream lasts until the caller's access ends, its token expires or no scope of this surface is left (core.AccessWatcher), and at most MaxListen. Then the
-// protocol layer's handler is told to end, so that it sends the request's result, the regular end of the stream; the
-// context itself ends listenGrace later, for a client that doesn't take it.
+// stream lasts until the caller's access ends (core.AccessWatcher), its token expires or no scope of this surface is
+// left, and at most MaxListen. Then the protocol layer's handler is told to end, so that it sends the request's result,
+// the regular end of the stream; the context itself ends listenGrace later, for a client that doesn't take it.
 func (sess *session) listen(ctx context.Context, changed <-chan struct{}) (context.Context, func(), error) {
 	if sess.s.cfg.Access == nil {
 		return nil, nil, kelso.Wrap(problem.Internal, errors.New("mcpserver: no access check"), "")
@@ -27,7 +27,7 @@ func (sess *session) listen(ctx context.Context, changed <-chan struct{}) (conte
 		return nil, nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	open, end := context.WithTimeout(ctx, MaxListen)
+	open, end := context.WithTimeout(ctx, sess.s.maxListen)
 	context.AfterFunc(open, func() { time.AfterFunc(listenGrace, cancel) })
 	sess.srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -57,7 +57,7 @@ func (sess *session) listen(ctx context.Context, changed <-chan struct{}) (conte
 			}
 			now.Store(&p)
 			for !w.Stale() {
-				if w.Wait(open, nil, MaxListen) != nil {
+				if w.Wait(open, nil, sess.s.maxListen) != nil {
 					return
 				}
 			}

@@ -262,6 +262,11 @@ func dryRun(req *mcp.CallToolRequest) bool {
 // much again, instead.
 const dyingToken = time.Second
 
+// as is the session for rendering one answer to p. It has no tool set: that was built for the caller as admitted.
+func (sess *session) as(p core.Principal) *session {
+	return &session{s: sess.s, p: p, srv: sess.srv, req: sess.req, view: sess.view}
+}
+
 // wait is kelso_approval_wait: the decision on an approval and, for its requester, the result of the approved call.
 func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.CallToolResult {
 	var a struct {
@@ -303,6 +308,7 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 	if err != nil {
 		return sess.errorResult(ctx, err)
 	}
+	sess = sess.as(p) // the access may have changed during the wait: nothing below may use the one from before
 	switch ap.Status {
 	case core.ApprovalPending, core.ApprovalApproved, core.ApprovalExecuting:
 		if hold > 0 {
@@ -314,8 +320,8 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 				return sess.errorResult(ctx, ctx.Err())
 			}
 			return structured(map[string]any{"status": "approval_pending", "approval_id": string(ap.ID)},
-				"No decision on approval "+string(ap.ID)+" yet, and the access token of this call has expired. Get a new token, "+
-					"then call "+ToolApprovalWait+" again with the same approval_id; do not call the op again.")
+				"The access token of this call has expired, so it can't say what became of approval "+string(ap.ID)+". Get a new "+
+					"token, then call "+ToolApprovalWait+" again with the same approval_id; do not call the op again.")
 		}
 		out := map[string]any{"status": "approval_pending", "approval_id": string(ap.ID),
 			"approval_status": string(ap.Status), "summary": ap.Summary,
@@ -333,12 +339,12 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 	// for (pipeline Results.For); anyone else waiting on the same approval sees its status only. An internal op's
 	// result (a released value) goes only to the session the release raised, once.
 	if sess.s.cfg.Results != nil {
-		if resp, rerr, ok := sess.s.cfg.Results.For(ctx, p.Workspace, p, ap); ok {
+		if resp, rerr, ok := sess.s.cfg.Results.For(ctx, sess.p.Workspace, sess.p, ap); ok {
 			if rerr != nil {
 				return sess.errorResult(ctx, rerr)
 			}
 			// a held download's approval has its file block
-			return sess.callResult(ctx, resp, ap.File != nil, sess.approvalAccount(ctx, p, ap))
+			return sess.callResult(ctx, resp, ap.File != nil, sess.approvalAccount(ctx, ap))
 		}
 	}
 	if ap.Status == core.ApprovalUnknown {
@@ -364,15 +370,15 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 
 // approvalAccount is the account of an approved call's result: the connection the approval binds, without
 // chosen_by (reported when the call was held). nil when it can't be described.
-func (sess *session) approvalAccount(ctx context.Context, p core.Principal, ap core.Approval) map[string]any {
+func (sess *session) approvalAccount(ctx context.Context, ap core.Approval) map[string]any {
 	if ap.Connection == "" {
 		return nil
 	}
-	ref, err := sess.s.cfg.Catalog.Connection(ctx, p, string(ap.Connection))
+	ref, err := sess.s.cfg.Catalog.Connection(ctx, sess.p, string(ap.Connection))
 	if err != nil {
 		return nil
 	}
-	a, err := sess.s.cfg.Accounts.Describe(ctx, p, ref, "")
+	a, err := sess.s.cfg.Accounts.Describe(ctx, sess.p, ref, "")
 	if err != nil {
 		sess.s.cfg.Log.WarnContext(ctx, "mcp approval account", "err", err)
 		return nil

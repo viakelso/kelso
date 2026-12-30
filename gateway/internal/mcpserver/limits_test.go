@@ -100,6 +100,29 @@ func TestListenEndsWithItsAccess(t *testing.T) {
 	}
 }
 
+// TestListenEndsAfterItsTime: a stream whose access goes on ends all the same, with the request's result.
+func TestListenEndsAfterItsTime(t *testing.T) {
+	w := newWorld(t)
+	mcpserver.SetMaxListen(w.mcp, 500*time.Millisecond)
+	began := time.Now()
+	res := w.listen(t.Context(), w.principal())
+	defer res.Body.Close()
+	br := firstEvent(t, res)
+	ended := make(chan string, 1)
+	go func() {
+		b, _ := io.ReadAll(br)
+		ended <- string(b)
+	}()
+	select {
+	case rest := <-ended:
+		if !strings.Contains(rest, `"id":9`) || !strings.Contains(rest, `"result"`) || time.Since(began) < 500*time.Millisecond {
+			t.Fatalf("after %v: %q", time.Since(began), rest)
+		}
+	case <-untilDeadline(t):
+		t.Fatal("the stream has no end")
+	}
+}
+
 // TestListenFollowsNarrowerAccess: a caller that loses a scope while its stream is open is told that its tools changed, and
 // the stream ends once no scope of /mcp is left.
 func TestListenFollowsNarrowerAccess(t *testing.T) {
@@ -339,6 +362,46 @@ func TestApprovalWaitDoesNotSpinOnADyingToken(t *testing.T) {
 	out := structured(t, last)
 	if out["status"] != "approval_pending" || out["approval_id"] != id || out["summary"] != nil {
 		t.Fatalf("the answer after the token's end tells more than its caller sent: %v", out)
+	}
+}
+
+// A wait that is held because its token is about to end takes one of the caller's places like any other wait.
+func TestHeldWaitsAreCapped(t *testing.T) {
+	w := newWorld(t, func(c *mcpserver.Config) { c.MaxWaits = 1 })
+	res, err := w.client(w.principal(), mcpserver.Revision, nil).CallTool(t.Context(), &mcp.CallToolParams{Name: "github_issue_comment_create",
+		Arguments: map[string]any{"owner": "acme", "name": "api", "number": 7, "body": "LGTM"}})
+	if err != nil || res.IsError {
+		t.Fatalf("%v %+v", err, res)
+	}
+	id := structured(t, res)["approval_id"]
+	// Three connections made with a good token; the token's last second begins with the calls.
+	clients := make([]*mcp.ClientSession, 3)
+	p := w.principal()
+	p.TokenExpiresAt = time.Now().Add(900 * time.Millisecond)
+	for i := range clients {
+		clients[i] = w.client(p, mcpserver.Revision, nil)
+	}
+	got := make(chan string, len(clients))
+	for _, cs := range clients {
+		go func() {
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: mcpserver.ToolApprovalWait,
+				Arguments: map[string]any{"approval_id": id, "timeout_s": 30}})
+			switch {
+			case err != nil:
+				got <- err.Error()
+			case res.IsError:
+				got <- structured(t, res)["problem"].(map[string]any)["code"].(string)
+			default:
+				got <- structured(t, res)["status"].(string)
+			}
+		}()
+	}
+	n := map[string]int{}
+	for range clients {
+		n[<-got]++
+	}
+	if n["approval_pending"] != 1 || n["rate_limited"] != 2 {
+		t.Fatalf("held waits: %v", n)
 	}
 }
 

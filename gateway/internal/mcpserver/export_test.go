@@ -1,5 +1,10 @@
 package mcpserver
 
+import "time"
+
+// SetMaxListen replaces MaxListen for the streams opened from now on.
+func SetMaxListen(s *Server, d time.Duration) { s.maxListen = d }
+
 // Listening returns how many subscriptions/listen streams are acknowledged and watching for catalog changes.
 func Listening(s *Server) int64 { return s.listening.Load() }
 

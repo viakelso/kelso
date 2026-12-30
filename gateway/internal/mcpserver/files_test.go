@@ -4,19 +4,25 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/files"
 	"viakelso.com/kelso/gateway/internal/mcpserver"
+	"viakelso.com/kelso/gateway/internal/pipeline"
 )
 
 // fileReader serves handles from memory, as the Fetcher would after its re-decision.
@@ -130,4 +136,69 @@ func TestNoFileResources(t *testing.T) {
 	if cs.InitializeResult().Capabilities.Resources != nil {
 		t.Fatal("resources declared")
 	}
+}
+
+// An image of an approved download is fetched with the access the wait ended with, not with the one it began with.
+func TestWaitedImageIsFetchedWithTheAccessByThen(t *testing.T) {
+	for name, narrow := range map[string]func(*core.Principal){
+		"ops:read lost": func(p *core.Principal) { p.Scopes = []string{core.ScopeApprovalsWait} },
+		"narrower":      func(p *core.Principal) { p.Constraints.Ops = []string{"slack.*"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var fetched, asked []core.Principal
+			w := newWorld(t, func(c *mcpserver.Config) {
+				c.Approvals = waitedDownload{c.Approvals, narrow}
+				c.Results = imageResult(func(p core.Principal) { asked = append(asked, p) })
+				c.Files = fetchSpy(func(p core.Principal) { fetched = append(fetched, p) })
+			})
+			p := w.principal()
+			after := p
+			narrow(&after)
+			res, err := w.client(p, mcpserver.Revision, nil).CallTool(t.Context(), &mcp.CallToolParams{Name: mcpserver.ToolApprovalWait,
+				Arguments: map[string]any{"approval_id": "apr_x", "timeout_s": 1}})
+			if err != nil || res.IsError {
+				t.Fatalf("%v %+v", err, res)
+			}
+			for what, by := range map[string][]core.Principal{"the result": asked, "the image": fetched} {
+				if len(by) != 1 || !slices.Equal(by[0].Scopes, after.Scopes) || !slices.Equal(by[0].Constraints.Ops, after.Constraints.Ops) {
+					t.Fatalf("%s: asked as %+v", what, by)
+				}
+			}
+			for _, c := range res.Content {
+				if _, ok := c.(*mcp.ImageContent); ok {
+					t.Fatal("the image, though its fetch was refused")
+				}
+			}
+		})
+	}
+}
+
+// waitedDownload is an approval service whose wait ends with an executed download and a caller with less access.
+type waitedDownload struct {
+	core.ApprovalService
+	narrow func(*core.Principal)
+}
+
+func (a waitedDownload) Wait(_ context.Context, p core.Principal, id core.ApprovalID, _ time.Duration) (core.Approval, core.Principal, error) {
+	a.narrow(&p)
+	return core.Approval{ID: id, Status: core.ApprovalExecuted, File: &core.ApprovalFile{Deliver: "inline"}}, p, nil
+}
+
+// imageResult keeps the result of a download of an image, and says who asked for it.
+type imageResult func(core.Principal)
+
+func (f imageResult) For(_ context.Context, _ core.WorkspaceID, p core.Principal, _ core.Approval) (pipeline.CallResponse, error, bool) {
+	f(p)
+	size := int64(4)
+	out, _ := json.Marshal(kit.FileResult{File: kit.FileInfo{Name: "a.png", Type: "image/png", Size: &size},
+		Content: kit.FileContent{Deliver: kit.DeliverHandle, Fallback: kit.FallbackBinary, Handle: ids.New(ids.PrefixFileHandle)}})
+	return pipeline.CallResponse{Status: pipeline.StatusOK, Call: "call_x", Output: out}, nil, true
+}
+
+// fetchSpy refuses every fetch and says who asked.
+type fetchSpy func(core.Principal)
+
+func (f fetchSpy) Blob(_ context.Context, p core.Principal, _ core.FileHandleID, _ int64) (files.Blob, error) {
+	f(p)
+	return files.Blob{}, kelso.New(problem.PolicyDenied, "")
 }

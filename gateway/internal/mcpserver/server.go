@@ -160,6 +160,7 @@ type Server struct {
 	refusalAll  *limiter[struct{}]
 	requests    *limiter[core.PrincipalID]
 	waits       *gauge[core.PrincipalID]
+	maxListen   time.Duration // MaxListen, but in a test
 	listens     *gauge[core.PrincipalID]
 	listening   atomic.Int64 // listen streams acknowledged and watching (tests wait for it)
 	listenRead  func()       // tests: runs after a listen stream's session read the catalog, before its ack
@@ -228,7 +229,7 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{cfg: cfg, origin: origin, metadata: origin + "/.well-known/oauth-protected-resource" + Path,
 		scopes: strings.Join(scopes, " "), refusals: newLimiter[refusalKey](cfg.RefusalLimit),
 		refusalAll: newLimiter[struct{}](refusalCeiling), requests: newLimiter[core.PrincipalID](cfg.RequestLimit),
-		waits: newGauge[core.PrincipalID](cfg.MaxWaits), listens: newGauge[core.PrincipalID](cfg.MaxListens),
+		maxListen: MaxListen, waits: newGauge[core.PrincipalID](cfg.MaxWaits), listens: newGauge[core.PrincipalID](cfg.MaxListens),
 		changed: make(chan struct{})}
 	s.sdk = mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		if sess, ok := r.Context().Value(sessionKey{}).(*session); ok {
