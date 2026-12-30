@@ -140,9 +140,20 @@ func TestConnectionsDisableAndRemove(t *testing.T) {
 		t.Fatalf("remove: %d %s", r.code, r.err)
 	}
 	wantDraftsLeft(t, r.err)
+	if strings.Contains(r.err, "hasn't disabled it yet") {
+		t.Errorf("the broker has disabled it: %s", r.err)
+	}
 	if sr := h.g.StepUpRequests; len(sr) != 1 || sr[0].Route != "/v1/admin/connections/{connection}/remove" ||
 		sr[0].Params == nil || (*sr[0].Params)["connection"] != conID || sr[0].Body != nil {
 		t.Fatalf("step-up %+v", sr)
+	}
+	// While its broker has yet to disable it, the answer says so and names the way that works at once.
+	withConnection(h.g)
+	no := false
+	h.g.Connections[0].DisabledAtBroker = &no
+	if r := h.run("connections", "remove", conID); r.code != 0 || !strings.Contains(r.err, "its broker hasn't disabled it yet") ||
+		!strings.Contains(r.err, "kelso connections disable "+conID) {
+		t.Fatalf("remove, the broker not told: %d %s", r.code, r.err)
 	}
 	// Denied in the browser: nothing removed, exit 4.
 	withConnection(h.g)

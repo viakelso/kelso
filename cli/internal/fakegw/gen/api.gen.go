@@ -5917,6 +5917,9 @@ type Connection struct {
 	// Credentials What fills each of the connection's credential slots, as its broker last reported (metadata only, never a secret): a slot not listed is empty. Absent while the broker isn't connected or reports none.
 	Credentials *[]CredentialSlotState `json:"credentials,omitempty"`
 
+	// DisabledAtBroker Whether the broker has the connection disabled too, so that nothing can use its credential there. Only when status is disabled or removed. While false, the gateway refuses every call and goes on telling the broker: once it is connected, and for a removed connection once the drafts made with it are deleted.
+	DisabledAtBroker *bool `json:"disabled_at_broker,omitempty"`
+
 	// Drafts The drafts kelso made with the connection that the service holds and would post by itself (09 Items kelso keeps alive). On GET /v1/connections/{connection}, and in the answers to disabling and removing it; absent when there are none.
 	Drafts *ConnectionDrafts `json:"drafts,omitempty"`
 	Env    *string           `json:"env,omitempty"`
@@ -11291,7 +11294,7 @@ type ServerInterface interface {
 	// PrepareConnectionRefreshConfirmation Build the statement an owner confirms with a passkey to refresh a connection on a broker in confirmed mode.
 	// (POST /v1/admin/connections/{connection}/refresh/confirmation)
 	PrepareConnectionRefreshConfirmation(w http.ResponseWriter, r *http.Request, connection ConnectionPath)
-	// RemoveConnection Remove the gateway's connection (disables it at the broker first). Deleting the broker record and secret is local.
+	// RemoveConnection Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
 	// (POST /v1/admin/connections/{connection}/remove)
 	RemoveConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params RemoveConnectionParams)
 	// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
@@ -28446,7 +28449,7 @@ type StrictServerInterface interface {
 	// PrepareConnectionRefreshConfirmation Build the statement an owner confirms with a passkey to refresh a connection on a broker in confirmed mode.
 	// (POST /v1/admin/connections/{connection}/refresh/confirmation)
 	PrepareConnectionRefreshConfirmation(ctx context.Context, request PrepareConnectionRefreshConfirmationRequestObject) (PrepareConnectionRefreshConfirmationResponseObject, error)
-	// RemoveConnection Remove the gateway's connection (disables it at the broker first). Deleting the broker record and secret is local.
+	// RemoveConnection Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
 	// (POST /v1/admin/connections/{connection}/remove)
 	RemoveConnection(ctx context.Context, request RemoveConnectionRequestObject) (RemoveConnectionResponseObject, error)
 	// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.

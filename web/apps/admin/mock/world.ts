@@ -251,6 +251,7 @@ export class World {
   groups: S["BrokerGroup"][] = [];
   // The workspace's connection settings (chat actors, person_token_shared).
   sharedPersonAccounts = false;
+  draftsTried = false; // kelso goes on trying to delete what a removal leaves (/__mock/connection)
   /** The workspace's limit settings it has set (absent: the default), and each limit's use. */
   limits: Partial<Record<S["WorkspaceLimit"]["setting"], number>> = {};
   limitUsed: Partial<Record<S["WorkspaceLimit"]["setting"], number>> = {};
@@ -1257,8 +1258,10 @@ export function handlers(w: World) {
     return x;
   });
   route("POST", "/v1/admin/connections/{connection}/disable", {}, (c) => {
-    const x = conn(c);
-    x.status = "disabled";
+    const x = conn(c, true);
+    if (x.status === "removed" && x.disabled_at_broker !== false) throw new MockError(404, "not_found");
+    if (x.status !== "removed") x.status = "disabled";
+    x.disabled_at_broker = true;
     return x;
   });
   route("POST", "/v1/admin/connections/{connection}/ceiling", {}, (c) => {
@@ -1272,8 +1275,9 @@ export function handlers(w: World) {
   });
   route("POST", "/v1/admin/connections/{connection}/remove", { stepUp: true }, (c) => {
     const x = conn(c);
-    const drafts = endDrafts([x]);
+    const drafts = endDrafts([x], w.draftsTried);
     x.status = "removed";
+    x.disabled_at_broker = !drafts?.left?.some((l) => l.retrying);
     return drafts ? { ...x, drafts } : x;
   });
   // Where a connection goes, as the broker's record says (pkg/brokerlocal Destination).
@@ -1601,7 +1605,7 @@ export function handlers(w: World) {
     }),
     // Sets a connection's last check (health and its code), as a broker's probe would.
     http.post("*/__mock/connection", async ({ request }) => {
-      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts">> & { access?: S["Ceiling"]["access"]; owner?: string };
+      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts">> & { access?: S["Ceiling"]["access"]; owner?: string; drafts_tried?: boolean };
       const x = w.connections.get(b.id);
       if (!x) return json({ error: "no such connection" }, 404);
       Object.assign(x, { health: b.health, health_checked_at: iso(Date.now()) });
@@ -1620,6 +1624,7 @@ export function handlers(w: World) {
       if (b.owner) x.owner = b.owner === "me" ? w.user : b.owner;
       if (b.owner_name) x.owner_name = b.owner_name;
       if (b.drafts) x.drafts = b.drafts;
+      if (b.drafts_tried) w.draftsTried = true;
       return json({});
     }),
     // More signed-in devices and agents for the Devices page's tests: a CLI without a name, an agent under it.

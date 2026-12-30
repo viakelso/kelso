@@ -13,7 +13,7 @@ import (
 
 // A time a column of these names holds has passed when it is written: nothing falls due by it.
 var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at added_at adopted_at approved_at changed_at closed_at confirmed_at connected_at
-	consented_at consumed_at dead_at decided_at delivered_at denied_at disconnected_at done_at ended_at erased_at executed_at
+	consented_at consumed_at dead_at decided_at delivered_at denied_at disconnected_at done_at ended_at ending_since erased_at executed_at
 	finished_at first_seen_at granted_at handoff_at health_checked_at heartbeat_at held_at last_active_at last_auth_at
 	last_batch_at last_checked_at last_error_at last_gap_at last_ok_at last_polled_at last_seen last_seen_at last_sent_at
 	last_sign_in last_test_at last_used_at left_at notified_at opened_at passkey_at person_since pruned_at queued_at released_at removed_at renewed_at
@@ -40,6 +40,7 @@ var notDue = map[string]string{
 	"enrol_codes.expires_at":                    "refused when used",
 	"gateway_leases.until":                      "identity side, of no workspace; other gateways search for what its holder left",
 	"invites.expires_at":                        "refused when accepted",
+	"kept_items.acts_at":                        "the service acts then; next_try comes before it and stays due while the item waits",
 	"kept_items.renew_at":                       "next_try follows it",
 	"notify_staged.expires_at":                  "not found once over; removed with the next one",
 	"oauth_client_jtis.expires_at":              "a used assertion's id; its own exp refuses it later; pruned with the next one",

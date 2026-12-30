@@ -1,6 +1,7 @@
 package keeper_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,8 +29,12 @@ type items struct {
 	rows   map[string]*store.KeptItem
 	steal  bool                // another gateway claims every item first
 	owners []core.UserID       // Recipients of an item whose root is no user: the connection's owner, or the workspace's
-	ending []core.ConnectionID // Ending, beside the marked ones
+	ending []core.ConnectionID // the connections that end, beside those End marked
+	told   []core.ConnectionID // the connections whose brokers confirmed their stop
+	audit  error               // of the transaction of Leave
 }
+
+func (s *items) ends(con string) bool { return slices.Contains(s.ending, core.ConnectionID(con)) }
 
 func key(it store.KeptItem) string { return it.ConnectionID + "/" + it.Op + "/" + it.Item }
 
@@ -38,7 +43,7 @@ func (s *items) Due(_ context.Context, _ core.WorkspaceID, now time.Time, lim in
 	defer s.mu.Unlock()
 	var out []store.KeptItem
 	for _, r := range s.rows {
-		if !r.NextTry.After(now) && r.EndingSince == nil {
+		if !r.NextTry.After(now) && r.EndingSince == nil && !s.ends(r.ConnectionID) {
 			out = append(out, *r)
 		}
 	}
@@ -64,7 +69,7 @@ func (s *items) Failed(_ context.Context, _ core.WorkspaceID, it store.KeptItem,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.rows[key(it)]
-	if r == nil {
+	if r == nil || r.LeftCode != nil || (r.EndingSince == nil) != (it.EndingSince == nil) {
 		return nil
 	}
 	r.Attempts++
@@ -95,6 +100,11 @@ func (s *items) Recipients(_ context.Context, _ core.WorkspaceID, con core.Conne
 func (s *items) End(_ context.Context, _ core.WorkspaceID, cons []core.ConnectionID, now, lease time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, c := range cons {
+		if !s.ends(string(c)) {
+			s.ending = append(s.ending, c)
+		}
+	}
 	for _, r := range s.rows {
 		if !slices.Contains(cons, core.ConnectionID(r.ConnectionID)) || r.EndingSince != nil {
 			continue
@@ -111,8 +121,8 @@ func (s *items) EndWaits(_ context.Context, _ core.WorkspaceID, con core.Connect
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range s.rows {
-		if core.ConnectionID(r.ConnectionID) == con && r.EndingSince != nil {
-			r.EndingSince = &now
+		if core.ConnectionID(r.ConnectionID) == con && r.EndingSince != nil && r.LeftCode == nil {
+			r.EndingSince, r.Attempts = &now, 0
 		}
 	}
 	return nil
@@ -121,14 +131,76 @@ func (s *items) EndWaits(_ context.Context, _ core.WorkspaceID, con core.Connect
 func (s *items) Ending(context.Context, core.WorkspaceID) ([]core.ConnectionID, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := slices.Clone(s.ending)
+	var out []core.ConnectionID
 	for _, r := range s.rows {
-		if con := core.ConnectionID(r.ConnectionID); r.EndingSince != nil && !slices.Contains(out, con) {
+		if con := core.ConnectionID(r.ConnectionID); s.ends(r.ConnectionID) && !slices.Contains(out, con) {
 			out = append(out, con)
 		}
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+func (s *items) Owed(_ context.Context, _ core.WorkspaceID, _ time.Time, _ []core.BrokerID, after core.ConnectionID, lim int32) ([]keeper.Owing, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := slices.DeleteFunc(slices.Clone(s.ending), func(c core.ConnectionID) bool { return slices.Contains(s.told, c) })
+	for _, r := range s.rows {
+		if r.LeftCode == nil {
+			out = slices.DeleteFunc(out, func(c core.ConnectionID) bool { return string(c) == r.ConnectionID })
+		}
+	}
+	return s.page(out, after, lim), nil
+}
+
+func (s *items) page(cons []core.ConnectionID, after core.ConnectionID, lim int32) (out []keeper.Owing) {
+	slices.Sort(cons)
+	for _, c := range cons {
+		if c > after && len(out) < int(lim) {
+			out = append(out, keeper.Owing{Connection: c, Broker: "brk_a"})
+		}
+	}
+	return out
+}
+
+func (s *items) Leave(ctx context.Context, _ core.WorkspaceID, given []keeper.Given, until time.Time, record func(context.Context, *store.Queries, []keeper.Given) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var won []keeper.Given
+	for _, g := range given {
+		if r := s.rows[key(g.Item)]; r != nil && r.LeftCode == nil && r.NextTry.Equal(g.Item.NextTry) {
+			won = append(won, g)
+		}
+	}
+	if err := cmp.Or(record(ctx, nil, won), s.audit); err != nil {
+		return err
+	}
+	for _, g := range won {
+		r := s.rows[key(g.Item)]
+		r.LeftCode, r.ActsAt, r.Attempts, r.LastError, r.NextTry = &g.Left.Code, nil, 0, nil, until
+		if !g.Left.ActsAt.IsZero() {
+			r.ActsAt = &g.Left.ActsAt
+		}
+	}
+	return nil
+}
+
+func (s *items) Told(_ context.Context, _ core.WorkspaceID, it store.KeptItem, users []string, next time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.rows[key(it)]; r != nil && r.LeftCode != nil {
+		r.Told, r.NextTry, r.Attempts = users, next, r.Attempts+1
+	}
+	return nil
+}
+
+func (s *items) Done(_ context.Context, _ core.WorkspaceID, it store.KeptItem) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.rows[key(it)]; r != nil && r.LeftCode != nil {
+		delete(s.rows, key(it))
+	}
+	return nil
 }
 
 func (s *items) Of(_ context.Context, _ core.WorkspaceID, cons []core.ConnectionID) ([]store.KeptItem, error) {
@@ -164,6 +236,7 @@ func (r *renewer) Renew(_ context.Context, rn pipeline.Renewal) (pipeline.RenewR
 	_ = json.Unmarshal(rn.Input, &in)
 	r.s.mu.Lock()
 	switch { // as the pipeline: the renewed item goes; one found gone goes by the id its input names
+	case err == nil && r.released[in.ID] != "" && slices.Contains(r.ended, rn.Item): // the keeper drops it once it was told of
 	case err == nil:
 		delete(r.s.rows, string(rn.Connection)+"/"+rn.Op+"/"+rn.Item)
 	case ran && pipeline.Gone(err) && in.ID != "":
@@ -201,11 +274,16 @@ type notices struct {
 	mu  sync.Mutex
 	got []string // user: item code attempts
 	err error
+
+	refuse core.UserID // no notice reaches them
 }
 
 func (n *notices) Keep(_ context.Context, _ core.WorkspaceID, u core.UserID, k core.KeepNotice) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if u == n.refuse {
+		return errors.New("no route")
+	}
 	if k.Left != nil {
 		for _, l := range k.Left {
 			n.got = append(n.got, string(u)+": "+l.Item+" left "+l.Code)

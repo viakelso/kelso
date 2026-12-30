@@ -30,8 +30,8 @@ import (
 // workSeed is what every workspace of the test has: a connection in use, a removed one, and a subscription.
 const workSeed = `
 INSERT INTO broker_groups (workspace_id, id, name) VALUES ('@w', 'bgr_a', 'a');
-INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin, app_state)
-VALUES ('@w', 'con_live', 'live', 'github', 1, 'bgr_a', 'active', 'tunnel', 'ok'), ('@w', 'con_gone', 'gone', 'github', 1, 'bgr_a', 'removed', 'tunnel', 'removed');
+INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin, app_state, end_stop)
+VALUES ('@w', 'con_live', 'live', 'github', 1, 'bgr_a', 'active', 'tunnel', 'ok', NULL), ('@w', 'con_gone', 'gone', 'github', 1, 'bgr_a', 'removed', 'tunnel', 'removed', 0);
 INSERT INTO subscriptions (workspace_id, id, root_principal_id, client, key_wdek, key_kref) VALUES ('@w', 'sub_a', '@u', 'c', '\x00', 'k');
 INSERT INTO sources (workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, sync)
 VALUES ('@w', 'src_gone', 'con_gone', 'k', '\x00', '\x00', '@u', 60, 60, 60, now(), 'active', 'none');
@@ -81,7 +81,10 @@ var allWork = []work{
 		left: `SELECT count(*) FROM devices WHERE workspace_id = $1 AND id = 'dev_a' AND status = 'active'`, due: "token_families.expires_at"},
 	{job: "kept items", seed: `INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, created_at)
 			VALUES ('@w', 'con_gone', 'o', 'gone', '{}', now(), now(), 'call_a', '{@u}', now())`,
-		left: `SELECT count(*) FROM kept_items WHERE workspace_id = $1 AND item = 'gone'`},
+		left: `SELECT count(*) FROM kept_items WHERE workspace_id = $1 AND item = 'gone' AND left_code IS NULL`}, // no broker can end it: it is given up
+	{job: "kept items", seed: `INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, created_at, ending_since, left_code)
+			VALUES ('@w', 'con_gone', 'o', 'left', '{}', now(), now(), 'call_a', '{@u}', now(), now(), 'broker_revoked')`,
+		left: `SELECT count(*) FROM kept_items WHERE workspace_id = $1 AND item = 'left'`, use: true}, // somebody is told of it
 	{job: "kept items", seed: `INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, created_at)
 			VALUES ('@w', 'con_live', 'github.issue.get', 'due', '{}', now(), now(), 'call_a', '{@u}', now())`,
 		left: `SELECT count(*) FROM kept_items WHERE workspace_id = $1 AND item = 'due' AND attempts = 0`, use: true}, // no broker: it fails
@@ -174,6 +177,38 @@ func TestEveryJobServesEveryWorkspace(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A stop that a broker hasn't confirmed makes the job due by itself: a minute after the stop, and again and again until it
+// is confirmed. Nothing else happens in the workspace then, so without this the broker would hear of it hours later.
+func TestAnUnconfirmedStopIsDue(t *testing.T) {
+	home, other, _ := newSides(t)
+	fix, wsp := team.New(t, home.db), string(other.cfg.Workspace)
+	all := home.backgroundJobs(home.audit)
+	kept := all[slices.IndexFunc(all, func(j jobs.Job) bool { return j.Name == keptJob })]
+	fix.Exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, 'bgr_a', 'a')`, wsp)
+	fix.Exec(`INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
+		VALUES ($1, 'brk_a', 'bgr_a', '\x01', '\x02', '\x03', 'active', 's', 'j')`, wsp)
+	fix.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, broker_id, status, origin, stops, stops_confirmed, end_stop, updated_at)
+		VALUES ($1, 'con_a', 'a', 'github', 1, 'bgr_a', 'brk_a', 'removed', 'tunnel', 1, 0, 1, now())`, wsp)
+	due := func(what, change string, ok func(next time.Duration) bool) {
+		t.Helper()
+		if change != "" {
+			fix.Exec(change, wsp)
+		}
+		next, err := kept.Run(t.Context(), other.cfg.Workspace)
+		if err != nil || !ok(next) {
+			t.Errorf("%s: next round in %s, %v", what, next, err)
+		}
+	}
+	due("just stopped", "", func(next time.Duration) bool { return next > 0 && next <= time.Minute })
+	due("a minute ago", `UPDATE connections SET updated_at = now() - interval '2 minutes' WHERE workspace_id = $1`,
+		func(next time.Duration) bool { return next < 0 })
+	due("held back for a draft that is tried later", `INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, acts_at, call_id, chain,
+		created_at, ending_since) VALUES ($1, 'con_a', 'o', 'Q1', '{}', now(), now() + interval '30 minutes', now() + interval '30 days', 'call_a', '{usr_a}', now(), now())`,
+		func(next time.Duration) bool { return next > 20*time.Minute })
+	due("confirmed", `WITH d AS (DELETE FROM kept_items WHERE workspace_id = $1) UPDATE connections SET stops_confirmed = stops WHERE workspace_id = $1`,
+		func(next time.Duration) bool { return next == 0 })
 }
 
 // asking sets up notifications for the side's owner, and returns what makes a request on g that waits for them.

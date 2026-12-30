@@ -66,6 +66,7 @@ func (s signer) GrantSigner(context.Context, core.WorkspaceID) (grant.Signer, er
 // fakeBroker is the hub with one broker behind it: it keeps the records the gateway proposes (clipped to the
 // default creation cap, narrowing only), holds credential proposals, and verifies every grant it receives.
 type fakeBroker struct {
+	silent bool // connected, and never answers
 	// accountWas and actsAs are of a check's answer: the account id it moved the pin from, and account_acts_as.
 	accountWas, actsAs, actsAsWas string
 	answered                      func()   // runs as the broker answers
@@ -186,7 +187,11 @@ func ordered(r *brokerv1.StateReport) *brokerv1.StateReport {
 	return r
 }
 
-func (f *fakeBroker) Propose(_ context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (_ core.ChangeOutcome, err error) {
+func (f *fakeBroker) Propose(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (_ core.ChangeOutcome, err error) {
+	if f.silent {
+		<-ctx.Done()
+		return core.ChangeOutcome{}, kelso.New(problem.UnknownOutcome, "no answer")
+	}
 	if f.answered != nil {
 		defer f.answered()
 	}

@@ -10,15 +10,16 @@ VALUES (@workspace_id, @connection_id, @op, @item, @input, @renew_at, @renew_at,
 ON CONFLICT (workspace_id, connection_id, op, item) DO UPDATE
 SET input = EXCLUDED.input, renew_at = EXCLUDED.renew_at, next_try = EXCLUDED.next_try, acts_at = EXCLUDED.acts_at,
     call_id = EXCLUDED.call_id,
-    attempts = 0, last_error = NULL, notified_at = NULL;
+    attempts = 0, last_error = NULL, notified_at = NULL, ending_since = NULL, left_code = NULL, told = '{}';
 
 -- name: KeptPend :execrows
 -- Fields a renewal pends on the item it renews before it asks the service (kit.Tentative): merged into its input,
 -- so the next renewal finds what this one made if its answer is lost; only while the input is still the one the
--- renewal read (another renewal that pended meanwhile wins).
+-- renewal read (another renewal that pended meanwhile wins), and never on one that is to be ended: the renewal would make
+-- a copy at the service.
 UPDATE kept_items SET input = input || @fields::jsonb
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND op = @op AND item = @item
-  AND input = @was::jsonb;
+  AND input = @was::jsonb AND ending_since IS NULL;
 
 -- name: KeptDelete :execrows
 -- Only an item whose recorded input holds @match (an unkeep's bind fields, such as the channel; '{}' for any).
@@ -27,10 +28,10 @@ WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND op = @
   AND input @> @match::jsonb;
 
 -- name: KeptDue :many
--- The items to renew by now, the earliest first: none that is to be ended (KeptEnd).
+-- The items to renew by now, the earliest first: none of a connection that ends (ConnectionsEnding), marked or not.
 SELECT k.* FROM kept_items k
 JOIN connections c ON c.workspace_id = k.workspace_id AND c.id = k.connection_id
-WHERE k.workspace_id = @workspace_id AND k.next_try <= @now AND k.ending_since IS NULL AND c.status <> 'removed'
+WHERE k.workspace_id = @workspace_id AND k.next_try <= @now AND k.ending_since IS NULL AND c.end_stop IS NULL
 ORDER BY k.next_try, k.connection_id, k.item
 LIMIT @lim;
 
@@ -41,10 +42,30 @@ WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND op = @
   AND next_try = @was;
 
 -- name: KeptFailed :exec
+-- Only while the item is still what the caller had in hand, one to renew or one to end: a renewal that fails after the
+-- item was marked must not put its ending off.
 UPDATE kept_items
 SET attempts = attempts + 1, last_error = @last_error, next_try = @next_try,
     notified_at = COALESCE(sqlc.narg(notified_at), notified_at)
-WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND op = @op AND item = @item;
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND op = @op AND item = @item
+  AND (ending_since IS NOT NULL) = @ending::boolean AND left_code IS NULL;
+
+-- name: KeptLeave :execrows
+-- Gives an item up: it is no longer to be ended, only to be told of (@until: by this run until then). Only if no one
+-- moved it since it was read (as KeptClaim), so one of several gateways records it. acts_at: NULL when it isn't known.
+UPDATE kept_items SET left_code = @code::text, acts_at = sqlc.narg(acts_at), attempts = 0, last_error = NULL, next_try = @until
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND op = @op AND item = @item
+  AND next_try = @was AND left_code IS NULL;
+
+-- name: KeptTold :exec
+-- Some of the people who are to hear of a given-up item could not be told: again at next_try, without those in told.
+UPDATE kept_items SET told = @told::text[], attempts = attempts + 1, next_try = @next_try
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND op = @op AND item = @item AND left_code IS NOT NULL;
+
+-- name: KeptDone :exec
+-- A given-up item that was told of; one that was recorded anew meanwhile stays.
+DELETE FROM kept_items
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND op = @op AND item = @item AND left_code IS NOT NULL;
 
 -- name: KeptEnd :exec
 -- From here on the items of these connections are to be ended, not renewed: due now, their failures as renewals
@@ -57,16 +78,15 @@ WHERE workspace_id = @workspace_id AND connection_id = ANY(@connection_ids::text
 
 -- name: KeptEndWaits :exec
 -- The broker that would end these items is away: the time to end them starts when it is back.
-UPDATE kept_items SET ending_since = @now::timestamptz
-WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND ending_since IS NOT NULL;
+UPDATE kept_items SET ending_since = @now::timestamptz, attempts = 0
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND ending_since IS NOT NULL AND left_code IS NULL;
 
 -- name: KeptEnding :many
--- The connections with items to end: marked so, or of a connection that was removed or whose owner has left (an item a
--- call recorded after its connection had ended, or from before items were ended).
+-- The connections that end (ConnectionsEnding) and still have items: to end, or given up and to be told of. An item a call
+-- or a renewal recorded after its connection had ended counts too, though nothing marked it.
 SELECT DISTINCT k.connection_id FROM kept_items k
 JOIN connections c ON c.workspace_id = k.workspace_id AND c.id = k.connection_id
-LEFT JOIN users u ON u.workspace_id = c.workspace_id AND u.id = c.owner_user_id AND c.scope = 'personal'
-WHERE k.workspace_id = @workspace_id AND (k.ending_since IS NOT NULL OR c.status = 'removed' OR u.status = 'left')
+WHERE k.workspace_id = @workspace_id AND c.end_stop IS NOT NULL
 ORDER BY k.connection_id;
 
 -- name: KeptOf :many
@@ -75,9 +95,13 @@ SELECT * FROM kept_items
 WHERE workspace_id = @workspace_id AND connection_id = ANY(@connection_ids::text[])
 ORDER BY acts_at NULLS FIRST, connection_id, item;
 
--- name: KeptIsEnding :one
-SELECT EXISTS (SELECT 1 FROM kept_items
-               WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND ending_since IS NOT NULL);
+-- name: KeptHoldsStop :one
+-- Whether the broker isn't to be told yet that the gateway stopped a connection: items are still to be ended with its
+-- credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
+SELECT EXISTS (SELECT 1 FROM connections c
+               JOIN kept_items k ON k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL
+               WHERE c.workspace_id = @workspace_id AND c.id = @connection_id
+                 AND c.end_stop = c.stops AND c.stops_confirmed = c.stops - 1);
 
 -- name: KeptWaiting :one
 -- How many items of a connection the service holds, and when the first of them acts by itself.

@@ -139,7 +139,7 @@ ends that one membership, and the account's other workspaces are untouched
 2. Disable their personal connections. The drafts kelso keeps at a service with them are deleted there first, while the
    broker still has the credential, or they would post by themselves
    ([09](09-connectors.md#items-kelso-keeps-alive)); the answer names what is left, and the owners and admins are told.
-   At the broker, disabling is a narrowing change, which it applies at once. Destroying the credentials is
+   At the broker, disabling is a narrowing change, which it applies at once; one that is away is told until it has. Destroying the credentials is
    `credential.delete`, which the broker's local operator runs: on request of the user, or after a grace period
    (default 30 days). With broker-verified approvals, a change statement from the broker's `configure` approvers can
    do it remotely ([06](06-broker-protocol-and-grants.md#who-can-change-it)). kelso lists the services where the

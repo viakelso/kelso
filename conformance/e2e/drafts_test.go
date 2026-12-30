@@ -84,8 +84,9 @@ func TestDraftsEnd(t *testing.T) {
 		Deleted      *int       `json:"deleted"`
 	}
 	type answer struct {
-		Status string  `json:"status"`
-		Drafts *drafts `json:"drafts"`
+		Status           string  `json:"status"`
+		DisabledAtBroker *bool   `json:"disabled_at_broker"`
+		Drafts           *drafts `json:"drafts"`
 	}
 
 	step("removing the shared connection deletes its drafts at Slack, and leaves what kelso didn't make")
@@ -94,6 +95,9 @@ func TestDraftsEnd(t *testing.T) {
 		params: map[string]string{"connection": shared.ID}}).decode(t, &removed)
 	if d := removed.Drafts; removed.Status != "removed" || d == nil || d.Deleted == nil || *d.Deleted != 2 || d.Waiting != 0 {
 		t.Errorf("the answer to removing: %+v, drafts %+v", removed, d)
+	}
+	if removed.DisabledAtBroker == nil || !*removed.DisabledAtBroker {
+		t.Errorf("the broker still has the removed connection enabled: %v", removed.DisabledAtBroker)
 	}
 	if atSlack(one) || atSlack(two) {
 		t.Errorf("drafts of the removed connection are still scheduled at Slack: %+v", w.fakes.Slack.Scheduled())

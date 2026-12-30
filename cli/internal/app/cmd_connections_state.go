@@ -20,8 +20,9 @@ import (
 
 func init() {
 	register(&command{
-		name:    "connections disable",
-		summary: "Disable a connection: the gateway stops routing to it at once and tells the broker; re-enabling is local",
+		name: "connections disable",
+		summary: "Disable a connection, the way to stop a credential you suspect: the gateway stops routing to it and tells " +
+			"the broker, both at once; re-enabling is local",
 		examples: []string{
 			"kelso connections disable github-org",
 			"kelso connections disable con_… --json",
@@ -50,8 +51,9 @@ func init() {
 	})
 	register(&command{
 		name: "connections remove",
-		summary: "Remove a connection (passkey step-up): kelso deletes the drafts it made with it, and it is disabled at " +
-			"the broker; deleting the broker record and its secret is local",
+		summary: "Remove a connection (passkey step-up): agents lose it at once, kelso deletes the drafts it made with it, and " +
+			"then the broker disables it; to stop a suspected credential at the broker at once, disable it first; deleting " +
+			"the broker record and its secret is local",
 		examples: []string{
 			"kelso connections remove github-org",
 			"kelso connections remove con_… --no-browser --json",
@@ -79,15 +81,26 @@ func runConnectionDisable(ctx context.Context, inv *invocation) error {
 	if err := inv.print(r.JSON200, connectionColumns); err != nil {
 		return err
 	}
-	if c := r.JSON200.LocalEnableCommand; c != nil && *c != "" {
+	switch c := r.JSON200.LocalEnableCommand; {
+	case r.JSON200.Status == api.ConnectionStatusRemoved: // removed before; this only told its broker
+	case c != nil && *c != "":
 		inv.note("Disabled. Re-enabling is local; on the broker host run: %s", *c)
 	}
-	if d := r.JSON200.Drafts; d != nil && d.Waiting > 0 {
+	if untold(r.JSON200) {
+		inv.note("warning: the broker hasn't disabled it yet: kelso goes on telling it, as soon as it is connected.")
+	}
+	if d := r.JSON200.Drafts; d != nil && d.Waiting > 0 && r.JSON200.Status == api.ConnectionStatusRemoved {
+		inv.note("%s kelso made with it %s at the service, which kelso can't delete any more%s. Delete them there.",
+			draftCount(d.Waiting), waits(d.Waiting), firstPosts(d))
+	} else if d != nil && d.Waiting > 0 {
 		inv.note("%s kelso made with it %s at the service, which kelso no longer holds back%s. Enable the connection "+
 			"again before that, or delete them there.", draftCount(d.Waiting), waits(d.Waiting), firstPosts(d))
 	}
 	return nil
 }
+
+// untold reports whether the connection's broker, by the gateway's answer, has yet to disable it.
+func untold(c *api.Connection) bool { return c.DisabledAtBroker != nil && !*c.DisabledAtBroker }
 
 // noteDrafts says what became of the drafts kelso made with a connection that ended: a draft that is left posts by
 // itself, so each is named with its time.
@@ -173,6 +186,11 @@ func runConnectionRemove(ctx context.Context, inv *invocation) error {
 	}
 	if err := inv.print(r.JSON200, connectionColumns); err != nil {
 		return err
+	}
+	if untold(r.JSON200) {
+		inv.note("Removed: nothing can use it through kelso any more. warning: its broker hasn't disabled it yet; kelso tells it "+
+			"once the drafts it made with the connection are deleted and the broker is connected. If you suspect the "+
+			"credential, don't wait for that: kelso connections disable %s", id)
 	}
 	if c := r.JSON200.LocalDeleteCommand; c != nil && *c != "" {
 		inv.note("Removed. The broker keeps the record and its secret until its host runs: %s", *c)

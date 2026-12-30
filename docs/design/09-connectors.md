@@ -1095,19 +1095,33 @@ names an op that ends the item (`end`) and the field that says when the service 
 is refused.
 
 - **Removing a connection, and a member's leaving** ([14](14-team-mode.md#members-leaving)): the gateway stops the
-  connection first, so no call makes new items, and marks the items it keeps there. Then it runs the end op on each,
-  and only then is the broker told to disable the connection, because the broker holds the credential. The end op runs
+  connection first and marks it as ending, in one transaction: from then on no call or renewal makes a new item there, and
+  what a renewal under way still records is ended too, whatever stops or restarts in between. Then it runs the end op on
+  each item, and only then is the broker told to disable the connection, because the broker holds the credential. A stop
+  that somebody made before the removal, or makes after it, doesn't wait for this. The end op runs
   like a renewal: under single-use grants, audited, without asking the policy, never listed, and with only the gateway's
   own record as its input. It is the one op, with the read it declares, that runs on a connection the gateway has
   stopped.
-- **A request doesn't wait long:** it takes about 10 seconds and 50 items at most. The sweep goes on with the rest each
-  minute, and the broker keeps the connection until it is through. Failures that may pass are retried for ten minutes
-  while the broker is connected. A broker that is away is waited for, until two days before the item acts.
+- **A request doesn't wait long:** it takes 10 seconds and 50 items at most, also when a broker is connected but doesn't
+  answer; then it says that the broker hasn't confirmed yet. The gateway's
+  [background work](16-operations.md#background-work) goes on with the rest about a minute later, and again when the broker
+  connects, and the broker keeps the connection until it is through. Failures that may pass are retried for ten minutes
+  while the broker is connected, and three times at least. A broker that is away is waited for, until two days before the
+  item acts. Of several gateways, the one the broker is connected to does this; whether it is away is judged by when any of
+  them heard from it.
+- **The broker is told until it confirms.** What a broker is owed is read from the connection (`stops` and
+  `stops_confirmed`), not from the items: an unconfirmed stop makes the background work due a minute after it was made,
+  and then ever later until the broker has confirmed it. A broker's state report has the same effect. Each round
+  goes on where the last one ran out of time, and takes only brokers that are connected, so neither an absent broker nor a
+  slow one keeps the others waiting.
 - **What can't be ended is named,** with the time it acts, so that a person can end it at the service: in the answer
-  to the request, in the gateway's log, and in the audit entry `connection.drafts_ended`. What the sweep gives up on,
-  and what a leaving member leaves behind, is also sent as a notification (`keep_left`). Reasons are that the service
-  refuses the credential, that the broker has none, was revoked or has disabled the connection already, or that the
-  retries ran out. Removing succeeds all the same.
+  to the request, in the gateway's log, and in the audit entry `connection.drafts_ended`. Those who can end it hear of it
+  by a notification (`keep_left`) within about a minute, whoever asked for the removal: that an answer was made doesn't show
+  that anybody got it. The record of the item stays until the entry is
+  written, in the transaction that gives it up, and the notification is sent; one that can't be sent is tried again for
+  about a day. Reasons are that the service refuses the credential, that the broker has none, was revoked or has disabled
+  the connection already, that the retries ran out, or that a person set a draft to post sooner. The time it acts isn't
+  named then, because the record has the old one. Removing succeeds all the same.
 - **Disabling can be undone, so it deletes nothing.** The answer, and the connection's page before it, say how many
   drafts wait and when the first one posts. While the connection is disabled, renewals fail, and the notices of 6 go
   out. A broker that has disabled a connection no longer deletes anything either: to be rid of the drafts, remove the

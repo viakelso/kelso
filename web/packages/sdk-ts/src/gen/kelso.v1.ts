@@ -2127,7 +2127,7 @@ export interface paths {
         put?: never;
         /**
          * Disable a connection (narrowing; sent to the broker). Re-enabling is local at the broker.
-         * @description An owner or admin of the workspace disables any connection, another member's personal one included (offboarding, a safety lever): the entry then names the connection's owner and by_admin, on the owner's connection, so the owner reads it. Disabling and removing are all an admin does to another member's personal connection; every other change, the credential, a check and its held mail answer personal_connection.
+         * @description An owner or admin of the workspace disables any connection, another member's personal one included (offboarding, a safety lever): the entry then names the connection's owner and by_admin, on the owner's connection, so the owner reads it. Disabling and removing are all an admin does to another member's personal connection; every other change, the credential, a check and its held mail answer personal_connection. This is the way to stop a credential you suspect: a connected broker disables the connection at once. A removed connection can be disabled too, by its id, while disabled_at_broker is false: its broker is told at once, and the drafts that are left are named instead of deleted.
          */
         post: operations["disableConnection"];
         delete?: never;
@@ -2163,8 +2163,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Remove the gateway's connection (disables it at the broker first). Deleting the broker record and secret is local.
-         * @description As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin. The drafts kelso made with the connection are deleted at the service before its broker disables it. That takes a few seconds at most; drafts names what is left, and removing succeeds all the same.
+         * Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
+         * @description As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin. The drafts kelso made with the connection are deleted at the service before its broker disables it. The request waits a few seconds at most; drafts names what is left, disabled_at_broker says whether the broker has disabled the connection yet, and removing succeeds all the same. To stop a suspected credential at the broker at once, disable the connection first.
          */
         post: operations["removeConnection"];
         delete?: never;
@@ -4835,6 +4835,8 @@ export interface components {
             /** @description The digest (SHA-256, hex) of the broker's record of the connection the gateway holds: its fence and slots. Adopting a pending connection names it (ConnectionAdopt.record), so what is adopted is the record shown. Absent until a broker has reported one. */
             record_digest?: string;
             status: components["schemas"]["ConnectionStatus"];
+            /** @description Whether the broker has the connection disabled too, so that nothing can use its credential there. Only when status is disabled or removed. While false, the gateway refuses every call and goes on telling the broker: once it is connected, and for a removed connection once the drafts made with it are deleted. */
+            disabled_at_broker?: boolean;
             /**
              * @description What the broker's last identity probe of the credential said: ok, failing (health_code says why), offline (the broker could not be reached), unknown (never checked: no credential yet, or none since the connection was created or adopted).
              * @enum {string}

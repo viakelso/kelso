@@ -2149,6 +2149,7 @@ function Lifecycle({ c, onDone, offboarding }: { c: Connection; onDone: () => vo
     setResult(await api.removeConnection(c.id, stepUp({ title: t.stepUp, lines: [{ label: all.fields.connection, value: c.label }, { label: all.details.id, value: c.id }] })));
   });
   const status = result?.status ?? c.status;
+  const untold = (result ?? c).disabled_at_broker === false;
   const enable = result?.local_enable_command ?? c.local_enable_command;
   const del = result?.local_delete_command ?? c.local_delete_command;
   return (
@@ -2163,8 +2164,10 @@ function Lifecycle({ c, onDone, offboarding }: { c: Connection; onDone: () => vo
             {t.offboarding(offboarding)}
           </Alert>
         ) : null}
+        {status !== "disabled" && status !== "removed" ? <p className="text-sm">{t.suspected}</p> : null}
         {status === "disabled" ? (
           <>
+            {untold ? <Alert variant="warning">{t.untold}</Alert> : null}
             <DraftsWaiting d={(result ?? c).drafts} t={all.drafts} />
             <Command label={t.enable} command={enable} />
             <p className="text-sm text-muted-foreground">{t.enableAgain}</p>
@@ -2172,7 +2175,7 @@ function Lifecycle({ c, onDone, offboarding }: { c: Connection; onDone: () => vo
         ) : null}
         {status === "removed" ? (
           <>
-            <Alert>{t.removed}</Alert>
+            <Alert variant={untold ? "warning" : undefined}>{untold ? t.removedUntold : t.removed}</Alert>
             <DraftsEnded d={result?.drafts} t={all.drafts} />
             <Command label={t.delete} command={del} />
           </>
@@ -2180,7 +2183,7 @@ function Lifecycle({ c, onDone, offboarding }: { c: Connection; onDone: () => vo
         <ErrorAlert error={disable.error ?? remove.error} />
       </CardContent>
       <CardFooter>
-        {status !== "disabled" && status !== "removed" ? (
+        {(status !== "disabled" && status !== "removed") || untold ? (
           <Button variant="outline" onClick={() => setConfirm(true)}>
             {t.disable}
           </Button>
@@ -2195,7 +2198,7 @@ function Lifecycle({ c, onDone, offboarding }: { c: Connection; onDone: () => vo
           </Button>
         )}
       </CardFooter>
-      <Dialog open={confirm} onClose={() => setConfirm(false)} title={t.confirmTitle(c.label)} description={t.confirmBody}>
+      <Dialog open={confirm} onClose={() => setConfirm(false)} title={t.confirmTitle(c.label)} description={status === "removed" ? t.confirmUntoldBody : t.confirmBody}>
         <DraftsWaiting d={c.drafts} t={all.drafts} />
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={() => setConfirm(false)}>

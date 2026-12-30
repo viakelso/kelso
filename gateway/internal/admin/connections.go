@@ -225,6 +225,9 @@ func (a *Admin) connectionView(c store.Connection) gen.Connection {
 		}
 		v.AccountIdSteady = accountIDSteady(m.Account, c)
 	}
+	if c.BrokerID != nil && (c.Status == brokerlocal.StatusDisabled || c.Status == catalog.StatusRemoved) {
+		v.DisabledAtBroker = ptr(routing.DisabledAtBroker(c))
+	}
 	if c.ConnectorVersion != "" {
 		v.ConnectorVersion = ptr(c.ConnectorVersion)
 	}
@@ -340,6 +343,18 @@ func (a *Admin) connection(ctx context.Context, q *store.Queries, ref string, lo
 	return rows[0], nil
 }
 
+// connectionByID is a connection by its id, a removed one too.
+func (a *Admin) connectionByID(ctx context.Context, q *store.Queries, id string) (store.Connection, error) {
+	rows, err := q.ConnectionGet(ctx, string(a.cfg.Workspace), id)
+	if err != nil {
+		return store.Connection{}, internal(err)
+	}
+	if len(rows) != 1 || rows[0].ID != id {
+		return store.Connection{}, kelso.New(problem.NotFound, "connection")
+	}
+	return rows[0], nil
+}
+
 // visible applies connection visibility to a caller: a personal connection is its owner's (and an admin's), and
 // the token's connection constraints (an app's consent, a narrowed token) apply as in the catalog
 // (tokens.ConnectionAllowed). Callers of an app chain also check the live consent (consented).
@@ -379,6 +394,11 @@ func (a *Admin) consented(ctx context.Context, q *store.Queries, p core.Principa
 func (cs consentSet) allows(id string) bool { return cs == nil || slices.Contains(cs, id) }
 
 func (a *Admin) visibleConnection(ctx context.Context, ref string) (core.Principal, store.Connection, error) {
+	return a.visibleIn(ctx, func(q *store.Queries) (store.Connection, error) { return a.connection(ctx, q, ref, false) })
+}
+
+// visibleIn returns the connection read reads if the caller may see it; else not_found.
+func (a *Admin) visibleIn(ctx context.Context, read func(q *store.Queries) (store.Connection, error)) (core.Principal, store.Connection, error) {
 	p, err := a.caller(ctx)
 	if err != nil {
 		return p, store.Connection{}, err
@@ -389,7 +409,7 @@ func (a *Admin) visibleConnection(ctx context.Context, ref string) (core.Princip
 		if cs, err = a.consented(ctx, q, p); err != nil {
 			return err
 		}
-		c, err = a.connection(ctx, q, ref, false)
+		c, err = read(q)
 		return err
 	})
 	if err == nil && (!visible(p, c) || !cs.allows(c.ID)) {
@@ -413,10 +433,18 @@ func (a *Admin) changeableConnection(ctx context.Context, ref string) (core.Prin
 
 // offboardableConnection is visibleConnection for disabling or removing: as changeableConnection, except that an
 // admin or owner of the workspace may also disable or remove another member's personal connection (offboarding, a
-// safety lever). That is all an admin does to it (14 Shared and personal connections): no credential, rename,
+// safety lever). removed: also one that is removed, by its id, while its broker hasn't confirmed that. That is all an admin does to it (14 Shared and personal connections): no credential, rename,
 // ceiling, check, refresh or held mail. offboarding reports whether it is such a case, which the entry records.
-func (a *Admin) offboardableConnection(ctx context.Context, ref string) (p core.Principal, c store.Connection, offboarding bool, err error) {
-	p, c, err = a.visibleConnection(ctx, ref)
+func (a *Admin) offboardableConnection(ctx context.Context, ref string, removed bool) (p core.Principal, c store.Connection, offboarding bool, err error) {
+	p, c, err = a.visibleIn(ctx, func(q *store.Queries) (store.Connection, error) {
+		c, err := a.connection(ctx, q, ref, false)
+		if removed && kelso.CodeOf(err) == problem.NotFound {
+			if r, rerr := a.connectionByID(ctx, q, ref); rerr == nil && r.StopsConfirmed < r.Stops {
+				return r, nil
+			}
+		}
+		return c, err
+	})
 	if err != nil {
 		return p, c, false, err
 	}
@@ -1291,7 +1319,7 @@ func recordKnown(c store.Connection) bool {
 // needs the record calls it, and no read does: a read must not act on a broker.
 func (a *Admin) toChange(c store.Connection) store.Connection {
 	if !recordKnown(c) && c.BrokerID != nil {
-		if err := a.cfg.Hub.AskRecord(a.cfg.Workspace, core.BrokerID(*c.BrokerID), c.ID); err != nil {
+		if err := a.cfg.Hub.AskRecord(core.WorkspaceID(c.WorkspaceID), core.BrokerID(*c.BrokerID), c.ID); err != nil {
 			a.cfg.Log.Warn("ask for the broker's record", "connection", c.ID, "code", string(kelso.CodeOf(err)))
 		}
 	}
@@ -1305,7 +1333,7 @@ func (a *Admin) narrow(ctx context.Context, c store.Connection, next brokerlocal
 	if err != nil {
 		return nil, core.RecordPlace{}, internal(err)
 	}
-	out, err := a.cfg.Hub.Propose(ctx, a.cfg.Workspace, core.BrokerID(*c.BrokerID), &brokerv1.ChangeProposal{
+	out, err := a.cfg.Hub.Propose(ctx, core.WorkspaceID(c.WorkspaceID), core.BrokerID(*c.BrokerID), &brokerv1.ChangeProposal{
 		ChangeId: ids.New(ids.PrefixChange), Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: c.ID, Object: obj})
 	if err == nil {
 		err = outcomeErr(out)
@@ -1376,26 +1404,12 @@ func (a *Admin) NarrowConnectionCeiling(ctx context.Context, req gen.NarrowConne
 	return gen.NarrowConnectionCeiling200JSONResponse(a.connectionView(row)), nil
 }
 
-// after reloads a connection and audits a change to it that was already made, also when the caller has gone.
-func (a *Admin) after(ctx context.Context, p core.Principal, con, event string, fields map[string]any) (gen.NarrowConnectionCeiling200JSONResponse, error) {
-	var c store.Connection
-	err := a.recordRan(ctx, func(ctx context.Context, q *store.Queries) (err error) {
-		if c, err = a.connection(ctx, q, con, false); err != nil {
-			return err
-		}
-		f := map[string]any{"connection": c.ID, "label": c.Label}
-		for k, v := range fields {
-			f[k] = v
-		}
-		return a.audit(ctx, q, event, p.ID, f)
-	})
-	return gen.NarrowConnectionCeiling200JSONResponse(a.connectionView(c)), err
-}
-
 // DisableConnection disables a connection: the gateway stops routing to it at once, and the broker is told with a
-// NARROW proposal setting status disabled (best effort while it is offline). Enabling is local.
+// NARROW proposal setting status disabled (best effort while it is offline). Enabling is local. For a removed connection
+// whose broker hasn't confirmed that yet, because drafts are still being deleted with its credential, it only tells the
+// broker at once: whoever suspects the credential doesn't wait for the drafts.
 func (a *Admin) DisableConnection(ctx context.Context, req gen.DisableConnectionRequestObject) (gen.DisableConnectionResponseObject, error) {
-	p, c, offboarding, err := a.offboardableConnection(ctx, req.Connection)
+	p, c, offboarding, err := a.offboardableConnection(ctx, req.Connection, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1406,46 +1420,75 @@ func (a *Admin) DisableConnection(ctx context.Context, req gen.DisableConnection
 	}); err != nil {
 		return nil, err
 	}
-	a.changed(ctx, connStates(c.ID))
-	fields := offboarded(map[string]any{"broker_told": a.disableAtBroker(ctx, c, stop)}, c, offboarding)
-	v, err := a.after(ctx, p, c.ID, "connection.disabled", fields)
-	if err != nil {
-		return nil, err
+	type disabled struct {
+		view gen.Connection
+		err  error
 	}
-	d, err := a.draftsWaiting(ctx, c.ID)
-	if err != nil {
-		// Disabled all the same: an error here would say it isn't.
-		a.cfg.Log.Error("count the drafts of a disabled connection", "connection", c.ID, "err", err.Error())
+	res, ok := keeper.FollowUp(ctx, keeper.FollowUpTime, a.cfg.Log, func(ctx context.Context) (out disabled) {
+		a.changed(ctx, connStates(c.ID))
+		tctx, cancel := context.WithTimeout(ctx, keeper.FollowUpTime-keeper.TellTime) // the rest is for the records
+		told, _ := a.disableAtBroker(tctx, c, stop)
+		cancel()
+		fields := offboarded(map[string]any{"connection": c.ID, "label": c.Label, "broker_told": told}, c, offboarding)
+		var row store.Connection
+		if out.err = a.recordRan(ctx, func(ctx context.Context, q *store.Queries) (err error) {
+			if row, err = a.connectionByID(ctx, q, c.ID); err != nil {
+				return err
+			}
+			return a.audit(ctx, q, "connection.disabled", p.ID, fields)
+		}); out.err != nil {
+			return out
+		}
+		out.view = a.connectionView(row)
+		d, err := a.draftsWaiting(ctx, c.ID)
+		if err != nil {
+			// Disabled all the same: an error here would say it isn't.
+			a.cfg.Log.Error("count the drafts of a disabled connection", "connection", c.ID, "err", err.Error())
+		}
+		out.view.Drafts = d
+		return out
+	})
+	if !ok { // disabled here, and not confirmed at the broker yet
+		if c.Stops = stop; c.Status != "removed" {
+			c.Status = brokerlocal.StatusDisabled
+		}
+		res.view = a.connectionView(c)
 	}
-	v.Drafts = d
-	return gen.DisableConnection200JSONResponse(v), nil
+	if res.err != nil {
+		return nil, res.err
+	}
+	return gen.DisableConnection200JSONResponse(res.view), nil
 }
 
 // disableAtBroker narrows the broker's record to disabled, for the gateway's disabling stop (ConnectionStop); it reports
-// whether the broker applied it. A record that is disabled already is sent too: the broker's host may have enabled it since,
+// whether the broker applied it, and whether that is what confirmed the stop (first). A record that is disabled already is sent too: the broker's host may have enabled it since,
 // and only the broker's outcome confirms the stop.
-func (a *Admin) disableAtBroker(ctx context.Context, c store.Connection, stop int64) bool {
+func (a *Admin) disableAtBroker(ctx context.Context, c store.Connection, stop int64) (told, first bool) {
 	rec, err := current(a.toChange(c))
 	if err != nil {
-		return false
+		return false, false
 	}
 	rec.Status = brokerlocal.StatusDisabled
 	obj, at, err := a.narrow(ctx, c, rec)
 	if err != nil {
 		a.cfg.Log.Warn("disable at the broker", "connection", c.ID, "code", string(kelso.CodeOf(err)))
-		return false
+		return false, false
 	}
 	ctx, cancel := audit.Outlive(ctx)
 	defer cancel()
-	if err := a.tx(ctx, func(q *store.Queries) error {
-		if _, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(*c.BrokerID), c.ID, rec, obj, at, a.now()); err != nil {
+	wsp := core.WorkspaceID(c.WorkspaceID)
+	if err := a.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		if _, err := routing.Applied(ctx, q, wsp, core.BrokerID(*c.BrokerID), c.ID, rec, obj, at, a.now()); err != nil {
 			return err
 		}
-		return q.ConnectionStopConfirmed(ctx, stop, string(a.cfg.Workspace), c.ID, *c.BrokerID)
+		n, err := q.ConnectionStopConfirmed(ctx, stop, c.WorkspaceID, c.ID, *c.BrokerID)
+		first = n == 1
+		return err
 	}); err != nil {
 		a.cfg.Log.Error("disable at the broker: record", "connection", c.ID, "code", string(kelso.CodeOf(err)))
+		return true, false
 	}
-	return true
+	return true, first
 }
 
 // localDeleteCommand is the one line the broker host runs to delete a connection's record and credentials, which is
@@ -1454,57 +1497,89 @@ func localDeleteCommand(id string) string {
 	return "kelso-broker connection delete --connection " + id
 }
 
-// RemoveConnection removes a connection at the gateway and disables it at the broker; deleting the broker's record
+// RemoveConnection removes a connection at the gateway and has its broker disable it; deleting the broker's record
 // (and its credentials), which frees its account, is `kelso-broker connection delete` on the host. In between, while the
 // broker still has the credential, the drafts kelso made with it are deleted at the service, or they would post by
-// themselves; a broker that is still needed for that is told once the keeper is through (DisableEnded).
+// themselves; a broker that is still needed for that, or isn't connected, is told later by the keeper (TellBroker).
+//
+// The removal is made and recorded in one transaction. What follows goes on though the caller has gone, but the answer
+// doesn't wait longer than keeper.FollowUpTime for it; whatever is cut off there the keeper's sweep finishes.
 func (a *Admin) RemoveConnection(ctx context.Context, req gen.RemoveConnectionRequestObject) (gen.RemoveConnectionResponseObject, error) {
-	p, c, offboarding, err := a.offboardableConnection(ctx, req.Connection)
+	p, c, offboarding, err := a.offboardableConnection(ctx, req.Connection, false)
 	if err != nil {
 		return nil, err
 	}
-	var stop int64
-	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		if stop, err = q.ConnectionStop(ctx, a.now(), string(a.cfg.Workspace), c.ID); err != nil {
+	if err := a.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.ConnectionEnd(ctx, a.now(), string(a.cfg.Workspace), c.ID)
+		if err != nil {
 			return internal(err)
 		}
-		return internal(keeper.MarkEnding(ctx, q, a.cfg.Workspace, []string{c.ID}, a.now()))
+		if len(rows) != 1 {
+			return kelso.New(problem.NotFound, "connection") // removed meanwhile
+		}
+		c = rows[0]
+		if err := keeper.MarkEnding(ctx, q, a.cfg.Workspace, []string{c.ID}, a.now()); err != nil {
+			return internal(err)
+		}
+		return a.audit(ctx, q, "connection.removed", p.ID, offboarded(map[string]any{"connection": c.ID, "label": c.Label}, c, offboarding))
 	}); err != nil {
 		return nil, err
 	}
-	drafts, retrying := a.endDrafts(ctx, c.ID)
-	told := !retrying && a.disableAtBroker(ctx, c, stop)
-	err = a.tx(ctx, func(q *store.Queries) error {
-		if err := q.ConnectionRemove(ctx, a.now(), string(a.cfg.Workspace), c.ID); err != nil {
-			return internal(err)
-		}
-		return a.audit(ctx, q, "connection.removed", p.ID, offboarded(map[string]any{"connection": c.ID, "label": c.Label,
-			"broker_told": told}, c, offboarding))
-	})
-	if err != nil {
-		return nil, err
+	type removed struct {
+		row    store.Connection
+		drafts core.KeptEnded
 	}
-	a.changed(ctx, connStates(c.ID))
-	v := a.connectionView(c)
-	v.Status = gen.ConnectionStatusRemoved
-	v.Drafts = drafts
+	done, ok := keeper.FollowUp(ctx, keeper.FollowUpTime, a.cfg.Log, func(ctx context.Context) removed {
+		out := removed{row: c}
+		tell := func() {
+			ctx, cancel := context.WithTimeout(ctx, keeper.TellTime)
+			defer cancel()
+			a.TellBroker(ctx, a.cfg.Workspace, core.ConnectionID(c.ID))
+		}
+		a.changed(ctx, connStates(c.ID))
+		// An earlier stop the broker hasn't confirmed waits for nothing: whoever disabled the connection wanted that at once.
+		earlier := c.StopsConfirmed < c.Stops-1
+		if earlier {
+			tell()
+		}
+		var retrying bool
+		if out.drafts, retrying = a.endDrafts(ctx, c.ID); !earlier && !retrying {
+			tell()
+		}
+		if err := a.tx(ctx, func(q *store.Queries) error {
+			row, err := a.connectionByID(ctx, q, c.ID)
+			if err == nil {
+				out.row = row
+			}
+			return err
+		}); err != nil {
+			// Removed all the same: an error here would say it isn't.
+			a.cfg.Log.Error("read a removed connection", "connection", c.ID, "err", err.Error())
+		}
+		return out
+	})
+	if !ok {
+		done.row = c // removed here, and not confirmed at the broker yet
+	}
+	v := a.connectionView(done.row)
+	v.Drafts = httpapi.DraftsView(done.drafts)
 	return gen.RemoveConnection200JSONResponse(v), nil
 }
 
-// endDrafts deletes the drafts of a connection the gateway has stopped, and reports whether that goes on in the
-// background: its broker must then keep the connection.
-func (a *Admin) endDrafts(ctx context.Context, con string) (*gen.ConnectionDrafts, bool) {
+// endDrafts deletes the drafts of a connection the gateway has stopped and reports whether that goes on in the background: its
+// broker must then keep the connection.
+func (a *Admin) endDrafts(ctx context.Context, con string) (core.KeptEnded, bool) {
 	if a.cfg.Drafts == nil {
-		return nil, false
+		return core.KeptEnded{}, false
 	}
 	id := core.ConnectionID(con)
 	res, err := a.cfg.Drafts.End(ctx, a.cfg.Workspace, []core.ConnectionID{id}, keeper.RequestLimits)
 	if err != nil {
-		// The records are marked (keeper.MarkEnding), so the keeper's next pass takes them.
+		// The connection is marked (keeper.MarkEnding), so the keeper's next pass takes its drafts.
 		a.cfg.Log.Error("delete the drafts of a removed connection", "connection", con, "err", err.Error())
-		return nil, true
+		return core.KeptEnded{}, true
 	}
-	return httpapi.DraftsView(res), res.Retrying(id)
+	return res, res.Retrying(id)
 }
 
 // draftsWaiting counts the drafts a service holds for a connection; nil when there are none.
@@ -1523,28 +1598,42 @@ func (a *Admin) draftsWaiting(ctx context.Context, con string) (*gen.ConnectionD
 	return v, nil
 }
 
-// DisableEnded tells the broker to disable a connection the gateway stopped earlier, now that nothing kelso keeps needs
-// its credential any more (keeper.Config.Finished). One the broker has disabled already is left alone.
-func (a *Admin) DisableEnded(ctx context.Context, con core.ConnectionID) {
+// TellBroker tells the broker of a connection the gateway stopped to disable it, and reports whether the broker has
+// (keeper.Config.TellBroker). One that has confirmed the last stop is left alone.
+func (a *Admin) TellBroker(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool {
 	var c store.Connection
-	if err := a.tx(ctx, func(q *store.Queries) error {
-		rows, err := q.ConnectionGet(ctx, string(a.cfg.Workspace), string(con))
-		if err == nil && len(rows) == 1 {
+	if err := a.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		rows, err := q.ConnectionGet(ctx, string(wsp), string(con))
+		if err == nil && len(rows) != 1 {
+			return kelso.New(problem.NotFound, "connection")
+		}
+		if err == nil {
 			c = rows[0]
 		}
-		return internal(err)
+		return err
 	}); err != nil {
 		a.cfg.Log.Error("disable at the broker: read", "connection", string(con), "err", err.Error())
-		return
+		return false
 	}
-	if c.BrokerID == nil || c.Status == brokerlocal.StatusActive || c.StopsConfirmed >= c.Stops || !a.disableAtBroker(ctx, c, c.Stops) {
-		return
+	if c.BrokerID == nil || c.Status == brokerlocal.StatusActive || c.StopsConfirmed >= c.Stops {
+		return true // nothing to tell
 	}
-	if err := a.recordRan(ctx, func(ctx context.Context, q *store.Queries) error {
-		return a.audit(ctx, q, routing.EventDisabledAtBroker, "gateway", map[string]any{"connection": c.ID, "label": c.Label, "broker": *c.BrokerID})
+	told, first := a.disableAtBroker(ctx, c, c.Stops)
+	if !first {
+		return told
+	}
+	if a.cfg.Audit == nil {
+		return told
+	}
+	if err := audit.Ran(ctx, wsp, core.AuditAdmin, func(ctx context.Context) error {
+		return a.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+			return a.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditAdmin, Event: routing.EventDisabledAtBroker, Time: a.now(),
+				Fields: map[string]any{"connection": c.ID, "label": c.Label, "broker": *c.BrokerID, "actor": "gateway"}})
+		})
 	}); err != nil {
 		a.cfg.Log.Error("disable at the broker: the audit entry", "connection", c.ID, "err", err.Error())
 	}
+	return told
 }
 
 // GetSealTarget names the broker key a credential for this connection is sealed to (pkg/hpke), with what a client

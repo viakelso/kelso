@@ -23,17 +23,18 @@ export function DraftsWaiting({ d, t }: { d: Drafts | undefined; t: ConnPageText
 export function DraftsEnded({ d, t }: { d: Drafts | undefined; t: ConnPageText["drafts"] }) {
   if (!d) return null;
   const left = d.left ?? [];
+  const trying = left.length > 0 && left.length === d.waiting && left.every((l) => l.retrying);
   return (
     <>
       {d.deleted ? <Alert data-testid="drafts-deleted">{t.deleted(d.deleted)}</Alert> : null}
       {d.waiting ? (
         <Alert variant="warning" data-testid="drafts-left">
-          <p>{t.left(d.waiting)}</p>
+          <p>{trying ? t.trying(d.waiting) : t.left(d.waiting)}</p>
           <ul className="flex list-disc flex-col gap-1 ps-5">
             {left.map((l, i) => (
               <li key={i}>
                 <PlainText text={t.item(l.id ?? t.noId, l.channel, l.posts_at && when(l.posts_at), l.code)} />
-                {l.retrying ? `; ${t.retrying}` : null}
+                {l.retrying && !trying ? `; ${t.retrying}` : null}
               </li>
             ))}
             {d.waiting > left.length ? <li>{t.more(d.waiting - left.length)}</li> : null}

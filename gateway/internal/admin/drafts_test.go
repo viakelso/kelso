@@ -8,8 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/admin"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -37,6 +40,22 @@ func (w *world) keep(con, item string, acts time.Time) {
 			Input: json.RawMessage(`{"channel":"C0KELSO0001"}`), RenewAt: acts.Add(-7 * 24 * time.Hour), ActsAt: &acts, CallID: "call_x",
 			Chain: []string{string(w.owner)}, Now: time.Now()})
 	})
+}
+
+// connection is the stored connection, a removed one too.
+func (w *world) connection(id string) (c store.Connection) {
+	w.t.Helper()
+	w.q(func(q *store.Queries) error {
+		rows, err := q.ConnectionGet(w.ctx, string(w.wsp), id)
+		if err == nil && len(rows) != 1 {
+			err = errors.New("no such connection")
+		}
+		if err == nil {
+			c = rows[0]
+		}
+		return err
+	})
+	return c
 }
 
 func (w *world) remove(ref string) gen.Connection {
@@ -78,7 +97,7 @@ func TestDisablingCountsTheDrafts(t *testing.T) {
 }
 
 // Removing deletes the drafts while the broker still has the connection and the gateway already refuses its calls; the
-// broker is told to disable it after.
+// broker is told to disable it after. The removal is recorded before either, so that nothing that fails later loses it.
 func TestRemovingEndsTheDraftsFirst(t *testing.T) {
 	var w *world
 	d := &drafts{}
@@ -92,15 +111,16 @@ func TestRemovingEndsTheDraftsFirst(t *testing.T) {
 		if got := w.broker.records[c.Id].Status; got != brokerlocal.StatusActive {
 			t.Errorf("the broker's connection while the drafts are deleted: %s", got)
 		}
-		if got := w.get("work").Status; got != gen.ConnectionStatusDisabled {
-			t.Errorf("the gateway's connection while the drafts are deleted: %s", got)
+		if got := w.connection(c.Id).Status; got != "removed" || !slices.Contains(w.events(), "connection.removed") {
+			t.Errorf("the gateway's connection while the drafts are deleted: %s, audited %v", got, w.events())
 		}
 		return core.KeptEnded{Ended: 2, Left: []core.KeptLeft{{Connection: core.ConnectionID(c.Id), Item: "Q1", Channel: "C0KELSO0001",
 			ActsAt: acts, Code: "timeout"}}}, nil
 	}
 	v := w.remove("work")
-	if v.Status != gen.ConnectionStatusRemoved || w.broker.records[c.Id].Status != brokerlocal.StatusDisabled {
-		t.Fatalf("status %s, at the broker %s", v.Status, w.broker.records[c.Id].Status)
+	if v.Status != gen.ConnectionStatusRemoved || w.broker.records[c.Id].Status != brokerlocal.StatusDisabled ||
+		v.DisabledAtBroker == nil || !*v.DisabledAtBroker {
+		t.Fatalf("status %s, at the broker %s, answered %v", v.Status, w.broker.records[c.Id].Status, v.DisabledAtBroker)
 	}
 	got := v.Drafts
 	if got == nil || got.Deleted == nil || *got.Deleted != 2 || got.Waiting != 1 || got.Left == nil || len(*got.Left) != 1 {
@@ -115,7 +135,7 @@ func TestRemovingEndsTheDraftsFirst(t *testing.T) {
 }
 
 // Removing works whatever becomes of the drafts. While they are still tried, the broker keeps the connection, since its
-// credential deletes them; it is told once the keeper is through (DisableEnded), and only once.
+// credential deletes them, and the answer says so; it is told once the keeper is through (TellBroker), and only once.
 func TestRemovingWhileDraftsAreTried(t *testing.T) {
 	for name, answer := range map[string]func(con core.ConnectionID) (core.KeptEnded, error){
 		"left to retry": func(con core.ConnectionID) (core.KeptEnded, error) {
@@ -128,25 +148,25 @@ func TestRemovingWhileDraftsAreTried(t *testing.T) {
 			w := newWorldWith(t, func(c *admin.Config) { c.Drafts = d })
 			c := w.create("work", gen.ShortcutReadOnly, nil)
 			w.keep(c.Id, "Q1", time.Now().Add(30*24*time.Hour))
-			if v := w.remove("work"); v.Status != gen.ConnectionStatusRemoved {
-				t.Fatalf("status %s", v.Status)
+			if v := w.remove("work"); v.Status != gen.ConnectionStatusRemoved || v.DisabledAtBroker == nil || *v.DisabledAtBroker {
+				t.Fatalf("status %s, disabled at the broker %v", v.Status, v.DisabledAtBroker)
 			}
 			if got := w.broker.records[c.Id].Status; got != brokerlocal.StatusActive {
 				t.Fatalf("at the broker before the drafts are deleted: %s", got)
 			}
 			w.q(func(q *store.Queries) error {
-				ending, err := q.KeptIsEnding(w.ctx, string(w.wsp), c.Id)
-				if err == nil && !ending {
-					err = errors.New("the draft isn't marked as one to delete")
+				held, err := q.KeptHoldsStop(w.ctx, string(w.wsp), c.Id)
+				if err == nil && !held {
+					err = errors.New("the broker isn't kept from disabling the connection")
 				}
 				return err
 			})
-			w.admin.DisableEnded(w.ctx, core.ConnectionID(c.Id))
+			w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(c.Id))
 			if got := w.broker.records[c.Id].Status; got != brokerlocal.StatusDisabled {
 				t.Fatalf("at the broker after: %s", got)
 			}
 			n := len(w.events())
-			w.admin.DisableEnded(w.ctx, core.ConnectionID(c.Id))
+			w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(c.Id))
 			if len(w.events()) != n {
 				t.Fatal("the broker was told twice")
 			}
@@ -154,12 +174,191 @@ func TestRemovingWhileDraftsAreTried(t *testing.T) {
 	}
 }
 
-// DisableEnded never touches a connection that is in use.
-func TestDisableEndedLeavesAnActiveConnection(t *testing.T) {
+// TellBroker never touches a connection that is in use.
+func TestTellBrokerLeavesAnActiveConnection(t *testing.T) {
 	w := newWorld(t)
 	c := w.create("work", gen.ShortcutReadOnly, nil)
-	w.admin.DisableEnded(w.ctx, core.ConnectionID(c.Id))
+	w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(c.Id))
 	if got := w.broker.records[c.Id].Status; got != brokerlocal.StatusActive {
 		t.Fatalf("at the broker: %s", got)
+	}
+}
+
+// The background work serves every workspace: the broker of another one than the gateway's own is told just the same, and
+// what is recorded is recorded there.
+func TestTellBrokerOfAnotherWorkspace(t *testing.T) {
+	var cfg admin.Config
+	d := &drafts{end: func(cons []core.ConnectionID) (core.KeptEnded, error) {
+		return core.KeptEnded{Left: []core.KeptLeft{{Connection: cons[0], Item: "Q1", Code: "timeout", Retrying: true}}}, nil
+	}}
+	w := newWorldWith(t, func(c *admin.Config) { c.Drafts = d; cfg = *c })
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	w.remove("work")
+	cfg.Workspace = core.WorkspaceID(ids.New(ids.PrefixWorkspace))
+	elsewhere, err := admin.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !elsewhere.TellBroker(w.ctx, w.wsp, core.ConnectionID(c.Id)) || w.broker.records[c.Id].Status != brokerlocal.StatusDisabled {
+		t.Fatalf("at the broker: %s", w.broker.records[c.Id].Status)
+	}
+	if got := w.connection(c.Id); got.StopsConfirmed != got.Stops {
+		t.Fatalf("confirmed %d of %d", got.StopsConfirmed, got.Stops)
+	}
+	if es := w.events(); es[len(es)-1] != "connection.disabled_at_broker" {
+		t.Fatalf("audited %v", es)
+	}
+}
+
+// The caller goes away while the drafts are deleted. The connection is removed, its broker told and all of it recorded; only
+// the answer reaches nobody.
+func TestRemovingGoesOnWithoutTheCaller(t *testing.T) {
+	for _, gone := range []bool{false, true} {
+		d := &drafts{}
+		w := newWorldWith(t, func(c *admin.Config) { c.Drafts = d })
+		c := w.create("work", gen.ShortcutReadOnly, nil)
+		ctx, cancel := context.WithCancel(w.as())
+		d.end = func([]core.ConnectionID) (core.KeptEnded, error) {
+			if gone {
+				cancel()
+			}
+			return core.KeptEnded{}, nil
+		}
+		changed := w.changed
+		if _, err := w.admin.RemoveConnection(ctx, gen.RemoveConnectionRequestObject{Connection: "work"}); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		if got := w.connection(c.Id); got.Status != "removed" || got.StopsConfirmed != got.Stops ||
+			w.broker.records[c.Id].Status != brokerlocal.StatusDisabled || w.changed == changed {
+			t.Errorf("caller gone %v: status %s, stops %d of %d, at the broker %s", gone, got.Status, got.StopsConfirmed, got.Stops, w.broker.records[c.Id].Status)
+		}
+		es := w.events()
+		if n := len(es); n < 2 || !slices.Equal(es[n-2:], []string{"connection.removed", "connection.disabled_at_broker"}) {
+			t.Errorf("caller gone %v: audited %v", gone, es)
+		}
+	}
+}
+
+// The broker is away when a connection is removed, or disabled first and then removed. It is told when it is back; the
+// earlier disabling doesn't wait for drafts then.
+func TestRemovingWhileTheBrokerIsAway(t *testing.T) {
+	for _, first := range []bool{false, true} {
+		d := &drafts{}
+		w := newWorldWith(t, func(c *admin.Config) { c.Drafts = d })
+		c := w.create("work", gen.ShortcutReadOnly, nil)
+		w.keep(c.Id, "Q1", time.Now().Add(30*24*time.Hour))
+		w.broker.online = false
+		if first {
+			if _, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: "work"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		d.end = func(cons []core.ConnectionID) (core.KeptEnded, error) {
+			w.broker.online = true // it connects while the drafts are looked at
+			return core.KeptEnded{Left: []core.KeptLeft{{Connection: cons[0], Item: "Q1", Code: "broker_unavailable", Retrying: true}}}, nil
+		}
+		if v := w.remove("work"); v.DisabledAtBroker == nil || *v.DisabledAtBroker {
+			t.Errorf("disabled first %v: the answer says the broker has disabled it", first)
+		}
+		w.q(func(q *store.Queries) error {
+			owed, err := q.ConnectionsOwed(w.ctx, store.ConnectionsOwedParams{WorkspaceID: string(w.wsp), Before: time.Now().Add(time.Hour),
+				Brokers: []string{string(w.broker.brk)}, Lim: 10})
+			if err == nil && (len(owed) == 1) != first {
+				t.Errorf("disabled first %v: owed to the broker by now: %v", first, owed)
+			}
+			return err
+		})
+		if !w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(c.Id)) || w.broker.records[c.Id].Status != brokerlocal.StatusDisabled {
+			t.Errorf("disabled first %v: at the broker %s", first, w.broker.records[c.Id].Status)
+		}
+	}
+}
+
+// A stop somebody made before the removal, which the broker hasn't confirmed, goes out before anything is asked for the
+// drafts: whoever suspects the credential relies on that.
+func TestRemovingTellsOfAnEarlierStopFirst(t *testing.T) {
+	d := &drafts{}
+	w := newWorldWith(t, func(c *admin.Config) { c.Drafts = d })
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	w.keep(c.Id, "Q1", time.Now().Add(30*24*time.Hour))
+	w.broker.online = false
+	if _, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	w.broker.online = true
+	d.end = func(cons []core.ConnectionID) (core.KeptEnded, error) {
+		if got := w.broker.records[c.Id].Status; got != brokerlocal.StatusDisabled {
+			t.Errorf("at the broker while the drafts are deleted: %s", got)
+		}
+		return core.KeptEnded{Left: []core.KeptLeft{{Connection: cons[0], Item: "Q1", Code: "timeout", Retrying: true}}}, nil
+	}
+	if v := w.remove("work"); d.runs != 1 || v.DisabledAtBroker == nil || !*v.DisabledAtBroker {
+		t.Errorf("%d runs, disabled at the broker %v", d.runs, v.DisabledAtBroker)
+	}
+}
+
+// A broker is connected and never answers. Removing and disabling don't wait for it for long: the connection is stopped here,
+// and the answer says that its broker hasn't confirmed it, and what became of the drafts.
+func TestSilentBroker(t *testing.T) {
+	d := &drafts{end: func(cons []core.ConnectionID) (core.KeptEnded, error) {
+		return core.KeptEnded{Left: []core.KeptLeft{{Connection: cons[0], Item: "Q1", Code: "source_forbidden"}}}, nil
+	}}
+	w := newWorldWith(t, func(c *admin.Config) { c.Drafts = d })
+	c, other := w.create("work", gen.ShortcutReadOnly, nil), w.create("other", gen.ShortcutReadOnly, nil)
+	w.broker.silent = true
+	start := time.Now()
+	v := w.remove("work")
+	if v.Status != gen.ConnectionStatusRemoved || v.DisabledAtBroker == nil || *v.DisabledAtBroker || v.Drafts == nil || v.Drafts.Left == nil {
+		t.Errorf("removing: status %s, disabled at the broker %v, drafts %+v", v.Status, v.DisabledAtBroker, v.Drafts)
+	}
+	res, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := gen.Connection(res.(gen.DisableConnection200JSONResponse)); v.Status != gen.ConnectionStatusDisabled || v.DisabledAtBroker == nil || *v.DisabledAtBroker {
+		t.Errorf("disabling: status %s, disabled at the broker %v", v.Status, v.DisabledAtBroker)
+	}
+	if took := time.Since(start); took > 2*keeper.FollowUpTime {
+		t.Errorf("both took %s", took)
+	}
+	w.broker.silent = false
+	for _, id := range []string{c.Id, other.Id} { // still owed
+		if !w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(id)) || w.broker.records[id].Status != brokerlocal.StatusDisabled {
+			t.Errorf("at the broker afterwards: %s", w.broker.records[id].Status)
+		}
+	}
+}
+
+// Whoever suspects the credential after removing the connection can still stop it at the broker at once, by its id, until
+// the broker has confirmed; the connection stays removed.
+func TestDisablingARemovedConnection(t *testing.T) {
+	d := &drafts{end: func(cons []core.ConnectionID) (core.KeptEnded, error) {
+		return core.KeptEnded{Left: []core.KeptLeft{{Connection: cons[0], Item: "Q1", Code: "timeout", Retrying: true}}}, nil
+	}}
+	w := newWorldWith(t, func(c *admin.Config) { c.Drafts = d })
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	w.keep(c.Id, "Q1", time.Now().Add(30*24*time.Hour))
+	w.remove("work")
+	disable := func(ref string) (gen.Connection, error) {
+		res, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: ref})
+		if err != nil {
+			return gen.Connection{}, err
+		}
+		return gen.Connection(res.(gen.DisableConnection200JSONResponse)), nil
+	}
+	if _, err := disable("work"); kelso.CodeOf(err) != problem.NotFound {
+		t.Errorf("by its label: %v", err)
+	}
+	v, err := disable(c.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Status != gen.ConnectionStatusRemoved || v.DisabledAtBroker == nil || !*v.DisabledAtBroker || v.Drafts == nil || v.Drafts.Waiting != 1 ||
+		w.broker.records[c.Id].Status != brokerlocal.StatusDisabled || w.connection(c.Id).Status != "removed" {
+		t.Errorf("status %s, disabled at the broker %v, drafts %+v", v.Status, v.DisabledAtBroker, v.Drafts)
+	}
+	if _, err := disable(c.Id); kelso.CodeOf(err) != problem.NotFound {
+		t.Errorf("once the broker has confirmed: %v", err)
 	}
 }

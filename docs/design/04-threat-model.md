@@ -425,8 +425,11 @@ at the gateway at once, but the broker is told to disable it only when kelso has
 ([09](09-connectors.md#items-kelso-keeps-alive)): usually within seconds, else about ten minutes after the broker can be
 reached. Until then the gateway can still get the credential used, which only a compromised gateway could turn to
 something else. The one op that runs then deletes, names only drafts from the gateway's own record, and can't be called by
-an agent; the policy isn't asked, since a denial would let the draft post. Whoever suspects the gateway or the credential
-disables the connection first: the broker is told at once then, and the drafts are named instead of deleted.
+an agent; the policy isn't asked, since a denial would let the draft post. The answer, the connection's page and the CLI
+say while the broker hasn't disabled it (`disabled_at_broker`). Whoever suspects the gateway or the credential
+disables the connection instead, before removing it or after: a disabling is never held back, so the broker is told at
+once, and the drafts are named instead of deleted. A broker that is away when a connection is disabled or removed is told
+when it is back, and again until it has confirmed.
 
 ### Hosting operator
 

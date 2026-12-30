@@ -70,6 +70,11 @@ This will be the first public release. **There is no upgrade path from an instal
   deletes them at Slack first, and names those it couldn't delete with the time they post. Disabling a connection
   deletes nothing and says how many drafts wait and when the first one posts. A notice about a draft of a member who has
   left goes to the owners and admins.
+- Removing a connection stops it at the gateway at once and at its broker once its drafts are deleted. The gateway goes on
+  telling a broker that was away or didn't answer until it has confirmed; before, a connection removed while its broker was
+  away stayed enabled there. `disabled_at_broker` on a connection says whether the broker has it disabled. To stop a
+  credential you suspect at once, disable the connection: that works on a removed one too, by its id, until its broker has
+  confirmed.
 - An event's id is made only of what the event always shows. The ids of Mattermost's reaction events therefore change
   with this version: one that was read before the update can arrive once more under its new id. Two reactions to one post
   within the same millisecond are now one event. A subscription without content names `left_involvement` in `changes` for

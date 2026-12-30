@@ -403,7 +403,10 @@ func TestALateCreationReactivatesNothing(t *testing.T) {
 	t.Run("removed", func(t *testing.T) {
 		w := newConfirmWorld(t)
 		id, got, err := w.change(created, func(id string) {
-			w.q(func(q *store.Queries) error { return q.ConnectionRemove(w.ctx, w.clock.Now(), string(w.wsp), id) })
+			w.q(func(q *store.Queries) error {
+				_, err := q.ConnectionEnd(w.ctx, w.clock.Now(), string(w.wsp), id)
+				return err
+			})
 		})
 		if row := w.row(id); kelso.CodeOf(err) != problem.UnknownOutcome || row.Status != "removed" { // never the gateway's own not_found
 			t.Errorf("%v, status %s", err, row.Status)

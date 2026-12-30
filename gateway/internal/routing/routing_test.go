@@ -114,6 +114,10 @@ func TestConnectionsReadTheStore(t *testing.T) {
 	if _, err := cs.Get(w.ctx, w.wsp, "gone"); kelso.CodeOf(err) != problem.NotFound {
 		t.Fatalf("removed: %v", err)
 	}
+	// Deleting what kelso keeps there needs the removed connection still.
+	if c, err := cs.Get(core.WithEnding(w.ctx), w.wsp, "gone"); err != nil || c.Status != catalog.StatusRemoved {
+		t.Fatalf("removed, to end what is kept: %+v %v", c, err)
+	}
 	// The workspace's shared_person_accounts setting comes with each connection (catalog.PersonShared).
 	if c.SharedPersonAllowed || list[0].SharedPersonAllowed {
 		t.Fatal("shared person accounts allowed by default")

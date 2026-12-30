@@ -102,7 +102,7 @@ export function heldOf(r: unknown): Approval | undefined {
 
 /**
  * leaveConsequences lists what the leave procedure revokes (14 Members leaving, 29 Leaving), for "you" or a member's
- * name: tokens and devices, personal connections disabled at their brokers with the services where their credentials
+ * name: tokens and devices, personal connections disabled here and then at their brokers, with the services where their credentials
  * should be revoked too, watches and subscriptions, pending approvals reassigned, and what stays.
  */
 export function leaveConsequences(o: { who: string; personal: { label: string; connector: string }[] | undefined; devices?: number; watches?: number }): string[] {
@@ -114,10 +114,10 @@ export function leaveConsequences(o: { who: string; personal: { label: string; c
   );
   if (!o.personal) {
     // The list isn't known (still loading, or it failed): say what happens without claiming there is none.
-    out.push(`${their} personal connections, if any, are disabled at their brokers; revoke ${you ? "your" : "their"} credentials at those services too.`);
+    out.push(`${their} personal connections, if any, are disabled here at once, and at their brokers once the drafts kelso made with them are deleted; revoke ${you ? "your" : "their"} credentials at those services too.`);
   } else if (o.personal.length) {
     const services = [...new Set(o.personal.map((c) => serviceName(c.connector)))];
-    out.push(`${their} personal connections are disabled at their brokers: ${o.personal.map((c) => `${c.label} (${serviceName(c.connector)})`).join(", ")}.`);
+    out.push(`${their} personal connections are disabled here at once, and at their brokers once the drafts kelso made with them are deleted: ${o.personal.map((c) => `${c.label} (${serviceName(c.connector)})`).join(", ")}.`);
     out.push(`Revoke ${you ? "your" : "their"} credentials at ${services.join(", ")} too: kelso disables the connections, the service still has the grant.`);
   } else {
     out.push(`${you ? "You have" : `${o.who} has`} no personal connections here.`);

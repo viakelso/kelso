@@ -80,8 +80,8 @@ WHERE workspace_id = @workspace_id AND scope = 'personal' AND owner_user_id = @u
 ORDER BY id;
 
 -- name: MemberDisableConnection :many
--- As ConnectionStop; no row for a connection that is disabled already.
-UPDATE connections SET status = 'disabled', stops = stops + 1, updated_at = @now
+-- As ConnectionStop, and for good (end_stop): its owner leaves. No row for a connection that is disabled already.
+UPDATE connections SET status = 'disabled', stops = stops + 1, end_stop = stops + 1, updated_at = @now
 WHERE workspace_id = @workspace_id AND id = @id AND status IN ('active', 'pending')
 RETURNING stops;
 

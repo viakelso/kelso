@@ -534,7 +534,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log,
 		Intake: intake, Sources: g.sources, OAuthCallback: cfg.Origin + httpapi.OAuthCallbackPath,
 		MaxResponse: f.maxResponseMiB << 20, MaxRequest: f.limits.brokerRequestMiB << 20, MaxHeaders: f.limits.headerKiB << 10,
-		SendTimeout: f.tunnelSendTimeout, Presence: func(wsp core.WorkspaceID) { g.jobs.Wake(statesJob, wsp) }})
+		SendTimeout: f.tunnelSendTimeout, Presence: func(wsp core.WorkspaceID) {
+			g.jobs.Wake(statesJob, wsp)
+			g.jobs.Wake(keptJob, wsp) // what waited for the broker to end it
+		}})
 	if err != nil {
 		return err
 	}
@@ -755,26 +758,30 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			reach := keeper.Away
 			if err := st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 				rows, err := q.ConnectionGet(ctx, string(wsp), string(con))
-				if err != nil || len(rows) != 1 || rows[0].BrokerID == nil {
+				if err != nil || len(rows) != 1 {
 					return err
 				}
+				if rows[0].BrokerID == nil {
+					reach = keeper.Gone // no broker has the credential, and none will get it
+					return nil
+				}
 				brokers, err := q.BrokerGet(ctx, string(wsp), *rows[0].BrokerID)
-				if err == nil && len(brokers) == 1 && brokers[0].Status == "revoked" {
-					reach = keeper.Gone
+				if err == nil && len(brokers) == 1 {
+					reach = keeper.ReachOf(brokers[0], clock.Now())
 				}
 				return err
 			}); err != nil {
 				log.Warn("keeper: reading a connection's broker", "connection", string(con), "err", err.Error())
+				return keeper.Elsewhere // nothing is decided on an answer the database didn't give
 			}
 			return reach
 		},
-		Audit: func(ctx context.Context, e core.AuditEntry) error {
-			return audit.Ran(ctx, e.Workspace, e.Kind, func(ctx context.Context) error {
-				return st.WithWorkspace(ctx, e.Workspace, func(q *store.Queries) error { return alog.Append(ctx, q, e) })
-			})
-		},
+		Audit: alog.Append,
 		// g.admin is set below, before the first sweep.
-		Finished: func(ctx context.Context, _ core.WorkspaceID, con core.ConnectionID) { g.admin.DisableEnded(ctx, con) }}); err != nil {
+		TellBroker: func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool {
+			return g.admin.TellBroker(ctx, wsp, con)
+		},
+		Connected: hub.Connected}); err != nil {
 		return err
 	}
 	fetcher, err := wireFileFetch(g, st, cat, rt, tg, engine, pl, alog, clock) // GET /v1/files/{handle}

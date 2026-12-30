@@ -21,11 +21,16 @@ import (
 
 // fakeHub is a broker that applies every proposal and records it.
 type fakeHub struct {
+	silent    string // a broker that is connected and never answers
 	mu        sync.Mutex
 	proposals []*brokerv1.ChangeProposal
 }
 
-func (h *fakeHub) Propose(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error) {
+func (h *fakeHub) Propose(ctx context.Context, _ core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error) {
+	if h.silent != "" && string(brk) == h.silent {
+		<-ctx.Done()
+		return core.ChangeOutcome{}, ctx.Err()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.proposals = append(h.proposals, p)
@@ -53,7 +58,7 @@ func (e *env) broker() (group, brk string) {
 	group, brk = ids.New(ids.PrefixBrokerGroup), ids.New(ids.PrefixBroker)
 	e.exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, $2, $3)`, string(e.wsp), group, group)
 	e.exec(`INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
-		VALUES ($1, $2, $3, '\x01', '\x02', '\x03', 'active', 'sas', 'join_x')`, string(e.wsp), brk, group)
+		VALUES ($1, $2, $3, '\x01', '\x02', '\x03', 'active', 'sas', $4)`, string(e.wsp), brk, group, "join_"+brk)
 	return group, brk
 }
 

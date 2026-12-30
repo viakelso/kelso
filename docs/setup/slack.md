@@ -257,7 +257,9 @@ A reply draft needs `thread_ts` again when it is sent, since Slack doesn't retur
 hold them back any more. What it can't delete (Slack refuses the token, the broker is away for good) is named with the
 time it posts: delete it in Slack, among the account's scheduled messages. **Disabling deletes nothing,** since you may
 enable the connection again; it says how many drafts wait and when the first one posts. If you don't mean to enable it
-again, remove it instead of disabling it: a broker that has disabled a connection can't delete its drafts any more.
+again, remove it instead of disabling it: a broker that has disabled a connection can't delete its drafts any more. **If you
+suspect the token, disable the connection,** also one you have just removed: the broker stops it at once, while removing
+first uses the token to delete the drafts. The drafts are then yours to delete in Slack.
 
 `draft_days` (1 to 120) and `draft_renew_days` (1 to 119, fewer than `draft_days`) are settings of the connection.
 

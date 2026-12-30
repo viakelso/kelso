@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"sync/atomic"
@@ -590,8 +591,8 @@ func TestAnAnswerIsTheReportedRecord(t *testing.T) {
 	if _, err := unheld.st.BrokerRecord(unheld.ctx, unheld.wsp, unheld.brk, unheld.con, record(t, unheld.con), core.PlaceOf(1, 9)); err == nil {
 		t.Error("an answer claimed a connection that no broker holds")
 	}
-	// A connection the gateway removed is neither asked for nor updated.
-	w.q(func(q *store.Queries) error { return q.ConnectionRemove(w.ctx, time.Now(), string(w.wsp), w.con) })
+	// A connection the gateway removed and its broker disabled is neither asked for nor updated.
+	w.setStatus("removed")
 	if todo := w.report(holds(w.con, w.original)); len(todo.Unknown)+len(todo.Disable) != 0 {
 		t.Errorf("follow-up for a removed connection %+v", todo)
 	}
@@ -957,6 +958,31 @@ func TestAClippedSourceKeepsNothingBack(t *testing.T) {
 
 // While a stopped connection's drafts are being deleted at the service, its broker isn't sent the disabling, at a report
 // or a reconnect either: the credential goes with it. It is once they are through.
+func (w *recordWorld) end(q *store.Queries) error {
+	if rows, err := q.ConnectionEnd(w.ctx, time.Now(), string(w.wsp), w.con); err != nil || len(rows) != 1 {
+		return fmt.Errorf("removing: %d rows, %w", len(rows), err)
+	}
+	return keeper.MarkEnding(w.ctx, q, w.wsp, []string{w.con}, time.Now())
+}
+
+// A connection was removed while its broker was away. When the broker is back it is told, as for a disabled one: by its
+// report, also if it answers with a record the gateway doesn't know. Once it has confirmed that, the gateway is through.
+func TestARemovedConnectionIsDisabledAtItsBroker(t *testing.T) {
+	w := newRecordWorld(t)
+	w.q(w.end)
+	w.wantDisabling(w.report(holds(w.con, w.original)), w.original)
+	narrow := w.edited(narrower)
+	if todo := w.report(holds(w.con, narrow)); len(todo.Unknown) != 1 {
+		t.Fatalf("an unknown record of a removed connection isn't asked for: %+v", todo)
+	}
+	w.wantDisabling(w.answer(narrow), narrow)
+	w.wantStatus("after the broker's record", "removed")
+	w.confirm()
+	if todo := w.report(holds(w.con, narrow)); len(todo.Unknown)+len(todo.Disable) != 0 {
+		t.Errorf("follow-up after the broker confirmed: %+v", todo)
+	}
+}
+
 func TestABrokerIsNotToldWhileDraftsAreDeleted(t *testing.T) {
 	w := newRecordWorld(t)
 	acts := time.Now().Add(30 * 24 * time.Hour)
@@ -965,9 +991,8 @@ func TestABrokerIsNotToldWhileDraftsAreDeleted(t *testing.T) {
 			Input: json.RawMessage(`{}`), RenewAt: acts, ActsAt: &acts, CallID: "call_x", Chain: []string{"usr_x"}, Now: time.Now()}); err != nil {
 			return err
 		}
-		return keeper.MarkEnding(w.ctx, q, w.wsp, []string{w.con}, time.Now())
+		return w.end(q)
 	})
-	w.stop()
 	w.report(holds(w.con, w.original))
 	if p := w.disabling(); p != nil {
 		t.Fatalf("sent while the drafts are deleted: %v", p)

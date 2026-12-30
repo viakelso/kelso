@@ -522,6 +522,7 @@ type Connection struct {
 	ActsAsRun        int64
 	ActsAsRevision   int64
 	BrowserHostID    *string
+	EndStop          *int64
 	AccountIDSteady  *bool
 	SteadyAccountID  *string
 }
@@ -807,6 +808,8 @@ type KeptItem struct {
 	CreatedAt    time.Time
 	ActsAt       *time.Time
 	EndingSince  *time.Time
+	LeftCode     *string
+	Told         []string
 }
 
 type KeyRewrapJob struct {

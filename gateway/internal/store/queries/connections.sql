@@ -43,16 +43,52 @@ UPDATE connections SET status = @status, updated_at = @now WHERE workspace_id = 
 
 -- name: ConnectionStop :one
 -- The gateway disables a connection, which stays disabled until its broker has confirmed that (ConnectionStopConfirmed).
--- Returns the number of this disabling.
-UPDATE connections SET status = 'disabled', stops = stops + 1, updated_at = @now
+-- Returns the number of this disabling. A removed one stays removed: this stop only tells its broker at once.
+UPDATE connections SET status = CASE WHEN status = 'removed' THEN status ELSE 'disabled' END, stops = stops + 1, updated_at = @now
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING stops;
 
--- name: ConnectionStopConfirmed :exec
+-- name: ConnectionEnd :many
+-- Removes a connection: its last stop, and what kelso keeps with it is to be ended (end_stop); no row when it is removed
+-- already. One that is ending already (its owner left) and whose broker waits for that isn't stopped anew. It keeps its
+-- label for good: policy entries and token constraints name connections by label, so a new
+-- connection under the same label would inherit them.
+UPDATE connections SET status = 'removed', updated_at = @now,
+  stops = CASE WHEN end_stop = stops AND stops_confirmed < stops THEN stops ELSE stops + 1 END,
+  end_stop = CASE WHEN end_stop = stops AND stops_confirmed < stops THEN stops ELSE stops + 1 END
+WHERE workspace_id = @workspace_id AND id = @id AND status <> 'removed'
+RETURNING *;
+
+-- name: ConnectionsEnding :exec
+-- What kelso keeps with these connections is to be ended, also what is recorded later: they have been stopped for good. 0:
+-- by a stop that isn't the ending's own, so that nothing holds it back from the broker (KeptHoldsStop).
+UPDATE connections SET end_stop = 0
+WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[]) AND end_stop IS NULL;
+
+-- name: ConnectionKeeps :many
+-- The connection if something may still be kept with it (zero or one row). Locked, so that a removal comes before the
+-- check or after what the caller records.
+SELECT id FROM connections WHERE workspace_id = @workspace_id AND id = @id AND status = 'active' AND end_stop IS NULL
+FOR SHARE;
+
+-- name: ConnectionsOwed :many
+-- The connections whose brokers are still to be told of the gateway's last stop, one by @before at the latest (whoever made
+-- a newer one is telling the broker): disabled or removed, not confirmed, and not held back (KeptHoldsStop). In pages by id
+-- (@after), and only of @brokers, those that can be told: however many wait for another broker, they hide none of these.
+SELECT c.id, b.id AS broker_id FROM connections c
+JOIN brokers b ON b.workspace_id = c.workspace_id AND b.id = c.broker_id AND b.status <> 'revoked'
+WHERE c.workspace_id = @workspace_id AND c.status IN ('disabled', 'removed') AND c.stops_confirmed < c.stops
+  AND c.updated_at <= @before AND b.id = ANY(@brokers::text[]) AND c.id > @after::text
+  AND NOT (c.end_stop IS NOT NULL AND c.end_stop = c.stops AND c.stops_confirmed = c.stops - 1
+           AND EXISTS (SELECT 1 FROM kept_items k
+                       WHERE k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL))
+ORDER BY c.id LIMIT @lim;
+
+-- name: ConnectionStopConfirmed :execrows
 -- The broker made the gateway's disabling stop, read before it was proposed: from here on an enabling on its host counts,
--- unless the gateway has disabled the connection again since.
-UPDATE connections SET stops_confirmed = greatest(stops_confirmed, least(@stop::bigint, stops))
-WHERE workspace_id = @workspace_id AND id = @id AND broker_id = @broker_id::text;
+-- unless the gateway has disabled the connection again since. No row when that was confirmed before.
+UPDATE connections SET stops_confirmed = least(@stop::bigint, stops)
+WHERE workspace_id = @workspace_id AND id = @id AND broker_id = @broker_id::text AND stops_confirmed < least(@stop::bigint, stops);
 
 -- name: ConnectionStopNoted :exec
 UPDATE connections SET stops_noted = stops WHERE workspace_id = @workspace_id AND id = @id;
@@ -230,11 +266,6 @@ UPDATE connections SET broker_id = @broker_id::text, record_digest = @record_dig
                          THEN COALESCE((SELECT b.group_id FROM brokers b WHERE b.workspace_id = @workspace_id AND b.id = @broker_id::text), connections.broker_group_id)
                          ELSE connections.broker_group_id END
 WHERE connections.workspace_id = @workspace_id AND connections.id = @id;
-
--- name: ConnectionRemove :exec
--- A removed connection keeps its label for good: policy entries and token constraints name connections by label, so
--- a new connection under the same label would inherit them.
-UPDATE connections SET status = 'removed', updated_at = @now WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: ConnectionAbandon :exec
 -- A creation the broker refused: the pending row never became a connection (no policy entry, never callable), so

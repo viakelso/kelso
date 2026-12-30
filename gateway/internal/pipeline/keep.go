@@ -104,7 +104,7 @@ func (p *Pipeline) Renew(ctx context.Context, rn Renewal) (RenewResult, error) {
 // End ends one kept item at the service (manifest keep.end) of a connection the gateway has stopped or removed: rn is as
 // for Renew, Op still the renew op. It is decided by KeeperRule and run and audited like a renewal; it needs the broker
 // to hold the connection's credential still. An item the end op releases (keep.released: a person made it act sooner)
-// stays at the service and is no longer kept.
+// stays at the service, and its record until the keeper has told somebody.
 func (p *Pipeline) End(ctx context.Context, rn Renewal) (RenewResult, error) {
 	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: rn.Principal, input: rn.Input, renewal: &rn, ending: true}
 	ctx = core.WithEnding(core.WithCall(ctx, r.call))
@@ -174,17 +174,19 @@ func (r *run) renew1to5(ctx context.Context, rn Renewal) error {
 // names is recorded (a renewal does both: the old item goes, the renewed one is kept), unless the output says the
 // item was released (keep.released).
 func (r *run) recordKeeps(ctx context.Context, q *store.Queries, output json.RawMessage) error {
-	if err := r.dropKept(ctx, q); err != nil {
-		return err
-	}
 	k, ks := r.def.Keep, r.p.cfg.Keeps
 	if r.ending && ks != nil {
 		var out struct {
 			Released string `json:"released"`
 		}
 		_ = json.Unmarshal(output, &out) // an end op's answer: only this field matters here
-		r.released = out.Released
+		if r.released = out.Released; r.released != "" {
+			return nil // it stays at the service, so the keeper drops its record once somebody has been told
+		}
 		return ks.Unkeep(ctx, q, r.pr.Workspace, r.def.Connection.ID, r.renewal.Op, r.renewal.Item, nil)
+	}
+	if err := r.dropKept(ctx, q); err != nil {
+		return err
 	}
 	if k == nil || ks == nil {
 		return nil

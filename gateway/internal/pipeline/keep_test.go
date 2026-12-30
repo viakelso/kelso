@@ -485,6 +485,15 @@ func TestEndKeptDraft(t *testing.T) {
 			if res, err := w.p.End(ctx, rn); !res.Executed || !pipeline.Gone(err) || len(kept.ids()) != 0 {
 				t.Fatalf("ending it again: %v, kept %v", err, kept.ids())
 			}
+			// Set to post sooner by a person: it stays at Slack, and in the record until somebody has been told.
+			sooner := schedule(t, env, cfakes.SlackGeneral, "Draft one", at.Add(-24*time.Hour))
+			moved, _ := json.Marshal(map[string]string{"channel": cfakes.SlackGeneral, "id": sooner, "posts_at": at.UTC().Format(time.RFC3339),
+				"digest": slack.TextDigest("Draft one")})
+			_ = kept.Keep(ctx, nil, store.KeptPutParams{Op: "slack.draft.renew", Item: sooner, Input: moved})
+			rn.Item, rn.Input = sooner, moved
+			if res, err := w.p.End(ctx, rn); err != nil || res.Released == "" || len(kept.ids()) != 1 || len(env.Slack.Scheduled()) != n {
+				t.Fatalf("ending one that was moved: %v %+v, kept %v", err, res, kept.ids())
+			}
 		})
 	}
 }

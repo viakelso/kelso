@@ -682,6 +682,30 @@ test("disabling says how many drafts wait; removing names the one that is left",
   await axe(page, "drafts left");
 });
 
+test("while drafts are still deleted, removing says that the broker hasn't stopped the connection, and offers to", async ({ signedIn: page }) => {
+  await go(page, "/connections");
+  await page.evaluate(async (id) => {
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", drafts_tried: true, drafts: { waiting: 1, first_posts_at: "2031-03-04T05:06:07Z" } }) });
+  }, github);
+  await go(page, `/connections/${github}`);
+  await expect(page.getByText("Disable the connection: its broker stops it at once")).toBeVisible();
+  await page.getByRole("button", { name: "Remove with passkey" }).click();
+  await confirmStepUp(page, "Remove a connection");
+  await expect(page.getByText("Its broker hasn't disabled it yet")).toBeVisible();
+  await expect(page.getByText("its broker has disabled it")).toHaveCount(0);
+  await expect(page.getByTestId("drafts-left")).toContainText("kelso goes on deleting it");
+  // The page says so too when it is opened again, and Disable still works there.
+  await go(page, `/connections/${github}`);
+  await expect(page.getByText("Its broker hasn't disabled it yet")).toBeVisible();
+  await axe(page, "removed, the broker not told");
+  await page.getByRole("button", { name: "Disable" }).click();
+  const dialog = page.getByRole("dialog", { name: "Disable work-github?" });
+  await expect(dialog).toContainText("are then not deleted");
+  await dialog.getByRole("button", { name: "Disable" }).click();
+  await expect(page.getByText("its broker has disabled it")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Disable" })).toHaveCount(0);
+});
+
 test("adopt a connection created at the broker", async ({ signedIn: page, mockLog }) => {
   await go(page, "/connections/con_slackslackslackslackslack");
   // It starts at the one default (Balanced on the permission settings page), and says the broker keeps it read only

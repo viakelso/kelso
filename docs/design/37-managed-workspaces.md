@@ -126,12 +126,15 @@ error counts as no.
 
 | While the workspace is suspended or its app stopped | Work |
 |---|---|
-| goes on, as cleaning up | removing what has ended, pausing watches, taking sources back from their brokers, dropping kept items of removed connections, signing out devices without a live sign-in |
+| goes on, as cleaning up | removing what has ended, pausing watches, taking sources back from their brokers, telling brokers which connections to disable, signing out devices without a live sign-in |
 | goes on, because it uses nothing | the audit log with its checkpoints, the care of the keys (rotation, moving data to a new key), and working out and reporting the state of connections |
-| rests | proposing and renewing sources, resuming watches, renewing kept items at their service, notifications |
+| rests | proposing and renewing sources, resuming watches, renewing kept items or deleting them at their service, notifications |
 
 - **Notifications** aren't kept for later. What waits may reach its own end meanwhile, and after resuming a person gets one
   message about what is still open, not one for each that was missed.
+- **Drafts of a removed connection** ([09](09-connectors.md#items-kelso-keeps-alive)) are deleted once the workspace may be
+  used again, and its broker disables the connection after that: deleting them calls the service. Until then the gateway
+  signs no grant for the connection. One that posts meanwhile is recorded, and named after resuming.
 - **Credentials aren't renewed.** Renewing calls the service, so it is use. After a long suspension a service may have
   ended a sign-in, and the person has to connect again.
 

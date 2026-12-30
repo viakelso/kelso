@@ -267,18 +267,24 @@ const en = {
   },
   lifecycle: {
     title: "Disable or remove",
-    description: "Disabling stops every call at the broker. Re-enabling happens on the broker host only.",
+    description: "Either way agents lose access at once. Re-enabling a disabled connection happens on the broker host only.",
+    suspected:
+      "Do you suspect the credential? Disable the connection: its broker stops it at once. Removing it first deletes the drafts kelso made with it, which needs the credential, so the broker stops it only after that.",
+    untold: "The broker hasn't disabled it yet. kelso goes on telling it, as soon as it is connected.",
     enable: "To re-enable, run on the broker host:",
     enableAgain:
       "If the connection stays disabled, the broker didn't know yet that it had been disabled here: once the broker is connected, wait a moment and run the command again.",
     removed:
-      "The connection is removed from the gateway and disabled at the broker. The broker still holds its record and secret, and its service account stays pinned to it: no other connection on that broker can take the account until the broker host deletes it.",
+      "The connection is removed from the gateway, and its broker has disabled it. The broker still holds its record and secret, and its service account stays pinned to it: no other connection on that broker can take the account until the broker host deletes it.",
+    removedUntold:
+      "The connection is removed from the gateway: nothing can use it through kelso any more. Its broker hasn't disabled it yet: kelso first deletes the drafts it made with the connection, which needs the credential, and tells the broker after that, once it is connected. To stop the credential at the broker without waiting for the drafts, disable the connection. The broker still holds its record and secret, and its service account stays pinned to it until the broker host deletes it.",
     delete: "To delete the record and the secret and free the account, run on the broker host:",
     disable: "Disable",
     remove: "Remove with passkey",
     back: "Back to connections",
     confirmTitle: (label: string) => `Disable ${label}?`,
     confirmBody: "Calls stop at once. You can't re-enable it from here: that takes a command on the broker host.",
+    confirmUntoldBody: "Its broker is told to stop it at once. Drafts kelso made with it that are still at the service are then not deleted: each posts by itself unless someone deletes it there.",
     cancel: "Cancel",
     stepUp: "Remove a connection",
     offboarding: (owner: string) =>
@@ -290,6 +296,7 @@ const en = {
     waiting: (n: number, first?: string) =>
       `${n === 1 ? "1 draft" : `${n} drafts`} kelso made with it ${n === 1 ? "waits" : "wait"} at the service. If the connection stays disabled, ${n === 1 ? "it posts" : "they post"} by ${n === 1 ? "itself" : "themselves"}${first ? (n === 1 ? ` on ${first}` : `, the first on ${first}`) : ""}: enable it again before that, or delete ${n === 1 ? "it" : "them"} there.`,
     deleted: (n: number) => `${n === 1 ? "1 draft" : `${n} drafts`} kelso made with it ${n === 1 ? "was" : "were"} deleted at the service.`,
+    trying: (n: number) => `${n === 1 ? "1 draft is" : `${n} drafts are`} still at the service. kelso goes on deleting ${n === 1 ? "it" : "them"}; if that fails, whoever can delete ${n === 1 ? "it" : "them"} there is told, since ${n === 1 ? "it posts by itself" : "each posts by itself"}:`,
     left: (n: number) => `${n === 1 ? "1 draft" : `${n} drafts`} could not be deleted at the service and will post by ${n === 1 ? "itself" : "themselves"} unless deleted there:`,
     item: (id: string, channel: string | undefined, at: string | undefined, code: string) => `${id}${channel ? ` in ${channel}` : ""}, posts ${at ? `on ${at}` : "at an unknown time"} (${code})`,
     noId: "a draft without a known id",

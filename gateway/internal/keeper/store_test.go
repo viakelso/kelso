@@ -126,7 +126,8 @@ func TestStore(t *testing.T) {
 		t.Fatalf("connections to end: %v %v", got, err)
 	}
 	tx(func(q *store.Queries) error {
-		return q.ConnectionSetStatus(ctx, "removed", now, string(w), cons[0])
+		_, err := q.ConnectionEnd(ctx, now, string(w), cons[0])
+		return err
 	})
 	if due, _ = s.Due(ctx, w, now.Add(time.Hour), 10); len(due) != 0 {
 		t.Fatalf("due after unkeep and removal: %+v", due)
@@ -245,9 +246,6 @@ func TestStore(t *testing.T) {
 	tx(func(q *store.Queries) error {
 		if row, err := q.KeptWaiting(ctx, string(w), personal); err != nil || row.Items != 2 || !row.FirstActs.Equal(acts) {
 			t.Errorf("waiting %+v %v", row, err)
-		}
-		if ending, err := q.KeptIsEnding(ctx, string(w), personal); err != nil || ending {
-			t.Errorf("ending before it is marked: %v %v", ending, err)
 		}
 		return keeper.MarkEnding(ctx, q, w, []string{personal}, now)
 	})
