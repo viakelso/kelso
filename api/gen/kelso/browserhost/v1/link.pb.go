@@ -1,7 +1,8 @@
 // The link between the gateway and a browser host.
 //
-// DRAFT. Not a contract yet (docs/design/36-contracts.md): it may change in any way until a small piece of the real
-// gateway and of kelso-browserd have passed conformance/browserhost. The gateway implements it; nothing serves or calls it.
+// DRAFT. Not a contract yet (docs/design/36-contracts.md): it may change in any way until the real gateway and
+// the real kelso-browserd have passed every case of conformance/browserhost. The gateway implements it; nothing serves or
+// calls it.
 //
 // Spec: docs/design/38-browser-sessions.md (Between the gateway and the browser host, Leases, Viewers).
 //
@@ -968,8 +969,8 @@ func (x *Held) GetNumber() uint64 {
 type RenewResult struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	RequestId uint64                 `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	// At most 2 minutes. None: refused, and the browser is stopped, or the viewer ended, at once. The gateway stores the
-	// end of the lease before it answers.
+	// At most 2 minutes; the host takes a longer one as 2 minutes. None, zero or less: refused, and the browser is stopped,
+	// or the viewer ended, at once. The gateway stores the end of the lease before it answers.
 	Lease         *durationpb.Duration `protobuf:"bytes,2,opt,name=lease,proto3" json:"lease,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1408,7 +1409,8 @@ func (x *Events) GetEvents() []*Event {
 	return nil
 }
 
-// EventsStored: every event up to this one is stored, together with its audit entry.
+// EventsStored: every event up to this one is stored, together with its audit entry, or was before the gateway was
+// restored from a backup. So the gateway takes events after a gap, and stops at one that it refuses.
 type EventsStored struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Sequence      uint64                 `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`

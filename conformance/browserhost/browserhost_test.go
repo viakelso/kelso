@@ -15,16 +15,25 @@ func TestFakes(t *testing.T) { Run(t, Fakes) }
 
 const wrongRule = "KELSO_TEST_WRONG_FAKE"
 
-// A case that no wrong side fails proves nothing. Each of these fakes breaks one rule about restored gateways, and the
-// case for it has to fail. That runs in a process of its own, because a failed case fails its test.
+// A case that no wrong side fails proves nothing. Each of these fakes breaks one rule, and the case for it has to
+// fail. That runs in a process of its own, because a failed case fails its test.
 func TestWrongFakes(t *testing.T) {
 	for _, c := range []struct{ rule, inCase string }{
 		{trustsEqualNumber, "a restored gateway has the same number"},
 		{staysBehind, "a restored gateway is behind"},
 		{runsOnAfterConflict, "one number with two contents"},
 		{knowsOnlyLastSession, "a session starts once"},
+		{needsNoAnswer, "no lease before the first answer"},
+		{takesAnyLength, "a lease is too long"},
+		{takesAnyLength, "a lease of less than nothing"},
+		{takesLateYes, "a yes comes after the lease"},
+		{takesEarlierAnswer, "a lease answer crosses two hand-overs"},
+		{renewsEarlierNumber, "a question for an earlier number"},
+		{givesEarlierToken, "a token from before a person had control"},
+		{confirmsRefused, "a refused event isn't confirmed"},
+		{refusesGap, "a restored gateway has lost events"},
 	} {
-		t.Run(c.rule, func(t *testing.T) {
+		t.Run(c.rule+", "+c.inCase, func(t *testing.T) {
 			t.Parallel()
 			run := func(rule string) string {
 				cmd := exec.Command(os.Args[0], "-test.v", "-test.run=^TestWrongFake$/^"+strings.ReplaceAll(c.inCase, " ", "_")+"$") //nolint:gosec // this test

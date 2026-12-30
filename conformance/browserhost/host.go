@@ -219,6 +219,9 @@ func (h *FakeHost) want(w *v1.Want) {
 			}
 			h.started[s] = true
 			h.browsers[id] = &lease{profile: id, session: s}
+			if h.wrong == needsNoAnswer {
+				h.browsers[id].until = h.clock.Now().Add(Lease)
+			}
 		}
 	}
 	h.reached(id, w.GetNumber(), p.failure)
@@ -276,12 +279,20 @@ func (h *FakeHost) renewed(r *v1.RenewResult) {
 	if q.viewer == "" {
 		l = h.browsers[q.browser]
 	}
-	if !ok || l == nil || q.viewer == "" && h.profiles[q.browser].want.GetNumber() != q.number {
+	if ok && l == nil && q.viewer == "" && h.wrong == takesLateYes {
+		l = &lease{profile: q.browser, session: h.profiles[q.browser].want.GetRunning().GetSessionId()}
+		h.browsers[q.browser] = l
+	}
+	if !ok || l == nil || q.viewer == "" && h.profiles[q.browser].want.GetNumber() != q.number && h.wrong != takesEarlierAnswer {
 		return
 	}
+	length := r.GetLease().AsDuration()
+	if h.wrong != takesAnyLength {
+		length = min(length, Lease)
+	}
 	switch {
-	case r.GetLease() != nil:
-		if until := q.at.Add(min(r.GetLease().AsDuration(), Lease)); until.After(l.until) {
+	case length > 0 || r.GetLease() != nil && h.wrong == takesAnyLength:
+		if until := q.at.Add(length); until.After(l.until) {
 			l.until = until
 		}
 	case q.viewer != "":

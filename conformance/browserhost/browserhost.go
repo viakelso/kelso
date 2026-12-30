@@ -99,9 +99,21 @@ const (
 	staysBehind          = "gateway stays behind the host"
 	runsOnAfterConflict  = "host runs on after a conflict"
 	knowsOnlyLastSession = "host knows only the last session"
+	needsNoAnswer        = "host gives a lease before the first answer"
+	takesAnyLength       = "host takes a lease of any length"
+	takesLateYes         = "host starts a browser again on a late yes"
+	takesEarlierAnswer   = "host takes an answer for an earlier number"
+	renewsEarlierNumber  = "gateway renews an earlier number"
+	givesEarlierToken    = "gateway hands out a token for an earlier number"
+	confirmsRefused      = "gateway confirms an event it refused"
+	refusesGap           = "gateway refuses events after a gap"
 )
 
 // Run plays every case. Replace one side of Fakes by the real one.
+//
+// What the cases don't show, so that each side needs tests of its own: that whoever takes over may do so and watches
+// already; two openings in the same moment, because each call here ends before the next; that a browser stops at its
+// deadline without the host's process; and that access is checked at all, because Lose only says that it is gone.
 func Run(t *testing.T, s Sides) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

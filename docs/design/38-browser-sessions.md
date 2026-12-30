@@ -298,8 +298,8 @@ One list of cases (`conformance/browserhost`), played by a fake host against the
 gateway against the real `kelso-browserd`, over a link that holds messages back, repeats them, breaks and adds forged
 ones: lost and repeated answers, a restart on either side, two opens at once, a hand-over that crosses an end, a
 refused renewal, a second connection with the same certificate. Two fakes that agree prove nothing, so the contract
-isn't frozen before a small piece of the real gateway (approve, create, revoke, refuse a renewal) has passed. The
-gateway passes every case but those about viewers, which it doesn't have yet.
+stays a draft until both the real gateway and the real `kelso-browserd` have passed every case. The gateway passes all but
+those about viewers, which it doesn't have yet. `kelso-browserd` doesn't exist yet.
 
 ## The browser host
 

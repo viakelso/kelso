@@ -1,7 +1,8 @@
 // The link between the gateway and a browser host.
 //
-// DRAFT. Not a contract yet (docs/design/36-contracts.md): it may change in any way until a small piece of the real
-// gateway and of kelso-browserd have passed conformance/browserhost. The gateway implements it; nothing serves or calls it.
+// DRAFT. Not a contract yet (docs/design/36-contracts.md): it may change in any way until the real gateway and
+// the real kelso-browserd have passed every case of conformance/browserhost. The gateway implements it; nothing serves or
+// calls it.
 //
 // Spec: docs/design/38-browser-sessions.md (Between the gateway and the browser host, Leases, Viewers).
 //
@@ -138,8 +139,8 @@ message Held {
 // ask, that is answered already, or that was asked for an earlier number or on an earlier connection.
 message RenewResult {
   uint64 request_id = 1;
-  // At most 2 minutes. None: refused, and the browser is stopped, or the viewer ended, at once. The gateway stores the
-  // end of the lease before it answers.
+  // At most 2 minutes; the host takes a longer one as 2 minutes. None, zero or less: refused, and the browser is stopped,
+  // or the viewer ended, at once. The gateway stores the end of the lease before it answers.
   google.protobuf.Duration lease = 2;
 }
 
@@ -195,7 +196,8 @@ message Events {
   repeated Event events = 1;
 }
 
-// EventsStored: every event up to this one is stored, together with its audit entry.
+// EventsStored: every event up to this one is stored, together with its audit entry, or was before the gateway was
+// restored from a backup. So the gateway takes events after a gap, and stops at one that it refuses.
 message EventsStored {
   uint64 sequence = 1;
 }

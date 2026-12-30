@@ -189,7 +189,7 @@ func (g *FakeGateway) handle(f *v1.HostFrame) {
 	case *v1.HostFrame_Token:
 		if p := g.pending[f.Token.GetRequestId()]; p != nil {
 			delete(g.pending, f.Token.GetRequestId())
-			if t := f.Token.GetToken(); t != "" && g.profiles[p.profile].want.GetNumber() == p.number {
+			if t := f.Token.GetToken(); t != "" && (g.profiles[p.profile].want.GetNumber() == p.number || g.wrong == givesEarlierToken) {
 				p.answer <- t
 			}
 			close(p.answer)
@@ -203,15 +203,31 @@ func (g *FakeGateway) handle(f *v1.HostFrame) {
 			close(p.answer)
 		}
 	case *v1.HostFrame_Events:
-		var last uint64
-		for _, e := range f.Events.GetEvents() {
-			last = e.GetSequence()
-			if g.profiles[e.GetProfileId()] != nil && !slices.Contains(g.stored, last) {
-				g.stored = append(g.stored, last)
-			}
-		}
-		g.say(&v1.GatewayFrame{Frame: &v1.GatewayFrame_EventsStored{EventsStored: &v1.EventsStored{Sequence: last}}})
+		g.say(&v1.GatewayFrame{Frame: &v1.GatewayFrame_EventsStored{EventsStored: &v1.EventsStored{Sequence: g.store(f.Events.GetEvents())}}})
 	}
+}
+
+// store returns the last event that is stored. It stops at one that it refuses: a confirmation covers all before it.
+func (g *FakeGateway) store(list []*v1.Event) (last uint64) {
+	if n := len(g.stored); n > 0 {
+		last = g.stored[n-1]
+	}
+	for _, e := range list {
+		switch n := e.GetSequence(); {
+		case n <= last:
+		case g.wrong == refusesGap && n > last+1:
+			return last
+		case g.profiles[e.GetProfileId()] == nil:
+			if g.wrong != confirmsRefused {
+				return last
+			}
+			last = n
+		default:
+			g.stored = append(g.stored, n)
+			last = n
+		}
+	}
+	return last
 }
 
 // renew returns nil when the lease goes on, after storing its end.
@@ -223,7 +239,8 @@ func (g *FakeGateway) renew(r *v1.Renew) *session {
 		return &session{}
 	}
 	p := g.profiles[r.GetProfile().GetProfileId()]
-	if p == nil || p.current == nil || p.current.lost || p.want.GetRunning() == nil || p.want.GetNumber() != r.GetProfile().GetNumber() {
+	if p == nil || p.current == nil || p.current.lost || p.want.GetRunning() == nil ||
+		p.want.GetNumber() != r.GetProfile().GetNumber() && g.wrong != renewsEarlierNumber {
 		if p != nil && p.current != nil {
 			return p.current
 		}
