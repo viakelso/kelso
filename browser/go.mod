@@ -6,8 +6,13 @@ toolchain go1.27.5
 
 require (
 	github.com/coder/websocket v1.8.15
+	go.etcd.io/bbolt v1.4.3
 	golang.org/x/sys v0.50.0
+	google.golang.org/protobuf v1.36.12
+	viakelso.com/kelso/api v0.0.0
 	viakelso.com/kelso/pkg v0.0.0
 )
 
 replace viakelso.com/kelso/pkg => ../pkg
+
+replace viakelso.com/kelso/api => ../api

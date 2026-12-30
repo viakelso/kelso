@@ -7,7 +7,8 @@
 #   make check-part PART=lint  one part of check, as a CI job runs it (.github/workflows/check.yml)
 #   make check-changed  the checks for what the branch changes against main (BASE=<ref>), to iterate with; PLAN=1
 #                   prints them (scripts/check-changed.sh)
-#   make test-timing  the screening tests that measure CPU time, which need a build without -race (part of check)
+#   make test-timing  the tests that need a build without -race: the CPU time of screening, and a damaged memory of the
+#                   browser host (part of check)
 #   make notices    the third-party notices of a release, into .bin (part of check: fails when a dependency has no licence)
 #   make check-names    fail on a private name in a tracked file; the list is outside the repository, in the file
 #                   KELSO_BANNED_NAMES_FILE names (part of check: skipped with a notice without a list)
@@ -308,8 +309,9 @@ test-hooks:
 
 # The tests of the screening's CPU time (screen/*/linear_test.go), which -race would make ten times as long. They are
 # built only without it, so `make test` doesn't have them. The whole module runs: no list of names to forget one in.
+# And the browser host's memory on a damaged file (browser/internal/memory/damage_linux_test.go), where -race ends the test.
 test-timing:
-	@echo "test screen (without -race)"; go test -count=1 -timeout 5m ./screen/...
+	@echo "test screen, browser/internal/memory (without -race)"; go test -count=1 -timeout 5m ./screen/... ./browser/internal/memory
 
 vuln: tools
 	@for m in $(MODULES); do echo "govulncheck $$m"; (cd $$m && $(BIN)/govulncheck ./...); done
