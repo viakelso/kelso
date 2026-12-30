@@ -1,6 +1,7 @@
 package browserhost
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"os/exec"
@@ -8,10 +9,39 @@ import (
 	"testing"
 	"time"
 
+	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
+	"viakelso.com/kelso/api/gen/kelso/browserhost/v1/browserhostv1connect"
 	"viakelso.com/kelso/pkg/clock"
 )
 
 func TestFakes(t *testing.T) { Run(t, Fakes) }
+
+// A frame that a case forges comes after the host's Hello, however long that takes. Before it, the gateway would end the
+// connection, and nobody would ever send the frame again.
+func TestForgedFrameWaitsForTheHello(t *testing.T) {
+	c := clock.NewFake(time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
+	w := &world{T: t, clock: c, gw: NewFakeGateway(t, c)}
+	w.link = newLink(t, w.gw)
+	p, _ := w.gw.Profiles()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := dial(ctx, browserhostv1connect.NewLinkClient(w.link.client, w.link.url))
+	if err := s.Send(nil); err != nil { // the connection without a frame
+		t.Fatal(err)
+	}
+	go func() {
+		w.until("connected", func() bool {
+			w.link.toGateway.mu.Lock()
+			defer w.link.toGateway.mu.Unlock()
+			return w.link.toGateway.send != nil
+		})
+		time.Sleep(50 * time.Millisecond) // too short only hides a fault
+		_ = s.Send(&v1.HostFrame{Frame: &v1.HostFrame_Hello{Hello: &v1.Hello{}}})
+	}()
+	w.link.toGateway.forge(w, &v1.HostFrame{Frame: &v1.HostFrame_Events{Events: &v1.Events{Events: []*v1.Event{
+		{Sequence: 1, ProfileId: p, Event: &v1.Event_FileMoved{FileMoved: &v1.FileMoved{}}}}}}})
+	w.until("the event is stored", func() bool { return len(w.gw.Stored()) == 1 })
+}
 
 const wrongRule = "KELSO_TEST_WRONG_FAKE"
 

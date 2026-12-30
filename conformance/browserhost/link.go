@@ -33,6 +33,7 @@ type lane[F any] struct {
 	mu   sync.Mutex
 	conn context.Context // the connection that is up
 	send func(*F) error  // on it; nil: none
+	late bool            // conn still waits for its first frame, the Hello, which nothing may overtake
 	hold bool
 	held []*F
 	seen []*F // all that came, in its order
@@ -50,10 +51,15 @@ func (l *lane[F]) pass(conn context.Context, f *F, twice bool) error {
 		return nil
 	}
 	if twice {
-		if err := l.send(f); err != nil {
+		if err := l.deliver(f); err != nil {
 			return err
 		}
 	}
+	return l.deliver(f)
+}
+
+func (l *lane[F]) deliver(f *F) error {
+	l.late = false
 	return l.send(f)
 }
 
@@ -71,7 +77,7 @@ func (l *lane[F]) next(w *world) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.held) > 0 {
-		_ = l.send(l.held[0])
+		_ = l.deliver(l.held[0])
 		l.held = l.held[1:]
 	}
 }
@@ -82,7 +88,7 @@ func (l *lane[F]) free() {
 	defer l.mu.Unlock()
 	l.hold = false
 	for _, f := range l.held {
-		_ = l.send(f)
+		_ = l.deliver(f)
 	}
 	l.held = nil
 }
@@ -94,10 +100,11 @@ func (l *lane[F]) lose() {
 	l.hold, l.held = false, nil
 }
 
-// forge sends a frame that the other side didn't.
+// forge sends a frame that the other side didn't, on a connection that has begun: a gateway ends one that begins with
+// anything but a Hello, and nobody would send the frame again.
 func (l *lane[F]) forge(w *world, f *F) {
 	w.Helper()
-	w.until("connected", func() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.send != nil })
+	w.until("connected", func() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.send != nil && !l.late })
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err := l.send(f); err != nil {
@@ -129,10 +136,10 @@ func (l *lane[F]) all(w *world, fits func(*F) bool) (found []*F) {
 	return found
 }
 
-func (l *lane[F]) connect(conn context.Context, send func(*F) error) {
+func (l *lane[F]) connect(conn context.Context, send func(*F) error, late bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.conn, l.send, l.held = conn, send, nil // what was held got lost with the old connection
+	l.conn, l.send, l.late, l.held = conn, send, late, nil // what was held got lost with the old connection
 }
 
 // disconnect returns when nothing is sent on conn any more.
@@ -186,8 +193,8 @@ func (l *link) Connect(ctx context.Context, host *connect.BidiStream[v1.HostFram
 	l.cut = cancel
 	twice := l.twice
 	gw := dial(ctx, l.gw)
-	l.toHost.connect(ctx, host.Send)
-	l.toGateway.connect(ctx, gw.Send)
+	l.toHost.connect(ctx, host.Send, false)
+	l.toGateway.connect(ctx, gw.Send, true)
 	defer l.toHost.disconnect(ctx)
 	defer l.toGateway.disconnect(ctx)
 	l.mu.Unlock()
