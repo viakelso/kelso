@@ -7,7 +7,7 @@
     { "name": "cloud", "pattern": "cloud-[0-9]+" }
   ],
   "auth": { "variants": [{ "id": "basic", "kind": "basic" }] },
-  "account": { "probe": { "method": "GET", "path": "/rest/api/3/myself" }, "id": "/accountId", "per_server": false },
+  "account": { "probe": { "method": "GET", "path": "/rest/api/3/myself" }, "id": "/accountId", "per_server": false, "steady": "always" },
   "fence": {
     "default": ["https://{config.host}/", "https://api.atlassian.com/ex/jira/{config.cloud}/"]
   },

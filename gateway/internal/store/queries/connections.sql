@@ -183,6 +183,14 @@ WHERE workspace_id = @workspace_id AND id = @id AND broker_id = @broker_id::text
   AND @run::bigint > 0 AND @revision::bigint > 0
   AND (scopes_run, scopes_revision) < (@run::bigint, @revision::bigint);
 
+-- name: ConnectionSetSteady :exec
+-- Whether an account id is the account's own, in the broker's word, with the id it speaks of. It can depend on the
+-- credential, so one of an older credential than the scopes' changes nothing.
+UPDATE connections SET account_id_steady = sqlc.narg(steady)::boolean, steady_account_id = @account_id::text
+WHERE workspace_id = @workspace_id AND id = @id
+  AND @run::bigint > 0 AND @revision::bigint > 0
+  AND (scopes_run, scopes_revision) <= (@run::bigint, @revision::bigint);
+
 -- name: ConnectionSetAppClient :exec
 -- The OAuth app client id a credential put for slot app stored, as the broker returned it (not secret).
 UPDATE connections SET app_client_id = @app_client_id::text, updated_at = @now WHERE workspace_id = @workspace_id AND id = @id;

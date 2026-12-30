@@ -19,7 +19,8 @@
     "probe": {
       "method": "GET",
       "path": "/users/me/profile"
-    }
+    },
+    "steady": "never"
   },
   "auth": {
     "variants": [

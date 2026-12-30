@@ -8,7 +8,7 @@
       { "id": "token", "kind": "bearer", "header": { "name": "Authorization", "scheme": "Bearer" } }
     ]
   },
-  "account": { "probe": { "method": "GET", "path": "/api/me" }, "id": "/id" },
+  "account": { "probe": { "method": "GET", "path": "/api/me" }, "id": "/id", "steady": "always" },
   "fence": {
     "default": ["https://api.sample.example/"],
     "stream": ["https://api.sample.example/api/stream/"]

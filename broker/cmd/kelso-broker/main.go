@@ -61,6 +61,8 @@ import (
 	"viakelso.com/kelso/pkg/tunnelwire"
 )
 
+const accountUsage = "move the account pin ('' removes it); check the connection right after, because until then rules see the id as given here"
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	e := &env{stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}
@@ -571,7 +573,7 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		var st, account, scope, owner, shared string
 		fs.Var(&cfg, "config", "connector config key=value (repeatable)")
 		fs.StringVar(&st, "status", "", "active or disabled")
-		fs.StringVar(&account, "account", "\x00", "move the account pin ('' removes it)")
+		fs.StringVar(&account, "account", "\x00", accountUsage)
 		fs.StringVar(&shared, "allow-shared-account", "", "true or false")
 		fs.StringVar(&scope, "scope", "", "shared or personal")
 		fs.StringVar(&owner, "owner", "\x00", "usr_… owner of a personal connection")
@@ -619,7 +621,7 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		var major uint
 		var account string
 		fs.UintVar(&major, "major", 0, "the new manifest major version")
-		fs.StringVar(&account, "account", "\x00", "move the account pin ('' removes it)")
+		fs.StringVar(&account, "account", "\x00", accountUsage)
 		id, err := parse(fs, rest, true)
 		if err != nil {
 			return err

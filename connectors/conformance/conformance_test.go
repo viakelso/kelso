@@ -25,7 +25,7 @@ func base() manifest.Manifest {
 			{ID: "pat", Kind: manifest.AuthBearer},
 			{ID: "app", Kind: manifest.AuthOAuth2, OAuth: &manifest.OAuth{TokenURL: "https://demo.test/oauth/token", PKCE: "S256"}},
 		}},
-		Account: &manifest.Account{Probe: manifest.Probe{Method: "GET", Path: "/me"}, ID: manifest.Pointers{"/id"}},
+		Account: &manifest.Account{Probe: manifest.Probe{Method: "GET", Path: "/me"}, ID: manifest.Pointers{"/id"}, Steady: manifest.SteadyAlways},
 		Fence: map[string][]string{
 			"default": {"https://api.demo.test/v1/"},
 			"oauth":   {"https://demo.test/oauth/token"},

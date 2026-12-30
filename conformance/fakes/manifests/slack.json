@@ -16,7 +16,8 @@
     "probe": {
       "method": "POST",
       "path": "/auth.test"
-    }
+    },
+    "steady": "person"
   },
   "auth": {
     "variants": [

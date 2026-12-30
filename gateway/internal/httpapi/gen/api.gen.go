@@ -5840,6 +5840,9 @@ type ConnectedAccount struct {
 	// another app gives another id.
 	AccountId string `json:"account_id"`
 
+	// AccountIdSteady Whether account_id belongs to the account itself, as on GET /v1/connections. Absent when kelso can't tell.
+	AccountIdSteady *bool `json:"account_id_steady,omitempty"`
+
 	// AccountLabel Text from the service; escape it.
 	AccountLabel string `json:"account_label"`
 	Id           string `json:"id"`
@@ -5882,6 +5885,9 @@ type Connection struct {
 
 	// AccountId The account at the service, once one is connected. Two connections have the same account if connector, account_host and account_id are all equal, as strings; an account_host absent on both sides is equal. Opaque.
 	AccountId *string `json:"account_id,omitempty"`
+
+	// AccountIdSteady Whether account_id belongs to the account itself. true: it stays the same whichever OAuth app signs in and when a name or an address changes. false: it is the id of an integration or holds a name or an address, or it is an earlier id that the connection's next check replaces. Absent: kelso can't tell, for example for a pasted token of some services, or the broker doesn't say it.
+	AccountIdSteady *bool `json:"account_id_steady,omitempty"`
 
 	// AccountKind Chat actors: the account's kind from the identity probe (a person's or a bot's token); absent when the connector doesn't say, which counts as a person.
 	AccountKind *ConnectionAccountKind `json:"account_kind,omitempty"`
@@ -7205,6 +7211,9 @@ type ManagedConnection struct {
 
 	// AccountId The account at the service; compare it together with connector and account_host, see ConnectedAccount.
 	AccountId string `json:"account_id"`
+
+	// AccountIdSteady Whether account_id belongs to the account itself, as on GET /v1/connections. Absent when kelso can't tell.
+	AccountIdSteady *bool `json:"account_id_steady,omitempty"`
 
 	// AccountLabel Text from the service; escape it.
 	AccountLabel string `json:"account_label"`

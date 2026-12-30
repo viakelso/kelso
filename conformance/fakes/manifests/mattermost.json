@@ -13,7 +13,8 @@
     "probe": {
       "method": "GET",
       "path": "/users/me"
-    }
+    },
+    "steady": "always"
   },
   "auth": {
     "variants": [
@@ -962,7 +963,7 @@
     }
   ],
   "title": "Mattermost",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "watches": {
     "mattermost.post.account_changed": {
       "cadence": {

@@ -134,6 +134,20 @@ func TestLintRules(t *testing.T) {
 			op(m, "github.issue.get").Routes[0].Account = "/user/id"
 		}},
 		{"account_acts_as", func(m *Manifest) { m.Account.ActsAs = "login" }},
+		// A new connector can't forget to say whether its ids are steady, nor claim a rule it has no means for.
+		{"account_steady", func(m *Manifest) { m.Account.Steady = "" }},
+		{"account_steady", func(m *Manifest) { m.Account = &Account{Probe: Probe{Mail: true}} }},
+		{"account_steady", func(m *Manifest) { m.Account.Steady = "usually" }},
+		{"account_steady", func(m *Manifest) { m.Account.Steady = SteadyStableID }}, // no stable_id
+		{"account_steady", func(m *Manifest) { m.Account.StableID, m.Account.ActsAs = Pointers{"/node_id"}, "/login" }},
+		{"account_steady", func(m *Manifest) { m.Account.Steady = SteadyPerson }}, // no kind
+		{"account_steady", func(m *Manifest) {
+			m.Account.Steady, m.Account.Kind = SteadyPerson, &AccountKind{Constant: ActorBot}
+		}},
+		{"account_steady", func(m *Manifest) {
+			m.Account.Steady = SteadySignIn
+			m.Auth.Variants = slices.DeleteFunc(m.Auth.Variants, func(v AuthVariant) bool { return v.Kind == "oauth2" })
+		}},
 		// The first default entry names the accounts' server: with a fixed host it would be the same for every server.
 		{"account_per_server", func(m *Manifest) {
 			on := true

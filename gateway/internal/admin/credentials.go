@@ -775,6 +775,10 @@ func (a *Admin) recordAccount(ctx context.Context, by core.PrincipalID, con stri
 			return q.ConnectionSetHealth(ctx, store.ConnectionSetHealthParams{Health: "ok", Now: a.now(),
 				WorkspaceID: string(a.cfg.Workspace), ID: con})
 		}
+		if err := q.ConnectionSetSteady(ctx, store.ConnectionSetSteadyParams{Steady: r.AccountIdSteady, AccountID: acct, Run: run,
+			Revision: r.GetRevision(), WorkspaceID: string(a.cfg.Workspace), ID: con}); err != nil {
+			return err
+		}
 		return a.auditPersonShared(ctx, q, by, con)
 	}); err != nil {
 		a.cfg.Log.Error("record the connection's account", "connection", con, "code", string(kelso.CodeOf(err)))

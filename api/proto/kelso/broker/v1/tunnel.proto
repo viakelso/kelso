@@ -440,6 +440,8 @@ message CredentialResult {
   // The account_acts_as until now, when a sign-in gave the pinned account another one that rules may name (manifest
   // account.acts_as_fixed).
   string account_acts_as_was = 16;
+  // Whether account_id is the account's own (CredentialSlotState.account_id_steady).
+  optional bool account_id_steady = 17;
 }
 
 message ExecResult {
@@ -635,6 +637,12 @@ message CredentialSlotState {
   repeated string scopes = 6;
   bool no_scopes = 7;
   int64 revision = 8; // as CredentialResult.revision
+  // Of the default slot only: whether the connection's account id, account_id, is the account's own, which stays the same
+  // whichever integration signs in and when a name or address changes. Said where only the broker can tell (manifest
+  // account.steady: stable_id, sign_in). Absent: it can't tell either, the gateway goes by the manifest alone, or the broker
+  // is from before this field.
+  string account_id = 9;
+  optional bool account_id_steady = 10;
 }
 
 // ConnectionLock is a connection's lock as the broker reports it (27 Locks, ADR-0039).

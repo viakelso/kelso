@@ -13,7 +13,7 @@ func baseManifest() Manifest {
 	return Manifest{
 		ID: "chat", Version: "1.0.0", Contract: 1,
 		Auth:    Auth{Variants: []AuthVariant{{ID: "token", Kind: AuthBearer, Header: &HeaderAuth{Name: "Authorization", Scheme: "Bearer"}}}},
-		Account: &Account{Probe: Probe{Method: "POST", Path: "/auth.test"}, ID: Pointers{"/team_id", "/user_id"}},
+		Account: &Account{Probe: Probe{Method: "POST", Path: "/auth.test"}, ID: Pointers{"/team_id", "/user_id"}, Steady: SteadyAlways},
 		Fence: map[string][]string{
 			"default": {"https://chat.example/api/", "https://id.example/v1/userinfo"},
 			"oauth":   {"https://auth.example/token"},

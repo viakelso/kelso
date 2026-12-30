@@ -521,6 +521,8 @@ type Connection struct {
 	ActsAsRun        int64
 	ActsAsRevision   int64
 	BrowserHostID    *string
+	AccountIDSteady  *bool
+	SteadyAccountID  *string
 }
 
 type ConnectionActivity struct {

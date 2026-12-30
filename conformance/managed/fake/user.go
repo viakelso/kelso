@@ -80,9 +80,11 @@ func (g *Gateway) userConnections(c *call) (int, any, *refusal) {
 	items := []any{}
 	for _, k := range c.w.Connections {
 		if k.UserID == c.u.ID && k.State == "active" {
-			items = append(items, map[string]any{"id": k.ID, "label": k.Label, "connector": k.Connector, "connector_major": 1,
+			m := map[string]any{"id": k.ID, "label": k.Label, "connector": k.Connector, "connector_major": 1,
 				"scope": "personal", "owner": c.u.ID, "status": "active", "health": "ok", "state": "ok", "broker_group": "pool",
-				"origin": "tunnel", "account_id": k.Account, "account_label": k.Label, "created_at": stamp(k.Created)})
+				"origin": "tunnel", "account_id": k.Account, "account_label": k.Label, "created_at": stamp(k.Created)}
+			g.sayIDSteady(m)
+			items = append(items, m)
 		}
 	}
 	return http.StatusOK, map[string]any{"items": items, "complete": true}, nil

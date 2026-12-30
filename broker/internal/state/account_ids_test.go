@@ -65,6 +65,24 @@ func TestAnIDIsOfOneAccount(t *testing.T) {
 		}
 		p.want(a, brokerlocal.AccessRead, "the account's own connection")
 	})
+	// The connection that moved is gone. What it was pinned to is known only as the id that the earlier one leads to.
+	t.Run("known from an earlier id alone", func(t *testing.T) {
+		p := newPool(t)
+		moved, old, con := p.shared(), p.shared(), p.shared()
+		p.mustSignIn(moved)
+		p.mustSignIn(old)
+		p.steady()
+		if err := p.check(moved); err != nil {
+			t.Fatal(err)
+		}
+		p.lock(moved, state.LockOptions{Access: "read"})
+		p.deleteConnection(moved)
+		p.answer(other, steadyAccount)
+		if _, err := p.signIn(con); state.Code(err) != brokerlocal.CodeAccountMismatch {
+			t.Errorf("not refused: %v", err)
+		}
+		p.want(old, brokerlocal.AccessRead, "still pinned to the earlier id")
+	})
 }
 
 // Two accounts name the same earlier id. It stays with the first, whose limits hold for who is pinned to it.

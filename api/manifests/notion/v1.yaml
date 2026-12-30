@@ -41,6 +41,8 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.14.0 The account says when its id is steady (09 Steady account ids): once the connection is pinned with the
+#          workspace and the person.
 #   1.13.0 The account of a sign-in or a personal token is the workspace and the person (account.stable_id), so another app
 #          or a new sign-in is still the same account. An existing connection moves to it at its next check. Upgrade gateways
 #          first, and there is no way back: see CHANGELOG.md.
@@ -58,7 +60,7 @@
 #   1.5.0  Raw tier (31 Classify).
 #   1.4.0  Uploads: notion.file.upload. Needs the insert content capability, as notion.block.append.
 id: notion
-version: 1.13.0
+version: 1.14.0
 contract: 1
 title: Notion
 
@@ -91,6 +93,7 @@ account:
   # An integration's bot is another user for every app, and perhaps for every sign-in. The workspace and the person who
   # signed in stay. An internal integration has no person, only its workspace: its account is the bot.
   id: /id
+  steady: stable_id
   stable_id: [/bot/workspace_id, /bot/owner/user/id]
   acts_as: /id
   label: /bot/workspace_name

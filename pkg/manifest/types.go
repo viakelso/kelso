@@ -183,10 +183,13 @@ type Account struct {
 	// ActsAsFixed says that rules and op input name the account by ActsAs too, a mail address that can be given to somebody
 	// else (Google's). The broker then keeps it in the record, and a check that finds another one is refused
 	// (account_renamed) until somebody signs in again. ID is an address too then, and StableID never is.
-	ActsAsFixed bool      `json:"acts_as_fixed,omitempty"`
-	Label       string    `json:"label,omitempty"`
-	Alt         *AltProbe `json:"alt,omitempty"`   // second probe, e.g. Gmail send-only via OIDC userinfo
-	Lower       bool      `json:"lower,omitempty"` // lower-case the account id (Gmail addresses)
+	ActsAsFixed bool `json:"acts_as_fixed,omitempty"`
+	// Steady says when the account id belongs to the account itself, so that it stays the same whichever integration signs in
+	// and when a name or an address changes (one of SteadyRules; IsSteady). Every connector says it.
+	Steady string    `json:"steady,omitempty"`
+	Label  string    `json:"label,omitempty"`
+	Alt    *AltProbe `json:"alt,omitempty"`   // second probe, e.g. Gmail send-only via OIDC userinfo
+	Lower  bool      `json:"lower,omitempty"` // lower-case the account id (Gmail addresses)
 	// PerServer says whether two servers of the service can give the same id to different accounts, so that it takes the
 	// server to tell them apart (AccountHost). A connector whose fence takes config, for a service people host themselves,
 	// says true or false; false when the id names the server already.
@@ -199,6 +202,44 @@ type Account struct {
 	// and changes everything the service holds, so kelso warns about it (06 Identity probe). Display
 	// only: it never loosens or refuses anything.
 	Admin *AccountAdmin `json:"admin,omitempty"`
+}
+
+// When an account id is steady (Account.Steady).
+const (
+	SteadyAlways   = "always"    // the service's own number for the account
+	SteadyNever    = "never"     // it holds an address or a name
+	SteadyPerson   = "person"    // a person's is; a bot's belongs to the integration (Account.Kind tells them apart)
+	SteadyStableID = "stable_id" // once the connection is pinned with Account.StableID
+	// SteadySignIn: an account that signed in with OAuth is a person's. A pasted token can be of a person or of an
+	// integration's own user, and the service doesn't say which.
+	SteadySignIn = "sign_in"
+)
+
+// SteadyRules are the values of Account.Steady.
+var SteadyRules = []string{SteadyAlways, SteadyNever, SteadyPerson, SteadyStableID, SteadySignIn}
+
+// IsSteady is what the API says about an account id (account_id_steady); nil when it can't be told. kind is the account's
+// kind, "" when unknown. said is the word of the broker, which alone knows how the connection is pinned and signed in.
+func (a *Account) IsSteady(kind string, said *bool) *bool {
+	if a == nil {
+		return nil
+	}
+	var steady bool
+	switch a.Steady {
+	case SteadyAlways:
+		steady = true
+	case SteadyNever:
+	case SteadyPerson:
+		if kind == "" {
+			return nil
+		}
+		steady = kind == ActorPerson
+	case SteadyStableID, SteadySignIn:
+		return said
+	default:
+		return nil
+	}
+	return &steady
 }
 
 // AccountAdmin marks an administrator's account: the value at Pointer is a string whose space-separated words

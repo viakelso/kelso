@@ -266,7 +266,7 @@ func (s *State) brokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 		// scopes: they only decide what is offered, and without the credential the broker refuses the call.
 		for _, c := range r.GetCredentials() {
 			if c.GetSlot() == brokerlocal.SlotDefault && ids.Check(ids.PrefixConnection, c.GetConnectionId()) == nil {
-				errs = append(errs, q.ConnectionReportScopes(ctx, store.ConnectionReportScopesParams{
+				errs = append(errs, steady(ctx, q, wsp, brk, run, c, at), q.ConnectionReportScopes(ctx, store.ConnectionReportScopesParams{
 					Scopes: brokerlocal.ScopesOf(c.GetScopes(), c.GetNoScopes()), Run: run,
 					Revision: c.GetRevision(), Now: now,
 					WorkspaceID: string(wsp), ID: c.GetConnectionId(), BrokerID: string(brk)}))
@@ -637,6 +637,18 @@ func accountLabel(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, r
 	}
 	return q.ConnectionSetAccountLabel(ctx, store.ConnectionSetAccountLabelParams{AccountLabel: label,
 		AccountKind: kind, AccountContext: context, AccountActsAs: actsAs, Run: run, Revision: c.GetCredentialRevision(), AccountAdmin: c.GetAccountAdmin(), Now: now, WorkspaceID: string(wsp), ID: rec.ID, AccountID: rec.Account})
+}
+
+// steady stores what the broker says of the account id c names: whether it is the account's own. A report from before the
+// record the gateway knows can speak of the account the connection had then.
+func steady(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, run int64,
+	c *brokerv1.CredentialSlotState, at core.RecordPlace) error {
+	rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), c.GetConnectionId())
+	if err != nil || len(rows) != 1 || rows[0].BrokerID == nil || *rows[0].BrokerID != string(brk) || order(at, rows[0]) < 0 {
+		return err
+	}
+	return q.ConnectionSetSteady(ctx, store.ConnectionSetSteadyParams{Steady: c.AccountIdSteady, AccountID: c.GetAccountId(),
+		Run: run, Revision: c.GetRevision(), WorkspaceID: string(wsp), ID: c.GetConnectionId()})
 }
 
 // adoptable records a connection the local operator created as pending; a record the gateway already knows is

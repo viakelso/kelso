@@ -616,7 +616,7 @@ completing a session all answer with the same object:
 | `deadline` | in `created`, `started`, `awaiting_completion` | when this state expires |
 | `url` | only in the answer that creates the session | the link for the browser. It is given once; a lost one means a new session |
 | `reason` | in `failed`, `cancelled` | from the list below |
-| `connection` | only in `completed` | `id`, `account_id` and, for some services, `account_host` ([which account it is](#knowing-an-account-again)), `account_label` (text from the service, to be escaped), `limited` |
+| `connection` | only in `completed` | `id`, `account_id` and, for some services, `account_host` ([which account it is](#knowing-an-account-again)), `account_id_steady` where kelso can tell, `account_label` (text from the service, to be escaped), `limited` |
 | `reconnected` | only in `completed` | whether the account already belonged to a connection of this user, which then kept its id |
 
 ```
@@ -632,7 +632,8 @@ POST /v1/managed-workspaces/{ws}/connect-sessions/cse_…/complete
 {"code": "…", "user": "u_81…"}
 
 200 {"id": "cse_…", "state": "completed", "user": "u_81…", "connector": "github", "reconnected": false,
-     "connection": {"id": "con_…", "account_id": "583231", "account_label": "octocat", "limited": false}}
+     "connection": {"id": "con_…", "account_id": "583231", "account_id_steady": true,
+                    "account_label": "octocat", "limited": false}}
 
 202 {"id": "cse_…", "state": "completing", "user": "u_81…", "connector": "github"}
 ```
@@ -818,6 +819,10 @@ It compares ids for equality only, and names a connection it uses by the connect
 | telegram | the bot's numeric id | the connector | tokens only |
 | mail | the login and the IMAP server | the connector | passwords only |
 
+- **`account_id_steady`** says for each connection whether its id is the account's own (`true`), or one that can change
+  (`false`): an integration's, one with a name or an address in it, or an earlier id of a Google or Notion connection that
+  its next check replaces. It is absent where kelso can't tell. [09](09-connectors.md#steady-account-ids) has the rule of
+  every connector.
 - **What changes an id anyway:** a Slack workspace that joins an Enterprise organization can give its people new ids; an
   Atlassian site or a user name on Data Center can be renamed. The account then counts as another one: connecting it
   again makes a second connection, and a session that names the old one ends with `other_account`.

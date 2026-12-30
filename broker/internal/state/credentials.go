@@ -547,13 +547,13 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 		if err != nil {
 			return nil, credentialRefusal(err)
 		}
-		return s.result(g.Con, res), nil
+		return s.Result(g.Con, res), nil
 	case OpCheck:
 		res, err := s.Check(ctx, g.Con, slot)
 		if err != nil {
 			return nil, credentialRefusal(err)
 		}
-		return s.result(g.Con, res), nil
+		return s.Result(g.Con, res), nil
 	default:
 		return nil, &grant.Error{Code: grant.RefusalLocalOnly, Reason: "credential op not allowed over the tunnel"}
 	}
@@ -582,12 +582,18 @@ func slotOf(slot string) string {
 	return slot
 }
 
-// result builds a CredentialResult (metadata only) with the app client id when the connection has one.
-func (s *State) result(con string, c Committed) *brokerv1.CredentialResult {
+// Result builds a CredentialResult (metadata only) with the app client id when the connection has one.
+func (s *State) Result(con string, c Committed) *brokerv1.CredentialResult {
 	r := &brokerv1.CredentialResult{AccountId: c.Account.ID, AccountLabel: c.Account.Label, AccountKind: c.Account.Kind,
 		AccountContext: c.Account.Context, AccountAdmin: c.Account.Admin, Scopes: c.Scopes, NoScopes: brokerlocal.NoScopes(c.Scopes),
 		AccountActsAs: c.Account.ActsAs, AccountWas: c.AccountWas, AccountActsAsWas: c.ActsAsWas,
 		ClientId: c.ClientID, Revision: c.Revision, Generation: c.Generation}
+	_ = s.st.View(func(tx *store.Tx) error {
+		if rec, ok, err := tx.Record(con); err == nil && ok && rec.Account == c.Account.ID {
+			r.AccountIdSteady = s.accountIDSteady(tx, rec)
+		}
+		return nil
+	})
 	if !c.Expires.IsZero() {
 		r.ExpiresAtUnix = c.Expires.Unix()
 	}
@@ -600,6 +606,31 @@ func (s *State) result(con string, c Committed) *brokerv1.CredentialResult {
 		})
 	}
 	return r
+}
+
+// accountIDSteady says whether rec's account id is the account's own, where only the broker can tell (manifest
+// account.steady); nil where it can't tell either, or the gateway knows it from the manifest.
+func (s *State) accountIDSteady(tx *store.Tx, rec brokerlocal.ConnectionRecord) *bool {
+	m, ok := s.ms.Get(rec.Connector, rec.Major)
+	if !ok || m.Manifest.Account == nil || rec.Account == "" {
+		return nil
+	}
+	var steady bool
+	switch m.Manifest.Account.Steady {
+	case manifest.SteadyStableID:
+		if tx.PinIsGiven(rec.ID) {
+			return nil // the operator's text, which no answer of the service has shown to be an id of either form
+		}
+		steady = tx.PinIsStable(rec.ID)
+	case manifest.SteadySignIn:
+		if c, ok, err := tx.CredentialMeta(rec.ID, brokerlocal.SlotDefault); err != nil || !ok || c.Kind != store.KindOAuth2 {
+			return nil
+		}
+		steady = true
+	default:
+		return nil
+	}
+	return &steady
 }
 
 // Check probes the stored credential of a slot and compares the account with the pin (06 Identity probe: "and on
@@ -684,7 +715,7 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 	}
 	res := Committed{Account: acct, Version: cred.Version, Revision: cred.Revision, Scopes: cred.Scopes,
 		Expires: cred.ExpiresAt, ClientID: cred.ClientID, Generation: cred.Generation}
-	if acct.Earlier != "" && rec.Account == acct.Earlier || unnamed(rec, acct) {
+	if acct.Earlier != "" && rec.Account == acct.Earlier || unnamed(rec, acct) || s.pinIsGiven(con) {
 		if err := s.checkMovesPin(rec, acct, &res); err != nil {
 			return Committed{}, err
 		}
@@ -709,12 +740,19 @@ func unnamed(rec brokerlocal.ConnectionRecord, acct Account) bool {
 	return acct.ActsAsFixed && rec.Account == acct.ID && rec.AccountActsAs == ""
 }
 
+// pinIsGiven reports whether only the operator's order says which account con is pinned to.
+func (s *State) pinIsGiven(con string) (given bool) {
+	_ = s.st.View(func(tx *store.Tx) error { given = tx.PinIsGiven(con); return nil })
+	return given
+}
+
 func accountChanged() *ChangeError {
 	return refuse(grant.RefusalRequestMismatch, "the connection's account changed meanwhile: check again")
 }
 
 // checkMovesPin is the one change a check makes: the pin of the account it has just found moves to the manifest's
-// account.stable_id, with the id rules name it by, and the gateway is told of the new record.
+// account.stable_id, with the id rules name it by, and the gateway is told of the new record. A pin the operator gave, which
+// names the account already, is confirmed, so that it is no longer the operator's word alone.
 func (s *State) checkMovesPin(rec brokerlocal.ConnectionRecord, acct Account, res *Committed) error {
 	err := s.update(func(tx *store.Tx) error {
 		cur, ok, err := tx.Record(rec.ID)
@@ -726,6 +764,7 @@ func (s *State) checkMovesPin(rec brokerlocal.ConnectionRecord, acct Account, re
 		}
 		switch {
 		case unnamed(cur, acct):
+		case cur.Account == acct.ID && (!acct.ActsAsFixed || cur.AccountActsAs == acct.ActsAs): // only confirms it
 		case cur.Account == acct.Earlier:
 			if err := s.mayMove(tx, cur, acct, true); err != nil {
 				return err
@@ -751,6 +790,9 @@ func (s *State) checkMovesPin(rec brokerlocal.ConnectionRecord, acct Account, re
 			if next, err = s.activate(tx, next, SourceLocal, k); err != nil {
 				return err
 			}
+		}
+		if !recordChanged(cur, next) {
+			return nil
 		}
 		if err := tx.PutRecord(next); err != nil {
 			return err

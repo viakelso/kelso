@@ -221,6 +221,7 @@ func (a *Admin) connectionView(c store.Connection) gen.Connection {
 		if k := m.Account.Kind.Fixed(); k != "" {
 			v.AccountKind = (*gen.ConnectionAccountKind)(&k) // every account of the connector is of this kind
 		}
+		v.AccountIdSteady = accountIDSteady(m.Account, c)
 	}
 	if c.ConnectorVersion != "" {
 		v.ConnectorVersion = ptr(c.ConnectorVersion)
@@ -274,6 +275,22 @@ func (a *Admin) connectionView(c store.Connection) gen.Connection {
 		v.HealthCode = ptr(c.HealthCode)
 	}
 	return v
+}
+
+// accountIDSteady says whether c's account id is the account's own; nil when it can't be told or there is no account.
+func accountIDSteady(a *manifest.Account, c store.Connection) *bool {
+	if c.AccountID == nil {
+		return nil
+	}
+	var said *bool
+	if c.SteadyAccountID != nil && *c.SteadyAccountID == *c.AccountID {
+		said = c.AccountIDSteady
+	}
+	var kind string
+	if c.AccountKind != nil {
+		kind = *c.AccountKind
+	}
+	return a.IsSteady(kind, said)
 }
 
 // connectionConfig returns a connection's config and fence (as URLs) from the record its broker reported, or the

@@ -124,7 +124,7 @@ var Checks = []string{
 	"ceiling scope", "ceiling connector", "ceiling policy", "policy", "grace", "limit users", "limit destructions",
 	"operator suspension", "operator deletion", "history", "new history", "tokens after a restore",
 	"link once", "link deadline", "cookie", "origin", "return address", "code hidden", "code", "code deadline", "other person",
-	"accepted user", "final state", "account hidden", "other account", "other user's account", "limited account", "limited account at activation", "limited account first", "same account", "superseded",
+	"accepted user", "final state", "account hidden", "account id steady", "other account", "other user's account", "limited account", "limited account at activation", "limited account first", "same account", "superseded",
 	"account at activation", "account after a wait", "newer sign-in", "newer sign-in that waits", "newer sign-in that ended",
 	"waiting sign-in taken over", "click not taken over", "disconnect ends sign-ins", "disconnect while completing", "named connection",
 	"cancelled by suspension", "destroy order", "backup days", "outcome while suspended", "outcome of another", "idempotency",

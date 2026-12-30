@@ -405,5 +405,6 @@ func pinOf(a *Account) *Account {
 	c := *a
 	c.Label, c.Kind, c.Context, c.Admin, c.PerServer = "", nil, "", nil, nil
 	c.StableID, c.ActsAs, c.ActsAsFixed = nil, "", false // compared apart: a minor version may add them
+	c.Steady = ""                                        // says something about the pin and doesn't change it
 	return &c
 }

@@ -94,6 +94,7 @@ type fakeBroker struct {
 	checkScopes  []string                 // check reports a sign-in with these scopes
 	revision     int64                    // of the credential check reports
 	run          int64                    // the number of the run that answers
+	steady       *bool                    // check says this of the account id
 	checkAdmin   bool                     // check reports an administrator's account
 	checkKind    string                   // check reports this account kind ("" for bot)
 	pins         *brokerlocal.ApproverSet // pinned approvers; a CREATE with a statement is verified against them
@@ -359,7 +360,7 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 		}
 		res.AccountId, res.AccountLabel, res.AccountKind, res.AccountContext = "1234", "octocat", "bot", "Acme"
 		res.AccountAdmin, res.Scopes, res.NoScopes = f.checkAdmin, f.checkScopes, brokerlocal.NoScopes(f.checkScopes)
-		res.Revision = f.revision
+		res.Revision, res.AccountIdSteady = f.revision, f.steady
 		res.AccountWas, res.AccountActsAs, res.AccountActsAsWas = f.accountWas, f.actsAs, f.actsAsWas
 		if f.checkKind != "" {
 			res.AccountKind = f.checkKind
