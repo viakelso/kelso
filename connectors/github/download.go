@@ -47,7 +47,7 @@ import (
 // field maps' scope.repo points at.
 const (
 	ItemTypeReleaseAsset = "github.release.asset"
-	ItemTypeBlob         = "github.blob"
+	ItemTypeRepo         = "github.repo"
 )
 
 // maxReads is the gateway's bound on the declared reads of a run (opruntime.MaxReadsPerRun); maxDirs bounds the
@@ -184,7 +184,7 @@ type FileRef struct {
 	Ref  string `json:"ref,omitempty" kelso:"summary" doc:"A branch or tag name of the repository (not a commit sha); the default branch when absent." jsonschema:"maxLength=255,pattern=^[^\\s\\x00-\\x1f\\x7f~^:?*\\[\\\\]+$"`
 }
 
-// RepoFile is a repository file at a ref: its blob sha is the content's hash and its size is exact.
+// RepoFile is a repository file at a ref; its size is exact.
 type RepoFile struct {
 	// Repo is "owner/name" in lower case: the repository the requests named.
 	Repo   string `json:"repo"`
@@ -192,7 +192,7 @@ type RepoFile struct {
 	Name   string `json:"name"`
 	Ref    string `json:"ref,omitempty"`
 	Commit string `json:"commit"`
-	SHA    string `json:"sha"`
+	SHA    string `json:"sha" doc:"Names this version of the file to github.file.put. It is sealed: not GitHub's blob sha, and another value on every read. To see whether the file changed, compare commit."`
 	Size   int64  `json:"size"`
 	Mode   string `json:"mode,omitempty"`
 }
@@ -314,7 +314,11 @@ var FileGet = kit.Op[FileGetIn, RepoFile]{
 			case !last && e.Type == "tree":
 				tree = e.SHA
 			case last && e.Type == "blob" && (e.Mode == "100644" || e.Mode == "100755") && e.Size != nil && *e.Size >= 0:
-				return RepoFile{Repo: in.full(), Path: in.Path, Name: seg, Ref: in.Ref, Commit: commit, SHA: e.SHA,
+				sha, err := sealBlob(ctx, in.RepoRef, in.Path, e.SHA)
+				if err != nil {
+					return RepoFile{}, err
+				}
+				return RepoFile{Repo: in.full(), Path: in.Path, Name: seg, Ref: in.Ref, Commit: commit, SHA: sha,
 					Size: *e.Size, Mode: e.Mode}, nil
 			default:
 				return RepoFile{}, errNoFile
@@ -322,6 +326,21 @@ var FileGet = kit.Op[FileGetIn, RepoFile]{
 		}
 		return RepoFile{}, errNoFile
 	},
+}
+
+// blobSHA is the kind of value a sealed blob sha is.
+const blobSHA = "github.blob.sha"
+
+// sealBlob seals a blob sha for the caller, bound to the repository and path it was found at (kit.SealValue): it
+// is a digest of the file as GitHub holds it, and a digest kelso gives is of what it delivered.
+func sealBlob(ctx kit.Ctx, r RepoRef, path, sha string) (string, error) {
+	return kit.SealValue(ctx, sha, blobSHA, strings.ToLower(r.full()), path)
+}
+
+// openBlob returns the blob sha sealBlob sealed for the same repository and path; ok is false for anything else.
+func openBlob(ctx kit.Ctx, r RepoRef, path, sealed string) (sha string, ok bool, err error) {
+	sha, ok, err = kit.OpenValue(ctx, sealed, blobSHA, strings.ToLower(r.full()), path)
+	return sha, ok && objectID(sha), err
 }
 
 // errShaRef refuses a commit sha as a ref (the file's comment, Refs).
@@ -425,12 +444,16 @@ var FileDownload = kit.Op[FileDownloadIn, kit.FileResult]{
 		}
 		// Defensive only: the metadata op echoes the repository and path of its input. The binding is the route (the
 		// blob is fetched under the repository).
-		if f.Repo != in.full() || f.Path != in.Path || !objectID(f.SHA) || f.Size < 0 {
+		sha, ok, err := openBlob(ctx, in.RepoRef, in.Path, f.SHA)
+		if err != nil {
+			return kit.FileResult{}, err
+		}
+		if f.Repo != in.full() || f.Path != in.Path || !ok || f.Size < 0 {
 			return kit.FileResult{}, &kit.ErrNotInTarget{Field: "repo"}
 		}
-		meta := kit.FileMeta{Name: f.Name, Size: f.Size, Version: f.SHA,
-			Item: &kit.FileItem{Type: ItemTypeBlob, ID: f.SHA, Key: in.full()}}
-		req := ctx.Request("GET", "/repos/{owner}/{name}/git/blobs/{sha}", in.path(f.SHA),
+		meta := kit.FileMeta{Name: f.Name, Size: f.Size, Version: sha,
+			Item: &kit.FileItem{Type: ItemTypeRepo, ID: in.full(), Key: in.full()}}
+		req := ctx.Request("GET", "/repos/{owner}/{name}/git/blobs/{sha}", in.path(sha),
 			kit.Header("Accept", "application/vnd.github.raw+json"), kit.Header("X-GitHub-Api-Version", APIVersion))
 		d, err := kit.Download(ctx, req, meta)
 		if err != nil {

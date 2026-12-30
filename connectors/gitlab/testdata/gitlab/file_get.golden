@@ -10,7 +10,7 @@
   "op": "gitlab.file.get@1",
   "outputs": [
     {
-      "blob_id": "3ef0beed2dcb8155d31456644554bbf75dba98ca",
+      "blob_id": "kv1.M2VmMGJlZWQyZGNiODE1NWQzMTQ1NjY0NDU1NGJiZjc1ZGJhOThjYe25WFSveRxNbYXDjbI0aLNZAHw9ADzVxrAJfWkNzbvm",
       "mode": "100644",
       "name": "guide.md",
       "path": "docs/guide.md",

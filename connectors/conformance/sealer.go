@@ -39,6 +39,17 @@ func (s TestSealer) OpenCursor(sealed, aad []byte) ([]byte, error) {
 	return plain, nil
 }
 
+// SealValue implements kit.ValueSealer as SealCursor does: deterministic, and the value is readable.
+func (s TestSealer) SealValue(plain, aad []byte) ([]byte, error) {
+	return s.SealCursor(plain, append([]byte("value\x00"), aad...))
+}
+
+// OpenValue implements kit.ValueSealer.
+func (s TestSealer) OpenValue(sealed, aad []byte) ([]byte, bool, error) {
+	plain, err := s.OpenCursor(sealed, append([]byte("value\x00"), aad...))
+	return plain, err == nil, nil //nolint:nilerr // it doesn't open
+}
+
 // ContentTag implements kit.ContentTagger under the same fixed key.
 func (s TestSealer) ContentTag(label string, content []byte) (string, error) {
 	return hex.EncodeToString(s.mac(content, []byte("content tag\x00"+label))), nil

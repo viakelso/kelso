@@ -4576,7 +4576,7 @@ type AppReturn struct {
 type Approval struct {
 	Action *ApprovalAction `json:"action,omitempty"`
 
-	// Bind Target fields signed into the statement; values display-escaped.
+	// Bind Target fields signed into the statement; values display-escaped. An agent, or an app that can't decide the approval itself, doesn't get the sha of a repository file's download; the statement holds it.
 	Bind      *map[string]string `json:"bind,omitempty"`
 	Call      string             `json:"call"`
 	CanDecide *bool              `json:"can_decide,omitempty"`

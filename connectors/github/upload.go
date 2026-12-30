@@ -105,8 +105,9 @@ type FilePutIn struct {
 	Path    string `json:"path" kelso:"summary,target,free_text" doc:"The file's path in the repository, with / between directories (no leading /)." jsonschema:"minLength=1,maxLength=1024"`
 	Branch  string `json:"branch,omitempty" kelso:"summary,free_text" doc:"The branch to commit to; the repository's default branch by default." jsonschema:"maxLength=255"`
 	Message string `json:"message" kelso:"summary_trim=60,free_text" doc:"The commit message." jsonschema:"minLength=1,maxLength=65536"`
-	// SHA is the blob sha of the file being replaced; GitHub requires it to replace a file and refuses a stale one.
-	SHA string `json:"sha,omitempty" doc:"To replace an existing file: the blob sha of its current content (github.file.get answers it). Without it the file must not exist yet." jsonschema:"pattern=^[0-9a-f]{40}([0-9a-f]{24})?$"`
+	// SHA is the sealed blob sha of the file being replaced; GitHub requires the sha to replace a file and refuses a
+	// stale one. The pattern admits a plain sha, which is refused as a conflict that says what to do.
+	SHA string `json:"sha,omitempty" doc:"To replace an existing file: the sha github.file.get gave for this repository and path, or the last github.file.put. GitHub's own blob sha is refused. Without it the file must not exist yet." jsonschema:"maxLength=512,pattern=^[A-Za-z0-9._-]+$"`
 	kit.FileField
 }
 
@@ -114,7 +115,7 @@ type FilePutIn struct {
 type FileCommit struct {
 	Repo   string `json:"repo"`
 	Path   string `json:"path"`
-	SHA    string `json:"sha"`                // the file's new blob sha
+	SHA    string `json:"sha" doc:"Names the file's new version to the next github.file.put; sealed, as github.file.get's."`
 	Size   int64  `json:"size"`               // its size
 	Commit string `json:"commit"`             // the commit's sha
 	URL    string `json:"html_url,omitempty"` // the commit on github.com
@@ -145,6 +146,18 @@ var filePutTargets = kit.Targets{"owner": CanonicalOwner, "name": CanonicalName,
 
 var errRepoPath = &kit.CallError{Code: problem.InvalidInput, Reason: "path: a repository path of plain segments separated by /"}
 
+// replacedBlob is the blob sha of the file in replaces, from the sealed one the caller gives.
+func replacedBlob(ctx kit.Ctx, in FilePutIn) (string, error) {
+	sha, ok, err := openBlob(ctx, in.RepoRef, in.Path, in.SHA)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", conflict("sha is not one github.file.get gave for this repository and path, or it is too old; read the file again")
+	}
+	return sha, nil
+}
+
 // FilePut commits a staged file to a repository path.
 var FilePut = kit.Op[FilePutIn, FileCommit]{
 	ID: "github.file.put", Version: 1, Title: "Commit a file",
@@ -158,6 +171,9 @@ var FilePut = kit.Op[FilePutIn, FileCommit]{
 		what := "Create "
 		if in.SHA != "" {
 			what = "Replace "
+			if _, err := replacedBlob(ctx, in); err != nil {
+				return kit.Preview{}, err
+			}
 		}
 		p.Text = what + untrusted(in.Path, maxPreviewRef*4) + " in " + in.full()
 		if in.Branch != "" {
@@ -178,7 +194,11 @@ var FilePut = kit.Op[FilePutIn, FileCommit]{
 			head["branch"] = in.Branch
 		}
 		if in.SHA != "" {
-			head["sha"] = in.SHA
+			sha, err := replacedBlob(ctx, in)
+			if err != nil {
+				return FileCommit{}, err
+			}
+			head["sha"] = sha
 		}
 		b, err := json.Marshal(head)
 		if err != nil {
@@ -205,7 +225,12 @@ var FilePut = kit.Op[FilePutIn, FileCommit]{
 		if err := decode(ctx, resp, &got); err != nil {
 			return FileCommit{}, err
 		}
-		return FileCommit{Repo: strings.ToLower(in.full()), Path: got.Content.Path, SHA: got.Content.SHA,
+		// The file is committed: a sha that can't be sealed is left empty (github.file.get gives it), not a failed call.
+		sha := ""
+		if objectID(got.Content.SHA) {
+			sha, _ = sealBlob(ctx, in.RepoRef, in.Path, got.Content.SHA)
+		}
+		return FileCommit{Repo: strings.ToLower(in.full()), Path: got.Content.Path, SHA: sha,
 			Size: got.Content.Size, Commit: got.Commit.SHA, URL: got.Commit.HTMLURL}, nil
 	},
 }

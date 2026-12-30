@@ -8,7 +8,7 @@
     "name": "widgets",
     "owner": "kelso-test",
     "path": "docs/guide.md",
-    "sha": "3f9290957532dfb10ebc198de11df2746dd283a6"
+    "sha": "kv1.M2Y5MjkwOTU3NTMyZGZiMTBlYmMxOThkZTExZGYyNzQ2ZGQyODNhNpGDFTglfac22Q2RnCU0C_8CZH1oqXO-4IanYeSS4OMe"
   },
   "input": {
     "branch": "release/1.0",
@@ -19,7 +19,7 @@
     "name": "widgets",
     "owner": "kelso-test",
     "path": "docs/guide.md",
-    "sha": "3f9290957532dfb10ebc198de11df2746dd283a6"
+    "sha": "kv1.M2Y5MjkwOTU3NTMyZGZiMTBlYmMxOThkZTExZGYyNzQ2ZGQyODNhNpGDFTglfac22Q2RnCU0C_8CZH1oqXO-4IanYeSS4OMe"
   },
   "op": "github.file.put@1",
   "outputs": [
@@ -28,7 +28,7 @@
       "html_url": "https://github.com/kelso-test/widgets/commit/0b01a899610cd6d1d407b3265bb3ae4ceb3b8e2a",
       "path": "docs/guide.md",
       "repo": "kelso-test/widgets",
-      "sha": "1caf3d0dc3844aa64979fc68b7d5b4e0508b00c9",
+      "sha": "kv1.MWNhZjNkMGRjMzg0NGFhNjQ5NzlmYzY4YjdkNWI0ZTA1MDhiMDBjOXha9K_Yha5BQ0SR_O3q8xoujCaEhcJjVugAUGXJO9uc",
       "size": 26
     }
   ],

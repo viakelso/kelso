@@ -5490,7 +5490,7 @@ export interface components {
             critical: boolean;
             /** @description Display-escaped (confusables and hidden characters made visible). */
             summary: string;
-            /** @description Target fields signed into the statement; values display-escaped. */
+            /** @description Target fields signed into the statement; values display-escaped. An agent, or an app that can't decide the approval itself, doesn't get the sha of a repository file's download; the statement holds it. */
             bind?: {
                 [key: string]: string;
             };

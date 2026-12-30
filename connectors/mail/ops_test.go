@@ -540,6 +540,40 @@ func TestDraftValueIsOfOneDraft(t *testing.T) {
 	e.must("mail.draft.send", send, nil)
 }
 
+// TestDraftSentAgain: a send that ended uncertain is repeated with the same input and the same Message-ID, also when the
+// draft is still there; after an update the old value and the old id are refused with what to read.
+func TestDraftSentAgain(t *testing.T) {
+	e := newEnv(t)
+	var d mailc.SavedDraft
+	to := []string{"ann@example.org"}
+	e.must("mail.draft.create", map[string]any{"to": to, "subject": "Plan", "body": "Text"}, &d)
+	e.box.keepExpunged = true
+	var sent [2]mailc.Sent
+	for i := range sent {
+		e.must("mail.draft.send", map[string]any{"id": d.ID, "sha256": d.SHA256, "to": to}, &sent[i])
+	}
+	if sent[0].MessageID == "" || sent[0].MessageID != sent[1].MessageID {
+		t.Errorf("sent as %q, then as %q", sent[0].MessageID, sent[1].MessageID)
+	}
+	e.box.keepExpunged = false
+	var u mailc.UpdatedDraft
+	e.must("mail.draft.update", map[string]any{"id": d.ID, "to": to, "subject": "Plan 2", "body": "Text"}, &u)
+	err := e.run("mail.draft.send", map[string]any{"id": u.ID, "sha256": d.SHA256, "to": to}, nil)
+	if errCode(err) != problem.Conflict || !strings.Contains(err.Error(), "mail.draft.raw.get") {
+		t.Errorf("the new id with the old value: %v", err)
+	}
+	err = e.run("mail.draft.send", map[string]any{"id": d.ID, "sha256": d.SHA256, "to": to}, nil)
+	if errCode(err) != problem.NotFound || !strings.Contains(err.Error(), "list the folder again") {
+		t.Errorf("the old id: %v", err)
+	}
+	var r mailc.RawDraft
+	e.must("mail.draft.raw.get", map[string]any{"id": u.ID}, &r)
+	if r.SHA256 != u.SHA256 {
+		t.Errorf("the update gave %q, a reading %q", u.SHA256, r.SHA256)
+	}
+	e.must("mail.draft.send", map[string]any{"id": u.ID, "sha256": r.SHA256, "to": to}, nil)
+}
+
 func TestStripBccFolded(t *testing.T) {
 	e := newEnv(t)
 	raw := "From: me@example.com\r\nTo: a@example.org\r\nBcc: x@example.org,\r\n y@example.org\r\nSubject: s\r\nMessage-ID: <d@example.com>\r\n\r\nBcc: body text stays\r\n"

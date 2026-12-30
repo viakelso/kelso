@@ -202,7 +202,7 @@ func checkDraft(ctx kit.Ctx, r ref, raw []byte, in DraftSendIn, want recipientLi
 	if ok, err := kit.CheckContentTag(ctx, draftTag(r), raw, in.SHA256); err != nil {
 		return checkedDraft{}, err
 	} else if !ok {
-		return checkedDraft{}, conflict("sha256 is not this draft's: it is not the draft that was approved; read it again")
+		return checkedDraft{}, conflict("sha256 is not this draft's: it is not the draft that was approved; read it again with mail.draft.raw.get")
 	}
 	if bareCR(raw) {
 		return checkedDraft{}, conflict("the draft has a line break kelso doesn't send (a CR without LF); change the draft with mail.draft.update")

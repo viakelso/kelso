@@ -57,6 +57,9 @@ import (
 // repository file belongs to. GitLab doesn't say which issue or merge request links an upload.
 const ItemTypeProject = "gitlab.project"
 
+// blobKind is the kind of value a sealed blob id is (kit.SealValue).
+const blobKind = "gitlab.blob.id"
+
 // maxTreePages bounds the tree pages the file lookup reads (100 entries each): with the file step, a Run stays
 // within the gateway's 8 declared reads.
 const maxTreePages = 5
@@ -200,7 +203,7 @@ type FileRef struct {
 	Ref  string `json:"ref,omitempty" kelso:"summary" doc:"A branch or tag name of the project (not a commit sha); the project's default branch when absent." jsonschema:"maxLength=255,pattern=^[^\\s\\x00-\\x1f\\x7f~^:?*\\[\\\\]+$"`
 }
 
-// RepoFile is a repository file as the tree lists it: its blob id is the content's sha.
+// RepoFile is a repository file as the tree lists it.
 type RepoFile struct {
 	ProjectID int64  `json:"project_id"`
 	Path      string `json:"path"`
@@ -208,7 +211,7 @@ type RepoFile struct {
 	Ref       string `json:"ref,omitempty"`
 	// Commit is the commit the ref named when the lookup ran ("" for the default branch, which the tree resolves).
 	Commit string `json:"commit,omitempty"`
-	BlobID string `json:"blob_id"`
+	BlobID string `json:"blob_id" doc:"Names this version of the file to gitlab.file.download, which reads it itself. It is sealed: not GitLab's blob id, and another value on every read. To see whether the file changed, compare commit (given when ref is)."`
 	Mode   string `json:"mode,omitempty"`
 }
 
@@ -275,7 +278,12 @@ var FileGet = kit.Op[FileGetIn, RepoFile]{
 				if e.Type != "blob" || (e.Mode != "100644" && e.Mode != "100755") || !blobID(e.ID) {
 					return RepoFile{}, errNoFile
 				}
-				return RepoFile{ProjectID: in.Project, Path: e.Path, Name: e.Name, Ref: in.Ref, Commit: commit, BlobID: e.ID,
+				// The blob id is a digest of the file as GitLab holds it; a digest kelso gives is of what it delivered.
+				id, err := kit.SealValue(ctx, e.ID, blobKind, strconv.FormatInt(in.Project, 10), e.Path)
+				if err != nil {
+					return RepoFile{}, err
+				}
+				return RepoFile{ProjectID: in.Project, Path: e.Path, Name: e.Name, Ref: in.Ref, Commit: commit, BlobID: id,
 					Mode: e.Mode}, nil
 			}
 			if next == "" {
@@ -352,12 +360,16 @@ var FileDownload = kit.Op[FileDownloadIn, kit.FileResult]{
 		}
 		// Defensive only: the metadata op echoes the project and path of its input. The binding is the route (the blob
 		// is fetched under the project).
-		if f.ProjectID != in.Project || f.Path != in.Path || !blobID(f.BlobID) {
+		blob, ok, err := kit.OpenValue(ctx, f.BlobID, blobKind, strconv.FormatInt(in.Project, 10), in.Path)
+		if err != nil {
+			return kit.FileResult{}, err
+		}
+		if f.ProjectID != in.Project || f.Path != in.Path || !ok || !blobID(blob) {
 			return kit.FileResult{}, &kit.ErrNotInTarget{Field: "project"}
 		}
-		meta := kit.FileMeta{Name: f.Name, Size: -1, Version: f.BlobID,
+		meta := kit.FileMeta{Name: f.Name, Size: -1, Version: blob,
 			Item: &kit.FileItem{Type: ItemTypeProject, ID: strconv.FormatInt(in.Project, 10)}}
-		req := ctx.Request("GET", "/projects/{project}/repository/blobs/{sha}/raw", in.path(f.BlobID))
+		req := ctx.Request("GET", "/projects/{project}/repository/blobs/{sha}/raw", in.path(blob))
 		d, err := kit.Download(ctx, req, meta)
 		if err != nil {
 			return kit.FileResult{}, err
