@@ -264,6 +264,10 @@ What the service's API can do, and what an app may be used for, are two question
 
 "Permitted" is a declaration by the one who answers for the app. kelso doesn't judge a service's terms.
 
+There are three kinds of app. A **product app** belongs to an outside product and serves its customers; it is neither of
+the two below. [40](40-oauth-app-use.md) has the rules for all three and for every other use, with the same check as here.
+History through a product app is off until the host permits it for that app.
+
 **Own app.** An app that an organisation made at the service for itself, and whose credentials are in this workspace
 only. An owner of the workspace states that it is internal to the organisation and may be used to read history. Until
 then it isn't permitted. It is **one short question**, when the connection is made or at the first use, on the page and

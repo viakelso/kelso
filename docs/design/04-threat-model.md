@@ -228,6 +228,10 @@ ordinary widening admin changes while it is open.
 
 A gateway and a broker run by different parties (P3) need broker-verified approvals to protect actions as well.
 
+Planned ([40](40-oauth-app-use.md#what-the-broker-cant-know)): in an ordinary workspace on a hosted install a compromised
+gateway could also name another product as the caller, if the host allows that product there. In a managed workspace the
+broker knows the product and refuses.
+
 ### A gateway that serves several workspaces
 
 The gateway process sets the workspace for RLS itself ([11](11-data-model-and-keys.md#workspace-isolation)), so RLS is
