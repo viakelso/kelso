@@ -651,6 +651,32 @@ func TestSourceSync(t *testing.T) {
 	}
 }
 
+// The broker clips a source's lifetime by its own clock. The gateway goes by what the broker stored: once that is over the
+// source has lapsed there, and is proposed again instead of renewed.
+func TestAClippedSourceLapsesWithTheBrokers(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	w.tunnel.Status = "clipped"
+	wt := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+	w.sync()
+	if s := w.source(wt.Source); s.Sync != "propose" || s.Status != "pending" {
+		t.Fatalf("clipped to an unknown lifetime: %+v", s)
+	}
+	w.tunnel.Status, w.tunnel.Behind = "", time.Hour
+	w.sync()
+	want := w.clock.Now().Add(SourceLifetime - time.Hour)
+	if s := w.source(wt.Source); s.Sync != "none" || s.Status != "active" || s.Exp.Unix() != want.Unix() {
+		t.Fatalf("source = %+v, want it until %v", s, want)
+	}
+	w.clock.Advance(SourceLifetime - 30*time.Minute)
+	if err := w.sources.Renew(w.ctx, w.wsp); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.source(wt.Source); s.StateReason != "lapsed" || len(w.tunnel.Renewals) != 0 {
+		t.Fatalf("after the broker dropped it: %+v, %d renewals", s, len(w.tunnel.Renewals))
+	}
+}
+
 // The source record proposed is valid for the broker, and its args are the dCBOR of the canonical arguments.
 func TestSourceRecordShape(t *testing.T) {
 	w := newWorld(t)

@@ -26,6 +26,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/watchwire"
@@ -160,6 +161,7 @@ type testTunnel struct {
 	Unavailable bool
 	Status      string
 	Code        string
+	Behind      time.Duration // the broker's clock is behind: it clips a source's lifetime by that much
 	Proposals   []*brokerv1.ChangeProposal
 	Renewals    []*brokerv1.SourceRenew
 }
@@ -180,6 +182,11 @@ func (t *testTunnel) Propose(_ context.Context, _ core.WorkspaceID, _ core.Broke
 	st := t.Status
 	if st == "" {
 		st = "applied"
+	}
+	if rec, err := brokerlocal.DecodeSource(p.GetObject()); t.Behind > 0 && err == nil && !rec.Removal() {
+		rec.Exp -= uint64(t.Behind / time.Second)
+		obj, err := brokerlocal.Marshal(rec)
+		return core.ChangeOutcome{ChangeOutcome: &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: "clipped", Object: obj, Kind: p.GetKind()}}, err
 	}
 	return core.ChangeOutcome{ChangeOutcome: &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: st, Code: t.Code, Kind: p.GetKind()}}, nil
 }

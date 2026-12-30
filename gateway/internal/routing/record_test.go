@@ -909,3 +909,19 @@ func TestOutcomesWithTheirOwnPlacesCountInOrder(t *testing.T) {
 		w.report(r)
 	}
 }
+
+// A broker whose clock is behind the gateway's clips every source proposed to it. That outcome is no connection record, and
+// the other changes and the digests of its report count.
+func TestAClippedSourceKeepsNothingBack(t *testing.T) {
+	w := newRecordWorld(t)
+	src, err := brokerlocal.Marshal(brokerlocal.SourceRecord{V: brokerlocal.Version, ID: ids.New(ids.PrefixSource), Con: w.con,
+		Kind: "gitlab.issue.changed", Args: []byte{0xa0}, Cadence: brokerlocal.Cadence{MinS: 30, MaxS: 60}, CapS: 60, Root: "usr_a", Exp: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	narrow := w.edited(narrower)
+	r := change("applied_locally", w.con, narrow)
+	r.Changes = append(r.Changes, &brokerv1.ChangeOutcome{Kind: brokerv1.ChangeProposal_SOURCE, Status: "clipped", Object: src})
+	w.report(r)
+	w.wantRecord("after the report", narrow)
+}

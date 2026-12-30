@@ -545,7 +545,12 @@ func (s *Sources) syncOne(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r
 		// (a removed source is never proposed again): its last PollSummary, sent after the removal, is still taken
 		// from that broker (Intake.Summary).
 		return true, s.synced(ctx, wsp, r, r.BrokerID, r.Exp, "removed")
-	case out.GetStatus() == "applied" || out.GetStatus() == "clipped":
+	case out.GetStatus() == brokerlocal.OutcomeApplied || out.GetStatus() == brokerlocal.OutcomeClipped:
+		if out.GetStatus() == brokerlocal.OutcomeClipped {
+			if exp, err = clippedExp(r, exp, out.GetObject()); err != nil {
+				return false, err
+			}
+		}
 		status := r.Status
 		if status == string(core.SourcePending) || status == string(core.SourceFailing) {
 			status = string(core.SourceActive)
@@ -568,6 +573,16 @@ func (s *Sources) syncOne(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r
 		})
 		return true, err
 	}
+}
+
+// clippedExp is the lifetime the broker stored for r, by its own clock, instead of the proposed one. After it the broker has
+// dropped the source and ignores renewals, so a later time here would keep a source alive that nobody polls.
+func clippedExp(r store.Source, proposed time.Time, object []byte) (time.Time, error) {
+	rec, err := brokerlocal.DecodeSource(object)
+	if err != nil || rec.ID != r.ID || rec.Removal() || rec.Exp > uint64(proposed.Unix()) { //nolint:gosec // a time after 1970
+		return time.Time{}, errors.New("the broker clipped the source and answered with no record of it")
+	}
+	return time.Unix(int64(rec.Exp), 0), nil //nolint:gosec // at most proposed
 }
 
 func (s *Sources) synced(ctx context.Context, wsp core.WorkspaceID, r store.Source, brk *string, exp time.Time, status string) error {
