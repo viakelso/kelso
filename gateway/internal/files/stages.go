@@ -158,7 +158,7 @@ func (s *Stages) Create(ctx context.Context, wsp core.WorkspaceID, spec core.Sta
 	release := func() {}
 	if s.cfg.Budget != nil {
 		// One chunk in memory, plus the text kept for the detectors.
-		if release, err = s.cfg.Budget.Reserve(core.StageChunk + core.StageScanMax); err != nil {
+		if release, err = s.cfg.Budget.Reserve(wsp, core.StageChunk+core.StageScanMax); err != nil {
 			return core.StageFacts{}, err
 		}
 	}

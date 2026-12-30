@@ -395,8 +395,16 @@ admin, the MCP endpoint, the tunnel). They hold for every request a listener tak
   network with several entries, such as an office, then the oldest. The same holds for device sign-ins. What is lost is
   a request or a sign-in still waiting for its decision, never a session or an approved sign-in.
 - **Connections** have no limit of their own. A connection ends when its headers (10 s), a body or the next request (2 min)
-  don't arrive in time, but a client can open many, and one that doesn't read its answers keeps its own. Limit
-  connections per address, and in all, in the proxy or firewall in front of a gateway that is open to the internet.
+  don't arrive in time, but a client can open many. Limit connections per address, and in all, in the proxy or firewall in
+  front of a gateway that is open to the internet.
+- **A client that doesn't take its response** loses it: a piece of 16 KiB that does not complete in 60 s ends the
+  response, over HTTP/1.1 with its connection. Until then the response is held in memory, and that counts against the client's
+  workspace ([below](#fair-parts-of-several-workspaces)). The limit is on progress and not on the whole response, so long
+  polls, streams of events and large files on slow lines go on. Behind a proxy that takes whole responses it is the proxy's
+  progress that counts. It is that long because a
+  client that was cut off for half a minute may need as long again before TCP's next try, and a broker gives up a download
+  nobody takes after the same time. An event stream has a shorter limit of its own. A client that comes back after each
+  cut can still keep its workspace's part in use.
 - A staged file streams to its broker with limits of its own ([25](25-files.md)), and a broker's session is one
   stream that stays open: these limits end for it once the broker's certificate is verified and the broker is active.
 
@@ -432,6 +440,7 @@ this is a setting: the sizes follow from the database's connection pool and `--m
 |---|---|---|
 | connections of the database pool | the pool's | the next free one goes to the waiting workspace that holds the fewest, and among equals they take turns; this covers every transaction in a workspace, those for broker frames as well |
 | broker sessions of a gateway process | 2048 | a new session takes the place of one of the workspace with the most, the one with the least in flight; a workspace that has as many as any other is refused, and its broker tries again |
+| file contents the gateway holds: a file's first 2 MiB while it is screened and sent, inline text, files read over MCP, uploads being staged | 64 MiB | a workspace that would be over its equal part is refused: `rate_limited`, and its client tries again. One that holds nothing always gets one file through |
 | responses on their way through the gateway | 16 times the response size, at least 320 MiB (the default); a streamed file counts 1.25 MiB | a workspace that has its equal part gets no new call through: `rate_limited`, before anything is sent |
 
 - The size of an answer is known only after the call ran. So calls that were already sent may take the memory to twice

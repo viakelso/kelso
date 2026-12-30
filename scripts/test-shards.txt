@@ -32,6 +32,7 @@ gateway-2 ./gateway/internal/pipeline
 gateway-2 ./gateway/internal/core/...
 gateway-2 ./gateway/internal/catalog
 gateway-2 ./gateway/internal/reqbody
+gateway-2 ./gateway/internal/stall
 gateway-2 ./gateway/internal/routes
 gateway-2 ./gateway/internal/reach
 gateway-2 ./gateway/internal/downloads

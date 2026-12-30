@@ -183,7 +183,7 @@ type FileBudget struct {
 }
 
 // Reserve implements core.FileBudget.
-func (b *FileBudget) Reserve(n int64) (func(), error) {
+func (b *FileBudget) Reserve(_ core.WorkspaceID, n int64) (func(), error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if n < 0 || b.used+n > b.Limit {

@@ -159,11 +159,11 @@ func TestFileSniffer(t *testing.T) {
 
 func TestFileBudget(t *testing.T) {
 	b := &FileBudget{Limit: 10}
-	r1, err := b.Reserve(6)
+	r1, err := b.Reserve("wsp_1", 6)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Reserve(5); kelso.CodeOf(err) != problem.FileTooLarge {
+	if _, err := b.Reserve("wsp_1", 5); kelso.CodeOf(err) != problem.FileTooLarge {
 		t.Fatalf("over budget: %v", err)
 	}
 	r1()
