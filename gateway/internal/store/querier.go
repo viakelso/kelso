@@ -880,6 +880,9 @@ type Querier interface {
 	// Lookups that may find nothing are :many (zero or one row), so callers outside store need no driver error types.
 	PolicyVersionByNumber(ctx context.Context, workspaceID string, version int32) ([]PolicyVersion, error)
 	PollDeviceAuthorization(ctx context.Context, polledAt *time.Time, pollInterval int32, workspaceID string, iD string) error
+	// Forgets the workspace's actor tokens that expired before @before. Rows another exchange is deleting are skipped, so
+	// exchanges never wait for each other here.
+	PruneActorJTIs(ctx context.Context, workspaceID string, before time.Time) error
 	// Drops bodies and salts of sequenced entries older than the retention cut-off, up to max_seq (entries a signed
 	// checkpoint covers). An app.keys_seen entry goes only once a later app.keys_seen of the same app was written before
 	// keys_before: an app's current key set, and one replaced too recently for decisions signed with it to be older than
@@ -1032,6 +1035,9 @@ type Querier interface {
 	SourcesToRenew(ctx context.Context, workspaceID string, brokerID string) ([]Source, error)
 	// Sources the brokers still have to be told about.
 	SourcesToSync(ctx context.Context, workspaceID string, lim int32) ([]Source, error)
+	// Records an actor token's jti; zero rows means it was used before. Two exchanges with one token at the same time take
+	// turns on the row, and the second is refused once the first commits.
+	SpendActorJTI(ctx context.Context, workspaceID string, agentID string, jtiHash []byte, expiresAt time.Time) (int64, error)
 	// Binds a ready, live stage to one call (single use).
 	StageBind(ctx context.Context, callID *string, workspaceID string, iD string, now time.Time) (int64, error)
 	StageChunkInsert(ctx context.Context, arg StageChunkInsertParams) error

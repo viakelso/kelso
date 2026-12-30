@@ -21,6 +21,7 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | Tokens | `token_families` | principal_id, parent_family_id, level, constraints (jsonb), constraints_version, wsid, dpop_jkt, expires_at, revoked_at | — |
 | | `refresh_tokens` | family_id, secret_hash, rotated_from, used_at | — |
 | | `pats` | principal_id, secret_hash, constraints, expires_at | — |
+| | `agent_actor_jtis` | agent_id, jti_hash, expires_at: the actor tokens already used for an exchange, until they have expired | — |
 | | `work_sessions` | root principal, creator_family_id (the family that created it; joining checks lineage against it), taint, conf_max, expires_at | — |
 | Brokers | `broker_groups` | name, labels, auto_approve, required assurance | — |
 | | `brokers` | group_id, identity_pub, sealing_pub, status (pending/active/revoked), assurance, version, last_seen, runs (the number of its newest run) | — |

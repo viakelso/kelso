@@ -158,6 +158,25 @@ RETURNING *;
 -- name: GetAgent :one
 SELECT * FROM agents WHERE workspace_id = @workspace_id AND id = @id;
 
+-- name: SpendActorJTI :execrows
+-- Records an actor token's jti; zero rows means it was used before. Two exchanges with one token at the same time take
+-- turns on the row, and the second is refused once the first commits.
+INSERT INTO agent_actor_jtis (workspace_id, agent_id, jti_hash, expires_at)
+VALUES (@workspace_id, @agent_id, @jti_hash, @expires_at)
+ON CONFLICT (workspace_id, agent_id, jti_hash) DO NOTHING;
+
+-- name: PruneActorJTIs :exec
+-- Forgets the workspace's actor tokens that expired before @before. Rows another exchange is deleting are skipped, so
+-- exchanges never wait for each other here.
+DELETE FROM agent_actor_jtis t
+USING (
+  SELECT o.agent_id, o.jti_hash FROM agent_actor_jtis o
+  WHERE o.workspace_id = @workspace_id AND o.expires_at < @before
+  LIMIT 100
+  FOR UPDATE SKIP LOCKED
+) old
+WHERE t.workspace_id = @workspace_id AND t.agent_id = old.agent_id AND t.jti_hash = old.jti_hash;
+
 -- name: ListAgentsByOwner :many
 SELECT * FROM agents
 WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND status = 'active' AND id > @after

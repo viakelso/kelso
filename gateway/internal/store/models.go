@@ -70,6 +70,13 @@ type Agent struct {
 	LastSeenAddress string
 }
 
+type AgentActorJti struct {
+	WorkspaceID string
+	AgentID     string
+	JtiHash     []byte
+	ExpiresAt   time.Time
+}
+
 type App struct {
 	WorkspaceID      string
 	ID               string

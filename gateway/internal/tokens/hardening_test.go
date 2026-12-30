@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -262,32 +263,98 @@ func TestRestartWithNonces(t *testing.T) {
 	}
 }
 
-func TestRestartRefusesEarlierActorTokens(t *testing.T) {
+// An actor token buys one exchange, whichever process of the gateway serves it: another one that runs beside it and one
+// started later refuse it too. One that wasn't used is still good after a restart, and so is that of an agent whose clock
+// runs behind.
+func TestActorTokenBuysOneExchange(t *testing.T) {
 	e := setup(t)
 	dev, dk, dp := e.device("ops:read")
 	a, ak := e.agent(dp, "a")
-	exchange := func(actor string) error {
+	exchangeAt := func(svc *tokens.Service, actor, scope string) error {
 		req := e.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantTokenExchange,
 			SubjectToken: dev.AccessToken, SubjectTokenType: tokens.TokenTypeAccess, ActorToken: actor, ActorTokenType: tokens.TokenTypeJWT,
-			Resource: issuer + "/v1"})
+			Resource: issuer + "/v1", Scope: scope})
 		req.DPoP = e.proof(dk, req.Method, req.URL, tokenstest.ProofOpts{AccessToken: dev.AccessToken})
-		_, err := e.svc.Token(e.ctx, e.wsp, req)
+		_, err := svc.Token(e.ctx, e.wsp, req)
 		return err
 	}
-	actor := func() string {
-		return ak.ActorToken(string(a.ID), issuer+"/oauth2/token", e.clock.Now(), 30*time.Second)
+	actor := func(behind time.Duration) string {
+		return ak.ActorToken(string(a.ID), issuer+"/oauth2/token", e.clock.Now().Add(-behind), 30*time.Second)
 	}
-	used := actor()
-	if err := exchange(used); err != nil {
+	rows := func() (n int) {
+		t.Helper()
+		if err := e.db.Admin.QueryRow(e.ctx, `SELECT count(*) FROM agent_actor_jtis`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	first := e.svc
+	used, unused := actor(0), actor(0)
+	if err := exchangeAt(first, used, ""); err != nil {
 		t.Fatal(err)
+	}
+	e.restart()
+	second := e.svc
+	for name, svc := range map[string]*tokens.Service{"the same process": first, "another process": second} {
+		if err := exchangeAt(svc, used, ""); oauthCode(err) != "invalid_request" {
+			t.Fatalf("%s accepts a used actor token: %v", name, err)
+		}
 	}
 	e.clock.Advance(2 * time.Second)
 	e.restart()
-	if err := exchange(used); err == nil {
-		t.Fatal("an actor token used before the restart is accepted again")
+	if err := exchangeAt(e.svc, used, ""); oauthCode(err) != "invalid_request" {
+		t.Fatalf("an actor token used before the restart: %v", err)
 	}
-	if err := exchange(actor()); err != nil {
-		t.Fatalf("an actor token made after the restart: %v", err)
+	if err := exchangeAt(e.svc, unused, ""); err != nil {
+		t.Fatalf("an unused actor token from before the restart: %v", err)
+	}
+	if err := exchangeAt(e.svc, actor(20*time.Second), ""); err != nil {
+		t.Fatalf("an agent whose clock runs behind: %v", err)
+	}
+
+	// A refused exchange spends nothing.
+	kept := actor(0)
+	if err := exchangeAt(first, kept, "ops:write"); oauthCode(err) != "invalid_scope" {
+		t.Fatalf("a scope the device lacks: %v", err)
+	}
+	if err := exchangeAt(second, kept, ""); err != nil {
+		t.Fatalf("after a refused exchange: %v", err)
+	}
+
+	// At the same time, at both processes: one wins.
+	raced := actor(0)
+	errs := make([]error, 8)
+	var wg sync.WaitGroup
+	for i := range errs {
+		svc := first
+		if i%2 == 1 {
+			svc = second
+		}
+		wg.Go(func() { errs[i] = exchangeAt(svc, raced, "") })
+	}
+	wg.Wait()
+	won := 0
+	for _, err := range errs {
+		if err == nil {
+			won++
+		} else if oauthCode(err) != "invalid_request" {
+			t.Errorf("a raced exchange: %v", err)
+		}
+	}
+	if won != 1 {
+		t.Fatalf("%d of %d exchanges with one actor token succeeded", won, len(errs))
+	}
+
+	// The next exchange after they expired deletes the rows.
+	if n := rows(); n != 5 {
+		t.Fatalf("%d actor tokens recorded, want 5", n)
+	}
+	e.clock.Advance(2 * time.Minute)
+	if err := exchangeAt(e.svc, actor(0), ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := rows(); n != 1 {
+		t.Fatalf("%d actor tokens kept, want the last one", n)
 	}
 }
 

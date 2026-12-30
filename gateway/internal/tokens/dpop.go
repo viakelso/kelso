@@ -172,11 +172,11 @@ func (s *Service) proofLacksNonce(ctx context.Context, wsp ids.WorkspaceID, raw 
 }
 
 // beforeBoot reports something issued before this process started, by its issuer's clock. The replay cache starts empty,
-// so it may have been used already. It is for what carries no server nonce: actor tokens, and proofs when nonces are
-// off. (A proof with a nonce needs no clock for this: nonces are this process's own, nonceSource.) Its times are whole
-// seconds, and so is the comparison, which leaves two cases: something used in the second of the restart, or issued by a
-// clock that runs ahead (by at most proofFutureMax) just before it, is accepted once more; and an issuer whose clock runs
-// behind is refused until its clock has passed the start.
+// so it may have been used already. It is for proofs when nonces are off. (One with a nonce
+// needs no clock for this: nonces are this process's own, nonceSource.) Its times are whole seconds, and so is the
+// comparison, which leaves two cases: a proof used in the second of the restart, or issued by a clock that runs ahead (by
+// at most proofFutureMax) just before it, is accepted once more; and an issuer whose clock runs behind is refused until
+// its clock has passed the start.
 func (s *Service) beforeBoot(iat time.Time) bool { return iat.Unix() < s.boot.Unix() }
 
 // normalizeHTU applies RFC 9449 §4.3: the URI without query and fragment, with scheme and host in lower case and
@@ -211,10 +211,9 @@ func normalizeHTU(raw string) (string, error) {
 	return scheme + "://" + host + path, nil
 }
 
-// replayCache remembers single-use values (DPoP jti, actor token jti) until they expire. It is per process: a
-// gateway running several replicas shares no cache, which widens a replay to the proof window on another replica (kelso
-// runs one gateway per database). It starts empty, so what may have been used before the process started is refused: a
-// proof by its nonce (nonceSource), the rest by its time (Service.beforeBoot). When full of live entries it refuses new ones, failing closed rather than forgetting.
+// replayCache remembers the jtis of DPoP proofs until they expire. It is per process, and a proof is good at one process
+// only: its nonce is that process's own (nonceSource), so neither another process nor a later one accepts it. Without
+// nonces, one from before the process started is refused by its time (Service.beforeBoot). When full of live entries it refuses new ones, failing closed rather than forgetting.
 type replayCache struct {
 	mu      sync.Mutex
 	entries map[string]time.Time

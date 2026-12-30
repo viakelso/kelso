@@ -330,9 +330,9 @@ published with regexes so GitHub/GitLab secret scanning and pre-commit scanners 
   for the workspace it was issued for, which is the token's, and at the process that issued it: a proof from before the
   restart gets `use_dpop_nonce`, and the client repeats the request with the new nonce, whatever its clock says. (With
   several instances, a client that changes instance repeats a request the same way; route each client with affinity.)
-  Actor tokens carry no nonce: one issued before the start, by the agent's clock, is refused, so an agent whose clock
-  runs behind waits until its clock has passed the start. An actor token used in the very second of the restart, or
-  issued by a clock that runs ahead (at most 5 s), can be used once more, and only together with its subject's token.
+  Actor tokens carry no nonce. Each buys one exchange: its `jti` is recorded in the transaction of that exchange, which
+  holds for all processes of a gateway and across a restart, and is deleted after the token has expired. A refused
+  exchange spends nothing.
   `htu`/`htm` are checked against the normalised request. The `ath` claim binds the proof to the token.
 
 ## Act chains
