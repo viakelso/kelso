@@ -112,6 +112,50 @@ func TestARefusedBrokerIsNamedOncePerReason(t *testing.T) {
 	want(3, "it names no run in its hello")
 }
 
+// A broker that was updated has connected and reported, and only then is an attempt it began before the update refused.
+func TestALateRefusalOfAnOldAttemptDoesntCount(t *testing.T) {
+	log, sink := &refusalLog{}, newRecordSink()
+	sink.reported = make(chan struct{}, 1)
+	w := newWorld(t, func(c *tunnelhub.Config) { c.Log, c.State = slog.New(slog.NewTextHandler(log, nil)), sink })
+	b := newBroker(t)
+	w.join(b)
+
+	old := w.client(b.tlsCert()).Connect(w.ctx)
+	defer func() { _ = old.CloseRequest(); _ = old.CloseResponse() }()
+	before := w.hub.Attempts()
+	if err := old.Send(nil); err != nil { // opens the stream, without a Hello
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); w.hub.Attempts() == before; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the old attempt doesn't begin")
+		}
+	}
+	r := &recordBroker{world: w, b: b, s: w.session(b)}
+	r.report("con_a", "x")
+	reported(t, sink.reported)
+
+	if err := old.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
+		BrokerId: string(b.id), ProtocolVersions: []uint32{1}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := receive(t, old, "the refusal"); err == nil || !strings.Contains(err.Error(), "too old") {
+		t.Fatalf("%v, want a refusal", err)
+	}
+	w.hub.Disconnect(w.wsp, b.id)
+	for end := time.Now().Add(10 * time.Second); len(w.hub.Connected(w.wsp)) != 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("still connected")
+		}
+	}
+	if got := w.hub.Refused(w.wsp, b.id); got != "" {
+		t.Errorf("the accepted broker is refused for %q", got)
+	}
+	if got := log.lines(); len(got) != 0 {
+		t.Errorf("logged:\n%s", strings.Join(got, "\n"))
+	}
+}
+
 func reported(t *testing.T, ch <-chan struct{}) {
 	t.Helper()
 	select {

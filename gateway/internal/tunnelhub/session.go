@@ -22,13 +22,14 @@ import (
 
 // session is one live Connect stream.
 type session struct {
-	h     *Hub
-	wsp   core.WorkspaceID
-	brk   core.BrokerID
-	group string
-	ca    *x509.Certificate // the broker CA that verified the chain the session was opened with
-	hello *brokerv1.Hello
-	run   int64 // the number of the broker's run (broker_runs), 0 when its Hello names none
+	h       *Hub
+	wsp     core.WorkspaceID
+	brk     core.BrokerID
+	group   string
+	ca      *x509.Certificate // the broker CA that verified the chain the session was opened with
+	hello   *brokerv1.Hello
+	attempt uint64 // the number of the attempt that opened it (refusals.go)
+	run     int64  // the number of the broker's run (broker_runs), 0 when its Hello names none
 	// manifests are the connector manifest versions the broker announced in its Hello (id → version).
 	manifests map[string]string
 

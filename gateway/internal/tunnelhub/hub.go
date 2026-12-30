@@ -157,6 +157,7 @@ type Hub struct {
 	mu        sync.Mutex
 	sessions  map[sessionKey]*session
 	refusals  map[sessionKey]*refusal // refusals.go
+	attempts  uint64                  // how many attempts to open a session began
 	approverF func(ctx context.Context, wsp core.WorkspaceID) (brokerlocal.ApproverSet, error)
 }
 

@@ -324,16 +324,17 @@ func brokerRun(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk 
 
 // Connect runs one tunnel session.
 func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
+	n := s.h.attempt()
 	p, err := s.h.peerBroker(ctx)
 	if err != nil {
 		return err
 	}
-	err = s.connect(ctx, stream, p)
-	s.h.noteRefusal(ctx, p, err)
+	err = s.connect(ctx, stream, p, n)
+	s.h.noteRefusal(ctx, p, n, err)
 	return err
 }
 
-func (s *service) connect(ctx context.Context, stream *tunnelStream, p peer) error {
+func (s *service) connect(ctx context.Context, stream *tunnelStream, p peer, attempt uint64) error {
 	h := s.h
 	wsp, brk := p.wsp, p.brk
 	hello, err := receiveHello(ctx, stream)
@@ -396,7 +397,7 @@ func (s *service) connect(ctx context.Context, stream *tunnelStream, p peer) err
 		return err
 	}
 	ss := newSession(h, p, row.GroupID, hello)
-	ss.run = run
+	ss.run, ss.attempt = run, attempt
 	defer func() {
 		ss.close()
 		h.remove(ss)
