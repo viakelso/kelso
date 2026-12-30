@@ -1884,6 +1884,9 @@ paths:
       x-kelso-workspace: any
       x-kelso-scopes: [approvals:wait, ops:read, ops:write]
       summary: Long-poll until the approval is terminal (or timeout); returns the call result once executed.
+      description: |
+        A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
+        with unauthenticated, get a new token and ask again.
       x-kelso-stability: beta
       x-kelso-cli: kelso approvals wait
       parameters:

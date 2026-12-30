@@ -155,6 +155,8 @@ type Config struct {
 	// Sessions reads the web session a family-less request came from, at execution (web sessions are identity-side
 	// rows). nil: such a request's session counts as ended, and its execution is refused.
 	Sessions core.WebSessions
+	// Access follows the caller of a Wait that has to wait; nil: such a call is refused.
+	Access core.AccessWatcher
 	// Clients verifies a client app's signed decisions (35 Client approvals; the apps registry). nil: no app may
 	// decide (client_approval_disabled).
 	Clients core.ClientDecisions

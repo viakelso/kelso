@@ -56,7 +56,10 @@ This will be the first public release. **There is no upgrade path from an instal
 - An open event stream ends when its access token expires or is revoked, its person signs out or its user is disabled,
   with `event: error` and `unauthenticated` or `user_disabled`. An API client gets a new access token and opens the
   stream again with `Last-Event-ID`; it misses no event. The Go and TypeScript SDKs and `kelso events tail` do that by
-  themselves. A waiting long-poll ends the same way, with 401.
+  themselves. A waiting long-poll ends the same way, with 401, and so does a wait for an approval
+  (`GET /v1/approvals/{approval}/wait`).
+- An MCP `subscriptions/listen` stream ends when its access token expires or its access ends, and after 10 minutes at
+  most. A client that doesn't open a new one shows its old tool list until it asks again.
 - A 401 for a refused access token says `error="invalid_token"` in `WWW-Authenticate`, so that a client whose clock is
   behind gets a new token too. A 401 for another reason doesn't say it.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read

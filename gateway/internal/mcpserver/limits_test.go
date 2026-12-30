@@ -59,30 +59,43 @@ func firstEvent(t *testing.T, res *http.Response) *bufio.Reader {
 	}
 }
 
-// TestListenEndsWhenTheLineageIsRevoked: an open subscriptions/listen stream re-checks its token's lineage every
-// ListenPoll; once the family is revoked the stream ends, long before MaxListen.
-func TestListenEndsWhenTheLineageIsRevoked(t *testing.T) {
-	w := newWorld(t, func(c *mcpserver.Config) { c.ListenPoll = 20 * time.Millisecond })
-	res := w.listen(t.Context(), w.principal())
-	defer res.Body.Close()
-	br := firstEvent(t, res)
-	ended := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(io.Discard, br)
-		close(ended)
-	}()
-	select {
-	case <-ended:
-		t.Fatal("the stream ended before revocation")
-	case <-time.After(200 * time.Millisecond):
-	}
-	if err := w.tokens.RevokeFamily(t.Context(), w.wsp, w.family, "test"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-ended:
-	case <-untilDeadline(t):
-		t.Fatal("the stream outlived the revocation")
+// TestListenEndsWithItsAccess: an open subscriptions/listen stream ends, long before MaxListen, once its token's family is
+// revoked or the token expires, with the request's result, which tells a client that it was no accident.
+func TestListenEndsWithItsAccess(t *testing.T) {
+	for name, expires := range map[string]time.Duration{"revoked": 0, "token expired": 500 * time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			p := w.principal()
+			if expires > 0 {
+				p.TokenExpiresAt = time.Now().Add(expires)
+			}
+			res := w.listen(t.Context(), p)
+			defer res.Body.Close()
+			br := firstEvent(t, res)
+			ended := make(chan string, 1)
+			go func() {
+				b, _ := io.ReadAll(br)
+				ended <- string(b)
+			}()
+			select {
+			case <-ended:
+				t.Fatal("the stream ended before its access")
+			case <-time.After(200 * time.Millisecond):
+			}
+			if expires == 0 {
+				if err := w.tokens.RevokeFamily(t.Context(), w.wsp, w.family, "test"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case rest := <-ended:
+				if !strings.Contains(rest, `"id":9`) || !strings.Contains(rest, `"result"`) {
+					t.Fatalf("the stream ended without its result: %q", rest)
+				}
+			case <-untilDeadline(t):
+				t.Fatal("the stream outlived its access")
+			}
+		})
 	}
 }
 
@@ -212,6 +225,26 @@ func TestApprovalWaitsAreCapped(t *testing.T) {
 		if err != nil || res.IsError || structured(t, res)["status"] != "approval_pending" {
 			t.Fatalf("timeout %d: %v %+v", timeout, err, res)
 		}
+	}
+}
+
+// TestApprovalWaitEndsBeforeTheToken: a wait answers "still waiting" before its access token expires: as a tool result a
+// refusal wouldn't make the client get a new token.
+func TestApprovalWaitEndsBeforeTheToken(t *testing.T) {
+	w := newWorld(t)
+	p := w.principal()
+	expires := time.Now().Add(3 * time.Second)
+	p.TokenExpiresAt = expires
+	cs := w.client(p, mcpserver.Revision, nil)
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "github_issue_comment_create",
+		Arguments: map[string]any{"owner": "acme", "name": "api", "number": 7, "body": "LGTM"}})
+	if err != nil || res.IsError {
+		t.Fatalf("%v %+v", err, res)
+	}
+	res, err = cs.CallTool(t.Context(), &mcp.CallToolParams{Name: mcpserver.ToolApprovalWait,
+		Arguments: map[string]any{"approval_id": structured(t, res)["approval_id"], "timeout_s": 30}})
+	if err != nil || res.IsError || structured(t, res)["status"] != "approval_pending" || !time.Now().Before(expires) {
+		t.Fatalf("%v before the expiry: %v %+v", time.Until(expires), err, res)
 	}
 }
 

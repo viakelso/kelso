@@ -3,6 +3,7 @@ package approvals
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -359,34 +360,63 @@ func parseCursor(c string) (time.Time, string, error) {
 	return time.UnixMicro(n).UTC(), id, nil
 }
 
+// waitScopes are the scopes that let a principal wait on an approval; one is enough.
+var waitScopes = []string{core.ScopeApprovalsWait, core.ScopeOpsRead, core.ScopeOpsWrite}
+
+func mayWait(p core.Principal) bool { return slices.ContainsFunc(waitScopes, p.HasScope) }
+
 // Wait implements core.ApprovalService: it long-polls until the approval visible to p reaches a terminal status or
 // the timeout (at most MaxWait) passes, and returns its state then. Changes made by this instance wake it at once;
-// changes by other instances are seen within the poll interval.
+// changes by other instances are seen within the poll interval. While it waits it ends with the caller's access, and what
+// it answers after a wait is what the caller may see by then.
 func (s *Service) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, timeout time.Duration) (core.Approval, error) {
-	timeout = min(max(timeout, 0), MaxWait)
-	deadline := time.NewTimer(timeout)
-	defer deadline.Stop()
+	v, err := s.View(ctx, p, id)
+	if err != nil || timeout <= 0 || Terminal(v.Approval.Status) {
+		return v.Approval, err
+	}
+	if s.cfg.Access == nil {
+		return core.Approval{}, kelso.Wrap(problem.Internal, errors.New("approvals: no access check"), "")
+	}
+	w, err := s.cfg.Access.WatchAccess(p)
+	if err != nil {
+		return core.Approval{}, err
+	}
+	defer w.Close()
+	scoped := mayWait(p)
+	check := func() error {
+		if p, err = w.Check(ctx); err != nil {
+			return err
+		}
+		if scoped && !mayWait(p) {
+			return kelso.New(problem.InsufficientScope, core.ScopeApprovalsWait)
+		}
+		return nil
+	}
+	deadline := time.Now().Add(min(timeout, MaxWait))
 	for {
 		changed, cancel := s.subscribe(id)
 		v, err := s.View(ctx, p, id)
-		if err != nil || Terminal(v.Approval.Status) {
+		left := time.Until(deadline)
+		if err != nil || Terminal(v.Approval.Status) || left <= 0 {
 			cancel()
+			if err != nil {
+				return core.Approval{}, err
+			}
+			if err := check(); err != nil {
+				return core.Approval{}, err
+			}
+			v, err = s.View(ctx, p, id)
 			return v.Approval, err
 		}
-		poll := time.NewTimer(s.cfg.Poll)
-		select {
-		case <-changed:
-		case <-poll.C:
-		case <-deadline.C:
-			poll.Stop()
-			cancel()
-			return v.Approval, nil
-		case <-ctx.Done():
-			poll.Stop()
-			cancel()
-			return v.Approval, ctx.Err()
-		}
-		poll.Stop()
+		err = w.Wait(ctx, changed, min(left, s.cfg.Poll))
 		cancel()
+		if err != nil {
+			return v.Approval, err
+		}
+		if w.Stale() {
+			if err := check(); err != nil {
+				return core.Approval{}, err
+			}
+		}
 	}
 }

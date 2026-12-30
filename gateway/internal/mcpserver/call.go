@@ -277,6 +277,11 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 		}
 		timeout = min(time.Duration(*a.Timeout)*time.Second, MaxWait)
 	}
+	if exp := sess.p.TokenExpiresAt; !exp.IsZero() {
+		// A tool result can't ask for a new token as a 401 does: answer "still waiting" just before the token expires,
+		// and the next call, with whatever token it brings, is judged at the boundary.
+		timeout = max(min(timeout, exp.Sub(sess.s.cfg.Clock.Now())-time.Second), 0)
+	}
 	id := core.ApprovalID(a.ID)
 	if timeout > 0 {
 		release, ok := sess.s.waits.acquire(sess.p.ID)

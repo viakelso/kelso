@@ -116,7 +116,7 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 	if e.closed {
 		return core.Delivery{}, errors.New("events: stream closed")
 	}
-	if len(e.buf) > 0 && e.rd.stale() {
+	if len(e.buf) > 0 && e.rd.Stale() {
 		e.buf = nil
 	}
 	if len(e.buf) > 0 {
@@ -154,7 +154,7 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 			e.buf, e.bufCh = items, ch
 			break
 		}
-		if err := e.rd.wait(ctx, ch, e.s.cfg.Recheck); err != nil {
+		if err := e.rd.Wait(ctx, ch, e.s.cfg.Recheck); err != nil {
 			return core.Delivery{}, err
 		}
 	}
@@ -198,7 +198,7 @@ func (e *eventStream) Close() error {
 	e.buf = nil
 	e.release()
 	e.w.done()
-	e.rd.done()
+	e.rd.Close()
 	e.s.hub.streamClosed(e.rd.p.Workspace, e.id)
 	return nil
 }

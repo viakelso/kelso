@@ -2,6 +2,7 @@ package approvals_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/webauthn/webauthntest"
@@ -661,6 +664,65 @@ func TestWaitWakesOnDecision(t *testing.T) {
 	// Someone else can't wait on it.
 	_, err = w.svc.Wait(w.ctx, w.alice, b.ID, 0)
 	wantCode(t, err, problem.NotFound)
+}
+
+// A wait ends with its caller's access, and a decision that comes after that isn't told: the answer after a wait is the one
+// a new request would get.
+func TestWaitFollowsItsAccess(t *testing.T) {
+	t.Parallel()
+	refused := func(core.Principal) (core.Principal, error) {
+		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+	}
+	noScope := func(p core.Principal) (core.Principal, error) { p.Scopes = nil; return p, nil }
+	for name, c := range map[string]struct {
+		every  time.Duration
+		access func(core.Principal) (core.Principal, error)
+		decide bool
+		want   problem.Code
+	}{
+		"quiet":                    {every: 50 * time.Millisecond, access: refused, want: problem.Unauthenticated},
+		"decided after the end":    {every: time.Hour, access: refused, decide: true, want: problem.Unauthenticated},
+		"decided, the scopes lost": {every: time.Hour, access: noScope, decide: true, want: problem.InsufficientScope},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			var ended atomic.Bool
+			w.svc = w.service(approvals.Config{Access: &fakes.AccessWatcher{Every: c.every,
+				Current: func(_ context.Context, p core.Principal) (core.Principal, error) {
+					if ended.Load() {
+						return c.access(p)
+					}
+					return p, nil
+				}}})
+			a := w.hold(w.comment("waited"))
+			type answer struct {
+				a   core.Approval
+				err error
+			}
+			done := make(chan answer, 1)
+			go func() {
+				got, err := w.svc.Wait(w.ctx, w.agent, a.ID, 10*time.Second)
+				done <- answer{got, err}
+			}()
+			time.Sleep(100 * time.Millisecond)
+			ended.Store(true)
+			if c.decide {
+				if _, err := w.deny(w.owner, a.ID, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case got := <-done:
+				wantCode(t, got.err, c.want)
+				if got.a.ID != "" || got.a.Status != "" {
+					t.Fatalf("a refusal with the approval: %+v", got.a)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the wait outlived its access")
+			}
+		})
+	}
 }
 
 // Text from requests is display-escaped: control and bidi characters can't reorder or hide what the approver reads.

@@ -145,6 +145,9 @@ func (w *world) service(cfg approvals.Config) *approvals.Service {
 	if cfg.Lease == nil {
 		cfg.Lease = w.idn.NewLease()
 	}
+	if cfg.Access == nil {
+		cfg.Access = &fakes.AccessWatcher{}
+	}
 	if cfg.Poll == 0 {
 		cfg.Poll = 20 * time.Millisecond
 	}

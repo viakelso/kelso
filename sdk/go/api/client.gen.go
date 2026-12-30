@@ -1685,6 +1685,9 @@ type ClientInterface interface {
 
 	// WaitApproval Long-poll until the approval is terminal (or timeout); returns the call result once executed.
 	//
+	// A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
+	// with unauthenticated, get a new token and ask again.
+	//
 	// Corresponds with GET /v1/approvals/{approval}/wait (the `WaitApproval` operationId).
 	WaitApproval(ctx context.Context, approval ApprovalPath, params *WaitApprovalParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -6178,6 +6181,9 @@ func (c *Client) CheckApprovalReturn(ctx context.Context, approval ApprovalPath,
 }
 
 // WaitApproval Long-poll until the approval is terminal (or timeout); returns the call result once executed.
+//
+// A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
+// with unauthenticated, get a new token and ask again.
 //
 // Corresponds with GET /v1/approvals/{approval}/wait (the `WaitApproval` operationId).
 func (c *Client) WaitApproval(ctx context.Context, approval ApprovalPath, params *WaitApprovalParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -20638,6 +20644,9 @@ type ClientWithResponsesInterface interface {
 
 	// WaitApprovalWithResponse Long-poll until the approval is terminal (or timeout); returns the call result once executed.
 	//
+	// A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
+	// with unauthenticated, get a new token and ask again.
+	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/approvals/{approval}/wait (the `WaitApproval` operationId).
@@ -34717,6 +34726,9 @@ func (c *ClientWithResponses) CheckApprovalReturnWithResponse(ctx context.Contex
 }
 
 // WaitApprovalWithResponse Long-poll until the approval is terminal (or timeout); returns the call result once executed.
+//
+// A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
+// with unauthenticated, get a new token and ask again.
 //
 // Returns a wrapper object for the known response body format(s).
 //

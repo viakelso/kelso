@@ -631,6 +631,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Brokers:       hub, Audit: alog, Clock: clock,
 		Directory: an.Directory(), Sessions: an, // account passkeys, web sessions on the identity side
 		Confirmer: conf, Verifier: conf,
+		Access:  g.events,
 		Clients: appReg}) // 35 Client approvals
 	if err != nil {
 		return err
@@ -880,6 +881,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Refusals: refusals, Version: version, Clock: clock, Log: log, Files: fetcher, Bodies: bodies,
 		ContentRelease: g.content.Request,
 		VendorMCP:      vendorMCP(reg),
+		Access:         g.events,
 		MaxResponse:    g.hub.MaxResponse()}) // named to clients, so the CLI's shim reads by it
 	if err != nil {
 		return err

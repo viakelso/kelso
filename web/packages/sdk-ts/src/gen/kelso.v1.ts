@@ -1338,7 +1338,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Long-poll until the approval is terminal (or timeout); returns the call result once executed. */
+        /**
+         * Long-poll until the approval is terminal (or timeout); returns the call result once executed.
+         * @description A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
+         *     with unauthenticated, get a new token and ask again.
+         */
         get: operations["waitApproval"];
         put?: never;
         post?: never;

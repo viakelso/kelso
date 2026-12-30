@@ -1255,7 +1255,8 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
     event sent, so a lost scope, grant or source policy narrows it. That acks nothing and counts no second delivery.
   - The 15 s are the interval with a healthy database. A check without an answer after 5 s ends the stream with
     `transient`, and the client opens it again. Bytes already written can't be called back.
-  - This holds for event streams and long-polls only.
+  - The wait for an approval ([08](08-approvals.md)) and the MCP `subscriptions/listen` stream
+    ([24](24-agent-interface.md#mcp)) follow the same check.
 
 ### Outbound webhooks to apps (R2b)
 
