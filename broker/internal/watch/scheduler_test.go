@@ -1091,11 +1091,16 @@ func TestSlowPollDoesNotDelayTheNext(t *testing.T) {
 			}
 			setHold(hold)
 			n := len(h.svc.requests())
-			for deadline := time.Now().Add(20 * time.Second); len(h.svc.requests()) == n; time.Sleep(5 * time.Millisecond) {
+			// The clock stands still from the poll's start until the service has its request: the times compared below are
+			// the service's.
+			for deadline := time.Now().Add(20 * time.Second); len(h.svc.requests()) == n; {
 				if time.Now().After(deadline) {
 					t.Fatal("no poll reached the service")
 				}
-				h.clk.Advance(time.Second)
+				if h.sch.Idle() {
+					h.clk.Advance(time.Second)
+				}
+				time.Sleep(50 * time.Microsecond)
 			}
 			setHold(nil) // only this poll is slow
 			h.clk.Advance(tc.took)
