@@ -972,8 +972,8 @@ the command that repairs it. That is an order of its own, because it can lose so
   While the file fits the store, it is refused. Until then no lock can be ended and every account is listed as
   unreadable: the names in the store fit no account, so each connection would look as if it had left. No connection can
   be locked either: with the right file back, that lock couldn't be told from a copy, which a gateway's order may end.
-  Host limits were
-  in the lost file, and must be set again.
+  In an emergency the host disables the connection (`connection set <id> --status disabled`): that is faster, works
+  without the right file and loses nothing. Host limits were in the lost file, and must be set again.
 
 If only the key backend is away, there is nothing to repair.
 

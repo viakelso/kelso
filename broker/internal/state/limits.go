@@ -302,8 +302,9 @@ func (s *State) noCopies(tx *store.Tx, con string) error {
 		switch {
 		case all:
 			return &ChangeError{Code: brokerlocal.CodeInvalidObject, Reason: "the limits file doesn't belong to this store, so a lock " +
-				"set now could end later without your order: put the right file back, or replace all limits with " +
-				"kelso-broker limit reset --all, then lock again", Err: err}
+				"set now could end later without your order. To stop the connection at once and lose nothing: kelso-broker " +
+				"connection set " + con + " --status disabled. To lock it, put the right file back, or replace all limits " +
+				"with kelso-broker limit reset --all, then lock again", Err: err}
 		case err != nil && !damaged:
 			return err
 		case slices.Contains(lim.Copies, con):

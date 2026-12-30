@@ -157,8 +157,14 @@ func TestCopyThatStillLocksStays(t *testing.T) {
 		}
 		p.newLimitsFile()
 		_, _, err := p.st.SetLock(b, state.LockOptions{Full: true})
-		if !errors.Is(err, store.ErrOtherLimits) || !strings.Contains(err.Error(), "limit reset --all") {
+		if !errors.Is(err, store.ErrOtherLimits) || !strings.Contains(err.Error(), "limit reset --all") ||
+			!strings.Contains(err.Error(), "connection set "+b+" --status disabled") {
 			t.Fatalf("a lock was set that can't be told from the copy: %v", err)
+		}
+		// The way the refusal names for an emergency works while the file is the wrong one.
+		off := brokerlocal.StatusDisabled
+		if _, err := p.st.LocalEditConnection(context.Background(), b, state.LocalEdit{Status: &off}); err != nil {
+			t.Fatalf("the connection can't be stopped: %v", err)
 		}
 		if err := p.limits.Close(); err != nil {
 			t.Fatal(err)
@@ -256,6 +262,19 @@ func TestResetAccountLimit(t *testing.T) {
 		t.Fatalf("another account: %+v, %t, %v", l, ok, err)
 	}
 	p.clearAccount(b, true)
+}
+
+// One damaged limit keeps the host from locking no connection of the store: its copies go with its reset.
+func TestLockBesideADamagedLimit(t *testing.T) {
+	p := newPool(t)
+	a, other := p.add(nil), p.add(nil)
+	p.mustSignIn(a)
+	p.damage()
+	p.pin(other, "480938")
+	p.lock(other, state.LockOptions{Full: true})
+	if l, ok, err := p.st.AccountLockOf(other); err != nil || !ok || !l.Lock.Full {
+		t.Fatalf("lock %+v, %t, %v", l, ok, err)
+	}
 }
 
 func boolInt(b bool) int {
