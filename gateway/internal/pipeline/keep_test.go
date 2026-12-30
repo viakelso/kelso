@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/connectors/slack"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -379,5 +380,34 @@ func TestKeptDrafts(t *testing.T) {
 	}
 	if got := kept.ids(); len(got) != 0 {
 		t.Fatalf("after sending a gone draft: kept %v", got)
+	}
+
+	// A renewal Slack answered, whose result then can't be screened (not_found from the gateway's own session
+	// lookup): no news that the draft is gone. It stays kept, and the next renewal finds the copy and keeps that.
+	resp, err = call("slack.draft.create", map[string]any{"channel": general, "text": "Draft three"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d4 slack.Draft
+	_ = json.Unmarshal(resp.Output, &d4)
+	late := w.with(func(c *pipeline.Config) { c.Keeps, c.Taints = kept, goneSession{&fakes.Taints{}} })
+	item := func() json.RawMessage { return kept.items["slack.draft.renew/"+d4.ID].Input }
+	res, err = late.Renew(ctx, pipeline.Renewal{Principal: keeper, Connection: w.conn.Ref.ID, Op: "slack.draft.renew",
+		Item: d4.ID, Input: item(), Chain: it.Chain})
+	if !res.Executed || kelso.CodeOf(err) != problem.UnknownOutcome || pipeline.Gone(err) {
+		t.Fatalf("a renewal that failed after Slack's answer: %v %+v", err, res)
+	}
+	if got := kept.ids(); !slices.Equal(got, []string{"slack.draft.renew/" + d4.ID}) {
+		t.Fatalf("after it: kept %v", got)
+	}
+	n = len(env.Slack.Scheduled())
+	resp, _, err = renew("slack.draft.renew", d4.ID, item())
+	var d5 slack.Draft
+	_ = json.Unmarshal(resp.Output, &d5)
+	if err != nil || len(env.Slack.Scheduled()) != n {
+		t.Fatalf("the next renewal: %v, %d scheduled (before: %d)", err, len(env.Slack.Scheduled()), n)
+	}
+	if got := kept.ids(); d5.ID == d4.ID || !slices.Equal(got, []string{"slack.draft.renew/" + d5.ID}) {
+		t.Fatalf("after the next renewal: kept %v", got)
 	}
 }

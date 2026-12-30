@@ -188,11 +188,11 @@ var FileUpload = kit.Op[FileUploadIn, FileUploaded]{
 		}
 		ctype := hdr["Content-Type"]
 		resp, err := kit.Upload(ctx, ctx.Request("PUT", "/{bucket}/{object+}", opts...), kit.UploadBody{ContentType: ctype})
-		if err != nil {
-			return FileUploaded{}, err
+		if err != nil { // the file isn't on the issue before the next request
+			return FileUploaded{}, kit.NotDone(err)
 		}
 		if resp.Status < 200 || resp.Status > 299 {
-			return FileUploaded{}, kit.ErrorFor(resp, now(ctx))
+			return FileUploaded{}, kit.NotDone(kit.ErrorFor(resp, now(ctx)))
 		}
 		out := FileUploaded{Issue: in.Issue, AssetURL: uf.AssetURL}
 		if in.Comment != "" {

@@ -649,3 +649,40 @@ func TestWriteDocumentFields(t *testing.T) {
 		}
 	}
 }
+
+// stepFails answers every request to host with status, or cuts it when status is 0.
+type stepFails struct {
+	base   http.RoundTripper
+	host   string
+	status int
+}
+
+func (s stepFails) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Hostname() != s.host {
+		return s.base.RoundTrip(r)
+	}
+	if s.status == 0 {
+		return nil, errors.New("cut")
+	}
+	return &http.Response{StatusCode: s.status, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+}
+
+// Until the file is attached or commented nothing shows on the issue, so a failure to send the bytes says so
+// (kit.NotDone): the gateway would otherwise make it unknown_outcome and send the caller to look for it.
+func TestFailedBytesStepIsNotDone(t *testing.T) {
+	m := loadManifest(t)
+	mo := m.Ops[slices.IndexFunc(m.Ops, func(o manifest.Op) bool { return o.ID == linear.FileUpload.ID })]
+	for _, status := range []int{0, http.StatusServiceUnavailable} {
+		env := fakes.Start(t)
+		b := &conformance.Backend{Client: &http.Client{Transport: stepFails{env.Client().Transport, fakes.HostLinearStorage, status}},
+			Credential: fakes.LinearToken}
+		ctx := conformance.NewCtx(t.Context(), m, mo, kit.Connection{ID: "con_t", Label: "work", Connector: "linear"}, b, fakes.ScriptEpoch)
+		ctx.Ops = linear.Ops()
+		st := conformance.DefaultStage
+		ctx.Staged = &st
+		_, err := linear.FileUpload.Invoke(ctx, json.RawMessage(`{"issue":"ENG-1","file":{"stage":"`+conformance.StageID(0)+`"}}`))
+		if !kit.IsNotDone(err) {
+			t.Errorf("status %d: %v isn't marked as not done", status, err)
+		}
+	}
+}

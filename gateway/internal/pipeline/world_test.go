@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,12 +29,16 @@ import (
 
 // testSigner is an in-memory Ed25519 grant signer.
 type testSigner struct {
-	kid  string
-	priv ed25519.PrivateKey
+	kid    string
+	priv   ed25519.PrivateKey
+	broken *atomic.Bool // set: the key can't be read any more
 }
 
 func (s testSigner) KeyID() string { return s.kid }
 func (s testSigner) Sign(_ context.Context, m []byte) ([]byte, error) {
+	if s.broken.Load() {
+		return nil, errors.New("the grant key can't be read")
+	}
 	return ed25519.Sign(s.priv, m), nil
 }
 
@@ -184,7 +189,7 @@ func newWorldReg(t *testing.T, connector string, conn func(*catalog.Connection),
 	}
 	w := &world{
 		t: t, wsp: core.WorkspaceID(ids.New(ids.PrefixWorkspace)), user: core.PrincipalID(ids.New(ids.PrefixUser)),
-		pub: pub, signer: testSigner{kid: "key_test", priv: priv},
+		pub: pub, signer: testSigner{kid: "key_test", priv: priv, broken: &atomic.Bool{}},
 		router:   &fakes.BrokerRouter{Broker: core.BrokerID(ids.New(ids.PrefixBroker))},
 		policy:   &fakes.PolicyEngine{},
 		audit:    &fakes.AuditLog{},

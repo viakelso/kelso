@@ -30,6 +30,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -159,8 +160,11 @@ type Config struct {
 	Recorder    Recorder
 	Results     *Results // optional: results of approved calls for the wait endpoint
 	// OnAuditError is told when an audit entry could not be appended after the fact (a refusal's entry; the
-	// refusal still stands). Entries of executions are appended before the response and fail the call.
+	// refusal still stands). Entries of executions are appended before the response and fail the call (OnLateError).
 	OnAuditError func(error)
+	// OnLateError is told the step that failed after the service answered, and why: the caller's error names neither
+	// (afterAnswer).
+	OnLateError func(core.CallID, Step, error)
 
 	// Writes (optional) records each executed write's marks in the call's transaction, for actor.via on the events of
 	// the items it wrote to; *attribution.Log implements it. Nil records nothing.
@@ -737,7 +741,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 	}
 	if r.shape != nil {
 		if out, err = r.shape(out); err != nil {
-			return CallResponse{}, r.refuseAfterSend(ctx, err, res)
+			return CallResponse{}, r.failAfterAnswer(ctx, err, res)
 		}
 	}
 	r.enter(StepScreen)
@@ -757,12 +761,12 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 	}
 	scr, err := p.ScreenItems(ctx, r.pr, core.SessionRef{ID: r.pr.Session, Taint: taintOf(r.desc)}, r.def, out, opts)
 	if err != nil {
-		return CallResponse{}, r.refuseAfterSend(ctx, err, res)
+		return CallResponse{}, r.failAfterAnswer(ctx, err, res)
 	}
 	r.enter(StepWrap)
 	if r.wrap != nil {
 		if scr.Output, err = r.wrap(scr.Output); err != nil {
-			return CallResponse{}, r.refuseAfterSend(ctx, err, res)
+			return CallResponse{}, r.failAfterAnswer(ctx, err, res)
 		}
 	}
 	sc := scr.Screening
@@ -813,7 +817,9 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 	})
 	if err != nil {
 		// The call ran but can't be logged: fail closed for the caller (02 rule 3), with the call id.
-		return CallResponse{}, &kelso.Error{Code: problem.Internal, Call: string(r.call), Sent: true, Err: err}
+		ke := r.afterAnswer(err, res)
+		ke.Call, ke.Sent = string(r.call), true
+		return CallResponse{}, ke
 	}
 	r.enter(StepEmit)
 	r.emit(ctx, Event{Type: "call.completed"})
@@ -1000,15 +1006,60 @@ func addLast(result map[string]any, res core.RunResult) {
 	}
 }
 
-// refuseAfterSend logs a failed execution: requests may have reached the broker, so the entry carries what was
-// sent (grants, receipts) and the error.
-func (r *run) refuseAfterSend(ctx context.Context, err error, res core.RunResult) error {
+// afterAnswer is the error of a call whose current step failed with err after the service answered. The step's code is
+// not the call's result: a not_found of the gateway's own (a work session that ended) would say the target doesn't
+// exist. A write is unknown_outcome, whatever failed: the service may have done it, and any other code invites a second
+// try. A read keeps the step's code, but for not_found, and so does a raw write that the service refused.
+func (r *run) afterAnswer(err error, res core.RunResult) *kelso.Error {
+	if r.p.cfg.OnLateError != nil {
+		r.p.cfg.OnLateError(r.call, r.step, err)
+	}
+	if len(res.Grants) > 0 && !r.isRead() && !r.rawRefused(res.Status) {
+		return kelso.Wrap(problem.UnknownOutcome, err,
+			"the service answered, but kelso could not finish the call; check at the service before trying again")
+	}
 	ke := asKelso(err)
+	if ke.Code == problem.NotFound {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	return ke
+}
+
+// isRead reports whether the call is known to change nothing.
+func (r *run) isRead() bool { return r.desc.Op != nil && r.desc.Op.Kind == manifest.KindRead }
+
+// rawRefused reports whether the service refused the call's raw request, its only one, with status: a 4xx, but for a
+// 408, after which it may still act.
+func (r *run) rawRefused(status int) bool {
+	return (r.desc.Tier == core.TierHTTP || r.desc.Tier == core.TierGraphQL) &&
+		status >= 400 && status <= 499 && status != http.StatusRequestTimeout
+}
+
+// failAfterAnswer logs and returns the failure of a step after the run (afterAnswer).
+func (r *run) failAfterAnswer(ctx context.Context, err error, res core.RunResult) error {
+	return r.logFailed(ctx, r.afterAnswer(err, res), res, asKelso(err))
+}
+
+// refuseAfterSend logs a failed execution: requests may have reached the broker, so the entry carries what was
+// sent (grants, receipts) and the error. A write that kelso broke off after the service answered it (BrokenOff) is a later
+// step's failure, whatever its code, and so is, after any request went out, a not_found that is neither the service's nor the
+// connector's (Gone), such as a declared read the token's op constraints don't allow.
+func (r *run) refuseAfterSend(ctx context.Context, err error, res core.RunResult) error {
+	if res.BrokenOff || (kelso.CodeOf(err) == problem.NotFound && !Gone(err) && len(res.Grants) > 0) {
+		return r.failAfterAnswer(ctx, err, res)
+	}
+	return r.logFailed(ctx, asKelso(err), res, nil)
+}
+
+// logFailed logs the failed execution ke. late is the error of the step that failed after the service answered, nil
+// when the execution itself failed.
+func (r *run) logFailed(ctx context.Context, ke *kelso.Error, res core.RunResult, late *kelso.Error) error {
 	// Sent when a grant was issued for a request (the entry is call.failed): it may have reached the service.
 	ke.Call, ke.Sent = string(r.call), len(res.Grants) > 0
 	if r.approval != "" {
 		ke.Approval = string(r.approval)
 	}
+	failed := r.step
 	r.enter(StepLog)
 	kind, event := core.AuditRefusal, "call.refused"
 	if len(res.Grants) > 0 {
@@ -1016,13 +1067,29 @@ func (r *run) refuseAfterSend(ctx context.Context, err error, res core.RunResult
 	}
 	e := r.entry(kind, event)
 	r.addExecution(e.Fields, res)
-	e.Fields["refusal"] = refusalField(ke, StepExecute)
+	refusal := refusalField(ke, failed)
 	status := "failed"
-	if ke.Code == problem.UnknownOutcome {
+	switch {
+	case late != nil:
+		// The service answered: "failed" with its status, as the receipt says, whatever the caller is told.
+		refusal["cause"] = string(late.Code)
+		if late.Refusal != "" {
+			refusal["broker"] = late.Refusal
+		}
+	case ke.Code == problem.UnknownOutcome:
 		status = "unknown"
 	}
+	e.Fields["refusal"] = refusal
 	result := map[string]any{"status": status, "http": res.Status}
 	addLast(result, res)
+	if late != nil && late.Refusal != "" && !res.Answered && res.Last == "" {
+		// The broker ended the last grant, not the service. Reconciliation tells how from the code, which here is the
+		// caller's, not the broker's.
+		result["last"] = "refused"
+		if late.Code == problem.Transient {
+			result["last"] = "failed"
+		}
+	}
 	e.Fields["result"] = result
 	// Requests may have run: the entry is written even when the caller has gone (a client timeout, which is often
 	// why the call failed), or their receipts would have no entry. The write is bounded (audit.Ran).

@@ -22,7 +22,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - Several accounts per service. A call that doesn't name one never picks silently between them.
 - Files: downloads and staged uploads, with size limits and a check of what is sent against what was approved.
 - Lists say when they are not complete, and why. A write the service didn't confirm ends as `unknown_outcome`, never as
-  an error that invites a second try.
+  an error that invites a second try. So does a write the service answered when kelso then fails to finish the call; a
+  `not_found` after an answer is always the service's own.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
   events from durable queues, by long-poll or server-sent events.
 - Slack and Mattermost watches report edits, deletions and reactions, added and removed. Slack's come only over Socket

@@ -77,7 +77,7 @@ var FilesUpload = kit.Op[FilesUploadIn, SharedFiles]{
 			}
 			if err := call(ctx, ctx.Request("POST", "/files.getUploadURLExternal", kit.Query("filename", st.Name),
 				kit.Query("length", strconv.FormatInt(st.Size, 10))), &got); err != nil {
-				return SharedFiles{}, err
+				return SharedFiles{}, kit.NotDone(err)
 			}
 			path, ok := uploadURLPath(got.UploadURL)
 			if !ok {
@@ -89,10 +89,10 @@ var FilesUpload = kit.Op[FilesUploadIn, SharedFiles]{
 			resp, err := kit.Upload(ctx, ctx.Request("POST", "/v1/{ticket}", kit.SignedPath(path)),
 				kit.UploadBody{ContentType: st.Type, Files: []kit.UploadFile{{Stage: st.ID}}})
 			if err != nil {
-				return SharedFiles{}, err
+				return SharedFiles{}, kit.NotDone(err)
 			}
 			if resp.Status < 200 || resp.Status > 299 {
-				return SharedFiles{}, kit.ErrorFor(resp, now(ctx))
+				return SharedFiles{}, kit.NotDone(kit.ErrorFor(resp, now(ctx)))
 			}
 			share = append(share, map[string]string{"id": got.FileID, "title": st.Name})
 		}

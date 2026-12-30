@@ -385,7 +385,8 @@ func (c *runCtx) checkStages(staged []*core.StageFacts) error {
 
 // Upload implements kit.Uploader for Run (see the comment at the top of this file). An op of several files sends
 // them in one step or over several; each staged file at most once per call.
-func (c *runCtx) Upload(req *kit.Request, body kit.UploadBody) (*kit.Response, error) {
+func (c *runCtx) Upload(req *kit.Request, body kit.UploadBody) (answer *kit.Response, err error) {
+	defer func() { c.noteStop(err) }()
 	if err := c.noWrite(); err != nil {
 		return nil, err
 	}
