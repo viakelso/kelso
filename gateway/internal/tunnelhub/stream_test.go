@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"math/big"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,19 +24,27 @@ import (
 type streamPeer struct {
 	t *testing.T
 	s *session
+	// running counts what the test runs beside itself on the session (p.running.Go): the reader has a body's end before
+	// its sender is done, and only then is the stream's memory given back.
+	running sync.WaitGroup
 }
 
 func newStreamPeer(t *testing.T, hello *brokerv1.Hello) *streamPeer {
 	t.Helper()
 	h := &Hub{responses: newMemory(1 << 30)}
 	s := newSession(h, peer{wsp: "wsp_01", brk: "brk_aaaa"}, "grp", hello)
+	p := &streamPeer{t: t, s: s}
 	t.Cleanup(func() {
 		s.close()
-		if open := s.streams.len(); h.responses.all != uint64(open)*streamMemory {
-			t.Errorf("%d bytes counted for %d open streams", h.responses.all, open)
+		p.running.Wait()
+		h.responses.mu.Lock()
+		all := h.responses.all
+		h.responses.mu.Unlock()
+		if open := s.streams.len(); all != uint64(open)*streamMemory {
+			t.Errorf("%d bytes counted for %d open streams", all, open)
 		}
 	})
-	return &streamPeer{t: t, s: s}
+	return p
 }
 
 // next returns the gateway's next frame.
@@ -60,10 +69,10 @@ func (p *streamPeer) start(id string, res *brokerv1.ExecResult) (*Stream, error)
 		err error
 	}
 	ch := make(chan out, 1)
-	go func() {
+	p.running.Go(func() {
 		st, err := p.s.executeStream(context.Background(), req)
 		ch <- out{st, err}
-	}()
+	})
 	if f := p.next(); f.GetExec().GetExecId() != id {
 		p.t.Fatalf("first frame = %v, want the exec", f)
 	}
@@ -115,7 +124,9 @@ func TestStreamDeliversBodyAndTrailer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	go p.sendBody("call_1.f1", body, ChunkSize, trailerFor("call_1.f1", body, "api.example", "media.example"))
+	p.running.Go(func() {
+		p.sendBody("call_1.f1", body, ChunkSize, trailerFor("call_1.f1", body, "api.example", "media.example"))
+	})
 	got, err := io.ReadAll(st)
 	if err != nil {
 		t.Fatal(err)
@@ -127,6 +138,7 @@ func TestStreamDeliversBodyAndTrailer(t *testing.T) {
 	if !ok || tr.Size != uint64(len(body)) || tr.SHA256 != sha256.Sum256(body) || len(tr.Hosts) != 2 {
 		t.Fatalf("trailer = %+v, %v", tr, ok)
 	}
+	p.running.Wait()
 	if p.s.streams.len() != 0 {
 		t.Fatal("finished stream still registered")
 	}
@@ -175,7 +187,7 @@ func TestStreamTrailerRefusalCuts(t *testing.T) {
 	body := []byte("part of a file")
 	tr := trailerFor("c.f1", body)
 	tr.Status, tr.Refusal = brokerv1.ExecResult_REFUSED, grant.RefusalSecretInFile
-	go p.sendBody("c.f1", body, 4, tr)
+	p.running.Go(func() { p.sendBody("c.f1", body, 4, tr) })
 	_, err = io.ReadAll(st)
 	var te *TrailerError
 	if !errors.As(err, &te) || te.Refusal != grant.RefusalSecretInFile {
@@ -385,7 +397,7 @@ func TestStreamRandomChunking(t *testing.T) {
 			t.Fatal(err)
 		}
 		n := 1 + randN(t, ChunkSize)
-		go p.sendBody("c.f1", body, n, trailerFor("c.f1", body))
+		p.running.Go(func() { p.sendBody("c.f1", body, n, trailerFor("c.f1", body)) })
 		got, err := io.ReadAll(st)
 		if err != nil || !bytes.Equal(got, body) {
 			t.Fatalf("case %d (%d bytes in %d): %v", i, len(body), n, err)
@@ -467,7 +479,7 @@ func TestStreamBrokerFrameOrder(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			go p.pumpFrames("c.f1", body, ChunkSize, c.failAt, c.status, c.refusal)
+			p.running.Go(func() { p.pumpFrames("c.f1", body, ChunkSize, c.failAt, c.status, c.refusal) })
 			got, err := io.ReadAll(st)
 			if c.status == brokerv1.ExecResult_OK {
 				if err != nil || !bytes.Equal(got, body) {
