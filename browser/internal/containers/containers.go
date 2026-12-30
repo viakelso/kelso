@@ -120,8 +120,9 @@ func Open(ctx context.Context, cfg Config) (*Backend, error) {
 	return b, nil
 }
 
-// trySandbox starts Chromium once with its sandbox and, if that fails, once without. Only Chromium knows what it needs, and
-// the kernel, AppArmor and the way Docker runs all have a say in it.
+// trySandbox starts Chromium with its sandbox and, if that fails, without. Only Chromium knows what it needs, and the
+// kernel, AppArmor and the way Docker runs all have a say in it. If it starts without, it gets a second try with it: the
+// first start after a boot can take too long only because nothing is in memory yet.
 func (b *Backend) trySandbox(ctx context.Context) error {
 	profile, err := seccompProfile()
 	if err != nil {
@@ -133,18 +134,27 @@ func (b *Backend) trySandbox(ctx context.Context) error {
 	if err := os.WriteFile(b.seccomp(), profile, 0o600); err != nil {
 		return err
 	}
-	const try = `export HOME=/home/browser
-try() { timeout 30 chromium "$@" --headless --disable-gpu --no-first-run --dump-dom about:blank 2>/dev/null | grep -q "<html"; }
-if try; then echo yes; elif try --no-sandbox; then echo no; fi`
+	const try = `said=$(mktemp)
+try() { HOME=$(mktemp -d) timeout 30 chromium "$@" --headless --disable-gpu --no-first-run --dump-dom about:blank 2>"$said" | grep -q "<html"; }
+if try; then echo yes
+elif try --no-sandbox; then if try; then echo yes; else echo no; tail -c 4000 "$said"; fi
+else echo neither; tail -c 4000 "$said"; fi`
 	args := append([]string{"run", "--rm", "--label", sessionLabel + "=probe", "--network", "none", "--user", browserUser + ":" + browserUser},
 		b.browserLimits(true)...)
-	switch out, err := docker(ctx, append(args, b.cfg.Image, "bash", "-c", try)...); {
-	case err != nil:
+	out, err := docker(ctx, append(args, b.cfg.Image, "bash", "-c", try)...)
+	if err != nil {
 		return err
-	case out == "yes":
+	}
+	works, said, _ := strings.Cut(out, "\n")
+	if works != "yes" && b.cfg.Log != nil {
+		_, _ = fmt.Fprintf(b.cfg.Log, "a trial start of Chromium failed: %s\n", said)
+	}
+	switch works {
+	case "yes":
 		b.sandbox = true
-	case out != "no": // not a reason to go on without the sandbox
-		return errors.New("containers: Chromium starts neither with its sandbox nor without")
+	case "no":
+	default: // not a reason to go on without the sandbox
+		return errors.New("containers: Chromium starts neither with its sandbox nor without: " + last([]byte(said)))
 	}
 	return nil
 }

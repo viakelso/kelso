@@ -2,10 +2,12 @@ package containers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +65,68 @@ func TestSandboxIsSaid(t *testing.T) {
 		if wider := strings.Contains(strings.Join(b.browserLimits(b.sandbox), " "), "seccomp="); b.Sandbox() != c.on || wider != c.on {
 			t.Errorf("%+v: says %v, wider profile %v", c, b.Sandbox(), wider)
 		}
+	}
+}
+
+// The sandbox is given up only if Chromium starts without it and then again not with it: the first start may be the slow one
+// after a boot. What Chromium said about it is in the log.
+func TestSandboxGetsASecondTry(t *testing.T) {
+	for _, c := range []struct {
+		name, chromium string
+		on, fails      bool
+		log            string
+	}{
+		{name: "the first start fails", on: true, chromium: `[ -e tried ] || { touch tried; echo "too slow" >&2; exit 1; }`},
+		{name: "it never works", chromium: `case "$*" in *--no-sandbox*) ;; *) echo "No usable sandbox" >&2; exit 1;; esac`, log: "No usable sandbox"},
+		{name: "nothing works", fails: true, chromium: `echo "no such library" >&2; exit 1`, log: "no such library"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := fakeDocker(t, `case "$1" in version) echo 29.0.0;; run) for last; do :; done; exec bash -c "$last";; esac`)
+			t.Setenv("TMPDIR", t.TempDir())
+			if err := os.WriteFile(filepath.Join(dir, "chromium"), []byte("#!/bin/sh\ncd "+dir+"\n"+c.chromium+"\necho '<html></html>'\n"), 0o700); err != nil { //nolint:gosec // a command
+				t.Fatal(err)
+			}
+			var log strings.Builder
+			b, err := Open(t.Context(), Config{Name: "h", Image: "i", Dir: t.TempDir(), Memory: 1, View: netip.MustParseAddrPort("192.0.2.1:8443"), Log: &log})
+			if (err != nil) != c.fails || err == nil && b.Sandbox() != c.on {
+				t.Errorf("%v, %+v", err, b)
+			}
+			if c.log == "" && log.Len() > 0 || !strings.Contains(log.String(), c.log) {
+				t.Errorf("in the log: %q", log.String())
+			}
+		})
+	}
+}
+
+// All that the browser's container may do beyond Docker's default profile. A wider rule opens more of the host's kernel to
+// whoever breaks into Chromium.
+func TestSeccompProfileAddsThreeRules(t *testing.T) {
+	const added = `[
+		{"names": ["clone"], "action": "SCMP_ACT_ALLOW", "includes": {"arches": ["amd64", "arm64"]},
+			"args": [{"index": 0, "value": 235012096, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}]},
+		{"names": ["unshare"], "action": "SCMP_ACT_ALLOW", "args": [{"index": 0, "value": 268435456, "op": "SCMP_CMP_EQ"}]},
+		{"names": ["chroot"], "action": "SCMP_ACT_ALLOW"}
+	]`
+	finished, err := seccompProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, want map[string]any
+	var more []any
+	if err := errors.Join(json.Unmarshal(finished, &got), json.Unmarshal(dockerDefault, &want), json.Unmarshal([]byte(added), &more)); err != nil {
+		t.Fatal(err)
+	}
+	rules, _ := got["syscalls"].([]any)
+	base, _ := want["syscalls"].([]any)
+	if len(base) == 0 || len(rules) < len(base) {
+		t.Fatalf("%d rules, Docker has %d", len(rules), len(base))
+	}
+	for _, r := range rules[len(base):] {
+		delete(r.(map[string]any), "comment")
+	}
+	want["syscalls"] = append(base, more...)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the profile isn't Docker's and the three rules; beyond Docker's it has %v", rules[len(base):])
 	}
 }
 

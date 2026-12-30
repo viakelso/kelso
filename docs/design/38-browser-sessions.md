@@ -313,7 +313,9 @@ a profile of its own for the browser's container, and only for that one, not for
 - It is the default profile of Docker 29.9.3, unchanged, and three rules more: new user, process and network namespaces, a
   check for the first of them, and `chroot`. Namespaces for mounts, joining a namespace, and everything else that the
   default refuses stay refused. `scripts/docker-seccomp.sh` compares the copy with the pinned version, so an update is a
-  step somebody takes.
+  step somebody takes, and a test names the three rules.
+- It replaces the default profile that an operator may have set for Docker (`seccomp-profile` in `daemon.json`) for the
+  browser's container, even a stricter one.
 - **What is gained:** a second wall. Without it, one hole in Chromium's page code is enough to hold every sign-in of the
   profile and to act within the container.
 - **What is risked:** in a user namespace of its own, code in the container gets rights it doesn't have outside, for example
@@ -325,9 +327,10 @@ a profile of its own for the browser's container, and only for that one, not for
   without a profile. A container under Docker's `docker-default` profile isn't one of those: it works on Ubuntu 24.04
   without a change to the host. Under a profile of the operator's own, that profile has to allow `userns`.
 
-`kelso-browserd` starts Chromium once with its sandbox when it starts itself. Where that doesn't work, it goes on without
-it, under Docker's default profile, and says so: the container is the only wall left then. A host can require the
-sandbox, and then starts no browser without it.
+`kelso-browserd` starts Chromium once with its sandbox when it starts itself. If that fails but a start without the sandbox
+works, it tries once more with it, because the first start after a boot may only have been slow. Where that doesn't work
+either, it writes what Chromium said to its log and goes on without the sandbox, under Docker's default profile, and says
+so: the container is the only wall left then. A host can require the sandbox, and then starts no browser without it.
 
 A browser that is stopped loses its way out first and then gets up to five seconds to write its profile, because Chromium
 keeps new cookies in memory for up to half a minute. One that ends with its lease doesn't: a sign-in of the last half
