@@ -31,6 +31,7 @@ type replayMeta struct {
 	Code     string            `json:"code,omitempty"`
 	Rule     string            `json:"rule,omitempty"`
 	Refusal  string            `json:"refusal,omitempty"`
+	Reached  string            `json:"reached,omitempty"` // kelso.Reached; a record without it is unknown
 
 	Watch        string `json:"watch,omitempty"`
 	Subscription string `json:"subscription,omitempty"`
@@ -73,6 +74,13 @@ func (s *Server) idempotent(ctx context.Context, p core.Principal, key string, r
 	keys, scope := s.cfg.Idempotency, idempotency.Scope(p)
 	prior, err := keys.Begin(ctx, p.Workspace, scope, key, h)
 	if err != nil {
+		// The key may belong to a request that is running or was sent: this one ran nothing, but no can't be said of
+		// what the key stands for.
+		if ke := (*kelso.Error)(nil); errors.As(err, &ke) {
+			c := *ke
+			c.Reached = kelso.ReachedUnknown
+			return nil, &c
+		}
 		return nil, err
 	}
 	if prior != nil {
@@ -264,7 +272,7 @@ func outcomeOf(res gen.CallOpResponseObject, err error) (idempotency.Outcome, bo
 			status = info.Status
 		}
 		meta, _ := json.Marshal(replayMeta{Code: string(e.Code), Call: e.Call, Approval: e.Approval, Rule: e.Rule,
-			Refusal: e.Refusal})
+			Refusal: e.Refusal, Reached: string(e.ReachedService())})
 		return idempotency.Outcome{Status: status, Ref: firstNonEmpty(e.Call, e.Approval), Meta: meta}, true
 	}
 	switch r := res.(type) {
@@ -309,6 +317,9 @@ func (s *Server) replay(ctx context.Context, p core.Principal, o idempotency.Out
 	}
 	e := kelso.New(code, replayedDetail)
 	e.Call, e.Approval, e.Rule, e.Refusal = m.Call, m.Approval, m.Rule, m.Refusal
+	if e.Reached = kelso.ReachedUnknown; m.Reached == string(kelso.ReachedNo) {
+		e.Reached = kelso.ReachedNo
+	}
 	return nil, e
 }
 
@@ -318,8 +329,8 @@ func (s *Server) replay(ctx context.Context, p core.Principal, o idempotency.Out
 // still holds it for the requester, or the problem; denied and cancelled are approval_closed, expired is
 // approval_expired (as kelso_approval_wait answers them).
 func (s *Server) replayHeld(ctx context.Context, p core.Principal, a core.Approval, call string) (gen.CallOpResponseObject, error) {
-	ended := func(code problem.Code, detail string) error {
-		return &kelso.Error{Code: code, Detail: detail, Call: string(a.Call), Approval: string(a.ID)}
+	ended := func(code problem.Code, detail string, reached kelso.Reached) error {
+		return &kelso.Error{Code: code, Detail: detail, Call: string(a.Call), Approval: string(a.ID), Reached: reached}
 	}
 	switch a.Status {
 	case core.ApprovalPending, core.ApprovalApproved, core.ApprovalExecuting:
@@ -329,9 +340,9 @@ func (s *Server) replayHeld(ctx context.Context, p core.Principal, a core.Approv
 		info(ctx).header.Set("Location", out.Approval.WaitUrl)
 		return gen.CallOp202JSONResponse(out), nil
 	case core.ApprovalDenied, core.ApprovalCancelled:
-		return nil, ended(problem.ApprovalClosed, string(a.Status))
+		return nil, ended(problem.ApprovalClosed, string(a.Status), kelso.ReachedNo)
 	case core.ApprovalExpired:
-		return nil, ended(problem.ApprovalExpired, "")
+		return nil, ended(problem.ApprovalExpired, "", kelso.ReachedNo)
 	}
 	if resp, rerr, ok := s.cfg.Results.For(ctx, p.Workspace, p, a); ok {
 		if rerr != nil {
@@ -357,10 +368,10 @@ func (s *Server) replayHeld(ctx context.Context, p core.Principal, a core.Approv
 		if a.Result != nil && a.Result.Code != "" {
 			code = problem.Code(a.Result.Code)
 		}
-		return nil, ended(code, replayedDetail)
+		return nil, ended(code, replayedDetail, kelso.ReachedUnknown)
 	}
 	// unknown, and any status added later: never a claim that the call ran or didn't
-	return nil, ended(problem.UnknownOutcome, replayedDetail)
+	return nil, ended(problem.UnknownOutcome, replayedDetail, kelso.ReachedUnknown)
 }
 
 func firstNonEmpty(a, b string) string {

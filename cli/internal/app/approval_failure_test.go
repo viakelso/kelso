@@ -29,6 +29,14 @@ func TestApprovalFailureReason(t *testing.T) {
 	if !strings.Contains(r.err, code) || !strings.Contains(r.err, "ceiling_denied") {
 		t.Errorf("wait stderr lacks the code and reason: %q", r.err)
 	}
+	if !strings.Contains(r.err, clierr.CheckFirst) {
+		t.Errorf("wait stderr doesn't say to check the service first: %q", r.err)
+	}
+	no := gen.ProblemReachedServiceNo
+	h.g.WaitResult[apr] = gen.ApprovalWait{Approval: *a, Problem: &gen.Problem{Code: gen.ErrorCode(code), ReachedService: &no}}
+	if r := h.run("approvals", "wait", apr); strings.Contains(r.err, clierr.CheckFirst) {
+		t.Errorf("wait warns of a call that was never sent: %q", r.err)
+	}
 	r = h.run("approvals", "show", apr)
 	if m := r.json(t); m["result_code"] != code || m["result_summary"] != reason {
 		t.Errorf("show: %s", r.out)

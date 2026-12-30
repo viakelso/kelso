@@ -32,6 +32,7 @@ func problemOf(err error) gen.Problem {
 		p.Refusal = nonEmpty(ke.Refusal)
 	}
 	p.Call, p.Approval = nonEmpty(ke.Call), nonEmpty(ke.Approval)
+	p.ReachedService = (*gen.ProblemReachedService)(nonEmpty(string(ke.ReachedService())))
 	if ke.RetryAfter > 0 {
 		n := int((ke.RetryAfter + 999_999_999) / 1_000_000_000)
 		p.RetryAfter = &n

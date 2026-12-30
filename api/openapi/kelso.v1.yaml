@@ -5416,6 +5416,15 @@ components:
         call: { type: string }
         approval: { type: string }
         refusal: { type: string, description: The broker refusal code, for broker_refused. }
+        reached_service:
+          type: string
+          enum: ["no", "unknown"]
+          description: >-
+            Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads
+            to check or preview the call don't count. unknown: one may have, so a write may have happened; look at
+            the service before sending it again. Absent when the problem doesn't say (one of no call, or an older
+            gateway), which means unknown. It is about this call only, and no value says that a retry is safe or
+            would succeed. Read any other value as unknown.
         retry_after: { type: [integer, "null"], description: Seconds. }
         fit_cap_s:
           type: integer

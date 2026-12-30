@@ -25,3 +25,24 @@ func TestErrorRendering(t *testing.T) {
 		t.Fatal("plain errors are internal")
 	}
 }
+
+// What an error may claim about the service: an unknown outcome is never "no", a request that may have been sent is
+// never left out, and an error of no call claims nothing.
+func TestReachedService(t *testing.T) {
+	for _, c := range []struct {
+		e    Error
+		want Reached
+	}{
+		{Error{Code: problem.PolicyDenied, Reached: ReachedNo}, "no"},
+		{Error{Code: problem.Transient, Reached: ReachedUnknown}, "unknown"},
+		{Error{Code: problem.UnknownOutcome}, "unknown"},
+		{Error{Code: problem.UnknownOutcome, Reached: ReachedNo}, "unknown"},
+		{Error{Code: problem.Internal, Sent: true}, "unknown"},
+		{Error{Code: problem.Internal, Reached: "maybe"}, "unknown"},
+		{Error{Code: problem.InvalidInput}, ""},
+	} {
+		if got := c.e.ReachedService(); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.e, got, c.want)
+		}
+	}
+}

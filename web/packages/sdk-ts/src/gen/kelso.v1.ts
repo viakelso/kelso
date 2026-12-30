@@ -3655,6 +3655,11 @@ export interface components {
             approval?: string;
             /** @description The broker refusal code */
             refusal?: string;
+            /**
+             * @description Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
+             * @enum {string}
+             */
+            reached_service?: "no" | "unknown";
             /** @description Seconds. */
             retry_after?: number | null;
             /** @description limit_exceeded with poll_budget or poll_budget_shared: the tightest latency cap, in seconds, at which the watch's source would fit the poll budget (create or update the watch with max_latency_s at least this); absent when no cap up to 900 s fits. */

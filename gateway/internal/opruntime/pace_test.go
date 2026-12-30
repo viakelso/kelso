@@ -1,6 +1,7 @@
 package opruntime_test
 
 import (
+	"context"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -174,6 +175,58 @@ func TestApprovedRunReturnsOnlyAProvedRefusal(t *testing.T) {
 			}
 			if st.used != 3 || st.returned != want || len(kept) != 2-want {
 				t.Fatalf("%d used, %d returned, want %d (kept %v)", st.used, st.returned, want, kept)
+			}
+		})
+	}
+}
+
+// RunResult.NothingSent is a promise to the caller: true only when every grant of the run was refused by the router
+// before sending, or by the broker with a refusal that sends nothing and is proved. Anything else may have run.
+func TestNothingSentOnlyWhenCertain(t *testing.T) {
+	refused := func(code string) func(*env, core.ExecRequest) (core.ExecResult, error) {
+		return func(_ *env, req core.ExecRequest) (core.ExecResult, error) {
+			return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(),
+				Status: brokerv1.ExecResult_REFUSED, Refusal: code, RetryAfterMs: 60000}}, nil
+		}
+	}
+	signed := func(mutate func(*grant.Receipt)) func(*env, core.ExecRequest) (core.ExecResult, error) {
+		return func(e *env, req core.ExecRequest) (core.ExecResult, error) {
+			return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_REFUSED,
+				Refusal: grant.RefusalRateLimited, RetryAfterMs: 60000,
+				Receipt: e.refusalReceipt(t, req, grant.RefusalRateLimited, mutate)}}, nil
+		}
+	}
+	status := func(st brokerv1.ExecResult_Status) func(*env, core.ExecRequest) (core.ExecResult, error) {
+		return func(_ *env, req core.ExecRequest) (core.ExecResult, error) {
+			return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: st}}, nil
+		}
+	}
+	for name, tc := range map[string]struct {
+		answer func(*env, core.ExecRequest) (core.ExecResult, error)
+		want   bool
+	}{
+		"no broker": {func(*env, core.ExecRequest) (core.ExecResult, error) {
+			return core.ExecResult{}, kelso.New(problem.BrokerUnavailable, "")
+		}, true},
+		"rate refusal":         {refused(grant.RefusalRateLimited), true},
+		"signed rate refusal":  {signed(nil), true},
+		"receipt says it ran":  {signed(func(r *grant.Receipt) { r.Out, r.Ref = "ok", "" }), false},
+		"unproved unreachable": {refused(grant.RefusalEndpointUnreachable), false},
+		"another refusal":      {refused(grant.RefusalCeilingDenied), false},
+		"failed":               {status(brokerv1.ExecResult_FAILED), false},
+		"unknown":              {status(brokerv1.ExecResult_UNKNOWN_OUTCOME), false},
+		"no result":            {func(*env, core.ExecRequest) (core.ExecResult, error) { return core.ExecResult{}, nil }, false},
+		"timeout": {func(*env, core.ExecRequest) (core.ExecResult, error) {
+			return core.ExecResult{}, context.DeadlineExceeded
+		}, false},
+		"caller gone while it runs": {func(*env, core.ExecRequest) (core.ExecResult, error) { return core.ExecResult{}, context.Canceled }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) { return tc.answer(e, req) }
+			res, err := e.run(t, "github.repo.get", `{"owner":"acme","name":"api"}`)
+			if err == nil || res.NothingSent != tc.want {
+				t.Fatalf("nothing sent %v, want %v (%v)", res.NothingSent, tc.want, err)
 			}
 		})
 	}

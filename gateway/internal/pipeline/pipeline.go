@@ -972,6 +972,10 @@ func (r *run) logDryRun(ctx context.Context) error {
 func (r *run) refuse(ctx context.Context, err error) error {
 	ke := asKelso(err)
 	ke.Call = string(r.call)
+	// Sent: another run failed on the way to this one (a listing of the MCP server's tools).
+	if ke.Reached = kelso.ReachedNo; ke.Sent {
+		ke.Reached = kelso.ReachedUnknown
+	}
 	if r.approval != "" {
 		ke.Approval = string(r.approval)
 	}
@@ -1050,6 +1054,9 @@ func (r *run) refuseAfterSend(ctx context.Context, err error, res core.RunResult
 func (r *run) logFailed(ctx context.Context, ke *kelso.Error, res core.RunResult, late *kelso.Error) error {
 	// Sent when a grant was issued for a request (the entry is call.failed): it may have reached the service.
 	ke.Call, ke.Sent = string(r.call), len(res.Grants) > 0
+	if ke.Reached = kelso.ReachedUnknown; res.NothingSent {
+		ke.Reached = kelso.ReachedNo
+	}
 	if r.approval != "" {
 		ke.Approval = string(r.approval)
 	}
