@@ -75,6 +75,9 @@ func (s *State) destroy(ctx context.Context, con, slot string, upTo uint64) erro
 		if order, err = tx.RetireUpTo(con, slot, upTo); err != nil {
 			return err
 		}
+		if err := s.dropCopies(tx, con); err != nil {
+			return err
+		}
 		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceTunnel, Kind: brokerlocal.KindCredential, ID: con,
 			PrevDigest: d, NewDigest: d, Outcome: brokerlocal.OutcomeApplied})
 	})

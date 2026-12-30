@@ -51,6 +51,7 @@ var handlers = map[string]handler{
 	"manage.show":        {run: manageShow},
 	"manage.set":         {run: manageSet},
 	"manage.reset":       {run: manageReset},
+	"limit.reset":        {run: limitReset},
 	"lock.set":           {run: lockSet},
 	"lock.clear":         {run: lockClear},
 	"trust.revoke-key":   {run: trustRevokeKey},

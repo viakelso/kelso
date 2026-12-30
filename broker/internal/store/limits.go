@@ -50,6 +50,9 @@ type AccountLimit struct {
 	// Locks are what the host locked the account to, by the connection it named. They all hold together. One stays when
 	// its connection is destroyed or deleted: only the host clears it.
 	Locks map[string]brokerlocal.Lock `cbor:"locks,omitempty"`
+	// Copies are the connections in Locks whose lock the host didn't set on them: they got it when they signed in to the
+	// locked account.
+	Copies []string `cbor:"copies,omitempty"`
 }
 
 // AccountKeys names an account in the stores without telling which it is: keyed hashes, the newest key's first. An older
@@ -83,6 +86,10 @@ type Limits struct {
 	mu    sync.Mutex
 	cache map[string]AccountKeys
 }
+
+// ErrOtherLimits: the limits of this store were written under a key that the pool's limits file doesn't know, because the
+// file is a new one or another pool's.
+var ErrOtherLimits = fmt.Errorf("%w: the limits file doesn't belong to this store", ErrCorrupt)
 
 // ErrNoLimits: the pool's limits file is missing, or its setup wasn't finished.
 var ErrNoLimits = errors.New("store: the pool has no limits file: restore it with the stores, or set the pool up")
@@ -245,7 +252,7 @@ func (t *Tx) Limit(k AccountKeys) (AccountLimit, bool, error) {
 		return AccountLimit{}, false, ErrNotManaged
 	}
 	if ref := t.tx.Bucket(bucketMeta).Get(keyLimitsKey); ref != nil && !slices.Contains(k.refs, string(ref)) {
-		return AccountLimit{}, false, fmt.Errorf("%w: the limits file doesn't belong to this store", ErrCorrupt)
+		return AccountLimit{}, false, ErrOtherLimits
 	}
 	return getLimit(t.tx.Bucket(bucketLimits), k.Workspace)
 }
@@ -264,15 +271,38 @@ func (t *Tx) PutLimit(k AccountKeys, lim AccountLimit) error {
 	return putLimit(t.tx.Bucket(bucketLimits), k.Workspace, lim)
 }
 
+// BelongsTo reports whether l is the limits file that this store's limits were written with.
+func (t *Tx) BelongsTo(l *Limits) (bool, error) {
+	ref := t.tx.Bucket(bucketMeta).Get(keyLimitsKey)
+	if ref == nil {
+		return true, nil
+	}
+	for _, r := range l.refs {
+		s, err := aead.MarshalKeyRef(r)
+		if err != nil || s == string(ref) {
+			return err == nil, err
+		}
+	}
+	return false, nil
+}
+
 // EachLimit calls fn for every account limit of this workspace, with its name in the store. fn gets an error in the place
-// of a limit that can't be read.
-func (t *Tx) EachLimit(fn func(name []byte, lim AccountLimit, err error) error) error {
+// of a limit that can't be read. With another limits file than the store's that is each of them: their names then fit no
+// account, and every connection would look as if it had left.
+func (t *Tx) EachLimit(l *Limits, fn func(name []byte, lim AccountLimit, err error) error) error {
 	if !t.s.managed {
 		return ErrNotManaged
+	}
+	own, err := t.BelongsTo(l)
+	if err != nil {
+		return err
 	}
 	b := t.tx.Bucket(bucketLimits)
 	return b.ForEach(func(k, _ []byte) error {
 		lim, _, err := getLimit(b, [][]byte{k})
+		if !own {
+			lim, err = AccountLimit{}, ErrOtherLimits
+		}
 		return fn(slices.Clone(k), lim, err)
 	})
 }
@@ -283,6 +313,38 @@ func (t *Tx) PutLimitNamed(name []byte, lim AccountLimit) error {
 		return ErrNotManaged
 	}
 	return putLimit(t.tx.Bucket(bucketLimits), [][]byte{name}, lim)
+}
+
+// DeleteLimitNamed removes the limit that EachLimit gave with this name, readable or not.
+func (t *Tx) DeleteLimitNamed(name []byte) error {
+	if !t.s.managed {
+		return ErrNotManaged
+	}
+	return t.tx.Bucket(bucketLimits).Delete(name)
+}
+
+// DropLimits removes every limit of this workspace, and with them the tie to the limits file they were written with. It
+// returns those that could be read.
+func (t *Tx) DropLimits() ([]AccountLimit, error) {
+	if !t.s.managed {
+		return nil, ErrNotManaged
+	}
+	b := t.tx.Bucket(bucketLimits)
+	var names [][]byte
+	var old []AccountLimit
+	if err := b.ForEach(func(k, _ []byte) error {
+		names = append(names, slices.Clone(k))
+		if lim, _, err := getLimit(b, names[len(names)-1:]); err == nil {
+			old = append(old, lim)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := deleteLimit(b, names); err != nil && len(names) > 0 {
+		return nil, err
+	}
+	return old, t.tx.Bucket(bucketMeta).Delete(keyLimitsKey)
 }
 
 func getLimit(b *bolt.Bucket, keys [][]byte) (AccountLimit, bool, error) {

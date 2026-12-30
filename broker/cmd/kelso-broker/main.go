@@ -135,6 +135,7 @@ commands:
   approvers        show | pin | clear   (owner passkeys that may confirm self-hosted connections)
   manage           show | set MODE | reset   (how much the gateway may manage: remote, confirmed, local; set only here)
   lock             set CONNECTION | clear CONNECTION   (a maximum ceiling the gateway can't exceed; set only here)
+  limit            reset ACCOUNT | reset --all   (replace an account's limits that can't be read; in a broker pool)
   resolve HOST     print the addresses HOST resolves to, as the broker's own dial does (no state needed)
   version          print the release, the source commit and the protocols it speaks (no state needed)
 
@@ -426,7 +427,7 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 	cmd, sub := args[0], ""
 	rest := args[1:]
 	grouped := map[string]bool{"connection": true, "ceiling": true, "settings": true, "credential": true, "oauth": true,
-		"state": true, "trust": true, "receipts": true, "approvers": true, "manage": true, "lock": true}
+		"state": true, "trust": true, "receipts": true, "approvers": true, "manage": true, "lock": true, "limit": true}
 	if grouped[cmd] {
 		if len(rest) == 0 {
 			return usagef("%s: missing subcommand", cmd)
@@ -842,6 +843,21 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		}
 		in.Connection = id
 		return call("lock.clear", in)
+	case "limit reset":
+		var in limitResetArgs
+		fs.BoolVar(&in.All, "all", false, "replace the limits of every account, after the pool's limits file was lost")
+		id, err := parse(fs, rest, true)
+		if in.All && id == "" {
+			return call("limit.reset", in)
+		}
+		if err != nil {
+			return err
+		}
+		if in.All {
+			return usagef("limit reset: name one account or give --all")
+		}
+		in.Account = id
+		return call("limit.reset", in)
 	case "trust revoke-key":
 		kid, err := parse(fs, rest, true)
 		if err != nil {
