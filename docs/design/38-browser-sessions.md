@@ -412,14 +412,38 @@ A viewer sees everything on the screen. Watching is therefore a permission, not 
 
 ### Files
 
-Uploads and downloads work from the start, through one folder per session that is emptied when the session ends:
+Uploads and downloads work from the start, through one folder per session. It is in the memory of the browser's
+container, so it ends with the session, also when the host crashes, and `kelso-browserd` never writes a file to the
+disk. A small server in the container hands its files to `kelso-browserd`, which so never opens a path that somebody in
+the container could change. The server is believed nothing: `kelso-browserd` counts, limits and hashes what passes
+through it.
 
 - **Upload:** the agent sends the file to the host with its token and then names it in the page's file dialog.
 - **Download:** the browser saves into the folder, and the agent fetches the file from the host.
-- **The size limit** is a setting of the workspace, per file: 100 MB by default. A transfer over it stops and leaves
-  nothing. The folder itself has a fixed size, so that many downloads can't fill the disk.
+- **The size limit** is a setting of the workspace, per file: 100 MB by default. A transfer over it stops. The folder
+  itself holds 512 MB, on top of the browser's memory, so that is also the largest limit that makes sense. The agent can
+  delete files to make room.
 - **Record:** direction, size, SHA-256, the page's origin and the session, in the journal and in the audit log. Not
-  the name, which can be content. A transfer that breaks off is recorded as broken off.
+  the name, which can be content.
+- **Two lines in the journal for each file,** as for a call to a service. The first says that a transfer starts. It is on
+  the disk before the container hears of an upload, and before the agent gets a byte of a download; if it can't be
+  written, nothing is moved. So the journal knows of a file before anything untrusted can read it. The second has size,
+  SHA-256 and the outcome:
+  - `complete`: the server in the container said that it has the whole file, or the whole download was passed on to the
+    agent's connection. Whether the agent kept it, the host can't know.
+  - `refused`: the server didn't take the upload, for example because the folder is full. That can be after all of it was
+    sent.
+  - `broken_off`: only a part was moved, or nothing.
+  - `unknown`: an upload was sent whole, but the answer was lost. A download has no answer to wait for: the host itself
+    sees whether all of it came.
+
+  A first line without a second, for example after a crash, counts as `unknown` and is shown so, never as complete.
+- **A page sees only whole uploads, and one that fails leaves nothing.** That holds for ordinary pages and an honest
+  server. **It doesn't hold for a container that was taken over:** whoever did that reads what is sent as it arrives, can
+  keep it in the profile or send it to an allowed host, and can answer what they like. The size and SHA-256 are the
+  host's own count even then.
+- **What the page may be handed:** only a file directly in the folder, by its full path. The check looks at the path alone.
+  Only somebody who has broken into the container could put a link there, and they can read everything in it already.
 
 **Not every byte goes this way.** A script can put bytes into a page's upload field or read a download into memory.
 **Playwright does this for every upload when it is connected from another machine:** it reads the file where the agent
@@ -431,10 +455,11 @@ kelso doesn't check files for malware or hidden instructions. A downloaded file 
 
 ### The journal
 
-The journal on the host has a line per command: time, session, method and the **origin** of the page. No path, because
-paths carry names and codes. Never typed text, scripts, page content or pictures. The agent chooses the method,
-session and origin, so each must have a certain form and has an upper length, but within those the journal holds what
-the agent wrote. A command is written **before** it is sent, and when the journal can't be written, nothing is sent.
+The journal on the host has two lines per [file](#files) and one per command: time, session, method and the **origin**
+of the page. No path, because paths carry names and codes. Never typed text, scripts, page content or pictures. The
+agent chooses the method, session and origin, so each must have a certain form and has an upper length, but within those
+the journal holds what the agent wrote. A command is written **before** it is sent, and when the journal can't be
+written, nothing is sent.
 
 It is written by the host, about itself: it helps to understand what happened, and somebody who controls the host can
 change it. Session events and files are also in the gateway's [audit log](12-audit-log.md).
@@ -460,11 +485,12 @@ delete a file the other one still writes. That rests on a lock of the operating 
 journal on a network disk isn't supported** (NFS, SMB and the like): the lock may not hold there, and the host doesn't
 notice.
 
-A line is with the operating system before its command is sent, so it outlives a crash of `kelso-browserd`. When the machine
-itself crashes, the lines of the last seconds can be lost. A disk that doesn't answer within two seconds counts as one that
-can't be written: the session ends, because whoever takes control waits for the line that is being written. The same holds
-for making and deleting files, and no session waits for the disk operation of another. As long as the outcome of one is
-unknown, its room stays taken and no session starts.
+A line is with the operating system before its command is sent, so it outlives a crash of `kelso-browserd`. When the
+machine itself crashes, the lines of the last seconds can be lost, except the first line of a file, which is on the disk
+before the file is moved. A disk that doesn't answer within two seconds counts as one that can't be written: the session
+ends, because whoever takes control waits for the line that is being written. The same holds for making and deleting
+files, and no session waits for the disk operation of another. As long as the outcome of one is unknown, its room stays
+taken and no session starts.
 
 ### Profile data on disk
 

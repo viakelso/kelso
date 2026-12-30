@@ -19,6 +19,7 @@ export NEKO_WEBRTC_TCPMUX=$VIEW_PORT NEKO_WEBRTC_NAT1TO1=$VIEW_ADDRESS NEKO_WEBR
 # With no server at all, Neko takes a public one of Google and sends the viewers there too.
 export NEKO_WEBRTC_ICESERVERS_FRONTEND='[{"urls":["stun:127.0.0.1:9"]}]'
 neko serve &
+env -u NEKO_MEMBER_OBJECT_USERS kelso-browser-files &
 
 flags=()
 [ "$SANDBOX" = yes ] || flags=(--no-sandbox)

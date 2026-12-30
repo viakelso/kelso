@@ -21,4 +21,4 @@ RUN useradd --uid 10001 --user-group --home-dir /home/browser --shell /usr/sbin/
     && install -d -o browser -g browser -m 0700 /profile /home/browser && install -d /run/kelso
 COPY --from=neko /neko/neko /usr/local/bin/
 COPY --from=neko /neko/LICENSE /usr/share/doc/neko/
-COPY --chmod=0555 kelso-browser-init kelso-browser-egress start-browser /usr/local/bin/
+COPY --chmod=0555 kelso-browser-init kelso-browser-egress kelso-browser-files start-browser /usr/local/bin/

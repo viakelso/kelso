@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/browser/internal/cdp"
+	"viakelso.com/kelso/browser/internal/transfer"
 	"viakelso.com/kelso/pkg/clock"
 )
 
@@ -129,6 +131,60 @@ func TestCommandIsWritten(t *testing.T) {
 		if i, err := os.Stat(path); err != nil || i.Mode().Perm() != mode {
 			t.Errorf("%s: %v, %v", path, i.Mode(), err)
 		}
+	}
+}
+
+// counted counts how often its file is put on the disk.
+type counted struct {
+	*os.File
+	syncs int
+	err   error
+}
+
+func (c *counted) Sync() error { c.syncs++; return errors.Join(c.err, c.File.Sync()) }
+
+// A file has two lines: one on the disk before any of it is sent, so that not even a crash of the machine loses it, and one
+// about its end. A transfer without the second has an unknown outcome, so nothing else may look like an end.
+func TestFileIsWritten(t *testing.T) {
+	dir := t.TempDir()
+	j, err := Open(dir, clock.NewFake(start))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := begin(t, j, "brs_a")
+	c := &counted{File: s.file.(*os.File)}
+	s.file = c
+	up, err := s.File(true, "https://shop.example")
+	if err != nil || c.syncs != 1 {
+		t.Fatalf("%v, on the disk %d times", err, c.syncs)
+	}
+	first := `{"time":"2030-01-01T22:00:00.000Z","session":"brs_a","file":1,"direction":"upload","origin":"https://shop.example","state":"started"}` + "\n"
+	if got := all(t, dir); got != first {
+		t.Errorf("got  %s\nwant %s", got, first)
+	}
+	if _, err := s.File(false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := up(transfer.Moved{Size: 3, SHA256: sha256.Sum256([]byte("abc")), Outcome: transfer.Complete}); err != nil {
+		t.Fatal(err)
+	}
+	want := first + `{"time":"2030-01-01T22:00:00.000Z","session":"brs_a","file":2,"direction":"download","state":"started"}` + "\n" +
+		`{"time":"2030-01-01T22:00:00.000Z","session":"brs_a","file":1,"direction":"upload","origin":"https://shop.example","state":"complete",` +
+		`"size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}` + "\n"
+	if got := all(t, dir); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// A file whose line isn't on the disk must not be sent.
+func TestFileThatIsNotOnTheDisk(t *testing.T) {
+	s := begin(t, open(t, t.TempDir(), clock.NewFake(start)), "brs_a")
+	s.file = &counted{File: s.file.(*os.File), err: errors.New("broken disk")}
+	if end, err := s.File(true, ""); err == nil || end != nil {
+		t.Errorf("the file may be sent: %v", err)
+	}
+	if err := s.Command(mouse); err == nil {
+		t.Error("the session goes on")
 	}
 }
 

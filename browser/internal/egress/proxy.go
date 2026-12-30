@@ -30,6 +30,9 @@ type Proxy struct {
 	Dialer *netguard.Dialer
 	// Lease ends every connection, open ones too, when it ends.
 	Lease Lease
+	// Trace is told about every connection that ends because of an error, and which side of it failed. It can name what a
+	// browser visits. Nil: nobody.
+	Trace func(from net.Addr, host string, side string, err error)
 }
 
 // Lease is a deadline.Deadline.
@@ -72,6 +75,7 @@ func (p *Proxy) Serve(ln net.Listener) error {
 		select {
 		case slots <- struct{}{}:
 		default:
+			p.trace(c.RemoteAddr(), "", "too many connections", nil)
 			_ = c.Close()
 			continue
 		}
@@ -109,9 +113,25 @@ func (p *Proxy) serve(ctx context.Context, browser net.Conn) {
 	}
 
 	var up sync.WaitGroup
-	up.Go(func() { p.copy(remote, browser) })
-	p.copy(browser, remote)
+	failed := func(side string, err error) { p.trace(browser.RemoteAddr(), host, side, err) }
+	up.Go(func() {
+		p.copy(remote, browser, func(read bool, err error) { failed(sideOf(read, "browser", "host"), err) })
+	})
+	p.copy(browser, remote, func(read bool, err error) { failed(sideOf(read, "host", "browser"), err) })
 	up.Wait()
+}
+
+func sideOf(read bool, from, to string) string {
+	if read {
+		return "reading from the " + from
+	}
+	return "writing to the " + to
+}
+
+func (p *Proxy) trace(from net.Addr, host, side string, err error) {
+	if p.Trace != nil {
+		p.Trace(from, host, side, err)
+	}
 }
 
 // errNotAllowed is a host or port that isn't listed.
@@ -127,8 +147,8 @@ func (p *Proxy) dial(ctx context.Context, host string, port uint16) (net.Conn, e
 }
 
 // copy passes on what from sends until it stops sending. It asks the lease before every write: after a suspend the
-// timer that cuts the connections may come later than the data that was waiting.
-func (p *Proxy) copy(to, from net.Conn) {
+// timer that cuts the connections may come later than the data that was waiting. failed hears why it ends early.
+func (p *Proxy) copy(to, from net.Conn, failed func(read bool, err error)) {
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := from.Read(buf)
@@ -139,6 +159,7 @@ func (p *Proxy) copy(to, from net.Conn) {
 				return
 			}
 			if _, err := to.Write(buf[:n]); err != nil {
+				failed(false, err)
 				cut(from) // nobody takes the rest
 				return
 			}
@@ -151,6 +172,7 @@ func (p *Proxy) copy(to, from net.Conn) {
 			return
 		}
 		if err != nil {
+			failed(true, err)
 			cut(to)
 			return
 		}

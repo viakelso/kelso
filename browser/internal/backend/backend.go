@@ -66,4 +66,6 @@ const (
 	View Door = "view"
 	// Picture is Neko's WebRTC port, for picture, sound and input.
 	Picture Door = "picture"
+	// Files is the server of package transfer, for the session's transfer folder.
+	Files Door = "files"
 )

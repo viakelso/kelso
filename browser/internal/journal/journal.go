@@ -1,11 +1,12 @@
-// Package journal keeps what agents did in the browsers of this host: a line per command, for as long as the audit log
-// (38 The journal). It holds no content, only what cdp.Record allows.
+// Package journal keeps what agents did in the browsers of this host: a line per command and two per file, for as long
+// as the audit log (38 The journal). It holds no content, only what cdp.Record and transfer.Moved allow.
 //
 // Two things it rests on and can't check: its folder is on a local disk, because the lock that keeps a second process out
 // may not hold on a network disk, and the clock is right.
 package journal
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/browser/internal/cdp"
+	"viakelso.com/kelso/browser/internal/transfer"
 	"viakelso.com/kelso/pkg/clock"
 )
 
@@ -107,7 +109,15 @@ func with(most limits, dir string, c clock.Clock) (*Journal, error) {
 	}
 	j := &Journal{limits: most, dir: dir, clock: c, patience: patience, lock: l,
 		create: func(path string) (io.WriteCloser, error) {
-			return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|os.O_APPEND, 0o600) //nolint:gosec // Start chose the name
+			f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|os.O_APPEND, 0o600) //nolint:gosec // Start chose the name
+			if err != nil {
+				return nil, err
+			}
+			// Without this a crash of the machine could lose the file, and with it lines that were put on the disk.
+			if err := syncFolder(dir); err != nil {
+				return nil, errors.Join(err, f.Close(), os.Remove(path))
+			}
+			return f, nil
 		},
 		remove: os.Remove, files: map[string][]*file{}}
 	if err := j.scan(); err != nil {
@@ -115,6 +125,14 @@ func with(most limits, dir string, c clock.Clock) (*Journal, error) {
 		return nil, fmt.Errorf("journal: %w", err)
 	}
 	return j, nil
+}
+
+func syncFolder(dir string) error {
+	d, err := os.Open(dir) //nolint:gosec // the journal's own
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
 }
 
 func (j *Journal) scan() error {
@@ -417,6 +435,7 @@ type Session struct {
 	mu    sync.Mutex
 	file  io.WriteCloser
 	size  int64
+	files int // how many it has moved or begun to
 	ended bool
 	fault error // why nothing more is written
 }
@@ -432,33 +451,86 @@ type line struct {
 	Blocked bool   `json:"blocked,omitempty"`
 }
 
+// fileLine is one of the two lines of a file. They have the same number, which counts the session's files.
+type fileLine struct {
+	Time      string `json:"time"`
+	Session   string `json:"session"`
+	File      int    `json:"file"`
+	Direction string `json:"direction"`
+	Origin    string `json:"origin,omitempty"`
+	State     string `json:"state"` // "started", then a transfer.Outcome. A file that only started has an unknown outcome
+	Size      *int64 `json:"size,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
+}
+
 // Command writes a command down, before it is sent. After an error the command must not be sent, and the session writes
 // nothing more: a line that broke off may be the last one of a file, never one in the middle.
 //
 // The line has left this process then, so it outlives its crash. What a crash of the machine loses is what the system
 // hadn't put on the disk yet.
 func (s *Session) Command(r cdp.Record) error {
-	b, err := json.Marshal(line{Time: s.j.clock.Now().UTC().Format("2006-01-02T15:04:05.000Z"), Session: s.id,
-		Method: r.Method, Target: r.Session, Origin: r.Origin, Blocked: r.Blocked})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.write(line{Time: s.now(), Session: s.id, Method: r.Method, Target: r.Session, Origin: r.Origin, Blocked: r.Blocked}, false)
+}
+
+// File writes down that a file is about to be moved, and end how that went. The first line is on the disk when File
+// returns, so it outlives a crash of the machine too. After an error nothing may be moved. origin is that of the page:
+// scheme, host and port, never a path.
+func (s *Session) File(upload bool, origin string) (end func(transfer.Moved) error, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := fileLine{Time: s.now(), Session: s.id, File: s.files + 1, Direction: "download", Origin: origin, State: "started"}
+	if upload {
+		l.Direction = "upload"
+	}
+	if err := s.write(l, true); err != nil {
+		return nil, err
+	}
+	s.files++
+	return func(m transfer.Moved) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		l.Time, l.State, l.Size, l.SHA256 = s.now(), string(m.Outcome), &m.Size, hex.EncodeToString(m.SHA256[:])
+		return s.write(l, false)
+	}, nil
+}
+
+func (s *Session) now() string { return s.j.clock.Now().UTC().Format("2006-01-02T15:04:05.000Z") }
+
+// write adds a line, and puts it on the disk if a crash of the machine must not lose it. The caller holds s.mu.
+func (s *Session) write(l any, keep bool) error {
+	b, err := json.Marshal(l)
 	if err != nil {
 		return fmt.Errorf("journal: %w", err)
 	}
 	b = append(b, '\n')
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	switch {
 	case s.fault != nil:
 	case s.size+int64(len(b)) > s.j.share:
 		s.fault = ErrShare
 	default:
 		to := s.file
-		if s.fault = s.j.disk(func() error { _, err := to.Write(b); return err }, func(error, bool) {}); s.fault == nil {
+		if s.fault = s.j.disk(func() error {
+			_, err := to.Write(b)
+			if err == nil && keep {
+				err = toDisk(to)
+			}
+			return err
+		}, func(error, bool) {}); s.fault == nil {
 			s.size += int64(len(b))
 		} else {
 			s.size = s.j.share // nobody knows how much of it is there
 		}
 	}
 	return s.fault
+}
+
+func toDisk(f io.Writer) error {
+	if f, ok := f.(interface{ Sync() error }); ok {
+		return f.Sync()
+	}
+	return nil
 }
 
 // Close ends the session's lines and puts them on the disk. What it didn't use of its share is free for others, as soon as
@@ -472,10 +544,6 @@ func (s *Session) Close() error {
 	s.ended, s.fault = true, errors.New("journal: the session has ended")
 	to, size := s.file, s.size
 	return s.j.disk(func() error {
-		var err error
-		if f, ok := to.(interface{ Sync() error }); ok {
-			err = f.Sync()
-		}
-		return errors.Join(err, to.Close())
+		return errors.Join(toDisk(to), to.Close())
 	}, func(error, bool) { s.j.release(s.entry, size) })
 }
