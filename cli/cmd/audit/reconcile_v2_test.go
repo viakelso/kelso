@@ -35,6 +35,8 @@ type v2Broker struct {
 	seq     uint64
 	from    uint64 // a partial export's first position (0: the whole log)
 	last    []byte // the last receipt signed
+	// exportAt is the time (ms) the export's head is signed with; 0 means 1, before every receipt.
+	exportAt uint64
 }
 
 func newV2Broker(t *testing.T) *v2Broker {
@@ -74,7 +76,7 @@ func (b *v2Broker) bytes() []byte {
 	b.t.Helper()
 	ex := brokerlog.Export{From: b.from, Anchors: [][]byte{}, Entries: b.entries, Pub: b.pub}
 	if len(b.entries) > 0 {
-		payload, err := dcbor.Marshal(brokerlog.Checkpoint{V: brokerlog.CheckpointVersion, Brk: b.id, Seq: b.seq, Head: b.prev, At: 1})
+		payload, err := dcbor.Marshal(brokerlog.Checkpoint{V: brokerlog.CheckpointVersion, Brk: b.id, Seq: b.seq, Head: b.prev, At: max(b.exportAt, 1)})
 		if err != nil {
 			b.t.Fatal(err)
 		}
@@ -340,6 +342,42 @@ func TestReconcilePolls(t *testing.T) {
 			t.Fatalf("%+v %v", res, err)
 		}
 	})
+}
+
+// A watch.batch entry's receipt is judged by the export's end, as a call's: one the export should hold is a finding even
+// when the broker logged nothing after it, and one within the grace of the end is undecided.
+func TestReconcileBatchesAtTheExportsEnd(t *testing.T) {
+	const grace = 30 * time.Second
+	graceMs := uint64(grace.Milliseconds())
+	for _, c := range []struct {
+		name   string
+		end    int64 // after the batch's entry, ms
+		status string
+	}{
+		{"well before the end", int64(graceMs) + 1, audit.ReconcileMismatch},
+		{"near the end", int64(graceMs), audit.ReconcileIncomplete},
+		{"after the end", -1, audit.ReconcileOK},
+	} {
+		w := newV2World(t)
+		w.call(grant.ReceiptV2, "x.get@1", "con_a", "x.get@1", "con_a")
+		e := w.l.Append(map[string]any{"event": "watch.batch", "source": "src_a", "connection": "con_src_a", "broker": w.b.id,
+			"receipt": hex.EncodeToString(make([]byte, 32))})
+		w.b.exportAt = uint64(e.Time.UnixMilli() + c.end)
+		res := w.reconcile(audit.ReconcileOptions{Grace: grace})
+		if res.Status != c.status || (c.status == audit.ReconcileOK) != (res.AfterExport == 1) {
+			t.Fatalf("%s: %+v", c.name, res)
+		}
+		switch c.status {
+		case audit.ReconcileMismatch:
+			if !slices.Equal(kinds(res.Findings), []string{tlog.FindingBatchWithoutReceipt}) {
+				t.Fatalf("%s: %+v", c.name, res.Findings)
+			}
+		case audit.ReconcileIncomplete:
+			if !slices.Equal(res.UndecidedEntries, []uint64{e.Seq}) || res.Batches != 0 {
+				t.Fatalf("%s: %+v", c.name, res)
+			}
+		}
+	}
 }
 
 // Poll pages at the edges of the log and the rejected-batch entry, at the CLI.

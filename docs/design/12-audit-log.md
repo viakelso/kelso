@@ -278,11 +278,24 @@ broker's poll receipts with the gateway's `watch.batch` and `watch.polls` entrie
 checks. Both sides are verified first, each against keys the user holds: the export against the broker identity key,
 whose broker id must be the one named (`pkg/brokerlog`), and the gateway's log in full against the pinned log keys
 (`kelso audit verify --full`). A log that doesn't verify is reported and not compared. The window ends when the
-export was taken (its signed head checkpoint): a call entry logged after that (not dated past the present) whose
-receipt isn't in the export is counted as `after_export`, not as `entry_without_receipt`, however short the time
-between them: the grace doesn't apply there, since no receipt appended after the export can be in it. A vendor MCP
-tool that ran and answered with an error (the entry's status `tool_error`) reconciles as `ok`, which is what the
-broker's receipt records: the call ran and the service answered. So does a call that failed after the service
+export was taken: the time in its signed head checkpoint, which the broker reads just before it reads its log, so no
+receipt the export lacks was appended before then, however long the reading takes. A call entry without its receipt in
+the export is judged by its own time:
+
+- logged after the export's end (and not dated past the present): counted as `after_export`, not compared, however short
+  the time between them. A receipt that is really missing there is found with the next export;
+- logged within the grace before the end: counted as `undecided`, with its sequence number in `undecided_entries`, and the
+  result is `incomplete`. A gateway clock behind the broker's puts a call from after the export there, so the logs can't
+  tell it from a missing receipt. An export taken later than the grace decides it;
+- logged earlier: `entry_without_receipt`.
+
+An export without entries has no signed end, so every entry that needs a receipt is `undecided`: a broker that lost its
+log doesn't pass. With `--since`, a receipt in the export from before the window still counts as there: an entry logged
+long after it is `not_in_export`, and one right after `--since` without a receipt is a finding. Only where the export
+itself starts later than the broker's log is an entry within the grace of its first receipt `not_in_export`.
+
+A vendor MCP tool that ran and answered with an error (the entry's status `tool_error`) reconciles as `ok`, which is
+what the broker's receipt records: the call ran and the service answered. So does a call that failed after the service
 answered its last request (status `failed` with the answer's `http` status and no broker code: the service refused
 it, a 400 or a 413 for a file too large, or the gateway refused the answer): the broker executed the request. The
 receipt's own status (`st`) must then be the entry's `http`, or the pair is `outcome_mismatch`: an entry can't call
@@ -368,8 +381,8 @@ is `incomplete`, as for calls) or counted:
 - a poll without a batch whose summary isn't due yet may sit in a summary the broker hasn't sent: counted in
   `open_polls`, not compared.
 
-A `watch.batch` entry logged after the export's last receipt is not compared (`after_export`, whatever the grace),
-nor is one whose receipt is outside a partial export (`not_in_export`).
+A `watch.batch` entry whose receipt isn't in the export is judged at the export's end as a call entry is (`after_export`,
+`undecided` or `batch_without_receipt`); with a partial export it is not compared (`not_in_export`).
 
 On an honest system these leave poll receipts unmatched, as `poll_unlogged`:
 

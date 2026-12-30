@@ -195,6 +195,11 @@ func runAuditReconcile(ctx context.Context, inv *invocation) error {
 				fmt.Sprintf("%d receipt(s) belong to entries the gateway redacts for you and were not compared (withheld_receipts lists each with its connection)", res.Withheld),
 				"the gateway says these connections are another member's: ask the owner whether they know these calls. If one is shared or your own whatever the gateway says, it is hiding what the broker did: treat it as compromised (docs/design/04, Response)")
 		}
+		if res.Pending == 0 && res.Undecided > 0 {
+			return clierr.New("reconcile_incomplete", clierr.ExitRetry,
+				fmt.Sprintf("%d gateway entry(ies) without a receipt may be newer than the export and were not compared (undecided_entries)", res.Undecided),
+				"export the receipts again on the broker host, at least the grace (30s unless --grace says otherwise) after these entries, and run the command with the new file: it finds each receipt, or reports entry_without_receipt")
+		}
 		return clierr.New("reconcile_incomplete", clierr.ExitRetry,
 			fmt.Sprintf("%d receipt(s) are newer than the gateway's checkpointed log and were not compared (pending_grants)", res.Pending),
 			"the gateway signs a checkpoint about a minute after its next call; run the command again then. A result that stays incomplete across checkpoints means the gateway does not log what the broker did: treat the gateway as compromised (docs/design/04, Response)")

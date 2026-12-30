@@ -253,8 +253,8 @@ func VerifyCheckpoint(b []byte, pub ed25519.PublicKey) (Checkpoint, error) {
 	return store.VerifyCheckpoint(CheckpointContentType, b, pub)
 }
 
-// Export flushes the pending tally and returns the anchors, the entries with seq ≥ from and a head checkpoint
-// signed now.
+// Export flushes the pending tally and returns the anchors, the entries with seq ≥ from and a head checkpoint with the
+// time the log was read (store.Chain.Export).
 func (l *Log) Export(ctx context.Context, from uint64) (Export, error) {
 	if err := l.Flush(ctx); err != nil {
 		return Export{}, err

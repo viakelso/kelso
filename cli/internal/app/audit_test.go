@@ -13,6 +13,7 @@ import (
 
 	"viakelso.com/kelso/cli/cmd/audit"
 	"viakelso.com/kelso/cli/cmd/audit/audittest"
+	"viakelso.com/kelso/cli/internal/clierr"
 	"viakelso.com/kelso/cli/internal/config"
 	"viakelso.com/kelso/cli/internal/fakegw"
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
@@ -747,6 +748,33 @@ func TestAuditVerifyRedactedEntries(t *testing.T) {
 	}
 	if rep, _ := r.json(t)["report"].(map[string]any); rep["n_redacted"] != float64(1) || rep["problems"] != nil {
 		t.Fatalf("report %v", rep)
+	}
+}
+
+// An entry without a receipt just before the export's end can't be judged: the command names it, asks for a newer export
+// and exits as for a retry, not as for a mismatch.
+func TestAuditReconcileUndecidedEntry(t *testing.T) {
+	h, l, _ := auditHarness(t)
+	b := brokerlogtest.New(t)
+	b.Tally("grant_expired", 1, 1)
+	e := l.Append(map[string]any{"event": "call.completed", "call": "call_x", "broker": b.ID,
+		"grant": hex.EncodeToString(brokerlogtest.Grant()), "receipt": "aa", "result": map[string]any{"status": "ok"}})
+	l.Checkpoint()
+	b.ExportAt = uint64(e.Time.UnixMilli()) + 1000
+	file := filepath.Join(t.TempDir(), "receipts.cbor")
+	if err := os.WriteFile(file, b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := h.run("audit", "reconcile", "--broker", b.ID, "--receipts", file)
+	if r.code != int(clierr.ExitRetry) || r.errJSON(t)["code"] != "reconcile_incomplete" || !strings.Contains(r.err, "undecided_entries") {
+		t.Fatalf("%d %s %s", r.code, r.out, r.err)
+	}
+	if seqs, _ := r.json(t)["undecided_entries"].([]any); len(seqs) != 1 || seqs[0] != float64(e.Seq) {
+		t.Fatalf("undecided_entries %v, want %d", seqs, e.Seq)
+	}
+	r = h.run("audit", "reconcile", "--broker", b.ID, "--receipts", file, "--grace", "0s")
+	if r.code != 1 || r.errJSON(t)["code"] != "reconcile_mismatch" {
+		t.Fatalf("without grace: %d %s %s", r.code, r.out, r.err)
 	}
 }
 

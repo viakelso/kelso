@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -283,6 +284,109 @@ func TestReconcileCallsAfterTheExport(t *testing.T) {
 	res, err = w.reconcile(t, audit.ReconcileOptions{Now: func() time.Time { return at }})
 	if err != nil || res.OK || res.AfterExport != 0 || len(res.Findings) != 2 {
 		t.Fatalf("entries dated after now: %+v %v", res, err)
+	}
+}
+
+// unmatched has the gateway log a call the broker's log has no receipt for, and returns its entry's sequence number and
+// time (ms).
+func (w *recWorld) unmatched(status string) (uint64, uint64) {
+	g := brokerlogtest.Grant()
+	f := map[string]any{"event": "call.completed", "call": callOf(g), "broker": w.b.ID, "grant": hex.EncodeToString(g),
+		"result": map[string]any{"status": status}}
+	if status == "ok" {
+		f["receipt"] = "aa"
+	}
+	r := w.l.Append(f)
+	return r.Seq, uint64(r.Time.UnixMilli())
+}
+
+// Within the grace before the export's end, the two clocks can't tell a missing receipt from one appended after the
+// export: the entry is undecided and the result incomplete, never a mismatch and never ok. An export taken later than the
+// grace decides it.
+func TestReconcileUndecidedAtTheExportsEnd(t *testing.T) {
+	const grace = 30 * time.Second
+	graceMs := uint64(grace.Milliseconds())
+	for _, c := range []struct {
+		name      string
+		end       uint64 // after the entry, ms
+		undecided bool
+	}{
+		{"at the end", 0, true},
+		{"the grace before it", graceMs, true},
+		{"longer before it", graceMs + 1, false},
+	} {
+		w := newRecWorld(t)
+		w.call("ok", true)
+		seq, at := w.unmatched("ok")
+		w.b.ExportAt = at + c.end
+		res, err := w.reconcile(t, audit.ReconcileOptions{Grace: grace})
+		if err != nil || res.OK || res.AfterExport != 0 {
+			t.Fatalf("%s: %+v %v", c.name, res, err)
+		}
+		if c.undecided {
+			if res.Status != audit.ReconcileIncomplete || res.Undecided != 1 || !slices.Equal(res.UndecidedEntries, []uint64{seq}) ||
+				len(res.Findings) != 0 || res.Entries != 1 || len(res.Notes) != 1 {
+				t.Fatalf("%s: %+v", c.name, res)
+			}
+			continue
+		}
+		if res.Status != audit.ReconcileMismatch || res.Undecided != 0 || len(res.Findings) != 1 ||
+			res.Findings[0].Kind != tlog.FindingEntryWithoutReceipt || res.Findings[0].Seq != seq {
+			t.Fatalf("%s: %+v", c.name, res)
+		}
+	}
+	// An entry that claims no execution needs no receipt, near the end as anywhere.
+	w := newRecWorld(t)
+	w.call("ok", true)
+	_, at := w.unmatched("unknown")
+	w.b.ExportAt = at + 1
+	if res, err := w.reconcile(t, audit.ReconcileOptions{Grace: grace}); err != nil || !res.OK || res.Undecided != 0 {
+		t.Fatalf("an unknown outcome: %+v %v", res, err)
+	}
+}
+
+// An export without entries has no signed end, so nothing says when it was taken: a gateway entry that needs a receipt is
+// undecided. A broker whose log was lost must not pass as ok.
+func TestReconcileAnEmptyExport(t *testing.T) {
+	w := newRecWorld(t)
+	w.unmatched("ok")
+	res, err := w.reconcile(t, audit.ReconcileOptions{})
+	if err != nil || res.Status != audit.ReconcileIncomplete || res.Undecided != 1 || res.AfterExport != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	w = newRecWorld(t) // a broker that has done nothing yet
+	if res, err := w.reconcile(t, audit.ReconcileOptions{}); err != nil || !res.OK {
+		t.Fatalf("no entries: %+v %v", res, err)
+	}
+}
+
+// With --since inside the export, the export still says which receipts are older than the window: an entry logged long
+// after its receipt is not a mismatch, and one without a receipt right after --since is.
+func TestReconcileSinceEdge(t *testing.T) {
+	const grace = 30 * time.Second
+	w := newRecWorld(t)
+	g := brokerlogtest.Grant()
+	start := w.l.Append(map[string]any{"event": "other"}).Time
+	r := w.b.ReceiptFor(g, callOf(g), "ok", "", uint64(start.UnixMilli()))
+	for range 60 {
+		w.l.Append(map[string]any{"event": "other"}) // 1.5 s apart
+	}
+	w.l.Append(map[string]any{"event": "call.completed", "call": callOf(g), "broker": w.b.ID, "grant": hex.EncodeToString(g),
+		"receipt": hex.EncodeToString(brokerlogtest.Hash(r)), "result": map[string]any{"status": "ok"}})
+	w.b.ExportAt = uint64(start.Add(time.Hour).UnixMilli())
+	now := func() time.Time { return start.Add(time.Hour) }
+	res, err := w.reconcile(t, audit.ReconcileOptions{Grace: grace, Since: start.Add(time.Second), Now: now})
+	if err != nil || !res.OK || res.NotInExport != 1 {
+		t.Fatalf("logged late: %+v %v", res, err)
+	}
+	seq, at := w.unmatched("ok")
+	res, err = w.reconcile(t, audit.ReconcileOptions{Grace: grace, Since: time.UnixMilli(int64(at)), Now: now})
+	if err != nil || res.Status != audit.ReconcileMismatch || len(res.Findings) != 1 || res.Findings[0].Seq != seq {
+		t.Fatalf("missing right after --since: %+v %v", res, err)
+	}
+	res, err = w.reconcile(t, audit.ReconcileOptions{Grace: grace, Since: time.UnixMilli(int64(at) + 1), Now: now})
+	if err != nil || !res.OK || res.NotInExport != 2 {
+		t.Fatalf("missing before --since: %+v %v", res, err)
 	}
 }
 

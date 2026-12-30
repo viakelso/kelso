@@ -34,6 +34,11 @@ type pollWindow struct {
 	last     uint64 // ms: the export's last entry
 	head     uint64 // ms: the gateway log's last entry
 	grace    time.Duration
+	// Entries without their receipt in the export, as for calls: tooOld (before the window), where they lie at the
+	// export's end, and the set of those near it.
+	tooOld    func(t uint64) bool
+	end       exportEnd
+	undecided map[uint64]bool
 }
 
 // reconcilePolls compares the export's poll receipts with the gateway's watch entries and adds the result to res.
@@ -60,14 +65,19 @@ func reconcilePolls(res *ReconcileResult, all []brokerlog.Receipt, batches []tlo
 	for _, b := range batches {
 		switch {
 		case compared[string(b.Receipt)]:
-		case inExport[string(b.Receipt)], !w.complete, b.At < w.lower+graceMs:
+		case inExport[string(b.Receipt)], !w.complete, w.tooOld(b.At):
 			// A poll from before the window. With a partial export, a batch re-sent after a long outage may be
 			// logged long after its poll, whose receipt is then before the export.
 			res.NotInExport++
 			continue
-		case b.At > w.last:
-			res.AfterExport++ // logged after the export's last receipt: its receipt can't be in it, whatever the grace
-			continue
+		default:
+			switch w.end.place(b.At) {
+			case afterEnd:
+				res.AfterExport++
+				continue
+			case nearEnd:
+				w.undecided[b.Seq] = true
+			}
 		}
 		kept = append(kept, b)
 	}
@@ -83,7 +93,8 @@ func reconcilePolls(res *ReconcileResult, all []brokerlog.Receipt, batches []tlo
 		}
 	}
 	f, left := tlog.ReconcilePolls(polls, kept, summaries, tlog.PollOptions{Grace: w.grace})
-	res.Polls, res.Batches, res.Summaries = len(polls), len(kept), len(summaries)
+	f = res.setAside(f, w.undecided)
+	res.Polls, res.Batches, res.Summaries = len(polls), len(kept)-len(res.UndecidedEntries), len(summaries)
 	res.Findings = append(res.Findings, f...)
 	const summaryMs = uint64(tlog.PollSummaryEvery / time.Millisecond)
 	for _, p := range left {
