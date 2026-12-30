@@ -2947,13 +2947,19 @@ paths:
         (offboarding, a safety lever): the entry then names the connection's owner and by_admin, on the owner's
         connection, so the owner reads it. Disabling and removing are all an admin does to another member's personal
         connection; every other change, the credential, a check and its held mail answer personal_connection.
+        This is the way to stop a credential you suspect: a connected broker disables the connection at once. A removed
+        connection can be disabled too, by its id, while disabled_at_broker is false: its broker is told at once, and
+        the drafts that are left are named instead of deleted.
       x-kelso-stability: beta
       x-kelso-cli: kelso connections disable
       parameters:
         - $ref: "#/components/parameters/ConnectionPath"
       responses:
         "200":
-          description: Disabled; local_enable_command is what the broker host runs to re-enable.
+          description: >-
+            Disabled; local_enable_command is what the broker host runs to re-enable. Nothing is deleted at the service,
+            since disabling can be undone: drafts says how many drafts wait there and when the first one posts by itself
+            if the connection stays disabled.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Connection" }
@@ -2988,10 +2994,13 @@ paths:
       operationId: removeConnection
       x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
-      summary: Remove the gateway's connection (disables it at the broker first). Deleting the broker record and secret is local.
+      summary: Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
       description: >-
         As disable: an owner or admin may remove another member's personal connection, and the entry names its owner
-        and by_admin.
+        and by_admin. The drafts kelso made with the connection are deleted at the service before its broker disables
+        it. The request waits a few seconds at most; drafts names what is left, disabled_at_broker says whether the broker
+        has disabled the connection yet, and removing succeeds all the same. To stop a suspected credential at the broker
+        at once, disable the connection first.
       x-kelso-stability: beta
       x-kelso-step-up:
         summary: "Remove connection {connection}"
@@ -4709,7 +4718,11 @@ paths:
         - { name: workspace, in: path, required: true, schema: { type: string, maxLength: 63 } }
         - $ref: "#/components/parameters/StepUpHeader"
       responses:
-        "204": { description: Left. }
+        "200":
+          description: Left; drafts says what became of the drafts of the caller's personal connections.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MembershipEnded" }
         default: { $ref: "#/components/responses/Problem" }
   /v1/admin/identity-providers:
     get:
@@ -5120,7 +5133,11 @@ paths:
         - $ref: "#/components/parameters/UserPath"
         - $ref: "#/components/parameters/StepUpHeader"
       responses:
-        "204": { description: Removed. }
+        "200":
+          description: Removed; drafts says what became of the drafts of the member's personal connections.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MembershipEnded" }
         "202":
           description: Held for a second owner or admin under the two-person rule (kelso.team.member@1); removing an owner or admin.
           content:
@@ -7237,6 +7254,12 @@ components:
             Adopting a pending connection names it (ConnectionAdopt.record), so what is adopted is the record shown.
             Absent until a broker has reported one.
         status: { $ref: "#/components/schemas/ConnectionStatus" }
+        disabled_at_broker:
+          type: boolean
+          description: >-
+            Whether the broker has the connection disabled too, so that nothing can use its credential there. Only when
+            status is disabled or removed. While false, the gateway refuses every call and goes on telling the broker:
+            once it is connected, and for a removed connection once the drafts made with it are deleted.
         health:
           type: string
           enum: [ok, failing, offline, unknown]
@@ -7349,6 +7372,54 @@ components:
           $ref: "#/components/schemas/BrokerManagementMode"
         created_at: { $ref: "#/components/schemas/Time" }
         adopted_at: { $ref: "#/components/schemas/Time" }
+        drafts:
+          $ref: "#/components/schemas/ConnectionDrafts"
+          description: >-
+            The drafts kelso made with the connection that the service holds and would post by itself (09 Items kelso
+            keeps alive). On GET /v1/connections/{connection}, and in the answers to disabling and removing it; absent
+            when there are none.
+    ConnectionDrafts:
+      type: object
+      description: >-
+        Drafts at a service without drafts of its own (Slack): messages scheduled far ahead, which kelso moves on
+        before they post. Once nothing moves them on, each posts itself at its time.
+      required: [waiting]
+      properties:
+        waiting: { type: integer, minimum: 0, description: "How many the service still holds, those in left included." }
+        first_posts_at: { $ref: "#/components/schemas/Time", description: When the first of them posts if nothing moves it on. }
+        deleted: { type: integer, minimum: 0, description: How many this request deleted at the service. Only when it was to delete them. }
+        left:
+          type: array
+          maxItems: 100
+          description: The first to post of those this request didn't delete. Only when it was to delete them.
+          items: { $ref: "#/components/schemas/DraftLeft" }
+    DraftLeft:
+      type: object
+      required: [connection, code, retrying]
+      properties:
+        connection: { type: string }
+        id: { type: string, description: The draft's id at the service; absent when the service's answer to saving it was lost. }
+        channel: { type: string, description: The conversation it is in. }
+        posts_at: { $ref: "#/components/schemas/Time", description: When it posts by itself. }
+        code:
+          type: string
+          description: >-
+            Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said
+            whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a
+            renewal had it. broker_revoked: its broker never comes back. timeout, credential_refused, a problem code or a
+            broker's refusal code otherwise.
+        retrying:
+          type: boolean
+          description: >-
+            Whether the gateway goes on trying to delete it: while its broker is away until two days before the draft
+            posts, and for some minutes once the broker is there. If that fails, or when false, a person deletes it at
+            the service.
+    MembershipEnded:
+      type: object
+      properties:
+        drafts:
+          $ref: "#/components/schemas/ConnectionDrafts"
+          description: The drafts of the member's personal connections; absent when there were none.
     CredentialSlotState:
       type: object
       required: [slot, kind]

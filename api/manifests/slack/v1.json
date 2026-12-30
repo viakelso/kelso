@@ -1075,7 +1075,9 @@
       "id": "slack.draft.create",
       "idempotency": "at_most_once",
       "keep": {
+        "acts": "posts_at",
         "at": "renews_at",
+        "end": "slack.draft.discard",
         "id": "id",
         "input": [
           "channel",
@@ -1242,7 +1244,9 @@
       "id": "slack.draft.renew",
       "idempotency": "at_most_once",
       "keep": {
+        "acts": "posts_at",
         "at": "renews_at",
+        "end": "slack.draft.discard",
         "id": "id",
         "input": [
           "channel",
@@ -1264,6 +1268,34 @@
           "method": "POST",
           "path": "/chat.scheduleMessage"
         },
+        {
+          "method": "POST",
+          "path": "/chat.deleteScheduledMessage"
+        }
+      ],
+      "scopes": [
+        "chat:write"
+      ],
+      "typed_only": true,
+      "unkeep": "slack.draft.renew",
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "bind": [
+        "channel"
+      ],
+      "effects": [
+        "destructive"
+      ],
+      "id": "slack.draft.discard",
+      "idempotency": "natural",
+      "kind": "write",
+      "reads": [
+        "slack.draft.list"
+      ],
+      "risk": 2,
+      "routes": [
         {
           "method": "POST",
           "path": "/chat.deleteScheduledMessage"
@@ -2142,7 +2174,7 @@
     }
   ],
   "title": "Slack",
-  "version": "1.28.0",
+  "version": "1.29.0",
   "watches": {
     "slack.dm.message.created": {
       "cadence": {

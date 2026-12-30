@@ -95,6 +95,11 @@ func (p *Pipeline) AuthorizeWriteRead(ctx context.Context, pr core.Principal, co
 			return false, err
 		}
 	}
+	if core.IsEnding(ctx) {
+		// KeeperRule decided the ending as a whole: a rule for the person who has left, or a stricter one since, must
+		// not keep the item alive.
+		return opruntime.BoundToWrite(desc.Targets, writeTargets), nil
+	}
 	d := p.cfg.Policy.Decide(ctx, desc, core.DecisionContext{})
 	switch d.Outcome {
 	case core.OutcomeAllow, core.OutcomeAsk, core.OutcomeAskJudge:

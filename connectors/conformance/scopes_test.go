@@ -24,7 +24,7 @@ func TestOpsASignInCannotRun(t *testing.T) {
 		// Slack's bot: no direct messages, no search (a person's token only), no read marker.
 		"slack oauth_app": {"slack.conversation.mark", "slack.dm.get", "slack.dm.message.list", "slack.dm.open", "slack.search.messages"},
 		"slack oauth_user_read": {"slack.conversation.mark", "slack.dm.message.post", "slack.dm.open", "slack.draft.create",
-			"slack.draft.delete", "slack.draft.renew", "slack.draft.send", "slack.file.upload", "slack.files.upload",
+			"slack.draft.delete", "slack.draft.discard", "slack.draft.renew", "slack.draft.send", "slack.file.upload", "slack.files.upload",
 			"slack.message.post", "slack.message.update", "slack.reaction.add", "slack.reaction.remove"},
 		"slack oauth_user": nil,
 		"google oauth_app": nil,

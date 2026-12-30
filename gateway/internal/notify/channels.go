@@ -292,6 +292,8 @@ func (c *Channels) webhookSend(ctx context.Context, w *Webhook, n Notification, 
 		typ = "kelso.keeper.failing"
 	case KindKeepReleased:
 		typ = "kelso.keeper.released"
+	case KindKeepLeft:
+		typ = "kelso.keeper.left"
 	}
 	p := WebhookPayload{Type: typ, Timestamp: ts.UTC(),
 		Data: WebhookData{Count: n.Count, More: n.More, Text: n.Text(), Items: n.Lines, Others: n.Others, Replaces: string(replaces)}}

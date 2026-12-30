@@ -14,6 +14,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/events"
 	"viakelso.com/kelso/gateway/internal/idempotency"
 	"viakelso.com/kelso/gateway/internal/jobs"
+	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
@@ -24,6 +25,7 @@ const (
 	leftJob   = "interrupted approvals"
 	statesJob = "connection states"
 	eventsJob = "event queues"
+	keptJob   = "kept items"
 )
 
 // logRounds is the audit log's job (12 Write path). An entry this process commits gets its number within the sequence
@@ -99,7 +101,9 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 		local("files", sweep, dues{"file_handles.expires_at": 0, "file_stages.expires_at": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error { return g.files.Sweep(ctx, wsp) }),
 		local("signed-out devices", sweep, dues{"token_families.expires_at": 0, "token_families.not_after": 0}, g.signOutDevices),
-		remote(local("kept items", sweep, dues{"kept_items.next_try": 0}, // drafts renewed before they would post
+		// Drafts are renewed before they would post, or deleted when their connection ends; and a broker is told of a stop
+		// until it confirms.
+		remote(local(keptJob, sweep, dues{"kept_items.next_try": 0, "connections.updated_at": keeper.OwedAfter},
 			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.keeper.Sweep(ctx, wsp); return err })),
 		local("OAuth flows", sweep, dues{"oauth_flows.expires_at": admin.OAuthStateTTL},
 			func(ctx context.Context, wsp core.WorkspaceID) error {

@@ -88,6 +88,25 @@ func withCeiling(g *fakegw.Gateway) {
 	g.Connections[0].StoredCeiling = &c
 }
 
+// draftsLeft is an answer in which two drafts were deleted and three are left, two of them named.
+func draftsLeft(first time.Time) *gen.ConnectionDrafts {
+	deleted, id, channel := 2, "Q0KELSO0001", "C0KELSO0001"
+	return &gen.ConnectionDrafts{Waiting: 3, Deleted: &deleted, FirstPostsAt: &first, Left: &[]gen.DraftLeft{
+		{Connection: conID, Id: &id, Channel: &channel, PostsAt: &first, Code: "credential_refused"},
+		{Connection: conID, PostsAt: &first, Code: "timeout", Retrying: true}}}
+}
+
+func wantDraftsLeft(t *testing.T, stderr string) {
+	t.Helper()
+	for _, want := range []string{"Deleted at the service: 2 drafts", "not deleted at the service: 3 drafts",
+		"draft Q0KELSO0001 in C0KELSO0001 posts at 2031-03-04T05:06:07Z (credential_refused): delete it at the service",
+		"draft (id unknown) posts at 2031-03-04T05:06:07Z (timeout): kelso goes on trying to delete it", "and 1 more"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("%q isn't in %s", want, stderr)
+		}
+	}
+}
+
 func TestConnectionsDisableAndRemove(t *testing.T) {
 	h := newHarness(t)
 	h.loginAdmin()
@@ -100,6 +119,17 @@ func TestConnectionsDisableAndRemove(t *testing.T) {
 	if len(h.g.StepUpSummaries) != 0 {
 		t.Fatal("disabling asked for a step-up")
 	}
+	if strings.Contains(r.err, "draft") {
+		t.Fatalf("drafts named where there are none: %s", r.err)
+	}
+	// Disabling leaves the drafts at the service: it says how many, and when the first one posts.
+	first := time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC)
+	h.g.Connections[0].Drafts = &gen.ConnectionDrafts{Waiting: 3, FirstPostsAt: &first}
+	if r := h.run("connections", "disable", "github-org"); r.code != 0 || !strings.Contains(r.err, "3 drafts kelso made with it wait") ||
+		!strings.Contains(r.err, "the first posts by itself at 2031-03-04T05:06:07Z") {
+		t.Fatalf("disable with drafts: %d %s", r.code, r.err)
+	}
+	h.g.Connections[0].Drafts = draftsLeft(first)
 	if r := h.run("connections", "disable", "nope"); r.code != 3 {
 		t.Fatalf("unknown: exit %d", r.code)
 	}
@@ -109,9 +139,21 @@ func TestConnectionsDisableAndRemove(t *testing.T) {
 		!strings.Contains(r.err, "kelso-broker connection delete --connection "+conID) {
 		t.Fatalf("remove: %d %s", r.code, r.err)
 	}
+	wantDraftsLeft(t, r.err)
+	if strings.Contains(r.err, "hasn't disabled it yet") {
+		t.Errorf("the broker has disabled it: %s", r.err)
+	}
 	if sr := h.g.StepUpRequests; len(sr) != 1 || sr[0].Route != "/v1/admin/connections/{connection}/remove" ||
 		sr[0].Params == nil || (*sr[0].Params)["connection"] != conID || sr[0].Body != nil {
 		t.Fatalf("step-up %+v", sr)
+	}
+	// While its broker has yet to disable it, the answer says so and names the way that works at once.
+	withConnection(h.g)
+	no := false
+	h.g.Connections[0].DisabledAtBroker = &no
+	if r := h.run("connections", "remove", conID); r.code != 0 || !strings.Contains(r.err, "its broker hasn't disabled it yet") ||
+		!strings.Contains(r.err, "kelso connections disable "+conID) {
+		t.Fatalf("remove, the broker not told: %d %s", r.code, r.err)
 	}
 	// Denied in the browser: nothing removed, exit 4.
 	withConnection(h.g)

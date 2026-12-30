@@ -248,7 +248,7 @@ func TestTeamRoutesUsersAndLeave(t *testing.T) {
 	if r := tw.send(admin, http.MethodDelete, "/v1/admin/users/"+string(tw.owner), nil, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusForbidden {
 		t.Fatalf("an admin removes the owner: %d %s", r.code, r.body)
 	}
-	if r := tw.send(admin, http.MethodDelete, "/v1/admin/users/"+string(bobID), nil, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusNoContent {
+	if r := tw.send(admin, http.MethodDelete, "/v1/admin/users/"+string(bobID), nil, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusOK {
 		t.Fatalf("remove: %d %s", r.code, r.body)
 	}
 	if r := tw.send(admin, http.MethodGet, "/v1/admin/users/"+string(bobID), nil); r.code != http.StatusOK || !strings.Contains(string(r.body), `"status":"left"`) {
@@ -270,7 +270,7 @@ func TestTeamRoutesUsersAndLeave(t *testing.T) {
 	if r := tw.send(owner, http.MethodPost, "/v1/me/memberships/"+string(tw.dbWsp)+"/leave", nil, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusConflict {
 		t.Fatalf("the last owner leaves: %d %s", r.code, r.body)
 	}
-	if r := tw.send(admin, http.MethodPost, "/v1/me/memberships/"+string(tw.dbWsp)+"/leave", nil, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusNoContent {
+	if r := tw.send(admin, http.MethodPost, "/v1/me/memberships/"+string(tw.dbWsp)+"/leave", nil, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusOK {
 		t.Fatalf("leave: %d %s", r.code, r.body)
 	}
 }

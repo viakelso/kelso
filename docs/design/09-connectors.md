@@ -1054,7 +1054,7 @@ the manifest, `pkg/manifest/keep.go`, `gateway/internal/keeper`):
 ```yaml
 - id: slack.draft.create
   keep: { renew: slack.draft.renew, id: id, input: [channel, id, thread_ts, posts_at, digest], at: renews_at,
-          released: released }
+          released: released, end: slack.draft.discard, acts: posts_at }
 ```
 
 1. **Recorded when made.** When the call succeeds, the pipeline records the item in the transaction of its audit entry:
@@ -1079,15 +1079,70 @@ the manifest, `pkg/manifest/keep.go`, `gateway/internal/keeper`):
    the old one. Whatever fails in between, the next renewal finds the copy by its fingerprint and goes on, so no text is
    lost and none is posted twice. If the old one was gone already (sent or deleted in Slack), the copy is deleted too
    and the item ends.
-6. **Failures** are retried after a minute, then ever later up to an hour apart, for as long as the item is kept. Its
-   owner is told at the first failure and then at most daily (`keep_failing`, ids and an error code only).
+6. **Failures** are retried after a minute, then ever later up to an hour apart, for as long as the item is kept.
+   Somebody who can act is told at the first failure and then at most daily (`keep_failing`, ids and an error code only).
    `draft_renew_days` (7 by default) is how long before the post time renewing starts, and so how long an outage may
    last before Slack posts the message.
 7. **Ended** by an op that declares `unkeep` (delete, send), or when the service says the item is gone. Only the
    service's own answer counts: a `not_found` from the gateway is a failed renewal. A draft the person moved in Slack to
    post sooner is **released**: kelso leaves it as it is, stops keeping it and tells the owner once (`keep_released`).
+   When kelso itself has to stop renewing, it deletes the item at the service first (below).
 8. **Several gateways:** a due item is claimed for five minutes by compare-and-set, and a renewal is cut off half way
    through, so two don't overlap.
+
+**When kelso stops keeping them.** An item nobody renews acts by itself, so stopping isn't enough. A `keep` therefore
+names an op that ends the item (`end`) and the field that says when the service acts (`acts`); a manifest without them
+is refused.
+
+- **Removing a connection, and a member's leaving** ([14](14-team-mode.md#members-leaving)): the gateway stops the
+  connection first and marks it as ending, in one transaction: from then on no call or renewal makes a new item there, and
+  what a renewal under way still records is ended too, whatever stops or restarts in between. Then it runs the end op on
+  each item, and only then is the broker told to disable the connection, because the broker holds the credential. A stop
+  that somebody made before the removal, or makes after it, doesn't wait for this. The end op runs
+  like a renewal: under single-use grants, audited, without asking the policy, never listed, and with only the gateway's
+  own record as its input. It is the one op, with the read it declares, that runs on a connection the gateway has
+  stopped.
+- **A request doesn't wait long:** it takes 10 seconds and 50 items at most, also when a broker is connected but doesn't
+  answer; then it says that the broker hasn't confirmed yet. The gateway's
+  [background work](16-operations.md#background-work) goes on with the rest about a minute later, and again when the broker
+  connects, and the broker keeps the connection until it is through. Failures that may pass are retried for ten minutes
+  while the broker is connected, and three times at least. A broker that is away is waited for, until two days before the
+  item acts. Of several gateways, the one the broker is connected to does this; whether it is away is judged by when any of
+  them heard from it.
+- **The broker is told until it confirms.** What a broker is owed is read from the connection (`stops` and
+  `stops_confirmed`), not from the items: an unconfirmed stop makes the background work due a minute after it was made,
+  and then ever later until the broker has confirmed it. A broker's state report has the same effect. Each round
+  goes on where the last one ran out of time, and takes only brokers that are connected, so neither an absent broker nor a
+  slow one keeps the others waiting.
+- **What can't be ended is named,** with the time it acts, so that a person can end it at the service: in the answer
+  to the request, in the gateway's log, and in the audit entry `connection.drafts_ended`. Those who can end it hear of it
+  by a notification (`keep_left`) within about a minute, whoever asked for the removal: that an answer was made doesn't show
+  that anybody got it. The record of the item stays until the entry is
+  written, in the transaction that gives it up, and the notification is sent; one that can't be sent is tried again for
+  about a day. Reasons are that the service refuses the credential, that the broker has none, was revoked or has disabled
+  the connection already, that the retries ran out, or that a person set a draft to post sooner. The time it acts isn't
+  named then, because the record has the old one. Removing succeeds all the same.
+- **Disabling can be undone, so it deletes nothing.** The answer, and the connection's page before it, say how many
+  drafts wait and when the first one posts. While the connection is disabled, renewals fail, and the notices of 6 go
+  out. A broker that has disabled a connection no longer deletes anything either: to be rid of the drafts, remove the
+  connection instead of disabling it first.
+- **Who hears of an item:** its user, while they are an active member; else the owner of the personal connection, while
+  they are; else the workspace's owners and admins. So a notice about the item of a member who has left reaches somebody
+  who can act.
+
+`keeper.Keeper.End` is the one function for this: it ends the items of a set of connections within limits and says what
+is left.
+
+**Not covered.** Revoking a broker, `kelso-broker connection disable` and `connection delete` on its host, and switching
+the gateway off for good take the credential or the renewals away without anything being ended. Remove the connections
+first. Otherwise the notices of failed renewals name each draft, as long as a gateway runs, and a person can delete it
+in Slack.
+
+**Nothing else that kelso's own ops create acts later by itself.** Drafts at Gmail and in a mailbox (IMAP) stay until
+someone sends them. No op makes a scheduled send, a delayed merge or a subscription at a service: watches poll or hold a
+stream, which ends with the broker. Approved calls wait at the gateway. What an agent asks for as such takes effect at
+the service as it was approved, whatever becomes of kelso: a message scheduled with Slack's own MCP tool, a reminder, a
+raw request that schedules something, or the approval of a pull request with auto-merge on.
 
 What a draft is: Slack can't tag a scheduled message, so the draft ops treat one as a draft when it posts at least
 `draft_days` days (less an hour of clock skew and the jitter) after it was made, and refuse any other.

@@ -82,3 +82,16 @@ func WithRenewal(ctx context.Context) context.Context {
 
 // IsRenewal reports whether ctx runs a renewal (WithRenewal).
 func IsRenewal(ctx context.Context) bool { v, _ := ctx.Value(renewalKey{}).(bool); return v }
+
+// endingKey marks the run that ends a kept item (pipeline.End).
+type endingKey struct{}
+
+// WithEnding returns ctx marked as the run that ends a kept item of a connection the gateway has stopped. Only
+// pipeline.End sets it: under it alone does an end op (a manifest keep's end) resolve, and only under it does anything
+// run on a connection that is disabled or removed at the gateway, or of an owner who has left.
+func WithEnding(ctx context.Context) context.Context {
+	return context.WithValue(ctx, endingKey{}, true)
+}
+
+// IsEnding reports whether ctx ends a kept item (WithEnding).
+func IsEnding(ctx context.Context) bool { v, _ := ctx.Value(endingKey{}).(bool); return v }

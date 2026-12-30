@@ -1,8 +1,10 @@
 package pipeline_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"reflect"
 	"slices"
 	"sync"
@@ -410,4 +412,113 @@ func TestKeptDrafts(t *testing.T) {
 	if got := kept.ids(); d5.ID == d4.ID || !slices.Equal(got, []string{"slack.draft.renew/" + d5.ID}) {
 		t.Fatalf("after the next renewal: kept %v", got)
 	}
+}
+
+// Ending a kept draft (Pipeline.End) deletes it at Slack on a connection that is disabled or removed already, and under
+// a policy that denies everything: it takes away only what kelso left there. An agent can't call the op that does it.
+func TestEndKeptDraft(t *testing.T) {
+	mf, err := manifests.Get(slack.ID, slack.Major)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Decode(mf.JSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := catalog.NewRegistry(catalog.Source{Connector: slack.Connector(), Manifest: m, Digest: mf.Digest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{catalog.StatusActive, catalog.StatusDisabled, catalog.StatusRemoved} {
+		t.Run(status, func(t *testing.T) {
+			w := newWorldReg(t, "slack", func(c *catalog.Connection) { c.Status = status }, reg)
+			env := cfakes.Start(t)
+			env.Clock.Set(time.Now())
+			w.router.Func = fakeBroker(env, "Bearer "+cfakes.SlackBotToken)
+			w.policy.Func = func(core.Descriptor, core.DecisionContext) core.Decision {
+				return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"deny-all"}}
+			}
+			kept := &keeps{items: map[string]store.KeptPutParams{}}
+			w.p = w.with(func(c *pipeline.Config) { c.Keeps = kept })
+			ctx := context.Background()
+
+			// A draft as slack.draft.create leaves it.
+			at := time.Now().Add(100 * 24 * time.Hour).Truncate(time.Second)
+			id := schedule(t, env, cfakes.SlackGeneral, "Draft one", at)
+			in, _ := json.Marshal(map[string]string{"channel": cfakes.SlackGeneral, "id": id, "posts_at": at.UTC().Format(time.RFC3339),
+				"digest": slack.TextDigest("Draft one")})
+			_ = kept.Keep(ctx, nil, store.KeptPutParams{Op: "slack.draft.renew", Item: id, Input: in})
+			n := len(env.Slack.Scheduled())
+
+			if _, err := w.p.Call(ctx, pipeline.CallRequest{Principal: w.principal(), Connection: "work-github", Op: "slack.draft.discard",
+				Input: in}); err == nil || len(env.Slack.Scheduled()) != n {
+				t.Fatalf("an agent's call of the end op: %v", err)
+			}
+			keeper := core.Principal{Workspace: w.wsp, ID: "svc_kelsokeeperaaaaaaaaaaaaaa", Kind: "service",
+				Chain: core.Chain{IDs: []core.PrincipalID{w.user, "svc_kelsokeeperaaaaaaaaaaaaaa"}}}
+			rn := pipeline.Renewal{Principal: keeper, Connection: w.conn.Ref.ID, Op: "slack.draft.renew", Item: id, Input: in,
+				Chain: []string{string(w.user)}}
+			// Only an op with an end op ends.
+			other := rn
+			other.Op = "slack.draft.delete"
+			if res, err := w.p.End(ctx, other); err == nil || res.Executed || len(env.Slack.Scheduled()) != n {
+				t.Fatalf("ending through slack.draft.delete: %v", err)
+			}
+			res, err := w.p.End(ctx, rn)
+			if err != nil || !res.Executed || res.Released != "" {
+				t.Fatalf("ending: %v %+v", err, res)
+			}
+			if got := len(env.Slack.Scheduled()); got != n-1 {
+				t.Fatalf("%d scheduled at Slack, want %d", got, n-1)
+			}
+			if got := kept.ids(); len(got) != 0 {
+				t.Fatalf("still kept: %v", got)
+			}
+			es := w.audit.Entries()
+			e := es[len(es)-1]
+			rec, _ := e.Fields["renewal"].(map[string]any)
+			if e.Event != "call.completed" || rec["ended"] != true {
+				t.Fatalf("audit %+v", e)
+			}
+			// Again (the record of a run that was cut off): it is gone.
+			_ = kept.Keep(ctx, nil, store.KeptPutParams{Op: "slack.draft.renew", Item: id, Input: in})
+			if res, err := w.p.End(ctx, rn); !res.Executed || !pipeline.Gone(err) || len(kept.ids()) != 0 {
+				t.Fatalf("ending it again: %v, kept %v", err, kept.ids())
+			}
+			// Set to post sooner by a person: it stays at Slack, and in the record until somebody has been told.
+			sooner := schedule(t, env, cfakes.SlackGeneral, "Draft one", at.Add(-24*time.Hour))
+			moved, _ := json.Marshal(map[string]string{"channel": cfakes.SlackGeneral, "id": sooner, "posts_at": at.UTC().Format(time.RFC3339),
+				"digest": slack.TextDigest("Draft one")})
+			_ = kept.Keep(ctx, nil, store.KeptPutParams{Op: "slack.draft.renew", Item: sooner, Input: moved})
+			rn.Item, rn.Input = sooner, moved
+			if res, err := w.p.End(ctx, rn); err != nil || res.Released == "" || len(kept.ids()) != 1 || len(env.Slack.Scheduled()) != n {
+				t.Fatalf("ending one that was moved: %v %+v, kept %v", err, res, kept.ids())
+			}
+		})
+	}
+}
+
+// schedule schedules a message at the fake Slack, past kelso.
+func schedule(t *testing.T, env *cfakes.Env, channel, text string, at time.Time) string {
+	t.Helper()
+	b, _ := json.Marshal(map[string]any{"channel": channel, "text": text, "post_at": at.Unix()})
+	r, err := http.NewRequest(http.MethodPost, "https://slack.com/api/chat.scheduleMessage", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header.Set("Authorization", "Bearer "+cfakes.SlackBotToken)
+	r.Header.Set("Content-Type", "application/json; charset=utf-8")
+	resp, err := env.Client().Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		ID    string `json:"scheduled_message_id"`
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.ID == "" {
+		t.Fatalf("scheduling: %v %s", err, out.Error)
+	}
+	return out.ID
 }

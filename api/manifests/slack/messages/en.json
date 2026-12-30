@@ -39,6 +39,10 @@
     "label": "Delete drafts",
     "description": "Delete a draft; nothing reaches anyone."
   },
+  "slack.draft.discard": {
+    "label": "Discard drafts",
+    "description": "Delete the drafts kelso made once it can no longer renew them; nothing reaches anyone."
+  },
   "slack.draft.get": {
     "label": "Read drafts",
     "description": "List and read your drafts and scheduled messages, and when each would post."

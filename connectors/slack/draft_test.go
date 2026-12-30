@@ -615,3 +615,86 @@ func TestDraftCreateLostAnswer(t *testing.T) {
 		t.Errorf("refused: %v, calls %s, retracted %d", err, rt.called(), last.Retracted)
 	}
 }
+
+// slack.draft.discard (1.29.0; manifest keep.end) deletes the draft kelso's record names and the copy a renewal asked
+// for, however old the draft is; a tentative draft is found by its fingerprint; a refused or failed delete is an error,
+// so the gateway doesn't take the draft for gone; one the person rescheduled sooner stays and is named; nothing else in
+// the conversation is touched.
+func TestDraftDiscard(t *testing.T) {
+	m := loadManifest(t)
+	i := slices.IndexFunc(m.Ops, func(o manifest.Op) bool { return o.ID == "slack.draft.discard" })
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	posts, copyAt := at.Add(7*24*time.Hour), at.Add(119*24*time.Hour)
+	stamp := func(at time.Time) string { return at.Format(time.RFC3339) }
+	const ch, text = "C0KELSOGEN", "draft & text"
+	input := func(id, pendingAt string) string {
+		in := map[string]string{"channel": ch, "posts_at": stamp(posts), "digest": slack.TextDigest(text)}
+		if id != "" {
+			in["id"] = id
+		}
+		if pendingAt != "" {
+			in["pending_at"] = pendingAt
+		}
+		b, _ := json.Marshal(in)
+		return string(b)
+	}
+	old := draftMsg{ID: "Q1", Channel: ch, Text: "draft &amp; text", Created: at.Add(-112 * 24 * time.Hour).Unix(), PostAt: posts.Unix()}
+	pending := draftMsg{ID: "Q2", Channel: ch, Text: "draft &amp; text", Created: at.Unix(), PostAt: copyAt.Unix()}
+	// The person's own: the same text at another time, and another text at the copy's time.
+	own1 := draftMsg{ID: "Q8", Channel: ch, Text: "draft &amp; text", Created: at.Unix(), PostAt: copyAt.Unix() + 60}
+	own2 := draftMsg{ID: "Q9", Channel: ch, Text: "lunch?", Created: at.Unix(), PostAt: copyAt.Unix()}
+	sooner := old
+	sooner.PostAt = posts.Add(-24 * time.Hour).Unix()
+	for _, c := range []struct {
+		name, in string
+		msgs     []draftMsg
+		rt       *draftsRT
+		left     string
+		released bool
+		code     problem.Code // "": no error; "any": some error, not not_found
+	}{
+		{name: "the draft", in: input("Q1", ""), msgs: []draftMsg{old}},
+		{name: "the draft and a pending copy", in: input("Q1", stamp(copyAt)), msgs: []draftMsg{old, pending}},
+		{name: "only the pending copy is left", in: input("Q1", stamp(copyAt)), msgs: []draftMsg{pending}},
+		{name: "tentative, found", in: input("", stamp(copyAt)), msgs: []draftMsg{pending}},
+		{name: "tentative, absent", in: input("", stamp(copyAt)), code: problem.NotFound},
+		{name: "gone", in: input("Q1", ""), code: problem.NotFound},
+		{name: "gone while it is deleted", in: input("Q1", ""), msgs: []draftMsg{old},
+			rt: &draftsRT{refuse: map[string]string{"chat.deleteScheduledMessage": "invalid_scheduled_message_id"}}, left: "Q1"},
+		{name: "rescheduled sooner", in: input("Q1", stamp(copyAt)), msgs: []draftMsg{sooner, pending}, left: "Q1", released: true},
+		{name: "the delete is refused", in: input("Q1", ""), msgs: []draftMsg{old},
+			rt: &draftsRT{refuse: map[string]string{"chat.deleteScheduledMessage": "ratelimited"}}, left: "Q1", code: "any"},
+		{name: "the copy's delete is refused", in: input("Q1", stamp(copyAt)), msgs: []draftMsg{old, pending},
+			rt: &draftsRT{refuse: map[string]string{"chat.deleteScheduledMessage:Q2": "ratelimited"}}, left: "Q1 Q2", code: "any"},
+		{name: "the delete's answer is lost", in: input("Q1", ""), msgs: []draftMsg{old},
+			rt: &draftsRT{lose: map[string]bool{"chat.deleteScheduledMessage": true}}, code: "any"},
+		{name: "no listing", in: input("Q1", ""), msgs: []draftMsg{old}, rt: &draftsRT{listFail: true}, left: "Q1", code: "any"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.rt == nil {
+				c.rt = &draftsRT{}
+			}
+			rt := &draftsRT{now: at.Unix(), msgs: append(slices.Clone(c.msgs), own1, own2), refuse: c.rt.refuse, lose: c.rt.lose, listFail: c.rt.listFail}
+			b := &conformance.Backend{Client: &http.Client{Transport: rt}, Credential: fakes.SlackBotToken, Variant: "token"}
+			ctx := conformance.NewCtx(t.Context(), m, m.Ops[i], kit.Connection{ID: "con_test", Label: "work", Connector: "slack"}, b, at)
+			ctx.Ops = slack.Connector().Ops
+			out, err := slack.DraftDiscard.Invoke(ctx, json.RawMessage(c.in))
+			switch {
+			case c.code == "" && err != nil, c.code == "any" && (err == nil || isCode(err, problem.NotFound)),
+				c.code != "" && c.code != "any" && !isCode(err, c.code):
+				t.Errorf("error %v, want %q", err, c.code)
+			}
+			if want := strings.TrimSpace(c.left + " Q8 Q9"); rt.ids() != want {
+				t.Errorf("left %q, want %q", rt.ids(), want)
+			}
+			if err == nil {
+				if d := out.(slack.Discarded); d.ID == "" || d.Channel != ch || (d.Released != "") != c.released {
+					t.Errorf("answer %+v", d)
+				}
+			}
+			if len(rt.sched) != 0 {
+				t.Errorf("a discard scheduled %v", rt.sched)
+			}
+		})
+	}
+}

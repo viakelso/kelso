@@ -16,6 +16,11 @@ import (
 // names. A renewal whose output sets the field Released names (a reason) ends the item instead of renewing it: the
 // service says it is no longer kelso's to keep (a draft the person rescheduled to post sooner); the gateway drops it
 // and tells the owner why.
+//
+// End is what the gateway runs on the item, with the renew op's input, when it can keep it no longer (its connection is
+// removed, its member leaves): without it the service would do what it scheduled once the renewals stop. The end op is
+// a write that keeps nothing and declares Unkeep of the renew op. Acts is the input field that says when the service
+// would act by itself, for the people told of an item that couldn't be ended.
 type Keep struct {
 	Renew string   `json:"renew"` // the renew op's id
 	ID    string   `json:"id"`    // the output field naming the item; one of Input
@@ -23,6 +28,8 @@ type Keep struct {
 	At    string   `json:"at"`    // the output field holding when to renew it (RFC 3339)
 	// Released is the output field that, set (a reason), says a renewal released the item instead: optional.
 	Released string `json:"released,omitempty"`
+	End      string `json:"end"`  // the end op's id
+	Acts     string `json:"acts"` // the input field holding when the service acts by itself (RFC 3339)
 }
 
 var keepField = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
@@ -37,6 +44,16 @@ func (m *Manifest) RenewKeep(renew string) (Keep, bool) {
 	return Keep{}, false
 }
 
+// Ends returns the renew op whose items op id ends for the gateway (a Keep's End), "" for any other op.
+func (m *Manifest) Ends(id string) string {
+	for _, op := range m.Ops {
+		if op.Keep != nil && op.Keep.End == id {
+			return op.Keep.Renew
+		}
+	}
+	return ""
+}
+
 // opKeep lints one op's Keep and Unkeep.
 func (l *linter) opKeep(p string, op Op) {
 	if (op.Keep != nil || op.Unkeep != "") && op.Kind != KindWrite {
@@ -44,7 +61,8 @@ func (l *linter) opKeep(p string, op Op) {
 	}
 	if k := op.Keep; k != nil {
 		fields := append([]string{k.ID, k.At}, k.Input...)
-		ok := k.ID != "" && k.At != "" && len(k.Input) > 0 && slices.Contains(k.Input, k.ID) && uniqueNonEmpty(k.Input)
+		ok := k.ID != "" && k.At != "" && len(k.Input) > 0 && slices.Contains(k.Input, k.ID) && uniqueNonEmpty(k.Input) &&
+			k.Acts != k.ID && slices.Contains(k.Input, k.Acts)
 		for _, f := range fields {
 			ok = ok && keepField.MatchString(f)
 		}
@@ -52,13 +70,20 @@ func (l *linter) opKeep(p string, op Op) {
 			ok = ok && keepField.MatchString(k.Released) && !slices.Contains(fields, k.Released)
 		}
 		if !ok {
-			l.add(p+".keep", "op_keep_fields", "keep names output fields: id (one of input), input, at, and released (none of them)")
+			l.add(p+".keep", "op_keep_fields", "keep names output fields: id and acts (each one of input), input, at, and released (none of them)")
 		}
-		var renew *Op
+		var renew, end *Op
 		for i := range l.m.Ops {
-			if l.m.Ops[i].ID == k.Renew {
+			switch l.m.Ops[i].ID {
+			case k.Renew:
 				renew = &l.m.Ops[i]
+			case k.End:
+				end = &l.m.Ops[i]
 			}
+		}
+		if end == nil || end.Kind != KindWrite || end.Keep != nil || end.Unkeep != k.Renew {
+			l.add(p+".keep.end", "op_keep_end",
+				"keep.end %q names a write op of this connector that keeps nothing and ends what the renew op keeps (unkeep)", k.End)
 		}
 		if renew == nil || renew.Kind != KindWrite || renew.Keep == nil || renew.Keep.Renew != k.Renew ||
 			renew.Unkeep != k.Renew {

@@ -13,6 +13,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // Kept items (09 Items kelso keeps alive; pkg/manifest keep.go). A successful call of an op whose manifest declares
@@ -100,6 +101,21 @@ func (p *Pipeline) Renew(ctx context.Context, rn Renewal) (RenewResult, error) {
 	return RenewResult{Response: resp, Executed: true, Released: r.released}, err
 }
 
+// End ends one kept item at the service (manifest keep.end) of a connection the gateway has stopped or removed: rn is as
+// for Renew, Op still the renew op. It is decided by KeeperRule and run and audited like a renewal; it needs the broker
+// to hold the connection's credential still. An item the end op releases (keep.released: a person made it act sooner)
+// stays at the service, and its record until the keeper has told somebody.
+func (p *Pipeline) End(ctx context.Context, rn Renewal) (RenewResult, error) {
+	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: rn.Principal, input: rn.Input, renewal: &rn, ending: true}
+	ctx = core.WithEnding(core.WithCall(ctx, r.call))
+	if err := r.renew1to5(ctx, rn); err != nil {
+		return RenewResult{}, r.refuse(ctx, err)
+	}
+	resp, err := r.execute(ctx, core.RunRequest{Call: r.call, Descriptor: r.desc, Decision: r.decision, Def: r.def,
+		Op: r.op, Input: r.input, DH: r.dh})
+	return RenewResult{Response: resp, Executed: true, Released: r.released}, err
+}
+
 func (r *run) renew1to5(ctx context.Context, rn Renewal) error {
 	p := r.p
 	r.enter(StepAuthenticate)
@@ -107,11 +123,22 @@ func (r *run) renew1to5(ctx context.Context, rn Renewal) error {
 		return kelso.New(problem.Unauthenticated, "")
 	}
 	r.enter(StepResolve)
-	def, op, err := p.cfg.Catalog.Resolve(ctx, r.pr, string(rn.Connection), rn.Op, 0)
+	opID := rn.Op
+	if r.ending {
+		renew, _, err := p.cfg.Catalog.Resolve(core.WithRenewal(ctx), r.pr, string(rn.Connection), rn.Op, 0)
+		if err != nil {
+			return err
+		}
+		if renew.Keep == nil {
+			return kelso.New(problem.NotFound, "renew op")
+		}
+		opID = renew.Keep.End
+	}
+	def, op, err := p.cfg.Catalog.Resolve(ctx, r.pr, string(rn.Connection), opID, 0)
 	if err != nil {
 		return err
 	}
-	if op == nil || def.Keep == nil || def.Keep.Renew != def.Op.ID {
+	if op == nil || r.ending && def.Ends != rn.Op || !r.ending && (def.Keep == nil || def.Keep.Renew != def.Op.ID) {
 		return kelso.New(problem.NotFound, "renew op")
 	}
 	r.def, r.op = def, op
@@ -147,10 +174,20 @@ func (r *run) renew1to5(ctx context.Context, rn Renewal) error {
 // names is recorded (a renewal does both: the old item goes, the renewed one is kept), unless the output says the
 // item was released (keep.released).
 func (r *run) recordKeeps(ctx context.Context, q *store.Queries, output json.RawMessage) error {
+	k, ks := r.def.Keep, r.p.cfg.Keeps
+	if r.ending && ks != nil {
+		var out struct {
+			Released string `json:"released"`
+		}
+		_ = json.Unmarshal(output, &out) // an end op's answer: only this field matters here
+		if r.released = out.Released; r.released != "" {
+			return nil // it stays at the service, so the keeper drops its record once somebody has been told
+		}
+		return ks.Unkeep(ctx, q, r.pr.Workspace, r.def.Connection.ID, r.renewal.Op, r.renewal.Item, nil)
+	}
 	if err := r.dropKept(ctx, q); err != nil {
 		return err
 	}
-	k, ks := r.def.Keep, r.p.cfg.Keeps
 	if k == nil || ks == nil {
 		return nil
 	}
@@ -188,8 +225,23 @@ func (r *run) recordKeeps(ctx context.Context, q *store.Queries, output json.Raw
 	}
 	chain, family := r.keptBy()
 	return ks.Keep(ctx, q, store.KeptPutParams{WorkspaceID: string(r.pr.Workspace),
-		ConnectionID: string(r.def.Connection.ID), Op: k.Renew, Item: item, Input: input, RenewAt: at.UTC(),
+		ConnectionID: string(r.def.Connection.ID), Op: k.Renew, Item: item, Input: input, RenewAt: at.UTC(), ActsAt: actsAt(k, input),
 		CallID: string(r.call), Chain: chain, FamilyID: family, Now: r.p.cfg.Clock.Now()})
+}
+
+// actsAt is when the service acts on an item by itself, from its recorded input (keep.acts); nil when it doesn't say.
+func actsAt(k *manifest.Keep, input json.RawMessage) *time.Time {
+	var in map[string]any
+	if json.Unmarshal(input, &in) != nil {
+		return nil
+	}
+	v, _ := in[k.Acts].(string)
+	at, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		return nil
+	}
+	at = at.UTC()
+	return &at
 }
 
 // retract drops the call's tentative item, in a transaction of its own: the service refused the request, so the item
@@ -237,7 +289,7 @@ func (r *run) tentative(ctx context.Context, fields json.RawMessage) error {
 	now := r.p.cfg.Clock.Now()
 	chain, family := r.keptBy()
 	return ks.Tentative(ctx, r.pr.Workspace, store.KeptPutParams{WorkspaceID: string(r.pr.Workspace),
-		ConnectionID: string(r.def.Connection.ID), Op: k.Renew, Item: TentativeItem(r.call), Input: fields,
+		ConnectionID: string(r.def.Connection.ID), Op: k.Renew, Item: TentativeItem(r.call), Input: fields, ActsAt: actsAt(k, fields),
 		RenewAt: now.Add(TentativeWait).UTC(), CallID: string(r.call), Chain: chain, FamilyID: family, Now: now})
 }
 

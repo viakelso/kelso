@@ -787,7 +787,7 @@ type ClientInterface interface {
 
 	// DisableConnection Disable a connection (narrowing; sent to the broker). Re-enabling is local at the broker.
 	//
-	// An owner or admin of the workspace disables any connection, another member's personal one included (offboarding, a safety lever): the entry then names the connection's owner and by_admin, on the owner's connection, so the owner reads it. Disabling and removing are all an admin does to another member's personal connection; every other change, the credential, a check and its held mail answer personal_connection.
+	// An owner or admin of the workspace disables any connection, another member's personal one included (offboarding, a safety lever): the entry then names the connection's owner and by_admin, on the owner's connection, so the owner reads it. Disabling and removing are all an admin does to another member's personal connection; every other change, the credential, a check and its held mail answer personal_connection. This is the way to stop a credential you suspect: a connected broker disables the connection at once. A removed connection can be disabled too, by its id, while disabled_at_broker is false: its broker is told at once, and the drafts that are left are named instead of deleted.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/disable (the `DisableConnection` operationId).
 	DisableConnection(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -973,9 +973,9 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/refresh/confirmation (the `PrepareConnectionRefreshConfirmation` operationId).
 	PrepareConnectionRefreshConfirmation(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RemoveConnection Remove the gateway's connection (disables it at the broker first). Deleting the broker record and secret is local.
+	// RemoveConnection Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
 	//
-	// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin.
+	// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin. The drafts kelso made with the connection are deleted at the service before its broker disables it. The request waits a few seconds at most; drafts names what is left, disabled_at_broker says whether the broker has disabled the connection yet, and removing succeeds all the same. To stop a suspected credential at the broker at once, disable the connection first.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/remove (the `RemoveConnection` operationId).
 	RemoveConnection(ctx context.Context, connection ConnectionPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -4304,7 +4304,7 @@ func (c *Client) PutConnectionCredential(ctx context.Context, connection Connect
 
 // DisableConnection Disable a connection (narrowing; sent to the broker). Re-enabling is local at the broker.
 //
-// An owner or admin of the workspace disables any connection, another member's personal one included (offboarding, a safety lever): the entry then names the connection's owner and by_admin, on the owner's connection, so the owner reads it. Disabling and removing are all an admin does to another member's personal connection; every other change, the credential, a check and its held mail answer personal_connection.
+// An owner or admin of the workspace disables any connection, another member's personal one included (offboarding, a safety lever): the entry then names the connection's owner and by_admin, on the owner's connection, so the owner reads it. Disabling and removing are all an admin does to another member's personal connection; every other change, the credential, a check and its held mail answer personal_connection. This is the way to stop a credential you suspect: a connected broker disables the connection at once. A removed connection can be disabled too, by its id, while disabled_at_broker is false: its broker is told at once, and the drafts that are left are named instead of deleted.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/disable (the `DisableConnection` operationId).
 func (c *Client) DisableConnection(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -4690,9 +4690,9 @@ func (c *Client) PrepareConnectionRefreshConfirmation(ctx context.Context, conne
 	return c.Client.Do(req)
 }
 
-// RemoveConnection Remove the gateway's connection (disables it at the broker first). Deleting the broker record and secret is local.
+// RemoveConnection Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
 //
-// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin.
+// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin. The drafts kelso made with the connection are deleted at the service before its broker disables it. The request waits a few seconds at most; drafts names what is left, disabled_at_broker says whether the broker has disabled the connection yet, and removing succeeds all the same. To stop a suspected credential at the broker at once, disable the connection first.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/remove (the `RemoveConnection` operationId).
 func (c *Client) RemoveConnection(ctx context.Context, connection ConnectionPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -19674,7 +19674,7 @@ type ClientWithResponsesInterface interface {
 
 	// DisableConnectionWithResponse Disable a connection (narrowing; sent to the broker). Re-enabling is local at the broker.
 	//
-	// An owner or admin of the workspace disables any connection, another member's personal one included (offboarding, a safety lever): the entry then names the connection's owner and by_admin, on the owner's connection, so the owner reads it. Disabling and removing are all an admin does to another member's personal connection; every other change, the credential, a check and its held mail answer personal_connection.
+	// An owner or admin of the workspace disables any connection, another member's personal one included (offboarding, a safety lever): the entry then names the connection's owner and by_admin, on the owner's connection, so the owner reads it. Disabling and removing are all an admin does to another member's personal connection; every other change, the credential, a check and its held mail answer personal_connection. This is the way to stop a credential you suspect: a connected broker disables the connection at once. A removed connection can be disabled too, by its id, while disabled_at_broker is false: its broker is told at once, and the drafts that are left are named instead of deleted.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -19872,9 +19872,9 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/refresh/confirmation (the `PrepareConnectionRefreshConfirmation` operationId).
 	PrepareConnectionRefreshConfirmationWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*PrepareConnectionRefreshConfirmationResponse, error)
 
-	// RemoveConnectionWithResponse Remove the gateway's connection (disables it at the broker first). Deleting the broker record and secret is local.
+	// RemoveConnectionWithResponse Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
 	//
-	// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin.
+	// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin. The drafts kelso made with the connection are deleted at the service before its broker disables it. The request waits a few seconds at most; drafts names what is left, disabled_at_broker says whether the broker has disabled the connection yet, and removing succeeds all the same. To stop a suspected credential at the broker at once, disable the connection first.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -26522,10 +26522,17 @@ func (r CreateUserResponse) ContentType() string {
 type RemoveUserResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MembershipEnded
 	// JSON202 the response for an HTTP 202 `application/json` response
 	JSON202 *Approval
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RemoveUserResponse) GetJSON200() *MembershipEnded {
+	return r.JSON200
 }
 
 // GetJSON202 returns the response for an HTTP 202 `application/json` response
@@ -30400,8 +30407,15 @@ func (r UnlinkIdentityResponse) ContentType() string {
 type LeaveWorkspaceResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MembershipEnded
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r LeaveWorkspaceResponse) GetJSON200() *MembershipEnded {
+	return r.JSON200
 }
 
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
@@ -33169,7 +33183,7 @@ func (c *ClientWithResponses) PutConnectionCredentialWithResponse(ctx context.Co
 
 // DisableConnectionWithResponse Disable a connection (narrowing; sent to the broker). Re-enabling is local at the broker.
 //
-// An owner or admin of the workspace disables any connection, another member's personal one included (offboarding, a safety lever): the entry then names the connection's owner and by_admin, on the owner's connection, so the owner reads it. Disabling and removing are all an admin does to another member's personal connection; every other change, the credential, a check and its held mail answer personal_connection.
+// An owner or admin of the workspace disables any connection, another member's personal one included (offboarding, a safety lever): the entry then names the connection's owner and by_admin, on the owner's connection, so the owner reads it. Disabling and removing are all an admin does to another member's personal connection; every other change, the credential, a check and its held mail answer personal_connection. This is the way to stop a credential you suspect: a connected broker disables the connection at once. A removed connection can be disabled too, by its id, while disabled_at_broker is false: its broker is told at once, and the drafts that are left are named instead of deleted.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -33487,9 +33501,9 @@ func (c *ClientWithResponses) PrepareConnectionRefreshConfirmationWithResponse(c
 	return ParsePrepareConnectionRefreshConfirmationResponse(rsp)
 }
 
-// RemoveConnectionWithResponse Remove the gateway's connection (disables it at the broker first). Deleting the broker record and secret is local.
+// RemoveConnectionWithResponse Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
 //
-// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin.
+// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin. The drafts kelso made with the connection are deleted at the service before its broker disables it. The request waits a few seconds at most; drafts names what is left, disabled_at_broker says whether the broker has disabled the connection yet, and removing succeeds all the same. To stop a suspected credential at the broker at once, disable the connection first.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -40107,15 +40121,19 @@ func ParseRemoveUserResponse(rsp *http.Response) (*RemoveUserResponse, error) {
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MembershipEnded
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
 		var dest Approval
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
 		response.JSON202 = &dest
-
-	case rsp.StatusCode == 204:
-		break // No content-type
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
@@ -42894,8 +42912,12 @@ func ParseLeaveWorkspaceResponse(rsp *http.Response) (*LeaveWorkspaceResponse, e
 	}
 
 	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MembershipEnded
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem

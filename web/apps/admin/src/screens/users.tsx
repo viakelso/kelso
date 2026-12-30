@@ -10,12 +10,15 @@ import { type Api, ApiError, type Schemas } from "@kelso/sdk-ts";
 import { type ReactNode, useState } from "react";
 
 import { serviceName } from "../lib/actions";
+import { connPageText } from "../lib/connections-i18n";
+import { pageLang } from "../lib/connstate";
 import { describe } from "../lib/errors";
 import { Link, p } from "../lib/router";
 import { useConfirmWords } from "../lib/confirm-words";
 import { useSession } from "../lib/session";
 import { ErrorAlert, Loading, Page, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
+import { DraftsEnded } from "./drafts";
 
 type User = Schemas["TeamUser"];
 type Approval = Schemas["Approval"];
@@ -99,7 +102,7 @@ export function heldOf(r: unknown): Approval | undefined {
 
 /**
  * leaveConsequences lists what the leave procedure revokes (14 Members leaving, 29 Leaving), for "you" or a member's
- * name: tokens and devices, personal connections disabled at their brokers with the services where their credentials
+ * name: tokens and devices, personal connections disabled here and then at their brokers, with the services where their credentials
  * should be revoked too, watches and subscriptions, pending approvals reassigned, and what stays.
  */
 export function leaveConsequences(o: { who: string; personal: { label: string; connector: string }[] | undefined; devices?: number; watches?: number }): string[] {
@@ -111,10 +114,10 @@ export function leaveConsequences(o: { who: string; personal: { label: string; c
   );
   if (!o.personal) {
     // The list isn't known (still loading, or it failed): say what happens without claiming there is none.
-    out.push(`${their} personal connections, if any, are disabled at their brokers; revoke ${you ? "your" : "their"} credentials at those services too.`);
+    out.push(`${their} personal connections, if any, are disabled here at once, and at their brokers once the drafts kelso made with them are deleted; revoke ${you ? "your" : "their"} credentials at those services too.`);
   } else if (o.personal.length) {
     const services = [...new Set(o.personal.map((c) => serviceName(c.connector)))];
-    out.push(`${their} personal connections are disabled at their brokers: ${o.personal.map((c) => `${c.label} (${serviceName(c.connector)})`).join(", ")}.`);
+    out.push(`${their} personal connections are disabled here at once, and at their brokers once the drafts kelso made with them are deleted: ${o.personal.map((c) => `${c.label} (${serviceName(c.connector)})`).join(", ")}.`);
     out.push(`Revoke ${you ? "your" : "their"} credentials at ${services.join(", ")} too: kelso disables the connections, the service still has the grant.`);
   } else {
     out.push(`${you ? "You have" : `${o.who} has`} no personal connections here.`);
@@ -513,19 +516,38 @@ function LeaveDialog({ target, personal, onClose, onDone }: { target?: User; per
     return { devices: devices?.items.length, watches: watches?.complete ? watches.items.filter((w) => w.owner === me?.principal).length : undefined };
   }, [api, self]);
   const [held, setHeld] = useState<Approval | undefined>();
+  // Drafts that are left post by themselves: the dialog stays, with each named, until it is closed.
+  const [left, setLeft] = useState<Schemas["ConnectionDrafts"] | undefined>();
+  const finish = () => {
+    onDone();
+    // The leave ended this session's grant: the gateway answers 401 now, which signs this tab out.
+    if (self) expire();
+  };
   const go = useAction(async () => {
     if (self) {
-      await api.leaveWorkspace(me!.workspace, stepUp({ title: `Leave workspace ${me!.workspace}`, lines: [{ label: "Member", value: me!.display_name ?? me!.principal }] }));
-      onDone();
-      // The leave ended this session's grant: the gateway answers 401 now, which signs this tab out.
-      expire();
+      const r = await api.leaveWorkspace(me!.workspace, stepUp({ title: `Leave workspace ${me!.workspace}`, lines: [{ label: "Member", value: me!.display_name ?? me!.principal }] }));
+      if (r.drafts?.waiting) setLeft(r.drafts);
+      else finish();
       return;
     }
     const r = await api.removeUser(target.id, stepUp({ title: `Remove user ${target.display_name}`, lines: [{ label: "Member", value: `${target.display_name} (${target.id})` }] }));
     const h = heldOf(r);
     if (h) setHeld(h);
-    else onDone();
+    else if ("drafts" in r && r.drafts?.waiting) setLeft(r.drafts);
+    else finish();
   });
+  if (left) {
+    return (
+      <Dialog open onClose={finish} title={self ? "You left this workspace" : `${target.display_name} was removed`}>
+        <DraftsEnded d={left} t={connPageText[pageLang()].drafts} />
+        <div className="flex justify-end">
+          <Button variant="outline" onClick={finish}>
+            Close
+          </Button>
+        </div>
+      </Dialog>
+    );
+  }
   const lines = leaveConsequences({ who: self ? "you" : target.display_name, personal, ...(self && mine.data?.devices !== undefined ? { devices: mine.data.devices } : {}), ...(self && mine.data?.watches !== undefined ? { watches: mine.data.watches } : {}) });
   return (
     <Dialog open onClose={onClose} title={self ? "Leave this workspace?" : `Remove ${target.display_name}?`} description={self ? `Leaving runs at once, and ${words.asks} first.` : `Removing runs the leave procedure for them at once, and ${words.asks} first.`}>

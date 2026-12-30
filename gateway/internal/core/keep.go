@@ -13,4 +13,46 @@ type KeepNotice struct {
 	Code       string    // the last failure's problem code
 	Attempts   int       // failures since the last renewal
 	Released   bool      // released, not failing: kelso no longer keeps it (Code and Attempts unset)
+	// Left are items of a connection that ended which couldn't be ended at the service: each acts by itself (a Slack
+	// draft posts). The other fields but Connection are then unset.
+	Left []KeptLeft
+}
+
+// KeptLeft is a kept item the service will act on by itself, because kelso can't renew it any more and couldn't end it:
+// ids, a time and a problem code, never content.
+type KeptLeft struct {
+	Connection ConnectionID
+	Op         string    // the renew op
+	Item       string    // the item's id at the service; "" when kelso never learned it
+	Channel    string    // the conversation it is in, for a chat service
+	ActsAt     time.Time // when the service acts by itself; zero: unknown
+	Code       string    // why it is left: a problem code, KeptRescheduled or KeptUnsure
+	Retrying   bool      // the gateway goes on trying to end it
+}
+
+// The codes of a KeptLeft that are no problem codes.
+const (
+	// KeptRescheduled: a person changed it at the service to act sooner, so it is theirs and stays.
+	KeptRescheduled = "rescheduled"
+	// KeptUnsure: kelso asked the service to make the item and never learned whether it did.
+	KeptUnsure = "unsure"
+	// KeptActed: its time came before it could be ended, so the service has acted.
+	KeptActed = "acted"
+)
+
+// KeptEnded is what ending the kept items of connections did (keeper.Keeper.End).
+type KeptEnded struct {
+	Ended int // at the service, by this run
+	Left  []KeptLeft
+}
+
+// Retrying reports whether the gateway goes on trying to end an item of con: until then its broker must keep the
+// connection.
+func (e KeptEnded) Retrying(con ConnectionID) bool {
+	for _, l := range e.Left {
+		if l.Connection == con && l.Retrying {
+			return true
+		}
+	}
+	return false
 }

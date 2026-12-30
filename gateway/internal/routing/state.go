@@ -13,6 +13,7 @@ import (
 	"slices"
 	"time"
 
+	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -167,6 +168,13 @@ func order(p core.RecordPlace, c store.Connection) int {
 // stopPending reports whether the gateway disabled c and the broker hasn't confirmed the last time it did.
 func stopPending(c store.Connection) bool { return c.Stops > c.StopsConfirmed }
 
+// DisabledAtBroker reports whether c's broker has it disabled, as far as the gateway knows: it confirmed the gateway's last
+// stop, and its record says so.
+func DisabledAtBroker(c store.Connection) bool {
+	rec, err := brokerlocal.DecodeRecord(c.Record)
+	return err == nil && rec.Status == brokerlocal.StatusDisabled && !stopPending(c)
+}
+
 // BrokerState records one StateReport of the broker's run with that number, and returns what it leaves to do at the broker.
 func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, run int64, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
 	todo, err := s.brokerState(ctx, wsp, brk, run, r)
@@ -303,10 +311,16 @@ func only(p ids.Prefix, in []string) []string {
 	return slices.Compact(in)
 }
 
-// disabling is record, disabled, when c is disabled at the gateway and the broker still has to be told: the record is
-// active, or the broker hasn't confirmed the last disabling. Otherwise nil.
+// removedUntold reports whether c is removed and its broker hasn't confirmed that it is disabled. It is then treated like a
+// disabled one until the broker has; after that the gateway is through with it.
+func removedUntold(c store.Connection) bool {
+	return c.Status == catalog.StatusRemoved && stopPending(c)
+}
+
+// disabling is record, disabled, when c is disabled or removed at the gateway and the broker still has to be told: the
+// record is active, or the broker hasn't confirmed the last disabling. Otherwise nil.
 func disabling(c store.Connection, record []byte) (brokerlocal.ConnectionRecord, []byte) {
-	if c.Status != brokerlocal.StatusDisabled {
+	if c.Status != brokerlocal.StatusDisabled && !removedUntold(c) {
 		return brokerlocal.ConnectionRecord{}, nil
 	}
 	rec, err := brokerlocal.DecodeRecord(record)
@@ -322,7 +336,7 @@ func disabling(c store.Connection, record []byte) (brokerlocal.ConnectionRecord,
 }
 
 // Disabling returns the proposal that disables con at brk, or nil when there is nothing to send by now: con isn't disabled
-// here any more, or the broker has confirmed it. stop is the disabling it is for, which its outcome confirms
+// here any more, the broker has confirmed it, or its kept items are still being ended (KeptHoldsStop). stop is the disabling it is for, which its outcome confirms
 // (BrokerDisabled). later: it can't be made yet, because the broker's record isn't known; a caller whose change the broker
 // just made may be about to store it.
 func (s *State) Disabling(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) (p *brokerv1.ChangeProposal, stop int64, later bool, err error) {
@@ -334,8 +348,13 @@ func (s *State) Disabling(ctx context.Context, wsp core.WorkspaceID, brk core.Br
 		}
 		c := rows[0]
 		if d := sha256.Sum256(c.Record); !bytes.Equal(d[:], c.RecordDigest) {
-			later = c.Status == brokerlocal.StatusDisabled
+			later = c.Status == brokerlocal.StatusDisabled || removedUntold(c)
 			return nil
+		}
+		// The broker keeps the connection while items kelso made with it are being ended at the service (keeper.Keeper.End):
+		// that needs the credential. The keeper sees that the broker is told after.
+		if held, err := q.KeptHoldsStop(ctx, string(wsp), con); err != nil || held {
+			return err
 		}
 		if _, obj := disabling(c, c.Record); obj != nil {
 			p, stop = &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: con, Object: obj}, c.Stops
@@ -383,7 +402,7 @@ func (s *State) BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core
 	err = s.tx(ctx, wsp, func(q *store.Queries) error {
 		todo = core.RecordFollowUp{}
 		rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), con)
-		if err != nil || len(rows) != 1 || rows[0].Status == "removed" {
+		if err != nil || len(rows) != 1 || rows[0].Status == catalog.StatusRemoved && !stopPending(rows[0]) {
 			return err
 		}
 		prev := rows[0]
@@ -486,7 +505,7 @@ func (s *State) BrokerDisabled(ctx context.Context, wsp core.WorkspaceID, brk co
 				return err
 			}
 		}
-		if err := q.ConnectionStopConfirmed(ctx, d.Stop, string(wsp), con, string(brk)); err != nil || !d.Entry || s.audit == nil {
+		if _, err := q.ConnectionStopConfirmed(ctx, d.Stop, string(wsp), con, string(brk)); err != nil || !d.Entry || s.audit == nil {
 			return err
 		}
 		rows, err := q.ConnectionGet(ctx, string(wsp), con)
@@ -499,7 +518,7 @@ func (s *State) BrokerDisabled(ctx context.Context, wsp core.WorkspaceID, brk co
 }
 
 // digest stores the digest o of the record brk holds, and adds to todo what follows: a record to ask for, or a disabling
-// the broker doesn't have. A connection the gateway doesn't have, or has removed, needs neither.
+// the broker doesn't have. A connection the gateway doesn't have, or has removed and its broker disabled, needs neither.
 func (s *State) digest(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, o *brokerv1.ObjectDigest,
 	at core.RecordPlace, now time.Time, todo *core.RecordFollowUp) error {
 	con, d := o.GetId(), o.GetSha256()
@@ -519,7 +538,7 @@ func (s *State) digest(ctx context.Context, q *store.Queries, wsp core.Workspace
 	known := bytes.Equal(have[:], d)
 	rec, off := disabling(c, c.Record)
 	switch {
-	case c.Status == "removed":
+	case c.Status == catalog.StatusRemoved && !stopPending(c):
 	case known && off != nil:
 		todo.Disable = append(todo.Disable, con)
 	case !known && off != nil && sha256.Sum256(off) == [sha256.Size]byte(d):

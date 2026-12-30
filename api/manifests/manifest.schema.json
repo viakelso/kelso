@@ -1676,16 +1676,25 @@
             }
           },
           "keep": {
-            "description": "slack 1.23.0: the gateway keeps what a successful call made alive (pkg/manifest keep.go): from the time in output field at on, it runs the renew op on the item with the input its output fields input make, until a renewal succeeds. The renew op keeps what it makes through itself and ends what it renewed (unkeep).",
+            "description": "slack 1.23.0: the gateway keeps what a successful call made alive (pkg/manifest keep.go): from the time in output field at on, it runs the renew op on the item with the input its output fields input make, until a renewal succeeds. The renew op keeps what it makes through itself and ends what it renewed (unkeep). The end op, given the same input, ends the item when the gateway can keep it no longer; the input field acts says when the service would act by itself.",
             "type": "object",
             "additionalProperties": false,
             "required": [
               "renew",
               "id",
               "input",
-              "at"
+              "at",
+              "end",
+              "acts"
             ],
             "properties": {
+              "end": {
+                "type": "string"
+              },
+              "acts": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
               "renew": {
                 "type": "string"
               },

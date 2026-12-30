@@ -65,7 +65,7 @@ func (c *Catalog) Fit(ctx context.Context, p core.Principal, conn Connection, op
 		return FitNone, 0
 	}
 	op, ok := entry.op(opID, version)
-	if !ok || !tokens.OpAllowed(p.Constraints, op.def.Op.ID, op.def.Op.Version) || keeperOnly(op.def) && !core.IsRenewal(ctx) {
+	if !ok || !tokens.OpAllowed(p.Constraints, op.def.Op.ID, op.def.Op.Version) || !keeperMay(ctx, op.def) {
 		return FitNone, 0
 	}
 	v := op.def.Op.Version

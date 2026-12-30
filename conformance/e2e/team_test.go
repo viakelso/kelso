@@ -199,7 +199,7 @@ func TestTeamFlow(t *testing.T) {
 	if r := mag.getWith(old, "/v1/me"); r.status != http.StatusOK {
 		t.Fatalf("the member's agent before leaving: %d %s, want 200", r.status, r.body)
 	}
-	owner.must(http.StatusNoContent, request{method: "DELETE", route: "/v1/admin/users/{user}", stepUp: true,
+	owner.must(http.StatusOK, request{method: "DELETE", route: "/v1/admin/users/{user}", stepUp: true,
 		params: map[string]string{"user": memberID}})
 	if r := member.call(request{method: "GET", route: "/v1/me"}); r.status != http.StatusUnauthorized {
 		t.Errorf("the member's web session after leaving: %d %s, want 401", r.status, r.body)

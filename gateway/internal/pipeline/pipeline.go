@@ -264,6 +264,7 @@ type run struct {
 	shape, wrap func(json.RawMessage) (json.RawMessage, error)
 	renewal     *Renewal // a renewal the keeper runs (keep.go)
 	released    string   // the reason a renewal released its item (keep.go recordKeeps)
+	ending      bool     // renewal is ended instead of renewed (keep.go End)
 }
 
 func (r *run) enter(s Step) {
@@ -882,6 +883,9 @@ func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
 	}
 	if rn := r.renewal; rn != nil { // a renewal the keeper ran (keep.go): whose item it keeps
 		f["renewal"] = map[string]any{"creator_chain": rn.Chain}
+		if r.ending {
+			f["renewal"] = map[string]any{"creator_chain": rn.Chain, "ended": true}
+		}
 	}
 	if fd := r.desc.File; fd != nil && fd.Direction == core.FileUpload && fd.Stage != nil {
 		// UP (25 Audit): the staged file by stage, hash and size; the name is on its file.staged entry. An upload

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -677,7 +678,7 @@ func TestKeepFailing(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := e.rec.all()
-	if len(got) != 1 || got[0].Kind != notify.KindKeepFailing || got[0].Keep == nil || *got[0].Keep != n ||
+	if len(got) != 1 || got[0].Kind != notify.KindKeepFailing || got[0].Keep == nil || !reflect.DeepEqual(*got[0].Keep, n) ||
 		got[0].Dest.Telegram == nil {
 		t.Fatalf("notifications %+v", got)
 	}
@@ -702,6 +703,28 @@ func TestKeepFailing(t *testing.T) {
 	if len(got) != 2 || got[1].Kind != notify.KindKeepReleased || !strings.Contains(got[1].Text(), "Q0KELSO0002") ||
 		!strings.Contains(got[1].Text(), "no longer keeps") {
 		t.Fatalf("released %+v", got)
+	}
+	// Left at the service when a connection ended: each named with the time it posts, and a long list cut with its count.
+	at := time.Date(2027, 1, 2, 15, 4, 5, 0, time.UTC)
+	left := core.KeepNotice{Connection: "con_slackwork", Left: []core.KeptLeft{
+		{Connection: "con_slackwork", Item: "Q0KELSO0003", Channel: "C0KELSO0001", ActsAt: at, Code: "credential_refused"}, {Code: core.KeptUnsure}}}
+	for range 10 {
+		left.Left = append(left.Left, core.KeptLeft{Item: "Q0KELSOMORE", ActsAt: at, Code: "timeout"})
+	}
+	if err := e.svc.Keep(e.ctx, e.wsp, e.owner, left); err != nil {
+		t.Fatal(err)
+	}
+	got = e.rec.all()
+	if len(got) != 3 || got[2].Kind != notify.KindKeepLeft {
+		t.Fatalf("left %+v", got)
+	}
+	text = got[2].Text()
+	for _, want := range []string{"con_slackwork", "could not delete 12 of its drafts", "delete it there",
+		"• Q0KELSO0003 in C0KELSO0001, posts at 2027-01-02T15:04:05Z (credential_refused)",
+		"• a draft whose id kelso never learned, posts at a time kelso doesn't know (unsure)", "• and 2 more"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text %q lacks %q", text, want)
+		}
 	}
 	e.rec.fail = &notify.Error{Code: notify.CodeNotFound}
 	if err := e.svc.Keep(e.ctx, e.wsp, e.owner, n); err == nil {

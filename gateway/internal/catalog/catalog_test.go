@@ -607,6 +607,31 @@ func TestRenewOpKeeperOnly(t *testing.T) {
 	if _, _, err := c.Resolve(ctx, p, "slack", "slack.draft.create", 0); err != nil {
 		t.Fatalf("resolving slack.draft.create: %v", err)
 	}
+	// The end op (keep.end: slack.draft.discard) resolves only while the gateway ends what it kept (core.WithEnding, set
+	// only by pipeline.End): not for a call, nor for a renewal. Then the connection has ended: it is disabled or removed,
+	// and its owner may have left. No other op resolves there.
+	for name, x := range map[string]context.Context{"a call": ctx, "a renewal": core.WithRenewal(ctx)} {
+		if _, _, err := c.Resolve(x, p, "slack", "slack.draft.discard", 0); kelso.CodeOf(err) != problem.NotFound {
+			t.Fatalf("resolving the end op for %s: %v", name, err)
+		}
+	}
+	keeper := core.Principal{Workspace: "wsp_x", ID: "svc_keeper", Chain: core.Chain{IDs: []core.PrincipalID{"usr_gone", "svc_keeper"}}}
+	for _, status := range []string{catalog.StatusDisabled, catalog.StatusRemoved} {
+		con := con
+		con.Status, con.Ref.Scope, con.Ref.Owner = status, "personal", "usr_gone"
+		c := catalog.New(r, conns{con}, nil)
+		if _, op, err := c.Resolve(core.WithEnding(ctx), keeper, "con_s", "slack.draft.discard", 0); err != nil || op == nil {
+			t.Fatalf("resolving the end op on a connection that is %s: %v", status, err)
+		}
+		for _, op := range []string{"slack.draft.create", "slack.message.post", "slack.draft.delete"} {
+			if _, _, err := c.Resolve(core.WithEnding(ctx), keeper, "con_s", op, 0); err == nil {
+				t.Fatalf("%s resolves on a connection that is %s", op, status)
+			}
+		}
+		if _, _, err := c.Resolve(ctx, keeper, "con_s", "slack.draft.discard", 0); err == nil {
+			t.Fatalf("the end op resolves for a call on a connection that is %s", status)
+		}
+	}
 }
 
 // TestRawOff: with raw requests off for a connector, no raw REST or GraphQL request resolves on any of its

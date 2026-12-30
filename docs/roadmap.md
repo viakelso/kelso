@@ -7,6 +7,8 @@ dropped. What each release contains is in the [changelog](../CHANGELOG.md).
 
 - Witnesses: independent parties that cosign the audit log's checkpoints
   ([12](design/12-audit-log.md)).
+- `kelso audit reconcile` remembers for each broker where the next comparison must start (`next_since`), so that the
+  person who runs it doesn't have to ([12](design/12-audit-log.md)).
 - An external security audit of the broker, the formats, the token service and workspace isolation, with its report
   published.
 - API `v1` marked stable, with its stability levels enforced in CI.

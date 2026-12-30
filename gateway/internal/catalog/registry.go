@@ -140,6 +140,7 @@ func opDef(m manifest.Manifest, mop manifest.Op, d kit.Definition) (core.OpDef, 
 		k.Input = slices.Clone(k.Input)
 		def.Keep = &k
 	}
+	def.Ends = m.Ends(mop.ID)
 	if k, ok := m.RenewKeep(mop.Unkeep); ok {
 		def.Unkeep, def.UnkeepField = mop.Unkeep, k.ID
 		for _, f := range mop.Bind {

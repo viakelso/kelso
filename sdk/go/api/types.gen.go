@@ -5909,7 +5909,13 @@ type Connection struct {
 
 	// Credentials What fills each of the connection's credential slots, as its broker last reported (metadata only, never a secret): a slot not listed is empty. Absent while the broker isn't connected or reports none.
 	Credentials *[]CredentialSlotState `json:"credentials,omitempty"`
-	Env         *string                `json:"env,omitempty"`
+
+	// DisabledAtBroker Whether the broker has the connection disabled too, so that nothing can use its credential there. Only when status is disabled or removed. While false, the gateway refuses every call and goes on telling the broker: once it is connected, and for a removed connection once the drafts made with it are deleted.
+	DisabledAtBroker *bool `json:"disabled_at_broker,omitempty"`
+
+	// Drafts The drafts kelso made with the connection that the service holds and would post by itself (09 Items kelso keeps alive). On GET /v1/connections/{connection}, and in the answers to disabling and removing it; absent when there are none.
+	Drafts *ConnectionDrafts `json:"drafts,omitempty"`
+	Env    *string           `json:"env,omitempty"`
 
 	// Fence Where the broker sends the connection's credentials, as URLs, from the record the broker reported. Absent until the broker reported it.
 	Fence *[]string `json:"fence,omitempty"`
@@ -6077,6 +6083,21 @@ type ConnectionCreate struct {
 
 // ConnectionCreateScope defines model for ConnectionCreate.Scope.
 type ConnectionCreateScope string
+
+// ConnectionDrafts Drafts at a service without drafts of its own (Slack): messages scheduled far ahead, which kelso moves on before they post. Once nothing moves them on, each posts itself at its time.
+type ConnectionDrafts struct {
+	// Deleted How many this request deleted at the service. Only when it was to delete them.
+	Deleted *int `json:"deleted,omitempty"`
+
+	// FirstPostsAt When the first of them posts if nothing moves it on.
+	FirstPostsAt *Time `json:"first_posts_at,omitempty"`
+
+	// Left The first to post of those this request didn't delete. Only when it was to delete them.
+	Left *[]DraftLeft `json:"left,omitempty"`
+
+	// Waiting How many the service still holds, those in left included.
+	Waiting int `json:"waiting"`
+}
 
 // ConnectionHealthBroker defines model for ConnectionHealthBroker.
 type ConnectionHealthBroker struct {
@@ -6615,6 +6636,25 @@ type Discovery struct {
 	// TlsBinding See WellKnown.
 	TlsBinding *Bytes `json:"tls_binding,omitempty"`
 	Version    string `json:"version"`
+}
+
+// DraftLeft defines model for DraftLeft.
+type DraftLeft struct {
+	// Channel The conversation it is in.
+	Channel *string `json:"channel,omitempty"`
+
+	// Code Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. broker_revoked: its broker never comes back. timeout, credential_refused, a problem code or a broker's refusal code otherwise.
+	Code       string `json:"code"`
+	Connection string `json:"connection"`
+
+	// Id The draft's id at the service; absent when the service's answer to saving it was lost.
+	Id *string `json:"id,omitempty"`
+
+	// PostsAt When it posts by itself.
+	PostsAt *Time `json:"posts_at,omitempty"`
+
+	// Retrying Whether the gateway goes on trying to delete it: while its broker is away until two days before the draft posts, and for some minutes once the broker is there. If that fails, or when false, a person deletes it at the service.
+	Retrying bool `json:"retrying"`
 }
 
 // ErrorCode Stable error code; the registry is api/problem.
@@ -7554,6 +7594,12 @@ type Me struct {
 
 // MeKind defines model for Me.Kind.
 type MeKind string
+
+// MembershipEnded defines model for MembershipEnded.
+type MembershipEnded struct {
+	// Drafts The drafts of the member's personal connections; absent when there were none.
+	Drafts *ConnectionDrafts `json:"drafts,omitempty"`
+}
 
 // NotificationDestination defines model for NotificationDestination.
 type NotificationDestination struct {

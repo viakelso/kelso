@@ -178,14 +178,14 @@ func (s *Server) RemoveUser(ctx context.Context, req gen.RemoveUserRequestObject
 	if ctx, err = s.steppedUp(ctx, p, req.Params.KelsoStepUp); err != nil {
 		return nil, err
 	}
-	_, err = t.RemoveUser(ctx, p, core.UserID(req.User))
+	left, err := t.RemoveUser(ctx, p, core.UserID(req.User))
 	if a, ok := heldApproval(err); ok { // the two-person rule
 		return gen.RemoveUser202JSONResponse(genApproval(a, nil)), nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return gen.RemoveUser204Response{}, nil
+	return gen.RemoveUser200JSONResponse{Drafts: DraftsView(left.Drafts)}, nil
 }
 
 // GrantUserRole gives a user a role. Step-up. Owner takes two requests, each with its own step-up: the owner's
@@ -458,10 +458,11 @@ func (s *Server) LeaveWorkspace(ctx context.Context, req gen.LeaveWorkspaceReque
 	if ctx, err = s.steppedUp(ctx, p, req.Params.KelsoStepUp); err != nil {
 		return nil, err
 	}
-	if _, err := t.LeaveSelf(ctx, p); err != nil {
+	left, err := t.LeaveSelf(ctx, p)
+	if err != nil {
 		return nil, err
 	}
-	return gen.LeaveWorkspace204Response{}, nil
+	return gen.LeaveWorkspace200JSONResponse{Drafts: DraftsView(left.Drafts)}, nil
 }
 
 // namesWorkspace reports whether name is wsp's id or slug.

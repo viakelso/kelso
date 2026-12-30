@@ -32,6 +32,8 @@ import (
 // that stopped or an audit entry that failed is reconciled by finding exactly that message (conversation, post
 // time, text digest), and a renewal adopts the copy an earlier one asked for rather than making another.
 //
+// A draft kelso can renew no longer is deleted (slack.draft.discard, manifest keep.end): left, it would post itself.
+//
 // Which scheduled messages are drafts: those whose post time is at least draft_days days, less draftSkew and
 // MaxJitter, after
 // Slack created them. draftSkew allows for the difference between kelso's clock (which sets post_at) and Slack's
@@ -630,6 +632,73 @@ func renewDraft(ctx kit.Ctx, in DraftRenewIn) (Draft, error) {
 		}
 	}
 	return draftOf(*copy, in.Thread, renew), nil
+}
+
+// --- slack.draft.discard ---
+
+// Discarded names what slack.draft.discard ended.
+type Discarded struct {
+	ID      string `json:"id,omitempty"`
+	Channel string `json:"channel"`
+	// Released is set when the draft was left alone: the person rescheduled it in Slack to post sooner than kelso's
+	// record, so it is a message of theirs that posts then.
+	Released string `json:"released,omitempty"`
+}
+
+// DraftDiscard deletes a draft kelso can renew no longer, before it would post by itself (manifest keep.end): the
+// draft, and the copy a renewal may have made (pending_at), found as slack.draft.renew finds them. Only the gateway runs
+// it, on its record of the draft, so the age rule doesn't apply. One the person rescheduled to post sooner stays.
+var DraftDiscard = kit.Op[DraftRenewIn, Discarded]{
+	ID: "slack.draft.discard", Version: 1, Title: "Discard a draft",
+	Summary: "Delete Slack draft {id} in channel {channel}, which kelso can no longer renew",
+	Targets: channelTargets,
+	Preview: func(ctx kit.Ctx, in DraftRenewIn) (kit.Preview, error) {
+		return kit.Preview{Text: "Delete kept draft " + in.ID + " in " + where(in.Channel) +
+			", which kelso can no longer renew", RiskNotes: []string{"Nothing reaches anyone; the draft's text is gone."}}, nil
+	},
+	Run: discardDraft,
+}
+
+func discardDraft(ctx kit.Ctx, in DraftRenewIn) (Discarded, error) {
+	recorded, err := unixOf("posts_at", in.PostsAt)
+	if err != nil {
+		return Discarded{}, err
+	}
+	var pendingAt int64
+	if in.PendingAt != "" {
+		if pendingAt, err = unixOf("pending_at", in.PendingAt); err != nil {
+			return Discarded{}, err
+		}
+	}
+	items, err := scheduled(ctx, in.Channel)
+	if err != nil {
+		return Discarded{}, err
+	}
+	old, pending := renewState(items, in, pendingAt)
+	if old == nil && pending == nil {
+		return Discarded{}, errNoDraft
+	}
+	out := Discarded{ID: in.ID, Channel: in.Channel}
+	if pending != nil {
+		if err := deleteScheduled(ctx, in.Channel, pending.ID); err != nil && !gone(err) {
+			return Discarded{}, err
+		}
+		if out.ID == "" {
+			out.ID = pending.ID
+		}
+	}
+	if old == nil {
+		return out, nil
+	}
+	if old.postAt < recorded {
+		out.Released = "draft " + in.ID + " was rescheduled in Slack to post at " + rfc3339(old.postAt) +
+			", sooner than kelso's " + in.PostsAt + ": it posts then"
+		return out, nil
+	}
+	if err := deleteScheduled(ctx, in.Channel, old.ID); err != nil && !gone(err) {
+		return Discarded{}, err
+	}
+	return out, nil
 }
 
 // unixOf parses an RFC 3339 input field.

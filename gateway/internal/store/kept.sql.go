@@ -71,30 +71,31 @@ func (q *Queries) KeptDelete(ctx context.Context, arg KeptDeleteParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
-const keptDropRemoved = `-- name: KeptDropRemoved :execrows
-DELETE FROM kept_items k USING connections c
-WHERE k.workspace_id = $1 AND c.workspace_id = k.workspace_id AND c.id = k.connection_id
-  AND c.status = 'removed'
+const keptDone = `-- name: KeptDone :exec
+DELETE FROM kept_items
+WHERE workspace_id = $1 AND connection_id = $2 AND op = $3 AND item = $4 AND left_code IS NOT NULL
 `
 
-// Items of removed connections: nothing can renew them any more.
-func (q *Queries) KeptDropRemoved(ctx context.Context, workspaceID string) (int64, error) {
-	result, err := q.db.Exec(ctx, keptDropRemoved, workspaceID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// A given-up item that was told of; one that was recorded anew meanwhile stays.
+func (q *Queries) KeptDone(ctx context.Context, workspaceID string, connectionID string, op string, item string) error {
+	_, err := q.db.Exec(ctx, keptDone,
+		workspaceID,
+		connectionID,
+		op,
+		item,
+	)
+	return err
 }
 
 const keptDue = `-- name: KeptDue :many
-SELECT k.workspace_id, k.connection_id, k.op, k.item, k.input, k.renew_at, k.next_try, k.call_id, k.chain, k.family_id, k.attempts, k.last_error, k.notified_at, k.created_at FROM kept_items k
+SELECT k.workspace_id, k.connection_id, k.op, k.item, k.input, k.renew_at, k.next_try, k.call_id, k.chain, k.family_id, k.attempts, k.last_error, k.notified_at, k.created_at, k.acts_at, k.ending_since, k.left_code, k.told FROM kept_items k
 JOIN connections c ON c.workspace_id = k.workspace_id AND c.id = k.connection_id
-WHERE k.workspace_id = $1 AND k.next_try <= $2 AND c.status <> 'removed'
+WHERE k.workspace_id = $1 AND k.next_try <= $2 AND k.ending_since IS NULL AND c.end_stop IS NULL
 ORDER BY k.next_try, k.connection_id, k.item
 LIMIT $3
 `
 
-// The items due by now on connections not removed, the earliest first.
+// The items to renew by now, the earliest first: none of a connection that ends (ConnectionsEnding), marked or not.
 func (q *Queries) KeptDue(ctx context.Context, workspaceID string, now time.Time, lim int32) ([]KeptItem, error) {
 	rows, err := q.db.Query(ctx, keptDue, workspaceID, now, lim)
 	if err != nil {
@@ -119,10 +120,74 @@ func (q *Queries) KeptDue(ctx context.Context, workspaceID string, now time.Time
 			&i.LastError,
 			&i.NotifiedAt,
 			&i.CreatedAt,
+			&i.ActsAt,
+			&i.EndingSince,
+			&i.LeftCode,
+			&i.Told,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const keptEnd = `-- name: KeptEnd :exec
+UPDATE kept_items SET ending_since = $1::timestamptz, attempts = 0, last_error = NULL, notified_at = NULL,
+    next_try = CASE WHEN renew_at <= $1::timestamptz AND next_try > $1::timestamptz AND next_try <= $2::timestamptz
+                    THEN next_try ELSE $1::timestamptz END
+WHERE workspace_id = $3 AND connection_id = ANY($4::text[]) AND ending_since IS NULL
+`
+
+// From here on the items of these connections are to be ended, not renewed: due now, their failures as renewals
+// forgotten. One that may be in a renewal's hands (@lease ahead at most) waits until the claim is over, so that a renewal
+// doesn't make a copy the ending doesn't see. An item marked before stays as it is.
+func (q *Queries) KeptEnd(ctx context.Context, now time.Time, lease time.Time, workspaceID string, connectionIds []string) error {
+	_, err := q.db.Exec(ctx, keptEnd,
+		now,
+		lease,
+		workspaceID,
+		connectionIds,
+	)
+	return err
+}
+
+const keptEndWaits = `-- name: KeptEndWaits :exec
+UPDATE kept_items SET ending_since = $1::timestamptz, attempts = 0
+WHERE workspace_id = $2 AND connection_id = $3 AND ending_since IS NOT NULL AND left_code IS NULL
+`
+
+// The broker that would end these items is away: the time to end them starts when it is back.
+func (q *Queries) KeptEndWaits(ctx context.Context, now time.Time, workspaceID string, connectionID string) error {
+	_, err := q.db.Exec(ctx, keptEndWaits, now, workspaceID, connectionID)
+	return err
+}
+
+const keptEnding = `-- name: KeptEnding :many
+SELECT DISTINCT k.connection_id FROM kept_items k
+JOIN connections c ON c.workspace_id = k.workspace_id AND c.id = k.connection_id
+WHERE k.workspace_id = $1 AND c.end_stop IS NOT NULL
+ORDER BY k.connection_id
+`
+
+// The connections that end (ConnectionsEnding) and still have items: to end, or given up and to be told of. An item a call
+// or a renewal recorded after its connection had ended counts too, though nothing marked it.
+func (q *Queries) KeptEnding(ctx context.Context, workspaceID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, keptEnding, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var connection_id string
+		if err := rows.Scan(&connection_id); err != nil {
+			return nil, err
+		}
+		items = append(items, connection_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -135,6 +200,7 @@ UPDATE kept_items
 SET attempts = attempts + 1, last_error = $1, next_try = $2,
     notified_at = COALESCE($3, notified_at)
 WHERE workspace_id = $4 AND connection_id = $5 AND op = $6 AND item = $7
+  AND (ending_since IS NOT NULL) = $8::boolean AND left_code IS NULL
 `
 
 type KeptFailedParams struct {
@@ -145,8 +211,11 @@ type KeptFailedParams struct {
 	ConnectionID string
 	Op           string
 	Item         string
+	Ending       bool
 }
 
+// Only while the item is still what the caller had in hand, one to renew or one to end: a renewal that fails after the
+// item was marked must not put its ending off.
 func (q *Queries) KeptFailed(ctx context.Context, arg KeptFailedParams) error {
 	_, err := q.db.Exec(ctx, keptFailed,
 		arg.LastError,
@@ -156,14 +225,113 @@ func (q *Queries) KeptFailed(ctx context.Context, arg KeptFailedParams) error {
 		arg.ConnectionID,
 		arg.Op,
 		arg.Item,
+		arg.Ending,
 	)
 	return err
+}
+
+const keptHoldsStop = `-- name: KeptHoldsStop :one
+SELECT EXISTS (SELECT 1 FROM connections c
+               JOIN kept_items k ON k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL
+               WHERE c.workspace_id = $1 AND c.id = $2
+                 AND c.end_stop = c.stops AND c.stops_confirmed = c.stops - 1)
+`
+
+// Whether the broker isn't to be told yet that the gateway stopped a connection: items are still to be ended with its
+// credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
+func (q *Queries) KeptHoldsStop(ctx context.Context, workspaceID string, connectionID string) (bool, error) {
+	row := q.db.QueryRow(ctx, keptHoldsStop, workspaceID, connectionID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const keptLeave = `-- name: KeptLeave :execrows
+UPDATE kept_items SET left_code = $1::text, acts_at = $2, attempts = 0, last_error = NULL, next_try = $3
+WHERE workspace_id = $4 AND connection_id = $5 AND op = $6 AND item = $7
+  AND next_try = $8 AND left_code IS NULL
+`
+
+type KeptLeaveParams struct {
+	Code         string
+	ActsAt       *time.Time
+	Until        time.Time
+	WorkspaceID  string
+	ConnectionID string
+	Op           string
+	Item         string
+	Was          time.Time
+}
+
+// Gives an item up: it is no longer to be ended, only to be told of (@until: by this run until then). Only if no one
+// moved it since it was read (as KeptClaim), so one of several gateways records it. acts_at: NULL when it isn't known.
+func (q *Queries) KeptLeave(ctx context.Context, arg KeptLeaveParams) (int64, error) {
+	result, err := q.db.Exec(ctx, keptLeave,
+		arg.Code,
+		arg.ActsAt,
+		arg.Until,
+		arg.WorkspaceID,
+		arg.ConnectionID,
+		arg.Op,
+		arg.Item,
+		arg.Was,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const keptOf = `-- name: KeptOf :many
+SELECT workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, family_id, attempts, last_error, notified_at, created_at, acts_at, ending_since, left_code, told FROM kept_items
+WHERE workspace_id = $1 AND connection_id = ANY($2::text[])
+ORDER BY acts_at NULLS FIRST, connection_id, item
+`
+
+// Every item of these connections, the first to act by itself first.
+func (q *Queries) KeptOf(ctx context.Context, workspaceID string, connectionIds []string) ([]KeptItem, error) {
+	rows, err := q.db.Query(ctx, keptOf, workspaceID, connectionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []KeptItem{}
+	for rows.Next() {
+		var i KeptItem
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ConnectionID,
+			&i.Op,
+			&i.Item,
+			&i.Input,
+			&i.RenewAt,
+			&i.NextTry,
+			&i.CallID,
+			&i.Chain,
+			&i.FamilyID,
+			&i.Attempts,
+			&i.LastError,
+			&i.NotifiedAt,
+			&i.CreatedAt,
+			&i.ActsAt,
+			&i.EndingSince,
+			&i.LeftCode,
+			&i.Told,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const keptPend = `-- name: KeptPend :execrows
 UPDATE kept_items SET input = input || $1::jsonb
 WHERE workspace_id = $2 AND connection_id = $3 AND op = $4 AND item = $5
-  AND input = $6::jsonb
+  AND input = $6::jsonb AND ending_since IS NULL
 `
 
 type KeptPendParams struct {
@@ -177,7 +345,8 @@ type KeptPendParams struct {
 
 // Fields a renewal pends on the item it renews before it asks the service (kit.Tentative): merged into its input,
 // so the next renewal finds what this one made if its answer is lost; only while the input is still the one the
-// renewal read (another renewal that pended meanwhile wins).
+// renewal read (another renewal that pended meanwhile wins), and never on one that is to be ended: the renewal would make
+// a copy at the service.
 func (q *Queries) KeptPend(ctx context.Context, arg KeptPendParams) (int64, error) {
 	result, err := q.db.Exec(ctx, keptPend,
 		arg.Fields,
@@ -195,13 +364,14 @@ func (q *Queries) KeptPend(ctx context.Context, arg KeptPendParams) (int64, erro
 
 const keptPut = `-- name: KeptPut :exec
 
-INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, family_id,
-                        created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8::text[],
-        $9, $10)
+INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, acts_at, call_id, chain,
+                        family_id, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8,
+        $9::text[], $10, $11)
 ON CONFLICT (workspace_id, connection_id, op, item) DO UPDATE
-SET input = EXCLUDED.input, renew_at = EXCLUDED.renew_at, next_try = EXCLUDED.next_try, call_id = EXCLUDED.call_id,
-    attempts = 0, last_error = NULL, notified_at = NULL
+SET input = EXCLUDED.input, renew_at = EXCLUDED.renew_at, next_try = EXCLUDED.next_try, acts_at = EXCLUDED.acts_at,
+    call_id = EXCLUDED.call_id,
+    attempts = 0, last_error = NULL, notified_at = NULL, ending_since = NULL, left_code = NULL, told = '{}'
 `
 
 type KeptPutParams struct {
@@ -211,6 +381,7 @@ type KeptPutParams struct {
 	Item         string
 	Input        json.RawMessage
 	RenewAt      time.Time
+	ActsAt       *time.Time
 	CallID       string
 	Chain        []string
 	FamilyID     *string
@@ -228,6 +399,7 @@ func (q *Queries) KeptPut(ctx context.Context, arg KeptPutParams) error {
 		arg.Item,
 		arg.Input,
 		arg.RenewAt,
+		arg.ActsAt,
 		arg.CallID,
 		arg.Chain,
 		arg.FamilyID,
@@ -237,23 +409,30 @@ func (q *Queries) KeptPut(ctx context.Context, arg KeptPutParams) error {
 }
 
 const keptRecipients = `-- name: KeptRecipients :many
-SELECT u.id FROM users u
-WHERE u.workspace_id = $1 AND u.status = 'active'
-  AND u.id = (SELECT c.owner_user_id FROM connections c WHERE c.workspace_id = $1 AND c.id = $2)
+WITH root AS (
+  SELECT u.id FROM users u WHERE u.workspace_id = $1 AND u.id = $2::text AND u.status = 'active'
+), owner AS (
+  SELECT u.id FROM connections c JOIN users u ON u.workspace_id = c.workspace_id AND u.id = c.owner_user_id
+  WHERE c.workspace_id = $1 AND c.id = $3 AND u.status = 'active'
+    AND NOT EXISTS (SELECT 1 FROM root)
+)
+SELECT id FROM root
+UNION
+SELECT id FROM owner
 UNION
 SELECT u.id FROM role_bindings b
 JOIN roles r ON r.workspace_id = b.workspace_id AND r.id = b.role_id
 JOIN users u ON u.workspace_id = b.workspace_id AND u.id = b.user_id
-WHERE b.workspace_id = $1 AND r.name = 'owner' AND b.scope = 'workspace' AND u.status = 'active'
-  AND NOT EXISTS (SELECT 1 FROM connections c WHERE c.workspace_id = $1 AND c.id = $2
-                  AND c.owner_user_id IS NOT NULL)
+WHERE b.workspace_id = $1 AND r.name IN ('owner', 'admin') AND b.scope = 'workspace' AND u.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM root) AND NOT EXISTS (SELECT 1 FROM owner)
 ORDER BY 1
 `
 
-// Who hears about a kept item whose chain root is no user (keeper notify): the connection's owner when it is
-// personal and active, else the workspace's active owners.
-func (q *Queries) KeptRecipients(ctx context.Context, workspaceID string, connectionID string) ([]string, error) {
-	rows, err := q.db.Query(ctx, keptRecipients, workspaceID, connectionID)
+// Who hears about a kept item: its chain's root (@root) when that is an active user, else the connection's owner when it
+// is personal and its owner is active, else the workspace's active owners and admins. Somebody who has left can do
+// nothing about it, so they are never the answer.
+func (q *Queries) KeptRecipients(ctx context.Context, workspaceID string, root string, connectionID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, keptRecipients, workspaceID, root, connectionID)
 	if err != nil {
 		return nil, err
 	}
@@ -270,4 +449,49 @@ func (q *Queries) KeptRecipients(ctx context.Context, workspaceID string, connec
 		return nil, err
 	}
 	return items, nil
+}
+
+const keptTold = `-- name: KeptTold :exec
+UPDATE kept_items SET told = $1::text[], attempts = attempts + 1, next_try = $2
+WHERE workspace_id = $3 AND connection_id = $4 AND op = $5 AND item = $6 AND left_code IS NOT NULL
+`
+
+type KeptToldParams struct {
+	Told         []string
+	NextTry      time.Time
+	WorkspaceID  string
+	ConnectionID string
+	Op           string
+	Item         string
+}
+
+// Some of the people who are to hear of a given-up item could not be told: again at next_try, without those in told.
+func (q *Queries) KeptTold(ctx context.Context, arg KeptToldParams) error {
+	_, err := q.db.Exec(ctx, keptTold,
+		arg.Told,
+		arg.NextTry,
+		arg.WorkspaceID,
+		arg.ConnectionID,
+		arg.Op,
+		arg.Item,
+	)
+	return err
+}
+
+const keptWaiting = `-- name: KeptWaiting :one
+SELECT count(*)::bigint AS items, coalesce(min(acts_at), 'epoch'::timestamptz)::timestamptz AS first_acts
+FROM kept_items WHERE workspace_id = $1 AND connection_id = $2
+`
+
+type KeptWaitingRow struct {
+	Items     int64
+	FirstActs time.Time
+}
+
+// How many items of a connection the service holds, and when the first of them acts by itself.
+func (q *Queries) KeptWaiting(ctx context.Context, workspaceID string, connectionID string) (KeptWaitingRow, error) {
+	row := q.db.QueryRow(ctx, keptWaiting, workspaceID, connectionID)
+	var i KeptWaitingRow
+	err := row.Scan(&i.Items, &i.FirstActs)
+	return i, err
 }

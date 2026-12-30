@@ -539,8 +539,8 @@ export class Api {
   /** updateUser renames, disables or enables a member (step-up). */
   updateUser = (user: string, change: Schemas["TeamUserPatch"], stepUp: StepUpSigner) =>
     this.data<Schemas["TeamUser"] | Schemas["Approval"]>("updateUser", { params: { user }, body: j(change), stepUp });
-  /** removeUser runs the leave procedure for a member (step-up); undefined once removed. */
-  removeUser = (user: string, stepUp: StepUpSigner) => this.data<Schemas["Approval"] | undefined>("removeUser", { params: { user }, stepUp });
+  /** removeUser runs the leave procedure for a member (step-up): the held approval, or what became of the drafts of their personal connections. */
+  removeUser = (user: string, stepUp: StepUpSigner) => this.data<Schemas["Approval"] | Schemas["MembershipEnded"]>("removeUser", { params: { user }, stepUp });
   /** grantUserRole gives a role (step-up); owner given to an admin is an offer, which they take with their own request. */
   grantUserRole = (user: string, role: string, stepUp: StepUpSigner) => this.data<Schemas["Approval"] | undefined>("grantUserRole", { params: { user, role }, stepUp });
   revokeUserRole = (user: string, role: string, stepUp: StepUpSigner) => this.data<Schemas["Approval"] | undefined>("revokeUserRole", { params: { user, role }, stepUp });
@@ -565,7 +565,7 @@ export class Api {
   putPersonalPolicy = (connection: string, p: Schemas["PersonalPolicy"], ifMatch: string | undefined, stepUp?: StepUpSigner) =>
     this.op<Schemas["PersonalPolicy"]>("putPersonalPolicy", { params: { connection }, body: j(p), ...(ifMatch ? { ifMatch } : {}), ...(stepUp ? { stepUp } : {}) });
   /** leaveWorkspace runs the leave procedure for the caller's own membership (step-up). */
-  leaveWorkspace = (workspace: string, stepUp: StepUpSigner) => this.data<undefined>("leaveWorkspace", { params: { workspace }, stepUp });
+  leaveWorkspace = (workspace: string, stepUp: StepUpSigner) => this.data<Schemas["MembershipEnded"]>("leaveWorkspace", { params: { workspace }, stepUp });
   getTeamSettings = () => this.data<Schemas["TeamSettings"]>("getTeamSettings");
   /** putTeamSettings changes one team setting: the two-person rule or the invite lifetime. A widening (rule off, a longer lifetime) needs step-up, and while the rule holds answers the held approval. */
   putTeamSettings = (s: Schemas["TeamSettings"], stepUp?: StepUpSigner) => this.data<Schemas["TeamSettings"] | Schemas["Approval"]>("putTeamSettings", { body: j(s), ...(stepUp ? { stepUp } : {}) });

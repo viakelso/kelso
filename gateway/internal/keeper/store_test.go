@@ -3,6 +3,8 @@ package keeper_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -119,18 +121,22 @@ func TestStore(t *testing.T) {
 		}
 		return s.Unkeep(ctx, q, w, core.ConnectionID(cons[1]), "slack.draft.renew", "Q1", json.RawMessage(`{"channel":"C1"}`))
 	})
-	// The first connection is removed: its item is never due, and is dropped.
+	// The first connection is removed: its item is never due, but is there to be ended.
+	if got, err := s.Ending(ctx, w); err != nil || len(got) != 0 {
+		t.Fatalf("connections to end: %v %v", got, err)
+	}
 	tx(func(q *store.Queries) error {
-		return q.ConnectionSetStatus(ctx, "removed", now, string(w), cons[0])
+		_, err := q.ConnectionEnd(ctx, now, string(w), cons[0])
+		return err
 	})
 	if due, _ = s.Due(ctx, w, now.Add(time.Hour), 10); len(due) != 0 {
 		t.Fatalf("due after unkeep and removal: %+v", due)
 	}
-	if n, err := s.DropRemoved(ctx, w); n != 1 || err != nil {
-		t.Fatalf("dropped %d %v", n, err)
+	if got, err := s.Ending(ctx, w); err != nil || !slices.Equal(got, []core.ConnectionID{core.ConnectionID(cons[0])}) {
+		t.Fatalf("connections to end: %v %v", got, err)
 	}
 	// Recipients: the shared connection's are the workspace's owners; a personal connection's, its owner.
-	if got, err := s.Recipients(ctx, w, core.ConnectionID(cons[1])); err != nil || len(got) != 1 || got[0] != core.UserID(res.OwnerID) {
+	if got, err := s.Recipients(ctx, w, core.ConnectionID(cons[1]), "app_tool"); err != nil || len(got) != 1 || got[0] != core.UserID(res.OwnerID) {
 		t.Fatalf("shared connection's recipients %v %v", got, err)
 	}
 	member, personal := ids.New(ids.PrefixUser), ids.New(ids.PrefixConnection)
@@ -144,8 +150,40 @@ func TestStore(t *testing.T) {
 			BrokerGroupID: &group, Config: json.RawMessage(`{}`), Status: "active", Health: "ok", Origin: "tunnel", Now: now})
 		return err
 	})
-	if got, err := s.Recipients(ctx, w, core.ConnectionID(personal)); err != nil || len(got) != 1 || got[0] != core.UserID(member) {
+	if got, err := s.Recipients(ctx, w, core.ConnectionID(personal), "app_tool"); err != nil || len(got) != 1 || got[0] != core.UserID(member) {
 		t.Fatalf("personal connection's recipients %v %v", got, err)
+	}
+	// The item's own user hears of it while they are active. Once they have left, the workspace's owners and admins do,
+	// for a shared connection and for the personal one they left behind; a member never does.
+	admin, bystander := ids.New(ids.PrefixUser), ids.New(ids.PrefixUser)
+	tx(func(q *store.Queries) error {
+		for u, role := range map[string]string{admin: "admin", bystander: "member"} {
+			if _, err := q.TeamInsertUser(ctx, store.TeamInsertUserParams{WorkspaceID: string(w), ID: u, Handle: "kept-" + role, DisplayName: role}); err != nil {
+				return err
+			}
+			roles, err := q.TeamRoleID(ctx, string(w), role)
+			if err != nil || len(roles) != 1 {
+				return fmt.Errorf("role %s: %v %w", role, roles, err)
+			}
+			if _, err := q.CreateRoleBinding(ctx, store.CreateRoleBindingParams{WorkspaceID: string(w), ID: ids.New(ids.PrefixRoleBinding), UserID: u,
+				RoleID: roles[0], Scope: "workspace"}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	managers := []core.UserID{core.UserID(res.OwnerID), core.UserID(admin)}
+	slices.Sort(managers)
+	for _, con := range []string{cons[1], personal} {
+		if got, err := s.Recipients(ctx, w, core.ConnectionID(con), core.PrincipalID(member)); err != nil || !slices.Equal(got, []core.UserID{core.UserID(member)}) {
+			t.Fatalf("an active member's item: %v %v", got, err)
+		}
+	}
+	tx(func(q *store.Queries) error { _, err := q.MemberLeave(ctx, now, string(w), member); return err })
+	for _, con := range []string{cons[1], personal} {
+		if got, err := s.Recipients(ctx, w, core.ConnectionID(con), core.PrincipalID(member)); err != nil || !slices.Equal(got, managers) {
+			t.Fatalf("the item of a member who left: %v %v, want %v", got, err, managers)
+		}
 	}
 
 	// A tentative record commits in its own transaction; a renewal pends fields on the item it renews (merged into
@@ -182,5 +220,61 @@ func TestStore(t *testing.T) {
 	}
 	if due, _ = s.Due(ctx, w, now.Add(2*time.Hour), 10); len(due) != 0 {
 		t.Fatalf("after drop: %+v", due)
+	}
+
+	// Ending: the items of the named connections are due at once, whenever they were to be renewed, with their failures
+	// forgotten, and no renewal is due any more; one a renewal may have claimed keeps its claim; marking twice changes
+	// nothing, and only a broker that is away starts the time anew.
+	acts := now.Add(100 * 24 * time.Hour)
+	put := func(con, item string, renewAt time.Time) {
+		tx(func(q *store.Queries) error {
+			return s.Keep(ctx, q, store.KeptPutParams{WorkspaceID: string(w), ConnectionID: con, Op: "slack.draft.renew", Item: item,
+				Input: json.RawMessage(`{"channel":"C1"}`), RenewAt: renewAt, ActsAt: &acts, CallID: "call_4", Chain: []string{member}, Now: now})
+		})
+	}
+	end := []core.ConnectionID{core.ConnectionID(personal)}
+	put(personal, "QCLAIMED", now)
+	due, _ = s.Due(ctx, w, now, 10)
+	if len(due) != 1 {
+		t.Fatalf("due %+v", due)
+	}
+	if ok, err := s.Claim(ctx, w, due[0], now.Add(5*time.Minute)); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	put(personal, "QLATER", now.Add(50*24*time.Hour))
+	put(cons[1], "QOTHER", now)
+	tx(func(q *store.Queries) error {
+		if row, err := q.KeptWaiting(ctx, string(w), personal); err != nil || row.Items != 2 || !row.FirstActs.Equal(acts) {
+			t.Errorf("waiting %+v %v", row, err)
+		}
+		return keeper.MarkEnding(ctx, q, w, []string{personal}, now)
+	})
+	if err := s.End(ctx, w, end, now.Add(time.Minute), now.Add(6*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	next := func() map[string]store.KeptItem {
+		rows, err := s.Of(ctx, w, end)
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("items of the connection: %+v %v", rows, err)
+		}
+		return map[string]store.KeptItem{rows[0].Item: rows[0], rows[1].Item: rows[1]}
+	}
+	got := next()
+	if !got["QCLAIMED"].NextTry.Equal(now.Add(5*time.Minute)) || !got["QLATER"].NextTry.Equal(now) || !got["QLATER"].EndingSince.Equal(now) {
+		t.Fatalf("marked: %+v", got)
+	}
+	if due, _ = s.Due(ctx, w, now.Add(60*24*time.Hour), 10); len(due) != 1 || due[0].Item != "QOTHER" {
+		t.Fatalf("to renew while the connection ends: %+v", due)
+	}
+	if err := s.EndWaits(ctx, w, end[0], now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got = next(); !got["QLATER"].EndingSince.Equal(now.Add(time.Hour)) {
+		t.Fatalf("after waiting for the broker: %+v", got)
+	}
+	want := []core.ConnectionID{core.ConnectionID(cons[0]), end[0]}
+	slices.Sort(want)
+	if cs, err := s.Ending(ctx, w); err != nil || !slices.Equal(cs, want) {
+		t.Fatalf("connections to end: %v %v, want %v", cs, err, want)
 	}
 }

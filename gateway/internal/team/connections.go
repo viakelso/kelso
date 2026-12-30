@@ -233,7 +233,8 @@ func (s *Service) disableAtBroker(ctx context.Context, wsp core.WorkspaceID, c s
 		if _, err := routing.Applied(ctx, q, wsp, brk, c.ID, rec, obj, out.Place(), s.now()); err != nil {
 			return err
 		}
-		return q.ConnectionStopConfirmed(ctx, c.Stops, string(wsp), c.ID, *c.BrokerID)
+		_, err := q.ConnectionStopConfirmed(ctx, c.Stops, string(wsp), c.ID, *c.BrokerID)
+		return err
 	}); err != nil {
 		s.cfg.Log.Warn("disable at the broker: record", "connection", c.ID, "err", err.Error())
 	}

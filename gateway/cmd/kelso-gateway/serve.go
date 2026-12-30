@@ -534,7 +534,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log,
 		Intake: intake, Sources: g.sources, OAuthCallback: cfg.Origin + httpapi.OAuthCallbackPath,
 		MaxResponse: f.maxResponseMiB << 20, MaxRequest: f.limits.brokerRequestMiB << 20, MaxHeaders: f.limits.headerKiB << 10,
-		SendTimeout: f.tunnelSendTimeout, Presence: func(wsp core.WorkspaceID) { g.jobs.Wake(statesJob, wsp) }})
+		SendTimeout: f.tunnelSendTimeout, Presence: func(wsp core.WorkspaceID) {
+			g.jobs.Wake(statesJob, wsp)
+			g.jobs.Wake(keptJob, wsp) // what waited for the broker to end it
+		}})
 	if err != nil {
 		return err
 	}
@@ -747,7 +750,38 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	screenReads = pl
 	if g.keeper, err = keeper.New(keeper.Config{Items: keeper.Store{Tx: st.WithWorkspace}, Renewer: pl,
-		Lineage: g.tokens, Notifier: g.notify, Clock: clock, Log: log, MayUse: mayUse}); err != nil {
+		Lineage: g.tokens, Notifier: g.notify, Clock: clock, Log: log, MayUse: mayUse,
+		Reachable: func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) keeper.Reach {
+			if _, err := hub.Pick(ctx, wsp, con); err == nil {
+				return keeper.Here
+			}
+			reach := keeper.Away
+			if err := st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+				rows, err := q.ConnectionGet(ctx, string(wsp), string(con))
+				if err != nil || len(rows) != 1 {
+					return err
+				}
+				if rows[0].BrokerID == nil {
+					reach = keeper.Gone // no broker has the credential, and none will get it
+					return nil
+				}
+				brokers, err := q.BrokerGet(ctx, string(wsp), *rows[0].BrokerID)
+				if err == nil && len(brokers) == 1 {
+					reach = keeper.ReachOf(brokers[0], clock.Now())
+				}
+				return err
+			}); err != nil {
+				log.Warn("keeper: reading a connection's broker", "connection", string(con), "err", err.Error())
+				return keeper.Elsewhere // nothing is decided on an answer the database didn't give
+			}
+			return reach
+		},
+		Audit: alog.Append,
+		// g.admin is set below, before the first sweep.
+		TellBroker: func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool {
+			return g.admin.TellBroker(ctx, wsp, con)
+		},
+		Connected: hub.Connected}); err != nil {
 		return err
 	}
 	fetcher, err := wireFileFetch(g, st, cat, rt, tg, engine, pl, alog, clock) // GET /v1/files/{handle}
@@ -774,14 +808,14 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			if g.mcp != nil {
 				g.mcp.CatalogChanged()
 			}
-		}, Rule: tp})
+		}, Rule: tp, Drafts: g.keeper})
 	if err != nil {
 		return err
 	}
 	g.admin = adm
 	limitsOp.op = adm.Ops()[core.OpSettingsLimits]
 	teams, err := team.New(team.Config{Store: st, Identity: g.idn, Audit: alog, Hub: hub, Watches: g.watches, Subscriptions: g.events,
-		Origin: cfg.Origin, Clock: clock, Log: log, Reassigner: apr, TwoPerson: tp, CatalogChanged: func() {
+		Origin: cfg.Origin, Clock: clock, Log: log, Reassigner: apr, Drafts: g.keeper, TwoPerson: tp, CatalogChanged: func() {
 			if g.mcp != nil {
 				g.mcp.CatalogChanged()
 			}

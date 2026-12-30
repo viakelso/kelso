@@ -48,6 +48,7 @@ type TeamState struct {
 	Uninvited   []string
 	Unlinked    []string
 	Left        []string
+	Drafts      *gen.ConnectionDrafts // what RemoveUser and LeaveWorkspace answer of the drafts
 	IdpInputs   []gen.IdentityProviderInput
 	IdpIfMatch  []string
 	IdpRemoved  []string
@@ -164,7 +165,7 @@ func (g *Gateway) RemoveUser(_ context.Context, req gen.RemoveUserRequestObject)
 		return gen.RemoveUser202JSONResponse(g.heldApproval("kelso.team.member@1", "Remove user "+req.User)), nil
 	}
 	g.Team.Removed = append(g.Team.Removed, req.User)
-	return gen.RemoveUser204Response{}, nil
+	return gen.RemoveUser200JSONResponse{Drafts: g.Team.Drafts}, nil
 }
 
 // GrantUserRole gives a role after a step-up; held with Team.Hold.
@@ -377,7 +378,7 @@ func (g *Gateway) LeaveWorkspace(_ context.Context, req gen.LeaveWorkspaceReques
 		return gen.LeaveWorkspacedefaultApplicationProblemPlusJSONResponse{Body: teamProblem("last_owner", 409, ""), StatusCode: 409}, nil
 	}
 	g.Team.Left = append(g.Team.Left, req.Workspace)
-	return gen.LeaveWorkspace204Response{}, nil
+	return gen.LeaveWorkspace200JSONResponse{Drafts: g.Team.Drafts}, nil
 }
 
 func (g *Gateway) providerAt(id string) int {

@@ -132,6 +132,9 @@ func (c *Catalog) UseRawOff(connectors []string) { c.rawOff = connectors }
 // visible reports whether p may see connection conn at all (status aside). The membership port can only narrow it; its
 // error hides the connection (fail closed).
 func (c *Catalog) visible(ctx context.Context, p core.Principal, conn Connection) bool {
+	if conn.Ref.ID != "" && core.IsEnding(ctx) {
+		return true // the gateway ends what it keeps there, whoever may still see the connection
+	}
 	if conn.Ref.ID == "" || conn.Status == StatusRemoved {
 		return false
 	}
@@ -216,18 +219,18 @@ func (c *Catalog) Resolve(ctx context.Context, p core.Principal, con, opID strin
 		return core.OpDef{}, nil, kelso.New(problem.NotFound, "op")
 	}
 	op, ok := entry.op(opID, version)
-	if !ok || !tokens.OpAllowed(p.Constraints, op.def.Op.ID, op.def.Op.Version) || keeperOnly(op.def) && !core.IsRenewal(ctx) {
+	if !ok || !tokens.OpAllowed(p.Constraints, op.def.Op.ID, op.def.Op.Version) || !keeperMay(ctx, op.def) {
 		return core.OpDef{}, nil, kelso.New(problem.NotFound, "op")
 	}
 	if !runs(op.mop, conn) {
 		return core.OpDef{}, nil, actorMismatch(op.mop, conn)
 	}
-	if refused(entry, conn) {
+	if refused(entry, conn) && !core.IsEnding(ctx) {
 		return core.OpDef{}, nil, personTokenShared(conn)
 	}
-	switch conn.Status {
-	case StatusActive:
-	case StatusPending:
+	switch {
+	case conn.Status == StatusActive, core.IsEnding(ctx): // ending: the gateway stops a connection before its broker
+	case conn.Status == StatusPending:
 		return core.OpDef{}, nil, kelso.New(problem.ConnectionPending, string(conn.Ref.ID))
 	default: // disabled: the broker refuses anyway; refuse before any grant is signed
 		return core.OpDef{}, nil, kelso.New(problem.SourceForbidden, "connection disabled")
@@ -240,11 +243,26 @@ func (c *Catalog) Resolve(ctx context.Context, p core.Principal, con, opID strin
 	return def, op.impl, nil
 }
 
-// keeperOnly reports a renew op (a manifest keep that renews through itself, slack.draft.renew): the keeper's alone.
-// No listing shows it and no call resolves it but a renewal's (core.WithRenewal), whoever calls, so its input is
-// always the gateway's record of the item: an agent's input could name any of the person's scheduled messages, or
-// a forged record to adopt.
-func keeperOnly(def core.OpDef) bool { return def.Keep != nil && def.Keep.Renew == def.Op.ID }
+// keeperOnly reports a renew op (a manifest keep that renews through itself, slack.draft.renew) or an end op (a keep's
+// end, slack.draft.discard): the keeper's alone. No listing shows it and no call resolves it but the keeper's own
+// (keeperMay), whoever calls, so its input is always the gateway's record of the item: an agent's input could name any
+// of the person's scheduled messages, or a forged record to adopt.
+func keeperOnly(def core.OpDef) bool {
+	return def.Keep != nil && def.Keep.Renew == def.Op.ID || def.Ends != ""
+}
+
+// keeperMay reports whether ctx may resolve def as far as keeperOnly goes: a renew op only for a renewal
+// (core.WithRenewal), an end op only for an ending (core.WithEnding). An ending, for which a stopped connection still
+// serves, resolves nothing else but the reads the end op declares.
+func keeperMay(ctx context.Context, def core.OpDef) bool {
+	if core.IsEnding(ctx) && !core.IsRenewal(ctx) {
+		return def.Ends != "" || def.Op.Kind == "read"
+	}
+	if def.Ends != "" {
+		return false
+	}
+	return !keeperOnly(def) || core.IsRenewal(ctx)
+}
 
 // Ops implements core.Catalog: every op the principal can call on at least one visible active connection, sorted
 // by op id and connection label. An op the connection's brokers can't run yet is left out.

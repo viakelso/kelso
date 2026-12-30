@@ -392,6 +392,11 @@ type Querier interface {
 	// A broker's report that a connection it holds draws on a shared poll budget (BudgetShare). Nothing for a connection
 	// another broker holds (0 rows).
 	ConnectionBudgetShareSet(ctx context.Context, arg ConnectionBudgetShareSetParams) (int64, error)
+	// Removes a connection: its last stop, and what kelso keeps with it is to be ended (end_stop); no row when it is removed
+	// already. One that is ending already (its owner left) and whose broker waits for that isn't stopped anew. It keeps its
+	// label for good: policy entries and token constraints name connections by label, so a new
+	// connection under the same label would inherit them.
+	ConnectionEnd(ctx context.Context, now time.Time, workspaceID string, iD string) ([]Connection, error)
 	// A connection by id or label.
 	ConnectionGet(ctx context.Context, workspaceID string, ref string) ([]Connection, error)
 	ConnectionGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Connection, error)
@@ -399,6 +404,9 @@ type Querier interface {
 	// personal for owner (the trigger function kelso_connection_scope_fixed refuses it).
 	ConnectionHasForeignMembers(ctx context.Context, workspaceID string, connectionID string, owner string) (bool, error)
 	ConnectionInsert(ctx context.Context, arg ConnectionInsertParams) (Connection, error)
+	// The connection if something may still be kept with it (zero or one row). Locked, so that a removal comes before the
+	// check or after what the caller records.
+	ConnectionKeeps(ctx context.Context, workspaceID string, iD string) ([]string, error)
 	// The connection that held a label before a rename (zero or one row).
 	ConnectionLabelRetired(ctx context.Context, workspaceID string, label string) ([]Connection, error)
 	// Connections (gateway/internal/{catalog,routing,admin}; docs/design/06-broker-protocol-and-grants.md Broker-local
@@ -417,9 +425,6 @@ type Querier interface {
 	// A StateReport's digest of a record the broker holds (no record body); the group follows the broker's when that
 	// broker already held the connection (as ConnectionReported).
 	ConnectionRecordDigest(ctx context.Context, arg ConnectionRecordDigestParams) error
-	// A removed connection keeps its label for good: policy entries and token constraints name connections by label, so
-	// a new connection under the same label would inherit them.
-	ConnectionRemove(ctx context.Context, now time.Time, workspaceID string, iD string) error
 	// A connection's new label; the old one is kept in former_labels, reserved to it (a label it takes back leaves the
 	// list).
 	ConnectionRename(ctx context.Context, arg ConnectionRenameParams) (int64, error)
@@ -474,18 +479,25 @@ type Querier interface {
 	// credential, so one of an older credential than the scopes' changes nothing.
 	ConnectionSetSteady(ctx context.Context, arg ConnectionSetSteadyParams) error
 	// The gateway disables a connection, which stays disabled until its broker has confirmed that (ConnectionStopConfirmed).
-	// Returns the number of this disabling.
+	// Returns the number of this disabling. A removed one stays removed: this stop only tells its broker at once.
 	ConnectionStop(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
 	// The broker made the gateway's disabling stop, read before it was proposed: from here on an enabling on its host counts,
-	// unless the gateway has disabled the connection again since.
-	ConnectionStopConfirmed(ctx context.Context, stop int64, workspaceID string, iD string, brokerID string) error
+	// unless the gateway has disabled the connection again since. No row when that was confirmed before.
+	ConnectionStopConfirmed(ctx context.Context, stop int64, workspaceID string, iD string, brokerID string) (int64, error)
 	ConnectionStopNoted(ctx context.Context, workspaceID string, iD string) error
 	// Per connection (every one, or @connection_id's alone): its sources by state, the latest batch any of them
 	// delivered, since when one has failed and why, and its watches, active and paused (paused by policy counted apart:
 	// the fix is a rule), and how many connections share its poll budget (0: a budget of its own) with how many of its
 	// sources that budget slows (poll_budget_shared). Times are Unix seconds, 0 for none (an aggregate over no value).
 	ConnectionWatchSummary(ctx context.Context, workspaceID string, connectionID *string) ([]ConnectionWatchSummaryRow, error)
+	// What kelso keeps with these connections is to be ended, also what is recorded later: they have been stopped for good. 0:
+	// by a stop that isn't the ending's own, so that nothing holds it back from the broker (KeptHoldsStop).
+	ConnectionsEnding(ctx context.Context, workspaceID string, ids []string) error
 	ConnectionsOfBroker(ctx context.Context, workspaceID string, brokerID string) ([]Connection, error)
+	// The connections whose brokers are still to be told of the gateway's last stop, one by @before at the latest (whoever made
+	// a newer one is telling the broker): disabled or removed, not confirmed, and not held back (KeptHoldsStop). In pages by id
+	// (@after), and only of @brokers, those that can be told: however many wait for another broker, they hide none of these.
+	ConnectionsOwed(ctx context.Context, arg ConnectionsOwedParams) ([]ConnectionsOwedRow, error)
 	// approved → consumed, once, recording the family issued for it.
 	ConsumeDeviceAuthorization(ctx context.Context, arg ConsumeDeviceAuthorizationParams) (DeviceAuthorization, error)
 	ConsumeEnrolCode(ctx context.Context, now time.Time, workspaceID string, secretHash []byte) (EnrolCode, error)
@@ -709,22 +721,47 @@ type Querier interface {
 	KeptClaim(ctx context.Context, arg KeptClaimParams) (int64, error)
 	// Only an item whose recorded input holds @match (an unkeep's bind fields, such as the channel; '{}' for any).
 	KeptDelete(ctx context.Context, arg KeptDeleteParams) (int64, error)
-	// Items of removed connections: nothing can renew them any more.
-	KeptDropRemoved(ctx context.Context, workspaceID string) (int64, error)
-	// The items due by now on connections not removed, the earliest first.
+	// A given-up item that was told of; one that was recorded anew meanwhile stays.
+	KeptDone(ctx context.Context, workspaceID string, connectionID string, op string, item string) error
+	// The items to renew by now, the earliest first: none of a connection that ends (ConnectionsEnding), marked or not.
 	KeptDue(ctx context.Context, workspaceID string, now time.Time, lim int32) ([]KeptItem, error)
+	// From here on the items of these connections are to be ended, not renewed: due now, their failures as renewals
+	// forgotten. One that may be in a renewal's hands (@lease ahead at most) waits until the claim is over, so that a renewal
+	// doesn't make a copy the ending doesn't see. An item marked before stays as it is.
+	KeptEnd(ctx context.Context, now time.Time, lease time.Time, workspaceID string, connectionIds []string) error
+	// The broker that would end these items is away: the time to end them starts when it is back.
+	KeptEndWaits(ctx context.Context, now time.Time, workspaceID string, connectionID string) error
+	// The connections that end (ConnectionsEnding) and still have items: to end, or given up and to be told of. An item a call
+	// or a renewal recorded after its connection had ended counts too, though nothing marked it.
+	KeptEnding(ctx context.Context, workspaceID string) ([]string, error)
+	// Only while the item is still what the caller had in hand, one to renew or one to end: a renewal that fails after the
+	// item was marked must not put its ending off.
 	KeptFailed(ctx context.Context, arg KeptFailedParams) error
+	// Whether the broker isn't to be told yet that the gateway stopped a connection: items are still to be ended with its
+	// credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
+	KeptHoldsStop(ctx context.Context, workspaceID string, connectionID string) (bool, error)
+	// Gives an item up: it is no longer to be ended, only to be told of (@until: by this run until then). Only if no one
+	// moved it since it was read (as KeptClaim), so one of several gateways records it. acts_at: NULL when it isn't known.
+	KeptLeave(ctx context.Context, arg KeptLeaveParams) (int64, error)
+	// Every item of these connections, the first to act by itself first.
+	KeptOf(ctx context.Context, workspaceID string, connectionIds []string) ([]KeptItem, error)
 	// Fields a renewal pends on the item it renews before it asks the service (kit.Tentative): merged into its input,
 	// so the next renewal finds what this one made if its answer is lost; only while the input is still the one the
-	// renewal read (another renewal that pended meanwhile wins).
+	// renewal read (another renewal that pended meanwhile wins), and never on one that is to be ended: the renewal would make
+	// a copy at the service.
 	KeptPend(ctx context.Context, arg KeptPendParams) (int64, error)
 	// Kept items (gateway/internal/keeper). Every query runs inside store.WithWorkspace and also filters
 	// by @workspace_id.
 	// A new item, or a renewed one under the same id: the renew time and input are the call's, the failures cleared.
 	KeptPut(ctx context.Context, arg KeptPutParams) error
-	// Who hears about a kept item whose chain root is no user (keeper notify): the connection's owner when it is
-	// personal and active, else the workspace's active owners.
-	KeptRecipients(ctx context.Context, workspaceID string, connectionID string) ([]string, error)
+	// Who hears about a kept item: its chain's root (@root) when that is an active user, else the connection's owner when it
+	// is personal and its owner is active, else the workspace's active owners and admins. Somebody who has left can do
+	// nothing about it, so they are never the answer.
+	KeptRecipients(ctx context.Context, workspaceID string, root string, connectionID string) ([]string, error)
+	// Some of the people who are to hear of a given-up item could not be told: again at next_try, without those in told.
+	KeptTold(ctx context.Context, arg KeptToldParams) error
+	// How many items of a connection the service holds, and when the first of them acts by itself.
+	KeptWaiting(ctx context.Context, workspaceID string, connectionID string) (KeptWaitingRow, error)
 	KeysetInsert(ctx context.Context, arg KeysetInsertParams) error
 	KeysetLatest(ctx context.Context, workspaceID string) ([]BrokerKeyset, error)
 	LatestKeyMaterial(ctx context.Context, workspaceID string, purpose string) (WorkspaceKeyMaterial, error)
@@ -822,7 +859,7 @@ type Querier interface {
 	MemberClearConnectionMembers(ctx context.Context, workspaceID string, connectionID string) (int64, error)
 	// A connection's scope, owner and status, locked against a concurrent change of its members.
 	MemberConnection(ctx context.Context, workspaceID string, iD string) ([]MemberConnectionRow, error)
-	// As ConnectionStop; no row for a connection that is disabled already.
+	// As ConnectionStop, and for good (end_stop): its owner leaves. No row for a connection that is disabled already.
 	MemberDisableConnection(ctx context.Context, now time.Time, workspaceID string, iD string) ([]int64, error)
 	MemberDropOwnerOffers(ctx context.Context, workspaceID string, userID string) (int64, error)
 	// An invite's provider link (29 Invitations, step 3): the round trip that creates the account is begun by someone

@@ -3,14 +3,18 @@ package team
 import (
 	"context"
 	"slices"
+	"sync"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/identitydb"
+	"viakelso.com/kelso/pkg/brokerlocal"
 )
 
 // Left is what the leave procedure did for one membership.
@@ -20,6 +24,8 @@ type Left struct {
 	// change at once (the others learn it at their next sync).
 	Connections []core.ConnectionID
 	Told        []core.ConnectionID
+	// Drafts is what became of the drafts kelso made with those connections.
+	Drafts core.KeptEnded
 	// RevokeAt lists the services (connector ids) where the member's credentials should also be revoked: kelso
 	// disables the connections, it can't revoke an account at the service (14 Members leaving, step 2).
 	RevokeAt []string
@@ -152,6 +158,9 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, r
 				}
 			}
 		}
+		if err := keeper.MarkEnding(ctx, q, p.Workspace, stringIDs(out.Connections), now); err != nil {
+			return err
+		}
 		slices.Sort(out.RevokeAt)
 		f := map[string]any{"user": user, "removed": removal, "families_revoked": out.Families,
 			"owner_offers_dropped": offers,
@@ -170,24 +179,34 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, r
 	if held != nil {
 		return Left{}, s.hold(ctx, p, held)
 	}
-	dctx, cancel := audit.Outlive(ctx)
-	s.dropLocators(dctx, p.Workspace, invites)
-	cancel()
-	s.afterLeave(ctx, p.Workspace, id, account, conns, &out)
+	// The membership has ended: a failure in a step is logged, and each step's own sweep finishes it (the reconcile for the
+	// index, the keeper for drafts and brokers, the watch service's loop). They go on though the caller has gone, and the
+	// answer waits for all of them together no longer than keeper.FollowUpTime.
+	since := time.Now()
+	ended, _ := keeper.FollowUp(ctx, keeper.FollowUpTime, s.cfg.Log, func(ctx context.Context) stopped {
+		s.step(ctx, func(ctx context.Context) { s.dropLocators(ctx, p.Workspace, invites) })
+		s.endIndex(ctx, p.Workspace, id, account)
+		return s.endConnections(ctx, p.Workspace, id, conns, out.Connections)
+	})
+	out.Told, out.Drafts = ended.told, ended.drafts
+	keeper.FollowUp(ctx, max(0, keeper.FollowUpTime-time.Since(since)), s.cfg.Log, func(ctx context.Context) struct{} {
+		s.endRest(ctx, p.Workspace, id)
+		return struct{}{}
+	})
 	return out, nil
 }
 
-// afterLeave runs the steps of the leave procedure outside the workspace transaction. The membership has ended when
-// it starts: a failure here is logged, and each step's own sweep finishes it (the reconcile for the index, the
-// brokers' sync, the watch service's loop). It goes on though the caller has gone, each step within a time limit.
-func (s *Service) afterLeave(ctx context.Context, wsp core.WorkspaceID, id core.UserID, account *string, conns []store.Connection, out *Left) {
-	step := func(run func(ctx context.Context)) {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audit.DetachedTimeout)
-		defer cancel()
-		run(ctx)
-	}
+// step runs one step after a membership ended, within a time limit of its own.
+func (s *Service) step(ctx context.Context, run func(ctx context.Context)) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audit.DetachedTimeout)
+	defer cancel()
+	run(ctx)
+}
+
+// endIndex ends a membership and its session grants on the identity side.
+func (s *Service) endIndex(ctx context.Context, wsp core.WorkspaceID, id core.UserID, account *string) {
 	if s.cfg.Identity != nil && account != nil {
-		step(func(ctx context.Context) {
+		s.step(ctx, func(ctx context.Context) {
 			if err := s.cfg.Identity.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
 				if _, err := q.EndMembership(ctx, s.now(), *account, string(wsp), string(id)); err != nil {
 					return err
@@ -199,35 +218,98 @@ func (s *Service) afterLeave(ctx context.Context, wsp core.WorkspaceID, id core.
 			}
 		})
 	}
-	for _, c := range conns {
-		step(func(ctx context.Context) {
-			if s.disableAtBroker(ctx, wsp, c) {
-				out.Told = append(out.Told, core.ConnectionID(c.ID))
+}
+
+// stopped is what became of the connections of a member who left.
+type stopped struct {
+	told   []core.ConnectionID // whose brokers disabled them
+	drafts core.KeptEnded
+}
+
+// endConnections deletes the drafts of the personal connections of a member who left, and has their brokers disable them.
+func (s *Service) endConnections(ctx context.Context, wsp core.WorkspaceID, id core.UserID, conns []store.Connection, ids []core.ConnectionID) (out stopped) {
+	// All at once and within one limit: a broker that doesn't answer keeps none of the others from being told.
+	tell := func(cons []store.Connection) {
+		ctx, cancel := context.WithTimeout(ctx, keeper.TellTime)
+		defer cancel()
+		told := make([]bool, len(cons))
+		turns := make(chan struct{}, 8)
+		var wg sync.WaitGroup
+		for i, c := range cons {
+			wg.Go(func() {
+				select {
+				case turns <- struct{}{}:
+					defer func() { <-turns }()
+					told[i] = s.disableAtBroker(ctx, wsp, c)
+				case <-ctx.Done():
+				}
+			})
+		}
+		wg.Wait()
+		for i, c := range cons {
+			if told[i] {
+				out.told = append(out.told, core.ConnectionID(c.ID))
 			}
-		})
+		}
 	}
+	// A connection that was stopped before its owner left, by a stop its broker hasn't confirmed, waits for nothing: whoever
+	// disabled it wanted that at once. The others keep their brokers' credential until their drafts are deleted.
+	var early, held []store.Connection
+	for _, c := range conns {
+		if c.StopsConfirmed < c.Stops-1 || c.Status == brokerlocal.StatusDisabled && c.StopsConfirmed < c.Stops {
+			early = append(early, c)
+		} else {
+			held = append(held, c)
+		}
+	}
+	tell(early)
+	if s.cfg.Drafts != nil && len(ids) > 0 {
+		// Before the brokers disable the connections: deleting a draft needs the credential. The connections already
+		// serve nobody.
+		var err error
+		if out.drafts, err = s.cfg.Drafts.End(ctx, wsp, ids, keeper.RequestLimits); err != nil {
+			// The connections are marked (keeper.MarkEnding): the keeper goes on, and tells the brokers after.
+			s.cfg.Log.Error("leave: delete the drafts", "user", string(id), "err", err.Error())
+			return out
+		}
+	}
+	// Of those whose drafts are still tried the keeper tells the broker once it is through.
+	tell(slices.DeleteFunc(held, func(c store.Connection) bool { return out.drafts.Retrying(core.ConnectionID(c.ID)) }))
+	return out
+}
+
+// endRest reassigns the pending approvals of a member who left, and ends their subscriptions and watches.
+func (s *Service) endRest(ctx context.Context, wsp core.WorkspaceID, id core.UserID) {
 	if s.cfg.CatalogChanged != nil {
 		s.cfg.CatalogChanged()
 	}
 	if s.cfg.Reassigner != nil {
-		step(func(ctx context.Context) {
+		s.step(ctx, func(ctx context.Context) {
 			if err := s.cfg.Reassigner.ReassignFor(ctx, wsp, id); err != nil {
 				s.cfg.Log.Warn("leave: reassign approvals", "user", string(id), "err", err.Error())
 			}
 		})
 	}
 	if s.cfg.Subscriptions != nil {
-		step(func(ctx context.Context) {
+		s.step(ctx, func(ctx context.Context) {
 			if _, err := s.cfg.Subscriptions.DeleteForChain(ctx, wsp, core.PrincipalID(id), ""); err != nil {
 				s.cfg.Log.Warn("leave: subscriptions", "user", string(id), "err", err.Error())
 			}
 		})
 	}
 	if s.cfg.Watches != nil {
-		step(func(ctx context.Context) {
+		s.step(ctx, func(ctx context.Context) {
 			if _, err := s.cfg.Watches.Enforce(ctx, wsp); err != nil {
 				s.cfg.Log.Warn("leave: watches", "user", string(id), "err", err.Error())
 			}
 		})
 	}
+}
+
+func stringIDs(cons []core.ConnectionID) []string {
+	out := make([]string, len(cons))
+	for i, c := range cons {
+		out[i] = string(c)
+	}
+	return out
 }

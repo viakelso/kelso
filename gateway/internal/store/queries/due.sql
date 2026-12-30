@@ -56,6 +56,14 @@ SELECT t.name::text AS name, t.at::timestamptz AS at FROM (
   SELECT 'kept_items.next_try' AS name, min(x.next_try) AS at FROM kept_items x
     WHERE 'kept_items.next_try' = ANY (@columns::text[]) AND x.workspace_id = @workspace_id
   UNION ALL
+  SELECT 'connections.updated_at' AS name, min(x.updated_at) AS at FROM connections x -- as ConnectionsOwed
+    JOIN brokers b ON b.workspace_id = x.workspace_id AND b.id = x.broker_id AND b.status <> 'revoked'
+    WHERE 'connections.updated_at' = ANY (@columns::text[]) AND x.workspace_id = @workspace_id
+      AND x.status IN ('disabled', 'removed') AND x.stops_confirmed < x.stops
+      AND NOT (x.end_stop IS NOT NULL AND x.end_stop = x.stops AND x.stops_confirmed = x.stops - 1
+               AND EXISTS (SELECT 1 FROM kept_items k
+                           WHERE k.workspace_id = x.workspace_id AND k.connection_id = x.id AND k.left_code IS NULL))
+  UNION ALL
   SELECT 'connection_activity.rate_limited_until' AS name, min(x.rate_limited_until) AS at FROM connection_activity x
     WHERE 'connection_activity.rate_limited_until' = ANY (@columns::text[]) AND x.workspace_id = @workspace_id
       AND x.rate_limited_until > @now::timestamptz
