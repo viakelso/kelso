@@ -45,6 +45,28 @@ func ends(t *testing.T, s stream, d time.Duration) error {
 	}
 }
 
+// receive returns the next frame of s, or how s ended. It fails when neither comes within ten seconds, and says that it
+// waited for what.
+func receive(t testing.TB, s stream, what string) (*brokerv1.GatewayFrame, error) {
+	t.Helper()
+	type res struct {
+		f   *brokerv1.GatewayFrame
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		f, err := s.Receive()
+		ch <- res{f, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.f, r.err
+	case <-time.After(10 * time.Second):
+		t.Fatalf("waited 10s for %s", what)
+		return nil, nil
+	}
+}
+
 // eventually waits until ok holds, at most d.
 func eventually(t *testing.T, d time.Duration, ok func() bool) {
 	t.Helper()

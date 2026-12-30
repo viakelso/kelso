@@ -36,7 +36,7 @@ func TestSessionsAreShared(t *testing.T) {
 	refused := func(w *world, b *fakeBroker) {
 		t.Helper()
 		// Refused before the Welcome, so before it is recorded as connected.
-		if _, err := w.hello(b).Receive(); connect.CodeOf(err) != connect.CodeResourceExhausted {
+		if _, err := receive(t, w.hello(b), "the refusal of a session"); connect.CodeOf(err) != connect.CodeResourceExhausted {
 			t.Fatalf("a broker of a workspace that has its part: %v", err)
 		}
 	}
@@ -56,7 +56,7 @@ func TestSessionsAreShared(t *testing.T) {
 	// A session with work in flight isn't the one that goes.
 	working := w.session(mine[1])
 	go func() { _, _ = w.hub.Execute(w.ctx, httpExec(w, mine[1], "working")) }()
-	if f, err := working.Receive(); err != nil || f.GetExec() == nil {
+	if f, err := receive(t, working, "the call on the broker's new session"); err != nil || f.GetExec() == nil {
 		t.Fatalf("%v %v", f, err)
 	}
 	theirs := make([]*fakeBroker, 3)
@@ -159,7 +159,7 @@ func TestResponseMemoryRefusesBeforeSending(t *testing.T) {
 		Version: "1.0.0", ProtocolVersions: []uint32{1}, MaxInflight: 8, FileProtocol: grant.UploadProtocol}}}); err != nil {
 		t.Fatal(err)
 	}
-	if f, err := sa.Receive(); err != nil || f.GetWelcome() == nil {
+	if f, err := receive(t, sa, "the Welcome"); err != nil || f.GetWelcome() == nil {
 		t.Fatalf("%v %v", f, err)
 	}
 	eventually(t, 10*time.Second, func() bool { return len(w.hub.Connected(w.wsp)) == 1 })
@@ -170,13 +170,15 @@ func TestResponseMemoryRefusesBeforeSending(t *testing.T) {
 	run := func(w *world, b *fakeBroker, id string) chan out {
 		ch := make(chan out, 1)
 		go func() {
-			r, err := w.hub.Execute(w.ctx, httpExec(w, b, id))
+			ctx, cancel := context.WithTimeout(w.ctx, 30*time.Second) // a call that gets no answer fails the test
+			defer cancel()
+			r, err := w.hub.Execute(ctx, httpExec(w, b, id))
 			ch <- out{r, err}
 		}()
 		return ch
 	}
 	big := run(w, a, "big")
-	if f, err := sa.Receive(); err != nil || f.GetExec().GetExecId() != "big" {
+	if f, err := receive(t, sa, "the call with a large answer"); err != nil || f.GetExec().GetExecId() != "big" {
 		t.Fatalf("%v %v", f, err)
 	}
 	body := bytes.Repeat([]byte("f"), size)
@@ -210,7 +212,7 @@ func TestResponseMemoryRefusesBeforeSending(t *testing.T) {
 		t.Fatalf("an upload past the memory: %v", err)
 	}
 	other := run(o, b, "other")
-	if f, err := sb.Receive(); err != nil || f.GetExec().GetExecId() != "other" {
+	if f, err := receive(t, sb, "the other workspace's call"); err != nil || f.GetExec().GetExecId() != "other" {
 		t.Fatalf("the other workspace's call: %v %v", f, err)
 	}
 	if err := sb.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Result{Result: &brokerv1.ExecResult{ExecId: "other",
@@ -230,7 +232,7 @@ func TestResponseMemoryRefusesBeforeSending(t *testing.T) {
 	}
 	go func() { _, _ = w.hub.Execute(w.ctx, httpExec(w, a, "after")) }()
 	// The next frame is that of the call after: none of the refused ones was sent.
-	if f, err := sa.Receive(); err != nil || f.GetExec().GetExecId() != "after" {
+	if f, err := receive(t, sa, "the call after the memory came back"); err != nil || f.GetExec().GetExecId() != "after" {
 		t.Fatalf("the first call after it: %v %v", f, err)
 	}
 }
@@ -257,7 +259,7 @@ func TestAnswersEndAtTwiceTheMemory(t *testing.T) {
 				r, err := w.hub.Execute(w.ctx, httpExec(w, b, id))
 				ch <- out{r, err}
 			}()
-			if f, err := s.Receive(); err != nil || f.GetExec().GetExecId() != id {
+			if f, err := receive(t, s, "the call "+id); err != nil || f.GetExec().GetExecId() != id {
 				t.Fatalf("%v %v", f, err)
 			}
 		}
@@ -273,7 +275,7 @@ func TestAnswersEndAtTwiceTheMemory(t *testing.T) {
 				}
 			}
 			// Frames are taken in order: with the keyset here, the answer before it is counted.
-			if f, err := s.Receive(); err != nil || f.GetKeyset() == nil {
+			if f, err := receive(t, s, "the keyset"); err != nil || f.GetKeyset() == nil {
 				t.Fatalf("%v %v", f, err)
 			}
 		}

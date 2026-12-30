@@ -362,6 +362,7 @@ func (w *world) session(b *fakeBroker) *connect.BidiStreamForClient[brokerv1.Bro
 // sessionWith is session with the Hello's watch_protocol set.
 func (w *world) sessionWith(b *fakeBroker, watchProtocol uint32) *connect.BidiStreamForClient[brokerv1.BrokerFrame, brokerv1.GatewayFrame] {
 	w.t.Helper()
+	before := w.hub.SessionOf(w.wsp, b.id)
 	s := w.client(b.tlsCert()).Connect(w.ctx)
 	w.t.Cleanup(func() { _ = s.CloseRequest(); _ = s.CloseResponse() })
 	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
@@ -369,7 +370,7 @@ func (w *world) sessionWith(b *fakeBroker, watchProtocol uint32) *connect.BidiSt
 		WatchProtocol: watchProtocol, Run: b.run, Manifests: []*brokerv1.ManifestRef{{Id: "github", Version: "1.4.0"}}}}}); err != nil {
 		w.t.Fatal(err)
 	}
-	f, err := s.Receive()
+	f, err := receive(w.t, s, "the Welcome")
 	if err != nil || f.GetWelcome().GetSelected() != 1 || len(f.GetWelcome().GetKeysetHash()) != 32 ||
 		f.GetWelcome().GetFileProtocol() != grant.FileProtocol || // this gateway decodes records with file fields
 		f.GetWelcome().GetOauthCallback() != testOAuthCallback || // the redirect URI the broker's sign-ins name
@@ -377,11 +378,16 @@ func (w *world) sessionWith(b *fakeBroker, watchProtocol uint32) *connect.BidiSt
 		f.GetWelcome().GetMaxResponseBody() != w.hub.MaxResponse() { // the one response size, told to the broker
 		w.t.Fatalf("welcome %v %v", f, err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for len(w.hub.Connected(w.wsp)) == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+	// The Welcome comes before the hub takes the session over. A call in between goes to the broker's session before this
+	// one, and ends with it.
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if now := w.hub.SessionOf(w.wsp, b.id); now != nil && now != before {
+			return s
+		}
+		if time.Now().After(end) {
+			w.t.Fatal("waited 10s for the hub to take over the broker's new session")
+		}
 	}
-	return s
 }
 
 func TestExecuteCarriesBodiesBothWays(t *testing.T) {
