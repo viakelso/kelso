@@ -377,6 +377,10 @@ func (l *linter) account() {
 		l.add("account.per_server", "account_per_server", "the fence takes config: say whether two servers can give one id to different accounts")
 	case !takes && a.PerServer != nil:
 		l.add("account.per_server", "account_per_server", "per_server is for a connector whose fence takes config")
+	case takes && *a.PerServer:
+		if host, _, _ := strings.Cut(accountServer(l.m), ":"); !strings.Contains(host, "{config.") {
+			l.add("fence.default[0]", "account_per_server", "account ids are per server, and this entry names the server: its host must come from config")
+		}
 	}
 	l.probe("account", a.Probe, a.OK, a.ID, a.Label)
 	if a.Alt != nil {

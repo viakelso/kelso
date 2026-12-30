@@ -17,6 +17,10 @@ func TestAccountHostOfEachConnector(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// A connector whose accounts could be one server's has to say so (account_per_server).
+		for _, f := range manifest.Lint(m) {
+			t.Errorf("%s: %s %s: %s", m.ID, f.Path, f.Code, f.Msg)
+		}
 		if got := manifest.AccountHost(m, map[string]string{"host": host}); got != want[m.ID] {
 			t.Errorf("%s: %q, want %q", m.ID, got, want[m.ID])
 		}

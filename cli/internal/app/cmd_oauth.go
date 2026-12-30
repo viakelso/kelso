@@ -153,11 +153,8 @@ func runConnectionsOAuth(ctx context.Context, inv *invocation) error {
 	}
 	o.Connection, o.Flow = id, flow
 	if o.Result == "connected" {
-		if c, err := getConnection(ctx, s, id); err == nil && c.AccountLabel != nil {
-			o.AccountLabel = *c.AccountLabel
-			if c.AccountHost != nil {
-				o.AccountHost = *c.AccountHost
-			}
+		if c, err := getConnection(ctx, s, id); err == nil {
+			o.AccountLabel, o.AccountHost = deref(c.AccountLabel), deref(c.AccountHost)
 		}
 	}
 	o.Title, o.Detail, o.Warning = describeOAuth(o.Result, o.Reason)

@@ -126,6 +126,13 @@ func TestLintRules(t *testing.T) {
 			m.Fence["default"] = append(m.Fence["default"], "https://{config.host}/api/")
 		}},
 		{"account_per_server", func(m *Manifest) { m.Account.PerServer = new(bool) }},
+		// The first default entry names the accounts' server: with a fixed host it would be the same for every server.
+		{"account_per_server", func(m *Manifest) {
+			on := true
+			m.Account.PerServer = &on
+			m.Config = []ConfigField{{Name: "host", Pattern: "^[a-z.]+$"}}
+			m.Fence["default"] = append(m.Fence["default"], "https://{config.host}/api/")
+		}},
 		{"account_kind", func(m *Manifest) { m.Account.Kind = &AccountKind{BotWhen: "/type", Constant: ActorBot} }},
 		{"account_kind", func(m *Manifest) { m.Account.Kind = &AccountKind{Constant: "robot"} }},
 		{"account_kind", func(m *Manifest) { m.Account.Kind = &AccountKind{BotWhen: "type"} }},

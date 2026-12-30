@@ -344,3 +344,18 @@ func TestConnectionsOAuthMCPSignInSlot(t *testing.T) {
 		}
 	}
 }
+
+// The server of the account is printed too when the service gave the account no name.
+func TestConnectionsOAuthNamesTheServerWithoutALabel(t *testing.T) {
+	h := oauthHarness(t)
+	h.g.OAuthPoll = func(int) (string, string, string) {
+		connect(h.g)
+		server := "git.example.org"
+		h.g.Connections[0].AccountLabel, h.g.Connections[0].AccountHost = nil, &server
+		return "done", "connected", ""
+	}
+	r := h.run("connections", "oauth", "work")
+	if m := r.json(t); r.code != 0 || m["result"] != "connected" || m["account_host"] != "git.example.org" || m["account_label"] != nil {
+		t.Fatalf("%d %s%s", r.code, r.out, r.err)
+	}
+}
