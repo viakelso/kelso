@@ -834,11 +834,14 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		in.Connection = id
 		return call("lock.set", in)
 	case "lock clear":
+		var in lockClearArgs
+		fs.BoolVar(&in.Account, "account", false, "end all locks of the connection's account, those of deleted connections too (in a broker pool)")
 		id, err := parse(fs, rest, true)
 		if err != nil {
 			return err
 		}
-		return call("lock.clear", connectionArgs{Connection: id})
+		in.Connection = id
+		return call("lock.clear", in)
 	case "trust revoke-key":
 		kid, err := parse(fs, rest, true)
 		if err != nil {

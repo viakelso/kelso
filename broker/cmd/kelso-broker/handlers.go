@@ -128,7 +128,8 @@ type recordJSON struct {
 	AllowSharedAccount bool                   `json:"allow_shared_account,omitempty"`
 	Ceiling            ceilingJSON            `json:"ceiling"`
 	Status             string                 `json:"status"`
-	Lock               string                 `json:"lock,omitempty"` // 27: "max" or "full" (kelso-broker lock set)
+	Lock               string                 `json:"lock,omitempty"`         // 27: "max" or "full" (kelso-broker lock set)
+	AccountLock        string                 `json:"account_lock,omitempty"` // in a pool, of its account: "max", "full" or "unreadable"
 	// EnterAgain says which stored credentials aren't used, because the connection goes to a server they weren't
 	// entered for (06 A credential is for one destination).
 	EnterAgain []string `json:"enter_again,omitempty"`
@@ -276,6 +277,14 @@ func connectionList(_ context.Context, a *app, raw json.RawMessage) (any, error)
 			j.Lock = "max"
 			if l.Full {
 				j.Lock = "full"
+			}
+		}
+		if l, ok, err := a.state.AccountLockOf(r.ID); err != nil {
+			j.AccountLock = "unreadable"
+		} else if ok {
+			j.AccountLock = "max"
+			if l.Lock.Full {
+				j.AccountLock = "full"
 			}
 		}
 		out = append(out, j)

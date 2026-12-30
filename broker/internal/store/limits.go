@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 
 	bolt "go.etcd.io/bbolt"
 	bolterrors "go.etcd.io/bbolt/errors"
@@ -46,7 +47,9 @@ var (
 type AccountLimit struct {
 	V       uint                `cbor:"v"`
 	Ceiling brokerlocal.Ceiling `cbor:"ceiling"`
-	Lock    *brokerlocal.Lock   `cbor:"lock,omitempty"` // of the connection it was set on; only the host clears it
+	// Locks are what the host locked the account to, by the connection it named. They all hold together. One stays when
+	// its connection is destroyed or deleted: only the host clears it.
+	Locks map[string]brokerlocal.Lock `cbor:"locks,omitempty"`
 }
 
 // AccountKeys names an account in the stores without telling which it is: keyed hashes, the newest key's first. An older
@@ -102,6 +105,9 @@ func OpenLimits(ctx context.Context, o LimitsOptions) (*Limits, error) {
 		return nil, ErrInsecureFile
 	case errors.Is(err, bolterrors.ErrTimeout):
 		return nil, ErrLocked
+	case err != nil && !errors.As(err, new(syscall.Errno)): // the file was read and is no database
+		return nil, fmt.Errorf("%w: the limits file isn't one: restore it with the stores or, if the pool's setup was "+
+			"interrupted, delete it and set the pool up again", ErrCorrupt)
 	case err != nil:
 		return nil, fmt.Errorf("store: open limits file: %w", err)
 	}
@@ -258,6 +264,27 @@ func (t *Tx) PutLimit(k AccountKeys, lim AccountLimit) error {
 	return putLimit(t.tx.Bucket(bucketLimits), k.Workspace, lim)
 }
 
+// EachLimit calls fn for every account limit of this workspace, with its name in the store. fn gets an error in the place
+// of a limit that can't be read.
+func (t *Tx) EachLimit(fn func(name []byte, lim AccountLimit, err error) error) error {
+	if !t.s.managed {
+		return ErrNotManaged
+	}
+	b := t.tx.Bucket(bucketLimits)
+	return b.ForEach(func(k, _ []byte) error {
+		lim, _, err := getLimit(b, [][]byte{k})
+		return fn(slices.Clone(k), lim, err)
+	})
+}
+
+// PutLimitNamed replaces the limit that EachLimit gave with this name.
+func (t *Tx) PutLimitNamed(name []byte, lim AccountLimit) error {
+	if !t.s.managed {
+		return ErrNotManaged
+	}
+	return putLimit(t.tx.Bucket(bucketLimits), [][]byte{name}, lim)
+}
+
 func getLimit(b *bolt.Bucket, keys [][]byte) (AccountLimit, bool, error) {
 	if len(keys) == 0 {
 		return AccountLimit{}, false, fmt.Errorf("%w: no limits key", ErrInvalid)
@@ -270,6 +297,11 @@ func getLimit(b *bolt.Bucket, keys [][]byte) (AccountLimit, bool, error) {
 		var lim AccountLimit
 		if err := dcbor.Unmarshal(v, &lim); err != nil || lim.V != 1 || brokerlocal.ValidateCeiling(lim.Ceiling) != nil {
 			return AccountLimit{}, false, fmt.Errorf("%w: account limit", ErrCorrupt)
+		}
+		for _, l := range lim.Locks {
+			if brokerlocal.ValidateCeiling(l.Max) != nil {
+				return AccountLimit{}, false, fmt.Errorf("%w: account limit", ErrCorrupt)
+			}
 		}
 		return lim, true, nil
 	}

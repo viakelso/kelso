@@ -36,7 +36,16 @@ func (p *poolEnv) accountLock() (l *brokerlocal.Lock) {
 	p.t.Helper()
 	if err := p.store.View(func(tx *store.Tx) error {
 		lim, _, err := tx.Limit(p.names())
-		l = lim.Lock
+		for _, k := range lim.Locks {
+			if l == nil {
+				l = &k
+				continue
+			}
+			l.Full = l.Full || k.Full
+			if l.Max, err = brokerlocal.ClipCeiling(l.Max, k.Max); err != nil {
+				return err
+			}
+		}
 		return err
 	}); err != nil {
 		p.t.Fatal(err)

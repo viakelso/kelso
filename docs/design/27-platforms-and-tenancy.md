@@ -175,6 +175,8 @@ read [--ops …] [--raw deny] [--mcp deny]`, or `--frozen` for "the current ceil
 - Only `kelso-broker lock clear` on the host removes it. The lock is part of the connection record, so its digest is in
   the state report, and the UI shows it on the connection: "Locked on the broker host: read-only. Changing it needs
   `kelso-broker lock clear` on <broker>."
+- In a [broker pool](37-managed-workspaces.md#when-an-accounts-lock-ends) a lock also belongs to the account, and outlives
+  the connection there.
 
 #### Host-set ceilings are locks
 

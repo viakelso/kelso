@@ -479,6 +479,15 @@ func (s *State) rekeyAccount(tx *store.Tx, prev, next brokerlocal.ConnectionReco
 	if err := tx.IndexAccountAt(next.Connector, newI, next.Account, next.ID); err != nil {
 		return refuse(brokerlocal.CodeInvalidObject, "account")
 	}
+	if s.st.Managed() { // a lock set before the pin goes with the account too
+		m, err := managementIn(tx)
+		if err != nil {
+			return err
+		}
+		if l, ok := m.Lock(next.ID); ok {
+			return s.lockAccount(tx, next, l)
+		}
+	}
 	return nil
 }
 

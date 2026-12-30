@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -38,10 +40,26 @@ type lockJSON struct {
 }
 
 type manageJSON struct {
-	Mode   string     `json:"mode"`
-	Allows string     `json:"allows"`
-	Locks  []lockJSON `json:"locks"`
-	Lock   string     `json:"lock"`
+	Mode         string            `json:"mode"`
+	Allows       string            `json:"allows"`
+	Locks        []lockJSON        `json:"locks"`
+	Lock         string            `json:"lock"`
+	AccountLocks []accountLockJSON `json:"account_locks,omitempty"` // in a broker pool
+}
+
+// accountLockJSON is what all locks on one account say together. It outlives the connections they were set on.
+type accountLockJSON struct {
+	Connections []string    `json:"connections"`
+	Gone        []string    `json:"gone,omitempty"` // deleted, or moved to another account
+	Full        bool        `json:"full"`
+	Max         ceilingJSON `json:"max"`
+	Clear       string      `json:"clear"` // the command that ends it
+}
+
+func accountLockOut(l state.AccountLock) accountLockJSON {
+	set := append(slices.Clone(l.Connections), l.Gone...)
+	return accountLockJSON{Connections: append([]string{}, l.Connections...), Gone: l.Gone, Full: l.Lock.Full, Max: ceilingOut(l.Lock.Max),
+		Clear: "kelso-broker lock clear " + set[0] + " --account"}
 }
 
 // unreadable turns an unreadable management object into the operator's next step.
@@ -70,6 +88,13 @@ func manageShow(_ context.Context, a *app, raw json.RawMessage) (any, error) {
 			j.Connector, j.Status = rec.Connector, rec.Status
 		}
 		out.Locks = append(out.Locks, j)
+	}
+	accounts, err := a.state.AccountLocks()
+	if err != nil {
+		return nil, fmt.Errorf("the locks of the accounts can't be read, so the accounts stay limited: %w", err)
+	}
+	for _, l := range accounts {
+		out.AccountLocks = append(out.AccountLocks, accountLockOut(l))
 	}
 	return out, nil
 }
@@ -106,7 +131,11 @@ func manageReset(_ context.Context, a *app, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	a.notify()
-	return fmt.Sprintf("management reset: mode %s, no locks: %s", in.Mode, modeAllows[in.Mode]), nil
+	locks := "no locks"
+	if l, err := a.state.AccountLocks(); err != nil || len(l) > 0 {
+		locks = "no locks on connections; those on accounts stay (kelso-broker manage show)"
+	}
+	return fmt.Sprintf("management reset: mode %s, %s: %s", in.Mode, locks, modeAllows[in.Mode]), nil
 }
 
 type lockArgs struct {
@@ -140,21 +169,58 @@ func lockSet(_ context.Context, a *app, raw json.RawMessage) (any, error) {
 	return fmt.Sprintf("connection %s is locked: %s. %s", in.Connection, what, lockNote), nil
 }
 
+type lockClearArgs struct {
+	Connection string `json:"connection"`
+	Account    bool   `json:"account,omitempty"`
+}
+
 func lockClear(_ context.Context, a *app, raw json.RawMessage) (any, error) {
-	var in connectionArgs
+	var in lockClearArgs
 	if err := decode(raw, &in); err != nil {
 		return nil, err
 	}
 	if in.Connection == "" {
 		return nil, errors.New("a connection id is required")
 	}
+	if in.Account {
+		changed, err := a.state.ClearAccountLock(in.Connection)
+		if err != nil {
+			return nil, unreadable(err)
+		}
+		a.notify()
+		if !changed {
+			return fmt.Sprintf("the account of connection %s was not locked", in.Connection), nil
+		}
+		return fmt.Sprintf("the account of connection %s is unlocked, with all its connections", in.Connection), nil
+	}
 	changed, err := a.state.ClearLock(in.Connection)
 	if err != nil {
 		return nil, unreadable(err)
 	}
 	a.notify()
+	left, locked, err := a.state.AccountLockOf(in.Connection)
+	if err != nil {
+		return nil, fmt.Errorf("connection %s has no lock now, but whether its account has one can't be read: %w", in.Connection, err)
+	}
+	if locked {
+		was := "is unlocked"
+		if !changed {
+			was = "was not locked"
+		}
+		return fmt.Sprintf("connection %s %s, but its account stays locked, by %s. kelso-broker lock clear %s --account ends all locks "+
+			"of the account", in.Connection, was, lockedBy(left), in.Connection), nil
+	}
 	if !changed {
 		return fmt.Sprintf("connection %s was not locked", in.Connection), nil
 	}
 	return fmt.Sprintf("connection %s is unlocked: the broker's management mode applies to it again", in.Connection), nil
+}
+
+// lockedBy names the connections whose locks an account still has.
+func lockedBy(l state.AccountLock) string {
+	by := slices.Clone(l.Connections)
+	for _, id := range l.Gone {
+		by = append(by, id+" (deleted or moved)")
+	}
+	return strings.Join(by, ", ")
 }

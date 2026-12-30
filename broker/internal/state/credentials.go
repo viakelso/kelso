@@ -243,10 +243,16 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 	expect := *c.Expect
 	var record []byte
 	var account store.AccountKeys
-	pool := s.st.Managed() && acct.ID != ""
+	// Whose credential it is. In a pool, one in a slot that names no account counts as the connection's account's, whose
+	// limits, lock and other connections it would pass by otherwise.
+	id := acct.ID
+	if id == "" && s.st.Managed() && c.Slot != brokerlocal.SlotApp {
+		id = rec.Account
+	}
+	pool := s.st.Managed() && id != ""
 	if pool {
 		at := rec
-		at.Account = acct.ID
+		at.Account = id
 		var err error
 		if account, err = s.accountKeys(ctx, at); err != nil { // here, because it may ask the key backend
 			return Committed{}, err
@@ -272,9 +278,12 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 		if !slices.Contains(cur.Slots, c.Slot) {
 			return refuse(brokerlocal.CodeInvalidObject, "slot")
 		}
+		if s.st.Managed() && acct.ID == "" && cur.Account != rec.Account { // the account was named meanwhile
+			return versionConflict()
+		}
 		next := cur
-		if acct.ID != "" {
-			if cur.Account != "" && cur.Account != acct.ID {
+		if id != "" {
+			if cur.Account != "" && cur.Account != id {
 				return refuse(brokerlocal.CodeAccountMismatch, "")
 			}
 			instance := ""
@@ -296,7 +305,7 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 				if pool && cur.Account != "" && tx.DestructionPending() {
 					return errStillKept // its own, for all that is known
 				}
-				for _, h := range tx.AccountHoldersAt(cur.Connector, instance, acct.ID) {
+				for _, h := range tx.AccountHoldersAt(cur.Connector, instance, id) {
 					if h == cur.ID || shared {
 						continue
 					}
@@ -309,8 +318,8 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 				}
 			}
 			if cur.Account == "" {
-				next.Account = acct.ID
-				if err := tx.IndexAccountAt(cur.Connector, instance, acct.ID, cur.ID); err != nil {
+				next.Account = id
+				if err := tx.IndexAccountAt(cur.Connector, instance, id, cur.ID); err != nil {
 					return err
 				}
 			}

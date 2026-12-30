@@ -347,6 +347,12 @@ func TestLockStaysWithTheAccount(t *testing.T) {
 	if _, err := p.st.ClearLock(c); err != nil {
 		t.Fatal(err)
 	}
+	if err := p.apply(c, wide()); state.Code(err) != brokerlocal.CodeCeilingLocked {
+		t.Fatalf("widened past the locks of the account's other connections: %v", err)
+	}
+	if ok, err := p.st.ClearAccountLock(c); err != nil || !ok {
+		t.Fatalf("clear the account's lock: %t, %v", ok, err)
+	}
 	if err := p.apply(c, wide()); err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"viakelso.com/kelso/broker/internal/store"
@@ -291,5 +292,24 @@ func TestDamagedLimitAllowsNothing(t *testing.T) {
 	}
 	if _, err := limit(s, k); !errors.Is(err, store.ErrCorrupt) {
 		t.Fatalf("damaged row: %v", err)
+	}
+}
+
+// A setup that ended while the file was written leaves one that is no database. Opening it must say what to do: neither a
+// start nor the setup gets past it.
+func TestHalfWrittenLimitsFile(t *testing.T) {
+	for _, size := range []int{5000, 64 << 10} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "limits.db")
+		if err := os.WriteFile(path, make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		kw := keyring(t, dir)
+		for _, create := range []bool{false, true} {
+			_, err := store.OpenLimits(context.Background(), store.LimitsOptions{Path: path, KeyWrapper: kw, Create: create})
+			if !errors.Is(err, store.ErrCorrupt) || !strings.Contains(err.Error(), "delete it and set the pool up again") {
+				t.Fatalf("%d bytes, create %t: %v", size, create, err)
+			}
+		}
 	}
 }
