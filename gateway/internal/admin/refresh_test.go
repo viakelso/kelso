@@ -23,6 +23,9 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 )
 
+// earlierVersion is one no major of a connector here ever has as its current version.
+const earlierVersion = "0.9.0"
+
 // aged makes connection id look created under an older connector version whose fence lacked the Confluence
 // roots: at the broker and at the gateway.
 func (w *confirmWorld) aged(id string) {
@@ -46,7 +49,7 @@ func (w *confirmWorld) aged(id string) {
 		if err := routing.Reported(w.ctx, q, w.wsp, w.broker.brk, rec, obj, time.Now()); err != nil {
 			return err
 		}
-		return q.ConnectionSetConnectorVersion(w.ctx, "1.6.0", time.Now(), string(w.wsp), id)
+		return q.ConnectionSetConnectorVersion(w.ctx, earlierVersion, time.Now(), string(w.wsp), id)
 	})
 }
 
@@ -93,7 +96,7 @@ func TestRefreshConnection(t *testing.T) {
 
 	pl := w.refreshPlan(c.Id)
 	if pl.UpToDate || !slices.Contains(pl.Added, wiki) || len(pl.Removed) != 0 || pl.Confirmation ||
-		pl.FromVersion == nil || *pl.FromVersion != "1.6.0" || pl.Label != "jira" || !slices.Contains(pl.Fence, wiki) {
+		pl.FromVersion == nil || *pl.FromVersion != earlierVersion || pl.Label != "jira" || !slices.Contains(pl.Fence, wiki) {
 		t.Fatalf("plan %+v", pl)
 	}
 	if g := w.get(c.Id); g.Fence != nil && slices.Contains(*g.Fence, wiki) {
@@ -126,7 +129,7 @@ func TestRefreshConnection(t *testing.T) {
 	}
 	entries := w.audit.Entries()
 	last := entries[len(entries)-1]
-	if last.Event != "connection.refreshed" || last.Fields["from_version"] != "1.6.0" || last.Fields["connection"] != c.Id {
+	if last.Event != "connection.refreshed" || last.Fields["from_version"] != earlierVersion || last.Fields["connection"] != c.Id {
 		t.Fatalf("audit %+v", last)
 	}
 	if pl := w.refreshPlan(c.Id); !pl.UpToDate || pl.FromVersion == nil || *pl.FromVersion != pl.ToVersion || pl.SignInAgain {
@@ -162,8 +165,9 @@ func TestRefreshPlanUnrecordedVersion(t *testing.T) {
 	if pl := w.refreshPlan(c.Id); !pl.UpToDate || pl.FromVersion == nil || *pl.FromVersion != pl.ToVersion {
 		t.Fatalf("plan after the refresh notes the version %+v", pl)
 	}
-	setVersion("1.6.0")
-	if pl := w.refreshPlan(c.Id); pl.UpToDate || len(pl.Added) != 0 {
+	setVersion(earlierVersion)
+	if pl := w.refreshPlan(c.Id); pl.UpToDate || len(pl.Added) != 0 || len(pl.Removed) != 0 || len(pl.SlotsAdded) != 0 ||
+		len(pl.SlotsRemoved) != 0 {
 		t.Fatalf("plan from an earlier version %+v", pl)
 	}
 }
@@ -315,7 +319,7 @@ func TestRefreshStepUpStatement(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%s", strings.Join(lines, "\n"))
-	if !mentions(lines, "atlassian", "1.6.0", pl.ToVersion) {
+	if !mentions(lines, "atlassian", earlierVersion, pl.ToVersion) {
 		t.Fatalf("no version line: %q", lines)
 	}
 	for _, u := range pl.Added {

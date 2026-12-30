@@ -280,6 +280,12 @@ WHERE workspace_id = @workspace_id AND id = @id AND status <> 'removed';
 -- name: WatchBatchGet :many
 SELECT * FROM watch_batches WHERE workspace_id = @workspace_id AND source_id = @source_id AND epoch = @epoch AND seq = @seq;
 
+-- name: WatchBatchLock :exec
+-- Serialises the batches of a source for the rest of the transaction, before any subscription is locked: the second of two
+-- identical batches then finds the first one's record. A lock of its own, since a source's row is locked after its
+-- subscriptions.
+SELECT pg_advisory_xact_lock(hashtextextended(workspace_id || '/batches/' || @source_id::text, 53)) FROM workspaces WHERE workspace_id = @workspace_id;
+
 -- name: WatchBatchInsert :exec
 INSERT INTO watch_batches (workspace_id, source_id, epoch, seq, batch_hash, items, gap, accepted_at)
 VALUES (@workspace_id, @source_id, @epoch, @seq, @batch_hash, @items, @gap, @now)

@@ -51,9 +51,9 @@ func checkQueued(e core.QueuedEvent) error {
 }
 
 // thinEvent reduces a service event to what a content: none subscription delivers (23 Who sees what): id, type,
-// source, subject (type, id and version only), time, seen and taint. Everything else, the item above all, never reaches
-// the queue.
-func thinEvent(body []byte) ([]byte, error) {
+// source, subject (type, id and version only), time, seen and taint, and in changes the mark, the fixed word its id was
+// made with (core.QueuedEvent.Mark; "" for none). Everything else, the item above all, never reaches the queue.
+func thinEvent(body []byte, mark string) ([]byte, error) {
 	m, err := jsonObject(body)
 	if err != nil {
 		return nil, err
@@ -88,6 +88,13 @@ func thinEvent(body []byte) ([]byte, error) {
 			return nil, err
 		}
 		out["subject"] = b
+	}
+	if mark != "" {
+		b, err := json.Marshal([]string{mark})
+		if err != nil {
+			return nil, err
+		}
+		out["changes"] = b
 	}
 	return json.Marshal(out)
 }
@@ -158,7 +165,7 @@ func (s *Queue) enqueueLocked(ctx context.Context, q *store.Queries, wsp core.Wo
 	for i, e := range fresh {
 		body := e.Body
 		if r.Content == string(core.ContentNone) && e.Source != "" {
-			if body, err = thinEvent(body); err != nil {
+			if body, err = thinEvent(body, e.Mark); err != nil {
 				return kelso.New(problem.InvalidInput, "event body")
 			}
 		}
@@ -530,10 +537,14 @@ func earlier(a, b string) bool {
 
 // systemEvent builds one of kelso's own events (api/schemas/event.v1.json, system_event) with a random id.
 func systemEvent(typ, subject string, data map[string]any, now time.Time) (core.QueuedEvent, error) {
+	return systemEventWithID(ids.New(ids.PrefixEvent), typ, subject, data, now)
+}
+
+// systemEventWithID is systemEvent with the given id.
+func systemEventWithID(id, typ, subject string, data map[string]any, now time.Time) (core.QueuedEvent, error) {
 	if data == nil {
 		data = map[string]any{}
 	}
-	id := ids.New(ids.PrefixEvent)
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)

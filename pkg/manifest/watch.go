@@ -29,6 +29,11 @@ type WatchSpec struct {
 	Cadence PollCadence `json:"cadence"`
 	// Events are the event types the normaliser may emit, each with its latency class and an optional tighter cap.
 	Events map[string]EventClass `json:"events"`
+	// IDVariants are the words that tell apart two events of one version of an item in the event's id
+	// (kit.Event.Variant), each with where every event with it shows it: an event type of Events, or
+	// IDVariantChanges. The gateway drops an event with any other variant, so an id tells a receiver nothing its
+	// event doesn't.
+	IDVariants map[string]string `json:"id_variants,omitempty"`
 	// Deletions says whether the kind reports deletions; deletions it doesn't report are never invented.
 	Deletions bool `json:"deletions,omitempty"`
 	// RequestsPerPoll is the expected number of requests per poll, for the budget check (default 1).
@@ -61,6 +66,25 @@ type WatchSpec struct {
 	// Subject says how an app addresses the kind's item in this connector's ops: the op
 	// input fields that name it and where each value comes from, and the grammar of subject.id (subject.go).
 	Subject *WatchSubject `json:"subject,omitempty"`
+}
+
+// IDVariantChanges is the value of an id variant the event names in its changes, thin events included.
+const IDVariantChanges = "changes"
+
+// IDVariantShown reports whether variant, the event's, is one w declares and an event of typ with these changes shows
+// it. An event without a variant is always fine.
+func (w WatchSpec) IDVariantShown(variant, typ string, changes []string) bool {
+	if variant == "" {
+		return true
+	}
+	where, ok := w.IDVariants[variant]
+	return ok && (where == typ || where == IDVariantChanges && slices.Contains(changes, variant))
+}
+
+// VersionShown reports whether an event of w about the item id shows its version: as the item's version (ShownVersion),
+// or because the version is the item's id (mail), which every event names.
+func (w WatchSpec) VersionShown(version, id string) bool {
+	return version == id || ShownVersion(w.Item.VersionOrder, version) != ""
 }
 
 // WatchStreamMatch is how a stream's message is matched to a source of one watch kind (WatchSpec.StreamMatch).

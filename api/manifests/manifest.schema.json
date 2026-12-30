@@ -2368,6 +2368,18 @@
               ]
             }
           },
+          "id_variants": {
+            "type": "object",
+            "description": "The fixed words that tell apart two events of one item version in the event id, each with where the event shows it: one of the kind's event types, or its changes",
+            "minProperties": 1,
+            "propertyNames": {
+              "pattern": "^[a-z][a-z_]{0,31}$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^(changes|[a-z_]+(\\.[a-z_]+)+)$"
+            }
+          },
           "deletions": {
             "type": "boolean"
           },

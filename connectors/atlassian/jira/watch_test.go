@@ -87,7 +87,7 @@ func checkEvents(t *testing.T, events []kit.Event) {
 		if _, err := latency.ClassOf(e.Type); err != nil {
 			t.Errorf("event type %s: %v", e.Type, err)
 		}
-		if e.Subject.Type != search.Identity.Type || e.Deleted || e.Version == "" || e.Time.IsZero() {
+		if e.Subject.Type != search.Identity.Type || e.Deleted || !m.Watches[spec.Kind].VersionShown(e.Version, e.Subject.ID) || e.Time.IsZero() {
 			t.Errorf("event %+v", e)
 		}
 		ids, err := manifest.ItemIDs(e.Item, "", search.Identity.ID)

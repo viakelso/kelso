@@ -257,7 +257,7 @@ func deletedEvent(p mmPost) (kit.Event, bool) {
 	}
 	b, err := json.Marshal(ref)
 	e := kit.Event{Type: "message.deleted", Subject: kit.Subject{Type: ItemPost, ID: p.ID}, Deleted: true, Item: b,
-		Version: strconv.FormatInt(cmp.Or(p.EditAt, p.CreateAt), 10), Variant: "deleted"}
+		Version: strconv.FormatInt(cmp.Or(p.EditAt, p.CreateAt), 10), Variant: variantDeleted}
 	if p.DeleteAt > 0 {
 		e.Time = time.UnixMilli(p.DeleteAt).UTC()
 	}
@@ -267,7 +267,15 @@ func deletedEvent(p mmPost) (kit.Event, bool) {
 // emojiNameRE is an emoji's name as the server takes it for a reaction (model.Reaction.IsValid).
 var emojiNameRE = regexp.MustCompile(`^[a-zA-Z0-9_+-]{1,64}$`)
 
-// reactedEvent is a reaction added to a post of channel, or removed from it.
+// The variants of an event's id (id_variants in the manifest), each said by the event's type.
+const (
+	variantDeleted  = "deleted"
+	variantReaction = "reaction"
+)
+
+// reactedEvent is a reaction added to a post of channel, or removed from it. Its id has the reaction's time and no word
+// on who reacted, with which emoji or whether it was added: a data rule or a thin event hides those. So two reactions to
+// a post in one millisecond are one event.
 func reactedEvent(channel string, r mmReaction, action, host string) (kit.Event, bool) {
 	if !ValidID(r.PostID) || !ValidID(r.UserID) || !emojiNameRE.MatchString(r.EmojiName) || r.at() <= 0 {
 		return kit.Event{}, false
@@ -275,7 +283,7 @@ func reactedEvent(channel string, r mmReaction, action, host string) (kit.Event,
 	b, err := json.Marshal(postRef{ID: r.PostID, ChannelID: channel,
 		Reaction: &PostReaction{EmojiName: r.EmojiName, UserID: r.UserID, Action: action}})
 	e := kit.Event{Type: "message.reacted", Subject: kit.Subject{Type: ItemPost, ID: r.PostID}, Item: b,
-		Version: strconv.FormatInt(r.at(), 10), Variant: action + "/" + r.UserID + "/" + r.EmojiName,
+		Version: strconv.FormatInt(r.at(), 10), Variant: variantReaction,
 		Time: time.UnixMilli(r.at()).UTC(), Actor: &kit.Actor{ID: r.UserID}, Changes: []string{"reactions"}}
 	if host != "" {
 		e.Subject.URL = "https://" + host + "/_redirect/pl/" + r.PostID

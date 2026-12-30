@@ -556,6 +556,7 @@ func FuzzNormalize(f *testing.F) {
 	}
 	f.Add(200, []byte(`{"data":{"issues":{"nodes":[{"history":{"nodes":[1,null,{"fromX":{}}]}}]}}}`))
 	f.Add(400, []byte(`{"errors":[{"extensions":{"code":"`+strings.Repeat("A", 100)+`"}}]}`))
+	watches := loadManifest(f).Watches
 	f.Fuzz(func(t *testing.T, status int, body []byte) {
 		for _, w := range linear.Watches() {
 			evs, err := w.Normalize(nil, kit.RawPage{Status: status, Body: body})
@@ -564,7 +565,7 @@ func FuzzNormalize(f *testing.F) {
 			}
 			spec := w.Spec()
 			for _, e := range evs {
-				if e.Subject.Type != spec.Item || e.Subject.ID == "" || e.Version == "" || !slices.Contains(spec.Events, e.Type) || !json.Valid(e.Item) {
+				if e.Subject.Type != spec.Item || e.Subject.ID == "" || !watches[spec.Kind].VersionShown(e.Version, e.Subject.ID) || !slices.Contains(spec.Events, e.Type) || !json.Valid(e.Item) {
 					t.Fatalf("%s: bad event %+v", spec.Kind, e)
 				}
 				for _, c := range e.Changes {

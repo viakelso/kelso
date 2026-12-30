@@ -124,7 +124,7 @@ func checkEvents(t testing.TB, m manifest.Manifest, k kit.WatchKind, evs []kit.E
 		if _, err := latency.ClassOf(e.Type); err != nil {
 			t.Errorf("%s: %v", e.Type, err)
 		}
-		if e.Subject.Type != s.Item || e.Version == "" || e.Time.IsZero() || e.Deleted {
+		if e.Subject.Type != s.Item || !m.Watches[s.Kind].VersionShown(e.Version, e.Subject.ID) || e.Time.IsZero() || e.Deleted {
 			t.Errorf("event %+v", e)
 		}
 		if n, err := strconv.ParseInt(e.Subject.ID, 10, 64); err != nil || n <= 0 {
@@ -138,7 +138,6 @@ func checkEvents(t testing.TB, m manifest.Manifest, k kit.WatchKind, evs []kit.E
 			t.Errorf("event id: %v", err)
 		}
 	}
-	_ = m
 }
 
 // TestNormalizePages: a 304 is no change; a failed or non-list page is ErrPage; an empty list is no events.

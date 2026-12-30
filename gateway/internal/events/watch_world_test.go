@@ -102,6 +102,7 @@ type testIssue struct {
 	Author    string      `json:"author"`
 	Title     string      `json:"title"`
 	WebURL    string      `json:"web_url"`
+	Variant   string      `json:"variant"`
 }
 
 func (testWatchKind) Normalize(_ kit.Ctx, page kit.RawPage) ([]kit.Event, error) {
@@ -126,7 +127,7 @@ func (testWatchKind) Normalize(_ kit.Ctx, page kit.RawPage) ([]kit.Event, error)
 			typ = "pull.merged" // not a type of the kind: dropped
 		}
 		ev := kit.Event{Type: typ, Subject: kit.Subject{Type: testItem, ID: it.ID.String(), Title: it.Title,
-			URL: it.WebURL}, Version: it.UpdatedAt, Time: t, Item: raw}
+			URL: it.WebURL}, Version: it.UpdatedAt, Variant: it.Variant, Time: t, Item: raw}
 		if it.Author != "" {
 			ev.Actor = &kit.Actor{ID: it.Author, Name: it.Author}
 		}
@@ -147,6 +148,7 @@ func testManifest() manifest.Manifest {
 			Cadence: manifest.PollCadence{MinS: 30, DefaultS: 60, MaxS: 294},
 			Events: map[string]manifest.EventClass{"issue.updated": {Class: "activity"},
 				"issue.commented": {Class: "comment"}, "issue.closed": {Class: "activity"}},
+			IDVariants:      map[string]string{"left_involvement": manifest.IDVariantChanges},
 			RequestsPerPoll: 1, RateGroup: "rest"}}}
 }
 

@@ -213,7 +213,7 @@ func checkEvents(t testing.TB, m manifest.Manifest, w kit.WatchKind, page []byte
 		if i > 0 && e.Time.Before(evs[i-1].Time) {
 			t.Errorf("event %d: out of change order", i)
 		}
-		if e.Subject.Type != s.Item || e.Subject.ID == "" || e.Version == "" || e.Deleted {
+		if e.Subject.Type != s.Item || e.Subject.ID == "" || !ws.VersionShown(e.Version, e.Subject.ID) || e.Deleted {
 			t.Errorf("event %d: subject %+v version %q deleted %v", i, e.Subject, e.Version, e.Deleted)
 		}
 		ids, err := manifest.ItemIDs(e.Item, "", ws.Item.ID)

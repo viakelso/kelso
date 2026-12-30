@@ -802,7 +802,9 @@ broker that holds the connection, and admits and reports against it (above). `So
 or the next session, so they mustn't wait behind slow batches nor be dropped with them.
 
 The broker commits a source's cursor **only after the gateway's `WatchAck`** for that batch, and the gateway sends
-the ack only after the batch's events are committed to the queues in one transaction. A crash anywhere repeats the
+the ack only after the batch's events are committed to the queues in one transaction, the source's gap event among them
+when the batch has one: a batch is never accepted without its gap, and copies of a batch, one after the other or at the
+same time, give one gap. A crash anywhere repeats the
 batch, never skips it. A broker that gets no ack within 60 s re-sends the batch, byte for byte, with the same epoch
 and `seq`.
 
@@ -868,9 +870,10 @@ The item version that the event id hashes is also given to the app:
 It is a string: the service's value on an event, and on a result the op's output field, which may spell the same time
 in another way (a number in its JSON spelling). A `time` version is always in RFC 3339 form: an offset the service
 writes without its colon gets it (Jira's `+0000` shows as `+00:00`), and the event id still hashes the service's
-spelling. kelso makes none up: an item type or op without one below has none, and a version that isn't 1 to 256
-printable ASCII characters without spaces is left out. How two versions compare is declared beside the version
-pointer in the manifest (`watches.<kind>.item.version_order`, `ops[].identity.version_order`):
+spelling. kelso makes none up: an item type or op without one below has none, and a result's version that isn't
+1 to 256 printable ASCII characters without spaces is left out. An event whose version isn't is not delivered (below),
+unless the version is the item's id, as mail's is: then only `subject.version` is left out. How two versions compare is
+declared beside the version pointer in the manifest (`watches.<kind>.item.version_order`, `ops[].identity.version_order`):
 
 | `version_order` | Can two versions be ordered? |
 |---|---|
@@ -889,8 +892,30 @@ Rules for an app:
 - An event may name a version the service has already moved past, so a read after it can give a newer one.
 
 The event id hashes this version too. Where one version gives two events that say different things, the id also
-hashes a variant after it (`<version>#<variant>`; `kit.Event.Variant`: Jira's `left_involvement`), which
-`subject.version` leaves out.
+hashes a variant after it (`<version>#<variant>`; `kit.Event.Variant`), which `subject.version` leaves out. A variant is
+a fixed word that the watch kind declares (`id_variants` in the manifest), with where the event shows it: by its type,
+or in `changes`, which then names the word in a thin event too. So **an id is made only
+of what every event with it shows**, whatever a data rule or `content: none` leaves out.
+
+The gateway doesn't deliver an event it can't check: a type, item or variant the kind doesn't declare, a variant or a
+version the event wouldn't show. It is no silent loss: the subscriptions of the source's owners that added the type
+`subscription.gap` to their `system_types` get one for the time since its last batch, without what was refused, and `last_gap_at` of the watch says it. The batch's other events are
+delivered and the batch is accepted, since sending it again would end the same way.
+
+| Variant | Kinds | Shown by |
+|---|---|---|
+| `left_involvement` | `atlassian.jira.issue.changed` | `changes` |
+| `deleted` | `mattermost.post.changed`, `mattermost.post.account_changed` | the type, `message.deleted` |
+| `reaction` | `mattermost.post.changed`, `mattermost.post.account_changed` | the type, `message.reacted` |
+
+A Mattermost reaction's id therefore doesn't depend on who reacted, with which emoji, or whether the reaction was added or
+removed, which an event may hide. **Two reactions to one post within the same millisecond are one event:** the queue
+keeps the first, and nothing says that there was a second.
+
+For an app, **a reaction event says that a post's reactions changed; it is no full record of the changes.** Read the post's
+current reactions with the read op instead of adding up `added` and `removed`. Handle a state that was read before without
+harm: two events may lead to the same one. An event read before can come once more under another id after an update of
+kelso that changes how ids are made (the changelog names it).
 
 | Item type | Where | Watch kinds or ops | Version field | Order | Notes |
 |---|---|---|---|---|---|
@@ -1116,8 +1141,9 @@ app can do:
 
 - `watch.created`, `watch.paused`, `watch.resumed`, `watch.deleted` with the owner chain and the policy decision (a
   watch deleted with its subscription: cause `subscription_deleted`);
-- `watch.batch` per accepted batch: source, epoch, `batch_seq`, item count, the broker receipt's hash, the gap flag; no
-  content; `watch.polls` per `PollSummary` (receipt range, poll count, stream messages dropped by the target filter);
+- `watch.batch` per accepted batch: source, epoch, `batch_seq`, item count, the count of events refused, the broker
+  receipt's hash, the gap flag; no content; `watch.polls` per `PollSummary` (receipt range, poll count, stream messages
+  dropped by the target filter);
   so 50 quiet sources polled every 30 s give about 5 000 summary entries a day instead of 144 000;
 - `subscription.acked` coalesced per minute, and `subscription.gap` when events expire unacked;
 - `watch.limit_near`, `watch.limit_reached`, `subscription.limit_near` and `subscription.limit_reached` at a limit
@@ -1225,7 +1251,8 @@ It is not built yet: apps pull, which also works on a private network.
 - Thin events are a special case: an admin can create a subscription with `content: none`, which
   delivers ids, types and subjects only, and lets the receiver fetch details with its own token. In a thin event
   `subject` holds the type, the service's id and the item's version only, without a URL or title, since those can
-  carry titles.
+  carry titles. `changes` is left out, but for Jira's `left_involvement`: a word of kelso's own that is part of the event's
+  [id](#item-versions).
 
 ## Webhook ingress (later)
 

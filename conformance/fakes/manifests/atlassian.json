@@ -1754,7 +1754,7 @@
     }
   ],
   "title": "Atlassian (test manifest for conformance/fakes)",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "watches": {
     "atlassian.jira.issue.changed": {
       "cadence": {
@@ -1775,6 +1775,9 @@
         "issue.created": "activity",
         "issue.reopened": "activity",
         "issue.updated": "activity"
+      },
+      "id_variants": {
+        "left_involvement": "changes"
       },
       "item": {
         "id": "/id",

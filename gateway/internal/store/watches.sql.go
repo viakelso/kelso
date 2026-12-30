@@ -863,6 +863,18 @@ func (q *Queries) WatchBatchLastAccepted(ctx context.Context, workspaceID string
 	return items, nil
 }
 
+const watchBatchLock = `-- name: WatchBatchLock :exec
+SELECT pg_advisory_xact_lock(hashtextextended(workspace_id || '/batches/' || $1::text, 53)) FROM workspaces WHERE workspace_id = $2
+`
+
+// Serialises the batches of a source for the rest of the transaction, before any subscription is locked: the second of two
+// identical batches then finds the first one's record. A lock of its own, since a source's row is locked after its
+// subscriptions.
+func (q *Queries) WatchBatchLock(ctx context.Context, sourceID string, workspaceID string) error {
+	_, err := q.db.Exec(ctx, watchBatchLock, sourceID, workspaceID)
+	return err
+}
+
 const watchBatchPrune = `-- name: WatchBatchPrune :execrows
 DELETE FROM watch_batches WHERE workspace_id = $1 AND accepted_at < $2
 `

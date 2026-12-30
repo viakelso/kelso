@@ -97,6 +97,7 @@ func normalize(t *testing.T, e *env, k kit.WatchKind, page kit.RawPage) []kit.Ev
 func checkEvents(t *testing.T, k kit.WatchKind, evs []kit.Event) {
 	t.Helper()
 	spec := k.Spec()
+	ws := loadManifest(t).Watches[spec.Kind]
 	for _, ev := range evs {
 		if !slices.Contains(spec.Events, ev.Type) {
 			t.Errorf("%s emitted undeclared type %s", spec.Kind, ev.Type)
@@ -104,7 +105,7 @@ func checkEvents(t *testing.T, k kit.WatchKind, evs []kit.Event) {
 		if _, err := latency.ClassOf(ev.Type); err != nil {
 			t.Errorf("event type %s has no latency class", ev.Type)
 		}
-		if ev.Subject.Type != spec.Item || ev.Subject.ID == "" || ev.Version == "" {
+		if ev.Subject.Type != spec.Item || ev.Subject.ID == "" || !ws.VersionShown(ev.Version, ev.Subject.ID) {
 			t.Errorf("bad subject or version: %+v", ev)
 		}
 		if _, err := eventref.EventID(eventref.Item{Connection: "con_test", Type: ev.Subject.Type, ID: ev.Subject.ID, Version: ev.Version}); err != nil {
