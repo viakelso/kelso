@@ -105,7 +105,6 @@ func (s *State) destroy(ctx context.Context, con, slot string, upTo uint64) erro
 	case err != nil:
 		return refuse(grant.RefusalStoreUnavailable, "")
 	}
-	s.tellGone(con)
 	if err := s.st.ReplaceKey(ctx, order); err != nil {
 		return refuse(grant.RefusalStoreUnavailable, "")
 	}

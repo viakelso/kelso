@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
@@ -52,7 +53,11 @@ func TestForgetDropsOnlyWhatIsGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &Manager{c: Config{State: s, Now: time.Now}}
+	m, err := New(Config{State: s, BrokerID: "brk_aaaaaaaaaaaaaaaaaaaaaaaaaa", HTTP: http.DefaultClient,
+		RedirectURI: "https://gateway.example" + CallbackPath})
+	if err != nil {
+		t.Fatal(err)
+	}
 	cur, err := st.CommitRotated(ctx, store.Credential{Connection: con, Slot: brokerlocal.SlotDefault, Kind: store.KindOAuth2,
 		Secret: store.NewSecret([]byte("stored"))}, 0)
 	if err != nil {
@@ -61,32 +66,38 @@ func TestForgetDropsOnlyWhatIsGone(t *testing.T) {
 	renewed := []byte("canary-renewed")
 	f := m.flight(con, brokerlocal.SlotDefault)
 	f.pending, f.pendingBase, f.pendingOf = &store.Credential{Secret: store.NewSecret(renewed)}, cur.Version, cur.Fingerprint
+	f.refused, f.refusedCred, f.refusedErr = true, cur.Fingerprint, ErrRefused
 
 	m.Forget(con)
 	if f.pending == nil {
 		t.Fatal("the only good refresh token of a stored credential is lost")
 	}
-	if err := st.Update(func(tx *store.Tx) error { _, err := tx.DeleteCredential(con, brokerlocal.SlotDefault); return err }); err != nil {
-		t.Fatal(err)
+	if !f.refused {
+		t.Fatal("a refused refresh token of a stored credential would be sent again")
 	}
 	m.Forget("con_bbbbbbbbbbbbbbbbbbbbbbbbbb")
 	if f.pending == nil {
 		t.Fatal("another connection's order dropped it")
 	}
 
-	// A renewal is under way: the caller doesn't wait for the service's answer, and the tokens go when it has ended.
+	// A renewal is under way: the change doesn't wait for the service's answer, and the tokens go when it has ended.
 	f.mu.Lock()
-	returned := make(chan struct{})
-	go func() { m.Forget(con); close(returned) }()
+	returned := make(chan error)
+	go func() {
+		returned <- st.Update(func(tx *store.Tx) error { _, err := tx.DeleteCredential(con, brokerlocal.SlotDefault); return err })
+	}()
 	select {
-	case <-returned:
+	case err := <-returned:
+		if err != nil {
+			t.Error(err)
+		}
 	case <-time.After(10 * time.Second):
-		t.Error("Forget waits for a renewal")
+		t.Error("the change waits for a renewal")
 	}
 	f.mu.Unlock()
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
 		f.mu.Lock()
-		dropped := f.pending == nil && bytes.Equal(renewed, make([]byte, len(renewed)))
+		dropped := f.pending == nil && bytes.Equal(renewed, make([]byte, len(renewed))) && !f.refused && f.refusedErr == nil
 		f.mu.Unlock()
 		if dropped {
 			return

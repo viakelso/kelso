@@ -20,6 +20,8 @@ type Tx struct {
 	s  *Store
 	// unpinned says that an account index entry was removed, so an account may be without a pin (forgetEarlier).
 	unpinned bool
+	// gone are the connections a credential of which was deleted or overwritten (OnGone).
+	gone []string
 }
 
 // Writable reports whether the transaction may write.

@@ -121,35 +121,6 @@ func TestRepeatedDestructionIsLoggedOnce(t *testing.T) {
 	}
 }
 
-// Whoever keeps values of a credential in memory is told when it goes, also when the key backend is away: the order isn't
-// confirmed then, but the credential is out of use.
-func TestWhatIsGoneIsForgotten(t *testing.T) {
-	ctx := context.Background()
-	for name, take := range map[string]func(*poolEnv, string) error{
-		"destroyed": func(p *poolEnv, con string) error { return orderDestroy(p.env, con, 100) },
-		"deleted": func(p *poolEnv, con string) error {
-			return p.st.LocalDeleteCredential(ctx, con, brokerlocal.SlotDefault)
-		},
-		"connection deleted": func(p *poolEnv, con string) error { return p.st.LocalDeleteConnection(ctx, con) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			p := newPool(t)
-			con := p.add(nil)
-			if _, err := p.signIn(con); err != nil {
-				t.Fatal(err)
-			}
-			var told []string
-			p.st.OnGone(func(con string) { told = append(told, con) })
-			if err := take(p, con); err != nil {
-				t.Fatal(err)
-			}
-			if len(told) != 1 || told[0] != con {
-				t.Fatalf("told of %v, want %s once", told, con)
-			}
-		})
-	}
-}
-
 // A pool takes no pasted credential over the tunnel. It refuses one before it opens it: nobody needs its content.
 func TestPoolRefusesASealedCredentialUnopened(t *testing.T) {
 	p := newPool(t)

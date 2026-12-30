@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -802,5 +803,47 @@ func TestDamagedRowGoesUnread(t *testing.T) {
 	}
 	if got := kw.Versions(s.KeySpace(), keywrap.PurposeCredential); len(got) != 1 {
 		t.Fatalf("keys %v, want only the new one", got)
+	}
+}
+
+// Whoever keeps values of a credential in memory hears of every way it can go, once the change holds and also when the key
+// backend is away. A change that fails says nothing.
+func TestEveryoneHearsWhatWent(t *testing.T) {
+	remove := func(s *store.Store) error {
+		return s.Update(func(tx *store.Tx) error { _, err := tx.DeleteCredential(con1, "default"); return err })
+	}
+	for name, tc := range map[string]struct {
+		take func(*store.Store) error
+		want []string
+	}{
+		"replaced":           {func(s *store.Store) error { return signIn(s, con1, 3, "new") }, []string{con1}},
+		"deleted":            {remove, []string{con1}},
+		"destroyed":          {func(s *store.Store) error { return destroy(s, con1, 1) }, []string{con1}},
+		"connection deleted": {func(s *store.Store) error { return s.Update(func(tx *store.Tx) error { return tx.DeleteRecord(con1) }) }, []string{con1}},
+		"nothing went":       {func(s *store.Store) error { return destroy(s, con1, 0) }, nil},
+		"undone": {func(s *store.Store) error {
+			return s.Update(func(tx *store.Tx) error {
+				_, err := tx.DeleteCredential(con1, "default")
+				return errors.Join(err, errKeys)
+			})
+		}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, kw, _ := managed(t)
+			for _, con := range []string{con1, con2} {
+				if err := signIn(s, con, generation(t, s), "secret"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			generation(t, s)
+			var first, second []string
+			s.OnGone(func(con string) { first = append(first, con) })
+			s.OnGone(func(con string) { second = append(second, con) })
+			kw.rotate = true
+			_ = tc.take(s) // the key change after it fails
+			if !slices.Equal(first, tc.want) || !slices.Equal(second, tc.want) {
+				t.Fatalf("told of %v and %v, want %v", first, second, tc.want)
+			}
+		})
 	}
 }

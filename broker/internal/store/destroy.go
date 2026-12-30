@@ -238,6 +238,7 @@ func (t *Tx) RetireUpTo(con, slot string, upTo uint64) (uint64, error) {
 		}
 	}
 	if stored && row.Gen <= upTo {
+		t.goes(con)
 		if err := t.tx.Bucket(bucketCreds).Delete(credKey(con, slot)); err != nil {
 			return 0, err
 		}

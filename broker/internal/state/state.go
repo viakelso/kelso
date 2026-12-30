@@ -222,7 +222,6 @@ type State struct {
 	gwFileProtocol atomic.Uint32 // Welcome.file_protocol of the current gateway session (local.go)
 
 	renewer atomic.Pointer[Renewer] // renews OAuth credentials before a check probes them (SetRenewer)
-	gone    atomic.Pointer[func(con string)]
 
 	refMu      sync.Mutex // guards the refusal log budget
 	refSeen    map[string]time.Time
@@ -406,13 +405,3 @@ func grantRefusal(err error) string {
 // SetRenewer installs the OAuth renewer Check uses (the OAuth manager is built after the state). Without one, Check
 // probes an OAuth credential as stored.
 func (s *State) SetRenewer(r Renewer) { s.renewer.Store(&r) }
-
-// OnGone installs what is called after a connection's credential was destroyed or deleted, for those that keep values of it
-// in memory. It must not block.
-func (s *State) OnGone(f func(con string)) { s.gone.Store(&f) }
-
-func (s *State) tellGone(con string) {
-	if f := s.gone.Load(); f != nil {
-		(*f)(con)
-	}
-}

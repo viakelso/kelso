@@ -266,7 +266,16 @@ func (t *Tx) PutCredential(sc *SealedCredential, expect uint32) error {
 	if err != nil {
 		return err
 	}
+	if ok {
+		t.goes(sc.row.Con)
+	}
 	return creds.Put(credKey(sc.row.Con, sc.row.Slot), b)
+}
+
+func (t *Tx) goes(con string) {
+	if !slices.Contains(t.gone, con) {
+		t.gone = append(t.gone, con)
+	}
 }
 
 // RecordServers writes servers to the row of a credential that was stored without any. It needs no decryption, so the row
@@ -302,6 +311,7 @@ func (t *Tx) DeleteCredential(con, slot string) (bool, error) {
 			return false, err
 		}
 	}
+	t.goes(con)
 	return true, b.Delete(k)
 }
 

@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -104,6 +105,9 @@ type Store struct {
 	keyChange sync.Mutex // one ReplaceKey at a time
 	macKey    sync.Mutex // one macRef at a time
 	keySpace  string     // managed: the name of this store's own keys (destroy.go)
+
+	hearMu sync.Mutex
+	hear   []func(con string)
 }
 
 // Open opens or creates the state file. It refuses a file that isn't a private regular file, makes sure the
@@ -281,13 +285,39 @@ func (s *Store) Update(fn func(*Tx) error) error {
 	if s.closed.Load() {
 		return ErrClosed
 	}
-	return s.db.Update(func(tx *bolt.Tx) error {
+	var gone []string
+	if err := s.db.Update(func(tx *bolt.Tx) error {
 		t := &Tx{tx: tx, s: s}
-		if err := fn(t); err != nil || !t.unpinned {
+		if err := fn(t); err != nil {
 			return err
 		}
+		gone = t.gone
+		if !t.unpinned {
+			return nil
+		}
 		return t.forgetEarlier() // only now: a pin that moves is gone for a moment
-	})
+	}); err != nil {
+		return err
+	}
+	if len(gone) > 0 {
+		s.hearMu.Lock()
+		hear := slices.Clone(s.hear)
+		s.hearMu.Unlock()
+		for _, con := range gone {
+			for _, f := range hear {
+				f(con)
+			}
+		}
+	}
+	return nil
+}
+
+// OnGone adds a function that is called after a credential of a connection was deleted or overwritten, in whatever way, for
+// those that keep values of it in memory. It is called before Update returns, and it must not block or change the store.
+func (s *Store) OnGone(f func(con string)) {
+	s.hearMu.Lock()
+	defer s.hearMu.Unlock()
+	s.hear = append(s.hear, f)
 }
 
 // Path returns the file path of the store.
