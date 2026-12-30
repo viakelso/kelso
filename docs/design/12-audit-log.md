@@ -233,13 +233,13 @@ needs only network access to the checkpoint endpoint and stores its last cosigne
 
 ## Broker receipt log
 
-Each broker keeps its own hash-chained log of the receipts it signed
-([06](06-broker-protocol-and-grants.md#receipts)), in its local store, with checkpoints signed by its identity key.
-On laptop brokers the log rotates by size (default 64 MiB, keeping 8 segments). The newest checkpoint of each
-rotated segment is kept, so the chain stays verifiable. Stateless `gateway-sealed` pool brokers have no local log.
-They ship receipts to a sink the workspace chooses, and without one, reconciliation for them is marked "not
-independent" ([06](06-broker-protocol-and-grants.md#receipts)). `kelso-broker receipts export --since …` produces a
-signed bundle.
+Each broker keeps its own hash-chained log of the receipts it signed ([06](06-broker-protocol-and-grants.md#receipts)),
+in its local store, with checkpoints signed by its identity key. On laptop brokers the log rotates by size (default 64
+MiB, keeping 8 segments). The newest checkpoint of each rotated segment is kept, so the chain stays verifiable. The size
+is stored beside the log, so a start doesn't read the log; the chain is checked by an export's verifier, not at the
+start. Stateless `gateway-sealed` pool brokers have no local log. They ship receipts to a sink the workspace chooses,
+and without one, reconciliation for them is marked "not independent" ([06](06-broker-protocol-and-grants.md#receipts)).
+`kelso-broker receipts export --since …` produces a signed bundle.
 
 Formats are in `api/cddl/receipt.cddl` (`receipt-log-entry`, `refusal-tally`, `log-checkpoint`, `log-export`). An
 entry holds either one receipt or a refusal tally, and its hash covers its `prev`, so each entry commits to the whole

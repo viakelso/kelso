@@ -53,3 +53,6 @@ func (s *Store) Rows(bucket string) (n int) {
 	_ = s.View(func(t *Tx) error { n = t.tx.Bucket([]byte(bucket)).Stats().KeyN; return nil })
 	return n
 }
+
+// Size returns the log size the chain rotates by.
+func (c *Chain) Size() int64 { return c.size.Load() }

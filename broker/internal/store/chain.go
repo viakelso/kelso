@@ -83,8 +83,10 @@ func NewChain(st *Store, spec ChainSpec, signer cose.Signer, now func() time.Tim
 		now = time.Now
 	}
 	c := &Chain{st: st, spec: spec, signer: signer, now: now}
+	known := false
 	err := st.View(func(tx *Tx) error {
-		_, size := tx.LogSize(spec.Log)
+		var size int64
+		size, known = tx.StoredLogSize(spec.Log)
 		c.size.Store(size)
 		last, _, ok := tx.Last(spec.Log)
 		if !ok {
@@ -101,6 +103,13 @@ func NewChain(st *Store, spec ChainSpec, signer cose.Signer, now func() time.Tim
 		}
 		return nil
 	})
+	if err == nil && !known {
+		err = st.Update(func(tx *Tx) error {
+			size, err := tx.CountLogSize(spec.Log)
+			c.size.Store(size)
+			return err
+		})
+	}
 	if err != nil {
 		return nil, err
 	}
