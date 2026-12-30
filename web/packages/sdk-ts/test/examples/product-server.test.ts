@@ -7,9 +7,8 @@ import { createServer, type IncomingMessage } from "node:http";
 
 import { describe, it } from "vitest";
 
-import { type BrowserSession, Product, Refused } from "../../examples/managed-product";
-import { importClientKey, type PrivateJWK } from "../../src/app";
-import { createDPoPKey } from "../../src/dpop";
+import { type BrowserSession, Refused } from "../../examples/managed-product";
+import { productFromInfo } from "../../examples/managed-product-config";
 import { MemoryStore } from "./memory-store";
 
 const infoPath = process.env.KELSO_FAKE_INFO;
@@ -22,20 +21,12 @@ interface Person {
   closed: boolean;
 }
 
-async function newProduct(store: MemoryStore): Promise<{ product: Product; port: number }> {
-  const info = JSON.parse(readFileSync(infoPath!, "utf8")) as { gateway: string; client_id: string; manage_key: PrivateJWK; act_key: PrivateJWK; return_url: string };
-  const product = new Product({
-    issuer: info.gateway, clientId: info.client_id, returnUrl: info.return_url, poll: 50, store,
-    manageKey: await importClientKey(info.manage_key), actKey: await importClientKey(info.act_key),
-    manageDPoP: await createDPoPKey(), actDPoP: await createDPoPKey(),
-  });
-  return { product, port: Number(new URL(info.return_url).port) };
-}
-
 describe.skipIf(!infoPath)("the sample as a product under test", () => {
   it("serves until it is told to stop", async () => {
     const store = new MemoryStore({ generation: "new", reconciled: true });
-    const { product, port } = await newProduct(store);
+    const product = await productFromInfo(infoPath!, store);
+    const { return_url } = JSON.parse(readFileSync(infoPath!, "utf8")) as { return_url: string };
+    const port = Number(new URL(return_url).port);
     const ended = (p: Person) => store.ended.some((e) => e.workspace === p.workspace && (e.id === undefined || e.id === p.id));
     const people = new Map<string, Person>();
     const browsers = new Map<string, BrowserSession>();

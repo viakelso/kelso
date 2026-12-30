@@ -60,64 +60,50 @@ func (g *Gateway) note(e *managed.Entry, status int, bad *refusal) {
 }
 
 func (g *Gateway) serveToken(w http.ResponseWriter, r *http.Request, f url.Values) {
-	w.Header().Set("DPoP-Nonce", g.nonce)
-	if r.Header.Get("Kelso-Client") == "" {
-		no(problem.Unauthenticated, "the Kelso-Client header is required").writeProblem(w)
-		return
-	}
 	e := &managed.Entry{Operation: "oauthToken"}
 	if f.Get("grant_type") == grantUser {
 		e.Operation = managed.UserToken
 	}
-	// A scripted answer comes after the caller has proven itself, as every cause does.
+	if a := g.scripted(true, e.Operation); a != nil {
+		g.inFront(w, e, a.Raw)
+		return
+	}
+	w.Header().Set("DPoP-Nonce", g.nonce)
+	q, bad := g.admit(r, f, e)
 	var script *managed.Answer
-	if _, _, _, bad := g.peek(r, f); bad == nil {
-		script = g.scripted(e.Operation)
+	if bad == nil {
+		script = g.scripted(false, e.Operation)
+	}
+	var m map[string]any
+	if bad == nil && (script == nil || script.Lost) {
+		m, bad = g.issue(q)
+	}
+	if bad != nil && bad.oauth == "" {
+		bad = g.finish(bad)
 	}
 	if script != nil && !script.Lost {
-		if script.Code == "" {
-			g.note(e, script.Status, nil)
-			raw(w, script)
-			return
-		}
-		bad := g.script(script)
-		g.note(e, bad.writeOAuth(w), bad)
-		return
+		bad = g.script(script)
 	}
-	m, bad := g.issue(r, f, e)
-	if script != nil {
+	switch {
+	case script != nil && script.Lost:
 		g.note(e, 0, nil)
 		drop(w)
-		return
-	}
-	if bad != nil {
-		if bad.oauth == "" {
-			bad = g.finish(bad)
-		}
+	case bad != nil:
 		g.note(e, bad.writeOAuth(w), bad)
-		return
+	default:
+		g.note(e, http.StatusOK, nil)
+		writeJSON(w, http.StatusOK, "application/json", m)
 	}
-	g.note(e, http.StatusOK, nil)
-	writeJSON(w, http.StatusOK, "application/json", m)
 }
 
-// peek checks the caller without spending anything.
-func (g *Gateway) peek(r *http.Request, f url.Values) (*app, string, string, *refusal) {
-	used := g.s.Used
-	g.s.Used = map[string]bool{}
-	defer func() { g.s.Used = used }()
-	a, kid, set, bad := g.client(f)
-	if bad == nil {
-		_, bad = g.proof(r, "")
-	}
-	return a, kid, set, bad
-}
-
-// scripted takes the next prepared answer for one of the names of an operation.
-func (g *Gateway) scripted(names ...string) *managed.Answer {
+// scripted takes the next prepared answer for one of the names of an operation, if it is a raw one or not, as asked.
+func (g *Gateway) scripted(raw bool, names ...string) *managed.Answer {
 	for i := range g.answers {
 		if slices.Contains(names, g.answers[i].Operation) {
 			a := g.answers[i]
+			if (a.Raw != nil) != raw {
+				return nil // its turn comes at the other place
+			}
 			if g.answers[i].Times--; g.answers[i].Times <= 0 {
 				g.answers = slices.Delete(g.answers, i, i+1)
 			}
@@ -151,9 +137,11 @@ func (g *Gateway) script(a *managed.Answer) *refusal {
 	return g.finish(bad)
 }
 
-func raw(w http.ResponseWriter, a *managed.Answer) {
+// inFront answers as something before the gateway does: the request doesn't reach it, so nothing is checked or spent.
+func (g *Gateway) inFront(w http.ResponseWriter, e *managed.Entry, a *managed.Raw) {
+	g.note(e, a.Status, nil)
 	w.Header().Set("Content-Type", "text/html")
-	w.WriteHeader(max(a.Status, 200))
+	w.WriteHeader(a.Status)
 	_, _ = io.WriteString(w, a.Body)
 }
 
@@ -165,9 +153,17 @@ func drop(w http.ResponseWriter) {
 }
 
 func (g *Gateway) serveAPI(w http.ResponseWriter, r *http.Request, body []byte) {
-	w.Header().Set("DPoP-Nonce", g.nonce)
 	id, params := g.contract.Match(r.Method, r.URL)
 	e := &managed.Entry{Operation: id}
+	names := []string{id}
+	if _, isUser := g.userRoutes()[id]; isUser {
+		names = append(names, managed.UserRequest)
+	}
+	if a := g.scripted(true, names...); a != nil {
+		g.inFront(w, e, a.Raw)
+		return
+	}
+	w.Header().Set("DPoP-Nonce", g.nonce)
 	refuse := func(bad *refusal) { g.note(e, g.finish(bad).writeProblem(w), bad) }
 	if id == "" {
 		refuse(no(problem.NotFound, "no such route"))
@@ -184,19 +180,10 @@ func (g *Gateway) serveAPI(w http.ResponseWriter, r *http.Request, body []byte) 
 		refuse(bad)
 		return
 	}
-	names := []string{id}
-	if isUser {
-		names = append(names, managed.UserRequest)
-	}
-	script := g.scripted(names...)
+	script := g.scripted(false, names...)
 	if script != nil && !script.Lost {
-		if script.Code != "" {
-			bad := g.script(script)
-			g.note(e, bad.writeProblem(w), bad)
-			return
-		}
-		g.note(e, script.Status, nil)
-		raw(w, script)
+		bad := g.script(script)
+		g.note(e, bad.writeProblem(w), bad)
 		return
 	}
 	var status int

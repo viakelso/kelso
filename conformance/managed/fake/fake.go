@@ -6,6 +6,7 @@ package fake
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -276,6 +277,18 @@ func (g *Gateway) do(o managed.Order) (managed.Reply, error) {
 		n := *o.Answer
 		if n.Operation != managed.UserToken && n.Operation != managed.UserRequest && !g.contract.Has(n.Operation) {
 			return r, fmt.Errorf("the contract has no operation %q", n.Operation)
+		}
+		given := 0
+		for _, is := range []bool{n.Code != "", n.Lost, n.Raw != nil} {
+			if is {
+				given++
+			}
+		}
+		if given != 1 {
+			return r, errors.New("an answer is a code, lost or raw")
+		}
+		if n.Raw != nil && (n.Raw.Status < 200 || n.Raw.Status > 599) {
+			return r, errors.New("a raw answer needs a status from 200 to 599")
 		}
 		n.Times = max(n.Times, 1)
 		g.answers = append(g.answers, n)

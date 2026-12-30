@@ -98,8 +98,16 @@ func (g *Gateway) proof(r *http.Request, access string) (string, *refusal) {
 	return k.Thumbprint(), nil
 }
 
-// issue is the token endpoint.
-func (g *Gateway) issue(r *http.Request, f url.Values, e *managed.Entry) (map[string]any, *refusal) {
+// tokenRequest is a request whose caller, proof and assertion are good. Whether it gets a token is the live check's.
+type tokenRequest struct {
+	a         *app
+	t         *token
+	assertion *managed.JWS // nil for a management token
+}
+
+// admit checks what a token request carries, and spends its signatures. Nothing it refuses depends on the state of the
+// app, the workspace or the user.
+func (g *Gateway) admit(r *http.Request, f url.Values, e *managed.Entry) (*tokenRequest, *refusal) {
 	a, kid, set, bad := g.client(f)
 	if bad != nil {
 		return nil, bad
@@ -112,7 +120,7 @@ func (g *Gateway) issue(r *http.Request, f url.Values, e *managed.Entry) (map[st
 		return nil, bad
 	}
 	invalid := func(name string) *refusal { return &refusal{oauth: name} }
-	t := &token{App: a.ClientID, Kid: kid, JKT: jkt, Until: g.now().Add(tokenLife)}
+	q := &tokenRequest{a: a, t: &token{App: a.ClientID, Kid: kid, JKT: jkt, Until: g.now().Add(tokenLife)}}
 	grant := f.Get("grant_type")
 	if want := map[string]string{grantUser: "act", grantManage: "manage"}[grant]; want == "" {
 		return nil, invalid("unsupported_grant_type")
@@ -126,19 +134,29 @@ func (g *Gateway) issue(r *http.Request, f url.Values, e *managed.Entry) (map[st
 		if f.Get("scope") != scopeManage {
 			return nil, invalid("invalid_scope")
 		}
+		q.t.Scopes = []string{scopeManage}
+		return q, nil
+	}
+	if f.Has("scope") && g.has("scope beside") {
+		return nil, invalid("invalid_request")
+	}
+	j, detail := g.assertion(a, f.Get("assertion"))
+	if detail != "" {
+		return nil, no(problem.AssertionInvalid, detail)
+	}
+	e.User, e.Workspace = j.Text("sub"), j.Text("wsp")
+	q.assertion, q.t.Scopes = j, strings.Fields(j.Text("scope"))
+	return q, nil
+}
+
+// issue makes the live check and gives the token.
+func (g *Gateway) issue(q *tokenRequest) (map[string]any, *refusal) {
+	a, t := q.a, q.t
+	if j := q.assertion; j == nil {
 		if bad := g.live(a); bad != nil {
 			return nil, bad
 		}
-		t.Scopes = []string{scopeManage}
 	} else {
-		if f.Has("scope") && g.has("scope beside") {
-			return nil, invalid("invalid_request")
-		}
-		j, detail := g.assertion(a, f.Get("assertion"))
-		if detail != "" {
-			return nil, no(problem.AssertionInvalid, detail)
-		}
-		e.User, e.Workspace = j.Text("sub"), j.Text("wsp")
 		w, bad := g.owned(a, j.Text("wsp"))
 		if bad != nil {
 			return nil, bad
@@ -153,7 +171,6 @@ func (g *Gateway) issue(r *http.Request, f url.Values, e *managed.Entry) (map[st
 		if bad != nil {
 			return nil, bad
 		}
-		t.Scopes = strings.Fields(j.Text("scope"))
 		for _, s := range t.Scopes {
 			if g.has("ceiling scope") && !slices.Contains(a.Ceiling.Scopes, s) {
 				return nil, no(problem.CeilingDenied, s)

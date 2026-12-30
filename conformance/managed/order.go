@@ -68,21 +68,29 @@ type SignIn struct {
 }
 
 // Answer replaces answers of Operation, an operationId; or UserToken, an exchanged assertion; or UserRequest, any request
-// with a user's token. With Lost the request has its effect and the connection ends without an answer; else it has none.
+// with a user's token. It is one of three: a refusal, Lost or Raw. A refusal and Lost come only after the gateway's own
+// checks: a caller, proof or assertion that isn't good, or is used again, gets its ordinary refusal and leaves the answer.
 type Answer struct {
 	Operation string `json:"operation"`
 	Times     int    `json:"times,omitempty"` // 1 when absent
-	Lost      bool   `json:"lost,omitempty"`
 
-	// A refusal, in the form of the operation.
+	// A refusal, in the form of the operation. The request has no effect.
 	Code    string `json:"code,omitempty"`
 	Detail  string `json:"detail,omitempty"`
 	CanPass *bool  `json:"can_pass,omitempty"` // what the code says when absent
 	History string `json:"history,omitempty"`  // current, previous, unseen or none; as the code asks when absent
 
-	// Anything else: this body with this status.
-	Status int    `json:"status,omitempty"`
-	Body   string `json:"body,omitempty"`
+	// The request has its effect and the connection ends without an answer.
+	Lost bool `json:"lost,omitempty"`
+
+	Raw *Raw `json:"raw,omitempty"`
+}
+
+// Raw is an answer that isn't the gateway's and doesn't follow the contract, as of a proxy in front of it. The request
+// doesn't reach the gateway: nothing is checked, no signature is spent.
+type Raw struct {
+	Status int    `json:"status"`
+	Body   string `json:"body"`
 }
 
 // Operations of Answer that aren't in the OpenAPI document.

@@ -43,10 +43,77 @@ second implementation behind them tests nothing.
 [product-server.test.ts](../../web/packages/sdk-ts/test/examples/product-server.test.ts) has them for the TypeScript
 sample, and `make sdk-ts-dev` runs the suite against it.
 
+## From info.json to a product
+
+| `info.json` | What it is for the product |
+|---|---|
+| `gateway` | kelso's origin: the issuer, the audience of every assertion, the base of every address |
+| `ca_file` | the certificate to trust, given to the product's process and to nothing else |
+| `client_id` | the app's id |
+| `manage_key` | the private key (JWK) for `client_credentials`: workspaces, users, connecting |
+| `act_key` | the private key (JWK) that signs user assertions and authenticates their exchange |
+| `return_url` | the address given with `-return-url` |
+| `control` | for the tests only: the product never needs it |
+
+The whole configuration of the TypeScript sample,
+[managed-product-config.ts](../../web/packages/sdk-ts/examples/managed-product-config.ts):
+
+```ts
+import { readFileSync } from "node:fs";
+
+import { importClientKey, type PrivateJWK } from "../src/app";
+import { createDPoPKey } from "../src/dpop";
+import { Product, type Store } from "./managed-product";
+
+interface Info {
+  gateway: string;
+  client_id: string;
+  manage_key: PrivateJWK;
+  act_key: PrivateJWK;
+  return_url: string;
+}
+
+export async function productFromInfo(file: string, store: Store): Promise<Product> {
+  const info = JSON.parse(readFileSync(file, "utf8")) as Info;
+  return new Product({
+    issuer: info.gateway,
+    clientId: info.client_id,
+    returnUrl: info.return_url,
+    manageKey: await importClientKey(info.manage_key),
+    actKey: await importClientKey(info.act_key),
+    manageDPoP: await createDPoPKey(),
+    actDPoP: await createDPoPKey(),
+    store,
+    poll: 50,
+  });
+}
+```
+
+Start the product with `NODE_EXTRA_CA_CERTS=/tmp/fake/ca.pem`. Then this is a first call, where `store` is the product's
+database as a `Store` and `browser` its session of the person who is signed in:
+
+```ts
+const product = await productFromInfo("/tmp/fake/info.json", store);
+const ws = await product.openWorkspace("customer-1");
+const user = await product.addUser(ws.id, "person-1");
+const browser: BrowserSession = { user: "person-1", workspace: ws.id };
+const page = await product.connect(browser, "github"); // redirect the person's browser here
+// The handler of return_url, with the address the browser came back at:
+const session = await product.connected(browser, address);
+if (session.state === "completed") {
+  const access = { workspace: ws.id, user: "person-1", id: user.id };
+  await product.call(access, session.connection.id, "github.issue.update", { title: "x" }, crypto.randomUUID());
+}
+```
+
 ## Orders
 
 What an operator, a service or time would do is an order: JSON to the control address, one a request.
 [order.go](order.go) lists them all.
+
+**The control address has no authentication.** Who reaches it can delete every workspace, end every access and decide
+approvals. It is on loopback only, but open to every process and user of the machine: don't forward its port, publish it
+from a container or put a proxy before it, and don't give it to the product or to an agent.
 
 ```sh
 order() { curl -H 'Content-Type: application/json' http://127.0.0.1:4931 -d "$1"; }
@@ -54,13 +121,18 @@ order '{"do": "suspend", "workspace": "wsp_…"}'
 order '{"do": "advance", "seconds": 660}'
 order '{"do": "answer", "answer": {"operation": "user_token", "code": "check_unavailable"}}'
 order '{"do": "answer", "answer": {"operation": "callOp", "lost": true}}'
+order '{"do": "answer", "answer": {"operation": "callOp", "raw": {"status": 502, "body": "<h1>Bad gateway</h1>"}}}'
 order '{"do": "backup"}'
 order '{"do": "rollback"}'
 order '{"do": "log"}'
 ```
 
 - Every refusal of design 37 can be ordered, with the history of now, of before the restore, one never seen or none.
+  It takes the place of the live check: a caller, proof or assertion that isn't good, or is used again, still gets its
+  ordinary refusal, and the ordered one waits for the next good request.
 - `lost`: the request has its effect and the connection ends without an answer.
+- `raw`: any status and body, as from a proxy before the gateway. It isn't part of the contract, and the request doesn't
+  reach the gateway: nothing is checked and no signature is spent.
 - `advance` moves deadlines, expiry and hourly limits. Signatures and proofs are still checked against the real time,
   so the product's own clock stays right.
 - `log` says which operations came in, for whom and with which result; never a token or a code.

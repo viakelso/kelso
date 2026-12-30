@@ -86,6 +86,22 @@ func TestSuiteNoticesEachMissingCheck(t *testing.T) {
 	}
 }
 
+// The configuration in the README is the file TestSampleProduct runs.
+func TestReadmeHasTheSamplesConfiguration(t *testing.T) {
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sample, err := os.ReadFile("../../web/packages/sdk-ts/examples/managed-product-config.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, code, found := strings.Cut(string(sample), "\n\n") // without the comment on top
+	if !found || !strings.Contains(string(readme), "```ts\n"+code+"```\n") {
+		t.Error("the README's configuration isn't managed-product-config.ts")
+	}
+}
+
 // The refusals the suite expects and the fake gives are the table of design 37, and registered codes.
 func TestRefusalsAreTheDesigns(t *testing.T) {
 	raw, err := os.ReadFile("../../docs/design/37-managed-workspaces.md")

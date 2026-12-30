@@ -227,8 +227,8 @@ func productNotNow(r *run) {
 	r.answering(p, Answer{Code: "invalid_input"})
 	never := false
 	r.answering(p, Answer{Code: "a_code_of_the_future", CanPass: &never, History: "current"})
-	r.answering(p, Answer{Status: http.StatusBadGateway, Body: "<h1>Bad gateway</h1>"})
-	r.answering(p, Answer{Status: http.StatusNotFound, Body: `{"code": 7}`})
+	r.answering(p, Answer{Raw: &Raw{Status: http.StatusBadGateway, Body: "<h1>Bad gateway</h1>"}})
+	r.answering(p, Answer{Raw: &Raw{Status: http.StatusNotFound, Body: `{"code": 7}`}})
 }
 
 var final = []string{"workspace_deleted", "user_unknown"}

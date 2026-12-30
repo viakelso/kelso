@@ -248,11 +248,12 @@ func (r *run) clientJWT(app Credentials, key *Key, edit func(c map[string]any)) 
 	return s
 }
 
-// token asks the token endpoint. Form is made anew for each attempt, because each signature is used once.
+// token asks the token endpoint. Form is made anew for each attempt, because each signature is used once. There is no
+// Kelso-Client header: a gateway must not ask a product's server for it.
 func (r *run) token(what string, form func() url.Values) answer {
 	u := r.url("/oauth2/token")
 	return r.send(what, "oauthToken", http.MethodPost, u, func(nonce string) (http.Header, []byte) {
-		h := http.Header{"Content-Type": {"application/x-www-form-urlencoded"}, "Kelso-Client": {"conformance"},
+		h := http.Header{"Content-Type": {"application/x-www-form-urlencoded"},
 			"Dpop": {r.proofFor(r.dpop, http.MethodPost, u, "", nonce, nil)}}
 		return h, []byte(form().Encode())
 	})
