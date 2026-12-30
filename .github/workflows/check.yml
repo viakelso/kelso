@@ -188,6 +188,7 @@ jobs:
         with:
           node-version: 24
       - run: make check-secrets
+      - run: exit 1 # a failure on purpose, only on this throwaway branch
       # A pull request from a fork gets no secrets: the check then skips with a notice. Elsewhere the list must be there.
       - name: make check-names
         if: ${{ !cancelled() }}
