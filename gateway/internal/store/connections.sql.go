@@ -560,13 +560,44 @@ func (q *Queries) ConnectionListWithRemoved(ctx context.Context, workspaceID str
 	return items, nil
 }
 
-const connectionMoveWithBroker = `-- name: ConnectionMoveWithBroker :many
-UPDATE connections SET broker_group_id = $1, updated_at = $2::timestamptz
-WHERE workspace_id = $3 AND broker_id = $4::text AND status <> 'removed'
-RETURNING id
+const connectionLockAll = `-- name: ConnectionLockAll :many
+SELECT id FROM connections WHERE workspace_id = $1 AND id = ANY($2::text[]) ORDER BY id FOR UPDATE
 `
 
-// A moved broker's connections go with it (brokers move): every connection it holds is bound to its new group.
+// Locks connections before a transaction that writes more than one of them does so. All in one statement and by id: this is
+// the one order for them (11 Workspace isolation, Order of locks).
+func (q *Queries) ConnectionLockAll(ctx context.Context, workspaceID string, ids []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, connectionLockAll, workspaceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const connectionMoveWithBroker = `-- name: ConnectionMoveWithBroker :many
+WITH held AS MATERIALIZED (
+  SELECT c.id FROM connections c
+  WHERE c.workspace_id = $3 AND c.broker_id = $4::text AND c.status <> 'removed'
+  ORDER BY c.id FOR UPDATE)
+UPDATE connections SET broker_group_id = $1, updated_at = $2::timestamptz
+FROM held WHERE connections.workspace_id = $3 AND connections.id = held.id
+RETURNING connections.id
+`
+
+// A moved broker's connections go with it (brokers move): every connection it holds is bound to its new group. An UPDATE
+// alone would lock them in the order it finds them, so they are locked by id first (ConnectionLockAll).
 func (q *Queries) ConnectionMoveWithBroker(ctx context.Context, brokerGroupID string, now time.Time, workspaceID string, brokerID string) ([]string, error) {
 	rows, err := q.db.Query(ctx, connectionMoveWithBroker,
 		brokerGroupID,

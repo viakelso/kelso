@@ -1,0 +1,301 @@
+package routing_test
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/routing"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
+	"viakelso.com/kelso/pkg/brokerlocal"
+)
+
+// meetingLog holds a report at its first entry, which it writes with its first change stored, until the other report is
+// there too or waits for a lock.
+type meetingLog struct {
+	fakes.AuditLog
+	locks *storetest.DB
+	mu    sync.Mutex
+	here  int
+	both  chan struct{}
+}
+
+func (l *meetingLog) Append(ctx context.Context, q *store.Queries, e core.AuditEntry) error {
+	l.mu.Lock()
+	if l.here++; l.here == 2 {
+		close(l.both)
+	}
+	l.mu.Unlock()
+	blocked := make(chan struct{})
+	wctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		if l.locks.WaitBlocked(wctx) {
+			close(blocked)
+		}
+	}()
+	select {
+	case <-l.both:
+	case <-blocked:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return l.AuditLog.Append(ctx, q, e)
+}
+
+// Two gateways store a report of one broker each. The first begins with a change of one connection, the second with one of
+// the other, and both name both. Locked as they come, they wait for each other and one report is lost.
+func TestReportsLockConnectionsInOneOrder(t *testing.T) {
+	w := newRecordWorld(t)
+	ctx, cancel := context.WithTimeout(w.ctx, time.Minute)
+	defer cancel()
+	other := ids.New(ids.PrefixConnection)
+	w.report(change("applied_locally", other, record(t, other)))
+	log := &meetingLog{locks: storetest.Open(t, w.db.AppDSN), both: make(chan struct{})}
+	reports := []*brokerv1.StateReport{
+		change("applied_locally", w.con, narrowed(t, w.con)),
+		change("applied_locally", other, narrowed(t, other)),
+	}
+	reports[0].Objects = append(reports[0].Objects, holds(other, record(t, other)).GetObjects()...)
+	reports[1].Objects = append(reports[1].Objects, holds(w.con, record(t, w.con)).GetObjects()...)
+	errs := make(chan error, len(reports))
+	var tries atomic.Int32
+	for _, r := range reports {
+		go func() {
+			_, err := w.countingState(&tries).WithAudit(log).BrokerState(ctx, w.wsp, w.brk, 1, r)
+			errs <- err
+		}()
+	}
+	for range reports {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	if n := tries.Load(); n != 2 {
+		t.Errorf("two reports took %d transactions: one was ended", n)
+	}
+}
+
+// A report that brings a new connection, while the broker is moved: both need the broker's row and those of its
+// connections.
+func TestAReportLocksItsBrokerFirst(t *testing.T) {
+	w := newRecordWorld(t)
+	added := ids.New(ids.PrefixConnection)
+	r := change("applied_locally", w.con, narrowed(t, w.con))
+	r.Changes = append(r.Changes, change("applied_locally", added, record(t, added)).GetChanges()...)
+	w.against(w.brk, r, func(ctx context.Context, q *store.Queries) error {
+		_, err := q.BrokerGetForUpdate(ctx, string(w.wsp), string(w.brk))
+		return err
+	}, func(ctx context.Context, q *store.Queries) error {
+		_, err := q.ConnectionMoveWithBroker(ctx, w.group, time.Now(), string(w.wsp), string(w.brk))
+		return err
+	})
+}
+
+// A move of a broker, while another transaction (a member's leaving) locks two of its connections by id.
+func TestAMoveLocksConnectionsByID(t *testing.T) {
+	w := newRecordWorld(t)
+	ctx, cancel := context.WithTimeout(w.ctx, time.Minute)
+	defer cancel()
+	// The table has w.con first; lower than any id, the second one comes last there and first by id.
+	first := "con_22222222222222222222222222"
+	if err := ids.Check(ids.PrefixConnection, first); err != nil {
+		t.Fatal(err)
+	}
+	w.report(change("applied_locally", first, record(t, first)))
+	locks, moved := storetest.Open(t, w.db.AppDSN), make(chan error, 1)
+	if err := w.world.st.WithWorkspace(ctx, w.wsp, func(q *store.Queries) error {
+		if _, err := q.ConnectionGetForUpdate(ctx, string(w.wsp), first); err != nil {
+			return err
+		}
+		go func() {
+			moved <- w.world.st.WithWorkspace(ctx, w.wsp, func(q *store.Queries) error {
+				_, err := q.ConnectionMoveWithBroker(ctx, w.group, time.Now(), string(w.wsp), string(w.brk))
+				return err
+			})
+		}()
+		if !locks.WaitBlocked(ctx) {
+			t.Error("the move didn't wait")
+		}
+		_, err := q.ConnectionGetForUpdate(ctx, string(w.wsp), w.con)
+		return err
+	}); err != nil {
+		t.Errorf("the other transaction: %v", err)
+	}
+	if err := <-moved; err != nil {
+		t.Errorf("the move: %v", err)
+	}
+}
+
+// against runs a report while a transaction that has done first waits for it, and then does second.
+func (w *recordWorld) against(brk core.BrokerID, r *brokerv1.StateReport, first, second func(ctx context.Context, q *store.Queries) error) {
+	w.t.Helper()
+	ctx, cancel := context.WithTimeout(w.ctx, time.Minute)
+	defer cancel()
+	locks, stored := storetest.Open(w.t, w.db.AppDSN), make(chan error, 1)
+	var tries atomic.Int32
+	st := w.countingState(&tries)
+	if err := w.world.st.WithWorkspace(ctx, w.wsp, func(q *store.Queries) error {
+		if err := first(ctx, q); err != nil {
+			return err
+		}
+		go func() {
+			_, err := st.BrokerState(ctx, w.wsp, brk, 1, r)
+			stored <- err
+		}()
+		if !locks.WaitBlocked(ctx) {
+			w.t.Error("the report didn't wait")
+		}
+		return second(ctx, q)
+	}); err != nil {
+		w.t.Errorf("the other transaction: %v", err)
+	}
+	if err := <-stored; err != nil {
+		w.t.Errorf("the report: %v", err)
+	}
+	if n := tries.Load(); n != 1 {
+		w.t.Errorf("the report took %d transactions: the first was ended", n)
+	}
+}
+
+// countingState is a State that counts its transactions.
+func (w *recordWorld) countingState(n *atomic.Int32) *routing.State {
+	return routing.NewState(func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
+		n.Add(1)
+		return w.world.st.WithWorkspace(ctx, wsp, fn)
+	}, nil)
+}
+
+// personal is record as owner's own.
+func personal(t *testing.T, id string, owner string) []byte {
+	t.Helper()
+	rec, err := brokerlocal.DecodeRecord(record(t, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Scope, rec.Owner = "personal", owner
+	obj, err := brokerlocal.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return obj
+}
+
+func (w *recordWorld) user() (id string) {
+	w.t.Helper()
+	w.q(func(q *store.Queries) error {
+		us, err := q.TeamListUsers(w.ctx, string(w.wsp), "", 1)
+		if err == nil {
+			id = us[0].ID
+		}
+		return err
+	})
+	return id
+}
+
+// A member leaves, which locks their row and then their connections, while a report has one of these and adds another.
+func TestAReportLocksOwnersBeforeConnections(t *testing.T) {
+	w := newRecordWorld(t)
+	owner, added := w.user(), ids.New(ids.PrefixConnection)
+	r := change("applied_locally", added, personal(t, added, owner))
+	r.Objects = append(r.Objects, holds(w.con, w.original).GetObjects()...)
+	w.against(w.brk, r, func(ctx context.Context, q *store.Queries) error {
+		_, err := q.TeamLockUser(ctx, string(w.wsp), owner)
+		return err
+	}, func(ctx context.Context, q *store.Queries) error {
+		_, err := q.MemberDisableConnection(ctx, time.Now(), string(w.wsp), w.con)
+		return err
+	})
+}
+
+// A broker is moved to the group of another one, whose report adds a connection and names one that the moved broker holds.
+func TestAReportLocksItsGroupBeforeConnections(t *testing.T) {
+	w := newRecordWorld(t)
+	added := ids.New(ids.PrefixConnection)
+	r := change("applied_locally", added, record(t, added))
+	r.Credentials = []*brokerv1.CredentialSlotState{{ConnectionId: w.con, Slot: brokerlocal.SlotDefault}}
+	w.against(core.BrokerID(w.broker()), r, func(ctx context.Context, q *store.Queries) error {
+		_, err := q.BrokerGroupGetForUpdate(ctx, string(w.wsp), w.group)
+		return err
+	}, func(ctx context.Context, q *store.Queries) error {
+		_, err := q.ConnectionMoveWithBroker(ctx, w.group, time.Now(), string(w.wsp), string(w.brk))
+		return err
+	})
+}
+
+// A report that begins with the higher of two ids, while another transaction (the sweep, a leave, a move) locks them by id.
+func TestAReportLocksConnectionsByID(t *testing.T) {
+	w := newRecordWorld(t)
+	const low = "con_22222222222222222222222222"
+	w.report(change("applied_locally", low, record(t, low)))
+	r := change("applied_locally", w.con, narrowed(t, w.con))
+	r.Objects = append(r.Objects, holds(low, record(t, low)).GetObjects()...)
+	lock := func(con string) func(ctx context.Context, q *store.Queries) error {
+		return func(ctx context.Context, q *store.Queries) error {
+			_, err := q.ConnectionGetForUpdate(ctx, string(w.wsp), con)
+			return err
+		}
+	}
+	w.against(w.brk, r, lock(low), lock(w.con))
+}
+
+// Two brokers add connections with the same labels in opposite orders. No order of locks covers that, so Postgres ends one
+// of the transactions. If that is the report's, it is stored once more: the broker doesn't name the connections again.
+func TestAReportEndedByADeadlockIsStoredAgain(t *testing.T) {
+	w := newRecordWorld(t)
+	ctx, cancel := context.WithTimeout(w.ctx, time.Minute)
+	defer cancel()
+	var tries atomic.Int32
+	st := w.countingState(&tries)
+	locks, other := storetest.Open(t, w.db.AppDSN), string(w.broker())
+	// Postgres ends the one that finds the deadlock, mostly the one that waited first. Again until that was the report.
+	for n := 0; tries.Load() < 2; n++ {
+		tries.Store(0)
+		a, b := fmt.Sprintf("a%d", n), fmt.Sprintf("b%d", n)
+		insert := func(q *store.Queries, label string) error {
+			_, err := q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: ids.New(ids.PrefixConnection),
+				Label: label, Connector: "github", ConnectorMajor: 1, Scope: "shared", BrokerGroupID: w.group, BrokerID: &other,
+				Config: []byte(`{}`), Status: "pending", Health: "unknown", Origin: "local", Now: time.Now()})
+			return err
+		}
+		first, second := ids.New(ids.PrefixConnection), ids.New(ids.PrefixConnection)
+		r := change("applied_locally", first, record(t, first))
+		r.Changes = append(r.Changes, change("applied_locally", second, record(t, second)).GetChanges()...)
+		r.Changes[0].Label, r.Changes[1].Label = b, a
+		stored := make(chan error, 1)
+		if err := w.world.st.WithWorkspace(ctx, w.wsp, func(q *store.Queries) error {
+			if err := insert(q, a); err != nil {
+				return err
+			}
+			go func() {
+				_, err := st.BrokerState(ctx, w.wsp, w.brk, 1, r)
+				stored <- err
+			}()
+			if !locks.WaitBlocked(ctx) {
+				t.Error("the report didn't wait")
+			}
+			return insert(q, b)
+		}); err != nil && !store.IsDeadlock(err) {
+			t.Fatal(err)
+		}
+		if err := <-stored; err != nil {
+			t.Fatalf("the report: %v", err)
+		}
+		w.q(func(q *store.Queries) error {
+			for _, con := range []string{first, second} {
+				if rows, err := q.ConnectionGet(ctx, string(w.wsp), con); err != nil || len(rows) != 1 {
+					t.Errorf("%s is missing, %v", con, err)
+				}
+			}
+			return nil
+		})
+	}
+}

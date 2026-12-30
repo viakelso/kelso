@@ -175,6 +175,8 @@ type Querier interface {
 	BrokerGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Broker, error)
 	BrokerGroupGet(ctx context.Context, workspaceID string, ref string) ([]BrokerGroup, error)
 	BrokerGroupGetForUpdate(ctx context.Context, workspaceID string, ref string) ([]BrokerGroup, error)
+	// Holds a group's row as an insert that refers to it does, but before the connections (11 Workspace isolation, Order of locks).
+	BrokerGroupHold(ctx context.Context, workspaceID string, iD string) ([]string, error)
 	// Brokers, broker groups, join tokens, the broker CA and grant keysets (gateway/internal/{tunnelhub, routing,admin};
 	// docs/design/06-broker-protocol-and-grants.md Registration, Gateway keys). Every query runs inside store.WithWorkspace
 	// and also filters by @workspace_id. Lookups that may find nothing are :many (zero or one row).
@@ -191,6 +193,9 @@ type Querier interface {
 	BrokerListActiveInGroup(ctx context.Context, workspaceID string, groupID string) ([]Broker, error)
 	// Pending and active brokers of a group: every one must meet the group's required assurance.
 	BrokerListLiveInGroup(ctx context.Context, workspaceID string, groupID string) ([]Broker, error)
+	// Holds a broker's row while one of its reports is stored: before its connections (11 Workspace isolation, Order of locks),
+	// and one report at a time, since two that add the same new connections would wait for each other too.
+	BrokerLockReport(ctx context.Context, workspaceID string, iD string) ([]Broker, error)
 	// Holds a broker's row while a connection is bound to it (CreateConnection), so a move can't run in between; the
 	// caller re-checks the group it reads here.
 	BrokerLockShare(ctx context.Context, workspaceID string, iD string) ([]Broker, error)
@@ -365,7 +370,11 @@ type Querier interface {
 	ConnectionList(ctx context.Context, workspaceID string) ([]Connection, error)
 	// Every connection, removed ones too, by label (GET /v1/connections?include_removed, the state sweep).
 	ConnectionListWithRemoved(ctx context.Context, workspaceID string) ([]Connection, error)
-	// A moved broker's connections go with it (brokers move): every connection it holds is bound to its new group.
+	// Locks connections before a transaction that writes more than one of them does so. All in one statement and by id: this is
+	// the one order for them (11 Workspace isolation, Order of locks).
+	ConnectionLockAll(ctx context.Context, workspaceID string, ids []string) ([]string, error)
+	// A moved broker's connections go with it (brokers move): every connection it holds is bound to its new group. An UPDATE
+	// alone would lock them in the order it finds them, so they are locked by id first (ConnectionLockAll).
 	ConnectionMoveWithBroker(ctx context.Context, brokerGroupID string, now time.Time, workspaceID string, brokerID string) ([]string, error)
 	// A StateReport's digest of a record the broker holds (no record body); the group follows the broker's when that
 	// broker already held the connection (as ConnectionReported).
@@ -1140,7 +1149,9 @@ type Querier interface {
 	// until the transaction ends. A change that can end an active owner takes it first, then counts in a statement of
 	// its own (TeamCountActiveOwners), whose snapshot sees what a change that held the lock before it committed.
 	TeamLockOwnerBindings(ctx context.Context, workspaceID string) ([]string, error)
-	// A user row, locked until the transaction ends: two changes of one user (a role and a removal) serialise.
+	// A user row, locked until the transaction ends: two changes of one user (a role and a removal) serialise. FOR UPDATE, not
+	// FOR NO KEY UPDATE: it waits for a transaction that adds something of the user (a personal connection, a device), whose
+	// foreign key holds the row, so that a removal finds and ends what that one added.
 	TeamLockUser(ctx context.Context, workspaceID string, iD string) ([]User, error)
 	TeamPutOwnerOffer(ctx context.Context, arg TeamPutOwnerOfferParams) error
 	TeamRevokeInvite(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
@@ -1255,6 +1266,9 @@ type Querier interface {
 	UseAuthorizationCode(ctx context.Context, usedAt *time.Time, familyID *string, workspaceID string, iD string) (AuthorizationCode, error)
 	// Marks a refresh token used exactly once: of two concurrent uses only one gets the row back (the other is reuse).
 	UseRefreshToken(ctx context.Context, usedAt *time.Time, workspaceID string, iD string) (RefreshToken, error)
+	// Holds users' rows as an insert that refers to them does, but before the connections (11 Workspace isolation, Order of
+	// locks).
+	UserHoldAll(ctx context.Context, workspaceID string, ids []string) ([]string, error)
 	// The hash of the workspace's active policy version.
 	WatchActivePolicyHash(ctx context.Context, workspaceID string) ([][]byte, error)
 	// The connection, kind and JSON arguments of a source, read from any of its watches (a source's watches share one

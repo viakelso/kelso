@@ -514,6 +514,10 @@ func (s *Store) setPersonal(ctx context.Context, p core.Principal, con core.Conn
 		if err := q.PolicyLock(ctx, string(p.Workspace)); err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
+		// The entry refers to p's row, which comes before the connection's (11 Workspace isolation, Order of locks).
+		if _, err := q.UserHoldAll(ctx, string(p.Workspace), []string{string(p.ID)}); err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
 		c, err := personalConnection(ctx, q, p, con)
 		if err != nil {
 			return adminRefusal(err, p, con, "write")

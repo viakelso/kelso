@@ -408,3 +408,18 @@ func TestALateDisablingIsAudited(t *testing.T) {
 		t.Errorf("entries %+v", es)
 	}
 }
+
+// narrowed is record with a narrower ceiling, whose change is audited.
+func narrowed(t *testing.T, id string) []byte {
+	t.Helper()
+	rec, err := brokerlocal.DecodeRecord(record(t, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	narrower(&rec)
+	obj, err := brokerlocal.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return obj
+}

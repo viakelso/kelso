@@ -160,16 +160,36 @@ func optional(s string) *string {
 
 // BrokerState records one StateReport of the broker's run with that number, and returns what it leaves to do at the broker.
 func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, run int64, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
+	todo, err := s.brokerState(ctx, wsp, brk, run, r)
+	if store.IsDeadlock(err) || store.IsUniqueViolation(err) {
+		// Once more: the broker reports a connection its host added only once, so it would stay missing here. Unique: the label
+		// of a new connection was taken by another transaction after this one looked.
+		todo, err = s.brokerState(ctx, wsp, brk, run, r)
+	}
+	return todo, err
+}
+
+func (s *State) brokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, run int64, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
 	now := s.now()
 	var todo core.RecordFollowUp
 	err := s.tx(ctx, wsp, func(q *store.Queries) error {
 		todo = core.RecordFollowUp{}
-		bs, err := q.BrokerGet(ctx, string(wsp), string(brk))
+		bs, err := q.BrokerLockReport(ctx, string(wsp), string(brk))
 		if err != nil {
 			return err
 		}
 		if len(bs) != 1 {
 			return errors.New("routing: state report from an unknown broker")
+		}
+		cons, owners := rowsOf(r)
+		if _, err := q.BrokerGroupHold(ctx, string(wsp), bs[0].GroupID); err != nil {
+			return err
+		}
+		if _, err := q.UserHoldAll(ctx, string(wsp), owners); err != nil {
+			return err
+		}
+		if _, err := q.ConnectionLockAll(ctx, string(wsp), cons); err != nil {
+			return err
 		}
 		var errs []error
 		stopped := map[string]bool{} // by connection, as it was before this report (stoppedHere)
@@ -186,7 +206,9 @@ func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 			var prev store.Connection
 			label := c.GetLabel()
 			// Locked: the entry compares with what this record replaces, not with what was there before another write.
-			if rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), rec.ID); err == nil && len(rows) == 1 {
+			if rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), rec.ID); err != nil {
+				return err
+			} else if len(rows) == 1 {
 				prev, label = rows[0], rows[0].Label
 			}
 			if _, seen := stopped[rec.ID]; !seen {
@@ -236,6 +258,29 @@ func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 		return core.RecordFollowUp{}, err
 	}
 	return todo, nil
+}
+
+// rowsOf returns the ids of the connections r can change, and of the users a connection it adds can belong to.
+func rowsOf(r *brokerv1.StateReport) (cons, owners []string) {
+	for _, c := range r.GetChanges() {
+		if rec, err := brokerlocal.DecodeRecord(c.GetObject()); err == nil {
+			cons, owners = append(cons, rec.ID), append(owners, rec.Owner)
+		}
+	}
+	for _, o := range r.GetObjects() {
+		cons = append(cons, o.GetId())
+	}
+	for _, c := range r.GetCredentials() {
+		cons = append(cons, c.GetConnectionId())
+	}
+	return only(ids.PrefixConnection, cons), only(ids.PrefixUser, owners)
+}
+
+// only returns the well-formed ids with that prefix, each once.
+func only(p ids.Prefix, in []string) []string {
+	in = slices.DeleteFunc(in, func(id string) bool { return ids.Check(p, id) != nil })
+	slices.Sort(in)
+	return slices.Compact(in)
 }
 
 // stoppedHere reports whether c is disabled at the gateway and not known to be disabled at its broker: the broker was

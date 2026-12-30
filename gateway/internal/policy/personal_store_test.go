@@ -7,12 +7,15 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
 // personalEnv is a store whose workspace has an admin (the bootstrapped owner), a member B and B's personal
@@ -582,5 +585,33 @@ func TestPersonalStepUpDetails(t *testing.T) {
 	}
 	if _, err := e.s.PersonalStepUpDetails(ctx, e.adminP(), e.mine, wide, ""); code(err) != problem.PersonalConnection {
 		t.Fatalf("someone else's: %v", err)
+	}
+}
+
+// A member saves the first entry of their connection while they leave, which locks their row and then the connection. The
+// entry refers to the row too.
+func TestAnEntryLocksItsOwnerBeforeTheConnection(t *testing.T) {
+	e := newPersonalEnv(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	locks, saved := storetest.Open(t, e.db.AppDSN), make(chan error, 1)
+	if err := e.tx(ctx, e.ta, func(q *store.Queries) error {
+		if _, err := q.TeamLockUser(ctx, string(e.ta), string(e.bob)); err != nil {
+			return err
+		}
+		go func() {
+			_, _, err := e.s.SetPersonalPolicy(ctx, e.bobP(), e.mine, []byte(`{"shortcut": "read-only"}`), "", nil)
+			saved <- err
+		}()
+		if !locks.WaitBlocked(ctx) {
+			t.Error("the entry didn't wait")
+		}
+		_, err := q.MemberDisableConnection(ctx, time.Now(), string(e.ta), string(e.mine))
+		return err
+	}); err != nil {
+		t.Errorf("the leave: %v", err)
+	}
+	if err := <-saved; err != nil {
+		t.Errorf("the entry: %v", err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
@@ -13,6 +14,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/team"
 	"viakelso.com/kelso/pkg/brokerlocal"
 )
@@ -149,6 +151,53 @@ func TestRemoveRunsTheLeaveProcedure(t *testing.T) {
 	if _, err := e.svc.RemoveUser(ctx, e.as(admin), bob); code(err) != problem.NotFound {
 		t.Fatalf("remove twice: %v", err)
 	}
+}
+
+// A personal connection of the member is being added while they are removed. The removal waits for it, and disables it too.
+func TestARemovalWaitsForANewConnection(t *testing.T) {
+	e := newEnv(t)
+	ctx, cancel := context.WithTimeout(stepped(), time.Minute)
+	defer cancel()
+	admin, _ := e.member("ada", "admin")
+	bob, _ := e.member("bob", "member")
+	group, brk := e.broker()
+	owner, added := string(bob), ids.New(ids.PrefixConnection)
+	locks, removed := storetest.Open(t, e.db.AppDSN), make(chan error, 1)
+	if err := e.st.WithWorkspace(ctx, e.wsp, func(q *store.Queries) error {
+		if _, err := q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(e.wsp), ID: added, Label: "added",
+			Connector: "github", ConnectorMajor: 1, Scope: "personal", OwnerUserID: &owner, BrokerGroupID: group, BrokerID: &brk,
+			Config: []byte(`{}`), Status: "active", Health: "unknown", Origin: "tunnel", Now: time.Now()}); err != nil {
+			return err
+		}
+		go func() {
+			_, err := e.svc.RemoveUser(ctx, e.as(admin), bob)
+			removed <- err
+		}()
+		select {
+		case err := <-removed:
+			t.Error("the removal didn't wait")
+			removed <- err
+		case ok := <-waited(ctx, locks):
+			if !ok {
+				t.Error("the removal neither ended nor waited")
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-removed; err != nil {
+		t.Fatal(err)
+	}
+	if st := e.connStatus(core.ConnectionID(added)); st != "disabled" {
+		t.Errorf("the connection added meanwhile is %s", st)
+	}
+}
+
+func waited(ctx context.Context, locks *storetest.DB) <-chan bool {
+	c := make(chan bool, 1)
+	go func() { c <- locks.WaitBlocked(ctx) }()
+	return c
 }
 
 func TestRemoveRules(t *testing.T) {

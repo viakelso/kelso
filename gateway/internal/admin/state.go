@@ -149,16 +149,26 @@ func (a *Admin) sweepStates(ctx context.Context, scope stateScope) (int, error) 
 			return err
 		}
 		now := a.now()
+		var next []stateChange
+		var changed []string
 		for _, c := range rows {
-			st := connectionState(c, report(hs.input(a, c, now)))
-			prev := ""
+			ch := stateChange{conn: c, state: connectionState(c, report(hs.input(a, c, now)))}
 			if c.AppState != nil {
-				prev = *c.AppState
+				ch.previous = *c.AppState
 			}
-			if prev == string(st) {
-				continue
+			if ch.previous != string(ch.state) {
+				next, changed = append(next, ch), append(changed, c.ID)
 			}
-			n, err := q.ConnectionSetAppState(ctx, string(st), wsp, c.ID, c.AppState)
+		}
+		if len(next) == 0 {
+			return nil
+		}
+		if _, err := q.ConnectionLockAll(ctx, wsp, changed); err != nil {
+			return internal(err)
+		}
+		for _, ch := range next {
+			c := ch.conn
+			n, err := q.ConnectionSetAppState(ctx, string(ch.state), wsp, c.ID, c.AppState)
 			if err != nil {
 				return internal(err)
 			}
@@ -169,7 +179,8 @@ func (a *Admin) sweepStates(ctx context.Context, scope stateScope) (int, error) 
 			if err != nil {
 				return internal(err)
 			}
-			changes = append(changes, stateChange{conn: c, state: st, previous: prev, apps: apps})
+			ch.apps = apps
+			changes = append(changes, ch)
 		}
 		return nil
 	})

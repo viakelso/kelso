@@ -34,8 +34,15 @@ FROM users u
 WHERE u.workspace_id = @workspace_id AND u.id = @id;
 
 -- name: TeamLockUser :many
--- A user row, locked until the transaction ends: two changes of one user (a role and a removal) serialise.
+-- A user row, locked until the transaction ends: two changes of one user (a role and a removal) serialise. FOR UPDATE, not
+-- FOR NO KEY UPDATE: it waits for a transaction that adds something of the user (a personal connection, a device), whose
+-- foreign key holds the row, so that a removal finds and ends what that one added.
 SELECT * FROM users WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
+
+-- name: UserHoldAll :many
+-- Holds users' rows as an insert that refers to them does, but before the connections (11 Workspace isolation, Order of
+-- locks).
+SELECT id FROM users WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[]) ORDER BY id FOR KEY SHARE;
 
 -- name: TeamCountUsers :one
 -- Users that count towards users_per_workspace: every membership that hasn't left.
