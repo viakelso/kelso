@@ -144,6 +144,11 @@ This will be the first public release. **There is no upgrade path from an instal
   item that kelso's own operation leaves out.
 - Setting an action to "Ask me" needs a confirmation when it takes the place of a category that is forbidden for what the
   action covers, or of a forbidden "Send as you".
+- A field update counts as the action it performs: a rule on closing, reopening, labelling or assigning an issue now
+  also applies to `github.issue.update`, `gitlab.issue.update`, `linear.issue.update` and `atlassian.jira.issue.update`
+  when the call sets that field. A rule on posting, commenting or reviewing now also applies to an upload in Slack,
+  Linear or GitLab that posts a comment, and to `github.pull.approve` with a text. Other calls of these operations are
+  decided as before ([Covered ops](docs/design/07-policy-model.md#covered-ops)).
 - Approvals in the web admin or the CLI, confirmed with a passkey or a fresh sign-in at the workspace's identity
   provider; approving in bulk; notifications through Telegram, ntfy or a signed webhook.
 - Content filters that remove secrets, one-time codes and sign-in links, and hold back sign-in mail; data rules for

@@ -789,6 +789,20 @@
       "covers": [
         "linear.issue.get"
       ],
+      "covers_when": [
+        {
+          "input": "fields.stateId",
+          "op": "linear.issue.state.update"
+        },
+        {
+          "input": "fields.assigneeId",
+          "op": "linear.issue.assignee.update"
+        },
+        {
+          "input": "fields.labelIds",
+          "op": "linear.issue.labels.update"
+        }
+      ],
       "effects": [
         "outward"
       ],
@@ -1104,6 +1118,15 @@
           "comment.body"
         ]
       },
+      "covers_when": [
+        {
+          "input": "comment",
+          "not": [
+            ""
+          ],
+          "op": "linear.comment.create"
+        }
+      ],
       "effects": [
         "outward"
       ],
@@ -1322,7 +1345,7 @@
     }
   },
   "title": "Linear",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "watches": {
     "linear.comment.created": {
       "cadence": {

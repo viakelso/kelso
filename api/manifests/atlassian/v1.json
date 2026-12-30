@@ -794,6 +794,16 @@
           "project": "project_id"
         }
       },
+      "covers_when": [
+        {
+          "input": "fields.labels",
+          "op": "atlassian.jira.issue.labels.update"
+        },
+        {
+          "input": "fields.assignee",
+          "op": "atlassian.jira.issue.assign"
+        }
+      ],
       "effects": [
         "outward"
       ],
@@ -1802,7 +1812,7 @@
     }
   ],
   "title": "Atlassian",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "watches": {
     "atlassian.jira.issue.changed": {
       "cadence": {

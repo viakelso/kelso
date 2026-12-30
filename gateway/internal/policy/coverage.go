@@ -64,6 +64,7 @@ func (c *compiledRule) conditions() []string {
 // As a call is decided as every op its op covers, the coverage is the strictest among them, with the rules of all, and
 // the approver sets of all their asking rules intersect as those of one op do; DecidedAs names the covered ops that
 // make it stricter than the op itself. An op set by name keeps that against a category of what it covers, as in Evaluate.
+// What only some calls reach (covers_when) makes it conditional at most, and its rules carry the condition args.
 func (p *Policy) Coverage(con core.ConnectionRef, op core.OpRef) core.OpCoverage {
 	c := p.coverage(con, op, coverOwn)
 	own, always, sometimes, out := c.OpCoverage, c.always, c.sometimes, c.OpCoverage
@@ -75,9 +76,9 @@ func (p *Policy) Coverage(con core.ConnectionRef, op core.OpRef) core.OpCoverage
 	var asks []string // the covered ops with an asking rule
 	set, maySet := c.setByName(op.ID)
 	for _, c := range p.covers.Covered(op.ID) {
-		o := p.coverage(con, c, coverCovered)
+		o := p.coverage(con, c.OpRef, coverCovered)
 		if set || maySet {
-			named := p.coverage(con, c, coverNamedOnly)
+			named := p.coverage(con, c.OpRef, coverNamedOnly)
 			if !set {
 				// The rule that sets the op by name may match a call or not, and the category counts only when it doesn't.
 				named.sometimes = append(append(named.sometimes, o.always...), o.sometimes...)
@@ -87,6 +88,18 @@ func (p *Policy) Coverage(con core.ConnectionRef, op core.OpRef) core.OpCoverage
 				}
 			}
 			o = named
+		}
+		if len(c.when) > 0 {
+			// Only some calls reach it, so none of its rules matches every call, and it closes the op for those at most.
+			o.always, o.sometimes = nil, append(o.always, o.sometimes...)
+			for i, r := range o.Rules {
+				if !slices.Contains(r.Conditions, condArgs) {
+					o.Rules[i].Conditions = append(r.Conditions, condArgs)
+				}
+			}
+			if coverageStrictness(o.Status) > coverageStrictness(core.CoverageConditional) {
+				o.Status, o.Reason = core.CoverageConditional, ""
+			}
 		}
 		for _, r := range o.Rules {
 			if !slices.ContainsFunc(out.Rules, func(h core.RuleCoverage) bool { return h.ID == r.ID }) {

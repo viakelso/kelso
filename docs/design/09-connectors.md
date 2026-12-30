@@ -350,11 +350,17 @@ type CommentCreateIn struct {
   does what the covered write does, or shows the covered read's content (its title or text) because that is what it is
   for. The title of an item is content, so an inbox that shows the titles of issues covers their read; the names of
   places and people (repositories, projects, teams, spaces, channels, users) are not. A list that shows only such
-  names, or ids or states of what the read shows in full, and an op that does so only with some inputs declare nothing.
+  names, or ids or states of what the read shows in full, and a read that does so only with some inputs declare
+  nothing. A write that does so only with some inputs says `covers_when`.
   Each op of each connector has a line in the table of `gateway/internal/policy/cover_table_test.go`, with its covers or
   the reason why it has none. The test finds a new op without a line, and an op that returns every field of a read
   without covering it. It can't tell two ops that show the same under other field names, or that send to the same place,
   nor whether a reason is right: the author compares those, and the review checks it.
+- **`covers_when`**: what a write reaches only with a part of its input, as in
+  `{ op: github.issue.close, input: fields.state, not: [open] }`. `input` is the path of an input field; `not` lists the
+  texts with which it doesn't reach the op, and without `not` the field's presence is enough. The connector check
+  refuses a path the op's input doesn't have and a text it never takes. Below a free map (Jira's `fields`) the names are
+  the service's, and the connector's tests prove them.
 - **`answers_with`**: a write whose answer shows the item it changed names the read that shows it, and in `keep` the
   fields that stay when the policy doesn't allow that read, as in
   `{ op: github.issue.get, keep: [id, number, state, url] }`. The write isn't decided as the read

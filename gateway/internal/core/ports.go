@@ -346,6 +346,9 @@ type DecisionContext struct {
 	Approved bool
 	// DryRun marks a dry-run call (logged, no approval created).
 	DryRun bool
+	// Listing marks a question about an op before any call of it (the catalog): there are no arguments, so what the op
+	// covers only for some calls is left out, and is decided with the call.
+	Listing bool
 	// PolicyVersion pins a policy version hash; zero means the active version.
 	PolicyVersion [32]byte
 	// Latest reads the active version from the database, the owners' entries and the way of confirming included, where a
@@ -542,7 +545,8 @@ const (
 )
 
 // RuleCoverage is one rule that can match a call of an op on a connection. Conditions name the matchers that
-// decide per call (principal, session, targets, args, files, when); none means it matches every call.
+// decide per call (principal, session, targets, args, files, when); none means it matches every call. args also stands
+// for a rule on an op that this one covers only for some inputs.
 type RuleCoverage struct {
 	ID         string   `json:"id"`
 	Outcome    Outcome  `json:"outcome"`
