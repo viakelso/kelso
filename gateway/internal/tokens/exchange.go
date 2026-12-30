@@ -305,7 +305,8 @@ func resourceScopes(aud, issuer string) []string {
 //   - the request's DPoP proof is by the subject token's key, with ath over the subject token, and the new tokens
 //     are bound to the same key;
 //   - resource names the audience; scopes default to the subject's that the resource serves and may only narrow,
-//     constraints and expiry may only narrow, and the work session is inherited (or joined within the lineage).
+//     constraints and expiry may only narrow, and the work session is inherited (or joined within the lineage;
+//     an app's token stays in its own).
 func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID, req core.TokenRequest) (core.TokenResult, error) {
 	aud, ok := s.resourceAudience(req.Resource)
 	if !ok || req.Resource == "" {
@@ -462,11 +463,13 @@ type sessionReq struct {
 //
 //   - "" inherits the subject's session (none if it has none);
 //
-//   - "new" creates one, allowed only when the minter is a user or a device (an agent subject gets
-//     session_inherit_required, so an agent can't launder taint by trading its token for a clean one);
+//   - "new" creates one, allowed only when the minter is a user or a device and no app acts for them (an agent subject
+//     gets session_inherit_required, so an agent can't launder taint by trading its token for a clean one; an app gets
+//     insufficient_scope, for itself and for an agent it mints);
 //
 //   - a ws_ id joins that session, allowed only when it was created by the new family's own lineage (a family in
-//     the subject's chain, or the root user's web session); an agent subject may only name its own session.
+//     the subject's chain, or the root user's web session); an agent subject and an app's own token may only name
+//     their own session, and an app names none for an agent it mints.
 //
 //   - "child" (with a ChildSessions configured) mints a child of the inherited session for a new agent, tainted by
 //     taintFrom (ChildSessions.Mint); an agent subject can't ask for it (agents inherit), nor a resource exchange;
@@ -490,30 +493,33 @@ func (s *Service) resolveSession(ctx context.Context, q *store.Queries, r sessio
 		inherited = deref(r.subject.leaf().Wsid)
 	}
 	agentMinter := minter != ids.KindUser && minter != ids.KindDevice
+	// An app acts as its user, but starts no session: that needs a policy rule (sessions:create, 05 Work sessions), and
+	// there is none yet. Its own token stays in its own session, whose taint it would leave behind in another one. The
+	// refusal looks at no session, so it doesn't tell whether the named one exists.
+	if r.subject != nil && appOwn(r.subject) {
+		own := r.session == "" || r.session == "child" || r.session == inherited
+		switch {
+		case r.session == "new":
+			return "", kelso.New(problem.InsufficientScope, "sessions:create")
+		case !own && !r.forAgent:
+			return "", kelso.New(problem.InsufficientScope, "kelso_session: an app's own token stays in its session")
+		}
+	}
 	// An agent an app mints starts at least at the app's mint_taint_floor, whatever kelso_session says (23 Taint,
-	// ADR-0031): absent means a child of the app's session with no references (or, should the app's family have no
-	// session, a new one), "new" starts at the floor or above, and naming a session is refused, since joining one
-	// would skip the floor (and could taint the app's own). With no kelso_session, a kelso_session_taint raises the
-	// child after it is minted.
+	// ADR-0031): absent means a child of the app's session with no references, and naming a session is refused, since
+	// joining one would skip the floor (and could taint the app's own). An app without a session has none to take a child
+	// from, and starts none. With no kelso_session, a kelso_session_taint raises the child after it is minted.
 	var raiseChild core.Taint
 	if !agentMinter && r.forAgent && r.subject != nil && r.subject.app() != "" {
 		switch r.session {
 		case "":
-			if inherited != "" {
-				r.session, raiseChild, taint = "child", taint, ""
-			} else {
-				r.session = "new"
+			if inherited == "" {
+				return "", kelso.New(problem.InsufficientScope, "sessions:create")
 			}
-		case "child", "new":
+			r.session, raiseChild, taint = "child", taint, ""
+		case "child":
 		default:
-			return "", kelso.New(problem.InvalidInput, "kelso_session: an app's agent takes kelso_session=child or new")
-		}
-		if r.session == "new" {
-			floor, err := s.mintFloor(ctx, q, r.wsp, r.subject.app())
-			if err != nil {
-				return "", err
-			}
-			taint = maxTaint(maxTaint(core.TaintNone, taint), floor)
+			return "", kelso.New(problem.InvalidInput, "kelso_session: an app's agent takes kelso_session=child")
 		}
 	}
 	switch r.session {
@@ -562,18 +568,6 @@ func (s *Service) resolveSession(ctx context.Context, q *store.Queries, r sessio
 		}
 		return r.session, s.joinSession(ctx, q, r, r.session, taint)
 	}
-}
-
-// mintFloor returns an active app's mint_taint_floor; a disabled or unknown app mints nothing.
-func (s *Service) mintFloor(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, app core.AppID) (core.Taint, error) {
-	f, err := q.AppFloor(ctx, string(wsp), string(app))
-	if store.IsNotFound(err) || (err == nil && f.Status != "active") {
-		return "", kelso.New(problem.InvalidInput, "kelso_session: the app is disabled")
-	}
-	if err != nil {
-		return "", kelso.Wrap(problem.Internal, err, "")
-	}
-	return maxTaint(core.TaintNone, core.Taint(f.MintTaintFloor)), nil
 }
 
 // childSession mints a child of the inherited session through ChildSessions. The references are checked against the

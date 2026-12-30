@@ -35,7 +35,7 @@ type AgentExchange struct {
 	// Constraints, when set, is the kelso_constraints JSON: {"connections":[…],"ops":[…],"ttl":"1h","ip_allow":[…]}.
 	// It can only narrow.
 	Constraints json.RawMessage
-	Session     string // "" inherits the subject's work session, "new" starts one, or a ws_ id to join
+	Session     string // "" inherits the subject's work session, "new" starts one (not for an app), or a ws_ id to join
 	Taint       string // the starting taint of the session: "", "none", "base" or "high"
 }
 

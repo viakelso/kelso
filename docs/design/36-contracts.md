@@ -198,7 +198,9 @@ description lists the rules JSON Schema can't state.
 
 **Joining a work session.** A token exchange that names `kelso_session` is checked for lineage first: a session that is
 unknown or outside the caller's lineage is `invalid_request`. One that ended, expired or went idle inside the lineage is
-`session_ended` (409).
+`session_ended` (409). A registered app joins no session: for its own token every session but the token's own is
+`invalid_scope`, whether it exists or not, and for an agent it starts, a session named by id is `invalid_request`
+([05](05-identity-and-tokens.md#work-sessions)).
 
 ## Event ids and item references
 

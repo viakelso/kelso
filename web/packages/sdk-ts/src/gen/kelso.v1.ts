@@ -826,7 +826,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a work session (user or device principals only). */
+        /** Create a work session (user or device principals only, not an app). */
         post: operations["createSession"];
         delete?: never;
         options?: never;
@@ -4247,7 +4247,7 @@ export interface components {
             assertion?: string;
             /** @description JSON constraints (connections */
             kelso_constraints?: string;
-            /** @description "new", a ws_ id to join within the lineage, or (scope agents:mint) "child": a child of the actor's family session, tainted by kelso_taint_from and the app's mint_taint_floor. */
+            /** @description "new" or a ws_ id to join within the lineage (neither for an app, whose own token stays in its session), or (scope agents:mint) "child": a child of the actor's family session, tainted by kelso_taint_from and the app's mint_taint_floor. */
             kelso_session?: string;
             kelso_session_taint?: components["schemas"]["Taint"];
             /** @description With kelso_session=child: space-separated evt_ and itm_ references (at most 100) the agent is handed. Each must have been delivered to or read by the same chain within 7 days (taint_source_unknown). */

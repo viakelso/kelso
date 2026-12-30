@@ -2686,14 +2686,14 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/policy/test (the `TestPolicy` operationId).
 	TestPolicy(ctx context.Context, body TestPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateSessionWithBody Create a work session (user or device principals only).
+	// CreateSessionWithBody Create a work session (user or device principals only, not an app).
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/sessions (the `CreateSession` operationId).
 	CreateSessionWithBody(ctx context.Context, params *CreateSessionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateSession Create a work session (user or device principals only).
+	// CreateSession Create a work session (user or device principals only, not an app).
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8213,7 +8213,7 @@ func (c *Client) TestPolicy(ctx context.Context, body TestPolicyJSONRequestBody,
 	return c.Client.Do(req)
 }
 
-// CreateSessionWithBody Create a work session (user or device principals only).
+// CreateSessionWithBody Create a work session (user or device principals only, not an app).
 //
 // Takes any type of body and a specified content type.
 //
@@ -8230,7 +8230,7 @@ func (c *Client) CreateSessionWithBody(ctx context.Context, params *CreateSessio
 	return c.Client.Do(req)
 }
 
-// CreateSession Create a work session (user or device principals only).
+// CreateSession Create a work session (user or device principals only, not an app).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -21709,14 +21709,14 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/policy/test (the `TestPolicy` operationId).
 	TestPolicyWithResponse(ctx context.Context, body TestPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*TestPolicyResponse, error)
 
-	// CreateSessionWithBodyWithResponse Create a work session (user or device principals only).
+	// CreateSessionWithBodyWithResponse Create a work session (user or device principals only, not an app).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/sessions (the `CreateSession` operationId).
 	CreateSessionWithBodyWithResponse(ctx context.Context, params *CreateSessionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSessionResponse, error)
 
-	// CreateSessionWithResponse Create a work session (user or device principals only).
+	// CreateSessionWithResponse Create a work session (user or device principals only, not an app).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -36406,7 +36406,7 @@ func (c *ClientWithResponses) TestPolicyWithResponse(ctx context.Context, body T
 	return ParseTestPolicyResponse(rsp)
 }
 
-// CreateSessionWithBodyWithResponse Create a work session (user or device principals only).
+// CreateSessionWithBodyWithResponse Create a work session (user or device principals only, not an app).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -36419,7 +36419,7 @@ func (c *ClientWithResponses) CreateSessionWithBodyWithResponse(ctx context.Cont
 	return ParseCreateSessionResponse(rsp)
 }
 
-// CreateSessionWithResponse Create a work session (user or device principals only).
+// CreateSessionWithResponse Create a work session (user or device principals only, not an app).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

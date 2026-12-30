@@ -323,6 +323,9 @@ func (t *TokenAdmin) CreateSession(_ context.Context, p core.Principal, req core
 	if p.Kind == ids.KindAgent {
 		return core.WorkSession{}, kelso.New(problem.SessionInheritRequired, "")
 	}
+	if p.App != "" {
+		return core.WorkSession{}, kelso.New(problem.InsufficientScope, "sessions:create")
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.sessions == nil {

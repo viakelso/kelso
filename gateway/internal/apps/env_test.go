@@ -41,6 +41,7 @@ type env struct {
 	t      *testing.T
 	ctx    context.Context
 	st     *store.Store
+	db     *testkit.DB
 	clock  *testkit.Clock
 	audit  *fakes.AuditLog
 	taints *fakes.Taints
@@ -65,7 +66,7 @@ func setup(t *testing.T, opts ...func(*tokens.Config)) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	e := &env{t: t, ctx: ctx, st: st, clock: testkit.NewClock(t0), audit: &fakes.AuditLog{}, keyOf: map[string]*tokenstest.Key{}}
+	e := &env{t: t, ctx: ctx, st: st, db: db, clock: testkit.NewClock(t0), audit: &fakes.AuditLog{}, keyOf: map[string]*tokenstest.Key{}}
 	e.taints = &fakes.Taints{Clock: e.clock}
 	e.watch = &fakes.Watches{Clock: e.clock}
 	e.subs = &fakes.Subscriptions{Clock: e.clock}

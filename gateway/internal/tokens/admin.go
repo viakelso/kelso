@@ -298,14 +298,17 @@ func sessionView(ws store.WorkSession) core.WorkSession {
 	}
 }
 
-// CreateSession implements core.TokenAdmin: users and devices only (05 Work sessions). An agent gets
-// session_inherit_required: it can't start a clean session.
+// CreateSession implements core.TokenAdmin: users and devices only, not an app acting for one (05 Work sessions). An
+// agent gets session_inherit_required: it can't start a clean session.
 func (s *Service) CreateSession(ctx context.Context, p core.Principal, req core.SessionRequest) (core.WorkSession, error) {
 	switch p.Kind {
 	case ids.KindUser, ids.KindDevice:
 	case ids.KindAgent:
 		return core.WorkSession{}, kelso.New(problem.SessionInheritRequired, "")
 	default:
+		return core.WorkSession{}, kelso.New(problem.InsufficientScope, "sessions:create")
+	}
+	if p.App != "" { // an app acts as its user, and needs a policy rule that doesn't exist yet
 		return core.WorkSession{}, kelso.New(problem.InsufficientScope, "sessions:create")
 	}
 	taint := req.Taint
