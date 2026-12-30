@@ -151,7 +151,8 @@ type InternalResult struct {
 	Result json.RawMessage // the op's result, a JSON value
 }
 
-// executeInternal runs an approved kelso.* op: no broker, no grant; the op runs in a transaction, and its result reaches the requester once, through Results. An op this gateway doesn't know fails the
+// executeInternal runs an approved kelso.* op: no broker, no grant; the op runs in one transaction, or in its own
+// (core.OwnTxOp), and its result reaches the requester once, through Results. An op this gateway doesn't know fails the
 // approval closed.
 func (p *Pipeline) executeInternal(ctx context.Context, wsp core.WorkspaceID, cl core.Claimed,
 	finish func(core.ExecutionResult, error), refuse func(error) error, resp *CallResponse) (CallResponse, error) {
