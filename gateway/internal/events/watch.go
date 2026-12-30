@@ -691,10 +691,10 @@ func (s *Watches) limitReached(ctx context.Context, wsp core.WorkspaceID, h limi
 	}
 	fields := h.fields()
 	fields["suppressed"] = suppressed
-	ctx, cancel := audit.Detached(ctx)
-	defer cancel()
-	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-		return s.audit(ctx, q, wsp, EventWatchLimitReached, now, fields)
+	if err := audit.Refused(ctx, wsp, core.AuditConfig, func(ctx context.Context) error {
+		return s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+			return s.audit(ctx, q, wsp, EventWatchLimitReached, now, fields)
+		})
 	}); err != nil {
 		s.notes.forget(wsp, h, suppressed)
 		s.cfg.Log.WarnContext(ctx, "watch limit audit", "setting", h.setting, "err", err.Error())

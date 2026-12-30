@@ -786,10 +786,8 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		"markers": scr.Markers, "pipeline": sc.Pipeline}
 	// The broker ran the call: its entry is written even when the caller has gone meanwhile (a client timeout), or
 	// the receipt would have no entry, which reconcile reads as an execution the gateway hid. The write is bounded
-	// (audit.Detached), so a stalled database doesn't hold the request, or the shutdown, forever.
-	ctx, cancel := audit.Detached(ctx)
-	defer cancel()
-	err = p.cfg.Tx(ctx, r.pr.Workspace, func(q *store.Queries) error {
+	// (audit.Ran), so a stalled database doesn't hold the request, or the shutdown, forever.
+	record := func(ctx context.Context, q *store.Queries) error {
 		if len(scr.Withheld) > 0 && p.cfg.Withheld != nil && r.pr.Session != "" {
 			if err := p.cfg.Withheld.Put(ctx, q, r.pr.Workspace, core.WithheldOwner{Session: r.pr.Session, Call: r.call, Connection: r.def.Connection.ID}, scr.Withheld); err != nil {
 				return err
@@ -807,6 +805,9 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 			return err
 		}
 		return p.cfg.Audit.Append(ctx, q, entry)
+	}
+	err = audit.Ran(ctx, r.pr.Workspace, entry.Kind, func(ctx context.Context) error {
+		return p.cfg.Tx(ctx, r.pr.Workspace, func(q *store.Queries) error { return record(ctx, q) })
 	})
 	if err != nil {
 		// The call ran but can't be logged: fail closed for the caller (02 rule 3), with the call id.
@@ -1019,14 +1020,14 @@ func (r *run) refuseAfterSend(ctx context.Context, err error, res core.RunResult
 	addLast(result, res)
 	e.Fields["result"] = result
 	// Requests may have run: the entry is written even when the caller has gone (a client timeout, which is often
-	// why the call failed), or their receipts would have no entry. The write is bounded (audit.Detached).
-	ctx, cancel := audit.Detached(ctx)
-	defer cancel()
-	if lerr := r.p.cfg.Tx(ctx, r.pr.Workspace, func(q *store.Queries) error {
-		if err := r.dropGone(ctx, q, ke); err != nil { // keep.go: the item an unkeep op ends is gone
-			return err
-		}
-		return r.logRefusal(ctx, q, e, ke, true)
+	// why the call failed), or their receipts would have no entry. The write is bounded (audit.Ran).
+	if lerr := audit.Ran(ctx, r.pr.Workspace, e.Kind, func(ctx context.Context) error {
+		return r.p.cfg.Tx(ctx, r.pr.Workspace, func(q *store.Queries) error {
+			if err := r.dropGone(ctx, q, ke); err != nil { // keep.go: the item an unkeep op ends is gone
+				return err
+			}
+			return r.logRefusal(ctx, q, e, ke, true)
+		})
 	}); lerr != nil {
 		if r.p.cfg.OnAuditError != nil {
 			r.p.cfg.OnAuditError(lerr)

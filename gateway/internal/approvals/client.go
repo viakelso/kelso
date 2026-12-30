@@ -326,9 +326,9 @@ func (s *Service) ClientRefused(ctx context.Context, p core.Principal, id core.A
 		f["approval"] = string(id) // a malformed id from the path isn't logged
 	}
 	e := core.AuditEntry{Workspace: p.Workspace, Kind: core.AuditApproval, Event: AuditClientRefused, Time: s.now(), Fields: f}
-	ctx, cancel := audit.Detached(ctx)
-	defer cancel()
-	_ = s.tx(ctx, p.Workspace, func(q *store.Queries) error { return s.cfg.Audit.Append(ctx, q, e) })
+	_ = audit.Refused(ctx, p.Workspace, e.Kind, func(ctx context.Context) error {
+		return s.tx(ctx, p.Workspace, func(q *store.Queries) error { return s.cfg.Audit.Append(ctx, q, e) })
+	})
 }
 
 func (s *Service) clientDecide(ctx context.Context, p core.Principal, id core.ApprovalID, compact string) (core.Approval, error) {

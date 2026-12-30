@@ -22,7 +22,7 @@ file download (proposal, [25](25-files.md#audit-and-receipts)), let anyone who c
 | `admin` | any change: policy versions, connections, members, brokers, apps, tokens minted/revoked, ceilings, step-ups (with the summary the user saw); a ceiling changed at the broker (`kelso-broker ceiling apply`, a clip) is `connection.ceiling_changed` with the ceiling before and after, recorded when the broker's state report brings it |
 | `auth` | sign-ins, failed assertions (rate-capped), device approvals, token family revocations, `passkey.registered` (with the public key) and removed |
 | `config` | applied config bundles (source, hash, signer) |
-| `system` | key rotations, checkpoint publications, witness cosignatures received, log key changes |
+| `system` | `audit.entries_lost`, entries that could not be written ([below](#entries-that-could-not-be-written)); key rotations, checkpoint publications, witness cosignatures received, log key changes |
 
 ### Entry shape
 
@@ -128,6 +128,27 @@ flowchart LR
 3. The tree is maintained incrementally from sequenced entries (stored as tiles per C2SP `tlog-tiles`, so proofs are
    cheap reads). Checkpoints cover sequenced entries only, and the API reports unsequenced entries as "pending".
 4. Self-hosted single-instance installs use the same path, with the same ≤ 50 ms delay.
+
+### Entries that could not be written
+
+A change and its entry share a transaction, so neither exists without the other. Two sorts of entries have no such
+transaction: those of something that already ran (a call at the broker, a file step), and those of refusals. They are
+written after the fact, also when the caller has gone, within 30 s including the wait for a turn: two at a time for what
+ran, and one at a time for refusals, of which at most 1000 wait. Refusals, which anyone can cause, never take the turns
+of what ran, and together the writes leave a connection of the smallest default pool to everyone else.
+
+If the database doesn't answer in that time, such an entry is lost. The chain is valid without it, so verification can't
+show it; reconciliation finds a call that has a broker receipt and no entry, but not a refusal. So the gateway says it:
+
+- its own log has an error line for each lost entry (`audit: an entry was lost`), with the workspace, the kind, the
+  function and how many were lost since the start, and no content;
+- `/readyz` shows `audit_losses` failing until the loss is on record ([16](16-operations.md#observability));
+- once the log can be written again, `audit.entries_lost` (kind `system`) records how many entries of each kind were lost
+  (`lost`) and between which times (`from`, `to`). An entry whose write ended without an answer counts as lost, though it
+  may be there.
+
+The gateway keeps these counts in memory until the entry is written. If it stops or restarts before that, the audit log
+never mentions the loss, and only the lines in the gateway's own log remain.
 
 ## Verification
 

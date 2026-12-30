@@ -102,9 +102,7 @@ func (s *Service) upstreamStepUpFailed(ctx context.Context, p core.Principal, id
 	if !s.limiter.fail(userKey, now) {
 		return nil
 	}
-	ctx, cancel := audit.Detached(ctx)
-	defer cancel()
-	return s.tx(ctx, func(q *store.Queries) error {
+	entry := func(ctx context.Context, q *store.Queries) error {
 		reason := audit.ConfirmFailedRequest
 		if kelsoCode(cause) == problem.NotFound {
 			ch, err := q.ConfirmGet(ctx, s.wsp(), id)
@@ -129,6 +127,9 @@ func (s *Service) upstreamStepUpFailed(ctx context.Context, p core.Principal, id
 		}
 		return s.audit(ctx, q, core.AuditAuth, audit.EventConfirmFailed, map[string]any{"reason": reason,
 			"challenge_id": id, "user": string(p.Root()), "principal": string(p.ID), "method": string(core.ConfirmUpstream)})
+	}
+	return audit.Refused(ctx, s.cfg.Workspace, core.AuditAuth, func(ctx context.Context) error {
+		return s.tx(ctx, func(q *store.Queries) error { return entry(ctx, q) })
 	})
 }
 

@@ -132,10 +132,8 @@ func (s *Store) recordingRefusals(tx TxRunner) TxRunner {
 
 // record appends r's audit entry in a transaction of its own, also when the caller has gone, and returns r's error.
 func (s *Store) record(ctx context.Context, tx TxRunner, wsp core.WorkspaceID, r *refusal) error {
-	ctx, cancel := audit.Detached(ctx)
-	defer cancel()
-	if aerr := tx(ctx, wsp, func(q *store.Queries) error {
-		return s.appendAudit(ctx, q, wsp, r.event, r.by, r.fields)
+	if aerr := audit.Refused(ctx, wsp, core.AuditAdmin, func(ctx context.Context) error {
+		return tx(ctx, wsp, func(q *store.Queries) error { return s.appendAudit(ctx, q, wsp, r.event, r.by, r.fields) })
 	}); aerr != nil {
 		s.log.Warn("policy: recording a refusal", "workspace", wsp, "event", r.event, "err", aerr)
 	}

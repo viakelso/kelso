@@ -538,7 +538,7 @@ func TestReadyzFollowsPostgres(t *testing.T) {
 	}
 	// serve's wiring, with its log lines.
 	var logs syncBuffer
-	wired := system.StoreReadiness(wsp, st, kw, nil, slog.New(slog.NewJSONHandler(&logs, nil)))
+	wired := system.StoreReadiness(wsp, st, kw, nil, nil, slog.New(slog.NewJSONHandler(&logs, nil)))
 	if res := wired.Check(ctx); failing(res) != nil {
 		t.Fatalf("serve's readiness at start: %v", res)
 	}
@@ -635,5 +635,20 @@ func TestReadinessOutbox(t *testing.T) {
 	stuck.Store(true)
 	if res := r.Check(ctx); res[system.CheckOutbox] == nil {
 		t.Fatalf("stuck outbox: %v", res)
+	}
+}
+
+// The losses check joins the checks only when wired, and fails while entries are lost that the log doesn't mention.
+func TestReadinessLosses(t *testing.T) {
+	b := newBed(t)
+	ctx := context.Background()
+	if _, ok := b.readiness(t, func(c *system.ReadinessConfig) { c.Reuse = -1 }).Check(ctx)[system.CheckLosses]; ok {
+		t.Fatal("the losses check without a log")
+	}
+	r := b.readiness(t, func(c *system.ReadinessConfig) {
+		c.Losses = func(context.Context) error { return errors.New("3 audit entries were lost") }
+	})
+	if res := r.Check(ctx); res[system.CheckLosses] == nil {
+		t.Fatalf("lost entries: %v", res)
 	}
 }

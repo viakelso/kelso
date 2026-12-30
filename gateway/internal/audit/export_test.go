@@ -4,13 +4,30 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"viakelso.com/kelso/gateway/internal/core"
 )
 
-// DetachedWrites is how many detached writes run at a time.
-const DetachedWrites = detachedWrites
+// RanTurns and RefusedTurns are how many detached writes of each class run at a time.
+const (
+	RanTurns     = ranTurns
+	RefusedTurns = refusedTurns
+)
 
-// NewDetached is Detached with turns, a time limit and a log of its own.
-func NewDetached(limit time.Duration, log *slog.Logger) func(context.Context) (context.Context, context.CancelFunc) {
-	d := newDetacher(detachedWrites, limit, log)
-	return func(ctx context.Context) (context.Context, context.CancelFunc) { return d.context(ctx) }
+// Detacher is Ran and Refused with turns, limits, a log and losses of its own.
+type Detacher struct{ d *detacher }
+
+func NewDetacher(limit time.Duration, waiting int, log *slog.Logger) Detacher {
+	return Detacher{newDetacher(limit, waiting, log)}
 }
+
+func (d Detacher) Ran(ctx context.Context, wsp core.WorkspaceID, kind core.AuditKind, write func(context.Context) error) error {
+	return d.d.write(ctx, d.d.ran, nil, wsp, kind, write)
+}
+
+func (d Detacher) Refused(ctx context.Context, wsp core.WorkspaceID, kind core.AuditKind, write func(context.Context) error) error {
+	return d.d.write(ctx, d.d.refused, d.d.waiting, wsp, kind, write)
+}
+
+// Use makes l record the losses of d.
+func (l *Log) Use(d Detacher) { l.detached = d.d }

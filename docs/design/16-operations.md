@@ -315,7 +315,9 @@ read-only audit-gap mode and its acknowledgement come in R3.
     local keyring answers from memory, so after start this fails only for disabled or missing keys) and `sequencer`
     (no audit entry has waited more than 30 s for the audit sequencer, which runs every 50 ms), and `audit_outbox`,
     which is advisory: it shows `failing` while an identity-side audit entry for the workspace is stuck (below,
-    Audit outbox) but leaves the gateway ready, since a stuck entry keeps a few people out, not everyone. The checks
+    Audit outbox) but leaves the gateway ready, since a stuck entry keeps a few people out, not everyone.
+    `audit_losses` is advisory too: it shows `failing` from the moment an audit entry could not be written until the
+    log says so itself ([12](12-audit-log.md#entries-that-could-not-be-written)); how many is in the gateway's log. The checks
     run together under a 2 s deadline, and one evaluation answers every probe for a second, so probes can't load the
     database. The database check takes a connection from the gateway's pool: a pool that stays saturated for the
     whole deadline fails readiness, so give probes a failure threshold that tolerates a busy minute rather than one

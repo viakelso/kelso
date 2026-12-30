@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -50,9 +51,9 @@ func (s *Server) auditRefusal(r *http.Request, p *core.Principal, err error) {
 		}
 	}
 	e := core.AuditEntry{Workspace: s.cfg.Workspace, Kind: kind, Event: EventRequestRefused, Time: s.now(), Fields: f}
-	ctx, cancel := audit.Detached(r.Context())
-	defer cancel()
-	if aerr := s.cfg.Refusals(ctx, e); aerr != nil {
-		s.cfg.Log.ErrorContext(ctx, "audit refusal", "err", aerr)
+	if aerr := audit.Refused(r.Context(), s.cfg.Workspace, kind, func(ctx context.Context) error {
+		return s.cfg.Refusals(ctx, e)
+	}); aerr != nil {
+		s.cfg.Log.ErrorContext(r.Context(), "audit refusal", "err", aerr)
 	}
 }

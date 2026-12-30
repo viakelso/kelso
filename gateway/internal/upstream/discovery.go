@@ -185,11 +185,11 @@ func (s *Service) logHostsChanged(ctx context.Context, p Provider, hosts []strin
 	}
 	s.changed[p.ID] = now
 	s.mu.Unlock()
-	ctx, cancel := audit.Detached(ctx)
-	defer cancel()
-	err := s.tx(ctx, func(q *store.Queries) error {
-		return s.audit(ctx, q, core.AuditAdmin, audit.EventUpstreamHostsChanged, map[string]any{
-			"idp": string(p.ID), "iss": p.Issuer, "hosts": hosts, "pinned": p.Hosts, "result": "refused"})
+	err := audit.Refused(ctx, s.cfg.Workspace, core.AuditAdmin, func(ctx context.Context) error {
+		return s.tx(ctx, func(q *store.Queries) error {
+			return s.audit(ctx, q, core.AuditAdmin, audit.EventUpstreamHostsChanged, map[string]any{
+				"idp": string(p.ID), "iss": p.Issuer, "hosts": hosts, "pinned": p.Hosts, "result": "refused"})
+		})
 	})
 	if err != nil {
 		s.cfg.Log.Warn("upstream: audit hosts_changed", "err", err)

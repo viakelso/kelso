@@ -656,11 +656,11 @@ func (s *Queue) limitReached(ctx context.Context, wsp core.WorkspaceID, h limitH
 	}
 	fields := h.fields()
 	fields["suppressed"] = suppressed
-	ctx, cancel := audit.Detached(ctx)
-	defer cancel()
-	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
-		return s.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditConfig,
-			Event: EventSubscriptionLimitReached, Time: now, Fields: fields})
+	if err := audit.Refused(ctx, wsp, core.AuditConfig, func(ctx context.Context) error {
+		return s.tx(ctx, wsp, func(q *store.Queries) error {
+			return s.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditConfig,
+				Event: EventSubscriptionLimitReached, Time: now, Fields: fields})
+		})
 	}); err != nil {
 		s.notes.forget(wsp, h, suppressed)
 		s.cfg.Log.WarnContext(ctx, "subscription limit audit", "setting", h.setting, "err", err.Error())

@@ -412,8 +412,8 @@ func webauthnEvidence(credential json.RawMessage, who string) (evidence.Evidence
 		CDJ: a.ClientDataJSON, Sig: a.Signature}}, nil
 }
 
-// floorRefused appends confirm.failed (floor) for a refused passkey half, also when the caller has gone, and returns err. Internal errors aren't
-// refusals of the person and are returned as they are.
+// floorRefused appends confirm.failed (floor) for a refused passkey half, also when the caller has gone, and returns err.
+// Internal errors aren't refusals of the person and are returned as they are.
 func (s *Service) floorRefused(ctx context.Context, ch store.ConfirmChallenge, err error) error {
 	switch kelso.CodeOf(err) {
 	case problem.Internal, "":
@@ -421,12 +421,7 @@ func (s *Service) floorRefused(ctx context.Context, ch store.ConfirmChallenge, e
 	}
 	f := map[string]any{"reason": audit.ConfirmFailedFloor, "challenge_id": ch.ID, "user": deref(ch.UserID),
 		"method": string(core.ConfirmUpstream), "problem": string(kelso.CodeOf(err))}
-	ctx, cancel := audit.Detached(ctx)
-	defer cancel()
-	if aerr := s.tx(ctx, func(q *store.Queries) error {
-		return s.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: s.cfg.Workspace, Kind: core.AuditAuth,
-			Event: audit.EventConfirmFailed, Time: s.now(), Fields: f})
-	}); aerr != nil {
+	if aerr := s.refused(ctx, f); aerr != nil {
 		return internal("audit confirm.failed", aerr)
 	}
 	return err

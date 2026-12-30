@@ -731,10 +731,10 @@ func (s *Service) failed(ctx context.Context, c core.ClientInfo, reason, passkey
 		if passkey != "" {
 			fields["passkey"] = passkey
 		}
-		ctx, cancel := audit.Detached(ctx)
-		defer cancel()
-		_ = s.tx(ctx, func(q *store.Queries) error {
-			return s.audit(ctx, q, core.AuditAuth, EventAssertionFailed, fields)
+		_ = audit.Refused(ctx, s.cfg.Workspace, core.AuditAuth, func(ctx context.Context) error {
+			return s.tx(ctx, func(q *store.Queries) error {
+				return s.audit(ctx, q, core.AuditAuth, EventAssertionFailed, fields)
+			})
 		})
 	}
 	return refusedErr()
