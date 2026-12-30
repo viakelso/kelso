@@ -242,6 +242,11 @@ send whose sent copy the broker refused: the mail is sent): its entry's result t
 `failed` or `unknown`), the last grant's outcome whatever the entry's status, and that is what reconcile compares
 with the receipt. `last` never claims an execution.
 
+A call that failed in the gateway after the service answered is `failed` too, with the answer's `http`, even when the
+caller is told `unknown_outcome`: its `refusal` names the step that failed (`step`) and that step's own code (`cause`).
+When the broker refused or failed the call's last request after an earlier write was answered, `refusal` also has the
+broker's code (`broker`), and the result's `last` is that grant's outcome, for an HTTP call too.
+
 An entry's `receipt` is the receipt of its last grant (`grant`), and `receipts` lists every receipt the gateway
 received for the call, in grant order; a grant whose answer never came back (a timeout, a dropped tunnel) has none.
 An earlier grant (a page of a multi-page call, a retry) whose broker receipt is in `receipts` is logged: it is

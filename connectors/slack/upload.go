@@ -19,7 +19,8 @@ import (
 //     unchanged (kit.SignedPath), never logged or returned;
 //  3. files.completeUploadExternal shares the file in the channel, with its title, the comment and the thread.
 //
-// A file uploaded and never completed (the share refused, the call cut) is never shown anywhere; Slack drops it.
+// A file uploaded and never completed (the share refused, the call cut) is never shown anywhere; Slack drops it. So a
+// failure to send the bytes is kit.NotDone.
 
 // MaxUploadBytes is the size kelso lets through for Slack (Slack's own limit is 1 GB; the broker ceiling and the
 // gateway's stage cap are lower).
@@ -119,10 +120,10 @@ var FileUpload = kit.Op[FileUploadIn, Shared]{
 		resp, err := kit.Upload(ctx, ctx.Request("POST", "/v1/{ticket}", kit.SignedPath(path)),
 			kit.UploadBody{ContentType: st.Type})
 		if err != nil {
-			return Shared{}, err
+			return Shared{}, kit.NotDone(err)
 		}
 		if resp.Status < 200 || resp.Status > 299 {
-			return Shared{}, kit.ErrorFor(resp, now(ctx))
+			return Shared{}, kit.NotDone(kit.ErrorFor(resp, now(ctx)))
 		}
 		title := in.Title
 		if title == "" {

@@ -804,8 +804,13 @@ func TestDownloadMailHeadHeld(t *testing.T) {
 				Status: brokerv1.ExecResult_OK, Mail: &brokerv1.MailResponse{Status: mailwire.StatusNo, Code: code},
 				Receipt: []byte("r")}}, nil
 		}
-		if _, err := e.call(t, context.Background(), dlInput("inline"), ""); kelso.CodeOf(err) != want {
+		_, err := e.call(t, context.Background(), dlInput("inline"), "")
+		if kelso.CodeOf(err) != want {
 			t.Errorf("mail part answered %q: %v, want %s", code, err, want)
+		}
+		// Without the service's class the pipeline takes a not_found for the gateway's own, and hides it.
+		if se := (*kit.Error)(nil); want == problem.NotFound && (!errors.As(err, &se) || se.Class != kit.ErrNotFound) {
+			t.Errorf("mail part answered %q: %#v isn't the service's not_found", code, err)
 		}
 	}
 }

@@ -156,7 +156,11 @@ when the order varied):
 12. **Emit**: thin events to subscribers.
 
 Steps 1–6 run before any network call to a service. A refusal at any step produces a typed error and an audit
-entry ([13](13-public-api-and-integrations.md#errors)).
+entry ([13](13-public-api-and-integrations.md#errors)). A failure after the service answered (steps 8–11, or a request
+of the same call that kelso or its broker then stopped: no grant could be signed, no broker was there, the broker
+refused it) is never the call's result. A write ends as `unknown_outcome`, whatever failed, unless the service had
+refused every write before it. A read ends as the step's error, `internal` in place of a `not_found`. A refusal by the
+service stays, a `not_found` too, and so does the finding of an op that knows that nothing was done (`kit.NotDone`).
 
 ## Where each concern lives
 

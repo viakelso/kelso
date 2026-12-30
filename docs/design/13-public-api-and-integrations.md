@@ -179,7 +179,7 @@ RFC 9457 problem details, with a stable `code`:
 | `rate_limited` | 429 | `retry_after`; `RateLimit` headers |
 | `broker_unavailable`, `broker_store_unavailable` | 503 | `retry_after`, group last seen |
 | `broker_refused` | 502 | broker refusal code in `detail` ([06](06-broker-protocol-and-grants.md#verification-order-at-the-broker)) |
-| `unknown_outcome` | 502 | an `at_most_once` write timed out, or the service answered it with a 5xx or without confirming it; check at the service before retrying |
+| `unknown_outcome` | 502 | an `at_most_once` write timed out, or the service answered it with a 5xx or without confirming it, or a write of any kind was answered and kelso then failed to finish the call, a further request of it included; check at the service before retrying |
 | `upstream_error`, `transient` | 502/503 | service errors after mapping; `transient` with `retry_after` also when the gateway's database was too busy: check whether a change was made before repeating it |
 
 MCP renders errors as `isError: true` with a one-line actionable text and the problem JSON. CLI exit codes: 2

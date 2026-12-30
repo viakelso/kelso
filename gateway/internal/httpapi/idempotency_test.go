@@ -12,6 +12,8 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/connectors/github"
+	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -70,6 +72,12 @@ func newIdemWorld(t *testing.T) *idemWorld { return newIdemWorldKeeping(t, 0) }
 // newIdemWorldKeeping is newIdemWorld with keys kept for retention.
 func newIdemWorldKeeping(t *testing.T, retention time.Duration) *idemWorld {
 	t.Helper()
+	return newIdemWorldOps(t, retention)
+}
+
+// newIdemWorldOps is newIdemWorldKeeping with GitHub ops replaced by stand-ins.
+func newIdemWorldOps(t *testing.T, retention time.Duration, ops ...kit.AnyOp) *idemWorld {
+	t.Helper()
 	ctx := context.Background()
 	db := testkit.NewDB(t, migrations.FS)
 	st, err := store.Open(ctx, db.AppDSN, store.Options{})
@@ -82,7 +90,7 @@ func newIdemWorldKeeping(t *testing.T, retention time.Duration) *idemWorld {
 	if w.keys, err = idempotency.New(st.WithWorkspace, w.idem, retention); err != nil {
 		t.Fatal(err)
 	}
-	w.world = newWorld(t, func(cfg *httpapi.Config) {
+	w.world = newWorldOps(t, ops, func(cfg *httpapi.Config) {
 		w.approval.ApprovalService = cfg.Approvals
 		cfg.Idempotency, cfg.Approvals, cfg.Watches, cfg.Subscriptions = w.keys, &w.approval, w.watches, w.subs
 	})
@@ -796,4 +804,34 @@ func deref(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+// A write that kelso broke off after the service answered its first request keeps its key as unknown_outcome: a replayed
+// definite failure would send the caller off to write again under another key.
+func TestIdempotentWriteBrokenOffIsUnknown(t *testing.T) {
+	op := github.IssueCommentCreate
+	once := op.Run
+	op.Run = func(ctx kit.Ctx, in github.IssueCommentCreateIn) (github.Comment, error) {
+		if _, err := once(ctx, in); err != nil {
+			return github.Comment{}, err
+		}
+		return once(ctx, in)
+	}
+	w := newIdemWorldOps(t, 0, &op)
+	w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		w.sends.Add(1)
+		w.signBroken.Store(true) // the second request can't be signed
+		return okComment(req)
+	}
+	me := w.principal()
+	for i, replayed := range []string{"", "true"} {
+		r := w.send(me, http.MethodPost, commentPath, comment("LGTM"), "Idempotency-Key", "k-broken-off")
+		if r.problem()["code"] != string(problem.UnknownOutcome) || r.h.Get(httpapi.ReplayedHeader) != replayed {
+			t.Fatalf("try %d: %d %v %s", i, r.code, r.h, r.body)
+		}
+		w.signBroken.Store(false) // the key is readable again: the retry still sends nothing
+	}
+	if n := w.sends.Load(); n != 1 {
+		t.Fatalf("sent %d times", n)
+	}
 }

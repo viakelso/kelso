@@ -363,7 +363,8 @@ func (t *Transfer) head() error {
 			if m.GetCode() == mailwire.CodeHeld {
 				return t.fail("ok", kelso.New(problem.WithheldByFilter, "the message is held by the connection's intake check"))
 			}
-			return t.fail("ok", kelso.New(problem.NotFound, "the message or its part is gone"))
+			// With the service's class as its cause: it is the service's not_found (pipeline.Gone).
+			return t.fail("ok", kelso.Wrap(problem.NotFound, &kit.Error{Class: kit.ErrNotFound}, "the message or its part is gone"))
 		}
 		t.http = http.StatusOK
 	}

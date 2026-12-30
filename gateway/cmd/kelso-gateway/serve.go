@@ -692,7 +692,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		MCPServers: rt, Pins: engine, // vendor MCP tools
 		Stages:       g.files.Stages,           // UP
 		Activity:     pipeline.StoreActivity{}, // connection health: each call's outcome on its connection
-		OnAuditError: func(err error) { log.Error("audit append", "err", err.Error()) }})
+		OnAuditError: func(err error) { log.Error("audit append", "err", err.Error()) },
+		OnLateError: func(call core.CallID, step pipeline.Step, err error) {
+			log.Error("call failed after the service answered", "call", string(call), "step", string(step), "err", err.Error())
+		}})
 	if err != nil {
 		return err
 	}

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/github"
+	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
@@ -35,10 +37,16 @@ import (
 	"viakelso.com/kelso/pkg/manifest"
 )
 
-type testSigner struct{ priv ed25519.PrivateKey }
+type testSigner struct {
+	priv   ed25519.PrivateKey
+	broken *atomic.Bool // set: the key can't be read any more
+}
 
 func (s testSigner) KeyID() string { return "key_test" }
 func (s testSigner) Sign(_ context.Context, m []byte) ([]byte, error) {
+	if s.broken.Load() {
+		return nil, errors.New("the grant key can't be read")
+	}
 	return ed25519.Sign(s.priv, m), nil
 }
 
@@ -156,9 +164,12 @@ type world struct {
 	clock     *fakes.Clock
 	reqCtx    context.Context // when set, the context of the requests do sends (a client that goes away)
 	conns     *staticConns
+	// signBroken makes every further grant fail to sign.
+	signBroken atomic.Bool
 }
 
-func githubRegistry(t testing.TB) *catalog.Registry {
+// githubRegistry is the GitHub registry with the connector's ops replaced by ops, by id.
+func githubRegistry(t testing.TB, ops ...kit.AnyOp) *catalog.Registry {
 	t.Helper()
 	mf, err := manifests.Get("github", 1)
 	if err != nil {
@@ -168,7 +179,15 @@ func githubRegistry(t testing.TB) *catalog.Registry {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg, err := catalog.NewRegistry(catalog.Source{Connector: github.Connector(), Manifest: m, Digest: mf.Digest})
+	c := github.Connector()
+	for _, o := range ops {
+		for i, co := range c.Ops {
+			if co.Definition().ID == o.Definition().ID {
+				c.Ops[i] = o
+			}
+		}
+	}
+	reg, err := catalog.NewRegistry(catalog.Source{Connector: c, Manifest: m, Digest: mf.Digest})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +196,10 @@ func githubRegistry(t testing.TB) *catalog.Registry {
 
 type option func(*httpapi.Config)
 
-func newWorld(t *testing.T, opts ...option) *world {
+func newWorld(t *testing.T, opts ...option) *world { t.Helper(); return newWorldOps(t, nil, opts...) }
+
+// newWorldOps is newWorld with GitHub ops replaced by stand-ins (githubRegistry).
+func newWorldOps(t *testing.T, ops []kit.AnyOp, opts ...option) *world {
 	t.Helper()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -198,13 +220,13 @@ func newWorld(t *testing.T, opts ...option) *world {
 		Major: 1, Status: catalog.StatusActive, Config: map[string]string{}}
 	conns := &staticConns{list: []catalog.Connection{conn}}
 	w.conns = conns
-	reg := githubRegistry(t)
+	reg := githubRegistry(t, ops...)
 	cat := catalog.New(reg, conns, nil)
 	// Declared reads on, as serve.go wires them: GitHub writes resolve repo_id with one, which w.repos answers.
 	var p *pipeline.Pipeline
 	w.repos = &repoLookups{BrokerRouter: w.router}
 	rt, err := opruntime.New(opruntime.Config{Registry: reg, Connections: conns, Router: w.repos,
-		Signer: signerSource{testSigner{priv}}, Approvals: w.approvals, Cursors: cursorKey{}, Issuer: "https://gw.test",
+		Signer: signerSource{testSigner{priv, &w.signBroken}}, Approvals: w.approvals, Cursors: cursorKey{}, Issuer: "https://gw.test",
 		Audit: func(ctx context.Context, e core.AuditEntry) error { return w.audit.Append(ctx, nil, e) },
 		Screen: opruntime.ReadScreenFunc(func(ctx context.Context, pr core.Principal, con core.ConnectionID, op string,
 			v int, out json.RawMessage) (json.RawMessage, error) {

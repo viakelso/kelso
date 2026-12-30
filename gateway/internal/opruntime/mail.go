@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/mailwire"
 	"viakelso.com/kelso/pkg/manifest"
 )
 
@@ -40,7 +41,8 @@ var (
 )
 
 // Mail implements kit.Mailer for an executing call.
-func (c *runCtx) Mail(req *kit.MailRequest) (*kit.MailResult, error) {
+func (c *runCtx) Mail(req *kit.MailRequest) (answer *kit.MailResult, err error) {
+	defer func() { c.noteStop(err) }()
 	if err := c.noWrite(); err != nil {
 		return nil, err
 	}
@@ -134,8 +136,20 @@ func (c *runCtx) sendMail(p *kit.PreparedMail, id string) (*kit.MailResult, bool
 		c.receipt(r.GetReceipt(), gid, p.RH)
 	}
 	c.lastVerb(r.GetStatus(), r.GetMail().GetSmtpCode())
+	c.mailAnswered(p.Verb, r)
 	out, err := mailResult(res)
 	return out, false, err
+}
+
+// mailAnswered notes a verb that may have changed something: the server answered it, and not with a NO. A verb that
+// only reads (the imap.list that finds a folder) changes nothing.
+func (c *runCtx) mailAnswered(verb string, r *brokerv1.ExecResult) {
+	if r.GetStatus() != brokerv1.ExecResult_OK || mailwire.IsRead(verb) || r.GetMail().GetStatus() == mailwire.StatusNo {
+		return
+	}
+	c.mu.Lock()
+	c.wrote = true
+	c.mu.Unlock()
 }
 
 // lastVerb records how the broker ended the last mail verb whose grant the run sent: the call's entry describes its

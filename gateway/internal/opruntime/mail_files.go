@@ -132,7 +132,8 @@ func mailUploadSpec(m *manifest.Manifest, op manifest.Op, req *kit.MailRequest, 
 // re-hashed on the way (the stage's reader fails before their end when anything changed) and checked again by the
 // broker before the end of the APPEND literal or the DATA. A mail write sends each verb once (Mail); the same
 // staged files go within each verb that carries the message (the submission and its sent copy).
-func (c *runCtx) MailUpload(req *kit.MailRequest, body kit.UploadBody) (*kit.MailResult, error) {
+func (c *runCtx) MailUpload(req *kit.MailRequest, body kit.UploadBody) (answer *kit.MailResult, err error) {
+	defer func() { c.noteStop(err) }()
 	if err := c.noWrite(); err != nil {
 		return nil, err
 	}
@@ -253,6 +254,7 @@ func (c *runCtx) MailUpload(req *kit.MailRequest, body kit.UploadBody) (*kit.Mai
 		return nil, &kelso.Error{Code: problem.FileChanged, Refusal: grant.RefusalUploadMismatch,
 			Detail: "the staged bytes did not match the approved file; nothing was sent or saved"}
 	}
+	c.mailAnswered(p.Verb, r)
 	return mailResult(res)
 }
 

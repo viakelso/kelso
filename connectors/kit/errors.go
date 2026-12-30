@@ -54,8 +54,9 @@ type notDone struct{ err error }
 func (e *notDone) Error() string { return e.err.Error() }
 func (e *notDone) Unwrap() error { return e.err }
 
-// NotDone marks the error of an at_most_once write whose op looked at the service after an answer that didn't
-// confirm the change, and found it wasn't made. The op's own finding wins: the gateway returns err as it is, where
+// NotDone marks the error of an at_most_once write whose op knows the change wasn't made: it looked at the service
+// after an answer that didn't confirm the change, or it failed before the request that makes it (an upload's bytes,
+// which nothing shows until a later request does). The op's own finding wins: the gateway returns err as it is, where
 // it makes any other unconfirmed failure of such a write unknown_outcome.
 func NotDone(err error) error { return &notDone{err} }
 

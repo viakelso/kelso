@@ -1159,6 +1159,10 @@ type RunResult struct {
 	// Unscreened are output paths (screen path syntax) whose content no screening reads: a raw response's binary
 	// body. The screening lists them as unscreened, which taints the read high (10 Levels per field).
 	Unscreened []string
+	// BrokenOff says that kelso, not the service, failed the run of a write after the service had answered a request
+	// that may have made its change (a second request that couldn't be signed, or that the broker refused): the
+	// error's code tells of the step that failed, not of the write.
+	BrokenOff bool
 }
 
 // Signer is what grant signing needs from KeyWrapper: a per-workspace grant key (keywrap.PurposeGrantSign).

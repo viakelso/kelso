@@ -350,15 +350,21 @@ func (r *Runtime) Run(ctx context.Context, call core.RunRequest) (core.RunResult
 	rc.mu.Unlock()
 	res := core.RunResult{Grants: grants, Receipts: receipts, Broker: brk, Status: status, Answered: answered,
 		Last: last, File: rc.fileObject(), UploadHosts: rc.upHosts}
-	if f := rc.rd.failure(); err != nil && f != nil && f.final != nil {
-		return res, f.final // whatever op code made of the refused read: broker_upgrade_needed, policy_denied
-	}
 	if err != nil {
-		return res, rc.unconfirmed(ErrorFor(rc.uploadRefusal(err)))
+		var failed error
+		if f := rc.rd.failure(); f != nil && f.final != nil {
+			failed = f.final // whatever op code made of the refused read: broker_upgrade_needed, policy_denied
+		} else {
+			failed = rc.unconfirmed(ErrorFor(rc.uploadRefusal(err)))
+		}
+		res.BrokenOff = !kit.IsNotDone(err) && rc.brokenOff(failed)
+		return res, failed
 	}
 	b, err := json.Marshal(out)
 	if err != nil {
-		return res, kelso.Wrap(problem.Internal, err, "output")
+		failed := kelso.Wrap(problem.Internal, err, "output")
+		res.BrokenOff = rc.brokenOff(failed)
+		return res, failed
 	}
 	res.Output = b
 	return res, nil
@@ -489,6 +495,8 @@ type runCtx struct {
 	upHosts    []string              // the host of every upload step sent, in order (upload.go)
 	upAnswer   *kit.Response         // the service's answer when the last request sent was an upload step
 	paced      time.Duration         // How long the run waited for the ceiling's pace (pace)
+	wrote      bool                  // the service answered a write of the run's own and didn't refuse it (brokenOff)
+	stopped    bool                  // after that, a request of the run's own failed without the service's answer (brokenOff)
 }
 
 // requestCap is the most requests this run may send (kit.RequestCap): MaxRequests, or an upload's declared writes
@@ -541,7 +549,8 @@ func (c *runCtx) Do(req *kit.Request, out any) error {
 	return kit.DecodeResponse(resp, out, c.rt.cfg.Clock.Now())
 }
 
-func (c *runCtx) DoRaw(req *kit.Request) (*kit.Response, error) {
+func (c *runCtx) DoRaw(req *kit.Request) (resp *kit.Response, err error) {
+	defer func() { c.noteStop(err) }()
 	if err := c.noWrite(); err != nil {
 		return nil, err
 	}
@@ -833,6 +842,8 @@ func (c *runCtx) response(res core.ExecResult, gid, rh []byte) (*kit.Response, e
 	c.status = int(h.GetStatus())
 	c.httpStatus = c.status
 	c.blank = isBlank(c.status, res.Body)
+	// A refusal made no change; a 5xx or a 408 may have.
+	c.wrote = c.wrote || c.status < 400 || c.status >= 500 || c.status == http.StatusRequestTimeout
 	c.mu.Unlock()
 	header := http.Header{}
 	for _, kv := range h.GetHeaders() {
