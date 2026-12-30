@@ -57,6 +57,61 @@
           "token_url": "https://oauth2.googleapis.com/token",
           "userinfo_url": "https://openidconnect.googleapis.com/v1/userinfo"
         }
+      },
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "oauth_calendar_send",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_params": {
+            "access_type": "offline",
+            "prompt": "consent"
+          },
+          "authorize_url": "https://accounts.google.com/o/oauth2/v2/auth",
+          "client_auth": "post",
+          "pkce": "S256",
+          "refresh": true,
+          "scopes": [
+            "https://www.googleapis.com/auth/gmail.send",
+            "https://www.googleapis.com/auth/calendar.events",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "openid",
+            "email"
+          ],
+          "token_url": "https://oauth2.googleapis.com/token",
+          "userinfo_url": "https://openidconnect.googleapis.com/v1/userinfo"
+        }
+      },
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "oauth_mail_files",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_params": {
+            "access_type": "offline",
+            "prompt": "consent"
+          },
+          "authorize_url": "https://accounts.google.com/o/oauth2/v2/auth",
+          "client_auth": "post",
+          "pkce": "S256",
+          "refresh": true,
+          "scopes": [
+            "https://www.googleapis.com/auth/gmail.readonly",
+            "https://www.googleapis.com/auth/gmail.modify",
+            "https://www.googleapis.com/auth/drive.readonly",
+            "https://www.googleapis.com/auth/drive",
+            "openid",
+            "email"
+          ],
+          "token_url": "https://oauth2.googleapis.com/token",
+          "userinfo_url": "https://openidconnect.googleapis.com/v1/userinfo"
+        }
       }
     ]
   },
@@ -1718,7 +1773,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

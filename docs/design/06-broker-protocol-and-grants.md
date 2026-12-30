@@ -1095,6 +1095,8 @@ first, as usual.
   signs in again. Until then its requests to the new roots are refused at step 10 (`fence`).
   notion 1.12.0 and gitlab 1.13.0 added OAuth variants in the same way: a connection made before them has neither the
   `app` slot nor the token endpoint in its fence, so it can't start that sign-in until an owner refreshes it.
+  google 1.16.0 added two OAuth variants that ask for less than the first; their token endpoint and `app` slot are the
+  first one's, so an existing connection can use them without a refresh.
 - **Connection records pin `connector` and `major`**, not the minor. The broker checks routes against its newest
   manifest of that major. Upgrading a broker within a major therefore needs no change to records, and it isn't a
   widening of broker-local state: the release that adds a route is itself reviewed and signed.

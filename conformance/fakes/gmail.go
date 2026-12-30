@@ -41,6 +41,9 @@ func (g *Gmail) Sent() []string {
 	return slices.Clone(g.sent)
 }
 
+// gmailSendScopes are the scopes users.messages.send takes, any one of them.
+var gmailSendScopes = []string{ScopeGmailSend, ScopeGmailCompose, ScopeGmailModify, "https://mail.google.com/"}
+
 var gmailReadScopes = []string{ScopeGmailRead, "https://www.googleapis.com/auth/gmail.modify", "https://mail.google.com/"}
 
 func googleErr(w http.ResponseWriter, status int, reason, msg string) {
@@ -74,7 +77,7 @@ func (g *Gmail) handler() http.Handler {
 	mux.HandleFunc("GET /gmail/v1/users/{user}/profile", g.auth(gmailReadScopes, g.profile))
 	mux.HandleFunc("GET /gmail/v1/users/{user}/messages", g.auth(gmailReadScopes, g.list))
 	mux.HandleFunc("GET /gmail/v1/users/{user}/messages/{id}", g.auth(gmailReadScopes, g.get))
-	mux.HandleFunc("POST /gmail/v1/users/{user}/messages/send", g.auth([]string{ScopeGmailSend, "https://mail.google.com/"}, g.send))
+	mux.HandleFunc("POST /gmail/v1/users/{user}/messages/send", g.auth(gmailSendScopes, g.send))
 	g.registerMailbox(mux)
 	g.registerFiles(mux)
 	g.registerDrafts(mux)  // google 1.6.0
