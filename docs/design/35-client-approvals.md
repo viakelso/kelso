@@ -412,8 +412,8 @@ and `approvals:read_all` among the scopes) is shown in that step-up's statement,
   for an hour, as for its `private_key_jwt` assertions): a key removed from the set still verifies new decisions
   until the cache entry expires. Any change to the app drops its cached sets on the instance that made it; turning
   the setting off stops new decisions at once.
-- **After the decision.** A recorded client decision is the person's decision at that time. It still counts at
-  execution after the person revokes the app's grant or the app rotates its key: the re-decision at execution
+- **After the decision (today; [a planned change](#what-may-end-an-approval) replaces the part about revoking).** A
+  recorded client decision is the person's decision at that time. It still counts at execution after the person revokes the app's grant or the app rotates its key: the re-decision at execution
   checks that the app still has the setting on and that the policy still accepts the decision, not the grant or
   the key. To stop an approved call, turn the setting off, remove `approvals:decide` from the app, or disable the
   app before it runs. The audit entry keeps the key that verified the decision, and the key's `app.keys_seen` entry
@@ -426,6 +426,67 @@ and `approvals:read_all` among the scopes) is shown in that step-up's statement,
   independent; whichever is used first decides, and the other is then refused (`approval_closed`).
 - Deny on kelso's page and `cancel` (the client cancels its own requests): unchanged.
 - A client with the setting off sees no difference.
+
+## With and without a kelso account
+
+A person may use the app with their existing kelso account, or, in a managed workspace, without having one. The decision
+is the same in both cases: a request of its own, made with the person's token and signed by the app, and logged as that
+person's decision `via` the app ([Audit](#audit)).
+
+| | With a kelso account | Without one |
+|---|---|---|
+| State | built | the decision is built; the way to a token is planned ([37](37-managed-workspaces.md#acting-for-a-user)) |
+| Turned on by | an owner or admin of the workspace, on the app's registration, with a step-up | the gateway's operator, for the managing app |
+| Allowed by | the person, on the consent page | the product, which answers for the person's agreement |
+| Ended by | the person (revokes the app), an admin (setting, scope or app) | the product, or the operator (scopes or stop) |
+
+Two things are missing for people with an account:
+
+- **Planned: a choice of its own at consent.** The page lists `approvals:decide` and `approvals:read_all`, but the person
+  can only allow or refuse the app as a whole. Both become a separate choice, off until the person turns it on: "let
+  this app approve for me". Without it the app is still connected, and opens kelso's page for approvals. The person
+  can change the choice later on the Apps page. Turning it on there is a widening and needs a step-up.
+- **Planned: an app the operator offers to all workspaces.** Today an app is registered in each workspace, keys and
+  scopes included. The operator could register it once. An owner or admin of a workspace then allows it there with a
+  step-up, `signed_approval_decisions` named separately, and each person still consents for themself. Offering an app
+  gives it no access. A used `jti` is remembered across all workspaces, because the app's keys are the same in each.
+
+### What may end an approval
+
+Planned, together with the two points above. **What an app may do for a person is the intersection of what the operator
+offers, what the workspace allowed, and what the person chose.** kelso reads all three at every use, never from the token
+alone:
+
+| Change | Effect |
+|---|---|
+| The operator adds a scope or the approval setting to an offered app | none, until the workspace allows it with a step-up and then the person consents |
+| The person turns the choice off, or revokes the app | both approval scopes end at once, for tokens and agents that already exist and for the inbox |
+| A workspace turns the setting or the app off | the same, for everybody in that workspace |
+| The operator stops the app | all its access ends, in every workspace |
+| The app's key is rotated | recorded decisions still count; a removed key verifies no new one once the [cached key set](#what-a-recorded-decision-means-later) expires |
+
+When one of the three ends, the decisions made through it that haven't run yet stop counting, for the deciding person,
+workspace and app. This is recorded with the change, so allowing the app again doesn't bring an old decision back.
+**It isn't a veto.** Other people's decisions, and the same person's on kelso's page, stay valid. The call runs only if
+the decisions that remain satisfy the policy as it is then; otherwise the approval fails, as any that no longer
+satisfies its rule ([08](08-approvals.md#state-machine)), and nothing is sent. What was already sent can't be recalled.
+
+This changes a rule that is built: today such a decision still counts after the person
+[revoked the app](#what-a-recorded-decision-means-later).
+
+## In a managed workspace
+
+Planned ([37](37-managed-workspaces.md#approvals-in-the-product)). The person has no kelso account, and the app gets its
+token with an assertion instead of a consent. Every rule above stays the same, and:
+
+- creating the workspace creates the app's record there. The operator, not an admin of the workspace, decides whether
+  `signed_approval_decisions` is on and which approval scopes the app has;
+- the operator's ceiling and stop are checked at the decision and again before the approved call is sent, so stopping
+  the app also stops calls it already approved;
+- there is no owner, no second person and no kelso page to fall back on. A policy whose approvals nobody could decide
+  is refused when it is set;
+- the app's decision keys belong to its **act** key set, and a used `jti` is remembered across all of the app's
+  workspaces.
 
 ## Fixed bounds
 

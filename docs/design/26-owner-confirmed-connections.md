@@ -254,6 +254,9 @@ another statement refused, and `kelso-broker connection add` unchanged.
 - How far the broker host lets the gateway manage it (`remote`, `confirmed`, `local`, and locks):
   [27 Broker management modes and locks](27-platforms-and-tenancy.md#broker-management-modes-and-locks).
   `kelso-broker approvers clear` turns owner-confirmed creation off.
+- A [managed workspace](37-managed-workspaces.md) (proposed) has no owner, so its broker store has no pinned approvers.
+  It connects only services on fixed or well-known hosts; any other host is refused. The product
+  that runs the workspace can't confirm in an owner's place.
 - An owner confirmation stays single-use and bound to one connection, whatever lifetime a step-up gets
   ([27](27-platforms-and-tenancy.md#admin-step-up-lifetime)).
 
