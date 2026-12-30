@@ -61,8 +61,9 @@ brokers, settings, identity providers and confirmation method.
 
 `kelso-gateway init` creates the instance, its **default workspace** (slug `default`) and the owner's account. Planned:
 more workspaces, by the host command `kelso-gateway workspace create`, and by signed-in accounts only when an instance
-setting allows it. The creator becomes the first owner. The switcher stays hidden while an account has one workspace,
-and URLs need no slug, so a solo install never sees the word "workspace".
+setting allows it. The creator becomes the first owner (a [managed workspace](37-managed-workspaces.md),
+proposed, has none). The switcher stays hidden while an account has one workspace, and URLs need no slug, so a solo
+install never sees the word "workspace".
 
 Deleting a workspace (planned) is an owner action with a fresh confirmation and a typed phrase, runs the leave
 procedure for every member, and crypto-shreds the workspace
@@ -149,8 +150,10 @@ role. It travels in a body field and in the page's URL fragment, and kelso sends
   membership with a new `usr_…`; old personal connections stay disabled and never come back to life.
 - **Last-owner rule:** a workspace always has at least one active owner. The last active owner can't leave, be
   removed, be demoted, be disabled, or delete their account (`last_owner`, 409). They transfer ownership first, or
-  delete the workspace. An account disabled at instance level doesn't count as an active owner; the workspace's page
-  shows "no active owner" and recovery goes through the instance's recovery path ([Recovery](#recovery)).
+  delete the workspace. The rule doesn't apply to a [managed workspace](37-managed-workspaces.md#who-may-do-what)
+  (proposed), which has no owner. An account disabled at instance level doesn't count as an active owner; the
+  workspace's page shows "no active owner" and recovery goes through the instance's recovery path
+  ([Recovery](#recovery)).
 - **The check is made under a lock.** Every change that can end an active owner (leave, removal, demotion,
   disabling, account deletion, a membership ended by an instance-level disable) locks the workspace's owner bindings
   (`SELECT … FOR UPDATE`) in the workspace transaction that makes the change, so two owners leaving at once can't both
@@ -515,7 +518,8 @@ workspace = "home"
 ### Apps and MCP
 
 - A registered app (ADR-0031) is registered in one workspace; its consents, tokens, subscriptions and events stay
-  there. An app that serves a person in two workspaces is registered in both and consented in each.
+  there. An app that serves a person in two workspaces is registered in both and consented in each. Planned: an app the
+  operator allows to run [managed workspaces](37-managed-workspaces.md) gets its record in each of them at creation.
 - `kelso mcp` runs per profile, so per workspace. A remote MCP client authorises at the instance's issuer and picks
   the workspace on the consent page; its token then works only there. Stored views (planned) are per membership.
 
@@ -644,8 +648,17 @@ Comments in the code name the slices.
 |---|---|---|
 | **W0, W1: accounts** | built | the identity schema, accounts, memberships, invitations that attach a membership to an account, leaving and the last-owner rule, passkey provenance, the credential locators' table (used for enrol codes and invites so far), `Kelso-Workspace` checked against the caller's workspace, one provider per workspace |
 | **WN: the rename** | built | "tenant" became "workspace" in ids, claims, code and schema |
-| **W2: many workspaces** | planned | the workspace resolved per request, several session grants, the switcher and `/w/<slug>` URLs, `kelso-gateway workspace create`, the workspace choice in device flow and consent, the inbox across workspaces, new versions of the signed structures |
+| **W2a: many workspaces, runtime** | planned | the workspace resolved per request for tokens, locators for the remaining credentials, the tunnel and background work for many workspaces, `kelso-gateway workspace create`, every operation closed to other workspaces until it is converted |
+| **W2b: many workspaces, people** | planned | sign-in without a configured workspace, several session grants, the switcher and `/w/<slug>` URLs, the workspace choice in device flow and consent, the inbox across workspaces; opening an account without an invite and creating a workspace, both only when an instance setting allows it (off by default) |
 | **W3: identity per workspace** | planned | several providers per workspace, the instance default IdP, `require_sso` with the owner bypass, account linking by verified e-mail, discovery by slug, `connections.personal` |
 | **W4: domains and provisioning** | planned | verified domains, discovery by domain, request-to-join and auto-join, then the group-mapped roles and back-channel logout of [14](14-team-mode.md#later-provisioning-from-the-identity-provider) |
 
-W2 replaces the one configured workspace everywhere, so it needs an adversarial review of its own.
+W2a replaces the one configured workspace on every path a token, a broker or a job takes, so it needs an adversarial
+review of its own. Until W2b, web sessions and passkeys work only in the workspace the gateway was set up with, and
+every route that needs one refuses other workspaces. W2 needs no new version of the signed structures: they already
+carry the workspace id, under the key `ten`. [Managed workspaces](37-managed-workspaces.md) (proposed) need W2a only.
+
+Opening accounts without an invite is planned only for an instance whose operator configured one outside identity provider
+for all of it. Sign-up, its protection against abuse, sign-in and getting back in after losing a passkey or password are
+then that provider's work. kelso offers no passkeys and no [recovery](#recovery) of its own in that mode. An ADR that
+amends [ADR-0026](../adr/0026-one-generic-upstream-oidc.md) must come first.

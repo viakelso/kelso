@@ -615,7 +615,7 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 | `oauth.complete`, `check`, refresh | yes (a grant) | — |
 | Move the account pin, or pin an account already pinned to another connection | no | `connection set --account`, `connection add --allow-shared-account` |
 | `disable` a connection | yes (narrowing) | yes |
-| `credential.delete` (destroy the secret), delete a connection record | no | `credential delete`, `connection delete` |
+| `credential.delete` (destroy the secret), delete a connection record | no; planned for managed workspaces in a broker pool ([below](#planned-managed-workspaces)) | `credential delete`, `connection delete` |
 
 - **Narrowing** applies as soon as the gateway sends it. The worst a compromised gateway can do with narrowing is deny
   service, and both sides log it.
@@ -663,6 +663,26 @@ both per connection and **unique per broker**:
 
 Together, a compromised gateway can't widen what an already connected account may do. It can still connect a **new**
 account up to the cap, which needs the user to complete a consent flow for an account no connection holds yet.
+
+### Planned: managed workspaces
+
+[37](37-managed-workspaces.md) (proposed) adds these to the protocol, as new messages, fields and refusal codes, and
+only for stores that a [broker pool](37-managed-workspaces.md#broker-pool) enrolled as managed. A gateway sends them
+only to a broker that says it supports them. Every other broker keeps the rules above.
+
+| Addition | Rule at the broker |
+|---|---|
+| Stage, activate, drop, destroy | the transitions in [37 Staged credentials](37-managed-workspaces.md#staged-credentials), each one transaction and safe to repeat |
+| Generation | a number per sign-in that only grows within the store, unlike the store's version, which restarts after a delete |
+| Retired generations | kept durably; a delayed *stage* or *activate* never brings one back ([37](37-managed-workspaces.md#staged-credentials)) |
+| Opening a store | only after the gateway said what was destroyed ([37](37-managed-workspaces.md#after-a-restore)) |
+| `destroyed` | confirmed only when no kept key can open the credential ([37](37-managed-workspaces.md#destroying-a-credential)) |
+| Account limit | kept for the account, not the connection, and applied at every execution ([37](37-managed-workspaces.md#the-account-keeps-its-limit)) |
+| Enrolment record | the workspace, its managing app and the allowed OAuth apps, written once by the pool |
+
+So the sentence above about what a compromised gateway can't do still holds inside a managed workspace. It doesn't hold
+from one workspace to another for a limit set only through the gateway
+([37 The account keeps its limit](37-managed-workspaces.md#the-account-keeps-its-limit)).
 
 ### Identity probe
 
@@ -868,8 +888,10 @@ pin is set, the account pin keeps it.
     unless the provider enforces PKCE. This is the owner's call for the first-run path (it was host-only before);
     the host command stays offered next to the form.
 
-  Several connections of one connector on one broker can share an app (`--app-from <connection>`). The client id is
-  not secret and is reported to the gateway for display (`ChangeOutcome.app_client_id`).
+  Several connections of one connector on one broker can share an app (`--app-from <connection>`). A broker pool
+  (planned) holds each app once, for a managing app or for the host
+  ([37 OAuth apps](37-managed-workspaces.md#oauth-apps)).
+  The client id is not secret and is reported to the gateway for display (`ChangeOutcome.app_client_id`).
 - **Why the secret matters.** The code reaches the gateway's callback, and with silent re-consent a gateway can make
   the provider issue a code for an account that already authorised the app. Only a party that holds the app secret
   can exchange that code. So the account index holds against a compromised gateway only while the app secret is known

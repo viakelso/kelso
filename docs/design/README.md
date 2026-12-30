@@ -43,6 +43,7 @@ Missing numbers were internal notes and are not in this repository.
 | 34 | [Project setup and multi-profile MCP](34-project-setup-and-multi-profile-mcp.md) | `kelso init`, folder entries, read-only child profiles, one `kelso mcp` for several profiles |
 | 35 | [Client approvals](35-client-approvals.md) | a registered app decides a held call for its person with a signed decision |
 | 36 | [Contracts](36-contracts.md) | how a contract may change, where each one is, and the ones no other document holds: the step-up request hash, the `Kelso-View` header, the agent catalog, the profile directory, event ids, watch batches on the wire |
+| 37 | [Managed workspaces](37-managed-workspaces.md) | proposed: an outside product runs a workspace per customer, and the customer connects accounts without signing up |
 
 ## Requirements traceability
 

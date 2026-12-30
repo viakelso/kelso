@@ -143,6 +143,9 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
 
 ## Backup and restore
 
+Planned: a gateway with [managed workspaces](37-managed-workspaces.md#after-a-restore) needs one more step after a restore,
+because an old database has forgotten stops, retired keys and what was destroyed.
+
 The design:
 
 | What | How | Notes |

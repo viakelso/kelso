@@ -235,12 +235,30 @@ their credentials (P3). A proxy that hands out per-workspace key access per requ
 came from something the gateway doesn't hold; every request token is signed by keys the gateway uses, so it isn't part
 of the design.
 
+### An app that runs managed workspaces
+
+Planned ([37](37-managed-workspaces.md), [ADR-0061](../adr/0061-managed-workspaces.md)). An outside product runs
+workspaces for customers who have no kelso account.
+
+| Attacker | Can | Can't |
+|---|---|---|
+| The product itself, or whoever holds its **act** key | act and approve as any of its users, within the ceiling the operator set and for at most as many different users an hour as it allows | exceed the ceiling; reach other workspaces; read a credential; connect or destroy an account with this key |
+| Whoever holds its **manage** key | suspend its workspaces; delete them and destroy credentials, up to the operator's hourly limit; run connect sessions; retire the product's keys | call operations or approve; read a credential; raise the ceiling |
+| Someone who sends their own connect link to a victim | get the victim to sign in at the service | use the account, if the product completes the session only for the user signed in to it: until then the broker keeps the credential unusable, then deletes it |
+| A product that skips that check | put one person's account into another person's workspace | do it in another product's workspaces |
+| Whoever restores an old backup, or profits from one | bring back what was destroyed since, if database, stores and store keys are all restored to the same old state | do it with a store alone: a pool opens none before it has [learned what was destroyed](37-managed-workspaces.md#after-a-restore); resume a stopped app |
+| A compromised gateway | what [it can today](#compromised-gateway), in every managed workspace; enrol workspaces for a known app; destroy credentials; connect an account that is limited in one workspace again in another, up to the app's cap | widen an account by destroying and reconnecting it in its workspace; exceed a limit set on the pool host; move a workspace to another app; read a credential |
+
+The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin apps stop`.
+
 ### Compromised broker
 
 *The attacker controls one broker host.*
 
 - **Can:** read every credential of that broker group and use it directly at the services, outside kelso.
 - **Cannot:** affect other groups or workspaces; mint kelso tokens; approve requests; alter the gateway's audit log.
+- **A broker pool** ([37](37-managed-workspaces.md#broker-pool), planned) serves many workspaces from one process.
+  Whoever controls it reads the credentials of all of them, whatever their separate stores and keys.
 - **Limits by design:** keep groups small (one per network or person); scope service tokens narrowly at the
   service; prefer short-lived OAuth over long-lived PATs; broker store KEK in OS keychain, TPM or KMS rather than
   a file where possible ([11](11-data-model-and-keys.md#key-hierarchy)).
@@ -431,6 +449,7 @@ minimal broker dependency set, `govulncheck` in CI, a security review in every p
 | Approver deceived on a gateway-served page | accepted in v1: all approvals are gateway decisions. Later, broker-verified approvals are signed only in an approver the gateway doesn't serve | [06](06-broker-protocol-and-grants.md#approvers-the-gateway-doesnt-serve) |
 | Credentials pasted or OAuth-started through the gateway-served UI can be diverted by a compromised gateway | medium; local credential paths for high-value credentials | [06](06-broker-protocol-and-grants.md#putting-a-credential-in) |
 | A compromised gateway reaches every workspace it serves | accepted; fewer workspaces per gateway, brokers run elsewhere | [this document](#a-gateway-that-serves-several-workspaces) |
+| A product that runs managed workspaces misuses its customers' accounts, or its keys are stolen (planned) | proposed to accept; the operator's ceiling and stop limit it | [37](37-managed-workspaces.md#keys) |
 | Sandbox escape on a broker host | medium; separate process and user, separate broker group for tier 2 | [06](06-broker-protocol-and-grants.md#tier-2-mcp-servers-next-to-the-broker) |
 | Classifier false negatives and positives | accepted; never a boundary | [10](10-content-pipeline.md) |
 | Approval fatigue | medium; measure and tune | [08](08-approvals.md) |
