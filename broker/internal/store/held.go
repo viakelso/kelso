@@ -2,10 +2,14 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	bolt "go.etcd.io/bbolt"
@@ -168,19 +172,31 @@ func (s *Store) CatchUp(ctx context.Context, word Standing, newKey bool) error {
 	}
 	var order uint64
 	if err := s.update(func(t *Tx) error {
+		// With a higher number at the gateway this file is the older one, and a newer file may have what the orders name.
+		change := lost || len(word.Retired) > 0 && word.Highest > t.number(keyGiven)
 		if err := t.raise(word.Highest); err != nil {
 			return err
 		}
-		change := lost
+		var strangers []Order
 		for _, o := range word.Retired {
 			if o.UpTo > word.Highest {
 				return fmt.Errorf("%w: an order beyond the highest number", ErrInvalid)
 			}
-			deleted, err := t.retireUpTo(o.Connection, o.Slot, o.UpTo)
+			seen, err := t.retireUpTo(o.Connection, o.Slot, o.UpTo)
 			if err != nil {
 				return err
 			}
-			change = change || deleted
+			change = change || seen == orderNew
+			if seen == orderStranger {
+				strangers = append(strangers, o)
+			}
+		}
+		if len(strangers) > 0 {
+			isNew, err := t.putStrangers(strangers)
+			if err != nil {
+				return err
+			}
+			change = change || isNew
 		}
 		if order = t.number(keyRetired); !change {
 			return nil
@@ -204,9 +220,28 @@ func (s *Store) CatchUp(ctx context.Context, word Standing, newKey bool) error {
 	return nil
 }
 
+// putStrangers remembers the orders that leave no row, all by one digest, so that names nobody knows can't fill the store. It
+// reports whether they differ from the ones before: without it each connection of the pool would change the key again.
+func (t *Tx) putStrangers(orders []Order) (bool, error) {
+	slices.SortFunc(orders, func(a, b Order) int {
+		return cmp.Or(strings.Compare(a.Connection, b.Connection), strings.Compare(a.Slot, b.Slot), cmp.Compare(a.UpTo, b.UpTo))
+	})
+	h := sha256.New()
+	for _, o := range orders { // no name has a NUL
+		h.Write([]byte(o.Connection + "\x00" + o.Slot + "\x00"))
+		h.Write(binary.BigEndian.AppendUint64(nil, o.UpTo))
+	}
+	m, sum := t.tx.Bucket(bucketMeta), h.Sum(nil)
+	if bytes.Equal(m.Get(keyStrangers), sum) {
+		return false, nil
+	}
+	t.unsummed = true
+	return true, m.Put(keyStrangers, sum)
+}
+
 // holdIf takes a store out of use that only the host can bring back.
 func (s *Store) holdIf(err error) error {
-	if errors.Is(err, ErrKeyUnknown) || errors.Is(err, ErrCorrupt) {
+	if errors.Is(err, ErrKeyUnknown) || errors.Is(err, ErrCorrupt) && !errors.Is(err, errRow) {
 		s.held.Store(true)
 	}
 	return err
@@ -302,7 +337,7 @@ func (s *Store) checkKeys(ctx context.Context, highest uint64) error {
 	for _, r := range others { // one that no key opens any more is lost, and stops nothing
 		ref, err := s.ownKey(r.KRef)
 		if err != nil {
-			return err
+			return errRow
 		}
 		if opened, err := s.unwraps(ctx, keywrap.WrappedKey{Ref: ref, Ciphertext: r.WDEK}, s.aad(r.Con, r.Slot, r.Kind, r.Version)); err != nil {
 			return err

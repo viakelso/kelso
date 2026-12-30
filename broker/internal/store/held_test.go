@@ -182,7 +182,7 @@ func TestCatchingUpLeavesOneKey(t *testing.T) {
 	_ = s.Close()
 	have := versions(kw, e)
 	s = mustHeld(t, dir, kw, e)
-	catchUp(t, s, 2, upTo("con_unknown", 1))
+	catchUp(t, s, 2)
 	if got := versions(kw, e); !slices.Equal(got, have) {
 		t.Fatalf("keys %v, want %v: nothing went", got, have)
 	}

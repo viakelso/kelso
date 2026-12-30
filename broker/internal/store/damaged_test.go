@@ -70,7 +70,10 @@ func used(t *testing.T) (*store.Store, *faultyKeys, string, store.Enrolment) {
 		t.Fatal(err)
 	}
 	kw.afterRotate = true
-	if err := destroy(s, con1, 2); !errors.Is(err, errKeys) {
+	if err := signIn(s, con1, generation(t, s), "secret of "+con1); err != nil { // replaces one, so the key must go
+		t.Fatal(err)
+	}
+	if err := s.DestroyRetired(context.Background()); !errors.Is(err, errKeys) {
 		t.Fatal(err)
 	}
 	kw.afterRotate = false
@@ -92,7 +95,7 @@ func TestDamagedStoreStaysHeld(t *testing.T) {
 
 		{"no highest number", remove("meta", "generation"), true},
 		{"short highest number", shorten("meta", "generation"), true},
-		{"highest number lower than a sign-in in use", number("generation", 2), true},
+		{"highest number lower than a sign-in in use", number("generation", 3), true},
 		{"highest number zero", number("generation", 0), true},
 		{"impossible highest number", number("generation", store.MaxGeneration+1), true},
 
@@ -108,7 +111,10 @@ func TestDamagedStoreStaysHeld(t *testing.T) {
 		{"more replaced than retired", number("replaced", 9), true},
 		{"no plan of the open key change", remove("meta", "next_key"), false},
 		{"short plan of the open key change", shorten("meta", "next_key"), true},
-		{"plan for no version", put("meta", "next_key", make([]byte, 16)), true},
+		{"plan for no version", put("meta", "next_key", make([]byte, 17)), true},
+
+		{"other orders for unknown connections", put("meta", "strangers", make([]byte, 32)), false},
+		{"short digest of those orders", put("meta", "strangers", []byte{1}), true},
 
 		{"no key reference", remove("meta", "store_key"), true},
 		{"short key reference", shorten("meta", "store_key"), true},
@@ -128,7 +134,7 @@ func TestDamagedStoreStaysHeld(t *testing.T) {
 		{"lower sign-in in a slot's row", field("generations", row1, "newest", 2), true},
 		{"lower retirement in a slot's row", field("generations", row1, "retired", 0), false},
 		{"retirement beyond the highest number", field("generations", row1, "retired", 9), true},
-		{"sign-in in use is retired", field("generations", row1, "retired", 3), true},
+		{"sign-in in use is retired", field("generations", row1, "retired", 4), true},
 
 		{"short credential", shorten("credentials", row1), true},
 		{"credential without a number", field("credentials", row1, "gen", 0), true},
@@ -581,5 +587,368 @@ func TestPoolFileWithoutItsFormatIsNoOrdinaryOne(t *testing.T) {
 			_ = s.Close()
 		}
 		t.Fatalf("%v, want ErrCorrupt", err)
+	}
+}
+
+// The newer file has a credential that was renewed since, under the number that the older one has too. Repeating an order that
+// the store has carried out must not take that away.
+func TestRepeatedOrderChangesNoKey(t *testing.T) {
+	s, kw, dir, e := enrolled(t)
+	file := filepath.Join(dir, "state.db")
+	kw.rotate = true
+	if err := destroy(s, con1, 1); !errors.Is(err, errKeys) {
+		t.Fatal(err)
+	}
+	copyFile(t, file, file+".old")
+	kw.rotate, kw.destroy = false, true
+	if err := s.DestroyRetired(context.Background()); !errors.Is(err, errKeys) {
+		t.Fatal(err)
+	}
+	if err := signIn(s, con2, 2, "renewed"); err != nil {
+		t.Fatal(err)
+	}
+	kw.destroy = false
+	_ = s.Close()
+	copyFile(t, file, file+".newer")
+	copyFile(t, file+".old", file)
+	s = mustHeld(t, dir, kw, e)
+	catchUp(t, s, 2, upTo(con1, 1))
+	before := versions(kw, e)
+	if err := destroy(s, con1, 1); err != nil {
+		t.Fatalf("a repeated order isn't confirmed: %v", err)
+	}
+	catchUp(t, s, 2, upTo(con1, 1))
+	if got := versions(kw, e); !slices.Equal(got, before) {
+		t.Fatalf("keys %v, before %v", got, before)
+	}
+	_ = s.Close()
+	copyFile(t, file+".newer", file)
+	s = mustHeld(t, dir, kw, e)
+	catchUp(t, s, 2)
+	opens(t, s, con2, "renewed")
+}
+
+// A plan is for the version after the store's key and for a retirement that the key still wraps. Any other is damage: taking
+// the key it names would confirm a destruction and keep the key.
+func TestPlanIsForTheNextKeyOnly(t *testing.T) {
+	for _, plan := range []struct{ version, retired uint64 }{{1, 2}, {2, 2}, {4, 2}, {3, 1}} { // 2 and 1 are the store's now
+		s, kw, dir, e := enrolled(t)
+		kw.destroy = true
+		if err := destroy(s, con1, 1); !errors.Is(err, errKeys) {
+			t.Fatal(err)
+		}
+		kw.destroy = false
+		if _, err := s.NewGeneration(); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Update(func(tx *store.Tx) error { _, err := tx.RetireUpTo(con2, "default", 2); return err }); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Damage(true, put("meta", "next_key", append(binary.BigEndian.AppendUint64(nil, plan.version), 0, 0, 0, 0, 0, 0, 0, byte(plan.retired), 0))); err != nil {
+			t.Fatal(err)
+		}
+		_ = s.Close()
+		before := versions(kw, e)
+		s = mustHeld(t, dir, kw, e)
+		if err := s.CatchUp(context.Background(), store.Standing{Highest: 3}, false); !errors.Is(err, store.ErrCorrupt) {
+			t.Errorf("plan %+v: %v, want ErrCorrupt", plan, err)
+		}
+		if got := versions(kw, e); !slices.Equal(got, before) {
+			t.Fatalf("keys %v, before %v", got, before)
+		}
+	}
+}
+
+// Damage while the store is in use counts too: no key changes, and no other change writes a checksum that fits it.
+func TestDamageInUseStopsKeyChanges(t *testing.T) {
+	ctx := context.Background()
+	for name, use := range map[string]func(*store.Store) error{
+		"a pending destruction": func(s *store.Store) error { return s.DestroyRetired(ctx) },
+		"a new destruction":     func(s *store.Store) error { return destroy(s, con2, 2) },
+		"a new number":          func(s *store.Store) error { _, err := s.NewGeneration(); return err },
+		"catching up":           func(s *store.Store) error { return s.CatchUp(ctx, store.Standing{Highest: 2}, false) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, kw, _, e := enrolled(t)
+			kw.destroy = true
+			if err := destroy(s, con1, 1); !errors.Is(err, errKeys) {
+				t.Fatal(err)
+			}
+			kw.destroy = false
+			before := versions(kw, e)
+			if err := s.Damage(false, number("generation", 7)); err != nil {
+				t.Fatal(err)
+			}
+			if err := use(s); !errors.Is(err, store.ErrCorrupt) {
+				t.Errorf("%v, want ErrCorrupt", err)
+			}
+			if got := versions(kw, e); !slices.Equal(got, before) {
+				t.Fatalf("keys %v, before %v", got, before)
+			}
+			if s.Available() {
+				t.Error("the store stays in use")
+			}
+			if _, err := s.Standing(); !errors.Is(err, store.ErrCorrupt) {
+				t.Errorf("standing: %v, want ErrCorrupt", err)
+			}
+		})
+	}
+}
+
+// A credential's row is outside the checksum, so only the last look before the destruction can notice it.
+func TestDamageDuringAKeyChangeDestroysNothing(t *testing.T) {
+	s, kw, _, e := enrolled(t)
+	kw.made = func() {
+		if err := s.Damage(false, field("credentials", row2, "gen", 1)); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := destroy(s, con1, 1); !errors.Is(err, store.ErrCorrupt) {
+		t.Fatalf("%v, want ErrCorrupt", err)
+	}
+	if got := versions(kw, e); len(got) != 2 {
+		t.Fatalf("keys %v, want the old one too", got)
+	}
+	kw.made = nil
+	hostRemovesTheRow(t, s, kw, e)
+}
+
+// The host accepts that the store's key is lost, and the change to a new one breaks off. The new key's version then has
+// nothing to do with the lost one's.
+func TestInterruptedChangeAfterALostKey(t *testing.T) {
+	ctx := context.Background()
+	word := store.Standing{Highest: 2, Retired: []store.Order{upTo(con1, 1)}}
+	setup := func(t *testing.T) (*store.Store, *faultyKeys, string, store.Enrolment) {
+		s, kw, dir, e := enrolled(t)
+		_ = s.Close()
+		kw.Keyring, kw.afterRotate = keyring(t, t.TempDir()), true
+		s = mustHeld(t, dir, kw, e)
+		if err := s.CatchUp(ctx, word, true); !errors.Is(err, errKeys) {
+			t.Fatal(err)
+		}
+		kw.afterRotate = false
+		return s, kw, dir, e
+	}
+	t.Run("goes on", func(t *testing.T) {
+		s, kw, _, e := setup(t)
+		if err := s.CatchUp(ctx, word, true); err != nil {
+			t.Fatal(err)
+		}
+		if got := versions(kw, e); len(got) != 1 {
+			t.Fatalf("keys %v, want one", got)
+		}
+		if err := signIn(s, con1, generation(t, s), "new"); err != nil {
+			t.Fatal(err)
+		}
+		opens(t, s, con1, "new")
+	})
+	t.Run("the lost key is back", func(t *testing.T) {
+		s, kw, dir, e := setup(t)
+		kw.Keyring = keyring(t, dir)
+		before := versions(kw, e)
+		if err := s.CatchUp(ctx, word, false); err != nil {
+			t.Fatal(err)
+		}
+		if got := versions(kw, e); slices.Contains(got, before[0]) {
+			t.Fatalf("keys %v: the one that wrapped the destroyed credential is still there", got)
+		}
+		opens(t, s, con2, "secret of "+con2)
+	})
+}
+
+// Damage outside the checksum, in a credential's row, is noticed before a new key is made.
+func TestDamagedCredentialInUseStopsKeyChanges(t *testing.T) {
+	s, kw, _, e := enrolled(t)
+	kw.destroy = true
+	if err := destroy(s, con1, 1); !errors.Is(err, errKeys) {
+		t.Fatal(err)
+	}
+	if err := signIn(s, con1, generation(t, s), "secret of "+con1); err != nil {
+		t.Fatal(err)
+	}
+	kw.destroy = false
+	if err := s.Update(func(tx *store.Tx) error { _, err := tx.RetireUpTo(con1, "default", 3); return err }); err != nil {
+		t.Fatal(err)
+	}
+	before := versions(kw, e)
+	if err := s.Damage(false, field("credentials", row2, "gen", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DestroyRetired(context.Background()); !errors.Is(err, store.ErrCorrupt) {
+		t.Errorf("%v, want ErrCorrupt", err)
+	}
+	if got := versions(kw, e); !slices.Equal(got, before) {
+		t.Fatalf("keys %v, before %v", got, before)
+	}
+	hostRemovesTheRow(t, s, kw, e)
+}
+
+// The older file never had the credential, but the newer one has it under the same key, and so does every copy of that.
+func TestCatchingUpDestroysWhatOnlyANewerFileHas(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in    string // the connection of the newer file's sign-in
+		known bool   // the older file has the connection
+		equal bool   // the older file knows the number already
+	}{
+		"slot of a known connection":     {con1, true, false},
+		"known number":                   {con1, true, true},
+		"unknown connection":             {con3, false, false},
+		"unknown connection, number too": {con3, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, kw, dir, e := enrolled(t)
+			if tc.equal {
+				generation(t, s)
+			}
+			file := filepath.Join(dir, "state.db")
+			_ = s.Close()
+			copyFile(t, file, file+".old")
+			s = mustHeld(t, dir, kw, e)
+			catchUp(t, s, 2)
+			n := uint64(3)
+			if !tc.equal {
+				n = generation(t, s)
+			}
+			if !tc.known {
+				if err := s.Update(func(tx *store.Tx) error { return tx.PutRecord(record(tc.in)) }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := signIn(s, tc.in, n, "leaving"); err != nil {
+				t.Fatal(err)
+			}
+			raw := rawRow(t, s, tc.in)
+			_ = s.Close()
+			copyFile(t, file+".old", file)
+			s = mustHeld(t, dir, kw, e)
+			catchUp(t, s, n, upTo(tc.in, n))
+			if opened, err := s.Opens(context.Background(), tc.in, "default", raw); err != nil || opened {
+				t.Fatalf("the destroyed credential still opens (%v)", err)
+			}
+			opens(t, s, con2, "secret of "+con2)
+
+			// Once is enough: the pool connects again and again, and always hears the same orders.
+			before := versions(kw, e)
+			catchUp(t, s, n, upTo(tc.in, n))
+			if got := versions(kw, e); !slices.Equal(got, before) {
+				t.Fatalf("keys %v, before %v", got, before)
+			}
+			// Another order that the store has no row for is a new one.
+			catchUp(t, s, n, upTo(tc.in, n), upTo("con_dddddddddddddddddddddddddd", 1))
+			if got := versions(kw, e); slices.Equal(got, before) {
+				t.Fatal("a new order for an unknown connection changed no key")
+			}
+		})
+	}
+}
+
+// Any write gives the file a new checksum. It must not give a damaged one its first that fits.
+func TestWritingMakesNoDamageRight(t *testing.T) {
+	s, _, dir, e := enrolled(t)
+	if err := s.Update(func(tx *store.Tx) error { _, err := tx.DeleteCredential(con2, "default"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Damage(false, field("generations", row2, "newest", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(tx *store.Tx) error { return tx.PutRecord(record(con2)) }); !errors.Is(err, store.ErrCorrupt) {
+		t.Errorf("a write: %v, want ErrCorrupt", err)
+	}
+	_ = s.Close()
+	s = mustHeld(t, dir, keyring(t, dir), e)
+	if st, err := s.Standing(); !errors.Is(err, store.ErrCorrupt) {
+		t.Errorf("standing %+v, %v, want ErrCorrupt", st, err)
+	}
+}
+
+// The key of an interrupted change is taken for what went before that change, and for nothing that went later: a newer
+// file may have wrapped that with it. The next change breaks off too, so nothing but the store's numbers says so.
+func TestTakenKeyCountsForItsOwnChangeOnly(t *testing.T) {
+	ctx := context.Background()
+	s, kw, _, e := enrolled(t)
+	kw.afterRotate = true
+	if err := destroy(s, con1, 1); !errors.Is(err, errKeys) {
+		t.Fatal(err)
+	}
+	made := versions(kw, e)[1]
+	kw.afterRotate, kw.rotate = false, true
+	if err := destroy(s, con2, 2); !errors.Is(err, errKeys) {
+		t.Fatalf("%v, want no third key", err)
+	}
+	if present, planned := s.KeyVersions(); present != 2 || planned != 3 || s.PlanIsApart() {
+		t.Fatalf("key %d, planned %d, apart %t: the plan follows on the key just taken", present, planned, s.PlanIsApart())
+	}
+	kw.rotate = false
+	if err := s.DestroyRetired(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := versions(kw, e); len(got) != 1 || got[0] == made {
+		t.Fatalf("keys %v: the one of the first change is still there", got)
+	}
+}
+
+func rawRow(t *testing.T, s *store.Store, con string) (raw []byte) {
+	t.Helper()
+	if err := s.View(func(tx *store.Tx) error { raw = tx.RawCredential(con, "default"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// The gateway knows a newer sign-in, so this file is certainly an older one, and any order in the word changes its key.
+func TestOlderFileChangesItsKeyForAnyOrder(t *testing.T) {
+	s, kw, dir, e := enrolled(t)
+	if err := destroy(s, con1, 1); err != nil {
+		t.Fatal(err)
+	}
+	before := versions(kw, e)
+	_ = s.Close()
+	s = mustHeld(t, dir, kw, e)
+	catchUp(t, s, 3)
+	if got := versions(kw, e); !slices.Equal(got, before) {
+		t.Fatalf("keys %v, before %v: there was no order", got, before)
+	}
+	catchUp(t, s, 4, upTo(con1, 1))
+	if got := versions(kw, e); len(got) != 1 || got[0] == before[0] {
+		t.Fatalf("keys %v, before %v, want a new one", got, before)
+	}
+}
+
+// hostRemovesTheRow deletes con2's damaged credential in a store that is in use. The destruction that it stopped then ends.
+func hostRemovesTheRow(t *testing.T, s *store.Store, kw *faultyKeys, e store.Enrolment) {
+	t.Helper()
+	if err := s.Update(func(tx *store.Tx) error { _, err := tx.DeleteCredential(con2, "default"); return err }); err != nil {
+		t.Fatalf("the host can't remove the row: %v", err)
+	}
+	if err := s.DestroyRetired(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := versions(kw, e); len(got) != 1 {
+		t.Fatalf("keys %v, want one", got)
+	}
+}
+
+// The store can't tell whether it had a live order for a connection it doesn't know, so each one changes the key.
+func TestLiveOrderForAnUnknownConnectionChangesTheKey(t *testing.T) {
+	s, kw, _, e := enrolled(t)
+	for range 2 {
+		before := versions(kw, e)
+		if err := destroy(s, con3, 1); err != nil {
+			t.Fatal(err)
+		}
+		if got := versions(kw, e); len(got) != 1 || got[0] == before[0] {
+			t.Fatalf("keys %v, before %v, want a new one", got, before)
+		}
+	}
+}
+
+// A higher number for the same unknown name is another order.
+func TestOrdersForUnknownConnectionsDifferByTheirNumber(t *testing.T) {
+	s, kw, _, e := enrolled(t)
+	catchUp(t, s, 2, upTo(con3, 1))
+	before := versions(kw, e)
+	catchUp(t, s, 2, upTo(con3, 2))
+	if got := versions(kw, e); len(got) != 1 || got[0] == before[0] {
+		t.Fatalf("keys %v, before %v, want a new one", got, before)
 	}
 }

@@ -25,6 +25,7 @@ var errKeys = errors.New("key backend away")
 type faultyKeys struct {
 	*localfile.Keyring
 	rotate, wrap, destroy, afterRotate, afterDestroy bool
+	made                                             func() // called when there is a new key
 }
 
 func (f *faultyKeys) Rotate(ctx context.Context, w keywrap.WorkspaceID, p keywrap.Purpose) (keywrap.KeyRef, error) {
@@ -32,6 +33,9 @@ func (f *faultyKeys) Rotate(ctx context.Context, w keywrap.WorkspaceID, p keywra
 		return keywrap.KeyRef{}, errKeys
 	}
 	ref, err := f.Keyring.Rotate(ctx, w, p)
+	if f.made != nil {
+		f.made()
+	}
 	if f.afterRotate {
 		return keywrap.KeyRef{}, errKeys
 	}

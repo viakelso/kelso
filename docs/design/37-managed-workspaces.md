@@ -902,17 +902,21 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   crash it starts again with another new key, never with one that was left over: a newer copy of the store may know
   that one. One such change can serve several orders. A credential whose key is lost already, after a restore, doesn't
   hold a destruction up, and the next sign-in gets a new store key. A row that is damaged in the file does hold it up:
-  the order stays unconfirmed until the host has removed the row (`kelso-broker credential delete`). Files with older keys that an interrupted change
-  left beside a key file go before anything is confirmed. A pool needs a key backend that can destroy one key at once
+  the order stays unconfirmed until the host has removed the row (`kelso-broker credential delete`), and a store in use
+  stays in use meanwhile. Files with older keys that an interrupted change left beside a key file go before anything is
+  confirmed. A pool needs a key backend that can destroy one key at once
   ([11](11-data-model-and-keys.md#keywrapper-interface)), and its store doesn't open with another.
 - **An order is a grant** for one connection, slot and generation. It works on a disabled connection, because the
   gateway disables first, and the connection's own rate doesn't limit it; all orders of a store share a rate of their
   own. An order for a connection or slot the store doesn't know is carried out too: its number is never given
   again, and no record of the name is kept, so that invented names can't fill the store. A store that isn't a pool's
   refuses it (`local_only`), and so does the store of an ordinary workspace in a pool. The OAuth app's slot can't be named.
-- **Repeating an order carries it out again,** also when it was confirmed before. After a [restore](#after-a-restore)
-  that is how a product makes sure. The broker's change log has one entry, with the number, for what went. Each order
-  has its receipt.
+- **Repeating an order is always allowed,** also when it was confirmed before. After a [restore](#after-a-restore) that is
+  how a product makes sure. An order changes the store key also when the broker finds nothing to delete, because a newer
+  file may hold the credential under the same key. Only if this file had the order recorded, and changed its key after
+  that, a repeat confirms and changes nothing. For names it doesn't know the store keeps no record, so such an order always
+  changes the key. The broker's change log has one entry, with the number, for what went. Each order has its
+  receipt.
 - Copies in the operator's backups last as long as those backups do. The operator states how long that is, in days, and
   the API passes it on as `backup_days`. It covers backups of the stores and of their keys, whichever last longer. It
   stands with a connection that is `destroyed`, counted from `destroyed_at`, and with a workspace in deletion once all
@@ -1102,8 +1106,10 @@ credentials that were destroyed since.
 - **Until then the store is held:** it opens without changing a key, says which sign-ins it has retired, and refuses
   everything else. An old copy that is only looked at therefore destroys nothing the newer file needs.
 - **Catching up** counts as a whole or not at all: no number up to the gateway's highest is given again, every order is
-  carried out, and only the store's present key stays in the key backend, also when no order was new. After a failure
-  the store stays held, and the pool tries again.
+  carried out, and only the store's present key stays in the key backend, also when no order was new. An order that the
+  file didn't have yet changes the key, and so does any order when the gateway knows a newer sign-in than the file. Orders
+  for names that the store doesn't know count as had when all of them are the same as the last time. After a failure the
+  store stays held, and the pool tries again.
 - **A key is destroyed only when the file explains it.** The store stays held if the key backend doesn't have its key, or
   has one that the file can't account for: then the store or the backend is older than the other, and going on would make
   the newer file unreadable for good. The file accounts for its own key, older versions of it, and the one it wrote down
@@ -1114,6 +1120,12 @@ credentials that were destroyed since.
 - **A damaged file stays held.** A new file writes down that it has no key and that its numbers are zero, so nothing counts
   as new or as zero because it is missing. Before the store says what it retired, and before any key changes, its numbers,
   key reference, open key change, slots and credentials must be there, have their form and agree. The host reads the reason.
+  A store in use looks at the same things before every key change, and at the checksum over its numbers, keys and slots
+  before every write, so that no write makes damage look right. If something doesn't fit, it is held, unless that is only a
+  credential's row: then no key changes until the host has removed it.
+- **After an older file went on, the newer one is lost at the next key change.** An older file whose key the newer one still
+  has is explained, so it goes on by itself, and every destruction, replaced sign-in or deletion there ends the newer file.
+  So a newer file that was set aside is never put back once the older one was in use.
 - One case can't be told apart: a copy made in the middle of a key change, and the file itself after a crash there. If the
   gateway knows a newer sign-in than the file, the store waits for the host. If not, it goes on with the key that change
   made, and the newer file opens with it too, until something else is destroyed.

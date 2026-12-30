@@ -148,6 +148,10 @@ because an old database has forgotten stops, retired keys and what was destroyed
 store with the live key backend, not even to look at it: using the copy can replace the keys, and the original is then
 unreadable for good. The broker notices a copy only when the same process has the original open.
 
+**Never put a newer file back after an older one was in use.** The older file goes on by itself, and at its next key change
+(a credential is destroyed, deleted or replaced by a new sign-in, or catching up brings an order) the newer file is lost
+for good. So decide which file to keep before the pool starts, and keep the pool stopped until then.
+
 The design:
 
 | What | How | Notes |

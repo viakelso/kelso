@@ -48,7 +48,7 @@ func (t *Tx) sum() []byte {
 		h.Write(v)
 	}
 	m := t.tx.Bucket(bucketMeta)
-	for _, k := range append(counters[:len(counters):len(counters)], keyNew, keyStoreKey, keyKeyCheck, keyNextKey) {
+	for _, k := range append(counters[:len(counters):len(counters)], keyNew, keyStoreKey, keyKeyCheck, keyNextKey, keyStrangers) {
 		add(m.Get(k))
 	}
 	_ = t.tx.Bucket(bucketGenerations).ForEach(func(k, v []byte) error { // fails only with its function
@@ -60,6 +60,12 @@ func (t *Tx) sum() []byte {
 }
 
 func (t *Tx) putSum() error { return t.tx.Bucket(bucketMeta).Put(keySum, t.sum()) }
+
+var errChecksum = fmt.Errorf("%w: the checksum of the store's numbers and key", ErrCorrupt)
+
+// errRow is ErrCorrupt for one credential's row. It stops every key change, but a store in use stays in use, so that its
+// host can remove the row.
+var errRow = fmt.Errorf("%w: a credential's row", ErrCorrupt)
 
 // complete refuses a file that lost a part which Open would otherwise make anew.
 func complete(tx *bolt.Tx) error {
@@ -93,7 +99,11 @@ func (t *Tx) check() error {
 	if destroyed > replaced || replaced > retired {
 		return bad("more destroyed than retired")
 	}
-	if plan, ok := t.plan(); !ok && m.Get(keyNextKey) != nil || ok && (plan.Version == 0 || plan.Retired > retired) {
+	if v := m.Get(keyStrangers); v != nil && len(v) != sha256.Size {
+		return bad("the orders for unknown connections")
+	}
+	plan, planned := t.plan()
+	if !planned && m.Get(keyNextKey) != nil || planned && (plan.Version == 0 || plan.Retired > retired) {
 		return bad("the plan of a key change")
 	}
 	if t.isNew() {
@@ -105,8 +115,10 @@ func (t *Tx) check() error {
 				return bad("a new store with " + string(b))
 			}
 		}
-	} else if _, err := t.s.ownKey(string(m.Get(keyStoreKey))); err != nil {
+	} else if ref, err := t.s.ownKey(string(m.Get(keyStoreKey))); err != nil {
 		return err
+	} else if planned && (!plan.Apart && plan.Version != uint64(ref.Version)+1 || plan.Retired <= replaced) {
+		return bad("the plan of a key change that ended, or that doesn't follow on the store key")
 	} else if len(m.Get(keyKeyCheck)) == 0 {
 		return bad("no check value of the store key")
 	}
@@ -135,15 +147,17 @@ func (t *Tx) check() error {
 			return err
 		}
 		if c.Gen == 0 || c.Gen != r.Newest || c.Gen <= r.Retired {
-			return bad("a credential and its slot's sign-ins")
+			return fmt.Errorf("%w and its slot's sign-ins", errRow)
 		}
-		_, err = t.s.ownKey(c.KRef)
-		return err
+		if _, err := t.s.ownKey(c.KRef); err != nil {
+			return fmt.Errorf("%w: its key isn't this store's own", errRow)
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
 	if !bytes.Equal(m.Get(keySum), t.sum()) {
-		return bad("the checksum of the store's numbers and key")
+		return errChecksum
 	}
 	return nil
 }
@@ -153,7 +167,7 @@ func (t *Tx) eachCredential(fn func(credRow) error) error {
 		con, slot, _ := strings.Cut(string(k), "\x00")
 		r, _, err := t.credRow(con, slot)
 		if err != nil {
-			return err
+			return errRow
 		}
 		return fn(r)
 	})

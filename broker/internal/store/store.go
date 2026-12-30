@@ -18,6 +18,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -360,6 +361,9 @@ func (s *Store) update(fn func(*Tx) error) error {
 	var gone []string
 	if err := s.db.Update(func(tx *bolt.Tx) error {
 		t := &Tx{tx: tx, s: s}
+		if s.managed && !bytes.Equal(tx.Bucket(bucketMeta).Get(keySum), t.sum()) {
+			return s.holdIf(errChecksum) // or the new checksum would make the damage look right
+		}
 		if err := fn(t); err != nil {
 			return err
 		}
