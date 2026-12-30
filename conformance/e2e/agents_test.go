@@ -22,8 +22,13 @@ func (w *world) sdkClient(key *dpop.Key, tokens *kelso.Tokens) *kelso.Client {
 	if tokens == nil {
 		tokens = &kelso.Tokens{}
 	}
+	return w.sdkClientOn(key, kelso.NewMemoryTokenStore(tokens))
+}
+
+func (w *world) sdkClientOn(key *dpop.Key, store kelso.TokenStore) *kelso.Client {
+	w.t.Helper()
 	c, err := kelso.New(kelso.Config{BaseURL: w.origin, HTTPClient: newHTTPClient(w.roots, nil, nil), Key: key,
-		Tokens: kelso.NewMemoryTokenStore(tokens), UserAgent: "kelso-e2e"})
+		Tokens: store, UserAgent: "kelso-e2e"})
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -35,6 +40,8 @@ type agent struct {
 	w  *world
 	id string
 	c  *kelso.Client
+	// tokens is what c signs in with.
+	tokens kelso.TokenStore
 }
 
 // newAgent runs `kelso agent token` as the CLI user: the CLI registers the agent under its device with a key of its
@@ -59,7 +66,8 @@ func (c *cliUser) newAgent(name string, args ...string) (*agent, string) {
 		w.t.Fatalf("kelso agent token says the agent's family ends at %s, past the hour it may live", exp)
 	}
 	key, toks := w.readAgentDir(dir)
-	return &agent{w: w, id: out.Agent.ID, c: w.sdkClient(key, toks)}, dir
+	store := kelso.NewMemoryTokenStore(toks)
+	return &agent{w: w, id: out.Agent.ID, c: w.sdkClientOn(key, store), tokens: store}, dir
 }
 
 // readAgentDir reads the key and tokens `kelso agent token` wrote. This test can't import the CLI's config package
@@ -123,6 +131,52 @@ func callWith(w *world, c *kelso.Client, method, path string, body any, hdr map[
 	defer res.Body.Close()
 	rb, _ := io.ReadAll(io.LimitReader(res.Body, 16<<20))
 	return resp{status: res.StatusCode, header: res.Header, body: rb}
+}
+
+// accessToken returns the access token the agent's client uses now.
+func (a *agent) accessToken() string {
+	a.w.t.Helper()
+	toks, err := a.tokens.Load(a.w.t.Context())
+	if err != nil {
+		a.w.t.Fatal(err)
+	}
+	at := toks.Access[kelso.ResourceAPI].Token
+	if at == "" {
+		a.w.t.Fatal("the agent's client holds no access token for the API")
+	}
+	return at
+}
+
+// getWith sends one GET with the agent's key and exactly this access token. Unlike c it never renews the token, so the
+// answer is the gateway's to the token itself.
+func (a *agent) getWith(token, path string) resp {
+	a.w.t.Helper()
+	hc := newHTTPClient(a.w.roots, nil, nil)
+	nonce := ""
+	for try := 0; ; try++ {
+		req, err := http.NewRequest(http.MethodGet, a.w.origin+path, nil)
+		if err != nil {
+			a.w.t.Fatal(err)
+		}
+		proof, err := a.c.Key().Proof(req.Method, req.URL, token, nonce, time.Now())
+		if err != nil {
+			a.w.t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "DPoP "+token)
+		req.Header.Set("DPoP", proof)
+		res, err := hc.Do(req)
+		if err != nil {
+			a.w.t.Fatalf("GET %s: %v", path, err)
+		}
+		rb, _ := io.ReadAll(io.LimitReader(res.Body, 16<<20))
+		_ = res.Body.Close()
+		if n := res.Header.Get("DPoP-Nonce"); try == 0 && res.StatusCode == http.StatusUnauthorized && n != "" &&
+			strings.Contains(res.Header.Get("WWW-Authenticate"), "use_dpop_nonce") {
+			nonce = n
+			continue
+		}
+		return resp{status: res.StatusCode, header: res.Header, body: rb}
+	}
 }
 
 // op calls an op on a connection as the agent.
