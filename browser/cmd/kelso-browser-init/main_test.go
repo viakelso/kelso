@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"viakelso.com/kelso/browser/internal/deadline"
 )
 
 type unread struct{ t *testing.T }
@@ -16,7 +18,7 @@ func (u unread) Read([]byte) (int, error) {
 }
 
 // A browser under root could end or replace the process that keeps its deadline. What the walls hold back is tried with
-// real containers in browser/containertest.
+// real containers in browser/internal/containers.
 func TestRefuses(t *testing.T) {
 	for _, args := range []string{
 		"-- true",
@@ -31,10 +33,22 @@ func TestRefuses(t *testing.T) {
 		"-user 10001 -relay =9222 -- true",
 		"-user 10001 -relay a.sock=example.com:80 -- true",
 		"-user 10001 -relay a.sock=:80 -- true",
+		"-user 10001 -relay a.sock=own:0 -- true",
 	} {
 		if err := run(strings.Fields(args), unread{t}); err == nil {
 			t.Errorf("accepted: %s", args)
 		}
+	}
+}
+
+// The secret has a line of its own: without it, the first answer of the lease must not be taken for one.
+func TestSecretComesFirst(t *testing.T) {
+	in := strings.NewReader("s3cret\nnot an answer\n")
+	if err := run([]string{"-user", "10001", "-secret", "X", "--", "true"}, in); !errors.Is(err, deadline.ErrAnswer) {
+		t.Errorf("%v, not the refusal of the second line", err)
+	}
+	if err := run([]string{"-user", "10001", "-secret", "X", "--", "true"}, strings.NewReader("")); err == nil || strings.Contains(err.Error(), "lease") {
+		t.Errorf("no secret: %v", err)
 	}
 }
 

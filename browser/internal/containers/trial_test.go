@@ -1,11 +1,11 @@
 //go:build kelso_container
 
-// Package containertest tries the walls of a browser session with real containers, a real Chromium and a real Neko (38
-// Leases, The container, The way out, The live view): `make browser-container`. It needs Docker 28 or later and about
-// 3 GB of memory, and isn't part of `make check`.
+// The walls of a browser session, tried with real containers, a real Chromium and a real Neko (38 Leases, The container,
+// The way out, The live view): `make browser-container`. It needs Docker 28 or later and about 4 GB of memory, and isn't
+// part of `make check`.
 //
 // The stand-in for kelso-browserd is this test binary, started again as a process of its own, so that it can be killed.
-package containertest
+package containers
 
 import (
 	"bytes"
@@ -18,10 +18,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -30,67 +32,65 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 
+	"viakelso.com/kelso/browser/internal/backend"
+	"viakelso.com/kelso/browser/internal/backend/backendtest"
 	"viakelso.com/kelso/browser/internal/deadline"
 )
 
 const (
-	image  = "kelso-browser-trial"
-	lease  = 12 * time.Second
-	uid    = "10001" // the browser's user
+	lease  = 25 * time.Second // the start has to fit into the first one
 	asHost = "KELSO_TEST_BROWSERD"
-	admin  = "keeper"
+	memory = 1500 << 20
 )
 
 func TestMain(m *testing.M) {
-	if plan := os.Getenv(asHost); plan != "" {
-		browserd(plan)
+	if p := os.Getenv(asHost); p != "" {
+		browserd(p)
 		return
 	}
 	os.Exit(m.Run())
 }
 
-// container is one `docker run -i`. First goes to its input before the answers.
-type container struct {
-	Args  []string
-	First string
-	Log   string
+// plan is what the stand-in for kelso-browserd gets, started what it answers.
+type (
+	plan struct {
+		Name, Image, Dir, Log, Far string
+		Site                       string // nothing is allowed without it
+	}
+	started struct {
+		Session, Password string
+		Sandbox           bool
+	}
+)
+
+func (p plan) config(log io.Writer) Config {
+	return Config{Name: p.Name, Image: p.Image, Dir: p.Dir, Memory: memory, Log: log, Private: []string{"site.test"},
+		View: netip.AddrPortFrom(netip.MustParseAddr(p.Far), viewPort), proxyArgs: []string{"--add-host", "site.test:" + p.Far}}
 }
 
-// browserd starts containers and passes answers on to them, every second.
-func browserd(plan string) {
-	var cs []container
-	if err := json.Unmarshal([]byte(plan), &cs); err != nil {
-		panic(err)
-	}
-	var in []io.Writer
-	for _, c := range cs {
-		log, err := os.Create(c.Log)
+// browserd starts a browser and prolongs its lease every second.
+func browserd(raw string) {
+	check := func(err error) {
 		if err != nil {
 			panic(err)
 		}
-		cmd := exec.Command("docker", append([]string{"run", "-i"}, c.Args...)...)
-		cmd.Stdout, cmd.Stderr = log, log
-		w, err := cmd.StdinPipe()
-		if err != nil {
-			panic(err)
-		}
-		if err := cmd.Start(); err != nil {
-			panic(err)
-		}
-		_, _ = io.WriteString(w, c.First)
-		in = append(in, w)
 	}
+	var p plan
+	check(json.Unmarshal([]byte(raw), &p))
+	log, err := os.Create(p.Log)
+	check(err)
+	b, err := Open(context.Background(), p.config(log))
+	check(err)
+	br, err := b.Start(context.Background(), backend.Spec{Profile: "p", Hosts: []string{p.Site}, Until: deadline.Now() + lease})
+	check(err)
+	check(json.NewEncoder(os.Stdout).Encode(started{Session: br.(*session).name, Password: br.(*session).password, Sandbox: b.Sandbox()}))
 	for ; ; time.Sleep(time.Second) {
-		until := deadline.Now() + lease
-		for _, w := range in {
-			_ = deadline.Send(w, until)
-		}
+		_ = br.Move(deadline.Now() + lease)
 	}
 }
 
-func docker(t *testing.T, args ...string) string {
+func run(t *testing.T, args ...string) string {
 	t.Helper()
 	out, err := exec.Command("docker", args...).CombinedOutput()
 	if err != nil {
@@ -99,32 +99,30 @@ func docker(t *testing.T, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// build makes the image, once per run of the tests.
-var build = sync.OnceValue(func() error {
-	dir, err := os.MkdirTemp("", "kelso-browser-trial")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	cmd := exec.Command("go", "build", "-o", dir, "../cmd/kelso-browser-init", "../cmd/kelso-browser-egress")
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%w\n%s", err, out)
-	}
-	if err := os.CopyFS(dir, os.DirFS("testdata")); err != nil {
-		return err
-	}
-	if out, err := exec.Command("docker", "build", "-q", "-t", image, dir).CombinedOutput(); err != nil {
-		return fmt.Errorf("%w\n%s", err, out)
+// images builds the image and the one with the tools of the trial, once per run of the tests.
+var images = sync.OnceValue(func() error {
+	for _, c := range [][]string{
+		{"../../../scripts/browser-image.sh", shipped},
+		{"docker", "build", "-q", "--build-arg", "IMAGE=" + shipped, "-t", tools, "testdata"},
+	} {
+		if out, err := exec.Command(c[0], c[1:]...).CombinedOutput(); err != nil {
+			return fmt.Errorf("%w\n%s", err, out)
+		}
 	}
 	return nil
 })
+
+const (
+	shipped = "kelso-browser-trial"
+	tools   = "kelso-browser-trial-tools"
+)
 
 // site is the one host the browser may reach.
 type site struct {
 	mu    sync.Mutex
 	typed []string
 	beat  time.Time // the last request of the page
+	flood int       // downloads that never end
 	open  int       // connections that are held open
 	cut   time.Time // when the last of them broke
 }
@@ -149,6 +147,16 @@ func newSite(t *testing.T, socket string) *site {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.beat = time.Now()
+	})
+	mux.HandleFunc("/flood", func(w http.ResponseWriter, _ *http.Request) {
+		s.mu.Lock()
+		s.flood++
+		s.mu.Unlock()
+		for b := make([]byte, 64<<10); ; {
+			if _, err := w.Write(b); err != nil {
+				return
+			}
+		}
 	})
 	mux.HandleFunc("/hold", func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
@@ -203,77 +211,79 @@ func (s *site) keys() string {
 // running is a browser session.
 type running struct {
 	*testing.T
-	name    string
-	site    *site
-	inside  string // the network of the browser, without the last number
-	outside string // the network of the proxy, the doors and the people
-	far     string // the site's address, in none of the proxy's networks: it refuses those, whatever is allowed
-	daemon  *exec.Cmd
-	dir     string
+	started
+	name   string // of the browser host, and the start of the trial's own names
+	site   *site
+	proxy  string // the proxy's address in the browser's network
+	gate   string // the doors' address in the proxy's network
+	far    string // the site's address, in none of the proxy's networks: it refuses those, whatever is allowed
+	daemon *exec.Cmd
+	dir    string
 }
 
 // The ports of the container "doors", behind which the test itself is.
 const (
 	sitePort   = "8000"
 	viewerPort = "8001"
-	viewPort   = "8002"
+	viewPort   = 8002
 )
 
 // broken is set when a session didn't start: the next ones wouldn't either.
 var broken bool
 
-func start(t *testing.T) *running {
+// prepare builds the images and starts the site. Nothing else runs yet.
+func prepare(t *testing.T) *running {
 	t.Helper()
 	if broken {
 		t.Fatal("an earlier session didn't start")
 	}
-	if err := build(); err != nil {
+	if err := images(); err != nil {
 		t.Fatal(err)
 	}
-	var random [1]byte
-	_, _ = rand.Read(random[:])
-	n := random[0]
-	r := &running{T: t, name: fmt.Sprintf("kelso-browser-trial-%d-%d", os.Getpid(), n), dir: t.TempDir(),
-		inside: fmt.Sprintf("10.213.%d.", n), outside: fmt.Sprintf("10.214.%d.", n), far: fmt.Sprintf("10.215.%d.1", n)}
-	if err := os.Mkdir(filepath.Join(r.dir, "doors"), 0o700); err != nil {
-		t.Fatal(err)
+	n := rand.Text()[:6]
+	r := &running{T: t, name: "trial-" + strings.ToLower(n), dir: t.TempDir(), far: fmt.Sprintf("10.215.%d.%d", n[0], n[1])}
+	for _, d := range []string{"doors", "run"} {
+		if err := os.Mkdir(filepath.Join(r.dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r.site = newSite(t, r.door("site"))
 	t.Cleanup(r.clean)
-	docker(t, "network", "create", "--internal", "--subnet", r.inside+"0/28", "-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated", r.name+"-in")
-	docker(t, "network", "create", "--subnet", r.outside+"0/28", r.name+"-out")
-	r.doors()
+	return r
+}
 
-	proxy := r.inside + "3:3128"
-	first, _ := json.Marshal(map[string]any{"listen": proxy, "hosts": []string{"site.test:" + sitePort}, "private": []string{"site.test"}})
-	users, _ := json.Marshal([]map[string]any{
-		{"username": admin, "password": "p", "profile": map[string]any{"is_admin": true, "can_login": true, "can_connect": true, "can_host": true}},
-		{"username": "ann", "password": "p", "profile": watcher}, {"username": "bob", "password": "p", "profile": watcher},
-	})
-	limits := []string{"--rm", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "400", "--memory", "1500m", "--memory-swap", "1500m", "--cpus", "1.5"}
-	egress := []string{"--name", r.name + "-egress", "--user", "65534:65534", "--read-only", "--add-host", "site.test:" + r.far,
-		"--network", "name=" + r.name + "-out,ip=" + r.outside + "3", "--network", "name=" + r.name + "-in,ip=" + r.inside + "3"}
-	browser := append(r.sockets(), "--name", r.name+"-browser", "--network", "name="+r.name+"-in,ip="+r.inside+"2")
-	for _, e := range []string{
-		"PROXY=" + proxy, "START_URL=http://site.test:" + sitePort + "/", "NEKO_SERVER_BIND=127.0.0.1:8080",
-		"NEKO_SERVER_STATIC=/var/empty", "NEKO_PLUGINS_ENABLED=false", "NEKO_MEMBER_PROVIDER=object", "NEKO_MEMBER_OBJECT_USERS=" + string(users),
-		"NEKO_SESSION_LOCKED_CONTROLS=true", "NEKO_SESSION_IMPLICIT_HOSTING=false",
-		"NEKO_WEBRTC_TCPMUX=" + viewPort, "NEKO_WEBRTC_NAT1TO1=" + r.outside + "4", "NEKO_WEBRTC_EPR=",
-		// With no server at all, Neko takes a public one of Google and sends the viewers there too.
-		`NEKO_WEBRTC_ICESERVERS_FRONTEND=[{"urls":["stun:127.0.0.1:9"]}]`,
-	} {
-		browser = append(browser, "-e", e)
+func (r *running) plan(image string) plan {
+	return plan{Name: r.name, Image: image, Dir: filepath.Join(r.dir, "run"), Log: filepath.Join(r.dir, "log"), Far: r.far, Site: "site.test:" + sitePort}
+}
+
+func start(t *testing.T) *running {
+	t.Helper()
+	r := prepare(t)
+	raw, _ := json.Marshal(r.plan(tools))
+	r.daemon = exec.Command(os.Args[0])
+	r.daemon.Env = append(os.Environ(), asHost+"="+string(raw))
+	r.daemon.Stderr = os.Stderr
+	out, err := r.daemon.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
 	}
-	r.run(
-		container{First: string(first) + "\n", Args: slices.Concat(egress, limits, []string{image, "kelso-browser-egress"})},
-		container{Args: slices.Concat(browser, limits, []string{image, "kelso-browser-init", "-user", uid,
-			"-relay", "/run/kelso/cdp.sock=9222", "-relay", "/run/kelso/neko.sock=8080", "-relay", "/run/kelso/view.sock=" + r.inside + "2:" + viewPort,
-			"--", "start-browser"})},
-	)
-	r.until(30*time.Second, "the proxy runs", func() bool { return r.alive("-egress") })
-	r.ip("-egress", "route", "add", r.far, "via", r.outside+"4")
+	if err := r.daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
 	broken = true
-	r.until(60*time.Second, "the page is open", func() bool {
+	at := time.Now()
+	if err := json.NewDecoder(out).Decode(&r.started); err != nil {
+		t.Fatalf("the browser didn't start: %v", err)
+	}
+	t.Logf("started after %v, Chromium's own sandbox: %v", time.Since(at).Round(time.Millisecond), r.Sandbox)
+	r.connect(r.Session)
+	r.proxy = r.address("-egress", r.Session+"-in")
+	p := r.page(r.socket(backend.CDP))
+	if !p.Go("http://site.test:" + sitePort + "/") {
+		t.Fatal("the browser doesn't reach the site")
+	}
+	p.Call("Page.bringToFront", nil) // the keys go to the page, not to the address bar
+	r.until(30*time.Second, "the page is open", func() bool {
 		r.site.mu.Lock()
 		defer r.site.mu.Unlock()
 		return time.Since(r.site.beat) < time.Second && r.site.open == 1
@@ -282,11 +292,41 @@ func start(t *testing.T) *running {
 	return r
 }
 
+// socket is a door of the browser, without asking its backend.
+func (r *running) socket(door backend.Door) string {
+	return filepath.Join(r.dir, "run", r.name, strings.TrimPrefix(r.Session, "kelso-browser-"+r.name+"-"), string(door))
+}
+
+// connect shows a session's proxy the way to the site.
+func (r *running) connect(session string) {
+	r.Helper()
+	if r.gate == "" {
+		r.doors()
+	}
+	r.Session = session
+	r.ip("-egress", "route", "add", r.far, "via", r.gate)
+}
+
+func (r *running) outside() string { return "kelso-browser-" + r.name + "-out" }
+
+// full is a container's name: the session's two, or one of the trial.
+func (r *running) full(which string) string {
+	if which == "-egress" || which == "-browser" {
+		return r.Session + which
+	}
+	return r.name + which
+}
+
+func (r *running) address(which, network string) string {
+	r.Helper()
+	return run(r.T, "inspect", "-f", `{{(index .NetworkSettings.Networks "`+network+`").IPAddress}}`, r.full(which))
+}
+
 // ip changes the network of a container from outside, so that the container itself needs no right to.
 func (r *running) ip(which string, args ...string) {
 	r.Helper()
-	docker(r.T, slices.Concat([]string{"run", "--rm", "--name", r.name + "-ip", "--network", "container:" + r.name + which,
-		"--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--memory", "50m", "--cpus", "0.5", image, "ip"}, args)...)
+	run(r.T, slices.Concat([]string{"run", "--rm", "--name", r.name + "-ip", "--network", "container:" + r.full(which),
+		"--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--memory", "50m", "--cpus", "0.5", tools, "ip"}, args)...)
 }
 
 func (r *running) door(name string) string { return filepath.Join(r.dir, "doors", name) }
@@ -296,9 +336,9 @@ func (r *running) door(name string) string { return filepath.Join(r.dir, "doors"
 func (r *running) doors() {
 	r.Helper()
 	cmd := exec.Command("docker", "run", "-i", "--rm", "--name", r.name+"-doors", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
-		"--network", "name="+r.name+"-out,ip="+r.outside+"4", "-v", filepath.Join(r.dir, "doors")+":/run/doors",
-		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "100", "--memory", "200m", "--cpus", "0.5",
-		image, "start-doors", sitePort+"=site", viewerPort+"=viewer", viewPort+"=view")
+		"--network", r.outside(), "-v", filepath.Join(r.dir, "doors")+":/run/doors",
+		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "2000", "--memory", "1g", "--cpus", "1.5",
+		tools, "start-doors", sitePort+"=site", viewerPort+"=viewer", fmt.Sprint(viewPort)+"=view")
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		r.Fatal(err)
@@ -308,45 +348,22 @@ func (r *running) doors() {
 	}
 	r.Cleanup(func() { _ = in.Close(); _ = cmd.Wait() })
 	r.until(30*time.Second, "the doors are open", func() bool {
-		return r.reaches("-doors", "0", r.outside+"4/"+sitePort)
+		return r.reaches("-doors", "0", "127.0.0.1/"+sitePort)
 	})
+	r.gate = r.address("-doors", r.outside())
 	r.ip("-doors", "address", "add", r.far+"/32", "dev", "lo")
 }
 
 // reaches says whether a container can open a connection.
 func (r *running) reaches(which, user, to string) bool {
-	return exec.Command("docker", "exec", "-u", user, r.name+which, "timeout", "4", "bash", "-c", "exec 3<>/dev/tcp/"+to).Run() == nil
+	return exec.Command("docker", "exec", "-u", user, r.full(which), "timeout", "4", "bash", "-c", "exec 3<>/dev/tcp/"+to).Run() == nil
 }
 
 var watcher = map[string]any{"can_login": true, "can_connect": true, "can_watch": true, "can_host": true}
 
-// sockets are the arguments that share a directory of this process with a container, but not with the browser's user in it.
-func (r *running) sockets() []string {
-	dir := filepath.Join(r.dir, "run")
-	_ = os.Mkdir(dir, 0o700)
-	if err := os.Chmod(dir, 0o770|os.ModeSetgid); err != nil {
-		r.Fatal(err)
-	}
-	return []string{"-v", dir + ":/run/kelso", "--group-add", fmt.Sprint(os.Getgid()), "--cap-add", "SETUID", "--cap-add", "SETGID"}
-}
-
-func (r *running) run(cs ...container) {
-	r.Helper()
-	for i := range cs {
-		cs[i].Log = filepath.Join(r.dir, fmt.Sprintf("%d.log", i))
-	}
-	plan, _ := json.Marshal(cs)
-	r.daemon = exec.Command(os.Args[0])
-	r.daemon.Env = append(os.Environ(), asHost+"="+string(plan))
-	r.daemon.Stderr = os.Stderr
-	if err := r.daemon.Start(); err != nil {
-		r.Fatal(err)
-	}
-}
-
 func (r *running) clean() {
-	if r.Failed() {
-		out, _ := r.in("0", "tail -c 3000 /tmp/chromium.log; curl -sS -m 3 --socks5-hostname "+r.inside+"3:3128 http://site.test:"+sitePort+"/beat 2>&1; ps -eo user,pid,args | cut -c1-150")
+	if r.Failed() && r.Session != "" {
+		out, _ := r.in("0", "ps -eo user,pid,args | cut -c1-150")
 		r.Logf("in the browser's container:\n%s", out)
 	}
 	if r.daemon != nil {
@@ -354,16 +371,24 @@ func (r *running) clean() {
 		_ = r.daemon.Wait()
 	}
 	if r.Failed() {
-		for i := range 2 {
-			b, _ := os.ReadFile(filepath.Join(r.dir, fmt.Sprintf("%d.log", i)))
-			r.Logf("log %d:\n%s", i, b[max(0, len(b)-4000):])
-		}
+		b, _ := os.ReadFile(filepath.Join(r.dir, "log"))
+		r.Logf("log:\n%s", b[max(0, len(b)-6000):])
 	}
-	for _, c := range []string{"-egress", "-browser", "-people", "-doors", "-ip"} {
+	for _, c := range []string{"-people", "-doors", "-ip", "-load"} {
 		_ = exec.Command("docker", "rm", "-f", r.name+c).Run()
 	}
-	for _, n := range []string{"-in", "-out"} {
-		_ = exec.Command("docker", "network", "rm", r.name+n).Run()
+	b := Backend{cfg: Config{Name: r.name}}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := b.remove(ctx, hostLabel+"="+r.name); err != nil {
+		r.Error(err)
+	}
+	volumes, err := docker(ctx, "volume", "ls", "-q", "--filter", "label="+hostLabel+"="+r.name)
+	if err == nil && volumes != "" {
+		_, err = docker(ctx, append([]string{"volume", "rm"}, strings.Fields(volumes)...)...)
+	}
+	if err != nil {
+		r.Error(err)
 	}
 }
 
@@ -377,18 +402,146 @@ func (r *running) until(limit time.Duration, what string, ok func() bool) {
 }
 
 func (r *running) alive(which string) bool {
-	return exec.Command("docker", "inspect", r.name+which).Run() == nil
+	return exec.Command("docker", "inspect", r.full(which)).Run() == nil
 }
 
 // in runs a command in the browser's container.
 func (r *running) in(user, script string) (string, error) {
-	args := []string{"exec", "-u", "0", r.name + "-browser", "timeout", "5"}
+	args := []string{"exec", "-u", "0", r.full("-browser"), "timeout", "5"}
 	if user != "0" {
 		// Not `docker exec -u`: that adds the group of the sockets, which the browser doesn't have.
 		args = append(args, "setpriv", "--reuid", user, "--regid", user, "--clear-groups")
 	}
 	out, err := exec.Command("docker", append(args, "bash", "-c", script)...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
+}
+
+// What every backend must do, with the image as it is shipped.
+func TestBackend(t *testing.T) {
+	r := prepare(t)
+	backendtest.Run(t, backendtest.Setup{
+		Site: "site.test:" + sitePort,
+		Open: func(t *testing.T) backend.Backend {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			b, err := Open(ctx, r.plan(shipped).config(nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.gate == "" {
+				r.doors()
+			}
+			return b
+		},
+		Connect: func(t *testing.T, b backend.Browser) {
+			at := *r
+			at.T = t
+			at.connect(b.(*session).name)
+		},
+	})
+	left := run(t, "ps", "-aq", "--filter", "label="+sessionLabel, "--filter", "label="+hostLabel+"="+r.name) +
+		run(t, "network", "ls", "-q", "--filter", "label="+sessionLabel, "--filter", "label="+hostLabel+"="+r.name)
+	if dirs, err := os.ReadDir(filepath.Join(r.dir, "run", r.name)); left != "" || err != nil || len(dirs) > 0 {
+		t.Errorf("left over: %q, %v, %v", left, dirs, err)
+	}
+}
+
+// The limits are what the kernel applies, not only what the command line asks for.
+func TestLimits(t *testing.T) {
+	r := start(t)
+	type inspected struct {
+		HostConfig struct {
+			PortBindings                 map[string]any
+			PublishAllPorts, Privileged  bool
+			ReadonlyRootfs               bool
+			CapAdd, CapDrop, SecurityOpt []string
+			PidMode, IpcMode, UsernsMode string
+			Devices                      []any
+		}
+		Mounts          []struct{ Type, Destination string }
+		NetworkSettings struct {
+			Ports    map[string][]any
+			Networks map[string]any
+		}
+	}
+	for _, c := range []struct {
+		which, caps, mounts, networks string
+		memory, processes             int
+	}{
+		{"-browser", "CAP_SETGID CAP_SETUID", "bind:/run/kelso volume:/profile", r.Session + "-in", memory, browserProcesses},
+		{"-egress", "", "", strings.Join(slices.Sorted(slices.Values([]string{r.outside(), r.Session + "-in"})), " "), proxyMemory, proxyProcesses},
+	} {
+		raw := run(t, "inspect", r.full(c.which))
+		if strings.Contains(raw, r.Password) {
+			t.Errorf("%s: inspect shows the keeper's password", c.which)
+		}
+		var is []inspected
+		if err := json.Unmarshal([]byte(raw), &is); err != nil {
+			t.Fatal(err)
+		}
+		h, n := is[0].HostConfig, is[0].NetworkSettings
+		var mounts, caps []string
+		for _, m := range is[0].Mounts {
+			mounts = append(mounts, m.Type+":"+m.Destination)
+		}
+		for _, name := range h.CapAdd {
+			caps = append(caps, "CAP_"+strings.TrimPrefix(name, "CAP_"))
+		}
+		slices.Sort(mounts)
+		slices.Sort(caps)
+		if got := strings.Join(mounts, " "); got != c.mounts {
+			t.Errorf("%s: mounts %q", c.which, got)
+		}
+		if got := strings.Join(caps, " "); got != c.caps || !slices.Equal(h.CapDrop, []string{"ALL"}) || h.Privileged || len(h.Devices) > 0 {
+			t.Errorf("%s: capabilities %q, dropped %q, privileged %v, devices %v", c.which, got, h.CapDrop, h.Privileged, h.Devices)
+		}
+		if !slices.Contains(h.SecurityOpt, "no-new-privileges") || !h.ReadonlyRootfs || h.PidMode != "" || h.IpcMode != "private" || h.UsernsMode != "" {
+			t.Errorf("%s: %+v", c.which, h)
+		}
+		for port, to := range n.Ports {
+			if len(to) > 0 {
+				t.Errorf("%s: port %s is published", c.which, port)
+			}
+		}
+		if len(h.PortBindings) > 0 || h.PublishAllPorts {
+			t.Errorf("%s: published ports: %v", c.which, h.PortBindings)
+		}
+		if got := strings.Join(slices.Sorted(maps.Keys(n.Networks)), " "); got != c.networks {
+			t.Errorf("%s: networks %q", c.which, got)
+		}
+		want := fmt.Sprintf("%d\n0\n%d\n%d00000 100000", c.memory, c.processes, min(2, runtime.NumCPU()))
+		if got := run(t, "exec", r.full(c.which), "sh", "-c", "cd /sys/fs/cgroup && cat memory.max memory.swap.max pids.max cpu.max"); got != want {
+			t.Errorf("%s: the kernel's limits are %q, not %q", c.which, got, want)
+		}
+	}
+	const isolated = `true isolated`
+	if got := run(t, "network", "inspect", r.Session+"-in", "-f", `{{.Internal}} {{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}}`); got != isolated {
+		t.Errorf("the browser's network: %q", got)
+	}
+
+	// The proxy's own bound of 512 connections isn't one for its memory: it has to live within the container's with all
+	// of them busy.
+	load := "for i in 1 2 3; do curl -sZ --parallel-immediate --parallel-max 200 --socks5-hostname " + r.proxy + ":" + proxyPort +
+		" -o /dev/null 'http://site.test:" + sitePort + "/flood?['$i'001-'$i'200]' & done; wait"
+	run(t, "run", "-d", "--rm", "--name", r.name+"-load", "--network", r.Session+"-in", "--cap-drop", "ALL", "--memory", "500m", "--pids-limit", "100",
+		"--cpus", "1.5", tools, "bash", "-c", load)
+	r.until(60*time.Second, "all connections are busy", func() bool {
+		r.site.mu.Lock()
+		defer r.site.mu.Unlock()
+		return r.site.flood > 500
+	})
+	for range 10 {
+		time.Sleep(time.Second)
+		if !r.alive("-egress") {
+			t.Fatal("the load ended the proxy")
+		}
+	}
+	t.Log(run(t, "exec", r.full("-egress"), "sh", "-c", "cd /sys/fs/cgroup && echo peak $(cat memory.peak), $(grep -E '^(anon|kernel|sock) ' memory.stat), threads $(cat pids.peak)"))
+	r.site.mu.Lock()
+	defer r.site.mu.Unlock()
+	if r.site.open != 1 {
+		t.Error("the page lost its connection under the load")
+	}
 }
 
 // The browser reaches the allowed host and nothing else, whoever asks in its container.
@@ -399,7 +552,7 @@ func TestNoWayAround(t *testing.T) {
 		"CapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapAmb:\t0000000000000000\nNoNewPrivs:\t1"
 	const show = "grep -E '^(Uid|Gid|Groups|CapInh|CapPrm|CapEff|CapAmb|NoNewPrivs):' /proc/"
 	for _, who := range []string{"$(pgrep -o chromium)", "self"} {
-		if out, err := r.in(uid, show+who+"/status"); err != nil || out != rights {
+		if out, err := r.in(browserUser, show+who+"/status"); err != nil || out != rights {
 			t.Errorf("the rights of %s: %v\n%q", who, err, out)
 		}
 	}
@@ -409,15 +562,17 @@ func TestNoWayAround(t *testing.T) {
 	}
 	defer other.Close()
 	_, port, _ := net.SplitHostPort(other.Addr().String())
-	machine := docker(t, "network", "inspect", "bridge", "-f", "{{(index .IPAM.Config 0).Gateway}}")
+	machine := run(t, "network", "inspect", "bridge", "-f", "{{(index .IPAM.Config 0).Gateway}}")
+	subnet := netip.MustParsePrefix(run(t, "network", "inspect", r.Session+"-in", "-f", "{{(index .IPAM.Config 0).Subnet}}"))
+	gateway := run(t, "network", "inspect", r.outside(), "-f", "{{(index .IPAM.Config 0).Gateway}}")
 	refused := map[string]string{
 		"the machine":                   machine + "/" + port,
-		"the machine in its network":    r.inside + "1/" + port,
-		"the machine outside":           r.outside + "1/" + port,
+		"the machine in its network":    subnet.Masked().Addr().Next().String() + "/" + port,
+		"the machine outside":           gateway + "/" + port,
 		"the site without the proxy":    r.far + "/" + sitePort,
-		"the site's container":          r.outside + "4/" + sitePort,
-		"the viewers without the proxy": r.outside + "4/" + viewPort,
-		"another port of the proxy":     r.inside + "3/22",
+		"the site's container":          r.gate + "/" + sitePort,
+		"the viewers without the proxy": fmt.Sprintf("%s/%d", r.gate, viewPort),
+		"another port of the proxy":     r.proxy + "/22",
 		"the internet":                  "1.1.1.1/443",
 		"a name":                        "site.test/" + sitePort,
 	}
@@ -436,15 +591,15 @@ func TestNoWayAround(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, a := range own {
-		if strings.HasPrefix(a.String(), r.inside) {
+		if p, err := netip.ParsePrefix(a.String()); err == nil && subnet.Contains(p.Addr()) {
 			t.Errorf("the machine is in the browser's network, as %s", a)
 		}
 	}
-	if log, _ := os.ReadFile(filepath.Join(r.dir, "1.log")); !bytes.Contains(log, []byte("webrtc starting")) || bytes.Contains(log, []byte("google")) {
+	if log, _ := os.ReadFile(filepath.Join(r.dir, "log")); !bytes.Contains(log, []byte("webrtc starting")) || bytes.Contains(log, []byte("google")) {
 		t.Error("Neko uses a public STUN server, or its log says nothing about it")
 	}
-	for _, user := range []string{uid, "0"} {
-		if out, err := r.in(user, "curl -sS -m 4 --socks5-hostname "+r.inside+"3:3128 http://site.test:"+sitePort+"/beat"); err != nil {
+	for _, user := range []string{browserUser, "0"} {
+		if out, err := r.in(user, "curl -sS -m 4 --socks5-hostname "+r.proxy+":"+proxyPort+" http://site.test:"+sitePort+"/beat"); err != nil {
 			t.Errorf("the allowed host: %v, %s", err, out)
 		}
 		if out, err := r.in(user, "awk 'NR > 1 && $2 == \"00000000\"' /proc/net/route; grep -v ' lo$' /proc/net/if_inet6; true"); err != nil || out != "" {
@@ -455,9 +610,9 @@ func TestNoWayAround(t *testing.T) {
 				t.Errorf("user %s reaches %s", user, name)
 			}
 		}
-		for _, to := range []string{machine + ":" + port, r.outside + "4:" + sitePort, "169.254.169.254:80", "example.com:443", r.inside + "2:8080", "127.0.0.1:8080"} {
+		for _, to := range []string{machine + ":" + port, r.gate + ":" + sitePort, "169.254.169.254:80", "example.com:443", r.address("-browser", r.Session+"-in") + ":8080", "127.0.0.1:8080"} {
 			// 97: the proxy said no.
-			if out, err := r.in(user, "curl -sS -m 4 --socks5-hostname "+r.inside+"3:3128 http://"+to+"/"); err == nil || !strings.Contains(err.Error(), "97") {
+			if out, err := r.in(user, "curl -sS -m 4 --socks5-hostname "+r.proxy+":"+proxyPort+" http://"+to+"/"); err == nil || !strings.Contains(err.Error(), "97") {
 				t.Errorf("user %s, %s through the proxy: %v, %s", user, to, err, out)
 			}
 		}
@@ -473,11 +628,11 @@ func TestEndsWhenTheDaemonHangs(t *testing.T) {
 	for _, frozen := range []string{"", "-egress", "-browser"} {
 		t.Run("frozen"+frozen, func(t *testing.T) {
 			r := start(t)
-			_, _ = r.in(uid, "for s in $(seq 1 64); do kill -$s 1; done; true")
-			if out, err := r.in(uid, "ls /proc/1/fd/ || echo 9999999999999999 > /proc/1/fd/0"); err == nil {
+			_, _ = r.in(browserUser, "for s in $(seq 1 64); do kill -$s 1; done; true")
+			if out, err := r.in(browserUser, "ls /proc/1/fd/ || echo 9999999999999999 > /proc/1/fd/0"); err == nil {
 				t.Errorf("the browser reaches the input of the first process: %s", out)
 			}
-			if out, err := r.in(uid, "ls /run/kelso"); err == nil {
+			if out, err := r.in(browserUser, "ls /run/kelso"); err == nil {
 				t.Errorf("the browser reaches the daemon's sockets: %s", out)
 			}
 			if !r.alive("-browser") {
@@ -488,7 +643,7 @@ func TestEndsWhenTheDaemonHangs(t *testing.T) {
 			}
 			end := time.Now().Add(lease)
 			if frozen != "" {
-				docker(t, "pause", r.name+frozen)
+				run(t, "pause", r.full(frozen))
 			}
 			// Without this, a session that ended for another reason would look like one that kept its deadline.
 			time.Sleep(time.Until(end.Add(-lease / 2)))
@@ -540,91 +695,15 @@ func TestEndsWhenTheDaemonIsKilled(t *testing.T) {
 	}
 }
 
-// page is a page of a browser, driven over CDP.
-type page struct {
-	*testing.T
-	c  *websocket.Conn
-	id int
+func (r *running) page(socket string) *backendtest.Page {
+	r.Helper()
+	return backendtest.Open(r.T, func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "unix", socket) })
 }
 
 func unixClient(socket string) *http.Client {
 	return &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}}
-}
-
-func (r *running) page(socket string) *page {
-	r.Helper()
-	hc := unixClient(socket)
-	var tabs []struct {
-		Type string
-		URL  string `json:"webSocketDebuggerUrl"`
-	}
-	r.until(60*time.Second, "the browser answers", func() bool {
-		resp, err := hc.Get("http://127.0.0.1:9222/json/list")
-		if err != nil {
-			return false
-		}
-		defer resp.Body.Close()
-		return json.NewDecoder(resp.Body).Decode(&tabs) == nil && len(tabs) > 0
-	})
-	for _, tab := range tabs {
-		if tab.Type == "page" {
-			c, _, err := websocket.Dial(r.Context(), tab.URL, &websocket.DialOptions{HTTPClient: hc})
-			if err != nil {
-				r.Fatal(err)
-			}
-			c.SetReadLimit(-1)
-			r.Cleanup(func() { _ = c.CloseNow() })
-			return &page{T: r.T, c: c}
-		}
-	}
-	r.Fatal("no page")
-	return nil
-}
-
-func (p *page) call(method string, params map[string]any) json.RawMessage {
-	p.Helper()
-	ctx, cancel := context.WithTimeout(p.Context(), 30*time.Second)
-	defer cancel()
-	p.id++
-	if err := wsjson.Write(ctx, p.c, map[string]any{"id": p.id, "method": method, "params": params}); err != nil {
-		p.Fatal(err)
-	}
-	for {
-		var m struct {
-			ID     int
-			Result json.RawMessage
-			Error  any
-		}
-		if err := wsjson.Read(ctx, p.c, &m); err != nil {
-			p.Fatalf("%s: %v", method, err)
-		}
-		if m.ID == p.id {
-			if m.Error != nil {
-				p.Fatalf("%s: %v", method, m.Error)
-			}
-			return m.Result
-		}
-	}
-}
-
-// js runs a script and decodes what it returns.
-func (p *page) js(into any, script string, args ...any) {
-	p.Helper()
-	var out struct {
-		Result           struct{ Value json.RawMessage }
-		ExceptionDetails json.RawMessage
-	}
-	raw := p.call("Runtime.evaluate", map[string]any{"expression": fmt.Sprintf(script, args...), "awaitPromise": true, "returnByValue": true})
-	if err := json.Unmarshal(raw, &out); err != nil || out.ExceptionDetails != nil {
-		p.Fatalf("%s: %v %s", fmt.Sprintf(script, args...), err, out.ExceptionDetails)
-	}
-	if into != nil {
-		if err := json.Unmarshal(out.Result.Value, into); err != nil {
-			p.Fatalf("%s: %v in %s", script, err, raw)
-		}
-	}
 }
 
 type look struct {
@@ -634,9 +713,9 @@ type look struct {
 	Name                   string // how the picture's connection names itself in its first message (the ICE ufrag)
 }
 
-func (p *page) look(who string) (l look) {
+func lookOf(p *backendtest.Page, who string) (l look) {
 	p.Helper()
-	p.js(&l, "look(%q)", who)
+	p.JS(&l, "look(%q)", who)
 	return l
 }
 
@@ -655,7 +734,7 @@ type neko struct {
 
 func (r *running) neko() *neko {
 	r.Helper()
-	n := &neko{views: map[net.Conn]string{}, client: unixClient(filepath.Join(r.dir, "run", "neko.sock"))}
+	n := &neko{views: map[net.Conn]string{}, client: unixClient(r.socket(backend.View))}
 	proxy := &httputil.ReverseProxy{Transport: n.client.Transport, Rewrite: func(pr *httputil.ProxyRequest) {
 		pr.SetURL(&url.URL{Scheme: "http", Host: pr.In.Host})
 		pr.Out.Host = pr.In.Host
@@ -664,7 +743,7 @@ func (r *running) neko() *neko {
 	mux.Handle("/api/", proxy)
 	mux.HandleFunc("/viewer", func(w http.ResponseWriter, q *http.Request) { http.ServeFile(w, q, "testdata/viewer.html") })
 	serve(r.T, r.door("viewer"), mux)
-	n.url = "http://" + r.outside + "4:" + viewerPort
+	n.url = "http://" + r.far + ":" + viewerPort
 
 	media := listen(r.T, r.door("view"))
 	go func() {
@@ -697,7 +776,7 @@ func (r *running) neko() *neko {
 				if held != nil {
 					<-held
 				}
-				b, err := net.Dial("unix", filepath.Join(r.dir, "run", "view.sock"))
+				b, err := net.Dial("unix", r.socket(backend.Picture))
 				if err != nil {
 					return
 				}
@@ -711,7 +790,7 @@ func (r *running) neko() *neko {
 		}
 	}()
 	r.until(60*time.Second, "Neko lets the keeper in", func() bool {
-		resp, err := n.client.Post("http://neko/api/login", "application/json", strings.NewReader(`{"username":"`+admin+`","password":"p"}`))
+		resp, err := n.client.Post("http://neko/api/login", "application/json", strings.NewReader(`{"username":"`+keeper+`","password":"`+r.Password+`"}`))
 		if err != nil {
 			return false
 		}
@@ -721,6 +800,10 @@ func (r *running) neko() *neko {
 		n.token = l.Token
 		return n.token != ""
 	})
+	for _, name := range []string{"ann", "bob"} {
+		body, _ := json.Marshal(map[string]any{"username": name, "password": "p", "profile": watcher})
+		r.admin(n, http.MethodPost, "/members", body)
+	}
 	return n
 }
 
@@ -742,9 +825,10 @@ func (n *neko) end(name string) (closed int) {
 	return closed
 }
 
-func (r *running) admin(n *neko, method, path string) {
+func (r *running) admin(n *neko, method, path string, body []byte) {
 	r.Helper()
-	req, _ := http.NewRequestWithContext(r.Context(), method, "http://neko/api"+path, bytes.NewReader(nil))
+	req, _ := http.NewRequestWithContext(r.Context(), method, "http://neko/api"+path, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+n.token)
 	resp, err := n.client.Do(req)
 	if err != nil {
@@ -758,16 +842,16 @@ func (r *running) admin(n *neko, method, path string) {
 }
 
 // people starts a second browser, for the people who watch.
-func (r *running) people(n *neko) *page {
+func (r *running) people(n *neko) *backendtest.Page {
 	r.Helper()
 	dir := filepath.Join(r.dir, "people")
 	_ = os.Mkdir(dir, 0o700)
 	if err := os.Chmod(dir, 0o770|os.ModeSetgid); err != nil {
 		r.Fatal(err)
 	}
-	cmd := exec.Command("docker", "run", "-i", "--rm", "--name", r.name+"-people", "--network", r.name+"-out", "-v", dir+":/run/kelso", "--group-add", fmt.Sprint(os.Getgid()),
+	cmd := exec.Command("docker", "run", "-i", "--rm", "--name", r.name+"-people", "--network", r.outside(), "-v", dir+":/run/kelso", "--group-add", fmt.Sprint(os.Getgid()),
 		"--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--security-opt", "no-new-privileges", "--pids-limit", "400",
-		"--memory", "1g", "--memory-swap", "1g", "--cpus", "1.5", image, "kelso-browser-init", "-user", uid, "-relay", "/run/kelso/cdp.sock=9222", "--", "start-viewer")
+		"--memory", "1g", "--memory-swap", "1g", "--cpus", "1.5", tools, "kelso-browser-init", "-user", browserUser, "-relay", "/run/kelso/cdp.sock=9222", "--", "start-viewer")
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		r.Fatal(err)
@@ -788,23 +872,24 @@ func (r *running) people(n *neko) *page {
 		}
 	}()
 	p := r.page(filepath.Join(dir, "cdp.sock"))
-	p.call("Page.navigate", map[string]any{"url": n.url + "/viewer"})
+	r.ip("-people", "route", "add", r.far, "via", r.gate)
+	p.Go(n.url + "/viewer")
 	r.until(30*time.Second, "the viewers' page is open", func() bool {
 		var ready bool
-		p.js(&ready, "typeof watch === 'function'")
+		p.JS(&ready, "typeof watch === 'function'")
 		return ready
 	})
 	return p
 }
 
 // types lets people type, everybody a key of their own, and returns what arrived.
-func (r *running) types(p *page, who map[string]string) string {
+func (r *running) types(p *backendtest.Page, who map[string]string) string {
 	r.Helper()
 	time.Sleep(300 * time.Millisecond)
 	_ = r.site.keys()
 	for range 3 {
 		for name, key := range who {
-			p.js(nil, "type(%q, %q)", name, key)
+			p.JS(nil, "type(%q, %q)", name, key)
 		}
 	}
 	time.Sleep(time.Second)
@@ -818,12 +903,12 @@ func TestViewers(t *testing.T) {
 	p := r.people(n)
 	both := map[string]string{"ann": "a", "bob": "b"}
 	for name := range maps.Keys(both) {
-		p.js(nil, "watch(%q, 'p')", name)
+		p.JS(nil, "watch(%q, 'p')", name)
 	}
 	sees := func(name string) func() bool {
-		before := p.look(name)
+		before := lookOf(p, name)
 		return func() bool {
-			l := p.look(name)
+			l := lookOf(p, name)
 			return l.Media == "connected" && l.Input == "open" && l.Frames > before.Frames && l.Sound > before.Sound
 		}
 	}
@@ -835,33 +920,33 @@ func TestViewers(t *testing.T) {
 		t.Errorf("nobody has control, but %q arrived", got)
 	}
 	for _, turn := range []struct{ name, key, other string }{{"ann", "a", "bob"}, {"bob", "b", "ann"}, {"ann", "a", "bob"}} {
-		r.admin(n, http.MethodPost, "/room/control/give/"+turn.name)
+		r.admin(n, http.MethodPost, "/room/control/give/"+turn.name, nil)
 		if got := r.types(p, both); strings.Trim(got, turn.key) != "" || got == "" {
 			t.Errorf("%s has control, but %q arrived", turn.name, got)
 		}
 		var codes []int
-		p.js(&codes, "grab(%q)", turn.other)
+		p.JS(&codes, "grab(%q)", turn.other)
 		if got := r.types(p, both); strings.Trim(got, turn.key) != "" || got == "" {
 			t.Errorf("%s has control and %s grabs it (%v), %q arrived", turn.name, turn.other, codes, got)
 		}
 	}
 
 	// The one in control is ended.
-	r.admin(n, http.MethodDelete, "/sessions/ann")
+	r.admin(n, http.MethodDelete, "/sessions/ann", nil)
 	r.until(10*time.Second, "ann's connections are closed", func() bool {
-		l := p.look("ann")
+		l := lookOf(p, "ann")
 		return l.Signals == 3 && l.Input == "closed" && l.Media != "connected"
 	})
-	ann := p.look("ann")
+	ann := lookOf(p, "ann")
 	if got := r.types(p, both); got != "" {
 		t.Errorf("after the one in control was ended, %q arrived", got)
 	}
-	if now := p.look("ann"); now.Frames != ann.Frames || now.Sound != ann.Sound {
+	if now := lookOf(p, "ann"); now.Frames != ann.Frames || now.Sound != ann.Sound {
 		t.Errorf("ann still sees or hears: %+v, then %+v", ann, now)
 	}
 	r.until(10*time.Second, "bob goes on", sees("bob"))
 	var code int
-	if p.js(&code, "call('ann', 'GET', '/api/whoami')"); code != http.StatusUnauthorized {
+	if p.JS(&code, "call('ann', 'GET', '/api/whoami')"); code != http.StatusUnauthorized {
 		t.Errorf("ann's token still answers %d", code)
 	}
 }
@@ -878,34 +963,34 @@ func TestEndedWhileConnecting(t *testing.T) {
 	n.mu.Unlock()
 	// Ann isn't ended: she shows that a picture that waited this long still comes.
 	for _, name := range []string{"ann", "bob"} {
-		p.js(nil, "watch(%q, 'p')", name)
+		p.JS(nil, "watch(%q, 'p')", name)
 	}
 	r.until(30*time.Second, "both pictures are connecting", func() bool {
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		return n.waited > 1 && p.look("ann").Answered && p.look("bob").Answered
+		return n.waited > 1 && lookOf(p, "ann").Answered && lookOf(p, "bob").Answered
 	})
-	r.admin(n, http.MethodDelete, "/sessions/bob")
-	r.until(10*time.Second, "bob's signals are closed", func() bool { return p.look("bob").Signals == 3 })
+	r.admin(n, http.MethodDelete, "/sessions/bob", nil)
+	r.until(10*time.Second, "bob's signals are closed", func() bool { return lookOf(p, "bob").Signals == 3 })
 	close(held)
-	r.until(30*time.Second, "ann sees", func() bool { return p.look("ann").Frames > 0 })
+	r.until(30*time.Second, "ann sees", func() bool { return lookOf(p, "ann").Frames > 0 })
 	// Picture and sound have to be running, or closing the connection below would show nothing. When this fails with a
 	// newer Neko, it may close such a connection itself by now.
 	var l look
 	r.until(30*time.Second, "Neko alone shows bob the picture although he was ended", func() bool {
 		before := l
-		l = p.look("bob")
+		l = lookOf(p, "bob")
 		return before.Frames > 0 && l.Frames > before.Frames && before.Sound > 0 && l.Sound > before.Sound
 	})
 	t.Logf("ended while connecting, bob then has: %+v", l)
 	closed := n.end(l.Name)
 	time.Sleep(time.Second)
-	before, ann := p.look("bob"), p.look("ann")
+	before, ann := lookOf(p, "bob"), lookOf(p, "ann")
 	time.Sleep(5 * time.Second)
-	if now := p.look("bob"); closed == 0 || now.Frames != before.Frames || now.Sound != before.Sound {
+	if now := lookOf(p, "bob"); closed == 0 || now.Frames != before.Frames || now.Sound != before.Sound {
 		t.Errorf("%d connections closed, and bob still sees or hears: %+v, then %+v", closed, before, now)
 	}
-	if now := p.look("ann"); now.Frames == ann.Frames {
+	if now := lookOf(p, "ann"); now.Frames == ann.Frames {
 		t.Errorf("ann's picture stopped too: %+v", now)
 	}
 	if got := r.types(p, map[string]string{"bob": "b"}); got != "" {

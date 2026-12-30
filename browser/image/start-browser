@@ -1,0 +1,32 @@
+#!/bin/bash
+# The programs of a browser container, run by kelso-browser-init as the browser's user. When one of them ends, all do.
+# From kelso-browserd: PROXY (address:port of the egress proxy), SANDBOX (yes or no), VIEW_PORT and VIEW_ADDRESS (where
+# viewers connect for the picture), NEKO_MEMBER_OBJECT_USERS (the account that gives control).
+set -u
+export HOME=/home/browser USER=browser DISPLAY=:99 XDG_RUNTIME_DIR=/tmp/runtime PULSE_SERVER=unix:/tmp/pulse.sock
+mkdir -m 0700 "$XDG_RUNTIME_DIR"
+
+Xvfb :99 -screen 0 1280x720x24 -noreset -nolisten tcp &
+pulseaudio -n --log-level=error --disallow-exit --exit-idle-time=-1 -L "module-null-sink sink_name=audio_output" \
+  -L "module-native-protocol-unix socket=/tmp/pulse.sock auth-anonymous=1" &
+for _ in $(seq 100); do [ -S /tmp/.X11-unix/X99 ] && [ -S /tmp/pulse.sock ] && break; sleep 0.1; done
+openbox &
+
+export NEKO_SERVER_BIND=127.0.0.1:8080 NEKO_SERVER_STATIC=/var/empty NEKO_PLUGINS_ENABLED=false NEKO_MEMBER_PROVIDER=object
+export NEKO_SESSION_LOCKED_CONTROLS=true NEKO_SESSION_IMPLICIT_HOSTING=false
+export NEKO_DESKTOP_INPUT_ENABLED=false NEKO_DESKTOP_UPLOAD_DROP=false
+export NEKO_WEBRTC_TCPMUX=$VIEW_PORT NEKO_WEBRTC_NAT1TO1=$VIEW_ADDRESS NEKO_WEBRTC_EPR=
+# With no server at all, Neko takes a public one of Google and sends the viewers there too.
+export NEKO_WEBRTC_ICESERVERS_FRONTEND='[{"urls":["stun:127.0.0.1:9"]}]'
+neko serve &
+
+flags=()
+[ "$SANDBOX" = yes ] || flags=(--no-sandbox)
+# Left by a session that was cut off, they would keep this one from starting. Only one container has the profile.
+rm -f /profile/Singleton*
+# What Chromium writes can name the pages it shows, so it goes nowhere.
+env -u NEKO_MEMBER_OBJECT_USERS chromium "${flags[@]}" --no-first-run --disable-gpu --start-maximized --password-store=basic \
+  --user-data-dir=/profile --remote-debugging-port=9222 --autoplay-policy=no-user-gesture-required \
+  --proxy-server="socks5://$PROXY" --proxy-bypass-list='<-loopback>' \
+  --host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE ${PROXY%:*}" about:blank >/dev/null 2>&1 &
+wait -n

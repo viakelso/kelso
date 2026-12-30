@@ -301,9 +301,18 @@ The walls are the container and the egress proxy.
 
 ### The container
 
-One container per running profile: no capability it doesn't need, no privilege gain, memory and process limits, no host
-folder but its profile and transfer folder, no container socket. Chromium's own sandbox stays on where the host allows
-it. Where it can't, `kelso-browserd` says so at the start, and the container is the only wall left.
+One container per running profile: no capability it doesn't need, no privilege gain, limits for memory, processes and CPU,
+a root file system it can't write to, no published port, no container socket. Of the host it has only its profile, a
+volume that no other container gets, the folder with the sockets below, and its transfer folder. The egress proxy runs in
+a container of its own with the same limits, but smaller ones.
+
+Chromium's own sandbox stays on where the host allows it. `kelso-browserd` tries that when it starts, and says so if it
+doesn't work: the container is the only wall left then. With Docker's default seccomp filter it doesn't work, because
+the filter refuses the namespaces the sandbox is made of.
+
+A browser that is stopped loses its way out first and then gets up to five seconds to write its profile, because Chromium
+keeps new cookies in memory for up to half a minute. One that ends with its lease doesn't: a sign-in of the last half
+minute may be lost.
 
 The network it shares with the egress proxy gives the machine itself no address. Docker's "internal" networks alone
 don't do that: they have no route out, but a browser in one still reaches the machine. So `kelso-browserd` doesn't reach
@@ -393,8 +402,9 @@ full starts no new one. It never makes room by deleting early: otherwise an agen
 
 **kelso doesn't encrypt profiles in the first version, and the setup page says so.** Whoever can read the disk, a backup
 or the container socket has every sign-in in every profile. Files belong to one user, mode 0700, and the setup page
-recommends disk encryption and leaving profiles out of backups. Deleting a profile deletes its folder; it doesn't sign
-out at the services.
+recommends disk encryption and leaving profiles out of backups. With containers, a profile is a volume of Docker, so
+`kelso-browserd` needs no right over the files of the browser's user. Deleting a profile deletes its volume; it doesn't
+sign out at the services.
 
 ## Browser machines and cloud providers
 
