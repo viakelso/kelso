@@ -269,7 +269,7 @@ func derefSlice[T any](p *[]T) []T {
 	return *p
 }
 
-// DisableApp disables an app: every family of it ends, its watches pause and its subscriptions are deleted.
+// DisableApp disables an app: every family of it ends, and its watches and subscriptions are deleted.
 func (s *Server) DisableApp(ctx context.Context, req gen.DisableAppRequestObject) (gen.DisableAppResponseObject, error) {
 	reg, err := s.apps()
 	if err != nil {

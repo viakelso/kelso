@@ -146,7 +146,7 @@ test("turning client approvals on steps up and grants approvals:decide; lowering
   expect(log.filter((x) => x.method === "PATCH").map((x) => x.status)).toEqual([200, 200]);
 });
 
-test("disabling an app pauses its watches and deletes its subscriptions", async ({ signedIn: page }) => {
+test("disabling an app deletes its watches and subscriptions", async ({ signedIn: page }) => {
   await go(page, `/apps/${board}`);
   await expect(page.locator("[data-testid=watch][data-status=active]")).toHaveCount(2);
   await expect(page.getByTestId("subscription")).toHaveCount(1);
@@ -154,12 +154,11 @@ test("disabling an app pauses its watches and deletes its subscriptions", async 
   await page.getByRole("dialog").getByRole("button", { name: "Disable app" }).click();
   await expect(page.getByTestId("app-summary")).toContainText("disabled");
   await page.reload();
-  await expect(page.locator("[data-testid=watch][data-status=paused]")).toHaveCount(2);
-  await expect(page.getByTestId("watch-paused").first()).toContainText("the app was disabled");
   await expect(page.getByText("No subscriptions.")).toBeVisible();
+  await expect(page.getByTestId("watch")).toHaveCount(0);
 });
 
-test("a revoked app disappears from the user's apps and its watches show as paused", async ({ signedIn: page }) => {
+test("a revoked app disappears from the user's apps and its watches are gone", async ({ signedIn: page }) => {
   await go(page, "/apps");
   const connected = page.getByTestId("connected-app");
   await expect(connected).toHaveCount(2);
@@ -169,15 +168,13 @@ test("a revoked app disappears from the user's apps and its watches show as paus
   await expect(boardCard).toContainText("Give agents tokens");
   await boardCard.getByRole("button", { name: "Revoke Example app" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("its watches on your behalf pause");
+  await expect(dialog).toContainText("its watches and subscriptions on your behalf are deleted");
   await dialog.getByRole("button", { name: "Revoke" }).click();
   await expect(connected).toHaveCount(1);
   await expect(boardCard).toHaveCount(0);
   await go(page, "/watches");
-  const group = page.getByRole("region", { name: "Watches of Example app" });
-  await expect(group.getByTestId("watch")).toHaveCount(2);
-  await expect(group.locator("[data-status=active]")).toHaveCount(0);
-  await expect(group.getByTestId("watch-paused").first()).toContainText("the user revoked the app or unticked this connection");
+  await expect(page.getByTestId("watch")).toHaveCount(2); // another app's
+  await expect(page.getByRole("region", { name: "Watches of Example app" })).toHaveCount(0);
 });
 
 test("watches show status, cadence, latency cap, last batch and gaps, per app or per user", async ({ signedIn: page }) => {

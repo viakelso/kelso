@@ -29,7 +29,7 @@ type Config struct {
 	Clock core.Clock
 	// Issuer is kelso's issuer identifier: the only audience a client assertion may name.
 	Issuer string
-	// Watches pauses an app's watches on revocation. Nil until it is wired: there are no watches then.
+	// Watches pauses an app's watches on revocation, before their subscriptions take them along. Nil until it is wired: there are no watches then.
 	Watches core.WatchService
 	// Subscriptions deletes an app's subscriptions with their keys on revocation. Nil until it is wired: there are no
 	// subscriptions then.

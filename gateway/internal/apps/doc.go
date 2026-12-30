@@ -20,8 +20,8 @@
 //   - Changing a consent (27 Connection grant rules for apps): the user adds or removes one connection or one rule
 //     (ChangeConsent), and a connection they add joins the consents whose rules name its connector (ConnectionAdded).
 //   - Revocation: a user revoking an app (DELETE /v1/me/apps/{app}) or an admin disabling it ends every token
-//     family of the app for that user (or for everyone) with its descendants, pauses its watches and deletes its
-//     subscriptions with their keys, so nothing queued stays readable.
+//     family of the app for that user (or for everyone) with its descendants, and deletes its subscriptions
+//     with their keys and the watches feeding them, so nothing queued stays readable.
 //
 // An app's client id is its app id ("app_…"), so the audit log's client_id and the policy's principal.app name the same
 // app. http:raw and graphql:raw are never granted to an app.

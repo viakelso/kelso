@@ -122,11 +122,10 @@ SELECT w.id FROM watches w JOIN sources s ON s.workspace_id = w.workspace_id AND
 WHERE w.workspace_id = @workspace_id AND w.status = 'active' AND s.status = 'failing' AND s.failing_since < @before::timestamptz
 ORDER BY w.id LIMIT 5000;
 
--- name: WatchesPauseForSubscription :many
--- Pauses the active watches feeding a subscription about to be deleted (its foreign key then sets them NULL, which
--- only a paused watch may be) and returns them with their sources, so the sources can be released.
-UPDATE watches SET status = 'paused', paused_reason = 'user', updated_at = @now
-WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND status = 'active'
+-- name: WatchesDeleteForSubscription :many
+-- Deletes the watches feeding a subscription about to be deleted, paused ones too, and returns them with their sources,
+-- so the sources can be released (its foreign key would delete them, but release and audit nothing).
+DELETE FROM watches WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id
 RETURNING id, source_id, connection_id, kind, chain, client;
 
 -- name: WatchSubscriptionOwner :many

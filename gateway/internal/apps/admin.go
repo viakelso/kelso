@@ -606,8 +606,7 @@ func (r *Registry) write(ctx context.Context, q *store.Queries, p core.Principal
 }
 
 // Disable implements core.AppRegistry: the app's status becomes disabled, every consent to it goes, every family
-// issued to it ends (with the agents it minted), its watches pause and its subscriptions are deleted with their
-// keys. The families end in the commit; the watches and subscriptions after it, through ports that keep their own
+// issued to it ends (with the agents it minted), and its subscriptions are deleted with their keys and watches. The families end in the commit; the watches and subscriptions after it, through ports that keep their own
 // state. A disable of a disabled app repeats that second step, so after a failure (internal) the caller retries.
 func (r *Registry) Disable(ctx context.Context, p core.Principal, id core.AppID) error {
 	st := StatusDisabled
@@ -615,7 +614,7 @@ func (r *Registry) Disable(ctx context.Context, p core.Principal, id core.AppID)
 	return err
 }
 
-// CleansChains says whether the registry pauses watches and deletes subscriptions when it revokes or disables:
+// CleansChains says whether the registry ends an app's watches and subscriptions when it revokes or disables:
 // false when it was built without those ports (a host command, or a build without the event pipeline).
 func (r *Registry) CleansChains() bool { return r.cfg.Watches != nil && r.cfg.Subscriptions != nil }
 

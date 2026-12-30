@@ -195,7 +195,7 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     u.status = "left";
     u.left_at = iso(Date.now());
     for (const c of d.connections.values()) if (c.scope === "personal" && c.owner === u.id && c.status !== "removed") c.status = "disabled";
-    for (const w of d.appsWorld.watches.values()) if (w.owner === u.id) w.status = "paused";
+    for (const [id, w] of d.appsWorld.watches) if (w.owner === u.id) d.appsWorld.watches.delete(id);
     for (const [id, s] of d.appsWorld.subscriptions) if (s.owner === u.id) d.appsWorld.subscriptions.delete(id);
     for (const [sid, s] of d.sessions) if (s.user === u.id) d.sessions.delete(sid);
   };

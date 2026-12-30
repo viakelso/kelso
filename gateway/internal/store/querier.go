@@ -1267,6 +1267,9 @@ type Querier interface {
 	// A watch's events, subscription, source, cap and accepted latency after an update, with the principal and decision
 	// it was evaluated under.
 	WatchUpdate(ctx context.Context, arg WatchUpdateParams) error
+	// Deletes the watches feeding a subscription about to be deleted, paused ones too, and returns them with their sources,
+	// so the sources can be released (its foreign key would delete them, but release and audit nothing).
+	WatchesDeleteForSubscription(ctx context.Context, workspaceID string, subscriptionID string) ([]WatchesDeleteForSubscriptionRow, error)
 	// Active watches and those paused by policy that were last evaluated under another policy version than @hash
 	// (NULL: no active policy), by id, after a cursor. The stored version, not a scan position, says what is left.
 	WatchesForReevaluation(ctx context.Context, workspaceID string, after string, hash []byte, lim int32) ([]Watch, error)
@@ -1285,9 +1288,6 @@ type Querier interface {
 	WatchesOnFailingSources(ctx context.Context, workspaceID string, before time.Time) ([]string, error)
 	// Active watches whose connection is disabled or removed.
 	WatchesOnInactiveConnections(ctx context.Context, workspaceID string) ([]string, error)
-	// Pauses the active watches feeding a subscription about to be deleted (its foreign key then sets them NULL, which
-	// only a paused watch may be) and returns them with their sources, so the sources can be released.
-	WatchesPauseForSubscription(ctx context.Context, now time.Time, workspaceID string, subscriptionID *string) ([]WatchesPauseForSubscriptionRow, error)
 	WithheldDelete(ctx context.Context, workspaceID string, iD string) (int64, error)
 	// One withheld item with the owner of its subscription (event items), locked for the rest of the transaction.
 	WithheldGet(ctx context.Context, workspaceID string, iD string) ([]WithheldGetRow, error)

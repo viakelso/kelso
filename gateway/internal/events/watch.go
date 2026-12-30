@@ -775,16 +775,13 @@ func watchOf(ctx context.Context, q *store.Queries, r store.Watch, cache map[str
 	var p core.Principal
 	_ = json.Unmarshal(r.Principal, &p)
 	w := core.Watch{ID: core.WatchID(r.ID), Workspace: core.WorkspaceID(r.WorkspaceID), Connection: core.ConnectionID(r.ConnectionID),
-		Kind: r.Kind, Args: args, Events: r.Events, Source: core.SourceID(r.SourceID), Status: core.WatchStatus(r.Status),
+		Kind: r.Kind, Args: args, Events: r.Events, Subscription: core.SubscriptionID(r.SubscriptionID), Source: core.SourceID(r.SourceID), Status: core.WatchStatus(r.Status),
 		CapS: int(r.CapS), MaxLatencyS: int(r.MaxLatencyS), Owner: core.PrincipalID(r.OwnerPrincipalID), Chain: p.Chain, Client: r.Client,
 		CreatedAt: r.CreatedAt, App: appOf(p.App, r.Client)}
 	if len(w.Chain.IDs) == 0 {
 		for _, c := range r.Chain {
 			w.Chain.IDs = append(w.Chain.IDs, core.PrincipalID(c))
 		}
-	}
-	if r.SubscriptionID != nil {
-		w.Subscription = core.SubscriptionID(*r.SubscriptionID)
 	}
 	if r.PausedReason != nil {
 		w.PausedReason = core.WatchPauseReason(*r.PausedReason)
@@ -956,10 +953,7 @@ func (s *Watches) Update(ctx context.Context, p core.Principal, id core.WatchID,
 		if err != nil {
 			return err
 		}
-		sub := core.SubscriptionID("")
-		if row.SubscriptionID != nil {
-			sub = core.SubscriptionID(*row.SubscriptionID)
-		}
+		sub := core.SubscriptionID(row.SubscriptionID)
 		if patch.Subscription != nil {
 			sub = *patch.Subscription
 		}
@@ -1082,9 +1076,6 @@ func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID)
 	if cur.Status == string(core.WatchActive) {
 		return s.Get(ctx, p, id)
 	}
-	if cur.SubscriptionID == nil {
-		return core.Watch{}, kelso.New(problem.InvalidInput, "the watch's subscription is gone: update it first")
-	}
 	args, err := decodeArgs(cur.Args)
 	if err != nil {
 		return core.Watch{}, kelso.Wrap(problem.Internal, err, "")
@@ -1099,7 +1090,7 @@ func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID)
 		if row, err = s.load(ctx, q, p, id, false, true); err != nil || row.Status == string(core.WatchActive) {
 			return err
 		}
-		if err := subscriptionOwned(ctx, q, p.Workspace, core.SubscriptionID(*cur.SubscriptionID), ownerOf(p)); err != nil {
+		if err := subscriptionOwned(ctx, q, p.Workspace, core.SubscriptionID(cur.SubscriptionID), ownerOf(p)); err != nil {
 			return err
 		}
 		resumed = true
@@ -1123,11 +1114,7 @@ func (s *Watches) resume(ctx context.Context, q *store.Queries, wsp core.Workspa
 		return err
 	}
 	now := s.cfg.Clock.Now()
-	sub := ""
-	if row.SubscriptionID != nil {
-		sub = *row.SubscriptionID
-	}
-	if err := q.WatchUpdate(ctx, store.WatchUpdateParams{Events: row.Events, SubscriptionID: sub, SourceID: string(src.ID),
+	if err := q.WatchUpdate(ctx, store.WatchUpdateParams{Events: row.Events, SubscriptionID: row.SubscriptionID, SourceID: string(src.ID),
 		CapS: int32(pl.capS), MaxLatencyS: int32(pl.maxLatS), //nolint:gosec // 30..900, 0..900 (watchCap)
 		Principal: snapshot(p), PolicyDecision: decisionJSON(pl.decision),
 		PolicyVersion: pl.version, Now: now, WorkspaceID: string(wsp), ID: row.ID}); err != nil {
@@ -1206,33 +1193,34 @@ func (s *Watches) PauseForChain(ctx context.Context, wsp core.WorkspaceID, root 
 	return len(rows), nil
 }
 
-// PauseWatchesOfSubscription pauses the active watches feeding a subscription and releases their sources, in the
-// caller's transaction (q). The subscription store calls it before it deletes a subscription: the foreign key then
-// sets the watches' subscription to NULL, which only a paused watch may have. sources releases the sources (a
-// core.SourceManager; nil leaves them to the next release); audit, if set, records one watch.paused per watch with
-// cause subscription_deleted (the contract's reasons have none for it: the reason is user, the owner's own act). No
-// watch.paused notice is sent: the subscription that would carry it is going.
-func PauseWatchesOfSubscription(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, sub core.SubscriptionID,
-	sources core.SourceManager, audit core.AuditLog, now time.Time) (int, error) {
-	s := string(sub)
-	rows, err := q.WatchesPauseForSubscription(ctx, now, string(wsp), &s)
+// deleteWatchesOf deletes the watches feeding a subscription, paused ones too, and releases their sources, in the caller's
+// transaction (q). The subscription store calls it before it deletes a subscription. sources releases the sources (a
+// core.SourceManager; nil leaves them to the next release); audit, if set, records one watch.deleted per watch with
+// cause subscription_deleted and, when there is one, who deleted the subscription (by).
+func deleteWatchesOf(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, sub core.SubscriptionID,
+	sources core.SourceManager, audit core.AuditLog, by core.PrincipalID, now time.Time) error {
+	rows, err := q.WatchesDeleteForSubscription(ctx, string(wsp), string(sub))
 	if err != nil {
-		return 0, err
+		return err
 	}
 	for _, r := range rows {
 		if sources != nil {
 			if err := sources.Release(ctx, q, wsp, core.SourceID(r.SourceID)); err != nil {
-				return 0, err
+				return err
 			}
 		}
-		if audit != nil {
-			if err := audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditConfig, Event: core.EventWatchPaused,
-				Time: now, Fields: map[string]any{"watch": r.ID, "connection": r.ConnectionID, "watch_kind": r.Kind,
-					"reason": string(core.PauseUser), "cause": "subscription_deleted", "subscription": s,
-					"chain": r.Chain, "client": r.Client}}); err != nil {
-				return 0, err
-			}
+		if audit == nil {
+			continue
+		}
+		f := map[string]any{"watch": r.ID, "connection": r.ConnectionID, "watch_kind": r.Kind,
+			"cause": "subscription_deleted", "subscription": string(sub), "chain": r.Chain, "client": r.Client}
+		if by != "" {
+			f["by"] = string(by)
+		}
+		if err := audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditConfig, Event: core.EventWatchDeleted,
+			Time: now, Fields: f}); err != nil {
+			return err
 		}
 	}
-	return len(rows), nil
+	return nil
 }

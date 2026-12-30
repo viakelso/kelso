@@ -1,7 +1,7 @@
 // Subscriptions (22 Screens; 23 Subscriptions and delivery). The queues apps and CLIs read events from, per app or
 // per user: what they carry, how many watches feed them, what waits unacknowledged, what moved to the dead letters,
 // and whether a stream is open. An admin sees their metadata only, never events, and may delete one: its key is
-// destroyed, so its queued events are gone at once, and the watches that fed it stop delivering.
+// destroyed, so its queued events are gone at once, and the watches that fed it are deleted.
 
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Code, Dialog, Field, PlainText, Select } from "@kelso/ui";
 import type { Schemas } from "@kelso/sdk-ts";

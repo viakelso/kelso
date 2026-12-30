@@ -91,6 +91,7 @@ A watch is created through the API (`POST /v1/watches`) by an app acting for a u
   login of the same owner reads the same subscriptions), narrowing it so it no longer carries `events:watch`,
   disabling the connection or removing the owner's membership pauses it, within one enforcement interval (15 s by
   default): these changes don't call the watch service; the gateway's per-workspace enforcement run finds them.
+  Where the subscription goes too (an app revoked or disabled, a user removed), its watches are deleted with it.
   Until then the source may poll and enqueue, but the queued events can only be read with a live token of the same
   owner. In team mode a watch on a personal connection can only belong to the connection's owner
   ([14](14-team-mode.md#shared-and-personal-connections)).
@@ -1074,7 +1075,8 @@ first untrusted comment, and push users to turn the protection off. So ([ADR-003
 
 ### Audit
 
-- `watch.created`, `watch.paused`, `watch.resumed`, `watch.deleted` with the owner chain and the policy decision;
+- `watch.created`, `watch.paused`, `watch.resumed`, `watch.deleted` with the owner chain and the policy decision (a
+  watch deleted with its subscription: cause `subscription_deleted`);
 - `watch.batch` per accepted batch: source, epoch, `batch_seq`, item count, the broker receipt's hash, the gap flag; no
   content; `watch.polls` per `PollSummary` (receipt range, poll count, stream messages dropped by the target filter);
   so 50 quiet sources polled every 30 s give about 5 000 summary entries a day instead of 144 000;
@@ -1102,10 +1104,10 @@ empty poll is not reported as `poll_unlogged`.
 - Events are stored **encrypted under a per-subscription data key** wrapped by the workspace key (purpose
   `event-queue`; `event_queue.body_enc`, with AAD that binds workspace, subscription and event id), and are deleted at
   ack or at expiry (default 3 days, at most 7). Deleting a subscription destroys its key, so its queued content is
-  gone at once. This is the one place where the gateway keeps service content beyond a call, and it is bounded the
+  gone at once, and deletes the watches feeding it, paused ones too: a watch never outlives its subscription. This is the one place where the gateway keeps service content beyond a call, and it is bounded the
   same way as withheld items ([11](11-data-model-and-keys.md#tables)).
-- **Revoking an app** (the user's consent, or an admin disabling it) deletes the subscriptions of its chains and
-  destroys their keys, as well as pausing their watches; queued content doesn't wait for the TTL.
+- **Revoking an app** (the user's consent, or an admin disabling it) deletes the subscriptions of its chains with
+  their watches and destroys their keys; queued content doesn't wait for the TTL.
 - **Limits per subscription:** 10 000 unacked events or 50 MB; beyond that the oldest events are dropped and one
   `subscription.gap` event says which sources lost what time range. The app then reads the current state through
   ordinary read ops. An overflow that lasts over many batches is one gap: until a reader is given it, later drops

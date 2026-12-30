@@ -163,10 +163,10 @@ func runApps(ctx context.Context, reg core.AppRegistry, p core.Principal, args [
 			if c, ok := reg.(interface{ CleansChains() bool }); ok && !c.CleansChains() {
 				fmt.Fprintf(stdout, "disabled %s: every token family of it ended, with the agents it minted.\n"+
 					"Its watches and subscriptions were NOT cleaned up: the host command has no event pipeline. Disable it\n"+
-					"again through the running gateway (DELETE /v1/admin/apps/%s), which pauses them and deletes them.\n", *app, *app)
+					"again through the running gateway (DELETE /v1/admin/apps/%s), which deletes them.\n", *app, *app)
 				return nil
 			}
-			fmt.Fprintf(stdout, "disabled %s: its token families ended, its watches paused and its subscriptions were deleted\n", *app)
+			fmt.Fprintf(stdout, "disabled %s: its token families ended, and its watches and subscriptions were deleted\n", *app)
 			return nil
 		}
 		a, err := reg.Get(ctx, p, core.AppID(*app))

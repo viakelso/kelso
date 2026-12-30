@@ -273,7 +273,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/apps (the `RegisterApp` operationId).
 	RegisterApp(ctx context.Context, params *RegisterAppParams, body RegisterAppJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DisableApp Disable an app; every family of it ends, its watches pause and its subscriptions are deleted with their keys.
+	// DisableApp Disable an app; every family of it ends, and its subscriptions are deleted with their keys and watches.
 	//
 	// Corresponds with DELETE /v1/admin/apps/{app} (the `DisableApp` operationId).
 	DisableApp(ctx context.Context, app AppPath, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2431,7 +2431,7 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/me/apps (the `ListMyApps` operationId).
 	ListMyApps(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RevokeMyApp Revoke the caller's consent; every family of the app for the caller ends, its watches pause and its subscriptions are deleted.
+	// RevokeMyApp Revoke the caller's consent; every family of the app for the caller ends, and its subscriptions are deleted with their watches.
 	//
 	// Only the user's own web session or a token of kelso's own clients (no app in the chain, no agent) may call it; an app's or an agent's token gets forbidden, so an app never revokes another app.
 	//
@@ -2757,7 +2757,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/subscriptions (the `CreateSubscription` operationId).
 	CreateSubscription(ctx context.Context, params *CreateSubscriptionParams, body CreateSubscriptionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DeleteSubscription Delete a subscription and destroy its key, so its queued events are gone at once.
+	// DeleteSubscription Delete a subscription with the watches feeding it and destroy its key, so its queued events are gone at once.
 	//
 	// Corresponds with DELETE /v1/subscriptions/{subscription} (the `DeleteSubscription` operationId).
 	DeleteSubscription(ctx context.Context, subscription SubscriptionPath, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3284,7 +3284,7 @@ func (c *Client) RegisterApp(ctx context.Context, params *RegisterAppParams, bod
 	return c.Client.Do(req)
 }
 
-// DisableApp Disable an app; every family of it ends, its watches pause and its subscriptions are deleted with their keys.
+// DisableApp Disable an app; every family of it ends, and its subscriptions are deleted with their keys and watches.
 //
 // Corresponds with DELETE /v1/admin/apps/{app} (the `DisableApp` operationId).
 func (c *Client) DisableApp(ctx context.Context, app AppPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -7662,7 +7662,7 @@ func (c *Client) ListMyApps(ctx context.Context, reqEditors ...RequestEditorFn) 
 	return c.Client.Do(req)
 }
 
-// RevokeMyApp Revoke the caller's consent; every family of the app for the caller ends, its watches pause and its subscriptions are deleted.
+// RevokeMyApp Revoke the caller's consent; every family of the app for the caller ends, and its subscriptions are deleted with their watches.
 //
 // Only the user's own web session or a token of kelso's own clients (no app in the chain, no agent) may call it; an app's or an agent's token gets forbidden, so an app never revokes another app.
 //
@@ -8358,7 +8358,7 @@ func (c *Client) CreateSubscription(ctx context.Context, params *CreateSubscript
 	return c.Client.Do(req)
 }
 
-// DeleteSubscription Delete a subscription and destroy its key, so its queued events are gone at once.
+// DeleteSubscription Delete a subscription with the watches feeding it and destroy its key, so its queued events are gone at once.
 //
 // Corresponds with DELETE /v1/subscriptions/{subscription} (the `DeleteSubscription` operationId).
 func (c *Client) DeleteSubscription(ctx context.Context, subscription SubscriptionPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -19106,7 +19106,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/apps (the `RegisterApp` operationId).
 	RegisterAppWithResponse(ctx context.Context, params *RegisterAppParams, body RegisterAppJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterAppResponse, error)
 
-	// DisableAppWithResponse Disable an app; every family of it ends, its watches pause and its subscriptions are deleted with their keys.
+	// DisableAppWithResponse Disable an app; every family of it ends, and its subscriptions are deleted with their keys and watches.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -21408,7 +21408,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/me/apps (the `ListMyApps` operationId).
 	ListMyAppsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListMyAppsResponse, error)
 
-	// RevokeMyAppWithResponse Revoke the caller's consent; every family of the app for the caller ends, its watches pause and its subscriptions are deleted.
+	// RevokeMyAppWithResponse Revoke the caller's consent; every family of the app for the caller ends, and its subscriptions are deleted with their watches.
 	//
 	// Only the user's own web session or a token of kelso's own clients (no app in the chain, no agent) may call it; an app's or an agent's token gets forbidden, so an app never revokes another app.
 	//
@@ -21774,7 +21774,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/subscriptions (the `CreateSubscription` operationId).
 	CreateSubscriptionWithResponse(ctx context.Context, params *CreateSubscriptionParams, body CreateSubscriptionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSubscriptionResponse, error)
 
-	// DeleteSubscriptionWithResponse Delete a subscription and destroy its key, so its queued events are gone at once.
+	// DeleteSubscriptionWithResponse Delete a subscription with the watches feeding it and destroy its key, so its queued events are gone at once.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -32291,7 +32291,7 @@ func (c *ClientWithResponses) RegisterAppWithResponse(ctx context.Context, param
 	return ParseRegisterAppResponse(rsp)
 }
 
-// DisableAppWithResponse Disable an app; every family of it ends, its watches pause and its subscriptions are deleted with their keys.
+// DisableAppWithResponse Disable an app; every family of it ends, and its subscriptions are deleted with their keys and watches.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -35925,7 +35925,7 @@ func (c *ClientWithResponses) ListMyAppsWithResponse(ctx context.Context, reqEdi
 	return ParseListMyAppsResponse(rsp)
 }
 
-// RevokeMyAppWithResponse Revoke the caller's consent; every family of the app for the caller ends, its watches pause and its subscriptions are deleted.
+// RevokeMyAppWithResponse Revoke the caller's consent; every family of the app for the caller ends, and its subscriptions are deleted with their watches.
 //
 // Only the user's own web session or a token of kelso's own clients (no app in the chain, no agent) may call it; an app's or an agent's token gets forbidden, so an app never revokes another app.
 //
@@ -36513,7 +36513,7 @@ func (c *ClientWithResponses) CreateSubscriptionWithResponse(ctx context.Context
 	return ParseCreateSubscriptionResponse(rsp)
 }
 
-// DeleteSubscriptionWithResponse Delete a subscription and destroy its key, so its queued events are gone at once.
+// DeleteSubscriptionWithResponse Delete a subscription with the watches feeding it and destroy its key, so its queued events are gone at once.
 //
 // Returns a wrapper object for the known response body format(s).
 //

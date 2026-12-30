@@ -206,7 +206,7 @@ func (r *Registry) ConsentOf(ctx context.Context, wsp core.WorkspaceID, user cor
 
 // Revoke implements core.AppRegistry: the caller's consent to the app goes and every family of the app for the
 // caller ends at once, with the agents it minted (their work sessions close); then the app's watches for the caller
-// pause and its subscriptions are deleted with their keys. It is idempotent for a user the app was ever issued to,
+// pause and its subscriptions are deleted with their keys and the watches feeding them. It is idempotent for a user the app was ever issued to,
 // so a retry after a failure in the second step repeats it; not_found when the user never connected the app.
 func (r *Registry) Revoke(ctx context.Context, p core.Principal, app core.AppID) error {
 	user, err := ownUser(p)
@@ -306,8 +306,8 @@ func (r *Registry) revokeFamilies(ctx context.Context, q *store.Queries, wsp cor
 	return revoked, audit.FamiliesRevoked(ctx, q, r.cfg.Audit, wsp, now, revoked, reason)
 }
 
-// endChains pauses the app's watches and deletes its subscriptions (with their keys) for each user: the chains
-// (user, app). Every user is tried; the errors are joined.
+// endChains pauses the app's watches and deletes its subscriptions (with their keys and the watches feeding
+// them) for each user: the chains (user, app). The pause stops the watches also when a delete fails. Every user is tried; the errors are joined.
 func (r *Registry) endChains(ctx context.Context, wsp core.WorkspaceID, app core.AppID, users []core.PrincipalID, reason core.WatchPauseReason) error {
 	var errs []error
 	for _, u := range users {

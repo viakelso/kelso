@@ -2796,7 +2796,7 @@ export interface paths {
         get: operations["getSubscription"];
         put?: never;
         post?: never;
-        /** Delete a subscription and destroy its key, so its queued events are gone at once. */
+        /** Delete a subscription with the watches feeding it and destroy its key, so its queued events are gone at once. */
         delete: operations["deleteSubscription"];
         options?: never;
         head?: never;
@@ -2950,7 +2950,7 @@ export interface paths {
         get: operations["getApp"];
         put?: never;
         post?: never;
-        /** Disable an app; every family of it ends, its watches pause and its subscriptions are deleted with their keys. */
+        /** Disable an app; every family of it ends, and its subscriptions are deleted with their keys and watches. */
         delete: operations["disableApp"];
         options?: never;
         head?: never;
@@ -2995,7 +2995,7 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Revoke the caller's consent; every family of the app for the caller ends, its watches pause and its subscriptions are deleted.
+         * Revoke the caller's consent; every family of the app for the caller ends, and its subscriptions are deleted with their watches.
          * @description Only the user's own web session or a token of kelso's own clients (no app in the chain, no agent) may call it; an app's or an agent's token gets forbidden, so an app never revokes another app.
          */
         delete: operations["revokeMyApp"];

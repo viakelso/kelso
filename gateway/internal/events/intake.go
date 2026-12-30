@@ -443,10 +443,7 @@ func (in *Intake) subscribers(ctx context.Context, q *store.Queries, wsp core.Wo
 	by := map[core.SubscriptionID]*subscriber{}
 	var out []*subscriber
 	for _, w := range ws {
-		if w.SubscriptionID == nil {
-			continue
-		}
-		sub := core.SubscriptionID(*w.SubscriptionID)
+		sub := core.SubscriptionID(w.SubscriptionID)
 		if s, ok := by[sub]; ok {
 			s.watches = append(s.watches, w)
 			continue

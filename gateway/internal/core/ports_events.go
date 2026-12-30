@@ -87,7 +87,8 @@ const ReadTaintTTL = 7 * 24 * time.Hour
 // Beyond policy, a watch stays inside what p's token may do: the connection and the kind's read op must be within
 // p's token constraints (kelso_constraints: connections, ops), and for an app chain within the user's consent
 // (AppRegistry.Consents: an unticked connection is consent_required). Create, Update and Resume check both;
-// PauseForChain is called with PauseConsent when a consent narrows or is revoked. A watch on a personal connection
+// PauseForChain is called with PauseConsent when a consent narrows or is revoked (a revoked one's subscriptions are
+// deleted next, with their watches). A watch on a personal connection
 // belongs only to that connection's owner (team mode): Create checks the owner.
 type WatchService interface {
 	// Kinds lists the watch kinds of a connection's manifest p may watch.
@@ -524,8 +525,8 @@ type AppRegistry interface {
 	Get(ctx context.Context, p Principal, id AppID) (App, error)
 	List(ctx context.Context, p Principal, limit int, cursor string) (AppPage, error)
 	// Consent records a user's consent with the connections left ticked and the rules for later ones
-	// (app.consented); Consents lists the caller's; Revoke ends every family of the app for the user, pauses its
-	// watches and deletes its subscriptions (app.revoked).
+	// (app.consented); Consents lists the caller's; Revoke ends every family of the app for the user and
+	// deletes its subscriptions with the watches feeding them (app.revoked).
 	Consent(ctx context.Context, q *store.Queries, wsp WorkspaceID, user UserID, app AppID, c ConsentChoice) error
 	Consents(ctx context.Context, p Principal) ([]AppConsent, error)
 	// ChangeConsent adds or removes one connection or one rule of the caller's consent to an app

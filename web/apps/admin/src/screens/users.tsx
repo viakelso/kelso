@@ -119,7 +119,7 @@ export function leaveConsequences(o: { who: string; personal: { label: string; c
   } else {
     out.push(`${you ? "You have" : `${o.who} has`} no personal connections here.`);
   }
-  out.push(`${their} ${o.watches !== undefined ? `${o.watches} watches pause` : "watches pause"}, and ${you ? "your" : "their"} subscriptions are deleted with their queued events.`);
+  out.push(`${their} ${o.watches !== undefined ? `${o.watches} watches` : "watches"} and ${you ? "your" : "their"} subscriptions are deleted with their queued events.`);
   out.push(`Pending approvals ${you ? "you" : "they"} could decide go to the others who may decide them; decided ones stay in the audit log.`);
   out.push(`The membership stays in the audit log as left. Joining again later is a new membership, and old personal connections stay disabled.${you ? " Your account and its other workspaces stay." : " Their account stays."}`);
   return out;
@@ -509,7 +509,7 @@ function LeaveDialog({ target, personal, onClose, onDone }: { target?: User; per
   const mine = useLoad(async () => {
     if (!self) return null;
     const [devices, watches] = await Promise.all([api.listSignedInDevices().catch(() => undefined), api.listWatches().catch(() => undefined)]);
-    // A count only when the list is whole; otherwise the dialog says "watches pause" without a number.
+    // A count only when the list is whole; otherwise the dialog says "watches" without a number.
     return { devices: devices?.items.length, watches: watches?.complete ? watches.items.filter((w) => w.owner === me?.principal).length : undefined };
   }, [api, self]);
   const [held, setHeld] = useState<Approval | undefined>();

@@ -139,7 +139,7 @@ type QueueConfig struct {
 	// Apps, optional: tells an interactive app from an automated one at creation (core.AppClient.Automation). Without
 	// it, or when the lookup fails, an app counts as automated (fails closed: its own session is the reader).
 	Apps core.AppRegistry
-	// Sources, optional: deleting a subscription releases the sources of the watches it pauses (a *Sources, which
+	// Sources, optional: deleting a subscription releases the sources of the watches it deletes (a *Sources, which
 	// also syncs them with the brokers after the commit). Without it the sources stay held until their next release.
 	Sources core.SourceManager
 	// Approvals, optional: at delivery, whether an app reader still sees an approval whose event reached its
@@ -820,7 +820,7 @@ func (s *Queue) Update(ctx context.Context, p core.Principal, id core.Subscripti
 	return s.Get(ctx, p, id)
 }
 
-// Delete implements core.SubscriptionStore: the owner or an admin. The watches feeding it are paused (reason user),
+// Delete implements core.SubscriptionStore: the owner or an admin. The watches feeding it are deleted with it,
 // and its wrapped key goes with the row, so its queued events are unreadable at once.
 func (s *Queue) Delete(ctx context.Context, p core.Principal, id core.SubscriptionID) error {
 	err := s.tx(ctx, p.Workspace, func(q *store.Queries) error {
@@ -845,15 +845,18 @@ func (s *Queue) Delete(ctx context.Context, p core.Principal, id core.Subscripti
 	return nil
 }
 
-// deleteIDs deletes the locked subscriptions rows, pausing their watches (pause) and auditing each deletion
-// (subscription.deleted with reason, the actor when there is one, and the events dropped with it).
+// deleteIDs deletes the locked subscriptions rows with their watches, auditing each deletion (subscription.deleted with
+// reason, the actor when there is one, and the events dropped with it).
 //
-// The watches feeding each are paused and their sources released in the same transaction
-// (PauseWatchesOfSubscription: watch.paused, cause subscription_deleted): the foreign key then sets the watches'
-// subscription to NULL, which only a paused watch may have. After the commit the caller kicks the source sync.
+// The watches feeding each go first, in the same transaction, with their sources released (deleteWatchesOf). After the
+// commit the caller kicks the source sync.
 func (s *Queue) deleteIDs(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, rows []store.Subscription,
 	reason string, actor *core.Principal) error {
 	now := s.now()
+	var by core.PrincipalID
+	if actor != nil {
+		by = actor.ID
+	}
 	subs := make([]string, len(rows))
 	for i, r := range rows {
 		subs[i] = r.ID
@@ -877,7 +880,7 @@ func (s *Queue) deleteIDs(ctx context.Context, q *store.Queries, wsp core.Worksp
 		}
 	}
 	for _, id := range subs {
-		if _, err := PauseWatchesOfSubscription(ctx, q, wsp, core.SubscriptionID(id), s.cfg.Sources, s.cfg.Audit, now); err != nil {
+		if err := deleteWatchesOf(ctx, q, wsp, core.SubscriptionID(id), s.cfg.Sources, s.cfg.Audit, by, now); err != nil {
 			return err
 		}
 	}
@@ -894,7 +897,7 @@ func (s *Queue) kickSources(wsp core.WorkspaceID) {
 }
 
 // DeleteForChain implements core.SubscriptionStore: revocation of an app's consent or a disabled app. Watches
-// feeding the subscriptions are paused (reason revoked).
+// feeding the subscriptions are deleted with them.
 func (s *Queue) DeleteForChain(ctx context.Context, wsp core.WorkspaceID, root core.PrincipalID, client string) (int, error) {
 	if root == "" {
 		return 0, kelso.New(problem.InvalidInput, "root")

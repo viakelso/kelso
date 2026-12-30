@@ -41,8 +41,8 @@ func init() {
 	})
 	register(&command{
 		name: "apps revoke",
-		summary: "Revoke an app's access for you: its tokens end, its watches pause and its subscriptions are " +
-			"deleted with their queued events",
+		summary: "Revoke an app's access for you: its tokens end, and its watches and subscriptions " +
+			"are deleted with their queued events",
 		examples: []string{"kelso apps revoke app_…", "kelso apps revoke app_… --json"},
 		spec:     argv.Spec{Args: appArg},
 		run:      runMyAppRevoke,
@@ -115,7 +115,7 @@ func init() {
 	})
 	register(&command{
 		name:     "admin apps disable",
-		summary:  "Disable an app: every token of it ends, its watches pause and its subscriptions are deleted",
+		summary:  "Disable an app: every token of it ends, and its watches and subscriptions are deleted",
 		examples: []string{"kelso admin apps disable app_…", "kelso admin apps disable app_… --json"},
 		spec:     argv.Spec{Args: appArg},
 		run:      runAppDisable,
