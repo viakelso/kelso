@@ -108,11 +108,10 @@ func TestCollaboratorPushLookup(t *testing.T) {
 		}
 	}
 
-	// Watch intake has no principal: the lookup runs for the batch's watch source, in the filter's workspace, and a
+	// Watch intake has no principal: the lookup runs for the batch's watch source, in the batch's workspace, and a
 	// collaborator with push is trusted as on a call; one without stays untrusted.
 	perms.calls = nil
-	f.Workspace = "wsp_1"
-	intake := core.WithIntakeSource(context.Background(), core.IntakeSource{ID: "src_1", Root: "usr_1", Broker: "brk_1"})
+	intake := core.WithIntakeSource(core.WithScreening(context.Background(), "wsp_1"), core.IntakeSource{ID: "src_1", Root: "usr_1", Broker: "brk_1"})
 	_, sc = f.FilterResponse(intake, ghConn(), op, repoIssueMap,
 		list(issueBy(1, "writer", "COLLABORATOR", "acme/api"), issueBy(2, "reader", "COLLABORATOR", "acme/api")))
 	if level(sc, "items[0].body") != string(inject.LevelNone) || level(sc, "items[1].body") != string(inject.LevelBase) {

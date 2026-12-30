@@ -81,7 +81,7 @@ type Config struct {
 	// from it (go). Tests set it to run synchronously.
 	Executor func(fn func())
 	// Refusals appends an audit entry for a request refused before the pipeline (EventRequestRefused), in its own
-	// transaction; optional (no entry without it).
+	// transaction in the entry's workspace; optional (no entry without it).
 	Refusals func(ctx context.Context, e core.AuditEntry) error
 	Clock    core.Clock
 	Log      *slog.Logger
@@ -162,7 +162,8 @@ type Server struct {
 	// can't spend the other's budget.
 	upCallbacks    *limiter
 	upCallbacksAll *limiter
-	refusalLimit   *limiter
+	refusalLimit   *limiter            // unauthenticated, per client address
+	callerRefusals *buckets[callerKey] // authenticated, per caller
 	statements     statementCache
 	mux            *routes.Handler // the API's routes, for replaying a change set's items (changesets.go)
 }
@@ -219,7 +220,8 @@ func New(cfg Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, devices: newLimiter(lim), ceremonies: newLimiter(clim), callbacks: newLimiter(cblim),
 		callbacksAll: newLimiter(DefaultCallbackGlobalLimit), upCallbacks: newLimiter(cblim),
-		upCallbacksAll: newLimiter(DefaultCallbackGlobalLimit), refusalLimit: newLimiter(DefaultRefusalAuditLimit)}
+		upCallbacksAll: newLimiter(DefaultCallbackGlobalLimit), refusalLimit: newLimiter(DefaultRefusalAuditLimit),
+		callerRefusals: newBuckets[callerKey](DefaultRefusalAuditLimit)}
 	set := routes.New()
 	classes, err := routeClasses()
 	if err != nil {
@@ -527,11 +529,12 @@ func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHa
 			return f(core.WithPrincipal(ctx, el.p), w, r, req)
 		}
 		p, err := s.authenticate(ctx, r)
-		if err == nil {
-			err = s.admitWorkspace(op, p)
-		}
 		if err != nil {
 			s.auditRefusal(r, nil, err)
+			return nil, err
+		}
+		if err := s.admitWorkspace(op, p); err != nil {
+			s.auditRefusal(r, &p, err)
 			return nil, err
 		}
 		if err := s.checkWorkspace(ctx, r, p); err != nil {
@@ -575,7 +578,8 @@ func hasAny(p core.Principal, scopes []string) bool {
 }
 
 // authenticate is step 1. A token request is verified here, with the client address from the connection (or a
-// trusted proxy) and the resource of the path; a cookie request goes to the Authenticator (web sessions).
+// trusted proxy) and the resource of the path; a cookie request goes to the Authenticator (web sessions). The caller may be
+// of another workspace: admitWorkspace says which operations it reaches.
 func (s *Server) authenticate(ctx context.Context, r *http.Request) (core.Principal, error) {
 	p, err := s.verifyCaller(ctx, r)
 	if err == nil {
@@ -611,16 +615,9 @@ func (s *Server) verifyCaller(ctx context.Context, r *http.Request) (core.Princi
 	if p := r.URL.Path; p == "/mcp" || strings.HasPrefix(p, "/mcp/") {
 		resource = "/mcp"
 	}
-	p, err := s.cfg.Tokens.VerifyAccess(ctx, core.AccessRequest{Token: token, Scheme: scheme, DPoP: r.Header.Get("DPoP"),
+	return s.cfg.Tokens.VerifyAccess(ctx, core.AccessRequest{Token: token, Scheme: scheme, DPoP: r.Header.Get("DPoP"),
 		Method: r.Method, URL: s.cfg.PublicOrigin + r.URL.EscapedPath(), Resource: resource,
 		ClientAddr: info(ctx).clientAddr})
-	if err != nil {
-		return core.Principal{}, err
-	}
-	if p.Workspace != s.cfg.Workspace {
-		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
-	}
-	return p, nil
 }
 
 // principal returns the authenticated principal of a request.

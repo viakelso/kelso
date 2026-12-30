@@ -158,7 +158,7 @@ func (s *Service) grantDeviceCode(ctx context.Context, wsp ids.WorkspaceID, req 
 	}
 	var m minted
 	var pollErr error // returned after a commit that records the poll
-	err = s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+	err = s.withRefreshIDs(ctx, wsp, func(q *store.Queries, fresh *refreshIDs) error {
 		da, err := q.GetDeviceAuthorizationByCode(ctx, string(wsp), HashSecret(req.DeviceCode))
 		if err != nil {
 			if store.IsNotFound(err) {
@@ -245,7 +245,7 @@ func (s *Service) grantDeviceCode(ctx context.Context, wsp ids.WorkspaceID, req 
 		if err := s.touch(ctx, q, wsp, devID, addr); err != nil {
 			return err
 		}
-		m, err = s.createFamily(ctx, q, familySpec{
+		m, err = s.createFamily(ctx, q, fresh, familySpec{
 			wsp: wsp, id: famID, principal: core.PrincipalID(devID), root: user, level: core.LevelStandard,
 			scopes: scopes, jkt: jkt, clientID: c.ID, aud: s.issuer + "/v1", refreshable: true, grant: "device_code",
 		})

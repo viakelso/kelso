@@ -208,7 +208,7 @@ func (l *pushLookup) ask(container, author string) (bool, error) {
 		return l.f.Permissions.AuthorPush(l.ctx, p, con, l.op.ID, l.op.Version, container, author)
 	}
 	if src, ok := core.IntakeSourceFrom(l.ctx); ok {
-		return l.f.Permissions.IntakeAuthorPush(l.ctx, l.f.workspace(l.ctx), src, con, l.op.ID, l.op.Version, container,
+		return l.f.Permissions.IntakeAuthorPush(l.ctx, core.ScreeningFrom(l.ctx), src, con, l.op.ID, l.op.Version, container,
 			author)
 	}
 	return false, errors.New("permission lookup: no principal or watch source")

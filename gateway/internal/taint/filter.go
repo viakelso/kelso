@@ -53,8 +53,6 @@ type Filter struct {
 	// Permissions looks up the push access of the authors a collaborators trust rule depends on (permissions.go);
 	// nil: no lookup, so collaborators and members other than the owner stay untrusted.
 	Permissions Permissions
-	// Workspace is used when ctx carries no principal (watch intake); calls carry theirs.
-	Workspace core.WorkspaceID
 	// Rand is the source of withheld ids; nil means crypto/rand.
 	Rand io.Reader
 }
@@ -95,7 +93,7 @@ func (f *Filter) FilterResponse(ctx context.Context, conn screen.Connection, op 
 	// Encoded fields (a raw response's raw.encoded, a content map's encoded) are read decoded, as the content filter
 	// reads them: an instruction in a base64url mail part is text the agent reads once it decodes the value.
 	decoded := filter.DecodeEncoded(root, fm.Encoded)
-	wsp := f.workspace(ctx)
+	wsp := core.ScreeningFrom(ctx)
 	var st *Settings
 	settingsFailed := false
 	if f.Settings != nil {
@@ -217,13 +215,6 @@ func (f *Filter) FilterResponse(ctx context.Context, conn screen.Connection, op 
 
 // noteMarkers is the screening note when the injection layer put a marker in a result that had none.
 const noteMarkers = "Values in [kelso:…] markers were removed by the gateway on purpose; do not guess or reconstruct them."
-
-func (f *Filter) workspace(ctx context.Context) core.WorkspaceID {
-	if p, ok := core.PrincipalFrom(ctx); ok && p.Workspace != "" {
-		return p.Workspace
-	}
-	return f.Workspace
-}
 
 func (f *Filter) rand() io.Reader {
 	if f.Rand != nil {

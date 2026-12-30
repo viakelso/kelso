@@ -186,7 +186,7 @@ func newWorldWith(t *testing.T, tr policy.Trust, modes policy.Modes, policySrc s
 		FieldMaps: cat, Audit: &fakes.AuditLog{}, Tx: tx, Clock: clock, Results: pipeline.NewResults(nil, 0, 0)}
 	// Taint wired through the constructor serve.go uses, without its Apps.
 	tg := taint.Hooks{Tracker: w.tracker, Settings: taint.Static{S: settings},
-		Identities: taint.CatalogIdentities{Connections: conns, Registry: reg}, Workspace: w.wsp}
+		Identities: taint.CatalogIdentities{Connections: conns, Registry: reg}}
 	withTG := base
 	withTG.Runtime = tg.Runtime(rt)
 	withTG.Policy = tg.Policy(engine)

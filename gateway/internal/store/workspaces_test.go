@@ -129,6 +129,18 @@ func TestLocate(t *testing.T) {
 	if err := idn.DropLocator(ctx, store.LocatorInvite, "same"); err != nil {
 		t.Errorf("dropping it twice: %v", err)
 	}
+	// The sweep takes what expired and nothing else: a locator without an expiry is a join token's or a broker CA's.
+	if err := idn.AddLocator(ctx, store.LocatorPAT, "lasting", a.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := idn.SweepLocators(ctx, exp.Add(-time.Minute)); n != 0 || err != nil {
+		t.Errorf("a sweep before the expiry: %d %v", n, err)
+	}
+	if n, err := idn.SweepLocators(ctx, exp.Add(time.Minute)); n != int64(len(kinds)-1) || err != nil {
+		t.Errorf("a sweep after the expiry: %d %v", n, err)
+	}
+	locate(store.LocatorPAT, "same", "")
+	locate(store.LocatorPAT, "lasting", a.ID)
 	// What an unauthenticated request can send is unknown, never a database error.
 	for _, id := range []string{"", "unknown", "a\x00b", "\xff", strings.Repeat("a", 201)} {
 		locate(store.LocatorPAT, id, "")

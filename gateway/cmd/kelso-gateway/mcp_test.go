@@ -138,7 +138,7 @@ func buildCLI(t *testing.T) string {
 // token service), and a stdio MCP client talks to `kelso mcp` at the pinned revision and at the previous one.
 const (
 	cliRedirect = "http://127.0.0.1:53682/callback"
-	cliScopes   = "ops:read ops:write catalog:read approvals:wait"
+	cliScopes   = "ops:read ops:write catalog:read approvals:wait events:read"
 )
 
 var cliVerifier = b64.EncodeToString([]byte(strings.Repeat("v", 40)))

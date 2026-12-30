@@ -10,10 +10,9 @@ import "viakelso.com/kelso/gateway/internal/core"
 // registry) every app counts as automated, so an interactive app's reads taint the session they ran under.
 type Hooks struct {
 	Tracker     *Tracker
-	Settings    SettingsSource   // nil: nobody trusted, audit mode, taint on
-	Identities  Identities       // nil: no item references
-	Permissions Permissions      // nil: no push lookups (collaborators other than the owner stay untrusted)
-	Workspace   core.WorkspaceID // the workspace used when ctx carries no principal (watch intake)
+	Settings    SettingsSource // nil: nobody trusted, audit mode, taint on
+	Identities  Identities     // nil: no item references
+	Permissions Permissions    // nil: no push lookups (collaborators other than the owner stay untrusted)
 }
 
 // Runtime wraps the op runtime: descriptors carry the session's taint from the describe step on.
@@ -25,8 +24,7 @@ func (h Hooks) Policy(inner core.PolicyEngine) Engine { return Engine{Inner: inn
 
 // Filter wraps the content filter with the injection rule layer.
 func (h Hooks) Filter(inner core.ContentFilter) *Filter {
-	return &Filter{Inner: inner, Settings: h.Settings, Identities: h.Identities, Permissions: h.Permissions,
-		Workspace: h.Workspace}
+	return &Filter{Inner: inner, Settings: h.Settings, Identities: h.Identities, Permissions: h.Permissions}
 }
 
 // Delimiter is the pipeline's Delimiter hook.

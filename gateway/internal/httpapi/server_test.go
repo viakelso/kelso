@@ -925,6 +925,56 @@ func TestRefusalsBeforeThePipelineAreAudited(t *testing.T) {
 	}
 }
 
+// Refusals of authenticated callers behind one address are logged per caller, in the caller's workspace: one app that keeps
+// failing, or several, must not hide what a stranger or another workspace is refused there, and a stranger's flood must
+// not hide theirs. More agents of the same user and app get no more entries.
+func TestRefusalAuditBudgets(t *testing.T) {
+	var got []core.AuditEntry
+	w := newWorld(t, func(cfg *httpapi.Config) {
+		cfg.Refusals = func(_ context.Context, e core.AuditEntry) error { got = append(got, e); return nil }
+	})
+	burst := httpapi.DefaultRefusalAuditLimit.Burst // the clock stands still, so no bucket refills
+	refused := func(p *core.Principal, wantIn core.WorkspaceID, want int, what string) {
+		t.Helper()
+		got = nil
+		for range burst + 5 {
+			r := resp{}
+			if p == nil {
+				r = w.do(http.MethodGet, "/v1/me", nil, "X-Fake-Unauthenticated", "1")
+			} else {
+				r = w.send(*p, http.MethodPost, "/v1/watches", map[string]any{}) // class any, and p lacks the scope
+			}
+			if r.code != http.StatusUnauthorized && r.code != http.StatusForbidden {
+				t.Fatalf("%s: %d %s", what, r.code, r.body)
+			}
+		}
+		if len(got) != want {
+			t.Fatalf("%s: %d entries, want %d", what, len(got), want)
+		}
+		for _, e := range got {
+			if e.Workspace != wantIn {
+				t.Fatalf("%s: logged in %s, want %s", what, e.Workspace, wantIn)
+			}
+		}
+	}
+	p := w.principal(core.ScopeCatalogRead)
+	p.App = "app_a"
+	refused(&p, w.wsp, burst, "an app")
+	agent := p
+	agent.ID, agent.Kind = core.PrincipalID(ids.New(ids.PrefixAgent)), ids.KindAgent
+	agent.Chain = core.Chain{IDs: []core.PrincipalID{p.ID, agent.ID}}
+	refused(&agent, w.wsp, 0, "its agent")
+	app := p
+	app.App = "app_b"
+	refused(&app, w.wsp, burst, "the user's other app")
+	foreign := p // the same user id in another workspace, which only a test can have
+	foreign.Workspace = core.WorkspaceID(ids.New(ids.PrefixWorkspace))
+	refused(&foreign, foreign.Workspace, burst, "another workspace's caller")
+	refused(nil, w.wsp, burst, "a stranger at the same address")
+	app.App = "app_c"
+	refused(&app, w.wsp, burst, "an app after the stranger")
+}
+
 // stubAdmin answers nothing; a handler that reaches it after the step-up check fails the test.
 type stubAdmin struct {
 	httpapi.Admin

@@ -25,6 +25,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/authn"
 	"viakelso.com/kelso/gateway/internal/core"
 	corefakes "viakelso.com/kelso/gateway/internal/core/fakes"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/upstream"
 	"viakelso.com/kelso/gateway/internal/webauthn/webauthntest"
 	"viakelso.com/kelso/pkg/evidence"
@@ -718,6 +719,31 @@ func TestUpstreamRecheck(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// A gateway holds the providers of its own workspace only. In another one a user without a link refreshes as at home; a
+// linked user's refresh fails as an unavailable provider does, neither passing unasked nor ending the sign-in.
+func TestUpstreamRecheckInAnotherWorkspace(t *testing.T) {
+	u := newUpWorld(t, upOpts{offline: true})
+	bob, _ := u.member("bob")
+	u.mustLink(bob, "bob")
+	dir, err := authn.NewDirectory(u.store, u.idn, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	elsewhere, err := upstream.New(upstream.Config{Workspace: core.WorkspaceID(ids.New(ids.PrefixWorkspace)), Store: u.store,
+		Keys: u.keys, Audit: u.audit, PublicOrigin: origin, Confirmer: u.conf, Passkeys: dir, RootCAs: u.op.CA.Pool, Clock: u.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := elsewhere.Recheck(u.ctx, u.wsp, u.owner); err != nil || r.Unavailable {
+		t.Fatalf("a user without a link: %+v %v", r, err)
+	}
+	r, err := elsewhere.Recheck(u.ctx, u.wsp, bob)
+	code(t, err, problem.UpstreamUnavailable)
+	if !r.Unavailable || len(u.events("upstream.reauth_required")) != 0 {
+		t.Fatalf("a linked user: %+v", r)
+	}
 }
 
 func TestUpstreamSignOutEndsTheProviderSession(t *testing.T) {

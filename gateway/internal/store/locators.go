@@ -34,8 +34,9 @@ var ErrNoLocator = errors.New("store: no locator for this credential")
 const maxPublicID = 200
 
 // AddLocator records that the credential with publicID belongs to wsp. publicID is never the secret or its hash. It is
-// written after the workspace side of the credential, so a locator never names a credential that was rolled back. A
-// second locator for the same credential is a unique violation (IsUniqueViolation): it can't be moved to another
+// written after the workspace side of the credential, so a locator never names a credential that was rolled back; one
+// whose loss would lock its holder out (a rotated refresh token) is written before the commit instead, with an expiry
+// that clears what a rollback leaves. A second locator for the same credential is a unique violation (IsUniqueViolation): it can't be moved to another
 // workspace.
 func (i *Identity) AddLocator(ctx context.Context, kind LocatorKind, publicID string, wsp ids.WorkspaceID, expires *time.Time) error {
 	if ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
@@ -83,4 +84,13 @@ func (i *Identity) DropLocator(ctx context.Context, kind LocatorKind, publicID s
 		_, err := q.DeleteCredentialLocator(ctx, string(kind), publicID)
 		return err
 	})
+}
+
+// SweepLocators removes the locators that expired before t, and returns how many.
+func (i *Identity) SweepLocators(ctx context.Context, before time.Time) (n int64, err error) {
+	err = i.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		n, err = q.SweepCredentialLocators(ctx, before)
+		return err
+	})
+	return n, err
 }

@@ -41,10 +41,27 @@ type userLock struct {
 // upstream_unavailable and changes nothing. A user without links passes.
 func (s *Service) Recheck(ctx context.Context, wsp core.WorkspaceID, user core.UserID) (core.RecheckResult, error) {
 	if wsp != s.cfg.Workspace {
-		return core.RecheckResult{}, kelso.New(problem.WorkspaceMismatch, "")
+		return s.recheckElsewhere(ctx, wsp, user)
 	}
 	c := s.check(ctx, user)
 	return core.RecheckResult{Unavailable: kelso.CodeOf(c.err) == problem.UpstreamUnavailable}, c.err
+}
+
+// recheckElsewhere answers for a user of another workspace: a user without links passes, as at home. This service holds
+// the providers of its own workspace only, so for a linked user it can't ask, and that is no reason to let them pass.
+func (s *Service) recheckElsewhere(ctx context.Context, wsp core.WorkspaceID, user core.UserID) (core.RecheckResult, error) {
+	var linked bool
+	if err := s.cfg.Store.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		rows, err := q.UpstreamLinksForUser(ctx, string(wsp), string(user))
+		linked = len(rows) > 0
+		return err
+	}); err != nil {
+		return core.RecheckResult{}, internal("list links", err)
+	}
+	if linked {
+		return core.RecheckResult{Unavailable: true}, kelso.New(problem.UpstreamUnavailable, "")
+	}
+	return core.RecheckResult{}, nil
 }
 
 // check returns user's recheck, cached until it is due.

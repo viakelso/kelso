@@ -143,8 +143,9 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 			return core.TokenResult{}, oauthErr("invalid_dpop_proof", "the proof must be signed with the agent's key")
 		}
 	}
+	actorSpent := false
 	var m minted
-	err = s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+	err = s.withRefreshIDs(ctx, wsp, func(q *store.Queries, fresh *refreshIDs) error {
 		l, err := s.loadLineage(ctx, q, wsp, subj.Kelso.Fam)
 		disabled := errors.Is(err, errUserDisabled) // answered below, once the caller has proven who it is
 		if err != nil && !disabled {
@@ -188,9 +189,10 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		if disabled {
 			return asOAuth(errUserDisabled)
 		}
-		if !s.replay.add(actor.replayKey, s.now(), actorTokenMaxTT+proofFutureMax) {
+		if !actorSpent && !s.replay.add(actor.replayKey, s.now(), actorTokenMaxTT+proofFutureMax) {
 			return oauthErr("invalid_request", "actor_token")
 		}
+		actorSpent = true
 		if len(l.chain)+1 > MaxChainLen {
 			return oauthErr("invalid_request", "delegation too deep")
 		}
@@ -240,7 +242,7 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		if err := s.touch(ctx, q, wsp, agent.ID, req.ClientAddr); err != nil {
 			return err
 		}
-		m, err = s.createFamily(ctx, q, familySpec{
+		m, err = s.createFamily(ctx, q, fresh, familySpec{
 			wsp: wsp, id: famID, principal: core.PrincipalID(agent.ID), parent: l, root: l.root, level: core.LevelStandard,
 			scopes: scopes, cons: child, wsid: wsid, jkt: actor.jkt, clientID: deref(leaf.ClientID), aud: aud,
 			notAfter: notAfter, refreshable: true, grant: "token-exchange",
@@ -312,7 +314,7 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		return core.TokenResult{}, oauthErr("invalid_dpop_proof", "the proof must be signed with the subject token's key")
 	}
 	var m minted
-	err = s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+	err = s.withRefreshIDs(ctx, wsp, func(q *store.Queries, fresh *refreshIDs) error {
 		l, err := s.loadLineage(ctx, q, wsp, subj.Kelso.Fam)
 		disabled := errors.Is(err, errUserDisabled) // answered below, once the caller has proven who it is
 		if err != nil && !disabled {
@@ -380,7 +382,7 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		if err != nil {
 			return err
 		}
-		m, err = s.createFamily(ctx, q, familySpec{
+		m, err = s.createFamily(ctx, q, fresh, familySpec{
 			wsp: wsp, id: famID, principal: core.PrincipalID(leaf.PrincipalID), parent: l, root: l.root,
 			level: core.LevelStandard, scopes: scopes, cons: child, wsid: wsid, jkt: subj.Cnf.JKT,
 			clientID: deref(leaf.ClientID), aud: aud, notAfter: notAfter, refreshable: true, grant: "token-exchange",

@@ -43,7 +43,7 @@ type minted struct {
 }
 
 // createFamily inserts a family (and its first refresh token when refreshable) and returns what to sign.
-func (s *Service) createFamily(ctx context.Context, q *store.Queries, f familySpec) (minted, error) {
+func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refreshIDs, f familySpec) (minted, error) {
 	now := s.now()
 	depth := int32(0)
 	chain := []core.PrincipalID{core.PrincipalID(f.root)}
@@ -94,7 +94,7 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, f familySp
 	}
 	var refresh string
 	if f.refreshable {
-		if refresh, err = s.insertRefresh(ctx, q, f.wsp, f.id, nil, expires); err != nil {
+		if refresh, err = s.insertRefresh(ctx, q, r, f.wsp, f.id, nil, expires); err != nil {
 			return minted{}, err
 		}
 	}
@@ -147,8 +147,56 @@ func minPtr(a *time.Time, parent *lineage) *time.Time {
 	return a
 }
 
-func (s *Service) insertRefresh(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, fam string, from *string, expires time.Time) (string, error) {
-	id := ids.New(ids.PrefixRefreshToken)
+// refreshIDs are the ids of the refresh tokens a grant issues. Each has its locator before the grant commits.
+type refreshIDs struct {
+	located []string
+	next    int
+	expires time.Time // of the token that has no id yet
+}
+
+// errNoRefreshID ends a round of withRefreshIDs: the grant is allowed, and needs one more id.
+var errNoRefreshID = errors.New("tokens: a refresh token needs its locator first")
+
+func (r *refreshIDs) take(expires time.Time) (string, error) {
+	if r.next == len(r.located) {
+		r.expires = expires
+		return "", errNoRefreshID
+	}
+	r.next++
+	return r.located[r.next-1], nil
+}
+
+// withRefreshIDs runs a grant in a transaction. A locator is on the identity side, whose connections are never waited for
+// while a transaction holds one here, and a stranger must not be able to fill the table. So the grant runs until it needs
+// an id, which means that it checked everything, and is rolled back; the locator is written; and the grant runs again from
+// its start, since a revocation or another use of the credential may have come between. The locator comes before the
+// commit: after it, a failure would leave the old token spent and the new one unusable, and the client's retry would end
+// the family as a reuse. One whose grant then fails names a token that doesn't exist, and is swept when it expires.
+//
+// fn runs more than once: what it does outside the transaction must stand a repetition.
+func (s *Service) withRefreshIDs(ctx context.Context, wsp ids.WorkspaceID, fn func(q *store.Queries, r *refreshIDs) error) error {
+	r := &refreshIDs{}
+	for {
+		r.next = 0
+		err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error { return fn(q, r) })
+		if !errors.Is(err, errNoRefreshID) {
+			return err
+		}
+		id := ids.New(ids.PrefixRefreshToken)
+		if s.locators != nil {
+			if err := s.locators.AddLocator(ctx, store.LocatorRefreshToken, id, wsp, &r.expires); err != nil {
+				return kelso.Wrap(problem.Internal, err, "")
+			}
+		}
+		r.located = append(r.located, id)
+	}
+}
+
+func (s *Service) insertRefresh(ctx context.Context, q *store.Queries, r *refreshIDs, wsp ids.WorkspaceID, fam string, from *string, expires time.Time) (string, error) {
+	id, err := r.take(expires)
+	if err != nil {
+		return "", err
+	}
 	secret := NewSecret()
 	if _, err := q.InsertRefreshToken(ctx, store.InsertRefreshTokenParams{
 		WorkspaceID: string(wsp), ID: id, FamilyID: fam, SecretHash: HashSecret(secret), RotatedFrom: from,
@@ -185,9 +233,13 @@ func (s *Service) finish(ctx context.Context, m minted, issuedType string) (core
 // ---------------------------------------------------------------------------------------------------------------
 
 // Token implements core.AuthorizationServer: POST /oauth2/token.
-func (s *Service) Token(ctx context.Context, wsp core.WorkspaceID, req core.TokenRequest) (core.TokenResult, error) {
-	if ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
+func (s *Service) Token(ctx context.Context, home core.WorkspaceID, req core.TokenRequest) (core.TokenResult, error) {
+	if ids.Check(ids.PrefixWorkspace, string(home)) != nil {
 		return core.TokenResult{}, oauthInternal(errors.New("tokens: malformed workspace"))
+	}
+	wsp, err := s.grantWorkspace(ctx, home, req)
+	if err != nil {
+		return core.TokenResult{}, oauthInternal(err)
 	}
 	if req.ClientAssertion != "" || req.ClientAssertionType != "" {
 		if s.apps == nil {
@@ -226,6 +278,41 @@ func (s *Service) Token(ctx context.Context, wsp core.WorkspaceID, req core.Toke
 		return s.grantAuthorizationCode(ctx, wsp, req)
 	}
 	return core.TokenResult{}, oauthErr("unsupported_grant_type", "")
+}
+
+// grantWorkspace is the workspace a token request is for: its refresh token's or its subject token's. Codes are only
+// issued at home, where the web sessions that approve them are. A credential that is unknown or not valid leaves home,
+// where the grant refuses it like any other. The answer is a place to look and no authority: the grant verifies the
+// credential, the client and the proof inside that workspace alone.
+func (s *Service) grantWorkspace(ctx context.Context, home core.WorkspaceID, req core.TokenRequest) (core.WorkspaceID, error) {
+	switch req.GrantType {
+	case GrantRefreshToken:
+		id, _, err := ParseSecret(KindRefresh, req.RefreshToken)
+		if err != nil {
+			return home, nil //nolint:nilerr // the grant refuses it
+		}
+		return s.refreshWorkspace(ctx, home, id)
+	case GrantTokenExchange:
+		c, err := s.parseAccess(ctx, req.SubjectToken)
+		if errors.Is(err, errAccess) {
+			return home, nil
+		}
+		return ids.WorkspaceID(c.Kelso.Wsp), err
+	}
+	return home, nil
+}
+
+// refreshWorkspace is the workspace of the refresh token with id. One without a locator is unknown, or was issued before
+// refresh tokens had locators, when home was the only workspace.
+func (s *Service) refreshWorkspace(ctx context.Context, home core.WorkspaceID, id string) (core.WorkspaceID, error) {
+	if s.locators == nil {
+		return home, nil
+	}
+	wsp, err := s.locators.Locate(ctx, store.LocatorRefreshToken, id)
+	if errors.Is(err, store.ErrNoLocator) {
+		return home, nil
+	}
+	return wsp, err
 }
 
 // client looks up a registered client that may use grant; a registered app must have authenticated.
@@ -422,7 +509,7 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		retry  *graceEntry // reused within the grace window of a rotation this instance did
 		rotate *graceEntry // this rotation, for its retries
 	)
-	err = s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+	err = s.withRefreshIDs(ctx, wsp, func(q *store.Queries, fresh *refreshIDs) error {
 		rt, err := q.GetRefreshToken(ctx, string(wsp), id)
 		if err != nil {
 			if store.IsNotFound(err) {
@@ -498,7 +585,9 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		if err := s.spendOAuth(pr); err != nil {
 			return err
 		}
-		if leaf.DpopJkt != nil && s.cfg.RefreshGrace > 0 {
+		// Only in the round that can commit: an entry of the round before it would be left over, and settling that one
+		// after a failure would drop the entry of the refresh that won.
+		if leaf.DpopJkt != nil && s.cfg.RefreshGrace > 0 && len(fresh.located) > 0 {
 			rotate = s.grace.begin(wsp, id, now, s.cfg.RefreshGrace)
 		}
 		if scopes == nil {
@@ -525,7 +614,7 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		if err := q.SlideTokenFamily(ctx, expires, string(wsp), leaf.ID); err != nil {
 			return oauthInternal(err)
 		}
-		refresh, err := s.insertRefresh(ctx, q, wsp, leaf.ID, &id, expires)
+		refresh, err := s.insertRefresh(ctx, q, fresh, wsp, leaf.ID, &id, expires)
 		if err != nil {
 			return oauthInternal(err)
 		}

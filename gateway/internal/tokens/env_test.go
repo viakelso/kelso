@@ -30,6 +30,8 @@ type env struct {
 	t       *testing.T
 	ctx     context.Context
 	st      *store.Store
+	idn     *store.Identity
+	db      *testkit.DB
 	kw      *fakes.KeyWrapper
 	clock   *testkit.Clock
 	keys    *keys.Manager
@@ -59,7 +61,7 @@ func setupDeps(t *testing.T, dm func(*tokens.Deps), mod ...func(*tokens.Config))
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	e := &env{t: t, ctx: ctx, st: st, kw: fakes.NewKeyWrapper(), clock: testkit.NewClock(t0), audit: &fakes.AuditLog{}, stepUp: &fakes.Authenticator{},
+	e := &env{t: t, ctx: ctx, st: st, db: db, kw: fakes.NewKeyWrapper(), clock: testkit.NewClock(t0), audit: &fakes.AuditLog{}, stepUp: &fakes.Authenticator{},
 		keyOf: map[string]*tokenstest.Key{}}
 	e.keys = keys.New(st, e.kw, keys.WithClock(e.clock.Now))
 	res, err := st.Bootstrap(ctx, store.BootstrapParams{
@@ -73,7 +75,13 @@ func setupDeps(t *testing.T, dm func(*tokens.Deps), mod ...func(*tokens.Config))
 	for _, m := range mod {
 		m(&cfg)
 	}
-	deps := tokens.Deps{Store: st, Keys: e.keys, Clock: e.clock, Audit: e.audit, StepUp: e.stepUp}
+	// The real identity side, so that every grant of these tests writes its locators as in production: a build with -race
+	// panics on one written while the grant's transaction is open.
+	if e.idn, err = store.OpenIdentity(ctx, db.IdentityDSN, db.IdentitySchema, store.Options{MaxConns: 4}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.idn.Close)
+	deps := tokens.Deps{Store: st, Keys: e.keys, Clock: e.clock, Audit: e.audit, StepUp: e.stepUp, Locators: e.idn}
 	if dm != nil {
 		dm(&deps)
 	}

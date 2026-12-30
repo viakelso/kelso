@@ -2,14 +2,21 @@ package contentcfg_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/contentcfg"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/pipeline"
+	"viakelso.com/kelso/gateway/internal/policy"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/taint"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen"
 	"viakelso.com/kelso/screen/filter"
 )
@@ -43,13 +50,13 @@ func injections(sc screen.Screening) map[string]*screen.FieldScreening {
 // audit mode. A new active version is picked up at once.
 func TestTaintSettingsFromActivePolicy(t *testing.T) {
 	src := &source{}
-	f := &taint.Filter{Inner: filter.New(), Settings: contentcfg.NewTaintSettings(src), Workspace: wsp}
+	f := &taint.Filter{Inner: filter.New(), Settings: contentcfg.NewTaintSettings(src)}
 	conn := screen.Connection{ID: string(mailID), Label: "work-mail", Connector: "google"}
 	op := screen.Op{ID: "google.message.list", PrincipalKind: "agent"}
 	fm := screen.FieldMap{FreeText: []string{"items[*].body"}, Authors: map[string]string{"items[*].body": "items[*].from"}}
 	run := func(mode string) (string, map[string]*screen.FieldScreening, []screen.WithheldValue) {
 		src.set(t, strings.Replace(trustAndMode, "MODE", mode, 1))
-		out, sc := f.FilterResponse(context.Background(), conn, op, fm, []byte(taintOutput))
+		out, sc := f.FilterResponse(core.WithScreening(context.Background(), wsp), conn, op, fm, []byte(taintOutput))
 		return string(out.JSON), injections(sc), out.Withheld
 	}
 
@@ -99,5 +106,51 @@ func TestTaintSettingsDefaultsAndErrors(t *testing.T) {
 	}
 	if again, _ := s.Settings(t.Context(), wsp); again == nil {
 		t.Fatal("cached settings")
+	}
+}
+
+// perWorkspace serves each workspace its own policy.
+type perWorkspace map[core.WorkspaceID]*source
+
+func (p perWorkspace) ActivePolicy(ctx context.Context, wsp core.WorkspaceID) (*policy.Policy, error) {
+	s, ok := p[wsp]
+	if !ok {
+		return nil, errors.New("no such workspace")
+	}
+	return s.ActivePolicy(ctx, wsp)
+}
+
+// A watch event is screened without a principal in ctx: under its own workspace's trust, also when the gateway is
+// configured for another one that trusts the author. Without any workspace it is screened under the strictest mode.
+func TestEventsAreScreenedUnderTheirOwnWorkspace(t *testing.T) {
+	const other = core.WorkspaceID("wsp_bbbbbbbbbbbbbbbbbbbbbbbbbb")
+	trusting, strict := &source{}, &source{}
+	trusting.set(t, strings.Replace(trustAndMode, "MODE", "audit", 1))
+	strict.set(t, `
+version: 1
+connections: { work-mail: { shortcut: read-only } }
+`)
+	def := core.OpDef{Connection: mail, Op: core.OpRef{ID: "google.message.list", Version: 1, Kind: "read", Risk: 1,
+		Effects: []string{}, Wire: "multi"}, Title: "List messages"}
+	pl, err := pipeline.New(pipeline.Config{Catalog: &fakes.Catalog{Defs: []core.OpDef{def}}, Runtime: &fakes.OpRuntime{},
+		Policy: &fakes.PolicyEngine{}, Approvals: &fakes.ApprovalService{}, Audit: &fakes.AuditLog{},
+		Filter: taint.Hooks{Settings: contentcfg.NewTaintSettings(perWorkspace{wsp: trusting, other: strict})}.Filter(filter.New()),
+		Tx:     func(_ context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fm := manifest.ContentMap{FreeText: []string{"items[*].body"}, Authors: map[string]string{"items[*].body": "items[*].from"}}
+	trusted := func(w core.WorkspaceID) bool {
+		t.Helper()
+		out, err := pl.ScreenItems(t.Context(), core.Principal{Workspace: w}, core.SessionRef{}, def,
+			json.RawMessage(taintOutput), pipeline.ScreenOpts{Intake: true, FieldMap: &fm})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return injections(out.Screening)["items[0].body"] == nil
+	}
+	if !trusted(wsp) || trusted(other) || trusted("wsp_cccccccccccccccccccccccccc") {
+		t.Fatalf("the author trusted in one workspace: there %v, in the other %v, in an unknown one %v", trusted(wsp),
+			trusted(other), trusted("wsp_cccccccccccccccccccccccccc"))
 	}
 }

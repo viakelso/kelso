@@ -1067,7 +1067,7 @@ paths:
     get:
       tags: [tokens]
       operationId: listTokenFamilies
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: Token families the caller can see (its own and its delegations).
       x-kelso-stability: beta
@@ -1086,7 +1086,7 @@ paths:
     post:
       tags: [tokens]
       operationId: revokeTokenFamily
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: Revoke a token family and its subtree (narrowing; a session suffices).
       x-kelso-stability: beta
@@ -1100,7 +1100,7 @@ paths:
     get:
       tags: [tokens]
       operationId: listAgents
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: Agents registered under the caller's chain.
       x-kelso-stability: beta
@@ -1118,7 +1118,7 @@ paths:
     post:
       tags: [tokens]
       operationId: createAgent
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: Register an agent principal and its DPoP key under the calling device (05 Act chains).
       x-kelso-stability: beta
@@ -1199,7 +1199,7 @@ paths:
     delete:
       tags: [tokens]
       operationId: deleteAgent
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: Revoke an agent and every family it holds.
       x-kelso-stability: beta
@@ -1213,7 +1213,7 @@ paths:
     post:
       tags: [tokens]
       operationId: createSession
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: Create a work session (user or device principals only).
       x-kelso-stability: beta
@@ -1238,7 +1238,7 @@ paths:
     get:
       tags: [tokens]
       operationId: getSession
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: A work session's taint, confidentiality high-water mark and expiry.
       x-kelso-stability: beta
@@ -1255,7 +1255,7 @@ paths:
     post:
       tags: [tokens]
       operationId: closeSession
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: Close a work session.
       x-kelso-stability: beta
@@ -1272,7 +1272,7 @@ paths:
     get:
       tags: [catalog]
       operationId: getCatalog
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [catalog:read, ops:read]
       summary: Every op the caller can call on at least one visible connection, with a per-connection outcome preview.
       description: >-
@@ -1362,7 +1362,7 @@ paths:
     post:
       tags: [ops]
       operationId: callOp
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: Call an op ("github.issue.get" or "github.issue.get@1"). The body is the op input.
       description: |
@@ -1412,7 +1412,7 @@ paths:
     post:
       tags: [ops]
       operationId: callHTTP
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: Send a raw HTTP request to the connection's service (tier 3, design 09 and 31).
       description: |
@@ -1455,7 +1455,7 @@ paths:
     post:
       tags: [ops]
       operationId: callGraphQL
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: Send a raw GraphQL request to the connection's service (tier 3, design 09 and 31).
       description: |
@@ -1496,7 +1496,7 @@ paths:
     get:
       tags: [ops]
       operationId: listMCPTools
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: List the tools of the connection's vendor MCP server, with their pin state (tier 2r, design 31).
       description: |
@@ -1525,7 +1525,7 @@ paths:
     post:
       tags: [ops]
       operationId: callMCPTool
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: Call a tool of the connection's vendor MCP server (tier 2r, design 31).
       description: |
@@ -1564,7 +1564,7 @@ paths:
     post:
       tags: [ops]
       operationId: callOpAny
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: Call an op ("github.issue.get" or "github.issue.get@1") and let the gateway choose the account.
       description: |
@@ -1604,7 +1604,7 @@ paths:
     get:
       tags: [ops]
       operationId: getIdempotencyKey
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [ops:read, ops:write, events:watch, events:read]
       summary: What became of the caller's request with this Idempotency-Key; never runs or repeats it.
       description: |
@@ -1636,7 +1636,7 @@ paths:
     post:
       tags: [content]
       operationId: requestContentRelease
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [content:release]
       summary: Ask for a withheld value; creates an approval that a person decides alone.
       x-kelso-stability: beta
@@ -1667,7 +1667,7 @@ paths:
     get:
       tags: [approvals]
       operationId: listApprovals
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: Approvals the caller may see (requested by its chain, or decidable by it).
       description: |
@@ -1707,7 +1707,7 @@ paths:
     get:
       tags: [approvals]
       operationId: getApproval
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: One approval with its masked preview and display-escaped fields.
       x-kelso-stability: beta
@@ -1881,7 +1881,7 @@ paths:
     get:
       tags: [approvals]
       operationId: waitApproval
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [approvals:wait, ops:read, ops:write]
       summary: Long-poll until the approval is terminal (or timeout); returns the call result once executed.
       x-kelso-stability: beta
@@ -1925,7 +1925,7 @@ paths:
     post:
       tags: [approvals]
       operationId: cancelApproval
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: Cancel a pending approval (the requester's chain or a decider).
       description: |
@@ -3798,7 +3798,7 @@ paths:
     get:
       tags: [events]
       operationId: listWatchKinds
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:watch, admin:connections]
       summary: The watch kinds of a connection's manifest that the caller may watch.
       x-kelso-stability: beta
@@ -3816,7 +3816,7 @@ paths:
     get:
       tags: [events]
       operationId: listWatches
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:watch, events:read, admin:connections]
       summary: Watches owned by the caller's chain (a user in their web session sees every watch rooted at them; admins with admin:connections see every watch's metadata).
       x-kelso-stability: beta
@@ -3835,7 +3835,7 @@ paths:
     post:
       tags: [events]
       operationId: createWatch
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:watch]
       summary: Create a watch (scope events:watch). Policy must allow the kind's read op with ctx.watch; ask and deny refuse.
       description: |
@@ -3870,7 +3870,7 @@ paths:
     get:
       tags: [events]
       operationId: getWatch
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:watch, events:read, admin:connections]
       summary: One watch of the caller's chain.
       x-kelso-stability: beta
@@ -3887,7 +3887,7 @@ paths:
     patch:
       tags: [events]
       operationId: updateWatch
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:watch]
       summary: Change a watch's event types or subscription (re-evaluated by policy like a creation).
       x-kelso-stability: beta
@@ -3909,7 +3909,7 @@ paths:
     delete:
       tags: [events]
       operationId: deleteWatch
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:watch, admin:connections, events:read]
       summary: Delete a watch; its source goes when its last watch does (its owner with events:watch, a user in their web session for a watch rooted at them, or an admin).
       x-kelso-stability: beta
@@ -3923,7 +3923,7 @@ paths:
     post:
       tags: [events]
       operationId: pauseWatch
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:watch, admin:connections, events:read]
       summary: Pause a watch (its owner with events:watch, a user in their web session for a watch rooted at them, or an admin).
       x-kelso-stability: beta
@@ -3941,7 +3941,7 @@ paths:
     post:
       tags: [events]
       operationId: resumeWatch
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:watch]
       summary: Resume a paused watch (policy is evaluated again; only allow resumes).
       x-kelso-stability: beta
@@ -3965,7 +3965,7 @@ paths:
     get:
       tags: [events]
       operationId: listSubscriptions
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:read, admin:connections]
       summary: Subscriptions of the caller's chain (admins with admin:connections see every subscription's metadata).
       x-kelso-stability: beta
@@ -3983,7 +3983,7 @@ paths:
     post:
       tags: [events]
       operationId: createSubscription
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:read]
       summary: Create a subscription owned by the caller's chain (scope events:read).
       description: |
@@ -4014,7 +4014,7 @@ paths:
     get:
       tags: [events]
       operationId: getSubscription
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:read, admin:connections]
       summary: One subscription's metadata.
       x-kelso-stability: beta
@@ -4031,7 +4031,7 @@ paths:
     patch:
       tags: [events]
       operationId: updateSubscription
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:read]
       summary: Change a subscription's system types or TTL.
       x-kelso-stability: beta
@@ -4053,7 +4053,7 @@ paths:
     delete:
       tags: [events]
       operationId: deleteSubscription
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:read, admin:connections]
       summary: Delete a subscription and destroy its key, so its queued events are gone at once.
       x-kelso-stability: beta
@@ -4067,7 +4067,7 @@ paths:
     get:
       tags: [events]
       operationId: listSubscriptionEvents
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:read]
       summary: Pull events, oldest unacked first, or after a cursor; wait long-polls until one arrives.
       description: |
@@ -4094,7 +4094,7 @@ paths:
     post:
       tags: [events]
       operationId: ackSubscription
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:read]
       summary: Acknowledge every event up to a cursor (cumulative); acked events are deleted.
       x-kelso-stability: beta
@@ -4113,7 +4113,7 @@ paths:
     get:
       tags: [events]
       operationId: streamSubscription
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:read]
       summary: The subscription's events as server-sent events, with the subscription cursor as each event's id.
       description: |
@@ -4139,7 +4139,7 @@ paths:
     get:
       tags: [events]
       operationId: listDeadLetters
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [events:read]
       summary: Events moved out of the queue after 50 deliveries (metadata only).
       x-kelso-stability: beta
@@ -4479,7 +4479,7 @@ paths:
     get:
       tags: [files]
       operationId: fetchFile
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: The bytes of a file handle a download op returned (deliver handle).
       description: |
@@ -4525,7 +4525,7 @@ paths:
     post:
       tags: [files]
       operationId: createStage
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [ops:write]
       summary: Stage a file for an upload op (docs/design/25-files.md, Uploads).
       description: |

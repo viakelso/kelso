@@ -208,11 +208,19 @@ type Deps struct {
 	// Upstream, when set, is asked about the root user of every family refreshed (the backstop of ADR-0026 §6). Without
 	// it a refresh asks nobody.
 	Upstream core.UpstreamIdentity
+	// Locators finds the workspace of a refresh token. Without it every refresh token belongs to the caller's workspace.
+	Locators Locators
 	Log      *slog.Logger // optional
 }
 
 // DefaultDeviceRequests is the default of Config.DeviceRequests.
 const DefaultDeviceRequests = 200
+
+// Locators finds the workspace of a credential that names none (store.Identity).
+type Locators interface {
+	AddLocator(ctx context.Context, kind store.LocatorKind, publicID string, wsp ids.WorkspaceID, expires *time.Time) error
+	Locate(ctx context.Context, kind store.LocatorKind, publicID string) (ids.WorkspaceID, error)
+}
 
 // StepUpVerifier is the part of core.Authenticator the device decision needs.
 type StepUpVerifier interface {
@@ -231,6 +239,7 @@ type Service struct {
 	apps     core.AppRegistry
 	children core.ChildSessions
 	upstream core.UpstreamIdentity
+	locators Locators
 	clients  map[string]Client
 	issuer   string
 	log      *slog.Logger
@@ -322,7 +331,7 @@ func New(cfg Config, d Deps) (*Service, error) {
 	s := &Service{
 		log: log, boot: clock.Now(),
 		cfg: cfg, st: d.Store, keys: d.Keys, clock: clock, audit: d.Audit, stepUp: d.StepUp, clients: clients,
-		apps: d.Apps, children: d.Children, upstream: d.Upstream,
+		apps: d.Apps, children: d.Children, upstream: d.Upstream, locators: d.Locators,
 		issuer: iss, replay: newReplayCache(1 << 20), grace: newRefreshGrace(), vkeys: &verifierCache{entries: map[ids.WorkspaceID]*verifierEntry{}},
 	}
 	s.nonces = &nonceSource{cache: map[nonceKey]nonceTag{}, mac: func(ctx context.Context, wsp ids.WorkspaceID, label string, data []byte) ([]byte, error) {

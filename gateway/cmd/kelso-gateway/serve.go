@@ -576,7 +576,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	tok, err := tokens.New(tokens.Config{Issuer: cfg.Origin, Clients: clients, TopMaxTTL: f.adminSessionMax,
 		DeviceRequests: f.limits.deviceRequests},
 		tokens.Deps{Store: st, Keys: km, Clock: clock, Audit: alog, StepUp: stepUp,
-			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Log: log})
+			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Locators: g.idn, Log: log})
 	if err != nil {
 		return err
 	}
@@ -687,7 +687,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	results := pipeline.NewResults(clock, resultsTTL, 10000)
 	// The taint decorators, with the trust and modes of the active policy.
 	tg := taint.Hooks{Tracker: g.taint, Settings: contentcfg.NewTaintSettings(pstore),
-		Identities: taint.CatalogIdentities{Connections: conns, Registry: reg}, Workspace: cfg.Workspace,
+		Identities: taint.CatalogIdentities{Connections: conns, Registry: reg},
 		// 10 Source trust: collaborators' push access, the caller's own read of the connector's trust read op.
 		Permissions: &taint.PermissionCache{Inner: rt, TTL: f.trustPermissionTTL, Clock: clock, Log: log}}
 	// The withheld store and content release (kelso.content.release@1).
@@ -780,7 +780,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		proxies = append(proxies, pfx)
 	}
 	refusals := func(ctx context.Context, e core.AuditEntry) error {
-		return st.WithWorkspace(ctx, cfg.Workspace, func(q *store.Queries) error { return alog.Append(ctx, q, e) })
+		return st.WithWorkspace(ctx, e.Workspace, func(q *store.Queries) error { return alog.Append(ctx, q, e) })
 	}
 	cli, err := downloads.Open(f.cliDownloads)
 	if err != nil {
@@ -1078,6 +1078,10 @@ func (g *gateway) loop(ctx context.Context, f serveFlags) {
 				g.log.Error("signed-out device sweep", "err", err.Error())
 			} else if n > 0 {
 				g.log.Info("devices signed out", "reason", "no live sign-in", "count", n)
+			}
+			// A day is spare for clocks that differ: nothing finds a credential by its expired locator.
+			if _, err := g.idn.SweepLocators(ctx, time.Now().Add(-24*time.Hour)); err != nil {
+				g.log.Error("credential locator sweep", "err", err.Error())
 			}
 			g.runRewrapJobs(ctx)
 			g.reconcileMembers(ctx)

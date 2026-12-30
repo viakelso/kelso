@@ -155,7 +155,7 @@ type Server struct {
 	sdk      http.Handler
 	scopes   string // the scopes this surface serves, as a challenge's scope attribute
 
-	refusals    *limiter[netip.Addr]
+	refusals    *limiter[refusalKey]
 	refusalAll  *limiter[struct{}]
 	requests    *limiter[core.PrincipalID]
 	waits       *gauge[core.PrincipalID]
@@ -225,7 +225,7 @@ func New(cfg Config) (*Server, error) {
 		scopes = append(scopes, core.ScopeContentRelease)
 	}
 	s := &Server{cfg: cfg, origin: origin, metadata: origin + "/.well-known/oauth-protected-resource" + Path,
-		scopes: strings.Join(scopes, " "), refusals: newLimiter[netip.Addr](cfg.RefusalLimit),
+		scopes: strings.Join(scopes, " "), refusals: newLimiter[refusalKey](cfg.RefusalLimit),
 		refusalAll: newLimiter[struct{}](refusalCeiling), requests: newLimiter[core.PrincipalID](cfg.RequestLimit),
 		waits: newGauge[core.PrincipalID](cfg.MaxWaits), listens: newGauge[core.PrincipalID](cfg.MaxListens),
 		changed: make(chan struct{})}
@@ -619,7 +619,7 @@ func (s *Server) writeChallenge(w http.ResponseWriter, r *http.Request, err erro
 	case problem.InvalidDPoP:
 		if pr.Detail != nil && *pr.Detail == "use_dpop_nonce" {
 			if s.cfg.Nonces != nil {
-				if nonce, nerr := s.cfg.Nonces.DPoPNonce(r.Context(), s.cfg.Workspace); nerr == nil && nonce != "" {
+				if nonce, nerr := s.cfg.Nonces.DPoPNonce(r.Context(), core.NonceWorkspace(err, s.cfg.Workspace)); nerr == nil && nonce != "" {
 					h.Set("DPoP-Nonce", nonce)
 				}
 			}
@@ -642,13 +642,26 @@ func (s *Server) writeChallenge(w http.ResponseWriter, r *http.Request, err erro
 // EventRequestRefused is the audit event of a request refused at the boundary (the REST API's event name).
 const EventRequestRefused = "request.refused"
 
-// auditRefusal appends the audit entry of a refusal at the boundary, at most RefusalLimit per client address.
+// refusalKey is whose budget a refusal's audit entry takes from: the client address of a request without a caller, and
+// the caller (the user and the app, whichever agent asked) of an authenticated one, whose refusals then don't hide those
+// of others behind the same address.
+type refusalKey struct {
+	addr netip.Addr
+	root core.PrincipalID
+	app  string
+}
+
+// auditRefusal appends the audit entry of a refusal at the boundary, at most RefusalLimit per refusalKey.
 func (s *Server) auditRefusal(r *http.Request, addr netip.Addr, p *core.Principal, err error) {
 	if s.cfg.Refusals == nil {
 		return
 	}
 	now := s.cfg.Clock.Now()
-	if ok, _ := s.refusals.allow(core.AddrGroup(addr), now); !ok {
+	k := refusalKey{addr: core.AddrGroup(addr)}
+	if p != nil {
+		k = refusalKey{root: p.Root(), app: p.App}
+	}
+	if ok, _ := s.refusals.allow(k, now); !ok {
 		return
 	}
 	if ok, _ := s.refusalAll.allow(struct{}{}, now); !ok {

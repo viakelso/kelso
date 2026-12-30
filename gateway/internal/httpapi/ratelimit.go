@@ -40,34 +40,44 @@ type bucket struct {
 	at     time.Time
 }
 
-type limiter struct {
+// buckets are the token buckets of one RateLimit, one per key.
+type buckets[K comparable] struct {
 	mu   sync.Mutex
 	l    RateLimit
-	keys map[netip.Addr]*bucket
+	keys map[K]*bucket
 }
 
-func newLimiter(l RateLimit) *limiter {
+func newBuckets[K comparable](l RateLimit) *buckets[K] {
 	if l.Burst <= 0 {
 		l.Burst = 1
 	}
 	if l.Every <= 0 {
 		l.Every = time.Second
 	}
-	return &limiter{l: l, keys: map[netip.Addr]*bucket{}}
+	return &buckets[K]{l: l, keys: map[K]*bucket{}}
 }
+
+// limiter limits per client address, or per network where one client holds a whole one (core.AddrGroup).
+type limiter struct{ buckets *buckets[netip.Addr] }
+
+func newLimiter(l RateLimit) *limiter { return &limiter{newBuckets[netip.Addr](l)} }
 
 // allow takes a token for addr; it reports false and how long to wait when there is none.
 func (l *limiter) allow(addr netip.Addr, now time.Time) (bool, time.Duration) {
-	addr = core.AddrGroup(addr)
+	return l.buckets.allow(core.AddrGroup(addr), now)
+}
+
+// allow takes a token for k; it reports false and how long to wait when there is none.
+func (l *buckets[K]) allow(k K, now time.Time) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	b, ok := l.keys[addr]
+	b, ok := l.keys[k]
 	if !ok {
 		if len(l.keys) >= maxKeys {
 			l.evict(now)
 		}
 		b = &bucket{tokens: float64(l.l.Burst), at: now}
-		l.keys[addr] = b
+		l.keys[k] = b
 	}
 	if el := now.Sub(b.at); el > 0 {
 		b.tokens = min(float64(l.l.Burst), b.tokens+float64(el)/float64(l.l.Every))
@@ -81,7 +91,7 @@ func (l *limiter) allow(addr netip.Addr, now time.Time) (bool, time.Duration) {
 }
 
 // evict drops full buckets (they are as good as new) and, if still full, half of the rest.
-func (l *limiter) evict(now time.Time) {
+func (l *buckets[K]) evict(now time.Time) {
 	for k, b := range l.keys {
 		if b.tokens+float64(now.Sub(b.at))/float64(l.l.Every) >= float64(l.l.Burst) {
 			delete(l.keys, k)

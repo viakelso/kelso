@@ -409,6 +409,10 @@ func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (cor
 		}
 		pr, err := s.verifyProof(ctx, proofInput{wsp: wsp, proof: req.DPoP, method: req.Method, url: req.URL, accessToken: req.Token})
 		if err != nil {
+			if errors.Is(err, errUseNonce) {
+				return core.Principal{}, &kelso.Error{Code: problem.InvalidDPoP, Detail: "use_dpop_nonce",
+					Err: &core.NonceWanted{Workspace: wsp}}
+			}
 			return core.Principal{}, dpopKelsoErr(err)
 		}
 		if pr.jkt != c.Cnf.JKT {
@@ -484,8 +488,6 @@ func asKelso(err error) error {
 
 func dpopKelsoErr(err error) error {
 	switch {
-	case errors.Is(err, errUseNonce):
-		return kelso.New(problem.InvalidDPoP, "use_dpop_nonce")
 	case errors.Is(err, errReplay):
 		return kelso.New(problem.InvalidDPoP, "replayed")
 	case errors.Is(err, errProof):
