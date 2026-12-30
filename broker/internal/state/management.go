@@ -140,6 +140,13 @@ func (s *State) SetLock(con string, opts LockOptions) (brokerlocal.Lock, bool, e
 		}
 		lock = brokerlocal.Lock{Max: max, Full: opts.Full}
 		m.Locks[con] = lock
+		if err := s.changeLimit(tx, rec, func(l *store.AccountLimit) error {
+			c, _, err := limited(l.Ceiling, max)
+			l.Ceiling, l.Lock = c, &lock
+			return err
+		}); err != nil {
+			return err
+		}
 		if ok, _ := brokerlocal.WithinLock(lock, rec.Ceiling); !ok {
 			next := rec
 			next.Ceiling = max
@@ -157,9 +164,13 @@ func (s *State) SetLock(con string, opts LockOptions) (brokerlocal.Lock, bool, e
 // ClearLock removes connection con's lock as the local operator. Clearing a connection that isn't locked changes
 // nothing. It reports whether the locks changed.
 func (s *State) ClearLock(con string) (bool, error) {
-	return s.changeManagement(func(_ *store.Tx, m *brokerlocal.Management) error {
+	return s.changeManagement(func(tx *store.Tx, m *brokerlocal.Management) error {
 		delete(m.Locks, con)
-		return nil
+		rec, ok, err := tx.Record(con)
+		if err != nil || !ok {
+			return err
+		}
+		return s.changeLimit(tx, rec, func(l *store.AccountLimit) error { l.Lock = nil; return nil })
 	})
 }
 

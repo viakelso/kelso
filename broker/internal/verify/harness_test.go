@@ -23,6 +23,7 @@ import (
 	"viakelso.com/kelso/broker/internal/receipts"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/store/storetest"
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/testkit"
@@ -133,6 +134,7 @@ func (testScanner) Scan(secrets [][]byte, h http.Header, body []byte) (http.Head
 }
 
 type harness struct {
+	limits   *store.Limits // nil: an ordinary store
 	t        testing.TB
 	ctx      context.Context
 	clock    *testkit.Clock
@@ -267,8 +269,10 @@ func newHarnessWith(t testing.TB, edit func(*store.Options)) *harness {
 	h := &harness{t: t, ctx: ctx, clock: clock, st: st, brokerID: idSigner.Kid, idPub: idPub, sealing: sk,
 		sealPub: sk.PublicKey().Bytes(), prober: &prober{m: map[string]string{}}, secret: canary.GitHubPAT("verify")}
 	h.prober.m[h.secret] = account
+	h.limits = storetest.Limits(t, st, so.KeyWrapper)
 	h.state, err = state.New(ctx, state.Config{Store: st, Manifests: testManifests(t), Workspace: workspace,
-		BrokerID: h.brokerID, Sealing: sk, Prober: h.prober, Signer: idSigner, Now: clock.Now})
+		BrokerID: h.brokerID, Sealing: sk, Prober: h.prober, Signer: idSigner, Now: clock.Now,
+		Limits: h.limits})
 	if err != nil {
 		t.Fatal(err)
 	}

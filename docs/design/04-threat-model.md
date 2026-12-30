@@ -256,7 +256,8 @@ workspaces for customers who have no kelso account.
 
 The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin apps stop`.
 
-One part of this exists at the broker: a pool's store takes the order to
+Two parts of this exist at the broker. An account keeps its limit when its connection is destroyed, so reconnecting it
+in the same workspace widens nothing. And a pool's store takes the order to
 [destroy a credential](37-managed-workspaces.md#destroying-a-credential), which a compromised gateway could give for
 every credential there, and nothing brings them back. A grant is no protection against it, because the gateway signs the
 grants; it only keeps an order from another workspace or broker out. A broker that people run themselves refuses the

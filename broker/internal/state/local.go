@@ -193,6 +193,11 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 		if err := tx.PutRecord(next); err != nil {
 			return refuse(brokerlocal.CodeInvalidObject, "record")
 		}
+		if e.Ceiling != nil || e.FileHosts != nil {
+			if err := s.hostChangedCeiling(tx, next, e.Ceiling == nil); err != nil {
+				return err
+			}
+		}
 		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindConnection,
 			ID: id, PrevDigest: recordDigest(prev), NewDigest: recordDigest(next), Outcome: brokerlocal.OutcomeAppliedLocally})
 	})

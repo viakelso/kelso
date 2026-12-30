@@ -56,3 +56,8 @@ func (s *Store) Rows(bucket string) (n int) {
 
 // Size returns the log size the chain rotates by.
 func (c *Chain) Size() int64 { return c.size.Load() }
+
+// PutRawLimit stores bytes in place of an account's limit (tests only).
+func PutRawLimit(tx *Tx, k AccountKeys, raw []byte) error {
+	return tx.tx.Bucket(bucketLimits).Put(k.Workspace[0], raw)
+}

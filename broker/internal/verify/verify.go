@@ -311,13 +311,17 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 	if !e.c.State.Store().Available() || !e.c.Receipts.Healthy() {
 		return ck, refusedCode(5, grant.RefusalStoreUnavailable)
 	}
-	rec, ok, err := e.c.State.Record(g.Con)
-	if err != nil {
-		return ck, refusedCode(5, grant.RefusalStoreUnavailable)
-	}
 	// A pool carries out a destruction also for a connection or slot it doesn't know, after a restore or a deletion on its
 	// host: the number must be retired all the same, and the gateway would wait for the confirmation for ever.
 	destroying := g.Act.K == grant.ActionCredential && g.Act.Op == ceiling.OpDestroy && e.c.State.Store().Managed()
+	record := e.c.State.Record
+	if destroying {
+		record = e.c.State.StoredRecord // it doesn't wait for the account's limits to be readable either
+	}
+	rec, ok, err := record(g.Con)
+	if err != nil {
+		return ck, refusedCode(5, grant.RefusalStoreUnavailable)
+	}
 	if !ok {
 		if !destroying {
 			return ck, refusedCode(5, grant.RefusalConnectionUnknown)

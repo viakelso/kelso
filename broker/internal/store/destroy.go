@@ -388,6 +388,9 @@ func (s *Store) replaceLostKey(ctx context.Context) error {
 	return s.ReplaceKey(ctx, order)
 }
 
+// DestructionPending reports whether a credential went whose key isn't destroyed yet.
+func (t *Tx) DestructionPending() bool { return t.number(keyRetired) > t.number(keyDestroyed) }
+
 // DestroyRetired replaces the store key if a credential went since the last time: one that was replaced or deleted, or
 // whose order didn't end.
 func (s *Store) DestroyRetired(ctx context.Context) error {

@@ -515,7 +515,7 @@ func grantCode(err error) string {
 		// A sign-in's result names no endpoint (its results are the setup's): an unreachable server is a failed
 		// probe there.
 		return grant.RefusalAccountProbeFailed
-	case brokerlocal.CodeAppSecretLocalOnly:
+	case brokerlocal.CodeAppSecretLocalOnly, brokerlocal.CodeCeilingLocked:
 		return grant.RefusalLocalOnly
 	case grant.RefusalConnectionUnknown, grant.RefusalStoreUnavailable, grant.RefusalChangeRequired,
 		grant.RefusalRequestMismatch, grant.RefusalCredentialMoved, grant.RefusalGenerationRetired:

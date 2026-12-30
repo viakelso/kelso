@@ -7,6 +7,7 @@ import (
 
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/store/storetest"
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/keywrap"
@@ -40,7 +41,7 @@ func TestPoolDestroysWhatALocalChangeTakesAway(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = st.Close() })
-			e := newEnv(t, func(c *state.Config) { c.Store = st })
+			e := newEnv(t, func(c *state.Config) { c.Store, c.Limits = st, storetest.Limits(t, st, kr) })
 			e.prober.set(fakes.GitHubToken, "583231")
 			c := wide()
 			rec, err := e.st.LocalAddConnection(ctx, state.LocalConnection{Connector: "github", Major: 1, Ceiling: &c})

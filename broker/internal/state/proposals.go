@@ -450,6 +450,11 @@ func (s *State) narrow(p *brokerv1.ChangeProposal) error {
 		if err := tx.PutRecord(next); err != nil {
 			return refuse(brokerlocal.CodeInvalidObject, "record")
 		}
+		if same, _ := brokerlocal.CeilingNarrowing(next.Ceiling, prev.Ceiling); !same { // else disabling needs no key
+			if err := s.ceilingNarrowed(tx, next); err != nil {
+				return err
+			}
+		}
 		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceTunnel, ChangeID: p.GetChangeId(),
 			Kind: brokerlocal.KindConnection, ID: next.ID, PrevDigest: recordDigest(prev),
 			NewDigest: recordDigest(next), Outcome: brokerlocal.OutcomeApplied})

@@ -1,10 +1,10 @@
 # 37. Managed workspaces
 
 > **State:** proposed; not built ([ADR-0061](../adr/0061-managed-workspaces.md)). Everything below is a requirement for
-> building it, except where a sentence says what holds today. The broker can already number sign-ins and [destroy a
-> credential](#destroying-a-credential) in a pool's store, but nothing opens such a store yet. It needs the runtime part
-> of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which isn't built
-> either.
+> building it, except where a sentence says what holds today. The broker can already number sign-ins, [destroy a
+> credential](#destroying-a-credential) and [keep an account's limit](#the-account-keeps-its-limit) in a pool's store,
+> but nothing opens such a store yet. It needs the runtime part of several workspaces per gateway, slice W2a of
+> [29](29-workspaces-and-teams.md#what-is-built), which isn't built either.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
 > [OpenAPI document](../../api/openapi/kelso.v1.yaml), tag `managed`, and the assertion has a
@@ -683,18 +683,28 @@ So the limit belongs to the account, not to the credential:
 
 1. For every account that was ever active, the pool keeps an **account limit**: ceiling and locks. It is written in the
    transaction that activates a credential or changes the connection's ceiling. Destroying a credential doesn't touch
-   it, so nothing has to be copied or merged then.
+   it, so nothing has to be copied or merged then. A connection whose credential is destroyed no longer holds the
+   account: another may sign in to it, once the old credential's keys are gone, and from then on only that one's
+   ceiling changes the limit.
 2. **What an account may do** is always the intersection of the product's cap, the connection's ceiling, the account
    limit and a limit set on the pool host. The broker applies it at every execution, so a new host limit also binds
    connections that already work. A new connection to the account starts under it, and nobody has to confirm anything.
+   Where the limits have no person in common, the connection does nothing, because a ceiling can't say "nobody".
 3. A limit widens only as the connection's own would have: on the pool host, or through the tunnel once
-   [ADR-0043](../adr/0043-remote-widening-up-to-the-cap.md) is built and only for what the tunnel had narrowed.
+   [ADR-0043](../adr/0043-remote-widening-up-to-the-cap.md) is built and only for what the tunnel had narrowed. A lock
+   goes with the account too: the next connection gets it, no other connection to the account widens past it, and
+   while everything is locked, a sign-in through the gateway is refused (`ceiling_locked`, which the gateway sees as
+   `local_only`).
 4. A limit set **on the pool host** holds for the account in every workspace of the pool, and outlives the workspace. A
    limit set through the gateway is removed with its workspace and doesn't apply in others.
 5. An account is stored as a keyed hash of connector, instance and the service's own account id, with the workspace
    included except for host limits. The key belongs to the pool and is separate from every store key, so destroying
    credentials or a workspace doesn't lose host limits. After a rotation the pool looks up with the old key too, because
-   a hash can't be computed again without the account.
+   a hash can't be computed again without the account. The key can change only when the pool starts.
+6. **Limits that can't be read allow nothing.** That includes a lost key and a limits file that is missing or older than
+   a store's limits, which would otherwise look like accounts without a limit. Destroying and disabling still work.
+   The host limits and the names of the keys are in one file of the pool, so it belongs in the backup of the stores.
+   A store restored from a backup has the limits of that time: what was narrowed since is wide again.
 
 What this doesn't protect: a compromised gateway can connect an account limited in one workspace again in another, up to
 the product's cap, if it gets the person's browser through the provider's flow, which may be silent. An account index
@@ -704,6 +714,10 @@ is connected there.
 **For products:** put choices a person may change later into policy, which the product can loosen again within its
 ceiling. Narrow the broker's ceiling only for limits meant to last. A clipped connection says so (`limited: true`)
 without giving a reason.
+
+**Built at the broker:** points 1 to 6 in a pool's store, without a command for host limits or for a new key. The
+broker doesn't report yet that it clipped a connection: its records show the connection's own ceiling, so a host limit
+is seen only as a refusal.
 
 ## Broker pool
 
