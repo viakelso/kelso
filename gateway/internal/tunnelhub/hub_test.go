@@ -55,6 +55,8 @@ type world struct {
 	group string
 	gid   []byte
 	km    *keys.Manager
+
+	bodies *reqbody.Guard
 }
 
 // testOAuthCallback is the gateway's OAuth callback every Welcome names: the public origin, with its port.
@@ -91,37 +93,51 @@ func newWorldBodies(t *testing.T, limits reqbody.Limits, opts ...func(*tunnelhub
 	}
 	gid := sha256.Sum256([]byte("gateway identity"))
 	w := &world{t: t, ctx: ctx, db: db, st: st, wsp: res.WorkspaceID, owner: core.PrincipalID(res.OwnerID), gid: gid[:], km: km, idn: idn}
-	cfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: idn, Data: km, Grant: km, GID: w.gid,
+	w.bodies = bodies
+	w.start(opts...)
+	w.addGroup()
+	return w
+}
+
+// start serves a new hub on the world's database, as a gateway that starts does. Called again, it is an update of the
+// gateway: the old server is gone.
+func (w *world) start(opts ...func(*tunnelhub.Config)) {
+	w.t.Helper()
+	if w.srv != nil {
+		w.srv.CloseClientConnections()
+		w.srv.Close()
+	}
+	cfg := tunnelhub.Config{Tx: w.st.WithWorkspace, Locators: w.idn, Data: w.km, Grant: w.km, GID: w.gid,
 		OAuthCallback: testOAuthCallback}
 	for _, o := range opts {
 		o(&cfg)
 	}
-	w.hub, err = tunnelhub.New(cfg)
-	if err != nil {
-		t.Fatal(err)
+	var err error
+	if w.hub, err = tunnelhub.New(cfg); err != nil {
+		w.t.Fatal(err)
 	}
-	w.addGroup()
-
-	ca, err := w.hub.CA(ctx, w.wsp)
-	if err != nil {
-		t.Fatal(err)
+	if err := w.hub.Prepare(w.ctx, w.wsp); err != nil {
+		w.t.Fatal(err)
 	}
 	set := routes.New()
 	w.hub.Mount(set)
 	mux, err := set.Handler()
 	if err != nil {
-		t.Fatal(err)
+		w.t.Fatal(err)
 	}
-	w.srv = httptest.NewUnstartedServer(bodies.Handler(mux))
+	w.srv = httptest.NewUnstartedServer(w.bodies.Handler(mux))
 	w.srv.EnableHTTP2 = true
 	pool := x509.NewCertPool()
-	pool.AddCert(ca)
-	w.srv.TLS = &tls.Config{ClientAuth: tls.RequestClientCert, ClientCAs: pool, VerifyConnection: w.hub.VerifyClient,
-		MinVersion: tls.VersionTLS13}
+	pool.AddCert(w.ca())
+	// httptest adds its certificate to a copy of the config, which VerifyClients would miss.
+	own := httptest.NewTLSServer(nil)
+	own.Close()
+	w.srv.TLS = &tls.Config{ClientCAs: pool, MinVersion: tls.VersionTLS13, NextProtos: []string{"h2"},
+		Certificates: own.TLS.Certificates}
+	w.hub.VerifyClients(w.srv.TLS)
 	w.srv.StartTLS()
-	t.Cleanup(w.srv.Close)
-	t.Cleanup(w.srv.CloseClientConnections) // runs first: open tunnel streams don't hold Close
-	return w
+	w.t.Cleanup(w.srv.Close)
+	w.t.Cleanup(w.srv.CloseClientConnections) // runs first: open tunnel streams don't hold Close
 }
 
 // addGroup gives the workspace its default broker group.

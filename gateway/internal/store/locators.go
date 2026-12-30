@@ -68,6 +68,15 @@ func (i *Identity) Locate(ctx context.Context, kind LocatorKind, publicID string
 	return wsp, nil
 }
 
+// Located returns the public ids of every credential of a kind that has a locator, in any workspace.
+func (i *Identity) Located(ctx context.Context, kind LocatorKind) (out []string, err error) {
+	err = i.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		out, err = q.ListCredentialLocatorIDs(ctx, string(kind))
+		return err
+	})
+	return out, err
+}
+
 // DropLocator removes the locator of a credential that was spent or revoked. A missing one is not an error.
 func (i *Identity) DropLocator(ctx context.Context, kind LocatorKind, publicID string) error {
 	return i.WithIdentity(ctx, func(q *identitydb.Queries) error {

@@ -474,13 +474,19 @@ certificate**, then requires the broker row to exist in that workspace:
   workspace is the one the CA is registered for; what a name, a header or a message says is never used for it.
 - **A CA is registered once**, as a locator with its key id, and is used only while its workspace's own record
   (`broker_cas`) holds the same CA. A new or a removed CA counts from the next handshake or request, without a restart.
-- **A refusal doesn't say why**: an unknown CA, a removed one and a wrong signature get the same alert. A stranger's
-  certificate is bounded in size and costs at most one lookup.
-- **Removing a CA ends its open sessions within a minute**, when each session's admission is next read
-  ([06](06-broker-protocol-and-grants.md)), unless whatever removes it also disconnects them. Nothing in the product
-  removes a CA yet.
-- A client without a certificate can only join. Sessions, lookups and renewals use the pair of workspace and broker: a
-  broker id is the hash of a key, which may be registered in several workspaces.
+- **A refusal doesn't say why**: an unknown CA, a removed one and a wrong signature get the same alert. Whoever holds a
+  CA's key id, or a copy of a broker's certificate, can still find out whether that CA is in use
+  ([04](04-threat-model.md)).
+- **Lookups are bounded.** A stranger's certificate costs at most one lookup, and few run at once. A broker whose CA the
+  gateway knows doesn't wait among strangers, also not after a restart, when the gateway first reads the CAs it has
+  ([16](16-operations.md#broker-handshakes)).
+- **Removing a CA ends its open sessions** when each session's admission is next read, a minute later at most, unless
+  whatever removes it also disconnects them. While the store can't be read, a session goes on for at most 5 minutes
+  after its last confirmed check ([06](06-broker-protocol-and-grants.md)). A renewal that is under way is refused: it
+  never gets a certificate of the workspace's next CA. Nothing in the product removes a CA yet.
+- The join token alone counts for joining. Everything else in the tunnel needs a broker's certificate; one shown while
+  joining is verified in the handshake and gives nothing more. Sessions, lookups and renewals use the pair of workspace
+  and broker: a   broker id is the hash of a key, which may be registered in several workspaces.
 
 **Every route says where its workspace comes from**, so that a handler that still uses the configured workspace is never
 open to a caller of another one:

@@ -91,6 +91,7 @@ type Querier interface {
 	ListAuditOutbox(ctx context.Context, after int64, pageSize int32) ([]ListAuditOutboxRow, error)
 	// The entries not yet delivered, oldest first, as `kelso-gateway admin audit-outbox` shows them.
 	ListAuditOutboxStatus(ctx context.Context, pageSize int32) ([]ListAuditOutboxStatusRow, error)
+	ListCredentialLocatorIDs(ctx context.Context, kind string) ([]string, error)
 	// The account's active passkeys that reach the workspace: not one whose passkey.registered for it is still in the
 	// audit outbox (PasskeyRegistrationPending).
 	ListReachingPasskeys(ctx context.Context, accountID string, workspaceID string) ([]AccountPasskey, error)

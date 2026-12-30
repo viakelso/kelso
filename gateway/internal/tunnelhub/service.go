@@ -39,8 +39,7 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 )
 
-// Mount adds the Tunnel service's procedures to r. The server's TLS config must request client certificates and refuse a
-// handshake VerifyClient refuses.
+// Mount adds the Tunnel service's procedures to r. The server's TLS config must be one VerifyClients was called on.
 func (h *Hub) Mount(r *routes.Set) {
 	path, handler := brokerv1connect.NewTunnelHandler(&service{h: h}, connect.WithReadMaxBytes(ChunkSize*2))
 	mount(r, brokerv1.File_kelso_broker_v1_tunnel_proto.Services().ByName("Tunnel"), peerCert(handler))
@@ -66,13 +65,19 @@ func mount(r *routes.Set, svc protoreflect.ServiceDescriptor, h http.Handler) {
 type (
 	peerKey       struct{}
 	controllerKey struct{}
+
+	// shown is the client certificate chain a request's connection presented, and the client's address.
+	shown struct {
+		chain []*x509.Certificate
+		from  netip.Addr
+	}
 )
 
 // peerCert puts the presented client certificate chain and the response's controller in the request context.
 func peerCert(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
-			r = r.WithContext(context.WithValue(r.Context(), peerKey{}, r.TLS.PeerCertificates))
+			r = r.WithContext(context.WithValue(r.Context(), peerKey{}, shown{r.TLS.PeerCertificates, core.ClientAddr(r, nil)}))
 		}
 		r = r.WithContext(context.WithValue(r.Context(), controllerKey{}, http.NewResponseController(w)))
 		next.ServeHTTP(w, r)
@@ -86,21 +91,33 @@ const (
 	maxChainBytes = 8 << 10
 )
 
-// handshakeWait bounds how long a handshake waits for the store.
-const handshakeWait = 5 * time.Second
-
 var errPeer = connect.NewError(connect.CodeUnauthenticated, errors.New("client certificate not valid"))
 
-// VerifyClient is the server's tls.Config.VerifyConnection, which runs in a resumed session too. It refuses a client
-// certificate that isn't a broker's of a workspace here; a client without one may go on, to join or to use the API.
-func (h *Hub) VerifyClient(cs tls.ConnectionState) error {
-	if len(cs.PeerCertificates) == 0 {
-		return nil
+// VerifyClients makes a server with this TLS config ask for a client certificate and refuse, in the handshake, one that
+// isn't a broker's of a workspace here. A client without one may go on, to join or to use the API. The config must be
+// complete: the handshakes use a copy of it.
+func (h *Hub) VerifyClients(c *tls.Config) {
+	c.ClientAuth = tls.RequestClientCert
+	base := c.Clone()
+	// A config per handshake, since VerifyConnection isn't told the client's address.
+	c.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		var from netip.Addr
+		if a, err := netip.ParseAddrPort(hello.Conn.RemoteAddr().String()); err == nil {
+			from = a.Addr()
+		}
+		cc := base.Clone()
+		// Not VerifyPeerCertificate, which a resumed session skips.
+		cc.VerifyConnection = func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return nil
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), lookupTime)
+			defer cancel()
+			_, err := h.admit(ctx, shown{cs.PeerCertificates, from})
+			return err
+		}
+		return cc, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), handshakeWait)
-	defer cancel()
-	_, err := h.admit(ctx, cs.PeerCertificates)
-	return err
 }
 
 // peer is a broker authenticated by its client certificate.
@@ -114,21 +131,22 @@ type peer struct {
 // peerBroker returns the broker of the request's client certificate. It verifies it again: a connection can outlive the
 // certificate and the CA that verified it.
 func (h *Hub) peerBroker(ctx context.Context) (peer, error) {
-	chain, _ := ctx.Value(peerKey{}).([]*x509.Certificate)
-	if len(chain) == 0 {
+	s, _ := ctx.Value(peerKey{}).(shown)
+	if len(s.chain) == 0 {
 		return peer{}, connect.NewError(connect.CodeUnauthenticated, errors.New("client certificate required"))
 	}
-	return h.admit(ctx, chain)
+	return h.admit(ctx, s)
 }
 
 // admit verifies a client's certificate against one CA alone, the registered one it says signed it, so a CA can't vouch
 // for a broker of another workspace. The workspace is that CA's registration, never what a name, a header or a message
 // says. An unknown CA, a removed one and a wrong signature are the same refusal.
 //
-// Anyone can send a certificate, so what can be checked without the store comes first, and a CA that isn't registered
-// costs one lookup.
-func (h *Hub) admit(ctx context.Context, chain []*x509.Certificate) (peer, error) {
-	size := 0
+// Anyone can send a certificate, also a copy of a broker's: in the handshake the client hasn't proved yet that it has the
+// key. So what can be checked without the store comes first, a CA that isn't registered costs one lookup, and the lookups
+// are bounded (lookups).
+func (h *Hub) admit(ctx context.Context, s shown) (peer, error) {
+	chain, size := s.chain, 0
 	for _, c := range chain {
 		size += len(c.Raw)
 	}
@@ -141,7 +159,7 @@ func (h *Hub) admit(ctx context.Context, chain []*x509.Certificate) (peer, error
 	if !ok || ids.Check(ids.PrefixBroker, string(brk)) != nil || grant.BrokerID(pub) != string(brk) {
 		return peer{}, errPeer
 	}
-	wsp, ca, err := h.trust.signerOf(ctx, leaf)
+	ca, err := h.trust.signerOf(ctx, leaf, s.from)
 	if errors.Is(err, errNoCA) {
 		return peer{}, errPeer
 	}
@@ -149,12 +167,12 @@ func (h *Hub) admit(ctx context.Context, chain []*x509.Certificate) (peer, error
 		return peer{}, connect.NewError(connect.CodeUnavailable, errors.New("broker CA unavailable"))
 	}
 	roots := x509.NewCertPool()
-	roots.AddCert(ca)
+	roots.AddCert(ca.cert)
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: h.cfg.Clock.Now(),
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		return peer{}, errPeer
 	}
-	return peer{wsp: wsp, brk: brk, cert: leaf, ca: ca}, nil
+	return peer{wsp: ca.wsp, brk: brk, cert: leaf, ca: ca.cert}, nil
 }
 
 type service struct{ h *Hub }
@@ -182,9 +200,10 @@ var errStore = connect.NewError(connect.CodeUnavailable, errors.New("store unava
 // stillAdmitted reads the session's admission again and reports whether it may go on: the CA that verified the broker
 // is still its workspace's, and the broker is active and in the group the session was opened for.
 func (h *Hub) stillAdmitted(ctx context.Context, ss *session) (store.Broker, error) {
-	wsp, ca, err := h.trust.registeredCA(ctx, ss.ca.SubjectKeyId)
+	id := caID(ss.ca.SubjectKeyId)
+	ca, err := h.trust.known.get(ctx, id, id)
 	switch {
-	case errors.Is(err, errNoCA) || (err == nil && (wsp != ss.wsp || !ca.Equal(ss.ca))):
+	case errors.Is(err, errNoCA) || (err == nil && (ca.wsp != ss.wsp || !ca.cert.Equal(ss.ca))):
 		return store.Broker{}, errPeer
 	case err != nil:
 		return store.Broker{}, errStore
@@ -199,6 +218,55 @@ func (h *Hub) stillAdmitted(ctx context.Context, ss *session) (store.Broker, err
 		return row, connect.NewError(connect.CodeUnavailable, errors.New("the broker moved to another group"))
 	}
 	return row, nil
+}
+
+// watchAdmission reads a session's admission again and again, and returns why the session must end; nil when it ended
+// otherwise. confirmed is when it was last read. A store that can't be read says nothing about the broker, so a short
+// outage doesn't end every tunnel at once; one that lasts RecheckLimit does, or a removed broker could go on for as long
+// as the store is unreachable.
+func (h *Hub) watchAdmission(ctx context.Context, ss *session, notAfter, confirmed time.Time) error {
+	expiry := h.expiry(notAfter)
+	defer func() { expiry.Stop() }()
+	for {
+		limit := confirmed.Add(h.cfg.RecheckLimit)
+		recheck := time.NewTimer(min(h.cfg.Recheck, time.Until(limit)))
+		expired := false
+		select {
+		case <-recheck.C:
+		case <-expiry.C:
+			expired = true
+		case <-ss.done:
+		case <-ctx.Done():
+		}
+		recheck.Stop()
+		if ss.ended() || ctx.Err() != nil {
+			return nil
+		}
+		now := time.Now()
+		cctx, cancel := context.WithDeadline(ctx, earlier(now.Add(lookupTime), limit))
+		row, err := h.stillAdmitted(cctx, ss)
+		cancel()
+		switch {
+		case err == nil:
+			confirmed = now
+		case !errors.Is(err, errStore) || expired || !time.Now().Before(limit):
+			return err
+		}
+		if expired {
+			// The broker renews its certificate during a long session, which goes on until the renewed one expires.
+			if row.CertNotAfter == nil || !row.CertNotAfter.After(h.cfg.Clock.Now()) {
+				return connect.NewError(connect.CodeUnauthenticated, errors.New("client certificate expired"))
+			}
+			expiry = h.expiry(*row.CertNotAfter)
+		}
+	}
+}
+
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }
 
 // expiry fires when a session's certificate expires.
@@ -289,6 +357,7 @@ func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
 	}()
 	// A revocation or a move since the check above found no session to end (Disconnect): look again now that there is
 	// one. A change after this ends it.
+	confirmed := time.Now()
 	if _, err := h.stillAdmitted(ctx, ss); err != nil {
 		return err
 	}
@@ -311,36 +380,39 @@ func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
 		}()
 		recvErr <- s.receive(ctx, ss, stream)
 	}()
-	expiry := h.expiry(p.cert.NotAfter)
-	defer func() { expiry.Stop() }()
-	recheck := time.NewTicker(h.cfg.Recheck)
-	defer recheck.Stop()
+	// Beside the send loop, which a slow broker or a slow store must not keep from its frames, nor the check from its time.
+	// The session ends here for everybody who uses it, also while a frame to the broker still waits to be written.
+	notAdmitted := make(chan error, 1)
+	go func() {
+		if err := h.watchAdmission(ctx, ss, p.cert.NotAfter, confirmed); err != nil {
+			notAdmitted <- err
+			h.remove(ss)
+			ss.close()
+		}
+	}()
+	err = s.sendAll(ctx, ss, stream, recvErr)
+	select {
+	case why := <-notAdmitted: // whatever its end led to first
+		return why
+	default:
+		return err
+	}
+}
+
+// sendAll writes the session's frames until the session ends or its stream fails.
+func (s *service) sendAll(ctx context.Context, ss *session, stream *tunnelStream, recvErr <-chan error) error {
 	for {
+		if ss.ended() { // before a frame that waits as well
+			return connect.NewError(connect.CodeUnavailable, errors.New("session replaced or closed"))
+		}
 		select {
 		case f := <-ss.send:
-			if err := h.send(ctx, stream, f); err != nil {
+			if err := s.h.send(ctx, stream, f); err != nil {
 				return err
 			}
-		case <-recheck.C:
-			// A store that can't be read says nothing about the broker: the next check decides, so a short outage doesn't
-			// end every tunnel at once.
-			if _, err := h.stillAdmitted(ctx, ss); err != nil && !errors.Is(err, errStore) {
-				return err
-			}
-		case <-expiry.C:
-			// The broker renews its certificate during a long session, which goes on until the renewed one expires.
-			row, err := h.stillAdmitted(ctx, ss)
-			if err != nil {
-				return err
-			}
-			if row.CertNotAfter == nil || !row.CertNotAfter.After(h.cfg.Clock.Now()) {
-				return connect.NewError(connect.CodeUnauthenticated, errors.New("client certificate expired"))
-			}
-			expiry = h.expiry(*row.CertNotAfter)
 		case err := <-recvErr:
 			return err
 		case <-ss.done:
-			return connect.NewError(connect.CodeUnavailable, errors.New("session replaced or closed"))
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -504,15 +576,19 @@ func (s *service) RenewCertificate(ctx context.Context, req *connect.Request[bro
 	if err != nil || row.Status != "active" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("broker not active"))
 	}
-	der, err := h.issue(ctx, wsp, brk, row.IdentityPub, req.Msg.GetCsr())
+	der, err := h.issue(ctx, wsp, p.ca, brk, row.IdentityPub, req.Msg.GetCsr())
+	if errors.Is(err, errNoCA) {
+		return nil, errPeer
+	}
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("csr"))
 	}
 	return connect.NewResponse(&brokerv1.RenewCertificateResult{Certificate: der}), nil
 }
 
-func (h *Hub) issue(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, identityPub []byte, csr []byte) ([]byte, error) {
-	c, err := h.trust.loadCA(ctx, wsp)
+// issue signs a broker's certificate with the workspace's CA, which must still be the one the caller checked.
+func (h *Hub) issue(ctx context.Context, wsp core.WorkspaceID, by *x509.Certificate, brk core.BrokerID, identityPub []byte, csr []byte) ([]byte, error) {
+	c, err := h.trust.sameCA(ctx, wsp, by)
 	if err != nil {
 		return nil, err
 	}
@@ -589,7 +665,7 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 	if err != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("registration failed"))
 	}
-	bundle, bundleHash, err := h.TrustBundle(ctx, wsp)
+	bundle, bundleHash, ca, err := h.trust.bundle(ctx, wsp)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("trust bundle unavailable"))
 	}
@@ -667,7 +743,10 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 	if row.Status != "active" {
 		return connect.NewResponse(res), nil
 	}
-	der, err := h.issue(ctx, wsp, brk, row.IdentityPub, m.GetCsr())
+	der, err := h.issue(ctx, wsp, ca, brk, row.IdentityPub, m.GetCsr())
+	if errors.Is(err, errNoCA) {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("the broker CA changed"))
+	}
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("csr"))
 	}
@@ -771,9 +850,38 @@ func (h *Hub) NewJoinToken(ctx context.Context, wsp core.WorkspaceID, group stri
 	if err != nil {
 		return IssuedJoinToken{}, err
 	}
-	// No expiry: a broker that waits for its approval polls with its token past the token's own.
-	if err := h.cfg.Locators.AddLocator(ctx, store.LocatorJoinToken, id, wsp, nil); err != nil {
+	if err := h.locateJoinToken(ctx, id, wsp); err != nil {
 		return IssuedJoinToken{}, kelso.Wrap(problem.Internal, err, "")
 	}
 	return out, nil
+}
+
+// locateJoinToken records the workspace of a join token. The locator has no expiry: a broker that waits for its approval
+// polls with its token past the token's own.
+func (h *Hub) locateJoinToken(ctx context.Context, id string, wsp core.WorkspaceID) error {
+	return h.cfg.Locators.AddLocator(ctx, store.LocatorJoinToken, id, wsp, nil)
+}
+
+// locateJoinTokens adds the locators of wsp's join tokens from before tokens had them. Without one, a broker that waited
+// for its approval while the gateway was updated would be refused for good: its record is bound to its token, so a new
+// token doesn't help it.
+func (h *Hub) locateJoinTokens(ctx context.Context, wsp core.WorkspaceID) error {
+	var toks []string
+	if err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		var err error
+		toks, err = q.JoinTokensInUse(ctx, string(wsp), h.cfg.Clock.Now())
+		return err
+	}); err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	for _, id := range toks {
+		_, err := h.cfg.Locators.Locate(ctx, store.LocatorJoinToken, id)
+		if errors.Is(err, store.ErrNoLocator) {
+			err = h.locateJoinToken(ctx, id, wsp)
+		}
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+	}
+	return nil
 }

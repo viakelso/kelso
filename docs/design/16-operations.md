@@ -392,6 +392,23 @@ admin, the MCP endpoint, the tunnel). They hold for every request a listener tak
 - A staged file streams to its broker with limits of its own ([25](25-files.md)), and a broker's session is one
   stream that stays open: these limits end for it once the broker's certificate is verified and the broker is active.
 
+### Broker handshakes
+
+A client certificate is checked in the TLS handshake, before anybody is authenticated, and that takes a read of the
+database ([29](29-workspaces-and-teams.md)). These limits are fixed; together they stay below the smallest default
+connection pool (4), which all workspaces share.
+
+| Limit | Value |
+|---|---|
+| reads at once for brokers of a known CA, and for the sessions' own checks | 2; the others wait, each CA once however many of its brokers ask |
+| reads at once for a certificate of an unknown CA | 1 |
+| such reads that wait | 64; the client networks (an IPv4 address, an IPv6 /64) take turns, and when it is full the network with the most makes room |
+| how long a handshake waits | 5 s, then it is refused and the broker tries again |
+
+- A CA is known once it was read. The gateway reads all of them when it starts, and makes most new ones itself. So
+  many brokers behind one address, or all of them after a restart, share a few reads, and strangers don't delay them.
+- A flood from many networks can keep out only a broker whose CA another process made since the start.
+
 ## Refresh retries
 
 The refresh grace ([05](05-identity-and-tokens.md); `tokens.Config.RefreshGrace`, 30 s) lets a client that lost a

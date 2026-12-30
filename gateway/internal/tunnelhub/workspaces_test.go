@@ -29,6 +29,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/passkey"
 	"viakelso.com/kelso/pkg/passkey/passkeytest"
+	"viakelso.com/kelso/pkg/tunnelwire"
 )
 
 // fastRecheck makes a session's admission checks frequent enough to wait for.
@@ -239,17 +240,30 @@ func TestCertificateOfAnotherWorkspace(t *testing.T) {
 	o.session(&again)
 }
 
-// lookups counts what a handshake asks of the store, and can fail it.
+// lookups counts what a handshake asks of the store, and can fail it or hold it up.
 type lookups struct {
 	tunnelhub.Locators
 	n    atomic.Int64
 	fail atomic.Bool
+	hold atomic.Pointer[func(id string) bool] // the lookups that wait until their time is up
+	held atomic.Int64                         // how many do now
+	most atomic.Int64                         // and did at once
 }
+
+func (l *lookups) use(c *tunnelhub.Config) { l.Locators, c.Locators = c.Locators, l }
 
 func (l *lookups) Locate(ctx context.Context, kind store.LocatorKind, id string) (ids.WorkspaceID, error) {
 	l.n.Add(1)
 	if l.fail.Load() {
 		return "", errors.New("store unavailable")
+	}
+	if hold := l.hold.Load(); hold != nil && (*hold)(id) {
+		if n := l.held.Add(1); n > l.most.Load() {
+			l.most.Store(n)
+		}
+		defer l.held.Add(-1)
+		<-ctx.Done()
+		return "", ctx.Err()
 	}
 	return l.Locators.Locate(ctx, kind, id)
 }
@@ -259,8 +273,7 @@ func (l *lookups) Locate(ctx context.Context, kind store.LocatorKind, id string)
 func TestHandshakeRefusals(t *testing.T) {
 	var l lookups
 	var txs atomic.Int64
-	w := newWorld(t, func(c *tunnelhub.Config) {
-		l.Locators, c.Locators = c.Locators, &l
+	w := newWorld(t, l.use, func(c *tunnelhub.Config) {
 		tx := c.Tx
 		c.Tx = func(ctx context.Context, wsp core.WorkspaceID, fn func(*store.Queries) error) error {
 			txs.Add(1)
@@ -411,7 +424,7 @@ func TestRemovedCAEndsItsSessions(t *testing.T) {
 // A store that can't be read ends no session: the next check that can be made decides.
 func TestStoreFailureKeepsSessions(t *testing.T) {
 	var l lookups
-	w := newWorld(t, fastRecheck, func(c *tunnelhub.Config) { l.Locators, c.Locators = c.Locators, &l })
+	w := newWorld(t, fastRecheck, l.use)
 	b := newBroker(t)
 	w.join(b)
 	s := w.session(b)
@@ -425,6 +438,191 @@ func TestStoreFailureKeepsSessions(t *testing.T) {
 	l.fail.Store(false)
 	if err := ends(t, s, 10*time.Second); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("ended with %v", err)
+	}
+}
+
+// A store that can't be read doesn't hold up what a session does, and ends the session once its admission couldn't be
+// confirmed for RecheckLimit, even when the store never answers.
+func TestUnconfirmedSessionEnds(t *testing.T) {
+	var l lookups
+	w := newWorld(t, fastRecheck, l.use, func(c *tunnelhub.Config) { c.RecheckLimit = 3 * time.Second })
+	b := newBroker(t)
+	w.join(b)
+	s := w.session(b)
+	hold := func(string) bool { return true }
+	l.hold.Store(&hold)
+	eventually(t, 10*time.Second, func() bool { return l.held.Load() > 0 })
+	from := time.Now()
+	ctx, cancel := context.WithTimeout(w.ctx, 20*time.Second)
+	defer cancel()
+	go func() {
+		_, _ = w.hub.Execute(ctx, core.ExecRequest{Workspace: w.wsp, Broker: b.id, Exec: &brokerv1.ExecRequest{ExecId: "now"}})
+	}()
+	if f, err := s.Receive(); err != nil || f.GetExec().GetExecId() != "now" || time.Since(from) > 2*time.Second {
+		t.Fatalf("an execution while the check waits: %v %v after %v", f, err, time.Since(from))
+	}
+	if err := ends(t, s, 10*time.Second); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("ended with %v", err)
+	}
+	w.gone()
+}
+
+// A broker that doesn't read its frames can't keep its session past its admission: the session ends while a frame still
+// waits to be written.
+func TestRemovedCAEndsASessionThatDoesntRead(t *testing.T) {
+	w := newWorld(t, fastRecheck, func(c *tunnelhub.Config) { c.SendTimeout = 10 * time.Minute })
+	b := newBroker(t)
+	w.join(b)
+	s := w.hello(b)
+	if _, err := s.Receive(); err != nil { // the Welcome; nothing after it
+		t.Fatal(err)
+	}
+	eventually(t, 10*time.Second, func() bool { return len(w.hub.Connected(w.wsp)) == 1 })
+	body := make([]byte, tunnelwire.DefaultMaxRequest)
+	_, _ = rand.Read(body) // frames are compressed: random bytes fill the window
+	done := make(chan *brokerv1.ExecResult, 1)
+	go func() {
+		r, _ := w.hub.Execute(w.ctx, core.ExecRequest{Workspace: w.wsp, Broker: b.id,
+			Exec: &brokerv1.ExecRequest{ExecId: "big", Action: &brokerv1.ExecRequest_Http{Http: &brokerv1.HttpRequest{
+				Method: "POST", Url: "https://api.github.com/x", BodySize: tunnelwire.DefaultMaxRequest}}}, Body: body})
+		done <- r.Result
+	}()
+	time.Sleep(500 * time.Millisecond) // the window is full
+	w.removeCA()
+	w.gone()
+	if r := <-done; r.GetStatus() != brokerv1.ExecResult_UNKNOWN_OUTCOME {
+		t.Fatalf("the execution: %v", r)
+	}
+}
+
+// Strangers with made-up certificates, more than may wait, take one lookup at a time, and nobody else's place: brokers of
+// known CAs behind the same address connect meanwhile, also right after a restart.
+func TestStrangersDontShutOutBrokers(t *testing.T) {
+	var l lookups
+	w := newWorld(t)
+	o := w.second()
+	a, b := newBroker(t), newBroker(t)
+	w.join(a)
+	o.join(b)
+	real := map[string]bool{hex.EncodeToString(w.ca().SubjectKeyId): true, hex.EncodeToString(o.ca().SubjectKeyId): true}
+	hold := func(id string) bool { return !real[id] }
+	l.hold.Store(&hold)
+	w.start(l.use)
+	o.hub, o.srv = w.hub, w.srv
+
+	const strangers, wait = 100, 65 // 64 in line and the one that runs
+	refused := make(chan error, strangers)
+	for i := range strangers {
+		cert := forge(t, a, []byte(strings.Repeat("s", 19)+string(rune(i))), nil)
+		go func() {
+			_, err := w.dial(cert, nil)
+			refused <- err
+		}()
+	}
+	eventually(t, 10*time.Second, func() bool { return len(refused) >= strangers-wait && l.held.Load() == 1 })
+	from := time.Now()
+	w.session(a)
+	o.session(b)
+	if d := time.Since(from); d > 3*time.Second {
+		t.Fatalf("the brokers waited %v", d)
+	}
+	if n := l.most.Load(); n != 1 {
+		t.Fatalf("%d lookups of strangers at once", n)
+	}
+	for range strangers {
+		if err := <-refused; err == nil || !strings.HasSuffix(err.Error(), "remote error: tls: bad certificate") {
+			t.Fatalf("a stranger: %v", err)
+		}
+	}
+}
+
+// A broker that waits for its approval while the gateway is updated from a version without locators joins afterwards,
+// although its token has expired since: a bound token lives until the approval.
+func TestUpdateInTheMiddleOfAJoin(t *testing.T) {
+	w := newWorld(t)
+	token := func() tunnelhub.IssuedJoinToken {
+		t.Helper()
+		jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return jt
+	}
+	waiting, unused, expired := token(), token(), token()
+	b := newBroker(t)
+	register := func(b *fakeBroker, token string) (brokerv1.RegisterResult_Status, error) {
+		r, err := w.client(nil).Register(w.ctx, connect.NewRequest(b.registerRequest(t, token)))
+		if err != nil {
+			return 0, err
+		}
+		return r.Msg.GetStatus(), nil
+	}
+	if _, err := register(b, waiting.Token); err != nil {
+		t.Fatal(err)
+	}
+	w.sql(`UPDATE broker_join_tokens SET expires_at = now() - interval '3 days' WHERE id IN ($1, $2)`, waiting.ID, expired.ID)
+	w.sql(`DELETE FROM ` + w.locators() + ` WHERE kind = 'join_token'`)
+	w.start()
+	if st, err := register(b, waiting.Token); err != nil || st != brokerv1.RegisterResult_STATUS_PENDING {
+		t.Fatalf("after the update: %v %v", st, err)
+	}
+	w.q(func(q *store.Queries) error {
+		return q.BrokerApprove(w.ctx, "usr_test", time.Now(), string(w.wsp), string(b.id))
+	})
+	w.start() // a second start finds the locators there
+	if st, err := register(b, waiting.Token); err != nil || st != brokerv1.RegisterResult_STATUS_ACTIVE {
+		t.Fatalf("approved: %v %v", st, err)
+	}
+	if _, err := register(newBroker(t), unused.Token); err != nil {
+		t.Fatalf("a token nobody used yet: %v", err)
+	}
+	if _, err := register(newBroker(t), expired.Token); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("an expired token: %v", err)
+	}
+}
+
+// A renewal whose CA is removed after the certificate was checked is refused. It must not sign with the workspace's next
+// CA, nor make one: the removal would then not lock the broker out.
+func TestRenewalWhileItsCAIsRemoved(t *testing.T) {
+	var left atomic.Int64
+	var remove func()
+	w := newWorld(t, func(c *tunnelhub.Config) {
+		tx := c.Tx
+		c.Tx = func(ctx context.Context, wsp core.WorkspaceID, fn func(*store.Queries) error) error {
+			if left.Add(-1) == 0 {
+				remove()
+			}
+			return tx(ctx, wsp, fn)
+		}
+	})
+	for name, f := range map[string]func(){"gone": w.removeCA, "replaced": func() {
+		w.removeCA()
+		h, err := tunnelhub.New(tunnelhub.Config{Tx: w.st.WithWorkspace, Locators: w.idn, Data: w.km, Grant: w.km, GID: w.gid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.CA(w.ctx, w.wsp); err != nil {
+			t.Fatal(err)
+		}
+	}} {
+		remove = f
+		b := newBroker(t)
+		w.join(b)
+		c := w.client(b.tlsCert())
+		renew := func() error {
+			_, err := c.RenewCertificate(w.ctx, connect.NewRequest(&brokerv1.RenewCertificateRequest{Csr: b.csr(t)}))
+			return err
+		}
+		if err := renew(); err != nil { // the connection is open: no handshake from here on
+			t.Fatal(err)
+		}
+		left.Store(3) // the CA, the broker, then the CA to sign with
+		if err := renew(); connect.CodeOf(err) != connect.CodeUnauthenticated {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if n := team.New(t, w.db).Count(`SELECT count(*) FROM broker_cas`); name == "gone" && n != 0 {
+			t.Fatal("the renewal made a CA")
+		}
 	}
 }
 

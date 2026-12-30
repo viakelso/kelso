@@ -828,6 +828,34 @@ func (q *Queries) JoinTokenInsert(ctx context.Context, arg JoinTokenInsertParams
 	return err
 }
 
+const joinTokensInUse = `-- name: JoinTokensInUse :many
+SELECT id FROM broker_join_tokens WHERE workspace_id = $1 AND used_at IS NULL
+  AND (used_by_broker_id IS NOT NULL OR expires_at > $2::timestamptz)
+ORDER BY id
+`
+
+// The tokens a broker can still join with: unused ones until they expire, and one that is bound to a broker waiting for
+// its approval for as long as that takes.
+func (q *Queries) JoinTokensInUse(ctx context.Context, workspaceID string, now time.Time) ([]string, error) {
+	rows, err := q.db.Query(ctx, joinTokensInUse, workspaceID, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const keysetInsert = `-- name: KeysetInsert :exec
 INSERT INTO broker_keysets (workspace_id, seq, document, doc_hash, created_at)
 VALUES ($1, $2, $3, $4, $5)

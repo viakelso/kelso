@@ -1226,25 +1226,27 @@ func (g *gateway) tlsConfig(ctx context.Context, f serveFlags) (*tls.Config, err
 	if err := g.loadCert(f); err != nil {
 		return nil, err
 	}
+	if err := g.hub.Prepare(ctx, g.cfg.Workspace); err != nil {
+		return nil, err
+	}
 	ca, err := g.hub.CA(ctx, g.cfg.Workspace)
 	if err != nil {
 		return nil, err
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(ca)
-	return &tls.Config{
+	tc := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"h2", "http/1.1"},
-		ClientAuth: tls.RequestClientCert,
 		ClientCAs:  pool,
-		// Not VerifyPeerCertificate, which a resumed session skips.
-		VerifyConnection: g.hub.VerifyClient,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 			g.certMu.RLock()
 			defer g.certMu.RUnlock()
 			return g.cert, nil
 		},
-	}, nil
+	}
+	g.hub.VerifyClients(tc)
+	return tc, nil
 }
 
 // intakeRef breaks the cycle between the tunnel hub (which hands broker batches to the intake) and the intake (which

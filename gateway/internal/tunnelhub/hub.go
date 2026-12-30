@@ -46,6 +46,10 @@ const DefaultSendTimeout = 30 * time.Second
 // DefaultRecheck is the default of Config.Recheck.
 const DefaultRecheck = time.Minute
 
+// DefaultRecheckLimit is the default of Config.RecheckLimit: long enough that a restart or a failover of the database
+// ends no session.
+const DefaultRecheckLimit = 5 * time.Minute
+
 // InflightLimitDetail is the detail of the rate_limited error a call gets when its broker already has as many calls
 // and streams in flight as its hello allows: the broker's own limit, not the service's (the health view tells them
 // apart by it).
@@ -66,6 +70,7 @@ type Tx func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries
 type Locators interface {
 	AddLocator(ctx context.Context, kind store.LocatorKind, publicID string, wsp ids.WorkspaceID, expires *time.Time) error
 	Locate(ctx context.Context, kind store.LocatorKind, publicID string) (ids.WorkspaceID, error)
+	Located(ctx context.Context, kind store.LocatorKind) ([]string, error)
 }
 
 // StateSink is told what a broker reports about its local state: every StateReport (object digests and change
@@ -102,8 +107,12 @@ type Config struct {
 	// loses its session. 0: DefaultSendTimeout.
 	SendTimeout time.Duration
 	// Recheck is how often a session's admission is read again: its CA is still its workspace's, its broker active and
-	// in its group. It bounds how long a session outlives a change another process made. 0: DefaultRecheck.
+	// in its group. While the store answers, it bounds how long a session outlives a change another process made. 0:
+	// DefaultRecheck.
 	Recheck time.Duration
+	// RecheckLimit ends a session whose admission couldn't be confirmed for that long, whatever the store does. 0:
+	// DefaultRecheckLimit.
+	RecheckLimit time.Duration
 	// OAuthCallback is the gateway's OAuth callback URL (its public origin + "/oauth/callback"), told to every
 	// broker in Welcome: the redirect URI its authorization requests name. Empty: Welcome names none.
 	OAuthCallback string
@@ -248,6 +257,9 @@ func New(cfg Config) (*Hub, error) {
 	if cfg.Recheck <= 0 {
 		cfg.Recheck = DefaultRecheck
 	}
+	if cfg.RecheckLimit <= 0 {
+		cfg.RecheckLimit = DefaultRecheckLimit
+	}
 	if cfg.MaxResponse == 0 {
 		cfg.MaxResponse = tunnelwire.DefaultMaxResponse
 	}
@@ -267,7 +279,7 @@ func New(cfg Config) (*Hub, error) {
 		return nil, fmt.Errorf("tunnelhub: MaxHeaders: %w", err)
 	}
 	h := &Hub{cfg: cfg, sessions: map[sessionKey]*session{}}
-	h.trust = &trust{tx: cfg.Tx, locators: cfg.Locators, data: cfg.Data, grant: cfg.Grant, gid: cfg.GID, now: cfg.Clock.Now}
+	h.trust = newTrust(cfg)
 	return h, nil
 }
 
@@ -276,7 +288,8 @@ func (h *Hub) MaxResponse() uint64 { return h.cfg.MaxResponse }
 
 // TrustBundle returns a workspace's trust bundle and its hash (what a join token commits to).
 func (h *Hub) TrustBundle(ctx context.Context, wsp core.WorkspaceID) ([]byte, []byte, error) {
-	return h.trust.bundle(ctx, wsp)
+	b, hash, _, err := h.trust.bundle(ctx, wsp)
+	return b, hash, err
 }
 
 // CA returns a workspace's broker CA certificate, creating and registering the CA on first use.
@@ -286,6 +299,21 @@ func (h *Hub) CA(ctx context.Context, wsp core.WorkspaceID) (*x509.Certificate, 
 		return nil, err
 	}
 	return c.cert, nil
+}
+
+// Prepare makes the hub ready for the brokers of an installation: wsp's CA exists and is registered, the join tokens in
+// use there are found, and every CA registered so far is known. Call it before serving.
+func (h *Hub) Prepare(ctx context.Context, wsp core.WorkspaceID) error {
+	if _, err := h.CA(ctx, wsp); err != nil {
+		return err
+	}
+	if err := h.locateJoinTokens(ctx, wsp); err != nil {
+		return err
+	}
+	if err := h.trust.learn(ctx); err != nil {
+		h.cfg.Log.WarnContext(ctx, "tunnel: not every broker CA could be read; the others are read when a broker needs them", "err", err)
+	}
+	return nil
 }
 
 // Keyset returns a workspace's current signed keyset document.

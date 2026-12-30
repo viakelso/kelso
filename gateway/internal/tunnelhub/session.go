@@ -74,6 +74,16 @@ func newSession(h *Hub, p peer, group string, hello *brokerv1.Hello) *session {
 
 func (s *session) key() sessionKey { return sessionKey{s.wsp, s.brk} }
 
+// ended reports whether the session was closed.
+func (s *session) ended() bool {
+	select {
+	case <-s.done:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *session) close() { s.once.Do(func() { close(s.done) }) }
 
 func (s *session) inflight() int {
