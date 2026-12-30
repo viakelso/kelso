@@ -552,3 +552,139 @@ func TestResourceExchange(t *testing.T) {
 	}
 	e.noLeaks()
 }
+
+// refreshAt renews a CLI's or an agent's refresh token and returns its answer.
+func (e *env) refreshAt(k *tokenstest.Key, rt string) (core.TokenResult, error) {
+	r, err := e.svc.Token(e.ctx, e.wsp, e.tokenReq(k, core.TokenRequest{GrantType: tokens.GrantRefreshToken, ClientID: "kelso-cli", RefreshToken: rt}))
+	if err == nil {
+		e.keep(r)
+		e.keyOf[r.AccessToken] = k
+	}
+	return r, err
+}
+
+// A person who uses only `kelso mcp` renews only its token, and stays signed in past the 30 days of the login: listed, not
+// swept, and signed out like any other device.
+func TestExchangedTokenKeepsTheLogin(t *testing.T) {
+	e := setup(t)
+	dev, dk, dp := e.device("ops:read")
+	r, err := e.resourceExchange(dev.AccessToken, dk, dev.AccessToken, issuer+"/mcp", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 8 {
+		e.clock.Advance(5 * 24 * time.Hour)
+		if r, err = e.refreshAt(dk, r.RefreshToken); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := e.verify(r.AccessToken, dk, "/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.refreshAt(dk, dev.RefreshToken); oauthCode(err) != "invalid_grant" {
+		t.Fatalf("the login's own refresh token after 40 days: %v", err)
+	}
+	// What was asked with the login's own token, such as an approval that is still open, ended with its 30 days.
+	d := core.Descriptor{Connection: core.ConnectionRef{ID: "con_x", Label: "work"}, Op: &core.OpRef{ID: "github.issue.get", Version: 1, Kind: "read"}}
+	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, dp.Family, d); code(err) != problem.Unauthenticated {
+		t.Fatalf("a request of the login on day 40: %v", err)
+	}
+	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, p.Family, d); err != nil {
+		t.Fatalf("a request of the exchanged token on day 40: %v", err)
+	}
+	if n, err := e.svc.SweepSignedOut(e.ctx, e.wsp); err != nil || n != 0 {
+		t.Fatalf("swept %d, %v", n, err)
+	}
+	list, err := e.svc.ListSignedIn(e.ctx, e.web(e.owner))
+	if err != nil || len(list) != 1 {
+		t.Fatalf("listed %+v, %v", list, err)
+	}
+	// Revoking the login, though it is past its 30 days, ends what lives on.
+	if err := e.svc.RevokeFamily(e.ctx, e.wsp, dp.Family, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.verify(r.AccessToken, dk, "/mcp"); err == nil {
+		t.Fatal("the exchanged token works below a revoked login")
+	}
+	if _, err := e.refreshAt(dk, r.RefreshToken); oauthCode(err) != "invalid_grant" {
+		t.Fatalf("a renewal below a revoked login: %v", err)
+	}
+}
+
+// Without a renewal of its own, an exchanged family runs out like any other.
+func TestIdleExchangedTokenEnds(t *testing.T) {
+	e := setup(t)
+	dev, dk, _ := e.device("ops:read")
+	r, err := e.resourceExchange(dev.AccessToken, dk, dev.AccessToken, issuer+"/mcp", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Advance(31 * 24 * time.Hour)
+	if _, err := e.refreshAt(dk, r.RefreshToken); oauthCode(err) != "invalid_grant" {
+		t.Fatalf("after 31 days: %v", err)
+	}
+	if n, err := e.svc.SweepSignedOut(e.ctx, e.wsp); err != nil || n != 1 {
+		t.Fatalf("swept %d, %v", n, err)
+	}
+}
+
+// Narrowing a login that is past its 30 days still reaches the exchanged family that lives on.
+func TestNarrowingReachesAnIdleLogin(t *testing.T) {
+	e := setup(t)
+	dev, dk, dp := e.device("ops:read ops:write")
+	r, err := e.resourceExchange(dev.AccessToken, dk, dev.AccessToken, issuer+"/mcp", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		e.clock.Advance(20 * 24 * time.Hour)
+		if r, err = e.refreshAt(dk, r.RefreshToken); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.svc.NarrowFamily(e.ctx, e.wsp, dp.Family, tokens.ConstraintRequest{}, []string{"ops:read"}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.verify(r.AccessToken, dk, "/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.HasScope("ops:write") || !p.HasScope("ops:read") {
+		t.Fatalf("scopes %v", p.Scopes)
+	}
+}
+
+// An agent's renewals are no use of the login that started it: the agent ends with that login's 30 days.
+func TestAgentKeepsNoLogin(t *testing.T) {
+	e := setup(t)
+	dev, dk, dp := e.device("ops:read")
+	a, ak := e.agent(dp, "review-bot")
+	agent := e.mustExchange(dev.AccessToken, a, ak, exch{scope: "ops:read"})
+	r, err := e.resourceExchange(dev.AccessToken, dk, dev.AccessToken, issuer+"/mcp", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.keyOf[r.AccessToken] = dk
+	b, bk := e.agent(dp, "mcp-bot")
+	below := e.mustExchange(r.AccessToken, b, bk, exch{scope: "ops:read"})
+	step := func(name string, k *tokenstest.Key, r *core.TokenResult, ok bool) {
+		t.Helper()
+		n, err := e.refreshAt(k, r.RefreshToken)
+		if ok && err != nil || !ok && oauthCode(err) != "invalid_grant" {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if ok {
+			*r = n
+		}
+	}
+	e.clock.Advance(20 * 24 * time.Hour)
+	step("the first login's agent on day 20", ak, &agent, true)
+	step("the exchanged token on day 20", dk, &r, true)
+	step("the exchanged token's agent on day 20", bk, &below, true)
+	e.clock.Advance(20 * 24 * time.Hour)
+	step("the first login's agent on day 40", ak, &agent, false)
+	step("the exchanged token's agent on day 40", bk, &below, true)
+	e.clock.Advance(20 * 24 * time.Hour)
+	step("the exchanged token's agent after 40 days without its renewal", bk, &below, false)
+}

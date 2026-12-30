@@ -60,7 +60,7 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refresh
 		}
 		chain = append(chain, f.principal)
 	}
-	if len(chain) > MaxChainLen || depth > MaxChainLen {
+	if len(chain) > MaxChainLen || depth >= MaxChainLen { // a root family has depth 0, and a lineage at most MaxChainLen families
 		return minted{}, kelso.New(problem.InvalidInput, "delegation too deep")
 	}
 	var expires time.Time
