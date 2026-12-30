@@ -88,10 +88,11 @@ func TestEveryConnectorHasASetupGuide(t *testing.T) {
 					t.Errorf("%s/%s: a %s variant can't show %q", m.ID, v.ID, v.Kind, s.Show)
 				}
 			}
-			if oauth && (!shown["callback"] || !shown["scopes"] || !shown["app_secret_command"]) {
-				t.Errorf("%s/%s: an OAuth guide shows the callback URL, the scopes and the secret command", m.ID, v.ID)
+			scoped := v.OAuth != nil && len(v.OAuth.Scopes) > 0 // a service may have no scopes (scope_param none)
+			if oauth && (!shown["callback"] || shown["scopes"] != scoped || !shown["app_secret_command"]) {
+				t.Errorf("%s/%s: an OAuth guide shows the callback URL, the scopes if there are any, and the secret command", m.ID, v.ID)
 			}
-			checkWizard(t, m.ID, gv, oauth)
+			checkWizard(t, m.ID, gv, oauth, scoped)
 			if !oauth && !shown["token_command"] {
 				t.Errorf("%s/%s: a token guide shows the broker host's command", m.ID, v.ID)
 			}
@@ -123,8 +124,9 @@ func TestSecretPromptPerSlot(t *testing.T) {
 // before its secret is given (the callback URL among those steps), and says what to do when the sign-in goes wrong
 // in the common ways: the service doesn't know the redirect URI (its own error page, or its error on the
 // redirect, or its refusal of the code exchange), the client id or secret is wrong, access is denied. Every
-// troubleshooting entry is about a known outcome, once, with an https link if any. A token guide has neither.
-func checkWizard(t *testing.T, id string, gv GuideVariant, oauth bool) {
+// troubleshooting entry is about a known outcome, once, with an https link if any. A token guide has neither. Missing
+// scopes are explained exactly where the service has scopes.
+func checkWizard(t *testing.T, id string, gv GuideVariant, oauth, scoped bool) {
 	t.Helper()
 	ph := gv.Phases()
 	if !oauth {
@@ -157,10 +159,13 @@ func checkWizard(t *testing.T, id string, gv GuideVariant, oauth bool) {
 			}
 		}
 	}
-	for _, want := range []string{"redirect_uri_mismatch", "oauth_redirect_mismatch", "no_return", "oauth_client_rejected", "access_denied", "scopes_missing"} {
+	for _, want := range []string{"redirect_uri_mismatch", "oauth_redirect_mismatch", "no_return", "oauth_client_rejected", "access_denied"} {
 		if !seen[want] {
 			t.Errorf("%s/%s: no troubleshooting for %s", id, gv.Variant, want)
 		}
+	}
+	if seen["scopes_missing"] != scoped {
+		t.Errorf("%s/%s: troubleshooting for scopes_missing %v, the variant has scopes %v", id, gv.Variant, seen["scopes_missing"], scoped)
 	}
 }
 
@@ -174,8 +179,11 @@ func TestOAuthSetups(t *testing.T) {
 	if err != nil || len(sl) != 3 {
 		t.Fatalf("slack: %d %v", len(sl), err)
 	}
-	if n, err := OAuthSetups("notion", 1); err != nil || len(n) != 0 {
+	if n, err := OAuthSetups("notion", 1); err != nil || len(n) != 1 || len(n[0].Scopes) != 0 {
 		t.Fatalf("notion: %+v %v", n, err)
+	}
+	if n, err := OAuthSetups("telegram", 1); err != nil || len(n) != 0 {
+		t.Fatalf("telegram: %+v %v", n, err)
 	}
 	if _, err := OAuthSetups("nope", 1); err == nil {
 		t.Fatal("unknown connector")

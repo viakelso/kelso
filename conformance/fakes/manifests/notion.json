@@ -18,6 +18,27 @@
           "name": "Authorization",
           "scheme": "Bearer"
         },
+        "id": "oauth_app",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_params": {
+            "owner": "user"
+          },
+          "authorize_url": "https://api.notion.com/v1/oauth/authorize",
+          "client_auth": "basic",
+          "pkce": "S256",
+          "refresh": true,
+          "scope_param": "none",
+          "scopes": [],
+          "token_body": "json",
+          "token_url": "https://api.notion.com/v1/oauth/token"
+        }
+      },
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
         "id": "integration_token",
         "kind": "bearer"
       }
@@ -40,6 +61,9 @@
       "https://mcp.notion.com/mcp",
       "https://mcp.notion.com/token",
       "https://mcp.notion.com/register"
+    ],
+    "oauth": [
+      "https://api.notion.com/v1/oauth/token"
     ]
   },
   "files": {
@@ -838,7 +862,7 @@
     ]
   },
   "title": "Notion",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "watches": {
     "notion.page.changed": {
       "cadence": {

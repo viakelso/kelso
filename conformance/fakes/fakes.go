@@ -25,6 +25,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -106,6 +107,9 @@ type Fault struct {
 	Body   string        // response body
 	Delay  time.Duration // wait before answering (bounded by the request context)
 	Drop   bool          // hijack and close the connection without a response
+	// LoseAnswer lets the service handle the request and then closes the connection, so the caller can't tell whether
+	// it was handled (a token endpoint that spent the refresh token and whose new pair never arrived).
+	LoseAnswer bool
 }
 
 // Start starts the fakes and stops them when the test ends.
@@ -155,7 +159,7 @@ func start() (*Env, error) {
 	env.Linear = newLinear(env.Tokens, env.OAuth, env.Clock)
 	env.Linear.Script = NewScript(env.Clock, env.Linear.scriptAuth)
 	env.GitLab = newGitLab(env.Tokens, env.Clock)
-	env.Notion = newNotion(env.Tokens, env.Clock)
+	env.Notion = newNotion(env.Tokens, env.OAuth, env.Clock)
 	env.GitHubMCP = newGitHubMCP(env.Tokens) // tier 2r
 	env.NotionMCP = newNotionMCP(env.Tokens)
 	env.SlackMCP = newSlackMCP(env.Tokens) // Slack drafts
@@ -253,6 +257,13 @@ func (e *Env) Inject(host string, faults ...Fault) {
 	e.faults[host] = append(e.faults[host], faults...)
 }
 
+// ClearFaults drops the faults still queued for host.
+func (e *Env) ClearFaults(host string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.faults, host)
+}
+
 // Requests returns the requests received so far, optionally only those for one host.
 func (e *Env) Requests(host string) []Recorded {
 	e.mu.Lock()
@@ -288,6 +299,13 @@ func (e *Env) route(hosts map[string]http.Handler) http.Handler {
 		}
 		e.mu.Unlock()
 
+		if fault != nil && fault.LoseAnswer {
+			if h, ok := hosts[host]; ok {
+				h.ServeHTTP(httptest.NewRecorder(), r)
+			}
+			serveFault(w, r, Fault{Delay: fault.Delay, Drop: true})
+			return
+		}
 		if fault != nil {
 			serveFault(w, r, *fault)
 			return

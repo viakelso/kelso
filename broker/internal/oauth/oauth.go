@@ -52,6 +52,10 @@ const (
 	MaxPendingPerConnection = 16
 	// RefreshSkew renews an access token that expires within this time before it is used (06: 60 s).
 	RefreshSkew = 60 * time.Second
+	// RetryMin and RetryMax bound the wait between renewals whose answers were lost: none before the first retry, then
+	// RetryMin, twice as long each time, up to RetryMax.
+	RetryMin = 5 * time.Second
+	RetryMax = time.Minute
 )
 
 // Config configures New.
@@ -226,8 +230,10 @@ func (m *Manager) Begin(ctx context.Context, con, slot string, scopes []string, 
 	}
 	redirect := m.RedirectURI()
 	own := url.Values{"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {redirect},
-		scopeParam(o): {strings.Join(scopes, " ")}, "state": {st},
-		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}
+		"state": {st}, "code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}
+	if p := scopeParam(o); p != manifest.ScopeParamNone {
+		own[p] = []string{strings.Join(scopes, " ")}
+	}
 	for k, v := range own {
 		q[k] = v
 	}
@@ -404,7 +410,7 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 	defer clear(a.secret)
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {p.redirect},
 		"code_verifier": {p.verifier}}
-	is, err := m.tokenRequest(ctx, rec, o, a, form)
+	is, err := m.tokenRequest(ctx, rec, o, mf.Manifest.Headers, a, form)
 	if err != nil {
 		if errors.Is(err, ErrFence) {
 			return state.Committed{}, refusal(grant.RefusalFenceViolation, "token url")

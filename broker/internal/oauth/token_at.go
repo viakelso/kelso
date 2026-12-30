@@ -12,10 +12,11 @@ import (
 // the scopes in user_scope and answers it under authed_user, next to a bot token at the top level when bot scopes
 // were asked too. The variant keeps only the token it declares: the other is never decoded, stored or logged.
 
-// scopeParam is the authorization request parameter the variant's scopes go in.
+// scopeParam is the authorization request parameter the variant's scopes go in (manifest.ScopeParamNone: none).
 func scopeParam(o *manifest.OAuth) string {
-	if o.ScopeParam == manifest.ScopeParamUser {
-		return manifest.ScopeParamUser
+	switch o.ScopeParam {
+	case manifest.ScopeParamUser, manifest.ScopeParamNone:
+		return o.ScopeParam
 	}
 	return manifest.ScopeParamScope
 }

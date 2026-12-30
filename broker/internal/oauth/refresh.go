@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"sync"
+	"time"
 
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
@@ -27,17 +28,41 @@ var (
 // flight serialises the renewals of one credential (single-flight) and remembers what a failed renewal left.
 type flight struct {
 	mu sync.Mutex
-	// pending holds renewed tokens whose commit failed, to be committed on top of version pendingBase.
+	// pending holds renewed tokens whose commit failed, to be committed on top of the credential they were
+	// renewed from (version pendingBase, fingerprint pendingOf).
 	pending     *store.Credential
 	pendingBase uint32
-	// refused records that the server refused the refresh token of version refusedVersion (with refusedErr): it is
-	// not posted again until the credential changes (a new sign-in or credential), or, when the server refused the
-	// client (oauth_client_rejected), until the app slot changes (refusedApp, its fingerprint): the health's fix for
-	// that is the app's current secret, and the refresh token may still be good.
-	refused        bool
-	refusedVersion uint32
-	refusedErr     error
-	refusedApp     [32]byte
+	pendingOf   [32]byte
+	// refused records that the server refused the refresh token of the credential with fingerprint refusedCred (with
+	// refusedErr): it is not posted again until the credential changes (a new sign-in or credential), or, when the
+	// server refused the client (oauth_client_rejected), until the app slot changes (refusedApp, its fingerprint): the
+	// health's fix for that is the app's current secret, and the refresh token may still be good. A version would not
+	// do: an emptied slot counts from 1 again.
+	refused     bool
+	refusedCred [32]byte
+	refusedErr  error
+	refusedApp  [32]byte
+	// lost counts the renewals in a row of the credential with fingerprint lostCred whose answers were lost; the next
+	// one is not posted before retryAt.
+	lost     int
+	lostCred [32]byte
+	retryAt  time.Time
+}
+
+// loseAnswer records at now that the answer to a renewal of the credential with fingerprint cred was lost.
+func (f *flight) loseAnswer(cred [32]byte, now time.Time) {
+	if f.lostCred != cred {
+		f.lost, f.lostCred = 0, cred
+	}
+	f.lost++
+	f.retryAt = now
+	if f.lost > 1 { // the first retry needs no wait
+		wait := RetryMin
+		for i := 2; i < f.lost && wait < RetryMax; i++ {
+			wait *= 2
+		}
+		f.retryAt = now.Add(min(wait, RetryMax))
+	}
 }
 
 // appFingerprint is the fingerprint of the connection's app slot (zero when it holds none or can't be read).
@@ -52,10 +77,10 @@ func (m *Manager) appFingerprint(con string) [32]byte {
 	return fp
 }
 
-// stillRefused reports whether the refusal f remembers holds for credential version v: the same refresh token, and
-// for a refusal of the client, the same app credential.
-func (m *Manager) stillRefused(f *flight, con string, v uint32) bool {
-	if !f.refused || f.refusedVersion != v {
+// stillRefused reports whether the refusal f remembers holds for the credential with fingerprint cred: the same
+// refresh token, and for a refusal of the client, the same app credential.
+func (m *Manager) stillRefused(f *flight, con string, cred [32]byte) bool {
+	if !f.refused || f.refusedCred != cred {
 		return false
 	}
 	var rr *state.RenewRefused
@@ -81,8 +106,9 @@ func (m *Manager) flight(con, slot string) *flight {
 }
 
 // Prepare returns the credential of a slot ready to inject: an OAuth credential that expires within RefreshSkew is
-// renewed first, and renewed tokens that are still waiting to be stored are stored first. Any other credential is
-// returned as stored. The caller clears the returned secret.
+// renewed first, and renewed tokens that are still waiting to be stored are stored first. One whose renewal the server
+// refused is refused, whether it names an expiry or not: a token without one is renewed only after the service refused
+// it, so it is of no more use. Any other credential is returned as stored. The caller clears the returned secret.
 func (m *Manager) Prepare(ctx context.Context, con, slot string) (store.Credential, error) {
 	cur, err := m.c.State.Store().Credential(ctx, con, slot)
 	if err != nil {
@@ -93,9 +119,9 @@ func (m *Manager) Prepare(ctx context.Context, con, slot string) (store.Credenti
 	}
 	f := m.flight(con, slot)
 	f.mu.Lock()
-	waiting := f.pending != nil
+	waiting, refused := f.pending != nil, m.stillRefused(f, con, cur.Fingerprint)
 	f.mu.Unlock()
-	if !waiting && !m.expiring(cur) {
+	if !waiting && !refused && !m.expiring(cur) {
 		return cur, nil
 	}
 	seen := cur.Version
@@ -120,8 +146,9 @@ func (m *Manager) expiring(c store.Credential) bool {
 // Refresh renews the access token of a slot whose stored version is still seen (the version the caller used and
 // found stale), and returns the credential to use: the renewed one, or the stored one when another caller (or the
 // owner) changed it since. Concurrent calls for one credential renew once. The renewed tokens are committed and read
-// back before they are returned (commit-before-use). If the server refuses, the refresh token of that version is
-// not sent again; a lost answer is not retried.
+// back before they are returned (commit-before-use). If the server refuses, that refresh token is not sent again.
+// If the answer is lost, nobody can tell whether the server spent the token, so later calls send it again: one at a
+// time, the first at once and the next ones after a wait (RetryMin to RetryMax). A server that did spend it refuses.
 func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (store.Credential, error) {
 	f := m.flight(con, slot)
 	f.mu.Lock()
@@ -132,8 +159,8 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 		return store.Credential{}, ErrStore
 	}
 	if f.pending != nil {
-		if f.pendingBase == cur.Version {
-			got, err := st.CommitRotated(ctx, *f.pending, f.pendingBase)
+		if f.pendingOf == cur.Fingerprint {
+			got, err := st.CommitRenewed(ctx, *f.pending, f.pendingBase, f.pendingOf)
 			switch {
 			case err == nil:
 				clear(f.pending.Secret)
@@ -160,9 +187,13 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 		clear(cur.Secret)
 		return store.Credential{}, ErrNoRefresh
 	}
-	if m.stillRefused(f, con, cur.Version) {
+	if m.stillRefused(f, con, cur.Fingerprint) {
 		clear(cur.Secret)
 		return store.Credential{}, f.refusedErr
+	}
+	if f.lost > 0 && f.lostCred == cur.Fingerprint && m.c.Now().Before(f.retryAt) {
+		clear(cur.Secret)
+		return store.Credential{}, ErrTransport
 	}
 	old, err := DecodeTokens(cur.Secret)
 	clear(cur.Secret)
@@ -178,11 +209,15 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 	if err != nil {
 		if errors.Is(err, ErrRefused) {
 			rr := &state.RenewRefused{Code: refreshRefusal(err), Err: err}
-			f.refused, f.refusedVersion, f.refusedErr, f.refusedApp = true, cur.Version, rr, appFP
+			f.refused, f.refusedCred, f.refusedErr, f.refusedApp = true, cur.Fingerprint, rr, appFP
+			f.lost = 0
 			err = rr
+		} else if errors.Is(err, ErrTransport) {
+			f.loseAnswer(cur.Fingerprint, m.c.Now())
 		}
 		return store.Credential{}, err
 	}
+	f.lost = 0
 	next := is.tokens
 	if len(next.Refresh) == 0 { // the server keeps the refresh token (Google)
 		next.Refresh = append([]byte(nil), old.Refresh...)
@@ -203,7 +238,7 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 	}
 	nc := store.Credential{Connection: con, Slot: slot, Kind: store.KindOAuth2, Secret: secret, ExpiresAt: is.expires,
 		Scopes: scopes, ClientID: cur.ClientID}
-	got, err := st.CommitRotated(ctx, nc, cur.Version)
+	got, err := st.CommitRenewed(ctx, nc, cur.Version, cur.Fingerprint)
 	switch {
 	case err == nil:
 		clear(secret)
@@ -218,7 +253,7 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 		}
 		return got, nil
 	default:
-		f.pending, f.pendingBase = &nc, cur.Version
+		f.pending, f.pendingBase, f.pendingOf = &nc, cur.Version, cur.Fingerprint
 		return store.Credential{}, ErrCommit
 	}
 }
@@ -237,7 +272,7 @@ func (m *Manager) renew(ctx context.Context, con, slot string, old Tokens) (issu
 		}
 		return m.clientRequest(ctx, rec, slot, *cl, form, identity{})
 	}
-	rec, _, o, err := m.lookup(con, slot)
+	rec, mf, o, err := m.lookup(con, slot)
 	if err != nil {
 		return issued{}, err
 	}
@@ -246,5 +281,5 @@ func (m *Manager) renew(ctx context.Context, con, slot string, old Tokens) (issu
 		return issued{}, err
 	}
 	defer clear(a.secret)
-	return m.tokenRequest(ctx, rec, o, a, form)
+	return m.tokenRequest(ctx, rec, o, mf.Manifest.Headers, a, form)
 }

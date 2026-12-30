@@ -26,3 +26,32 @@ func TestOAuthTokenLint(t *testing.T) {
 		}
 	}
 }
+
+// Only a variant that says its service has no scopes may leave them out, so a forgotten list is still a finding.
+func TestOAuthNoScopesLint(t *testing.T) {
+	for _, tc := range []struct {
+		param  string
+		scopes []string
+		body   string
+		params map[string]string
+		want   []string
+	}{
+		{ScopeParamNone, nil, TokenBodyJSON, map[string]string{"owner": "user"}, nil},
+		{"", []string{"read"}, TokenBodyForm, nil, nil},
+		{"", nil, "", nil, []string{"oauth_scopes"}},
+		{ScopeParamNone, []string{"read"}, "", nil, []string{"oauth_scopes"}},
+		{ScopeParamNone, nil, "xml", nil, []string{"oauth_token_body"}},
+		{ScopeParamNone, nil, "", map[string]string{"owner": "workspace"}, []string{"oauth_authorize_params"}},
+	} {
+		l := &linter{m: Manifest{Fence: map[string][]string{"oauth": {"https://a.example/token"}}}}
+		l.oauth("oauth", &OAuth{AuthorizeURL: "https://a.example/authorize", TokenURL: "https://a.example/token",
+			ClientAuth: "basic", PKCE: "S256", Scopes: tc.scopes, ScopeParam: tc.param, TokenBody: tc.body, AuthorizeParams: tc.params})
+		var got []string
+		for _, f := range l.fs {
+			got = append(got, f.Code)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%+v: %v, want %v", tc, got, tc.want)
+		}
+	}
+}

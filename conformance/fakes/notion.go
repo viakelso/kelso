@@ -35,6 +35,7 @@ import (
 // that doesn't exist is ignored.
 type Notion struct {
 	tokens *Tokens
+	oauth  *OAuthServer
 	clock  *clock.Fake
 
 	mu          sync.Mutex
@@ -151,13 +152,15 @@ type NotionComment struct {
 	Created                      time.Time
 }
 
-func newNotion(t *Tokens, clk *clock.Fake) *Notion {
+// notionCapabilities are all the capabilities an integration can have.
+var notionCapabilities = []string{NotionReadContent, NotionUpdateContent, NotionInsertContent, NotionReadComments, NotionInsertComments}
+
+func newNotion(t *Tokens, o *OAuthServer, clk *clock.Fake) *Notion {
 	far := time.Now().Add(24 * time.Hour)
-	all := []string{NotionReadContent, NotionUpdateContent, NotionInsertContent, NotionReadComments, NotionInsertComments}
-	t.Add(NotionToken, Grant{Service: ServiceNotion, Account: NotionBotID, Scopes: all, Expires: far})
+	t.Add(NotionToken, Grant{Service: ServiceNotion, Account: NotionBotID, Scopes: notionCapabilities, Expires: far})
 	t.Add(NotionReadToken, Grant{Service: ServiceNotion, Account: NotionReadBotID, Scopes: []string{NotionReadContent, NotionReadComments}, Expires: far})
-	t.Add(NotionOtherToken, Grant{Service: ServiceNotion, Account: NotionOtherBotID, Scopes: all, Expires: far})
-	n := &Notion{tokens: t, clock: clk, pages: map[string]*NotionPage{}, databases: map[string]*NotionDatabase{},
+	t.Add(NotionOtherToken, Grant{Service: ServiceNotion, Account: NotionOtherBotID, Scopes: notionCapabilities, Expires: far})
+	n := &Notion{tokens: t, oauth: o, clock: clk, pages: map[string]*NotionPage{}, databases: map[string]*NotionDatabase{},
 		blocks: map[string]*NotionBlock{}, children: map[string][]string{}, scripted: map[string]string{}}
 	n.fixtures()
 	n.fileFixtures() // notion_files.go
@@ -316,6 +319,8 @@ func optionID(db *NotionDatabase, prop, name string) string {
 
 func (n *Notion) handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+NotionAuthorizePath, n.authorize)
+	mux.HandleFunc("POST "+NotionTokenPath, n.token)
 	mux.HandleFunc("GET /v1/users/me", n.auth("", n.me))
 	mux.HandleFunc("GET /v1/users/{id}", n.auth("", n.getUser))
 	mux.HandleFunc("POST /v1/search", n.auth(NotionReadContent, n.search))
@@ -334,6 +339,30 @@ func (n *Notion) handler() http.Handler {
 		notionErr(w, http.StatusBadRequest, "invalid_request_url", "Invalid request URL.")
 	})
 	return n.Script.Handler(mux)
+}
+
+// Notion's OAuth endpoints, on its API host.
+const (
+	NotionAuthorizePath = "/v1/oauth/authorize"
+	NotionTokenPath     = "/v1/oauth/token"
+)
+
+// authorize is the authorization page: Notion requires owner=user.
+func (n *Notion) authorize(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("owner") != "user" {
+		notionErr(w, http.StatusBadRequest, "validation_error", "query failed validation: query.owner should be `user`.")
+		return
+	}
+	n.oauth.authorize(w, r)
+}
+
+// token is the token endpoint: it needs a version header as every request does.
+func (n *Notion) token(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Notion-Version") != NotionVersion {
+		notionErr(w, http.StatusBadRequest, "missing_version", "Notion-Version header failed validation.")
+		return
+	}
+	n.oauth.token(w, r)
 }
 
 // notionErr writes Notion's error body.

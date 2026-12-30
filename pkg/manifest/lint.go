@@ -329,12 +329,12 @@ func (l *linter) oauth(p string, o *OAuth) {
 	if o.ClientAuth != "post" && o.ClientAuth != "basic" {
 		l.add(p+".client_auth", "oauth_client_auth", "apps are confidential clients: post or basic")
 	}
-	if len(o.Scopes) == 0 {
-		l.add(p+".scopes", "oauth_scopes", "name the scopes the connector needs")
+	if none := o.ScopeParam == ScopeParamNone; none != (len(o.Scopes) == 0) {
+		l.add(p+".scopes", "oauth_scopes", "name the scopes the connector needs, or none with scope_param none")
 	}
 	for _, k := range slices.Sorted(maps.Keys(o.AuthorizeParams)) {
 		if !slices.Contains(AuthorizeParamsAllowed[k], o.AuthorizeParams[k]) {
-			l.add(p+".authorize_params."+k, "oauth_authorize_params", "only access_type and prompt with their listed values")
+			l.add(p+".authorize_params."+k, "oauth_authorize_params", "only access_type, owner and prompt with their listed values")
 		}
 	}
 	l.oauthToken(p, o) // scope_param and token_at (oauth_token.go)

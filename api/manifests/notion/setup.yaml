@@ -9,6 +9,42 @@
 # downloads fail closed with file_external until the manifest's host is updated.
 connector: notion
 variants:
+  - variant: oauth_app
+    title: Sign in with your own Notion OAuth integration
+    secret:
+      asks: "the OAuth client secret of your Notion integration (its OAuth client ID goes in --client-id)"
+      where: "Notion Developer portal > Connections > your integration > Configuration > OAuth client secret"
+      link: { label: "app.notion.com/developers/connections", url: "https://app.notion.com/developers/connections" }
+    steps:
+      - text: "In Notion's Developer portal, choose New connection, give it a name (people see it as the author of comments and changes it makes) and choose OAuth as the authentication method. Under Installable in, select the workspaces that may use it, or any workspace; this can't be changed later. An integration limited to selected workspaces needs no review by Notion."
+        link: { label: "app.notion.com/developers/connections", url: "https://app.notion.com/developers/connections" }
+      - text: Paste this gateway's callback URL exactly as a redirect URI, and create the connection.
+        show: callback
+      - text: "On the Configuration tab, tick the capabilities the connection's ceiling needs: Read content alone for a read-only connection (Notion itself then refuses every change); Update content and Insert content for status changes and appended blocks; Read comments and Insert comments for comments. Leave user information off unless people properties should show names. Notion has no scopes: these capabilities are all a sign-in can grant."
+      - text: Copy the OAuth client ID and the OAuth client secret from the same tab.
+      - text: Enter the client ID and the client secret in the form below, which seals them in this browser to the broker. Or set them on the broker host with this command, putting the client ID in place of CLIENT_ID and pasting the secret when it asks; that is stricter, because the secret never passes through this page.
+        show: app_secret_command
+      - text: "Choose Test the sign-in below. In Notion, choose the workspace, then Select pages, and pick the pages and databases the connection may reach. It sees nothing else, and a subpage is shared with its parent. Notion offers only pages you have full access to."
+    after: Notion returns here after you allow access. The connection then shows your workspace as its account and its health turns ok. The broker renews the token on its own when Notion no longer accepts it. To share more pages later, open ••• > Connections on a page and add the integration, or sign in again. Watches and file downloads work as with an internal integration.
+    troubleshooting:
+      - when: no_return
+        text: "Notion showed its own error page and never came back here. Usually the redirect URI is missing: the integration's redirect URIs must hold this gateway's callback URL exactly. A page saying the client is unknown means the OAuth client ID is wrong."
+        link: { label: "app.notion.com/developers/connections", url: "https://app.notion.com/developers/connections" }
+      - when: redirect_uri_mismatch
+        text: "Notion says the redirect URI is not one of the integration's. Add this gateway's callback URL exactly on the Configuration tab, save, and start the sign-in again."
+        link: { label: "app.notion.com/developers/connections", url: "https://app.notion.com/developers/connections" }
+      - when: oauth_redirect_mismatch
+        text: "Notion refused the code because it was issued for another redirect URI. The integration's redirect URIs must hold this gateway's callback URL exactly as shown in step 1."
+        link: { label: "app.notion.com/developers/connections", url: "https://app.notion.com/developers/connections" }
+      - when: oauth_client_rejected
+        text: "Notion refused the integration's credentials: the client secret doesn't belong to this client ID, or it was replaced. Copy the OAuth client ID and the current OAuth client secret from the Configuration tab and enter them again in step 2."
+        link: { label: "app.notion.com/developers/connections", url: "https://app.notion.com/developers/connections" }
+      - when: oauth_code_rejected
+        text: "Notion did not accept the authorization code: it expired, it was used already, or it was issued to another sign-in. Start the sign-in again and finish it in one go."
+      - when: access_denied
+        text: "You chose Cancel on Notion's page, so nothing changed. Start the sign-in again, select the pages and allow access. If Notion doesn't let you, a workspace owner may have to allow the integration."
+      - when: oauth_refresh_rejected
+        text: "Notion refused to renew the sign-in: the integration was removed from the workspace, or its access was revoked. Sign in again."
   - variant: integration_token
     title: Paste a Notion internal integration secret
     secret:

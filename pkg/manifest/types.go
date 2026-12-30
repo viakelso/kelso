@@ -110,25 +110,37 @@ type OAuth struct {
 	// replace one (client_id, redirect_uri, scope, state, code_challenge, …).
 	AuthorizeParams map[string]string `json:"authorize_params,omitempty"`
 	// ScopeParam is the authorization request parameter the scopes go in: "scope" (the
-	// default) or "user_scope", for a service that grants a user token for scopes named there (Slack's v2 flow).
+	// default), "user_scope", for a service that grants a user token for scopes named there (Slack's v2 flow), or
+	// "none", for a service without scopes (Notion): nothing is sent and Scopes is empty.
 	ScopeParam string `json:"scope_param,omitempty"`
 	// TokenAt is where the code exchange's answer holds the token the variant keeps: ""
 	// (the top level) or "/authed_user" (Slack's user token, next to any bot token at the top level, which is then
 	// neither stored nor logged). Refresh answers are read at the top level.
 	TokenAt string `json:"token_at,omitempty"`
+	// TokenBody is how a token request carries its parameters: TokenBodyForm (the default, RFC 6749) or TokenBodyJSON,
+	// one JSON object of strings (Notion).
+	TokenBody string `json:"token_body,omitempty"`
 }
 
 // OAuth scope parameters and token locations (OAuth.ScopeParam, OAuth.TokenAt).
 const (
 	ScopeParamScope = "scope"
 	ScopeParamUser  = "user_scope"
+	ScopeParamNone  = "none"
 	TokenAtUser     = "/authed_user"
+)
+
+// Token request bodies (OAuth.TokenBody).
+const (
+	TokenBodyForm = "form"
+	TokenBodyJSON = "json"
 )
 
 // AuthorizeParamsAllowed lists the extra authorization request parameters a manifest may set, with their allowed
 // values. Nothing else may be added, so a manifest can't widen scopes or redirect the flow through them.
 var AuthorizeParamsAllowed = map[string][]string{
 	"access_type": {"offline", "online"},
+	"owner":       {"user"}, // Notion requires it
 	"prompt":      {"consent", "select_account", "login", "none"},
 }
 

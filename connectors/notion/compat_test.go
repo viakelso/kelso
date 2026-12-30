@@ -30,7 +30,8 @@ func TestCompatWithPrevious(t *testing.T) {
 	}
 	// 1.6.0 widens a new fence slot (mcp, its MCP server) within major 1, as the raw tiers did (kelso is pre-release):
 	// new connections get it, existing ones through a connector update.
-	if want := []string{"compat_fence_slot"}; !slices.Equal(codes, want) {
+	// 1.12.0 adds the OAuth sign-in the same way: the variant oauth_app and the fence slot oauth, its token endpoint.
+	if want := []string{"compat_auth_variant", "compat_fence_slot", "compat_fence_slot"}; !slices.Equal(codes, want) {
 		t.Errorf("compat findings %v, want %v", codes, want)
 	}
 }

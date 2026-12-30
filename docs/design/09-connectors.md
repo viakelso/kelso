@@ -109,7 +109,7 @@ hides the op on an account of the other kind, account choice doesn't count that 
 
 **Fixed request headers.** Some services refuse every request that doesn't name an API version in a header
 (Notion's `Notion-Version`). A manifest lists such headers under `headers.fixed` (name → value), and the broker sets
-them on every request it sends for the connector (the account probe, op calls and polls), replacing any value the
+them on every request it sends for the connector (the account probe, op calls, polls and token requests), replacing any value the
 gateway sent under that name. The version is then pinned by the signed manifest, not chosen per call by the gateway,
 so a request can't select an API version whose shapes the routes and field maps don't describe. Lint refuses
 credential, cookie, host, proxy, content, hop-by-hop, forwarding, user-agent and path-rewriting names, a name fixed
@@ -147,6 +147,12 @@ oauth2 variants; `oauth start --variant` (and `variant` in `beginConnectionOAuth
 the first whose scopes hold every requested scope. The pending authorization records the variant, and Complete
 refuses a user token whose granted scopes go beyond its variant's list: a service whose grants accumulate (Slack)
 would otherwise hand a "read only" variant a token that can write.
+
+**Token endpoints that differ from RFC 6749.** `token_body: json` sends a token request's parameters as one JSON object
+of strings instead of a form, for the code exchange and for renewals (Notion). `scope_param: none` is for a service
+without scopes: the authorization request then has no scope parameter, and `scopes` must be empty (lint
+`oauth_scopes`); without it an empty list is refused, so a forgotten one can't pass. The manifest's fixed headers go to
+the variant's token endpoint too, but not to the authorization server an MCP server names.
 
 **Pasted tokens and several token variants.** A pasted token (`credential set`, or sealed from the admin) records no
 variant. The broker injects it as the first variant other than oauth2 that can carry it (`manifest.PastedVariant`),

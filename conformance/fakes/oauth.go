@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -46,6 +47,11 @@ type Client struct {
 	// HeldUserScopes are user scopes an earlier authorization of the same app and user granted: Slack adds them
 	// to every later user token of that app and user, whatever user_scope asks.
 	HeldUserScopes []string
+	// JSONBody: the token endpoint takes a JSON object with client_secret_basic and refuses a form (Notion).
+	JSONBody bool
+	// NoScopes: the service has no scopes. A scope parameter is refused, a token gets everything in Scopes (what the app
+	// may do is set at the service) and the token answer names no scope (Notion).
+	NoScopes bool
 }
 
 // Fixture clients. Confidential ones have canary secrets.
@@ -64,6 +70,9 @@ var (
 			"groups:read", "im:read", "mpim:read", "channels:history", "groups:history", "im:history", "mpim:history",
 			"search:read", "reactions:read", "users:read", "chat:write", "reactions:write", "im:write", "mpim:write"},
 		BotWithUser: true, NoExpiry: true, RequirePKCE: true, Account: SlackUserID}
+	// NotionClient's endpoints are Notion's own (NotionAuthorizePath, NotionTokenPath). Its tokens name no lifetime.
+	NotionClient = Client{ID: "kelso-test-notion", Secret: canary.ClientSecret("notion"), Service: ServiceNotion,
+		Scopes: notionCapabilities, Account: NotionBotID, JSONBody: true, NoScopes: true}
 	PublicClient = Client{ID: "kelso-test-public", Service: ServiceGitHub, Scopes: []string{"repo"}, RequirePKCE: true, Account: GitHubLogin}
 )
 
@@ -86,6 +95,9 @@ type OAuthServer struct {
 	AccessTTL time.Duration
 	// CodeTTL is the lifetime of authorization codes (default 60s).
 	CodeTTL time.Duration
+	// OnIssue, when set, runs before the server answers with new tokens, so a test can change something while a token
+	// request is under way. It must not call the server.
+	OnIssue func()
 	// answer adds a service's own fields to a token answer (Slack's MCP sign-in: ok, user_id and team); nil: none.
 	answer func(account string, body map[string]any)
 }
@@ -108,7 +120,7 @@ type refreshToken struct {
 func newOAuthServer(t *Tokens) *OAuthServer {
 	s := &OAuthServer{tokens: t, clients: map[string]Client{}, codes: map[string]*authCode{}, refresh: map[string]*refreshToken{},
 		grantOnly: map[string][]string{}, AccessTTL: time.Hour, CodeTTL: time.Minute}
-	for _, c := range []Client{GitHubClient, SlackClient, SlackUserClient, GoogleClient, PublicClient} {
+	for _, c := range []Client{GitHubClient, SlackClient, SlackUserClient, GoogleClient, NotionClient, PublicClient} {
 		s.clients[c.ID] = c
 	}
 	return s
@@ -225,6 +237,13 @@ func (s *OAuthServer) authorize(w http.ResponseWriter, r *http.Request) {
 			scopes = strings.Split(sc, ",")
 		}
 	}
+	if c.NoScopes {
+		if q.Has("scope") {
+			back(url.Values{"error": {"invalid_request"}, "error_description": {"no scope parameter"}})
+			return
+		}
+		scopes = c.Scopes
+	}
 	if !hasAll(c.Scopes, scopes...) {
 		back(url.Values{"error": {"invalid_scope"}})
 		return
@@ -260,11 +279,11 @@ func (s *OAuthServer) authorize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *OAuthServer) token(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		oauthError(w, http.StatusBadRequest, "invalid_request", "bad form")
+	f, isJSON, err := tokenParams(r)
+	if err != nil {
+		oauthError(w, http.StatusBadRequest, "invalid_request", "bad body")
 		return
 	}
-	f := r.PostForm
 	id, secret, basic := r.BasicAuth()
 	if !basic {
 		id, secret = f.Get("client_id"), f.Get("client_secret")
@@ -281,6 +300,9 @@ func (s *OAuthServer) token(w http.ResponseWriter, r *http.Request) {
 		return
 	case c.Secret != "" && subtle.ConstantTimeCompare([]byte(c.Secret), []byte(secret)) != 1:
 		oauthError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
+		return
+	case c.JSONBody != isJSON || (c.JSONBody && !basic):
+		oauthError(w, http.StatusBadRequest, "invalid_request", "wrong content type or client authentication")
 		return
 	}
 	switch f.Get("grant_type") {
@@ -331,10 +353,30 @@ func (s *OAuthServer) token(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// tokenParams reads a token request's parameters from a form or from a JSON object of strings.
+func tokenParams(r *http.Request) (f url.Values, isJSON bool, err error) {
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		err = r.ParseForm()
+		return r.PostForm, false, err
+	}
+	var body map[string]string
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		return nil, true, err
+	}
+	f = url.Values{}
+	for k, v := range body {
+		f.Set(k, v)
+	}
+	return f, true, nil
+}
+
 // issue creates an access token (shaped like the service's real tokens) and, unless the client's tokens don't expire, a
 // refresh token. Caller holds s.mu.
 func (s *OAuthServer) issue(c Client, account string, scopes []string) (access, refresh string) {
 	s.issued++
+	if s.OnIssue != nil {
+		s.OnIssue()
+	}
 	name := fmt.Sprintf("%s-%d", c.ID, s.issued)
 	switch c.Service {
 	case ServiceGitHub:
@@ -362,11 +404,16 @@ const githubRefreshTTL = 15897600 * time.Second
 func (s *OAuthServer) respond(w http.ResponseWriter, c Client, access, refresh, account string, scopes []string) {
 	w.Header().Set("Cache-Control", "no-store")
 	body := map[string]any{"access_token": access, "token_type": "Bearer", "scope": strings.Join(scopes, " ")}
+	if c.NoScopes {
+		delete(body, "scope")
+	}
 	if s.answer != nil {
 		s.answer(account, body)
 	}
 	if refresh != "" {
-		body["expires_in"] = int(s.AccessTTL / time.Second)
+		if c.Service != ServiceNotion { // Notion's answer has no expires_in: a token is renewed when it is refused
+			body["expires_in"] = int(s.AccessTTL / time.Second)
+		}
 		body["refresh_token"] = refresh
 		if c.Service == ServiceGitHub { // GitHub also says when the refresh token lapses; clients may ignore it
 			body["refresh_token_expires_in"] = int(githubRefreshTTL / time.Second)
