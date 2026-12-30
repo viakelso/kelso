@@ -46,6 +46,9 @@ type runner struct {
 	upSent map[string]bool // sources told StreamState up
 	status map[string]bool // sources with a StreamStatus set
 	gap    map[string]bool // sources whose next stream batch reports a gap
+	// joinGap is the empty batch that reports a gap to a source added while the stream is up; nil while it is down,
+	// and on a stream with a resume point, which replays what it kept instead (replay.go).
+	joinGap *delivery
 	// unnamed holds the sources of a shared socket (socket mode) a message for their targets was named for another
 	// connection's account: the stream doesn't carry everything they watch, so they are polled at their cadence (not
 	// told StreamState up) until the stream next goes down.
@@ -164,7 +167,9 @@ func (r *runner) checkCredential() {
 	}
 }
 
-// setSources replaces the stream's sources. A source added while the stream is up is told so at once.
+// setSources replaces the stream's sources. A source added while the stream is up is told so at once, and on a stream
+// without a resume point it reports a gap: what was pushed before it was added (since its watch was created, or while
+// it had lapsed) didn't reach it, and no poll finds what only the stream carries.
 func (r *runner) setSources(recs []brokerlocal.SourceRecord) {
 	conn, ok, err := r.h.c.State.Record(r.key.con)
 	var srcs []source
@@ -212,6 +217,13 @@ func (r *runner) setSources(recs []brokerlocal.SourceRecord) {
 			delete(r.replays, id) // its replay ends with the source's context
 		}
 	}
+	joinGap := r.joinGap
+	if joinGap != nil {
+		// Marked before r.mu is released, so a message the source gets from now on already carries the gap.
+		for _, s := range added {
+			r.gap[s.rec.ID] = true
+		}
+	}
 	var tell []string
 	if r.isUp {
 		for _, s := range srcs {
@@ -226,6 +238,11 @@ func (r *runner) setSources(recs []brokerlocal.SourceRecord) {
 	for _, id := range tell {
 		r.h.c.Scheduler.StreamState(id, true)
 	}
+	if joinGap != nil {
+		for _, s := range added {
+			r.enqueue(s, *joinGap)
+		}
+	}
 	select {
 	case r.changed <- struct{}{}:
 	default:
@@ -237,6 +254,11 @@ func (r *runner) setSources(recs []brokerlocal.SourceRecord) {
 func (r *runner) liveOf(id string) liveSource {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.liveLocked(id)
+}
+
+// liveLocked is liveOf for a caller that holds r.mu.
+func (r *runner) liveLocked(id string) liveSource {
 	if l, ok := r.live[id]; ok {
 		return l
 	}
@@ -323,14 +345,16 @@ func (r *runner) connection() (brokerlocal.ConnectionRecord, *state.Manifest, er
 
 var errConnection = errors.New("streams: connection unknown or disabled")
 
-// up tells every source the stream is up; with gap it marks a gap for each source on the stream (a stream without
-// a resume point lost what was pushed while it was missing or down, and some events come only over the stream).
-func (r *runner) up(gap bool) {
+// up tells every source the stream is up; with gap, the empty batch to report it with, it marks a gap for each source
+// on the stream and for each that joins it later (a stream without a resume point lost what was pushed while it was
+// missing or down, and some events come only over the stream).
+func (r *runner) up(gap *delivery) {
 	r.mu.Lock()
 	r.isUp = true
+	r.joinGap = gap
 	var tell []string
 	for _, s := range r.srcs {
-		if gap {
+		if gap != nil {
 			r.gap[s.rec.ID] = true
 		}
 		if !r.upSent[s.rec.ID] && s.relaxes() && !r.unnamed[s.rec.ID] {
@@ -348,6 +372,7 @@ func (r *runner) up(gap bool) {
 func (r *runner) down(final bool) {
 	r.mu.Lock()
 	r.isUp = false
+	r.joinGap = nil
 	ups := r.upSent
 	r.upSent = map[string]bool{}
 	r.unnamed = map[string]bool{}
@@ -413,10 +438,10 @@ func (r *runner) takeGap(id string) bool {
 // flushGaps sends each source marked with a gap an empty batch that reports it at once, so a source the stream
 // pushes nothing to soon still learns of the outage (what it missed comes back with the reconcile poll, except
 // what only the stream carries).
-func (r *runner) flushGaps(acct string, status int, t0 time.Time) {
+func (r *runner) flushGaps(d delivery) {
 	for _, s := range r.sources() {
 		if r.hasGap(s.rec.ID) {
-			r.enqueue(s, delivery{acct: acct, status: status, t0: t0})
+			r.enqueue(s, d)
 		}
 	}
 }
@@ -696,13 +721,16 @@ type delivery struct {
 	t0     time.Time
 }
 
-// enqueue queues a batch for a source without blocking; a full queue marks a gap instead.
+// enqueue queues a batch for a source without blocking; a full queue marks a gap instead. Callers run at once (the
+// socket's reader, another connection's, setSources), so the queue is looked up and made under one lock: a second one,
+// with its own drain, would send the source's batches out of order.
 func (r *runner) enqueue(s source, d delivery) {
-	l := r.liveOf(s.rec.ID)
+	r.mu.Lock()
+	l := r.liveLocked(s.rec.ID)
 	if l.ctx.Err() != nil {
+		r.mu.Unlock()
 		return // the source left: the message is no one's
 	}
-	r.mu.Lock()
 	if l.queue == nil {
 		l.queue = make(chan delivery, QueueLen)
 		r.live[s.rec.ID] = l
@@ -726,6 +754,9 @@ func (r *runner) drain(s source, l liveSource) {
 		case <-l.ctx.Done():
 			return
 		case d = <-l.queue:
+		}
+		if len(d.pages) == 0 && !r.hasGap(s.rec.ID) {
+			continue // an earlier batch reported the gap this one was queued for
 		}
 		if _, err := r.emit(l.ctx, s, d.acct, d.status, d.pages, d.t0); err != nil && l.ctx.Err() == nil &&
 			!errors.Is(err, watch.ErrEmitterClosed) {

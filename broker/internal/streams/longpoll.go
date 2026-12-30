@@ -143,7 +143,7 @@ func (r *runner) hold(ctx context.Context, st stream, account, bot, connector st
 			r.markGap(s.rec.ID)
 		}
 	}
-	r.up(false)
+	r.up(nil)
 	limit := r.limit
 	q, ok := holdQuery(st.spec.Connect.Query, rp.Offset, limit)
 	if !ok {

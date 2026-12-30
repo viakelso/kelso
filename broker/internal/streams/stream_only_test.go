@@ -207,3 +207,34 @@ func TestMattermostChanges(t *testing.T) {
 		}
 	}
 }
+
+// TestStreamOnlyJoinsLiveSocket: a source stored while its connection's socket is already up misses what Slack pushes
+// until the stream takes it up, and no poll finds it: its first batch reports a gap, as at a connect. The source that
+// was on the socket all along got the change and reports none.
+func TestStreamOnlyJoinsLiveSocket(t *testing.T) {
+	h := newHarness(t)
+	const ts = "1768469400.000100"
+	con := h.slackConnection(false)
+	first := h.source(con, "slack.message.changed", slackArgs(fakes.SlackGeneral))
+	h.streamGap(first)
+	before, connects := h.gaps(first), h.connects()
+	var late string
+	h.together(func() {
+		late = h.sourceAs(con, "slack.message.changed", slackArgs(fakes.SlackGeneral), usrB)
+		h.changeSlack(fakes.Change{Kind: fakes.ChangeMessage, Target: fakes.SlackGeneral, ID: ts, Data: map[string]any{"text": "a new message"}})
+		h.changeSlack(fakes.Change{Kind: fakes.ChangeUpdate, Target: fakes.SlackGeneral, ID: ts, Data: map[string]any{"text": "edited early"}})
+		h.waitFor("the edit at the first source", latency, func() bool { return h.streamedHave(first, "edited early") })
+	})
+	h.streamGap(late)
+	if h.streamedHave(late, "edited early") {
+		t.Error("the late source got a change from before the stream took it up")
+	}
+	h.changeSlack(fakes.Change{Kind: fakes.ChangeUpdate, Target: fakes.SlackGeneral, ID: ts, Data: map[string]any{"text": "edited later"}})
+	h.waitFor("the next edit", latency, func() bool { return h.streamedHave(late, "edited later") })
+	if n := h.gaps(late); n != 1 {
+		t.Errorf("%d gaps reported to the late source, want 1", n)
+	}
+	if n := h.gaps(first); n != before || h.connects() != connects {
+		t.Errorf("the first source: %d gaps, was %d; connects %d, was %d", n, before, h.connects(), connects)
+	}
+}
