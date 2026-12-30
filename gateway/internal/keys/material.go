@@ -13,7 +13,8 @@ import (
 )
 
 // Material is the gateway's envelope.Store: each workspace's keys, wrapped by the deployment's root key, in
-// workspace_key_material under row-level security (ADR-0046). Each call is one short transaction of its own.
+// workspace_key_material under row-level security (ADR-0046). Each call is one short transaction, of its own or, with
+// a joined context (store.Join), inside the caller's.
 type Material struct{ st *store.Store }
 
 var _ envelope.Store = Material{}

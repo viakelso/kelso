@@ -156,7 +156,7 @@ func (s *Service) Request(ctx context.Context, p core.Principal, id core.Withhel
 	switch dec.Outcome {
 	case core.OutcomeAsk:
 	case core.OutcomeDeny:
-		return core.Approval{}, denial(dec)
+		return core.Approval{}, core.Denial(dec)
 	default:
 		// The floor makes every release ask; anything else is an engine fault, and nothing is released without a
 		// person.
@@ -223,19 +223,6 @@ func (s *Service) Request(ctx context.Context, p core.Principal, id core.Withhel
 func humanOnly(d *core.Decision) {
 	d.Floor, d.NoBatch = true, true
 	d.Approvers.HumanOnly, d.Approvers.Reviewers, d.Approvers.AllowSelf = true, false, false
-}
-
-// denial is the refusal of a release the policy denies.
-func denial(d core.Decision) *kelso.Error {
-	code := problem.Code(d.DenyCode)
-	if _, ok := problem.Lookup(code); !ok || code == "" {
-		code = problem.PolicyDenied
-	}
-	e := &kelso.Error{Code: code}
-	if len(d.Rules) > 0 {
-		e.Rule, e.Detail = d.Rules[0], d.Rules[0]
-	}
-	return e
 }
 
 // summary is the approval's one line: the rule or kind that withheld the value and the connection. Both are policy

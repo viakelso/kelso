@@ -26,6 +26,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/watchwire"
 	"viakelso.com/kelso/screen/filter"
@@ -260,16 +261,27 @@ type world struct {
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
+	return newWorldWith(t, store.Options{}, func(*store.Store) keywrap.KeyWrapper { return fakes.NewKeyWrapper() })
+}
+
+func newWorldWith(t *testing.T, opts store.Options, wrapper func(*store.Store) keywrap.KeyWrapper) *world {
+	t.Helper()
 	ctx := context.Background()
 	db := testkit.NewDB(t, migrations.FS)
-	st, err := store.Open(ctx, db.AppDSN, store.Options{})
+	st, err := store.Open(ctx, db.AppDSN, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	kw := fakes.NewKeyWrapper()
+	kw := wrapper(st)
 	km := keys.New(st, kw)
-	res, err := st.Bootstrap(ctx, store.BootstrapParams{WorkspaceName: "Test", OwnerHandle: "owner", Provision: km.Provision})
+	res, err := st.Bootstrap(ctx, store.BootstrapParams{WorkspaceName: "Test", OwnerHandle: "owner",
+		Provision: func(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) error {
+			if err := km.Backend(ctx, wsp); err != nil {
+				return err
+			}
+			return km.Provision(ctx, q, wsp)
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}

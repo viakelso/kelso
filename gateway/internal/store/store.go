@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -40,7 +41,7 @@ var (
 
 // Store is a pool of connections as the application role. It is safe for concurrent use.
 type Store struct {
-	pool *pgxpool.Pool
+	pool connPool
 }
 
 // Options tune Open. The zero value is usable.
@@ -49,6 +50,11 @@ type Options struct {
 	MaxConns int32
 	// ConnectTimeout bounds each new connection (default 10 s).
 	ConnectTimeout time.Duration
+	// AcquireTimeout bounds the wait for a pooled connection (default DefaultAcquireTimeout); past it the call returns
+	// ErrBusy.
+	AcquireTimeout time.Duration
+	// Log gets a line, without content, for each wait that ended in ErrBusy (default slog.Default()).
+	Log *slog.Logger
 	// AllowUnverifiedTLS accepts a connection to another host without a verified certificate (ErrUnverifiedTLS): for a
 	// network nobody else reaches, as the compose install's internal one.
 	AllowUnverifiedTLS bool
@@ -81,7 +87,7 @@ func Open(ctx context.Context, dsn string, opts Options) (*Store, error) {
 		pool.Close()
 		return nil, err
 	}
-	return &Store{pool: pool}, nil
+	return &Store{pool: newConnPool(pool, opts)}, nil
 }
 
 // checkRole refuses roles that row-level security doesn't bind (11 Workspace isolation: kelso_app is "neither owner
@@ -118,43 +124,55 @@ func checkRole(ctx context.Context, pool *pgxpool.Pool) error {
 }
 
 // Close closes every connection of the pool.
-func (s *Store) Close() { s.pool.Close() }
+func (s *Store) Close() { s.pool.p.Close() }
 
 // Ping checks that the database is reachable.
-func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
+func (s *Store) Ping(ctx context.Context) error {
+	c, err := s.pool.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Release()
+	return c.Ping(ctx)
+}
 
 // WithWorkspace runs fn in a transaction with kelso.workspace set to ten via set_config(..., true), so the value can't
 // leak across pooled connections. It commits when fn returns nil and rolls back otherwise (also when fn panics; the
-// panic is then re-raised). The error of fn is returned unchanged, so callers can match it with errors.Is/As.
+// panic is then re-raised). The error of fn is returned unchanged, so callers can match it with errors.Is/As. When no
+// connection comes free in time it returns ErrBusy, and fn did not run.
 //
-// q is valid only during fn. fn must not call WithWorkspace itself: that would take a second connection from the pool
-// and run outside this transaction.
+// q is valid only during fn. Whatever fn calls that opens a transaction itself gets Join(ctx, q), so it runs inside
+// this one; with fn's own ctx it would take a second connection from the pool while this one is held.
 func (s *Store) WithWorkspace(ctx context.Context, wsp ids.WorkspaceID, fn func(q *Queries) error) (err error) {
 	if ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
 		return ErrBadWorkspace
 	}
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return fmt.Errorf("store: begin: %w", redact(err))
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			// Rollback on a context that is already done would fail; the connection is then closed by pgx, which
-			// also ends the transaction.
-			_ = tx.Rollback(context.WithoutCancel(ctx))
+	if t, ok := ctx.Value(joinKey{}).(*openTx); ok && t != nil && t.st == s {
+		if t.wsp != string(wsp) {
+			return ErrJoinedWorkspace
 		}
-	}()
-	if _, err := tx.Exec(ctx, `SELECT set_config('kelso.workspace', $1, true)`, string(wsp)); err != nil {
-		return fmt.Errorf("store: set workspace: %w", redact(err))
+		return t.savepoint(ctx, fn)
 	}
-	if err := fn(New(tx)); err != nil {
+	tx, done, err := s.pool.begin(ctx)
+	if err != nil {
+		return fmt.Errorf("store: begin: %w", err)
+	}
+	var after []func()
+	err = func() error {
+		defer done()
+		return finish(ctx, tx, "transaction", func() error {
+			if _, err := tx.Exec(ctx, `SELECT set_config('kelso.workspace', $1, true)`, string(wsp)); err != nil {
+				return fmt.Errorf("store: set workspace: %w", redact(err))
+			}
+			return fn(New(&openTx{Tx: tx, st: s, wsp: string(wsp), after: &after}))
+		})
+	}()
+	if err != nil {
 		return err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("store: commit: %w", redact(err))
+	for _, f := range after {
+		f()
 	}
-	committed = true
 	return nil
 }
 

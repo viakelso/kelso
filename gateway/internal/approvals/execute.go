@@ -307,17 +307,8 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 		dec = s.cfg.Policy.Decide(ctx, d, core.DecisionContext{Approved: true})
 	}
 	if dec.Outcome != core.OutcomeAllow {
-		code := dec.DenyCode
-		if code == "" {
-			code = string(problem.PolicyDenied)
-		}
-		ke := kelso.New(problem.Code(code), "")
-		if _, ok := problem.Lookup(ke.Code); !ok {
-			ke = kelso.New(problem.PolicyDenied, "")
-		}
-		if len(dec.Rules) > 0 {
-			ke.Rule = dec.Rules[0]
-		}
+		ke := core.Denial(dec)
+		ke.Detail = ""
 		return d, dec, s.failClaim(ctx, rec, string(ke.Code),
 			"re-decision: "+string(dec.Outcome)+" ("+strings.Join(dec.Rules, ", ")+")", ke)
 	}
