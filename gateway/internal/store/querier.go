@@ -1318,6 +1318,10 @@ type Querier interface {
 	WatchBatchInsert(ctx context.Context, arg WatchBatchInsertParams) error
 	// When the source's latest batch before @before was accepted: where a gap starts.
 	WatchBatchLastAccepted(ctx context.Context, workspaceID string, sourceID string, before time.Time) ([]time.Time, error)
+	// Serialises the batches of a source for the rest of the transaction, before any subscription is locked: the second of two
+	// identical batches then finds the first one's record. A lock of its own, since a source's row is locked after its
+	// subscriptions.
+	WatchBatchLock(ctx context.Context, sourceID string, workspaceID string) error
 	// Dedupe records older than any batch a broker can still re-send.
 	WatchBatchPrune(ctx context.Context, workspaceID string, before time.Time) (int64, error)
 	// The connection a source or watch is on: its connector, major, status and the broker holding its record.

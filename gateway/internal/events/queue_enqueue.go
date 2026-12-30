@@ -537,10 +537,14 @@ func earlier(a, b string) bool {
 
 // systemEvent builds one of kelso's own events (api/schemas/event.v1.json, system_event) with a random id.
 func systemEvent(typ, subject string, data map[string]any, now time.Time) (core.QueuedEvent, error) {
+	return systemEventWithID(ids.New(ids.PrefixEvent), typ, subject, data, now)
+}
+
+// systemEventWithID is systemEvent with the given id.
+func systemEventWithID(id, typ, subject string, data map[string]any, now time.Time) (core.QueuedEvent, error) {
 	if data == nil {
 		data = map[string]any{}
 	}
-	id := ids.New(ids.PrefixEvent)
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)

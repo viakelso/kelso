@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,6 +25,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/eventref"
 	"viakelso.com/kelso/pkg/issued"
 	"viakelso.com/kelso/pkg/watchwire"
 	"viakelso.com/kelso/screen"
@@ -306,12 +309,8 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 			"source", logID(b.GetSourceId()))
 		return in.reject(ctx, wsp, brk, b, RejectForeignSource)
 	}
-	mismatch := false
-	if len(known) > 0 {
-		if watchwire.Equal(known[0].BatchHash, hash) {
-			return &brokerv1.WatchAck{SourceId: h.src.ID, Epoch: b.GetEpoch(), Seq: b.GetSeq()}, nil
-		}
-		mismatch = true // only a broker fault re-uses (source, epoch, seq): processed anyway, the queue dedupes
+	if len(known) > 0 && watchwire.Equal(known[0].BatchHash, hash) {
+		return &brokerv1.WatchAck{SourceId: h.src.ID, Epoch: b.GetEpoch(), Seq: b.GetSeq()}, nil
 	}
 	k, err := in.cfg.Kinds.Kind(h.conn.Connector, int(h.conn.ConnectorMajor), h.src.Kind)
 	if err != nil {
@@ -351,20 +350,19 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 	if err != nil {
 		return nil, err
 	}
-	gapTo := map[core.OwnerKey]bool{}
-	gapFrom := h.src.CreatedAt
-	// Enqueue locks each subscription's row: in id order, as every path that locks several subscriptions does.
-	slices.SortFunc(subs, func(a, b *subscriber) int { return strings.Compare(string(a.sub), string(b.sub)) })
 	err = in.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-		if gap {
-			last, err := q.WatchBatchLastAccepted(ctx, string(wsp), h.src.ID, now)
-			if err != nil {
-				return err
-			}
-			if len(last) > 0 {
-				gapFrom = last[0]
-			}
+		// The same batch may have been accepted since the first look, by another call or another gateway.
+		if err := q.WatchBatchLock(ctx, h.src.ID, string(wsp)); err != nil {
+			return err
 		}
+		known, err := q.WatchBatchGet(ctx, string(wsp), h.src.ID, epoch, seq)
+		if err != nil {
+			return err
+		}
+		if len(known) > 0 && watchwire.Equal(known[0].BatchHash, hash) {
+			return nil
+		}
+		mismatch := len(known) > 0 // only a broker fault re-uses (source, epoch, seq): processed anyway, the queue dedupes
 		// The watches may have changed while the batch was screened: queue only for subscriptions still fed.
 		cur, err := in.subscribers(ctx, q, wsp, h.src.ID)
 		if err != nil {
@@ -373,13 +371,14 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 		live := map[core.SubscriptionID]bool{}
 		for _, s := range cur {
 			live[s.sub] = true
-			if gap {
-				gapTo[ownerOf(s.owner)] = true
-			}
 		}
+		events := map[core.SubscriptionID][]core.QueuedEvent{}
 		for _, s := range subs {
 			if !live[s.sub] {
 				continue
+			}
+			if qe := queued[s.sub]; len(qe) > 0 {
+				events[s.sub] = slices.Clone(qe)
 			}
 			if w := withheld[s.sub]; len(w) > 0 && in.cfg.Withheld != nil {
 				for ev, vals := range w {
@@ -388,10 +387,20 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 					}
 				}
 			}
-			if qe := queued[s.sub]; len(qe) > 0 {
-				if err := in.cfg.Sink.Enqueue(ctx, q, wsp, s.sub, qe); err != nil {
-					return err
-				}
+		}
+		if gap {
+			ev, to, err := in.gapEvent(ctx, q, wsp, h.src, epoch, seq, mismatch, cur, now)
+			if err != nil {
+				return err
+			}
+			for _, sub := range to {
+				events[sub] = append(events[sub], ev)
+			}
+		}
+		// Enqueue locks each subscription's row: in id order, as every path that locks several subscriptions does.
+		for _, sub := range slices.Sorted(maps.Keys(events)) {
+			if err := in.cfg.Sink.Enqueue(ctx, q, wsp, sub, events[sub]); err != nil {
+				return err
 			}
 		}
 		if err := q.WatchBatchInsert(ctx, store.WatchBatchInsertParams{WorkspaceID: string(wsp), SourceID: h.src.ID,
@@ -421,9 +430,6 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 	})
 	if err != nil {
 		return nil, err
-	}
-	for o := range gapTo {
-		in.gapEvent(ctx, wsp, o, h.src, gapFrom, now)
 	}
 	return &brokerv1.WatchAck{SourceId: h.src.ID, Epoch: b.GetEpoch(), Seq: b.GetSeq()}, nil
 }
@@ -604,19 +610,60 @@ func (in *Intake) screenOne(ctx context.Context, p core.Principal, def core.OpDe
 	return screened{item: item, sc: &sc, taint: taint, withheld: out.Withheld, surface: survived(n.ev, item)}, nil
 }
 
-// gapEvent tells an owner's subscriptions that the broker missed changes of a source (an expired sync token, an
-// overflow): one subscription.gap system event, best effort.
+// gapEvent is the event that tells of missed changes of a source (an expired sync token, an overflow, an event the
+// checks refused), and the subscriptions it goes to: those of the owners the source feeds (cur) that added its type. It
+// is queued in the transaction that accepts the batch, so neither is stored without the other.
 //
-// from is when the source's previous batch was accepted (where the missed changes may start), to when this one
+// Its from is when the source's previous batch was accepted (where the missed changes may start), its to when this one
 // was; dropped counts queued events kelso dropped, which a source gap has none of (the broker can't count what it
 // missed).
-func (in *Intake) gapEvent(ctx context.Context, wsp core.WorkspaceID, o core.OwnerKey, src store.Source, from, to time.Time) {
-	err := in.cfg.Sink.System(ctx, wsp, core.Audience{Root: o.Root, Owner: &o}, "subscription.gap", src.ID,
-		map[string]any{"sources": []map[string]any{{"source": src.ID, "kind": src.Kind, "from": rfc3339(from),
-			"to": rfc3339(to)}}, "dropped": 0})
+func (in *Intake) gapEvent(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, src store.Source, epoch, seq int64,
+	mismatch bool, cur []*subscriber, now time.Time) (core.QueuedEvent, []core.SubscriptionID, error) {
+	from := src.CreatedAt
+	last, err := q.WatchBatchLastAccepted(ctx, string(wsp), src.ID, now)
 	if err != nil {
-		in.cfg.Log.DebugContext(ctx, "gap event", "err", err.Error())
+		return core.QueuedEvent{}, nil, err
 	}
+	if len(last) > 0 {
+		from = last[0]
+	}
+	id := ids.New(ids.PrefixEvent) // of a second batch under one number: a gap of its own, whatever the first had
+	if !mismatch {
+		if id, err = gapID(src.ID, epoch, seq); err != nil {
+			return core.QueuedEvent{}, nil, err
+		}
+	}
+	ev, err := systemEventWithID(id, TypeGap, src.ID, map[string]any{"sources": []map[string]any{{"source": src.ID, "kind": src.Kind,
+		"from": rfc3339(from), "to": rfc3339(now)}}, "dropped": 0}, now)
+	if err != nil {
+		return core.QueuedEvent{}, nil, err
+	}
+	owners := map[core.OwnerKey]bool{}
+	for _, s := range cur {
+		owners[ownerOf(s.owner)] = true
+	}
+	rows, err := q.SubsForSystemType(ctx, string(wsp), TypeGap)
+	if err != nil {
+		return core.QueuedEvent{}, nil, err
+	}
+	var to []core.SubscriptionID
+	for _, r := range rows {
+		if owners[core.OwnerKey{Root: core.PrincipalID(r.RootPrincipalID), Client: r.Client}] {
+			to = append(to, core.SubscriptionID(r.ID))
+		}
+	}
+	return ev, to, nil
+}
+
+// gapID is the id of a batch's gap event, the same whenever the batch is processed, so a queue keeps one copy. It is made
+// from the batch's number, never its hash: what an event leaves out must not show in its id.
+func gapID(src string, epoch, seq int64) (string, error) {
+	pre, err := eventref.Preimage("kelso-gap-v1", src, strconv.FormatInt(epoch, 10), strconv.FormatInt(seq, 10))
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(pre)
+	return string(ids.PrefixEvent) + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:16])), nil
 }
 
 // wellFormed reports whether a summary names its receipts as reconcile reads them (tlog.ReconcilePolls): a range from

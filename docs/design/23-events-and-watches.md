@@ -802,7 +802,9 @@ broker that holds the connection, and admits and reports against it (above). `So
 or the next session, so they mustn't wait behind slow batches nor be dropped with them.
 
 The broker commits a source's cursor **only after the gateway's `WatchAck`** for that batch, and the gateway sends
-the ack only after the batch's events are committed to the queues in one transaction. A crash anywhere repeats the
+the ack only after the batch's events are committed to the queues in one transaction, the source's gap event among them
+when the batch has one: a batch is never accepted without its gap, and copies of a batch, one after the other or at the
+same time, give one gap. A crash anywhere repeats the
 batch, never skips it. A broker that gets no ack within 60 s re-sends the batch, byte for byte, with the same epoch
 and `seq`.
 
@@ -896,8 +898,8 @@ or in `changes`, which then names the word in a thin event too. So **an id is ma
 of what every event with it shows**, whatever a data rule or `content: none` leaves out.
 
 The gateway doesn't deliver an event it can't check: a type, item or variant the kind doesn't declare, a variant or a
-version the event wouldn't show. It is no silent loss: the source's subscriptions get a `subscription.gap` for the time
-since its last batch, without what was refused, and `last_gap_at` of the watch says it. The batch's other events are
+version the event wouldn't show. It is no silent loss: the subscriptions of the source's owners that added the type
+`subscription.gap` to their `system_types` get one for the time since its last batch, without what was refused, and `last_gap_at` of the watch says it. The batch's other events are
 delivered and the batch is accepted, since sending it again would end the same way.
 
 | Variant | Kinds | Shown by |
