@@ -338,7 +338,7 @@ func TestEventsTailPeekLeavesTheConsumerAlone(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	streaming := make(chan struct{})
+	streaming := make(chan struct{}, 1) // buffered: the event may come before the test waits for it
 	hold := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
