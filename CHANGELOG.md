@@ -53,7 +53,7 @@ This will be the first public release. **There is no upgrade path from an instal
   the user is enabled.
 - `Idempotency-Key` on writes, watches and subscriptions, with a lookup of what became of a request.
 - The error of a refused call says in `reached_service` whether the call may have reached the service: `no` when it
-  certainly didn't, else `unknown`.
+  certainly didn't, else `unknown`. The lookup of an `Idempotency-Key` says the same for a client that lost the answer.
 - A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
   profiles.
 - A public REST API and a Go SDK.

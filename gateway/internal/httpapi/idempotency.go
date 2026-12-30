@@ -173,6 +173,8 @@ func (s *Server) GetIdempotencyKey(ctx context.Context, req gen.GetIdempotencyKe
 		out.State = gen.IdempotencyOutcomeStateInProgress
 	case idempotency.Lost:
 		out.State = gen.IdempotencyOutcomeStateUnknownOutcome
+		unknown := gen.IdempotencyOutcomeReachedServiceUnknown
+		out.ReachedService = &unknown
 	case idempotency.Finished:
 		if out, err = s.lookupOutcome(ctx, p, e.Outcome); err != nil {
 			return nil, err
@@ -206,11 +208,20 @@ func (s *Server) lookupOutcome(ctx context.Context, p core.Principal, o idempote
 	out := gen.IdempotencyOutcome{State: gen.IdempotencyOutcomeStateDone, Call: nonEmpty(m.Call),
 		Approval: nonEmpty(m.Approval), Watch: nonEmpty(m.Watch), Subscription: nonEmpty(m.Subscription)}
 	done := func(st gen.IdempotencyOutcomeStatus) { out.Status = &st }
-	failed := func(code string) {
+	// What the call's own answer said about the service (Problem, reached_service).
+	reached := func(r kelso.Reached) {
+		out.ReachedService = (*gen.IdempotencyOutcomeReachedService)(nonEmpty(string(r)))
+	}
+	failed := func(code string, r kelso.Reached) {
 		if code == string(problem.UnknownOutcome) {
 			out.State = gen.IdempotencyOutcomeStateUnknownOutcome
+			reached(kelso.ReachedUnknown)
 			return
 		}
+		if r != kelso.ReachedNo {
+			r = kelso.ReachedUnknown // also a record that doesn't say
+		}
+		reached(r)
 		done(gen.IdempotencyOutcomeStatusFailed)
 		if code == "" {
 			code = string(problem.Internal)
@@ -238,21 +249,31 @@ func (s *Server) lookupOutcome(ctx context.Context, p core.Principal, o idempote
 			done(gen.IdempotencyOutcomeStatusOk)
 		case core.ApprovalDenied:
 			done(gen.IdempotencyOutcomeStatusDenied)
+			reached(kelso.ReachedNo)
 		case core.ApprovalExpired:
 			done(gen.IdempotencyOutcomeStatusExpired)
+			reached(kelso.ReachedNo)
 		case core.ApprovalCancelled:
 			done(gen.IdempotencyOutcomeStatusCancelled)
+			reached(kelso.ReachedNo)
 		case core.ApprovalFailed:
 			code := ""
 			if a.Result != nil {
 				code = a.Result.Code
 			}
-			failed(code)
+			// The approval doesn't keep it; the call's error does, for as long as the approval wait can have it.
+			var ke *kelso.Error
+			r := kelso.ReachedUnknown
+			if _, rerr, ok := s.cfg.Results.For(ctx, p.Workspace, p, a); ok && errors.As(rerr, &ke) {
+				r = ke.ReachedService()
+			}
+			failed(code, r)
 		default: // unknown, and any status added later: never a claim that the call ran or didn't
 			out.State = gen.IdempotencyOutcomeStateUnknownOutcome
+			reached(kelso.ReachedUnknown)
 		}
 	default:
-		failed(m.Code)
+		failed(m.Code, kelso.Reached(m.Reached))
 	}
 	return out, nil
 }

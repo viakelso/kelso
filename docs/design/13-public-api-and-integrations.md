@@ -131,6 +131,12 @@ scopes of the request it looks up: `ops:read` or `ops:write` for a call, `events
 | `done` + `watch` or `subscription` | the creation's id |
 | `unknown_outcome` | it may or may not have taken effect: check at the service before sending it under another key |
 
+A call that didn't succeed also has `reached_service` ([Errors](#errors)), as its own answer said it, so a client that
+lost that answer isn't left to guess: with `failed` what the problem said, `no` with `denied`, `expired` and
+`cancelled`, and `unknown` with `unknown_outcome`. For a failed approval that is `unknown` once kelso no longer keeps
+the call's error, as for the approval wait. The lookup leaves out what is about the refusal and not the outcome (the
+rule, the broker's code); a repeat with the key gives them.
+
 A held call is followed to where its approval is now, so the answer moves from `held` to `done` without a retry.
 
 ### Call response

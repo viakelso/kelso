@@ -2534,6 +2534,24 @@ func (e HeldMailDecision) Valid() bool {
 	}
 }
 
+// Defines values for IdempotencyOutcomeReachedService.
+const (
+	IdempotencyOutcomeReachedServiceNo      IdempotencyOutcomeReachedService = "no"
+	IdempotencyOutcomeReachedServiceUnknown IdempotencyOutcomeReachedService = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the IdempotencyOutcomeReachedService enum.
+func (e IdempotencyOutcomeReachedService) Valid() bool {
+	switch e {
+	case IdempotencyOutcomeReachedServiceNo:
+		return true
+	case IdempotencyOutcomeReachedServiceUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for IdempotencyOutcomeState.
 const (
 	IdempotencyOutcomeStateDone           IdempotencyOutcomeState = "done"
@@ -2804,6 +2822,24 @@ func (e ManagedConnectorOauthApp) Valid() bool {
 	case Host:
 		return true
 	case Own:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedOutcomeReachedService.
+const (
+	ManagedOutcomeReachedServiceNo      ManagedOutcomeReachedService = "no"
+	ManagedOutcomeReachedServiceUnknown ManagedOutcomeReachedService = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the ManagedOutcomeReachedService enum.
+func (e ManagedOutcomeReachedService) Valid() bool {
+	switch e {
+	case ManagedOutcomeReachedServiceNo:
+		return true
+	case ManagedOutcomeReachedServiceUnknown:
 		return true
 	default:
 		return false
@@ -6747,8 +6783,11 @@ type IdempotencyOutcome struct {
 	Call *string `json:"call,omitempty"`
 
 	// Code With status failed: the problem's code.
-	Code  *string                 `json:"code,omitempty"`
-	State IdempotencyOutcomeState `json:"state"`
+	Code *string `json:"code,omitempty"`
+
+	// ReachedService Whether a request of the call may have reached the service, as the call's own answer said it (Problem, reached_service). With status failed as that problem says; no with denied, expired and cancelled; unknown with state unknown_outcome. Absent for a call that ran (ok, tool_error), one that is still open, and a watch or subscription. Read a missing or any other value of a failed call as unknown.
+	ReachedService *IdempotencyOutcomeReachedService `json:"reached_service,omitempty"`
+	State          IdempotencyOutcomeState           `json:"state"`
 
 	// Status With state done. ok and tool_error: the call ran (CallResult.status). failed: it ended with the problem
 	// `code`; a request may have been sent. denied, expired, cancelled: its approval ended so, and nothing
@@ -6761,6 +6800,9 @@ type IdempotencyOutcome struct {
 	// Watch The id of the watch the request created.
 	Watch *string `json:"watch,omitempty"`
 }
+
+// IdempotencyOutcomeReachedService Whether a request of the call may have reached the service, as the call's own answer said it (Problem, reached_service). With status failed as that problem says; no with denied, expired and cancelled; unknown with state unknown_outcome. Absent for a call that ran (ok, tool_error), one that is still open, and a watch or subscription. Read a missing or any other value of a failed call as unknown.
+type IdempotencyOutcomeReachedService string
 
 // IdempotencyOutcomeState defines model for IdempotencyOutcome.State.
 type IdempotencyOutcomeState string
@@ -7184,8 +7226,11 @@ type ManagedOutcome struct {
 	Code *string `json:"code,omitempty"`
 
 	// History The database's past this answer was read from. It changes when a backup is restored; two of them can only be equal or different. It decides whether a refusal may end an access (37 When the history changes).
-	History HistoryId           `json:"history"`
-	State   ManagedOutcomeState `json:"state"`
+	History HistoryId `json:"history"`
+
+	// ReachedService Whether a request of the call may have reached the service, as the call's own answer said it (Problem, reached_service). With status failed as that problem says; no with denied, expired and cancelled; unknown with state unknown_outcome. Absent for a call that ran (ok, tool_error), one that is still open, and a watch or subscription. Read a missing or any other value of a failed call as unknown.
+	ReachedService *ManagedOutcomeReachedService `json:"reached_service,omitempty"`
+	State          ManagedOutcomeState           `json:"state"`
 
 	// Status With state done. ok and tool_error: the call ran (CallResult.status). failed: it ended with the problem
 	// `code`; a request may have been sent. denied, expired, cancelled: its approval ended so, and nothing
@@ -7198,6 +7243,9 @@ type ManagedOutcome struct {
 	// Watch The id of the watch the request created.
 	Watch *string `json:"watch,omitempty"`
 }
+
+// ManagedOutcomeReachedService Whether a request of the call may have reached the service, as the call's own answer said it (Problem, reached_service). With status failed as that problem says; no with denied, expired and cancelled; unknown with state unknown_outcome. Absent for a call that ran (ok, tool_error), one that is still open, and a watch or subscription. Read a missing or any other value of a failed call as unknown.
+type ManagedOutcomeReachedService string
 
 // ManagedOutcomeState defines model for ManagedOutcome.State.
 type ManagedOutcomeState string

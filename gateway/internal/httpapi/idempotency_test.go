@@ -17,6 +17,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/idempotency"
@@ -608,6 +609,93 @@ func TestIdempotencyLookupFailures(t *testing.T) {
 	}
 }
 
+// A client that lost the answer to a write learns from the lookup whether the service was reached, as the answer said.
+func TestLookupSaysWhetherTheServiceWasReached(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer func(core.ExecRequest) (core.ExecResult, error)
+		want   string
+	}{
+		"refused by the broker without proof": {func(req core.ExecRequest) (core.ExecResult, error) {
+			return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(),
+				Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalStoreUnavailable}}, nil
+		}, "unknown"},
+		"refused by the service": {func(req core.ExecRequest) (core.ExecResult, error) {
+			return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_OK,
+				Http: &brokerv1.HttpResponse{Status: http.StatusUnprocessableEntity}}, Body: []byte(`{}`)}, nil
+		}, "unknown"},
+		"answer lost": {func(req core.ExecRequest) (core.ExecResult, error) {
+			return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(),
+				Status: brokerv1.ExecResult_UNKNOWN_OUTCOME}}, nil
+		}, "unknown"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newIdemWorld(t)
+			me := w.principal()
+			w.router.Func = tc.answer
+			lost := w.send(me, http.MethodPost, commentPath, comment("LGTM"), "Idempotency-Key", "k").problem()
+			if lost["reached_service"] != tc.want {
+				t.Fatalf("the answer says %v, want %s", lost["reached_service"], tc.want)
+			}
+			if o, r := w.lookup(me, "k"); o.ReachedService == nil || string(*o.ReachedService) != tc.want {
+				t.Fatalf("the lookup doesn't say %s: %d %s", tc.want, r.code, r.body)
+			}
+		})
+	}
+	w := newIdemWorld(t)
+	me := w.principal()
+	w.send(me, http.MethodPost, commentPath, comment("LGTM"), "Idempotency-Key", "k-ok")
+	if o, r := w.lookup(me, "k-ok"); o.State != gen.IdempotencyOutcomeStateDone || o.ReachedService != nil {
+		t.Errorf("ran: %s", r.body)
+	}
+	// The gateway stopped during the call.
+	if _, err := w.keys.Begin(context.Background(), w.wsp, idempotency.Scope(me), "k-lost", [32]byte{}); err != nil {
+		t.Fatal(err)
+	}
+	if o, r := w.lookup(me, "k-lost"); o.State != gen.IdempotencyOutcomeStateInProgress || o.ReachedService != nil {
+		t.Errorf("running: %s", r.body)
+	}
+	w.idem.Advance(idempotency.Stale)
+	if o, r := w.lookup(me, "k-lost"); o.State != gen.IdempotencyOutcomeStateUnknownOutcome || o.ReachedService == nil ||
+		*o.ReachedService != gen.IdempotencyOutcomeReachedServiceUnknown {
+		t.Errorf("lost: %s", r.body)
+	}
+	// Nothing was sent: the key is free again.
+	w.router.Func = func(core.ExecRequest) (core.ExecResult, error) {
+		return core.ExecResult{}, kelso.New(problem.BrokerUnavailable, "")
+	}
+	if p := w.send(me, http.MethodPost, commentPath, comment("LGTM"), "Idempotency-Key", "k-unsent").problem(); p["reached_service"] != "no" {
+		t.Errorf("no broker: %v", p)
+	}
+	w.wantNotFound(me, "k-unsent")
+}
+
+// An approved call that failed says it too, while the gateway keeps its error, and unknown from then on.
+func TestLookupOfAFailedApproval(t *testing.T) {
+	w := newIdemWorld(t)
+	w.policy.Func = nil // writes ask
+	w.router.Func = func(core.ExecRequest) (core.ExecResult, error) {
+		return core.ExecResult{}, kelso.New(problem.BrokerUnavailable, "")
+	}
+	me := w.principal()
+	var held gen.ApprovalRequired
+	w.send(me, http.MethodPost, commentPath, comment("LGTM"), "Idempotency-Key", "k").json(&held)
+	id := held.Approval.Id
+	var st gen.ApprovalStatement
+	w.send(me, http.MethodPost, "/v1/approvals/statements", map[string]any{"approvals": []string{id}}).json(&st)
+	if r := w.send(me, http.MethodPost, "/v1/approvals/"+id+"/decision", map[string]any{"verdict": "approve",
+		"challenge_id": st.ChallengeId, "credential": assertionJSON()}); r.code != http.StatusOK {
+		t.Fatalf("decide: %d %s", r.code, r.body)
+	}
+	w.send(me, http.MethodGet, "/v1/approvals/"+id+"/wait?timeout=5", nil) // its answer is lost
+	for _, want := range []string{"no", "unknown"} {
+		o, r := w.lookup(me, "k")
+		if o.Status == nil || *o.Status != gen.IdempotencyOutcomeStatusFailed || o.ReachedService == nil || string(*o.ReachedService) != want {
+			t.Fatalf("want failed and %s: %d %s", want, r.code, r.body)
+		}
+		w.clock.Advance(pipeline.DefaultResultTTL + time.Second)
+	}
+}
+
 // A held call's lookup names the pending approval, and follows it once it is decided.
 func TestIdempotencyLookupHeld(t *testing.T) {
 	w := newIdemWorld(t)
@@ -620,22 +708,30 @@ func TestIdempotencyLookupHeld(t *testing.T) {
 		result   string
 		state    gen.IdempotencyOutcomeState
 		status   gen.IdempotencyOutcomeStatus
+		reached  string
 	}{
-		{"", "", gen.IdempotencyOutcomeStateHeld, ""},
-		{core.ApprovalApproved, "", gen.IdempotencyOutcomeStateHeld, ""},
-		{core.ApprovalExecuting, "", gen.IdempotencyOutcomeStateInProgress, ""},
-		{core.ApprovalExecuted, "", gen.IdempotencyOutcomeStateDone, gen.IdempotencyOutcomeStatusOk},
-		{core.ApprovalFailed, string(problem.Transient), gen.IdempotencyOutcomeStateDone, gen.IdempotencyOutcomeStatusFailed},
-		{core.ApprovalDenied, "", gen.IdempotencyOutcomeStateDone, gen.IdempotencyOutcomeStatusDenied},
-		{core.ApprovalExpired, "", gen.IdempotencyOutcomeStateDone, gen.IdempotencyOutcomeStatusExpired},
-		{core.ApprovalCancelled, "", gen.IdempotencyOutcomeStateDone, gen.IdempotencyOutcomeStatusCancelled},
-		{core.ApprovalUnknown, string(problem.UnknownOutcome), gen.IdempotencyOutcomeStateUnknownOutcome, ""},
+		{"", "", gen.IdempotencyOutcomeStateHeld, "", ""},
+		{core.ApprovalApproved, "", gen.IdempotencyOutcomeStateHeld, "", ""},
+		{core.ApprovalExecuting, "", gen.IdempotencyOutcomeStateInProgress, "", ""},
+		{core.ApprovalExecuted, "", gen.IdempotencyOutcomeStateDone, gen.IdempotencyOutcomeStatusOk, ""},
+		{core.ApprovalFailed, string(problem.Transient), gen.IdempotencyOutcomeStateDone, gen.IdempotencyOutcomeStatusFailed, "unknown"},
+		{core.ApprovalDenied, "", gen.IdempotencyOutcomeStateDone, gen.IdempotencyOutcomeStatusDenied, "no"},
+		{core.ApprovalExpired, "", gen.IdempotencyOutcomeStateDone, gen.IdempotencyOutcomeStatusExpired, "no"},
+		{core.ApprovalCancelled, "", gen.IdempotencyOutcomeStateDone, gen.IdempotencyOutcomeStatusCancelled, "no"},
+		{core.ApprovalUnknown, string(problem.UnknownOutcome), gen.IdempotencyOutcomeStateUnknownOutcome, "", "unknown"},
 	} {
 		w.approval.status, w.approval.result = c.approval, &core.ExecutionResult{Status: c.approval, Code: c.result}
 		o, r := w.lookup(me, "k-held")
 		var status gen.IdempotencyOutcomeStatus
 		if o.Status != nil {
 			status = *o.Status
+		}
+		reached := ""
+		if o.ReachedService != nil {
+			reached = string(*o.ReachedService)
+		}
+		if reached != c.reached {
+			t.Errorf("approval %q: reached_service %q, want %q", c.approval, reached, c.reached)
 		}
 		code := c.result
 		if c.state != gen.IdempotencyOutcomeStateDone {

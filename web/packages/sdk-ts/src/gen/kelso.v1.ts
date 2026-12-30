@@ -5297,6 +5297,11 @@ export interface components {
             status?: "ok" | "tool_error" | "failed" | "denied" | "expired" | "cancelled";
             /** @description With status failed: the problem's code. */
             code?: string;
+            /**
+             * @description Whether a request of the call may have reached the service, as the call's own answer said it (Problem, reached_service). With status failed as that problem says; no with denied, expired and cancelled; unknown with state unknown_outcome. Absent for a call that ran (ok, tool_error), one that is still open, and a watch or subscription. Read a missing or any other value of a failed call as unknown.
+             * @enum {string}
+             */
+            reached_service?: "no" | "unknown";
             /** @description The call's id, when it is known. */
             call?: string;
             /** @description The approval's id, when the call was held. */
