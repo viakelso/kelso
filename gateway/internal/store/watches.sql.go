@@ -1466,6 +1466,49 @@ func (q *Queries) WatchUpdate(ctx context.Context, arg WatchUpdateParams) error 
 	return err
 }
 
+const watchesDeleteForSubscription = `-- name: WatchesDeleteForSubscription :many
+DELETE FROM watches WHERE workspace_id = $1 AND subscription_id = $2
+RETURNING id, source_id, connection_id, kind, chain, client
+`
+
+type WatchesDeleteForSubscriptionRow struct {
+	ID           string
+	SourceID     string
+	ConnectionID string
+	Kind         string
+	Chain        []string
+	Client       string
+}
+
+// Deletes the watches feeding a subscription about to be deleted, paused ones too, and returns them with their sources,
+// so the sources can be released (its foreign key would delete them, but release and audit nothing).
+func (q *Queries) WatchesDeleteForSubscription(ctx context.Context, workspaceID string, subscriptionID string) ([]WatchesDeleteForSubscriptionRow, error) {
+	rows, err := q.db.Query(ctx, watchesDeleteForSubscription, workspaceID, subscriptionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WatchesDeleteForSubscriptionRow{}
+	for rows.Next() {
+		var i WatchesDeleteForSubscriptionRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SourceID,
+			&i.ConnectionID,
+			&i.Kind,
+			&i.Chain,
+			&i.Client,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const watchesForReevaluation = `-- name: WatchesForReevaluation :many
 SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s FROM watches
 WHERE workspace_id = $1 AND id > $2 AND (status = 'active' OR paused_reason = 'policy')
@@ -1736,50 +1779,6 @@ func (q *Queries) WatchesOnInactiveConnections(ctx context.Context, workspaceID 
 			return nil, err
 		}
 		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const watchesPauseForSubscription = `-- name: WatchesPauseForSubscription :many
-UPDATE watches SET status = 'paused', paused_reason = 'user', updated_at = $1
-WHERE workspace_id = $2 AND subscription_id = $3 AND status = 'active'
-RETURNING id, source_id, connection_id, kind, chain, client
-`
-
-type WatchesPauseForSubscriptionRow struct {
-	ID           string
-	SourceID     string
-	ConnectionID string
-	Kind         string
-	Chain        []string
-	Client       string
-}
-
-// Pauses the active watches feeding a subscription about to be deleted (its foreign key then sets them NULL, which
-// only a paused watch may be) and returns them with their sources, so the sources can be released.
-func (q *Queries) WatchesPauseForSubscription(ctx context.Context, now time.Time, workspaceID string, subscriptionID *string) ([]WatchesPauseForSubscriptionRow, error) {
-	rows, err := q.db.Query(ctx, watchesPauseForSubscription, now, workspaceID, subscriptionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []WatchesPauseForSubscriptionRow{}
-	for rows.Next() {
-		var i WatchesPauseForSubscriptionRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.SourceID,
-			&i.ConnectionID,
-			&i.Kind,
-			&i.Chain,
-			&i.Client,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

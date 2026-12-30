@@ -623,6 +623,11 @@ func (f *Fake) subscription(w http.ResponseWriter, r *http.Request, id string, b
 		writeJSON(w, http.StatusOK, f.metaLocked(s))
 	case http.MethodDelete:
 		delete(f.subs, id)
+		for w, wt := range f.watches {
+			if wt.Subscription == id {
+				delete(f.watches, w)
+			}
+		}
 		s.wakeLocked()
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -1104,11 +1109,11 @@ func (f *Fake) routeMyApps(w http.ResponseWriter, r *http.Request, rest []string
 		for i, a := range f.mine {
 			if a.App == rest[0] {
 				f.mine = append(f.mine[:i], f.mine[i+1:]...)
-				for _, wt := range f.watches {
-					wt.Status = "paused"
-					reason := api.WatchPausedReason("consent")
-					wt.PausedReason = &reason
+				for id, s := range f.subs { // the gateway deletes the app's subscriptions, and its watches with them
+					delete(f.subs, id)
+					s.wakeLocked()
 				}
+				clear(f.watches)
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}

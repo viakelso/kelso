@@ -161,8 +161,8 @@ func (s *Watches) apply(ctx context.Context, wsp core.WorkspaceID, r store.Watch
 				return err
 			}
 			return evaluated()
-		case !active && allowed && row.SubscriptionID != nil:
-			if err := subscriptionOwned(ctx, q, wsp, core.SubscriptionID(*row.SubscriptionID), ownerOf(p)); err != nil {
+		case !active && allowed:
+			if err := subscriptionOwned(ctx, q, wsp, core.SubscriptionID(row.SubscriptionID), ownerOf(p)); err != nil {
 				return evaluated()
 			}
 			pl.version = hash

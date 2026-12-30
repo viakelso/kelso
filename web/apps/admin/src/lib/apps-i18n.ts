@@ -36,7 +36,7 @@ const en = {
     allow: "Allow",
     scopes: "Scopes",
     revokeTitle: (name: string | undefined) => `Revoke ${name ?? "this app"}?`,
-    revokeBody: "Its tokens for you end at once, its watches on your behalf pause, and its subscriptions are deleted with the events waiting in them. Connect it again from the app to bring it back.",
+    revokeBody: "Its tokens for you end at once, and its watches and subscriptions on your behalf are deleted with the events waiting in them. Connect it again from the app to bring it back.",
   },
   // One app and one connection: the add-account link and the connection page (27 The add-account link).
   access: {
@@ -106,7 +106,7 @@ const en = {
   changed: "Changed.",
   changeDescription: "A change that loosens the app (more scopes, grants or redirect URIs, new keys, interactive, a lower floor, client approvals on or a longer approval age, enabling it again) needs your passkey; narrowing doesn't.",
   disableTitle: (name: string) => `Disable ${name}?`,
-  disableBody: "Every user's tokens for it end at once, its watches pause, and its subscriptions are deleted with their queued events. Enabling it again needs your passkey, and users connect it again.",
+  disableBody: "Every user's tokens for it end at once, and its watches and subscriptions are deleted with their queued events. Enabling it again needs your passkey, and users connect it again.",
   disableApp: "Disable app",
   // The step-up dialog.
   stepUp: {

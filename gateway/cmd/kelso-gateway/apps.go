@@ -166,7 +166,7 @@ func runApps(ctx context.Context, reg core.AppRegistry, p core.Principal, args [
 					"again through the running gateway (DELETE /v1/admin/apps/%s), which pauses them and deletes them.\n", *app, *app)
 				return nil
 			}
-			fmt.Fprintf(stdout, "disabled %s: its token families ended, its watches paused and its subscriptions were deleted\n", *app)
+			fmt.Fprintf(stdout, "disabled %s: its token families ended, and its watches and subscriptions were deleted\n", *app)
 			return nil
 		}
 		a, err := reg.Get(ctx, p, core.AppID(*app))

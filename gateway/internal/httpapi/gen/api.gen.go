@@ -11046,7 +11046,7 @@ type ServerInterface interface {
 	// RegisterApp Register an app as a confidential client acting for users (admin:apps, step-up).
 	// (POST /v1/admin/apps)
 	RegisterApp(w http.ResponseWriter, r *http.Request, params RegisterAppParams)
-	// DisableApp Disable an app; every family of it ends, its watches pause and its subscriptions are deleted with their keys.
+	// DisableApp Disable an app; every family of it ends, and its subscriptions are deleted with their keys and watches.
 	// (DELETE /v1/admin/apps/{app})
 	DisableApp(w http.ResponseWriter, r *http.Request, app AppPath)
 	// GetApp One registered app.
@@ -11487,7 +11487,7 @@ type ServerInterface interface {
 	// ListMyApps Apps the caller has connected (consented to).
 	// (GET /v1/me/apps)
 	ListMyApps(w http.ResponseWriter, r *http.Request)
-	// RevokeMyApp Revoke the caller's consent; every family of the app for the caller ends, its watches pause and its subscriptions are deleted.
+	// RevokeMyApp Revoke the caller's consent; every family of the app for the caller ends, and its subscriptions are deleted with their watches.
 	// (DELETE /v1/me/apps/{app})
 	RevokeMyApp(w http.ResponseWriter, r *http.Request, app AppPath)
 	// RemoveMyAppConnection Take one connection away from an app the caller connected.
@@ -11574,7 +11574,7 @@ type ServerInterface interface {
 	// CreateSubscription Create a subscription owned by the caller's chain (scope events:read).
 	// (POST /v1/subscriptions)
 	CreateSubscription(w http.ResponseWriter, r *http.Request, params CreateSubscriptionParams)
-	// DeleteSubscription Delete a subscription and destroy its key, so its queued events are gone at once.
+	// DeleteSubscription Delete a subscription with the watches feeding it and destroy its key, so its queued events are gone at once.
 	// (DELETE /v1/subscriptions/{subscription})
 	DeleteSubscription(w http.ResponseWriter, r *http.Request, subscription SubscriptionPath)
 	// GetSubscription One subscription's metadata.
@@ -28189,7 +28189,7 @@ type StrictServerInterface interface {
 	// RegisterApp Register an app as a confidential client acting for users (admin:apps, step-up).
 	// (POST /v1/admin/apps)
 	RegisterApp(ctx context.Context, request RegisterAppRequestObject) (RegisterAppResponseObject, error)
-	// DisableApp Disable an app; every family of it ends, its watches pause and its subscriptions are deleted with their keys.
+	// DisableApp Disable an app; every family of it ends, and its subscriptions are deleted with their keys and watches.
 	// (DELETE /v1/admin/apps/{app})
 	DisableApp(ctx context.Context, request DisableAppRequestObject) (DisableAppResponseObject, error)
 	// GetApp One registered app.
@@ -28630,7 +28630,7 @@ type StrictServerInterface interface {
 	// ListMyApps Apps the caller has connected (consented to).
 	// (GET /v1/me/apps)
 	ListMyApps(ctx context.Context, request ListMyAppsRequestObject) (ListMyAppsResponseObject, error)
-	// RevokeMyApp Revoke the caller's consent; every family of the app for the caller ends, its watches pause and its subscriptions are deleted.
+	// RevokeMyApp Revoke the caller's consent; every family of the app for the caller ends, and its subscriptions are deleted with their watches.
 	// (DELETE /v1/me/apps/{app})
 	RevokeMyApp(ctx context.Context, request RevokeMyAppRequestObject) (RevokeMyAppResponseObject, error)
 	// RemoveMyAppConnection Take one connection away from an app the caller connected.
@@ -28717,7 +28717,7 @@ type StrictServerInterface interface {
 	// CreateSubscription Create a subscription owned by the caller's chain (scope events:read).
 	// (POST /v1/subscriptions)
 	CreateSubscription(ctx context.Context, request CreateSubscriptionRequestObject) (CreateSubscriptionResponseObject, error)
-	// DeleteSubscription Delete a subscription and destroy its key, so its queued events are gone at once.
+	// DeleteSubscription Delete a subscription with the watches feeding it and destroy its key, so its queued events are gone at once.
 	// (DELETE /v1/subscriptions/{subscription})
 	DeleteSubscription(ctx context.Context, request DeleteSubscriptionRequestObject) (DeleteSubscriptionResponseObject, error)
 	// GetSubscription One subscription's metadata.

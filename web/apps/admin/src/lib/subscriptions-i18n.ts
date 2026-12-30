@@ -32,7 +32,7 @@ const en = {
   unacked: (n: number, ttl: string) => `${n} unacknowledged (kept ${ttl} at most)`,
   dead: (n: number) => `${n} dead letter${n === 1 ? "" : "s"} after 50 deliveries`,
   deleteTitle: "Delete this subscription?",
-  deleteBody: "Its key is destroyed, so its queued events are gone at once, and the watches feeding it stop delivering. The app has to create a new one.",
+  deleteBody: "Its key is destroyed, so its queued events are gone at once, and the watches feeding it are deleted. The app has to create a new one.",
   cancel: "Cancel",
   deleteSubscription: "Delete subscription",
   /** The app page's section. */

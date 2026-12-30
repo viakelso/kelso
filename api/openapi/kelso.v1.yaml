@@ -4055,7 +4055,7 @@ paths:
       operationId: deleteSubscription
       x-kelso-workspace: home
       x-kelso-scopes: [events:read, admin:connections]
-      summary: Delete a subscription and destroy its key, so its queued events are gone at once.
+      summary: Delete a subscription with the watches feeding it and destroy its key, so its queued events are gone at once.
       x-kelso-stability: beta
       x-kelso-cli: kelso subscriptions delete
       parameters:
@@ -4314,7 +4314,7 @@ paths:
       operationId: disableApp
       x-kelso-workspace: home
       x-kelso-scopes: [admin:apps]
-      summary: Disable an app; every family of it ends, its watches pause and its subscriptions are deleted with their keys.
+      summary: Disable an app; every family of it ends, and its subscriptions are deleted with their keys and watches.
       x-kelso-stability: beta
       x-kelso-cli: kelso admin apps disable
       parameters:
@@ -4347,7 +4347,7 @@ paths:
       operationId: revokeMyApp
       x-kelso-workspace: home
       x-kelso-scopes: []
-      summary: Revoke the caller's consent; every family of the app for the caller ends, its watches pause and its subscriptions are deleted.
+      summary: Revoke the caller's consent; every family of the app for the caller ends, and its subscriptions are deleted with their watches.
       description: >-
         Only the user's own web session or a token of kelso's own clients (no app in the chain, no agent) may call
         it; an app's or an agent's token gets forbidden, so an app never revokes another app.

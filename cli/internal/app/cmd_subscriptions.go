@@ -60,7 +60,7 @@ func init() {
 	})
 	register(&command{
 		name:     "subscriptions delete",
-		summary:  "Delete a subscription; its queued events are destroyed with its key at once",
+		summary:  "Delete a subscription and the watches feeding it; its queued events are destroyed with its key at once",
 		examples: []string{"kelso subscriptions delete sub_…", "kelso subscriptions delete sub_… --json"},
 		spec:     argv.Spec{Args: subArg},
 		run:      runSubscriptionDelete,

@@ -319,3 +319,58 @@ func FuzzParseMigrations(f *testing.F) {
 		}
 	})
 }
+
+// 0003 deletes the watches whose subscription is gone, in every workspace and as the owner under forced row-level
+// security, and from then on a watch goes with its subscription.
+func TestMigrateDeletesWatchesWithoutASubscription(t *testing.T) {
+	ctx := context.Background()
+	db := emptyDB(t)
+	owner := ownerPool(t, db)
+	before := fstest.MapFS{}
+	for _, n := range []string{"0001_init.sql", "0002_broker_ca_locator.sql"} {
+		b, err := migrations.FS.ReadFile(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[n] = &fstest.MapFile{Data: b}
+	}
+	if _, err := store.Migrate(ctx, owner, before); err != nil {
+		t.Fatal(err)
+	}
+	// Only the watches and their subscription matter: the rows they refer to are left out.
+	seed := func(watch, status, reason, sub string) string {
+		return `INSERT INTO watches (workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status,
+			paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client) VALUES ('wsp_a', '` + watch +
+			`', 'con_a', 'k', '{}', '{e}', ` + sub + `, 'src_a', '` + status + `', ` + reason +
+			`, 300, 'usr_a', '{usr_a}', 'usr_a', 'cli');`
+	}
+	if _, err := db.Admin.Exec(ctx, `BEGIN; SET LOCAL session_replication_role = replica;
+		INSERT INTO subscriptions (workspace_id, id, root_principal_id, client, name, content, key_wdek, key_kref)
+			VALUES ('wsp_a', 'sub_a', 'usr_a', 'cli', '', 'full', '\x00', 'k');`+
+		seed("wat_left", "paused", "'user'", "NULL")+seed("wat_paused", "paused", "'policy'", "'sub_a'")+
+		seed("wat_active", "active", "NULL", "'sub_a'")+`COMMIT`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Migrate(ctx, owner, migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	watches := func() (ids []string) {
+		if err := db.Admin.QueryRow(ctx, `SELECT coalesce(array_agg(id ORDER BY id), '{}') FROM watches`).Scan(&ids); err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+	if got := watches(); !slices.Equal(got, []string{"wat_active", "wat_paused"}) {
+		t.Fatalf("after the migration: %v", got)
+	}
+	var forced bool
+	if err := db.Admin.QueryRow(ctx, `SELECT relforcerowsecurity FROM pg_class WHERE oid = 'watches'::regclass`).Scan(&forced); err != nil || !forced {
+		t.Fatalf("row-level security of watches not forced any more: %v", err)
+	}
+	if _, err := db.Admin.Exec(ctx, `DELETE FROM subscriptions WHERE id = 'sub_a'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := watches(); len(got) != 0 {
+		t.Fatalf("after the subscription went: %v", got)
+	}
+}

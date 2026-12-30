@@ -201,9 +201,9 @@ export class AppsWorld {
     for (const a of this.consents.values()) if (a.rules.includes(c.connector)) a.connections = [...a.connections, c.id];
   }
 
-  /** endApp pauses an app's watches (with reason) and deletes its subscriptions with their queued events. */
-  endApp(app: string, reason: "consent" | "revoked") {
-    for (const w of this.watches.values()) if (w.app === app) pause(w, reason);
+  /** endApp deletes an app's subscriptions with their watches and queued events. */
+  endApp(app: string) {
+    for (const [id, w] of this.watches) if (w.app === app) this.watches.delete(id);
     for (const [id, s] of this.subscriptions) if (s.app === app) this.subscriptions.delete(id);
   }
 }
@@ -288,7 +288,7 @@ export function appRoutes(appsWorld: AppsWorld, sw: StepUpWorld, connections: ()
   route("DELETE", "/v1/subscriptions/{subscription}", { status: 204 }, (c) => {
     const s = subscription(c);
     appsWorld.subscriptions.delete(s.id);
-    for (const w of appsWorld.watches.values()) if (w.subscription === s.id) pause(w, "user");
+    for (const [id, w] of appsWorld.watches) if (w.subscription === s.id) appsWorld.watches.delete(id);
     return new Response(null, { status: 204 });
   });
 
@@ -332,14 +332,14 @@ export function appRoutes(appsWorld: AppsWorld, sw: StepUpWorld, connections: ()
     if (wideningOf(a, next).length && !stepped) throw new MockError(401, "step_up_required");
     next.app.changed_by = user;
     appsWorld.apps.set(a.app.id, next);
-    if (next.app.status === "disabled" && a.app.status === "active") appsWorld.endApp(a.app.id, "revoked");
+    if (next.app.status === "disabled" && a.app.status === "active") appsWorld.endApp(a.app.id);
     return viewOf(next);
   });
   route("DELETE", "/v1/admin/apps/{app}", { status: 204 }, (c) => {
     const a = app(c);
     a.app.status = "disabled";
     a.version++;
-    appsWorld.endApp(a.app.id, "revoked");
+    appsWorld.endApp(a.app.id);
     return new Response(null, { status: 204 });
   });
 
@@ -347,7 +347,7 @@ export function appRoutes(appsWorld: AppsWorld, sw: StepUpWorld, connections: ()
   route("GET", "/v1/me/apps", {}, () => ({ items: [...appsWorld.consents.values()] }));
   route("DELETE", "/v1/me/apps/{app}", { status: 204 }, (c) => {
     if (!appsWorld.consents.delete(c.params.app ?? "")) throw new MockError(404, "not_found");
-    appsWorld.endApp(c.params.app!, "consent");
+    appsWorld.endApp(c.params.app!);
     return new Response(null, { status: 204 });
   });
   const mine = (c: Ctx) => {

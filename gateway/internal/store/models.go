@@ -1144,7 +1144,7 @@ type Watch struct {
 	Kind             string
 	Args             json.RawMessage
 	Events           []string
-	SubscriptionID   *string
+	SubscriptionID   string
 	SourceID         string
 	Status           string
 	PausedReason     *string
