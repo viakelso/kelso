@@ -229,6 +229,17 @@ func TestOwnerConfirmedConnections(t *testing.T) {
 	}
 	w.waitConnection(b, local.ID, "the local connection's report", func(c connection) bool { return c.Status == "pending" })
 
+	step("a change made while the broker is stopped: the gateway learns of it from the broker's next start")
+	const movedTo = "jira2.example.net"
+	w.stop(h.run)
+	h.cmd("", "connection", "set", local.ID, "--config", "host="+movedTo)
+	h.start()
+	waitFor(t, "the gateway to learn of the change", 30*time.Second, func() bool {
+		var c configuredConnection
+		b.must(http.StatusOK, request{method: "GET", route: "/v1/connections/{connection}", params: map[string]string{"connection": local.ID}}).decode(t, &c)
+		return c.Config["host"] == movedTo && slices.Contains(c.Fence, fence(movedTo))
+	})
+
 	step("the owner adds a passkey: the running broker's show and pin see it without a reconnect, pinned only under its digest")
 	u, _ := url.Parse(w.origin)
 	phone, err := stack.NewPasskey(w.origin, u.Hostname())
