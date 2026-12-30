@@ -39,9 +39,10 @@ kelso/
 └── docs/                     design, ADRs, user docs
 ```
 
-Planned: `kelso-sandboxd`, the tier-2 sandboxes ([09](09-connectors.md)); `kelso-witness` ([12](12-audit-log.md));
-`kelso-screen`, screening as a service of its own ([10](10-content-pipeline.md)); the plugin protocols and config bundles
-([15](15-open-vs-cloud.md)); more `keywrap` backends ([11](11-data-model-and-keys.md#keywrapper-interface)).
+Planned: `kelso-sandboxd`, the tier-2 sandboxes ([09](09-connectors.md)); `kelso-browserd`, the browser host
+([38](38-browser-sessions.md)); `kelso-witness` ([12](12-audit-log.md)); `kelso-screen`, screening as a service of its
+own ([10](10-content-pipeline.md)); the plugin protocols and config bundles ([15](15-open-vs-cloud.md)); more `keywrap`
+backends ([11](11-data-model-and-keys.md#keywrapper-interface)).
 
 ## Module boundaries
 

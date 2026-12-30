@@ -334,6 +334,23 @@ broker's process, store or keys when OS users are separated. A kernel exploit wo
 hold high-value credentials should run tier-2 servers on a separate broker group
 ([06](06-broker-protocol-and-grants.md#tier-2-mcp-servers-next-to-the-broker)).
 
+### A signed-in browser
+
+Planned ([38](38-browser-sessions.md), [ADR-0062](../adr/0062-browser-sessions.md)). An agent that may open a browser
+profile can do everything the accounts signed in there can do, and the rules for single operations don't apply. kelso
+decides who opens it, for how long, and ends it. A page can steer the agent, and kelso doesn't see the page.
+
+- **A compromised gateway can** open every profile of its browser hosts. No ceiling limits that, only what a host sets
+  itself: private addresses, sessions at once, file size.
+- **A compromised browser host can** use every sign-in on it, see what people type there and report what isn't true.
+  **It can't** act as a broker, reach a credential in the broker or call kelso as somebody.
+- **A stolen session token** is the agent until control of the profile changes. It is a bearer token, since browser
+  tools have no DPoP.
+- **Ending access** stops the browser once the host confirms it, or when its lease runs out, at most two minutes later,
+  also if the host's daemon has crashed. Scripts in a page can read what a person types after taking over.
+
+[38](38-browser-sessions.md#threats) has the full table.
+
 ### Upstream confirmations
 
 In the `upstream` confirmation mode ([05](05-identity-and-tokens.md#confirmations),
@@ -458,3 +475,4 @@ minimal broker dependency set, `govulncheck` in CI, a security review in every p
 | A hosting operator could swap broker images | low-medium; release transparency, later attestation; run your own broker | [this document](#hosting-operator) |
 | Self-hosted gateway operator (admin with host access) can read personal-connection content in transit and act on it within the ceiling | accepted; stated in [14](14-team-mode.md); owner evidence for writes comes later | [14](14-team-mode.md) |
 | In the `upstream` confirmation mode, whoever controls the OIDC provider or a user's provider credentials confirms as that user | accepted by an explicit admin setting; `passkey` mode is the default; `amr`/`acr` requirements narrow it | [ADR-0027](../adr/0027-confirmations-without-passkeys.md) |
+| An agent in a signed-in browser goes around the rules for single operations, and its host keeps the sign-ins unencrypted by kelso (planned) | **high**; test accounts only in the first version, opening asks, allowed hosts, short leases | [38](38-browser-sessions.md#what-kelso-guarantees-and-what-it-doesnt) |
